@@ -45,7 +45,10 @@ def persist(tid):
   db.execute('INSERT OR REPLACE INTO threads VALUES(?,?,?,?)',(tid,str(rollout),t['model'],t['effort']))
 
 CAPACITY='Selected model is at capacity. Please try a different model.'
-def overloaded(tid):
+def terminal_error(tid):
+ if (home/'biosafety').exists():
+  threads[tid]['error']={'message':'PRIVATE-PROVIDER-SAFETY-DETAIL','codex_error_info':{'bio_policy':{}}}
+  return True
  # Consumes one scripted capacity failure. codex-cli prints only the message; the code stays in the session's task_complete.
  with lock:
   counter=home/'capacity'
@@ -58,7 +61,7 @@ def overloaded(tid):
 def turn(tid):
  t=threads[tid];cwd=pathlib.Path(t['cwd']);(cwd/'synthetic-committed.txt').write_text('Synthetic fixture only.')
  while (cwd/'hold').exists() and not t['cancelled']: time.sleep(.01)
- if not t['cancelled'] and overloaded(tid):
+ if not t['cancelled'] and terminal_error(tid):
   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'commandExecution','command':'canary catalog','status':'completed'}}})
   send({'method':'turn/completed','params':{'threadId':tid,'turn':{'id':'turn-'+tid,'status':'failed'}}});return
  if not t['cancelled']:
@@ -79,11 +82,11 @@ if sys.argv[1]=='exec':
  previous=home/(tid+'.jsonl');threads[tid]['turns']=sum(json.loads(line).get('type')=='token_usage_record' for line in previous.read_text().splitlines())+1 if previous.exists() else 1
  log('exec',{'argv':sys.argv,'cwd':str(cwd),'api_url':os.environ.get('CANARY_API_URL'),'prompt':sys.stdin.read()})
  print(json.dumps({'type':'thread.started','thread_id':tid}),flush=True)
- if overloaded(tid):
+ if terminal_error(tid):
   print(json.dumps({'type':'item.completed','item':{'id':'item_0','type':'command_execution','command':'canary catalog','exit_code':0,'status':'completed'}}),flush=True)
   persist(tid)
-  print(json.dumps({'type':'error','message':CAPACITY}),flush=True)
-  print(json.dumps({'type':'turn.failed','error':{'message':CAPACITY}}),flush=True);raise SystemExit(1)
+  print(json.dumps({'type':'error','message':threads[tid]['error']['message']}),flush=True)
+  print(json.dumps({'type':'turn.failed','error':{'message':threads[tid]['error']['message']}}),flush=True);raise SystemExit(1)
  pathlib.Path(sys.argv[sys.argv.index('-o')+1]).write_text(json.dumps({'marker':cwd.name,'value':17}));persist(tid)
  print(json.dumps({'type':'turn.completed','usage':{}}),flush=True);raise SystemExit()
 for line in sys.stdin:
@@ -356,16 +359,55 @@ CAPACITY_ERROR={'code':'server_overloaded','message':'Selected model is at capac
                 'category':'transient_provider_capacity','same_run_retryable':True}
 
 
-def capacity_server(pool,root,key):
+def native_question_server(pool,root,key):
     """The run API over the fixture pool, with one registered researching run."""
     server=dashboard.make_server(0,registry=root/'registry.json',root=root)
     supervisor=server.RequestHandlerClass.supervisor
     supervisor.auth.close();supervisor.auth=pool.auth;supervisor.execution=pool;pool.can_start=supervisor._can_execute
     workspace=root/key;workspace.mkdir()
-    engine.write(workspace/'run.json',{'kind':'question','question':'Synthetic capacity pause?','status':'researching','minimum_papers':50})
+    engine.write(workspace/'run.json',{'kind':'question','question':'Synthetic native execution fixture?','status':'researching','minimum_papers':50})
     runs.register_start(key,'Fixture','',kind='question',bundle=str(workspace),status='running',path=supervisor.registry)
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     return server,thread,workspace
+
+
+@pytest.mark.parametrize('backend',['exec','shared'])
+def test_biological_safety_stop_reaches_run_api_and_dashboard(native,backend,capsys):
+    pool,home,root=native
+    if backend=='exec': (home/'personal').write_text('PERSONAL-SENTINEL')
+    (home/'biosafety').touch()
+    server,thread,workspace=native_question_server(pool,root,'safety')
+    try:
+        with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}',timeout=20,trust_env=False) as client:
+            response=client.post('/api/runs/safety/execution',json={'role':'research'})
+            assert response.status_code==400
+            assert 'PRIVATE-PROVIDER-SAFETY-DETAIL' not in response.text
+            engine.write(workspace/'run.json',dict(engine.read(workspace/'run.json'),status='failed'))
+            coverage_export.export_bundle(workspace)
+            runs.register_finish('safety','failed',str(workspace),path=server.RequestHandlerClass.supervisor.registry)
+            row=client.get('/api/runs/safety').raise_for_status().json()
+            assert cli.main(['runs','list','--port',str(server.server_port)])==0
+            assert 'provider biological safety stop; phase: research' in capsys.readouterr().out
+            research=client.get('/api/runs/safety/research').raise_for_status().json()
+            contract=client.get('/openapi.json').raise_for_status().json()
+    finally:
+        server.shutdown();server.server_close();thread.join(5)
+    expected={'code':'bio_policy','category':'biological_safety','phase':'research',
+              'same_run_retryable':False,'message':"Stopped by the provider's biological safety policy."}
+    assert row['status']=='failed' and row['native_error']==expected and row['capacity_pause'] is None
+    assert research['research']['profile']['roles']['research']['native_error']==expected
+    assert sum(call['method'] in {'turn/start','exec'} for call in calls(home))==1
+    for path,value in (('/api/runs/{key}',row),('/api/runs/{key}/research',research)):
+        schema=contract['paths'][path]['get']['responses']['200']['content']['application/json']['schema']
+        jsonschema.Draft202012Validator(dict(schema,components=contract['components'])).validate(value)
+    run_dashboard(root,{'row':row,'research':research['research']},r'''
+const html=answerHtml(graph.row,graph.research), issue=diagnoseRun(graph.row,{});
+assert.match(html,/Stopped by the provider’s biological safety policy · research/);
+assert.match(html,/The specific trigger is unknown/);
+assert.equal(issue.text,'bio_policy · research');
+assert.match(issue.next,/non-retryable stop/);
+assert.doesNotMatch(issue.next,/Repeat/);
+''')
 
 
 @pytest.mark.parametrize('backend',['exec','shared'])
@@ -374,7 +416,7 @@ def test_capacity_pause_resumes_the_same_session_and_keeps_earlier_work(native,m
     pool,home,root=native
     if backend=='exec':(home/'personal').write_text('PERSONAL-SENTINEL')
     (home/'capacity').write_text('1');monkeypatch.setattr(engine,'CAPACITY_PAUSE_SECONDS',.125)
-    server,thread,workspace=capacity_server(pool,root,'paused')
+    server,thread,workspace=native_question_server(pool,root,'paused')
     try:
         with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}',timeout=20,trust_env=False) as client:
             response=client.post('/api/runs/paused/execution',json={'role':'research'})
@@ -415,7 +457,7 @@ assert.doesNotMatch(done,/Waiting for model capacity/);
 def test_capacity_pause_is_live_in_api_cli_and_dashboard_until_cancel_stops_it(native,monkeypatch,capsys):
     pool,home,root=native
     (home/'capacity').write_text('1');monkeypatch.setattr(engine,'CAPACITY_PAUSE_SECONDS',60)
-    server,thread,workspace=capacity_server(pool,root,'waiting')
+    server,thread,workspace=native_question_server(pool,root,'waiting')
     base=f'http://127.0.0.1:{server.server_port}'
     def execute_research():
         with httpx.Client(base_url=base,timeout=30,trust_env=False) as client:

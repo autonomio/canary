@@ -1052,7 +1052,7 @@ CAPACITY_PAUSE_SECONDS = 30
 CAPACITY_PAUSE_BOUND_SECONDS = 600
 
 
-def native_error(thread_id, codex_home):
+def native_error(thread_id, codex_home, *, phase=None):
     """Terminal task error from the native session; `codex exec --json` prints only its message.
 
     Unreadable or absent evidence stays unknown (None). The message is bounded and redacted."""
@@ -1078,10 +1078,15 @@ def native_error(thread_id, codex_home):
     if isinstance(code, dict) and len(code) == 1:
         code = next(iter(code))  # struct variants serialize as {"name": {details}}
     code = code if isinstance(code, str) else None
+    if code == "bio_policy":
+        # The provider does not identify the trigger. Report the phase Canary was running.
+        return {"code": code, "category": "biological_safety", "same_run_retryable": False,
+                "message": "Stopped by the provider's biological safety policy.",
+                **({"phase": phase} if phase in ("research", "audit", "correction") else {})}
     message = redact_text(message)[:500] if isinstance(message, str) else None
     if code is None and message is None:
         return None
-    # Only the observed capacity code is classified. It is the only one resumed within the run.
+    # Capacity is the only error that resumes within the run.
     capacity = code == "server_overloaded"
     return {"code": code, "message": message,
             "category": "transient_provider_capacity" if capacity else "unclassified",
@@ -1335,7 +1340,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     "exit_code": exit_code, "thread_id": thread_id, "model": model, "reasoning_effort": effort,
                     "timed_out": timed_out, "turn_usage": turn_usage,
                     "usage": usage_delta(usage, previous_usage), "thread_usage": usage,
-                    "native_error": native_error(thread_id, session.home) if exit_code and thread_id else None,
+                    "native_error": native_error(thread_id, session.home, phase=role) if exit_code and thread_id else None,
                     "capacity_pauses": pauses, **({"response_retry": retry} if review else {}), **invocation, 'cleanup': cleanup}
                 write(directory / (role + "-receipt.json"), receipt)
                 if resume_thread_id and thread_id != resume_thread_id:
