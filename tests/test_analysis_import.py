@@ -196,6 +196,7 @@ assert.match(synthesesHtml(partial),/ · Partly checked by Canary · stale/);
 assert.equal(synthesisIssueText({kind:'import_not_recomputed',import_id:'A1',model:'dersimonian_laird_random',reason:'conflicting_inputs'}),'Import A1: Canary did not rerun the random-effects analysis because one study has inputs with different values.');
 assert.equal(synthesisIssueText({kind:'import_not_recomputed',import_id:'A1',model:'other',reason:'model'}),'Import A1: Canary did not rerun an analysis with another model because it reruns only inverse-variance fixed-effect and DerSimonian–Laird random-effects models.');
 assert.equal(synthesisIssueText({kind:'import_missing_variation',import_id:'A1',model:'inverse_variance_fixed',field:'i2'}),'Import A1 does not report I² for the fixed-effect analysis.');
+assert.equal(synthesisIssueText({kind:'import_not_reproduced',import_id:'A1',model:'dersimonian_laird_random',field:'tau2',recorded:2,recomputed:1}),'Import A1 reports τ² 2 for the random-effects analysis; Canary gets 1 from its inputs.');
 assert.equal(synthesisIssueText({kind:'invalid_import_input',import_id:'A1',study_result_id:'SR2'}),'Import A1 has an input for result SR2 without a finite estimate and a positive standard error.');
 ''')
 
