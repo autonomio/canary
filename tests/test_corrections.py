@@ -632,7 +632,7 @@ def test_research_completion_validates_outputs_before_replacing_the_saved_file(t
     prepared(tmp_path)
     path = tmp_path / 'investigation.json'
     saved = engine.read(path)
-    if mode != 'saved_only':
+    if mode not in ('saved_only', 'clarification'):
         saved.update(claims=[], evidence=[], gaps=[], residue=[])
         engine.write(path, saved)
     original = path.read_bytes()
@@ -640,7 +640,8 @@ def test_research_completion_validates_outputs_before_replacing_the_saved_file(t
     if mode == 'invalid':
         final = dict(saved, scope_note='Synthetic invalid final response.')
     if mode == 'clarification':
-        final['clarification'] = {'question': 'Which measure?', 'reason': 'The measure is unspecified.'}
+        final.update(claims=[], evidence=[], gaps=[], residue=[],
+                     clarification={'question': 'Which measure?', 'reason': 'The measure is unspecified.'})
 
     def finish(session, prompt):
         if mode != 'saved_only':

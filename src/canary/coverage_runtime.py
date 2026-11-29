@@ -1209,17 +1209,21 @@ def _read_research_output(path, validator):
                for claim_id in summary["claim_ids"] if claim_id not in claims}
     if missing:
         return None, "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
+    unbound = [row["id"] for row in output.get("evidence", []) if not row["passage_ids"]]
+    if unbound:
+        return None, "contained evidence without passage IDs " + ", ".join(unbound)
     return output, None
 
 
 def _drops_research_records(saved, response):
+    if protocol.clarification_request(response):
+        return False
     for records, links in (("claims", "evidence_ids"), ("evidence", "passage_ids")):
         returned = {row["id"]: set(row[links]) for row in response.get(records, [])}
         if any(row["id"] not in returned or not returned[row["id"]].issuperset(row[links])
                for row in saved.get(records, [])):
             return True
-    return bool(protocol.clarification_request(saved) and not response.get("claims")
-                and not protocol.clarification_request(response))
+    return bool(protocol.clarification_request(saved) and not response.get("claims"))
 
 
 def _complete_research(result_path, output_path, shape):
@@ -1239,6 +1243,8 @@ def _complete_research(result_path, output_path, shape):
     if result_path.exists():
         immutable_bytes(result_path.with_name("research-saved-investigation.json"), result_path.read_bytes())
         note = "Canary used the final research response and preserved the differing saved investigation."
+        if saved_problem:
+            note += f" The saved investigation {saved_problem}."
     write(result_path, response)
     return response, note
 

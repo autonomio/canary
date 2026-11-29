@@ -809,6 +809,74 @@ assert.match(html,/Revised synthetic attributed source record/);
         server.shutdown();server.server_close();thread.join(5)
 
 
+@pytest.mark.parametrize('completion', ['clarification', 'unused_evidence', 'referenced_evidence'])
+def test_actual_api_worker_accepts_final_clarification_and_repaired_evidence(native, completion):
+    from copy import deepcopy
+    from test_corrections import prepared, audit_for
+
+    pool, home, root = native
+    fixture = root / 'fixture'
+    fixture.mkdir()
+    payload, _ = prepared(fixture, rounds=0)
+    final = engine.read(fixture / 'investigation.json')
+    draft = deepcopy(final)
+    if completion == 'clarification':
+        final.update(executive_summary=[], claims=[], evidence=[], gaps=[], residue=[],
+                     clarification={'question': 'Which measure?', 'reason': 'The measure is unspecified.'})
+    else:
+        draft['evidence'].append(dict(draft['evidence'][0], id='E2', passage_ids=[]))
+        if completion == 'referenced_evidence':
+            draft['claims'][0]['evidence_ids'].append('E2')
+    for record in (draft, final):
+        jsonschema.validate(record, engine.protocol.investigation_schema())
+    names = ('question-plan.json', 'selection.json', 'reviewed-papers.json', 'papers/W1.txt',
+             'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
+    files = {name: (fixture / name).read_text() for name in names}
+    files['investigation.json'] = json.dumps(draft)
+    engine.write(home / 'scripted.json', {'research': [{'files': files, 'response': final}],
+                                        'audit': [{'response': audit_for(payload)}]})
+    server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth.close()
+    supervisor.auth = pool.auth
+    supervisor.execution = pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}', timeout=20, trust_env=False) as client:
+            started = client.post('/api/runs', json={'spec': {'question': 'Synthetic fixture question?',
+                'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': 0}}})
+            assert started.status_code == 201, started.text
+            key = started.json()['key']
+            eventually(lambda: not client.get('/api/runs/' + key).json().get('live', True), timeout=25)
+            result = client.get('/api/runs/' + key + '/bundle').raise_for_status().json()
+            graph = result['research']['answer']
+            for name, expected in [('investigation.json', final), ('research-saved-investigation.json', draft)]:
+                assert client.get(f'/api/runs/{key}/bundle/artifacts/{name}').raise_for_status().json() == expected
+            assert 'used the final research response' in result['research']['profile']['roles']['research']['research_output_note']
+            if completion == 'clarification':
+                assert result['research']['run']['status'] == 'needs_clarification'
+                assert graph['audit']['status'] == 'not_run' and not graph['claims']
+                assert len([call for call in calls(home) if call['method'] == 'thread/start']) == 1
+                expected_text = 'Clarification needed'
+            else:
+                assert graph['verification']['failure'] is None
+                assert graph['claims'][0]['id'] == 'C1' and not graph['withheld_claims']
+                assert graph['source_checks'][0]['assessment'] == 'supported'
+                assert not graph['claim_revisions'][0]['payload']['mechanical_audit']['claim_blocking_issues']
+                expected_text = 'contained evidence without passage IDs E2'
+            run_dashboard(root, result['research'], """
+const html=answerHtml(graph.run,graph);
+assert.ok(html.includes(""" + json.dumps(expected_text) + """));
+assert.match(html,/Canary used the final research response/);
+""")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 @pytest.mark.parametrize('stall', ['audit-binding', 'after-export'])
 def test_worker_times_out_after_audit_and_keeps_saved_evidence(native, monkeypatch, capsys, stall):
     from canary import mcp_server
