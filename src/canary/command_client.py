@@ -32,6 +32,8 @@ def run(args, port):
                     value = request(client, 'POST', path, json={'file_name': source.name, 'content': source.read_text(encoding='utf-8')})
                 else:
                     value = request(client, 'GET', path)
+            elif args.cmd == 'evaluations':
+                value = request(client, 'GET', '/api/evaluations' + ('/' + quote(args.evaluation_id, safe='') if args.evaluation_id else ''))
             elif args.cmd in ('studies', 'syntheses'):
                 value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/' + args.cmd)
             elif args.cmd in ('checklist', 'methods', 'protocol'):

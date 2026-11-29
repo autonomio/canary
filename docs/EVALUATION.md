@@ -61,6 +61,20 @@ Only reference records on papers the run read are scored; the rest are counted a
 
 For matched records, `fields` gives agreements, wrong values, missing values and values the reference leaves empty, by field: events and group size for binary outcomes, mean and group size for continuous ones. Canary's group value is compared with events or the mean, and its denominator with the group size. Every result other than an agreement is listed with the reference record, the Canary result and group, both values and the passages behind Canary's value. A unit or time point is compared only when the reference records one; otherwise it is listed under `unevaluated` with the reason. The reference's standard deviations are also listed there, because Canary's study table records one value and one denominator per group.
 
+## Results
+
+`canary.evaluation_results.record` scores a set of runs against one freeze and saves the result once as `results/EV-<hash>.json` in the evaluation's folder. The identifier is the first 12 characters of the SHA-256 of the result, and the file also carries the full hash. A result records:
+
+- the freeze, the reference sets with their versions and commits, and the scope: purpose, reviews, selection modes and extraction split;
+- the configuration tested: tool and version, model, reasoning effort, prompt template (the SHA-256 of `coverage_protocol.py`), the other engine sources, the Python version and the dependency lock, each from `compile-report.json`, plus each run's saved prompt hash and the installed Canary version;
+- the screening, retrieval and extraction scores, and the mode comparison for each review;
+- the disagreements (wrongly excluded studies, title and abstract disagreements, wrong and missing extracted values), resolutions, unresolved cases (unscreened studies, ambiguous matches, duplicate reference records, unmatched results) and records Canary retained that the reference does not list;
+- its limits: unevaluated fields, pending retrievals and comparisons, and when each answer became public.
+
+Runs with different configurations are refused; each configuration gets its own result. A published result is committed under `src/canary/evaluations/results/` and read from `https://github.com/autonomio/canary/blob/main/src/canary/evaluations/results/<id>.json`. Canary refuses a shipped result whose contents no longer match its identifier and hash. `GET /api/evaluations` lists the results with their headline figures, `GET /api/evaluations/{evaluation_id}` returns one in full, and `canary evaluations [ID]` and the MCP tools `canary_evaluations` and `canary_evaluation` read the same routes.
+
+The methods appendix cites every reported result whose research configuration matches the review's, newest first, and names any of the other engine sources, Python version or dependency lock that differ from each. A result keeps the scope it was recorded with; when the model, prompt template or tool changes, the appendix states that no reported evaluation tested the new configuration and names what changed. Development results are never cited.
+
 ## Keeping the answers out of the run
 
 `canary.evaluation.isolation` lists the ways reference answers could reach a run:

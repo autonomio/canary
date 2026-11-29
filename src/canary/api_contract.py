@@ -305,6 +305,13 @@ def schemas():
         'AnalysisImportRequest':obj({'file_name':{'type':'string','minLength':1},'content':{'type':'string','minLength':1}},['file_name','content']),
         'ReviewProtocol':obj({'bundle_id':S,'registration':O,'versions':arr(O),'decisions':arr(O)},
                              ['bundle_id','registration','versions','decisions']),
+        'EvaluationList':obj({'evaluations':arr(O)},['evaluations']),
+        'Evaluation':obj({'id':S,'version':{'type':'integer'},'recorded_at':S,'freeze':O,'references':arr(O),'scope':O,
+                          'configuration':O,'screening':arr(O),'comparisons':O,'extraction':{'anyOf':[O,{'type':'null'}]},
+                          'disagreements':arr(O),'resolutions':arr(O),'unresolved':arr(O),'outside_reference':arr(O),
+                          'limits':arr(S),'sha256':S,'url':S},
+                         ['id','version','recorded_at','freeze','references','scope','configuration','screening','comparisons',
+                          'extraction','disagreements','resolutions','unresolved','outside_reference','limits','sha256','url']),
         'MethodsAppendix':typed(methods.Appendix),
         'PrismaReport':typed(prisma.Report),
         'ReviewDecision':review_decisions.schema(),
@@ -384,6 +391,9 @@ def document():
     op('import_analysis','post','/api/runs/{key}/analyses','Import an analysis file for a synthesis; the file is kept unchanged',
        'AnalysisImport',body='AnalysisImportRequest',params=[key],status=201,mcp=True)
     op('review_protocol','get','/api/runs/{key}/prisma/protocol','Export the dated review protocol','ReviewProtocol',params=[key],mcp=True)
+    op('evaluations','get','/api/evaluations','List published evaluations of Canary against reference reviews','EvaluationList',mcp=True)
+    op('evaluation','get','/api/evaluations/{evaluation_id}','Read one evaluation: its scope, configuration, scores, disagreements and limits',
+       'Evaluation',params=[('evaluation_id','path',S,True)],mcp=True)
     op('methods_appendix','get','/api/runs/{key}/prisma/methods','Read the methods appendix','MethodsAppendix',params=[key],mcp=True)
     op('prisma_checklist','get','/api/runs/{key}/prisma/checklist','Read the linked PRISMA checklist','PrismaReport',params=[key],mcp=True)
     op('prisma_report','get','/api/runs/{key}/prisma/report','Read the PRISMA reporting appendix',params=[key],media='text/html')

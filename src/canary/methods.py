@@ -135,6 +135,41 @@ def claim_entries(graph: dict) -> list[Entry]:
     return claims
 
 
+def _rate(value: dict | None) -> str:
+    return f"{value['found']}/{value['total']}" if value else 'not scored'
+
+
+def _listed(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
+def evaluation_line(config: dict, workspace: Path | None) -> tuple[str, str | None]:
+    """State whether a reported evaluation tested this research configuration, citing it when one did."""
+    from . import evaluation_results
+    path = working_file(workspace, 'compile-report.json') if workspace is not None else None
+    try:
+        report = json.loads(path.read_bytes()) if path is not None else {}
+    except (OSError, ValueError):
+        report = {}
+    found = evaluation_results.citation(evaluation_results.configuration_from(config, report))
+    if found['status'] == 'tested':
+        lines = []
+        for result in found['results']:
+            figures = '; '.join(f"{s['review']} retrieval {_rate(s['retrieval'])}, screening {_rate(s['screening'])}" for s in result['screening'])
+            references = ', '.join(f"{r['id']} {r['version']}" for r in result['references'])
+            line = f"Evaluated in {result['id']} on held-out reviews ({references}): {figures or 'no screening scored'}."
+            changed = found['engine_differences'][result['id']]
+            if changed:
+                line += f" This run's {_listed(changed)} {'differs' if len(changed) == 1 and not changed[0].endswith('files') else 'differ'} from that evaluation."
+            lines.append(line)
+        return '\n'.join(lines), found['results'][0]['url']
+    if found['status'] == 'untested' and found['results']:
+        named = [f"{r['id']} tested a different {_listed([k.replace('_sha256', '').replace('_', ' ') for k in found['differences'][r['id']]])}"
+                 for r in found['results']]
+        return 'No reported evaluation tested this configuration. ' + '; '.join(named) + '.', None
+    return 'No matching evaluation was recorded.', None
+
+
 def automation_entries(view: dict, selection: dict, workspace: Path | None) -> list[Entry]:
     """Describe the software and checks recorded for each review step."""
     automation = []
@@ -158,10 +193,17 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
         details.append('No separate check of this step was recorded.')
         if session['follow_up']:
             details.append('The receipt records a retry or capacity pause. The saved prompt covers only the initial instructions.')
-        details.append('No matching evaluation was recorded.' if not session['evaluation'] else 'Matching evaluation available.')
+        url = session['evaluation']
+        if url:
+            details.append('Matching evaluation available.')
+        elif config['role'] == 'research' and not session['follow_up']:
+            line, url = evaluation_line(config, workspace)
+            details.append(line)
+        else:
+            details.append('No matching evaluation was recorded.')
         passages = [dict(source='Saved prompt', text=session['prompt'])] if session['prompt'] else []
         record = entry(name, '\n'.join(details), passages)
-        record['url'] = session['evaluation']
+        record['url'] = url
         automation.append(record)
     audit = (view.get('answer') or {}).get('audit') or {}
     if audit:

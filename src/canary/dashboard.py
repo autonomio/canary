@@ -1441,6 +1441,23 @@ class Handler(BaseHTTPRequestHandler):
                  and workspace.parent == (root / 'container-out').resolve() and workspace.name == row['key'])
         return workspace, None if owned else root / 'review-decisions'
 
+    def _evaluations(self, path: str) -> None:
+        from . import evaluation_results
+        try:
+            results = evaluation_results.published()
+        except ValueError as error:
+            self._send(500, {'error': str(error), 'code': 'evaluation_unverified'})
+            return
+        if path == '/api/evaluations':
+            self._send(200, {'evaluations': [evaluation_results.summary(r) for r in results]})
+            return
+        identifier = unquote(path.rsplit('/', 1)[1])
+        found = next((r for r in results if r['id'] == identifier), None)
+        if found is None:
+            self._send(404, {'error': f'Unknown evaluation {identifier}', 'code': 'unknown_evaluation'})
+            return
+        self._send(200, found)
+
     def _analyses(self, path: str, body: dict | None = None) -> None:
         from . import analysis_import
         key = unquote(path.split('/')[3])
@@ -1539,6 +1556,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, connection_status(self.supervisor.auth), headers={'Cache-Control': 'no-store'})
             elif parsed.path == '/api/footprint':
                 self._send(200,self.supervisor.footprint())
+            elif parsed.path == '/api/evaluations' or re.fullmatch(r'/api/evaluations/[^/]+', parsed.path):
+                self._evaluations(parsed.path)
             elif not self.dashboard_enabled and (parsed.path == '/' or parsed.path.startswith('/assets/')):
                 self._send(404, {'error': 'Dashboard disabled; the research API is available.'})
             elif parsed.path == "/":

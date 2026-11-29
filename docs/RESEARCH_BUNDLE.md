@@ -343,6 +343,13 @@ A review can supply
 and prompt SHA-256 must all match the session for its citation to appear.
 If the receipt records a retry or a capacity pause, the appendix withholds
 the citation because the evaluation covers only the initial prompt.
+For the research session, the appendix also checks the evaluations shipped
+with Canary. It cites a reported evaluation whose tool, version, model,
+effort and prompt template (the SHA-256 of `coverage_protocol.py` in the
+run's `compile-report.json`) match, with its reference sets and screening
+figures, and names any of the other engine sources, Python version or
+dependency lock that differ. When none matches, it names the settings each
+reported evaluation tested differently. [Evaluation](EVALUATION.md#results)
 
 ### Review protocols
 
