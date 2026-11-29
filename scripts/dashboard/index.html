@@ -1551,7 +1551,7 @@
       }
       function active(r) {
         return ["starting", "running", "paused", "cancelling"].includes(r.status) ||
-          (r.kind === "question" && ["started", "in_progress", "planning", "researching", "reading", "acquiring", "auditing", "correcting"].includes(r.status));
+          (r.kind === "question" && ["started", "in_progress", "planning", "researching", "reading", "acquiring", "auditing", "correcting", "finalizing"].includes(r.status));
       }
       function hasReport(r) {
         const d=S.research[r.key];
@@ -1590,6 +1590,8 @@
           indexing_local_text: ["active", "Indexing local texts", "Preparing the local paper library; progress is recorded in the search net."],
           activity_unverified: ["neutral", "Activity unverified", "This imported run recorded active work, but no owned live worker is available to verify it. Saved evidence remains accessible."],
           cancelling: ["active", "Cancelling", "Stopping research; committed evidence is preserved."],
+          finalizing: ["active", "Finalizing", "Canary is checking the completed session or saving the research bundle."],
+          finalization_timed_out: ["attention", "Finalization timed out", r.failure || "Processing stopped. Saved evidence remains available."],
           answered: ["ready", "Answered", "The question has a grounded answer."],
           needs_clarification: ["neutral", "Needs clarification", "Research stopped because the question cannot be researched as asked. Answer the clarifying question, then ask again."],
           no_accessible_evidence: ["neutral", "No readable evidence", "No accessible full papers supported an answer."],

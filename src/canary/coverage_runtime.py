@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -34,7 +35,7 @@ from .api_client import endpoint
 from .claim_uncertainty import unassessed as unassessed_uncertainty
 from . import coverage_protocol as protocol
 from .runtime_paths import data_root
-from .processes import RunCancelled, stop_tree, identity, tool_receipts
+from .processes import FINALIZATION_TIMEOUT_SECONDS, RunCancelled, finalization_marker, stop_tree, identity, tool_receipts
 from .candidate_index import CandidateIndex, abstract_text, SOURCE_ID, WORK_ID
 from .redact import redact_text
 from .paper_metadata import OPENALEX_SELECT, snapshot as paper_metadata_snapshot
@@ -1162,8 +1163,20 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
         key = os.environ.get('RUN_KEY')
         if not key:
             raise RuntimeError('Scientific execution requires an API-owned run')
-        with httpx.Client(base_url=endpoint(), timeout=None, trust_env=False) as client:
-            response = client.post('/api/runs/' + quote(key, safe='') + '/execution', json={'role': role, **({'round': round_index} if round_index is not None else {})})
+        staged = os.environ.get('CANARY_RUN_SPEC') if role != 'research' else None
+        marker = finalization_marker(staged) if staged else None
+        if marker is not None:
+            marker.unlink(missing_ok=True)
+            signal.alarm(0)
+        try:
+            with httpx.Client(base_url=endpoint(), timeout=None, trust_env=False) as client:
+                response = client.post('/api/runs/' + quote(key, safe='') + '/execution', json={'role': role, **({'round': round_index} if round_index is not None else {})})
+        finally:
+            if marker is not None:
+                # Bound the detached worker's processing through the next session or exit.
+                # A hard process deadline also stops a worker stuck in native code.
+                signal.alarm(FINALIZATION_TIMEOUT_SECONDS)
+                marker.touch()
         body = response.json()
         if response.is_error:
             raise RuntimeError(body.get('error', 'Scientific execution failed'))

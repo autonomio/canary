@@ -276,7 +276,7 @@ def run_compiled(staged, workspace):
 if __name__ == '__main__':
     import sys
     import signal
-    from .processes import RunCancelled
+    from .processes import RunCancelled, finalization_marker
     def cancel(signum, frame):
         if _finalizing:
             return
@@ -285,7 +285,12 @@ if __name__ == '__main__':
     signal.signal(signal.SIGTERM, cancel)
     if len(sys.argv) != 3:
         raise SystemExit('Usage: python -m canary.research_bundle STAGED_SPEC WORKSPACE')
-    run_compiled(sys.argv[1], sys.argv[2])
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    try:
+        run_compiled(sys.argv[1], sys.argv[2])
+    finally:
+        finalization_marker(sys.argv[1]).unlink(missing_ok=True)
+        signal.alarm(0)
 
 
 
