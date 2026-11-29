@@ -42,6 +42,17 @@ Freezing checks the local copy of each reference against its pinned hashes. The 
 
 **Comparing selection modes.** The comparison of coverage-guided and screen-all selection waits for the screen-all mode in [#223](https://github.com/autonomio/canary/issues/223). The rule for what counts as a material change in the conclusion is recorded in the freeze before either mode runs.
 
+## Screening and retrieval scores
+
+`canary.evaluation_screening.score` scores one run of one frozen review. It reads the decisions the run saved, which `run_record` collects from the bundle: the retrieved records in `candidates.jsonl`, the screening decisions and full-text selections in `paper-selection.json`, and the reports Canary could not obtain in `access.json`. Reference records are matched to retrieved records by OpenAlex work, then DOI.
+
+- `retrieval`: found out of the included studies published on or before the search end date, listing each study found or missed and those Canary found but could not obtain. Studies published after the date, and studies whose publication date the reference does not record, are listed apart and left out of the rate. Without a search end date the status is `pending`.
+- `screening`: retained out of the included studies this run retrieved, listing each retained, wrongly excluded and unscreened study with the decision, its reason and who made it.
+- `abstract_screening`: agreement between the screening decision Canary recorded and the reference's title and abstract decision, as four lists (both include, both exclude, and each disagreement), with the records left out because the reference has no label or Canary recorded neither include nor exclude. A full-text selection does not change the recorded decision here.
+- `outside_reference`: retrieved records the reference does not list, and those Canary retained.
+
+Each score names the freeze and its hash, the selection mode and a hash of the saved decisions, so the figures can be recomputed from the same inputs. `compare` places two modes side by side only when both were scored against the same freeze, review and retrieved records. It lists the studies only one mode retained and stays `pending` until screen-all selection exists.
+
 ## Keeping the answers out of the run
 
 `canary.evaluation.isolation` lists the ways reference answers could reach a run:
