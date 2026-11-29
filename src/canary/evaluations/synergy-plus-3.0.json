@@ -28,8 +28,9 @@
       "included": 16,
       "stated_included": 16,
       "abstract_labels": 206,
-      "search_end_date": null,
-      "search_end_source": null,
+      "search_end_date": "2021-04-08",
+      "search_end_source": "Hanlon et al. 2022, Wellcome Open Research 6:244 v2, Methods, \"Information sources and screening\" (https://europepmc.org/article/PMC/PMC10511856): \"We searched Medline, Embase, Web of Science Core Collection and Scopus databases from 2001 ... to 8th April 2021\". Version 1 states the same date.",
+      "search_end_note": null,
       "files": [
         {
           "path": "Hanlon_2022/labels.csv",
@@ -59,8 +60,9 @@
       "included": 33,
       "stated_included": 34,
       "abstract_labels": 733,
-      "search_end_date": null,
-      "search_end_source": null,
+      "search_end_date": "2021-10-28",
+      "search_end_source": "Abgaz et al. 2023, IEEE Transactions on Software Engineering, accepted version, Section III.B \"Selection of Primary Studies\", 1) Initial Search, p. 4217 (https://doras.dcu.ie/28925/): \"The last search on the platforms was conducted on the 28th of October, 2021.\"",
+      "search_end_note": "The included studies come from this search and one round of snowballing. The post-review reflection reports a later October 2021 to April 2023 search: 2,712 further records, 21 of which passed the original refinement. Those 21 are outside the review's included studies and outside the reference labels.",
       "files": [
         {
           "path": "Abgaz_2023/labels.csv",
@@ -90,8 +92,9 @@
       "included": 35,
       "stated_included": 35,
       "abstract_labels": 351,
-      "search_end_date": null,
-      "search_end_source": null,
+      "search_end_date": "2021-01",
+      "search_end_source": "Theobald 2021, Contemporary Educational Psychology, author manuscript, Method, \"Literature Search\" (https://osf.io/tf8nk): \"A systematic literature search was carried out ... in November 2018 and it was updated in January 2021.\"",
+      "search_end_note": "The review gives the month only. Read in the author manuscript; the published version was not accessible.",
       "files": [
         {
           "path": "Theobald_2021/labels.csv",
@@ -121,8 +124,9 @@
       "included": 37,
       "stated_included": 37,
       "abstract_labels": 725,
-      "search_end_date": null,
-      "search_end_source": null,
+      "search_end_date": "2020-06",
+      "search_end_source": "Toffalini et al. 2021, Behavior Research Methods, Method, \"Literature search and inclusion criteria\" (https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8516770/): \"Articles published from 2013 through June 2020 were reviewed.\"",
+      "search_end_note": "The review states the publication window it covered, not the date it ran the search; the end of that window is used.",
       "files": [
         {
           "path": "Toffalini_2021/labels.csv",
@@ -152,8 +156,9 @@
       "included": 52,
       "stated_included": 52,
       "abstract_labels": 721,
-      "search_end_date": null,
-      "search_end_source": null,
+      "search_end_date": "2017-04-08",
+      "search_end_source": "Tumkaya et al. 2018, bioRxiv 10.1101/247650 (version of 26 July 2018), Materials and Methods, \"Information sources and database search\", p. 4: \"This review was conducted by searching PubMed and Embase databases on 8th April 2017\".",
+      "search_end_note": "Read in the preprint; the published version was not accessible.",
       "files": [
         {
           "path": "Tumkaya_2018/labels.csv",

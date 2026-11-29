@@ -48,7 +48,10 @@ def test_the_shipped_references_are_pinned_and_hold_out_only_test_split_reviews(
     assert roles == {'Hanlon_2022': 'development', 'Abgaz_2023': 'held_out', 'Theobald_2021': 'held_out',
                      'Toffalini_2021': 'held_out', 'Tumkaya_2018': 'held_out'}
     assert all((key in TEST_SPLIT) == (role == 'held_out') for key, role in roles.items())
-    assert all(r['abstract_labels'] == r['records'] and r['search_end_date'] is None for r in synergy['reviews'])
+    assert all(r['abstract_labels'] == r['records'] and r['search_end_source'] for r in synergy['reviews'])
+    assert {r['key']: r['search_end_date'] for r in synergy['reviews']} == {
+        'Hanlon_2022': '2021-04-08', 'Abgaz_2023': '2021-10-28', 'Theobald_2021': '2021-01', 'Toffalini_2021': '2020-06',
+        'Tumkaya_2018': '2017-04-08'}
     files = [f for m in shipped.values() for f in evaluation.reference_files(m)]
     assert len(files) == 16 and all(len(f['sha256']) == 64 and f['bytes'] > 0 for f in files)
     assert set(yun['fields']['unevaluated']) == {'unit', 'time_point'}
@@ -62,7 +65,7 @@ def test_a_freeze_is_written_once_and_refuses_reviews_outside_its_purpose(tmp_pa
     record = evaluation.freeze(tmp_path / 'eval', 'reported', ['Held_2021'], reference, now=NOW,
                                search_end_dates={'Held_2021': {'date': '2020-06-30', 'source': 'Review methods, p. 3'}})
     assert record['reviews'] == [{'key': 'Held_2021', 'role': 'held_out', 'title': 'Held_2021', 'review_doi': '10.9/Held_2021',
-                                  'search_end_date': '2020-06-30', 'search_end_source': 'Review methods, p. 3'}]
+                                  'search_end_date': '2020-06-30', 'search_end_source': 'Review methods, p. 3', 'search_end_note': None}]
     assert record['extraction_split'] == 'TEST' and record['rules'] == evaluation.RULES and record['conclusion_rule'] is None
     assert evaluation.read_freeze(tmp_path / 'eval') == record
     with pytest.raises(FileExistsError):
@@ -75,6 +78,9 @@ def test_a_freeze_is_written_once_and_refuses_reviews_outside_its_purpose(tmp_pa
         evaluation.freeze(tmp_path / 'other', 'reported', ['Nope'], reference)
     with pytest.raises(ValueError, match='needs the source'):
         evaluation.freeze(tmp_path / 'other', 'reported', ['Held_2021'], reference, search_end_dates={'Held_2021': {'date': '2020-06-30'}})
+    month = evaluation.freeze(tmp_path / 'month', 'reported', ['Held_2021'], reference,
+                              search_end_dates={'Held_2021': {'date': '2020-06', 'source': 'Methods', 'note': 'Month only.'}})
+    assert (month['reviews'][0]['search_end_date'], month['reviews'][0]['search_end_note']) == ('2020-06', 'Month only.')
     with pytest.raises(ValueError, match='ISO date'):
         evaluation.freeze(tmp_path / 'other', 'reported', ['Held_2021'], reference,
                           search_end_dates={'Held_2021': {'date': 'June 2020', 'source': 'Methods'}})

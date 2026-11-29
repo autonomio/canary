@@ -90,9 +90,9 @@ def verify(manifest, root, reviews=None):
 
 def _date(value):
     try:
-        return date.fromisoformat(value).isoformat()
+        return date.fromisoformat(value).isoformat() if len(str(value)) == 10 else date.fromisoformat(f'{value}-01').isoformat()[:7]
     except (TypeError, ValueError):
-        raise ValueError(f'Search end date must be an ISO date: {value!r}') from None
+        raise ValueError(f'Search end date must be an ISO date or year and month: {value!r}') from None
 
 
 def freeze(folder, purpose, reviews, roots, *, search_end_dates=None, conclusion_rule=None, now=None):
@@ -114,11 +114,13 @@ def freeze(folder, purpose, reviews, roots, *, search_end_dates=None, conclusion
     dates = search_end_dates or {}
     chosen = []
     for key in reviews:
-        given = dates.get(key) or {}
-        chosen.append({'key': key, 'role': by_key[key]['role'], 'title': by_key[key]['title'],
-                       'review_doi': by_key[key]['review_doi'],
+        review = by_key[key]
+        given = dates.get(key) or {'date': review.get('search_end_date'), 'source': review.get('search_end_source'),
+                                   'note': review.get('search_end_note')}
+        chosen.append({'key': key, 'role': review['role'], 'title': review['title'], 'review_doi': review['review_doi'],
                        'search_end_date': _date(given['date']) if given.get('date') else None,
-                       'search_end_source': given.get('source') if given.get('date') else None})
+                       'search_end_source': given.get('source') if given.get('date') else None,
+                       'search_end_note': given.get('note') if given.get('date') else None})
     if any(r['search_end_date'] and not r['search_end_source'] for r in chosen):
         raise ValueError('Each search end date needs the source it was taken from')
     record = {'purpose': purpose, 'frozen_at': (now or datetime.now(timezone.utc)).isoformat(timespec='seconds'),

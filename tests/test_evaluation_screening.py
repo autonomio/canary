@@ -90,6 +90,15 @@ def test_included_studies_without_a_publication_date_are_listed_outside_the_retr
     assert result['retrieval']['denominator'] == '10 studies the reference review included, published on or before 2022-12-31'
 
 
+def test_a_month_search_end_keeps_studies_published_in_that_month_and_dates_come_from_the_manifest(tmp_path, frozen, monkeypatch):
+    manifest = evaluation.references()['synergy-plus']
+    manifest['reviews'][0].update(search_end_date='2021-01', search_end_source='Methods, p. 2', search_end_note='Month only.')
+    evaluation.freeze(tmp_path / 'eval', 'reported', ['Held_2021'], frozen, now=NOW)
+    result = screening.score(tmp_path / 'eval', frozen, 'Held_2021', saved(INCLUDED, {}))
+    assert (result['retrieval']['search_end_date'], result['retrieval']['search_end_note']) == ('2021-01', 'Month only.')
+    assert result['retrieval']['rate']['total'] == 11 and ids(result['retrieval']['after_search_end']) == ['w12']
+
+
 def test_ten_retrieved_eligible_records_with_one_excluded_and_one_unscreened_score_eight_of_ten(tmp_path, frozen):
     folder = freeze(tmp_path, frozen)
     decisions = {w: 'include' for w in INCLUDED[:8]} | {'w9': 'exclude'}

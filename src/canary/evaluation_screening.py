@@ -133,15 +133,16 @@ def score(folder, roots, key, saved, mode='coverage-guided'):
              f'this run retrieved', 'rate': wilson(len(cases['retained']), eligible), **cases}
     end = review.get('search_end_date')
     if end:
-        within = [r for r in included if r['published'] and r['published'] <= end]
+        within = [r for r in included if r['published'] and r['published'][:len(end)] <= end]
         retrieval = {'status': 'scored', 'search_end_date': end, 'search_end_source': review.get('search_end_source'),
+                     'search_end_note': review.get('search_end_note'),
                      'denominator': f'{len(within)} studies the reference review included, published on or before {end}',
                      'rate': wilson(sum(r['id'] in retrieved for r in within), len(within)),
                      'found': [_case(r, unavailable=r['id'] in unavailable) for r in within if r['id'] in retrieved],
                      'missed': [_case(r) for r in within if r['id'] not in retrieved],
                      'date_unknown': [_case(r, retrieved=r['id'] in retrieved) for r in included if not r['published']],
                      'after_search_end': [_case(r, published=r['published']) for r in included
-                                          if r['published'] and r['published'] > end]}
+                                          if r['published'] and r['published'][:len(end)] > end]}
     else:
         retrieval = {'status': 'pending', 'reason': 'The reference review has no documented search end date in this freeze.',
                      'rate': None}
