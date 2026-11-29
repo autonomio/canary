@@ -19,7 +19,7 @@ def researched(path):
     payload = seed(path)
     raw = json.loads((path/'investigation.json').read_text())
     raw['claims'][0]['kind'] = 'source_record'
-    raw['claim_links'] = []
+    raw.update(claim_links=[], studies=[], syntheses=[])
     for evidence in raw['evidence']: evidence['premise_claim_ids'] = []
     engine.write(path/'investigation.json', raw)
     (path/'download-receipts').mkdir()
@@ -589,6 +589,84 @@ class ScriptedExecution:
 
     def open(self, key, role, workspace, model, effort, shape, output, *args, **options):
         return ScriptedAudit(output, self.exit_code, self.writes)
+
+
+@pytest.mark.parametrize('omission', ['summary_claim', 'claims', 'evidence', 'evidence_links'])
+def test_research_completion_preserves_the_committed_investigation(tmp_path, monkeypatch, omission):
+    prepared(tmp_path)
+    path = tmp_path / 'investigation.json'
+    saved = engine.read(path)
+    original = path.read_bytes()
+    stub = dict(saved, scope_note='Full report saved in investigation.json.')
+    if omission in ('summary_claim', 'claims'):
+        stub.update(claims=[], evidence=[])
+    if omission == 'claims':
+        stub.update(executive_summary=[], gaps=[], residue=[])
+    if omission == 'evidence':
+        stub.update(evidence=[])
+    if omission == 'evidence_links':
+        stub.update(claims=[dict(saved['claims'][0], evidence_ids=[])])
+    shape = engine.protocol.investigation_schema()
+    jsonschema.validate(saved, shape)
+    jsonschema.validate(stub, shape)
+
+    def finish_with_stub(session, prompt):
+        engine.write(session.output, stub)
+
+    monkeypatch.setattr(ScriptedAudit, 'start', finish_with_stub)
+    monkeypatch.setattr(engine, 'refresh_committed_progress', lambda *args, **kwargs: None)
+    result, _ = engine._scientific_session(tmp_path, 'research', 'scripted-model', 'xhigh', 'Synthetic research',
+        shape, executable='scripted-codex', audit_timeout=None, execution=ScriptedExecution(0, ()),
+        run_key='synthetic', environment={}, round_index=None, resume_thread_id=None,
+        expected_backend=None, resume_archived=True)
+    assert path.read_bytes() == original
+    assert result == saved
+    assert engine.read(tmp_path / 'research-response.json') == stub
+    bound = engine.bind_payload(tmp_path)
+    assert bound['claims'][0]['id'] == 'C1'
+    assert bound['evidence'][0]['verbatims'][0]['id'] == 'W1-p0001'
+
+
+@pytest.mark.parametrize('mode', ['invalid', 'clarification', 'no_findings', 'saved_only'])
+def test_research_completion_validates_outputs_before_replacing_the_saved_file(tmp_path, monkeypatch, mode):
+    prepared(tmp_path)
+    path = tmp_path / 'investigation.json'
+    saved = engine.read(path)
+    if mode != 'saved_only':
+        saved.update(claims=[], evidence=[], gaps=[], residue=[])
+        engine.write(path, saved)
+    original = path.read_bytes()
+    final = dict(saved, executive_summary=[])
+    if mode == 'invalid':
+        final = dict(saved, scope_note='Synthetic invalid final response.')
+    if mode == 'clarification':
+        final['clarification'] = {'question': 'Which measure?', 'reason': 'The measure is unspecified.'}
+
+    def finish(session, prompt):
+        if mode != 'saved_only':
+            engine.write(session.output, final)
+
+    monkeypatch.setattr(ScriptedAudit, 'start', finish)
+    monkeypatch.setattr(engine, 'refresh_committed_progress', lambda *args, **kwargs: None)
+
+    def complete():
+        return engine._scientific_session(tmp_path, 'research', 'scripted-model', 'xhigh', 'Synthetic research',
+            engine.protocol.investigation_schema(), executable='scripted-codex', audit_timeout=None,
+            execution=ScriptedExecution(0, ()), run_key='synthetic', environment={}, round_index=None,
+            resume_thread_id=None, expected_backend=None, resume_archived=True)
+
+    if mode == 'invalid':
+        with pytest.raises(RuntimeError, match='executive summary referencing missing claims C1'):
+            complete()
+        assert path.read_bytes() == original
+    elif mode == 'saved_only':
+        assert complete()[0] == saved
+        assert path.read_bytes() == original
+    else:
+        assert complete()[0] == engine.read(path) == final
+        assert (tmp_path / 'research-saved-investigation.json').read_bytes() == original
+    if mode != 'saved_only':
+        assert engine.read(tmp_path / 'research-response.json') == final
 
 
 def run_research(tmp_path, monkeypatch, audit):

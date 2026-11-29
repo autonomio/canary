@@ -12,6 +12,7 @@ from . import bundle_encoding
 NAME = 'resolvent.json'
 CHECKSUM = '.resolvent.sha256'
 KEPT = ('analysis-imports.json', 'analysis-imports')
+RESEARCH_OUTPUTS = ('investigation.json', 'research-response.json', 'research-saved-investigation.json', 'research-receipt.json')
 LIMITATION = ('Only the research bundle, exact cited excerpts and source locators/hashes are retained. '
               'Full papers and complete extracted texts are temporary working data; '
               'their bytes cannot be reconstructed from this bundle alone.')
@@ -48,8 +49,11 @@ def manifest(workspace):
     value = json.loads(next(a['content'] for a in decoded['result']['artifacts']
                             if a['name'] == 'canary-bundle.json'))
     verify_recorded(value['specification'])
+    profile = decoded['method_metadata'].get('canary_view', {}).get('profile') or {}
+    research = profile.get('roles', {}).get('research', {})
+    outputs = [a for a in value['artifacts'] if a['path'] in RESEARCH_OUTPUTS] if research.get('research_output_note') else []
     value['artifacts'] = [{'path': NAME, 'bytes': (Path(workspace) / NAME).stat().st_size,
-                          'sha256': (Path(workspace) / CHECKSUM).read_text().strip()}]
+                          'sha256': (Path(workspace) / CHECKSUM).read_text().strip()}, *outputs]
     value['retention'] = result['method_metadata']['retention']
     value['limitations'] = list(dict.fromkeys([*value['limitations'], LIMITATION]))
     encoding = bundle_encoding.header(result)
@@ -121,7 +125,7 @@ def _retain(workspace):
                 view = dashboard.question_research_bundle(workspace, run)
                 appendix = methods.report(view, workspace, _sealed_inventory(workspace))
             review_history.bind(workspace, retained['id'], checksum, appendix)
-            _release(workspace)
+            _release(workspace, retained)
         return retained
     run_path = workspace / 'run.json'
     if run_path.is_file() and json.loads(run_path.read_text()).get('verification_failure'):
@@ -168,14 +172,16 @@ def _retain(workspace):
         (workspace / NAME).unlink()
         (workspace / CHECKSUM).unlink()
         raise
-    _release(workspace)
+    _release(workspace, retained)
     return retained
 
 
-def _release(workspace):
+def _release(workspace, retained):
     from . import review_history
+    kept = {a['path'] for a in retained['artifacts']}
+    kept.update((CHECKSUM, '.run-reservation', *KEPT, *review_history.DATABASE_FILES))
     for path in workspace.iterdir():
-        if path.name in (NAME, CHECKSUM, '.run-reservation', *KEPT) or path.name in review_history.DATABASE_FILES:
+        if path.name in kept:
             continue
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)

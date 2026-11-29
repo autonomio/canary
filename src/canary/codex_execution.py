@@ -87,6 +87,7 @@ class ExecutionReceipt(TypedDict, total=False):
     native_error: NativeError | None
     capacity_pauses: list[CapacityPause]
     response_retry: ResponseRetry | None
+    research_output_note: str
     turn_usage: list[dict]
     usage: dict
     thread_usage: dict

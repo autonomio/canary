@@ -28,6 +28,7 @@ import time
 import uuid
 
 import httpx
+from jsonschema import Draft202012Validator
 
 from .methods_search import paper_address, request_address
 from .api_client import endpoint
@@ -1193,6 +1194,55 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
         review=review)
 
 
+def _read_research_output(path, validator):
+    try:
+        output = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return None, "was missing"
+    except ValueError:
+        return None, "did not contain valid JSON"
+    error = next(validator.iter_errors(output), None)
+    if error is not None:
+        return None, f"failed investigation schema validation at {error.json_path} ({error.validator})"
+    claims = {claim["id"] for claim in output.get("claims", [])}
+    missing = {claim_id for summary in output.get("executive_summary", [])
+               for claim_id in summary["claim_ids"] if claim_id not in claims}
+    if missing:
+        return None, "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
+    return output, None
+
+
+def _drops_research_records(saved, response):
+    for records, links in (("claims", "evidence_ids"), ("evidence", "passage_ids")):
+        returned = {row["id"]: set(row[links]) for row in response.get(records, [])}
+        if any(row["id"] not in returned or not returned[row["id"]].issuperset(row[links])
+               for row in saved.get(records, [])):
+            return True
+    return bool(protocol.clarification_request(saved) and not response.get("claims")
+                and not protocol.clarification_request(response))
+
+
+def _complete_research(result_path, output_path, shape):
+    validator = Draft202012Validator(shape)
+    saved, saved_problem = _read_research_output(result_path, validator)
+    response, response_problem = _read_research_output(output_path, validator)
+    if response_problem:
+        if saved_problem:
+            return None, (f"Research output failed validation. {result_path.name} {saved_problem}. "
+                          f"{output_path.name} {response_problem}. Available outputs were preserved.")
+        return saved, f"Canary used the saved investigation because {output_path.name} {response_problem}."
+    if saved == response:
+        return saved, None
+    if saved is not None and _drops_research_records(saved, response):
+        return saved, "Canary used the saved investigation because the final response omitted recorded research."
+    note = None
+    if result_path.exists():
+        immutable_bytes(result_path.with_name("research-saved-investigation.json"), result_path.read_bytes())
+        note = "Canary used the final research response and preserved the differing saved investigation."
+    write(result_path, response)
+    return response, note
+
+
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
                         review=None):
@@ -1358,7 +1408,17 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             except (ValueError, OSError):
                 immutable_bytes(directory / "audit-incomplete-output.json", candidate.read_bytes())
                 candidate.unlink()
-        if output_path.exists():
+        if role == "research":
+            if exit_code:
+                raise RuntimeError("Research session failed to produce accepted final research. Available outputs and receipts were preserved" + detail)
+            result, note = _complete_research(result_path, output_path, shape)
+            if note:
+                receipt["research_output_note"] = note
+                write(directory / (role + "-receipt.json"), receipt)
+                invocation = dict(invocation, research_output_note=note)
+            if result is None:
+                raise RuntimeError(note)
+        elif output_path.exists():
             result = read(output_path)
             write(result_path, result)
         elif role == "audit" and (result_path).exists():
@@ -1375,7 +1435,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             write(result_path, result)
         else:
             raise RuntimeError("Research session failed to produce structured final research; partial files and receipts are preserved" + detail)
-        if exit_code and role in ("research", "correction"):
+        if exit_code and role == "correction":
             raise RuntimeError("Research session failed; existing partial investigation remains available" + detail)
         if role == "audit" and (exit_code or timed_out or not output_path.exists()):
             # Partial verdicts are preserved for inspection; none is accepted as an audit.
