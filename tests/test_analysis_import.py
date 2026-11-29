@@ -1,4 +1,6 @@
+import io
 import json
+import zipfile
 from types import SimpleNamespace
 
 import pytest
@@ -187,6 +189,14 @@ assert.match(verified,/Inputs match the study table except standard errors, whic
 assert.match(verified,/<p class="hint">SR1 · SE 100 · table: SD 0\.4<\/p>/);
 assert.equal(synthesisIssueText({kind:'import_input_mismatch',import_id:'A1',field:'time_point',imported:'6 months',study_result_id:'SR1',table:'24 hours'}),'Import A1 gives time point “6 months” for SR1; the study table has “24 hours”.');
 assert.equal(synthesisIssueText({kind:'duplicate_import_study',import_id:'A1',study_id:'S1',first:'SR1',study_result_id:'SR3'}),'Import A1 uses study S1 twice (SR1 and SR3).');
+const withheld={...graph, analysis_imports:[{...graph.analysis_imports[0], reproduction:[{model:'other',status:'not_recomputed',differences:[]}]}]};
+assert.match(synthesesHtml(withheld),/ · Not recomputed by Canary · stale/);
+const partial={...graph, analysis_imports:[{...graph.analysis_imports[0], reproduction:[{model:'inverse_variance_fixed',status:'incomplete',differences:[],unreported:['q']}]}]};
+assert.match(synthesesHtml(partial),/ · Partly checked by Canary · stale/);
+assert.equal(synthesisIssueText({kind:'import_not_recomputed',import_id:'A1',model:'dersimonian_laird_random',reason:'conflicting_inputs'}),'Import A1: Canary did not rerun the random-effects analysis because one study has inputs with different values.');
+assert.equal(synthesisIssueText({kind:'import_not_recomputed',import_id:'A1',model:'other',reason:'model'}),'Import A1: Canary did not rerun an analysis with another model because it reruns only inverse-variance fixed-effect and DerSimonian–Laird random-effects models.');
+assert.equal(synthesisIssueText({kind:'import_missing_variation',import_id:'A1',model:'inverse_variance_fixed',field:'i2'}),'Import A1 does not report I² for the fixed-effect analysis.');
+assert.equal(synthesisIssueText({kind:'invalid_import_input',import_id:'A1',study_result_id:'SR2'}),'Import A1 has an input for result SR2 without a finite estimate and a positive standard error.');
 ''')
 
 
@@ -234,6 +244,29 @@ def test_reports_of_one_study_with_different_values_stop_the_rerun():
     assert [c['status'] for c in found['reproduction']] == ['not_recomputed', 'not_recomputed']
 
 
+def flagged(data, results=RESULTS):
+    record = dict(data, id='A1', file_status='verified', **dict(checked(data, results), edition_status='found'))
+    return [(i['kind'], i.get('model'), i.get('reason') or i.get('field') or i.get('study_result_id'))
+            for i in analysis_import.issues([record]) if i['kind'] not in ('duplicate_import_study', 'import_input_mismatch')]
+
+
+def test_an_analysis_canary_does_not_fully_rerun_is_flagged_with_the_reason():
+    second = {'study_id': 'S1', 'study_result_id': 'SR3', 'estimate': 9, 'standard_error': 1}
+    assert flagged(analysis(inputs=[*analysis()['inputs'], second]), RESULTS + [measured('SR3', 'S1', '9')]) == [
+        ('import_not_recomputed', 'inverse_variance_fixed', 'conflicting_inputs'),
+        ('import_not_recomputed', 'dersimonian_laird_random', 'conflicting_inputs')]
+    other = dict(analysis()['analyses'][0], model='other')
+    assert flagged(analysis(analyses=[other])) == [('import_not_recomputed', 'other', 'model')]
+    fixed = dict(analysis()['analyses'][0], q=None, i2=None)
+    assert flagged(analysis(analyses=[fixed])) == [
+        ('import_missing_variation', 'inverse_variance_fixed', 'q'), ('import_missing_variation', 'inverse_variance_fixed', 'i2')]
+    broken = [dict(e, standard_error=0) for e in analysis()['inputs']]
+    assert flagged(analysis(inputs=broken, analyses=[analysis()['analyses'][0]])) == [
+        ('invalid_import_input', None, 'SR1'), ('invalid_import_input', None, 'SR2'),
+        ('import_not_recomputed', 'inverse_variance_fixed', 'no_valid_inputs')]
+    assert flagged(analysis()) == []
+
+
 def test_a_compacted_run_keeps_its_imports_and_accepts_new_ones(tmp_path, monkeypatch):
     from canary import compact_bundle, coverage_export, coverage_runtime as engine, dashboard, research_bundle, runs
     from test_research_bundle import completed
@@ -266,6 +299,15 @@ def test_a_compacted_run_keeps_its_imports_and_accepts_new_ones(tmp_path, monkey
     assert responses[0][0] == 201 and responses[0][1]['id'] == 'A2' and 'reproduction' in responses[0][1]
     assert [(i['id'], i['file_name'], i['inputs_match']['status']) for i in responses[1][1]['imports']] == [
         ('A1', 'before.json', 'mismatched'), ('A2', 'after.json', 'mismatched')]
+    archive = io.BytesIO()
+    research_bundle.archive(bundle, archive)
+    names = {f"{analysis_import.FOLDER}/{i['file_sha256']}.json" for i in responses[1][1]['imports']}
+    copied = tmp_path / 'copied'
+    with zipfile.ZipFile(archive) as zipped:
+        assert {analysis_import.FILE, *names} <= set(zipped.namelist())
+        zipped.extractall(copied)
+    reopened = dashboard.research_bundle(copied)['answer']['analysis_imports']
+    assert [(i['id'], i['file_status']) for i in reopened] == [('A1', 'verified'), ('A2', 'verified')]
 
 
 def test_reported_figures_are_compared_at_the_precision_they_were_reported():

@@ -6,7 +6,7 @@ from pathlib import Path
 import jsonschema
 
 from .coverage_runtime import now, read, write
-from .meta_analysis import MODELS
+from .meta_analysis import MODELS, REPORTED
 from .study_table import _outcome_name, _rows, _text, _unit
 
 FILE = 'analysis-imports.json'
@@ -71,6 +71,13 @@ def add(workspace, synthesis_ids, file_name, content, edition):
                   'edition': recorded, **data}
         write(workspace / FILE, [*imports, record])
     return record, True
+
+
+def stored_files(workspace):
+    """The import record and each stored analysis file, as paths relative to the run."""
+    workspace = Path(workspace)
+    names = [f"{FOLDER}/{r.get('file_sha256')}.json" for r in history(workspace)]
+    return [name for name in [FILE, *dict.fromkeys(names)] if (workspace / name).is_file()]
 
 
 def _stored(workspace, record):
@@ -185,12 +192,21 @@ def attach(bundle, graph):
 
 def issues(exported):
     """Each failed check of an import as a binding issue."""
+    from .synthesis import _valid
     found = []
     for record in exported:
         owner = {'import_id': record.get('id'), 'synthesis_id': record.get('synthesis_id')}
         found.extend({**m, **owner} for m in record['inputs_match']['mismatches'])
         found.extend({'kind': 'import_not_reproduced', **owner, 'model': c['model'], **gap}
                      for c in record['reproduction'] for gap in c['differences'])
+        found.extend({'kind': 'invalid_import_input', **owner, 'study_result_id': e.get('study_result_id')}
+                     for e in record.get('inputs', []) if not _valid(e))
+        for c in record['reproduction']:
+            if c['status'] == 'not_recomputed':
+                reason = 'conflicting_inputs' if c.get('conflicts') else 'model' if c['model'] not in REPORTED else 'no_valid_inputs'
+                found.append({'kind': 'import_not_recomputed', **owner, 'model': c['model'], 'reason': reason})
+            found.extend({'kind': 'import_missing_variation', **owner, 'model': c['model'], 'field': name}
+                         for name in c.get('unreported', []))
         found.extend({'kind': 'import_uses_changed_value', **owner, **change} for change in record['stale'])
         if record.get('file_status', 'verified') != 'verified':
             found.append({'kind': 'import_file_unverified', **owner, 'status': record['file_status']})

@@ -474,9 +474,14 @@ are kept when a finished run is compacted, and compacted runs accept new imports
 that the stored file still has its SHA-256 and runs the checks on that file; a missing or changed
 file, or an import whose study table edition the run does not have, is flagged. Reported figures
 are compared at the precision they were given, so 1.6 matches 1.614. Reproduced means Canary's own rerun of the inputs
-gives the reported figures. Stale names each input result that a later study table edition changed.
+gives the reported figures. An analysis Canary does not rerun is flagged with the reason: an
+input without a finite estimate and positive standard error, one study given different values, or a
+model other than inverse-variance fixed effect or DerSimonian–Laird random effects. A missing Q, I²
+or τ² is flagged too. Stale names each input result that a later study table edition changed.
 Imports are listed in `analysis_imports`, under the synthesis in the dashboard, and by
-`GET /api/runs/{key}/analyses`. Syntheses are kept in each study table edition.
+`GET /api/runs/{key}/analyses`. The full bundle ZIP carries `analysis-imports.json` and each
+stored file under `analysis-imports/`, including imports made after the run finished or was
+compacted. Syntheses are kept in each study table edition.
 A synthesis left unchanged after a result it uses changed is flagged with the result and fields
 that changed. Open **Syntheses** in the dashboard, run `canary syntheses RUN_KEY` or call
 `GET /api/runs/{key}/syntheses`.
