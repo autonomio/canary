@@ -38,12 +38,13 @@ RULES = {
         'paper': 'The same PubMed Central article, DOI or OpenAlex work.',
         'outcome': 'Outcome names equal after case folding and removing punctuation and repeated spaces.',
         'arm': 'Intervention and comparator names equal after the same normalisation as outcomes.',
-        'ambiguous': 'When one reference outcome or arm matches more than one Canary entry, or one Canary entry '
-                     'matches more than one reference entry, the pair is listed as ambiguous and not scored.',
+        'ambiguous': 'When one reference record matches more than one Canary result, or one Canary result matches '
+                     'more than one reference record, each such record is listed as ambiguous and not scored.',
         'duplicates': 'Reference records repeating the same article, outcome, intervention and comparator are listed '
                       'as duplicates and not scored.',
         'counts': 'Events and group sizes agree when the integers are equal.',
-        'measures': 'Means and standard deviations agree within half a unit in the last decimal the reference reports.',
+        'measures': 'Means agree within half a unit in the last decimal the reference reports.',
+        'not_compared': 'Standard deviations are not compared: Canary records one value and one denominator per group.',
         'reference_empty': 'A field the reference leaves empty is not scored; a value Canary gives for it is listed.',
         'missing': 'A field the reference gives and Canary does not is a missing value, counted apart from wrong '
                    'values.',
