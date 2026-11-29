@@ -420,7 +420,7 @@ def test_resumed_cleanup_keeps_working_files_if_the_appendix_is_damaged(tmp_path
     import sqlite3
     prepared(tmp_path)
     with monkeypatch.context() as patch:
-        patch.setattr(compact_bundle, '_release', lambda workspace: None)
+        patch.setattr(compact_bundle, '_release', lambda workspace, retained: None)
         compact_bundle.retain(tmp_path)
     with sqlite3.connect(tmp_path / review_history.NAME) as db:
         db.execute(change)

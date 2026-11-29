@@ -163,8 +163,6 @@ def schemas():
         'source_bytes_retained':B},
         ['source_id','reference','paragraphs','text_available','offset_verified','warning'],closed=False)
     receipt = typed(ExecutionReceipt)
-    receipt['properties']['research_output_note']['description'] = (
-        'Recorded when research outputs disagree or cannot be validated. Names the output used or why research stopped.')
     receipt['properties']['response_retry']['description'] = ('Correction receipts only. Null when the typed response was '
         'accepted as returned. Otherwise the response failed the checks verification applies; problem names every failure, the '
         'rejected response is kept as correction-rejected-response.json with this SHA-256, and the same session got one retry '
