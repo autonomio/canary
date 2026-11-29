@@ -210,6 +210,10 @@ def _archive(workspace: Path, target: str | Path | BinaryIO, review_store: Path 
             from . import methods
             appendix = methods.for_bundle(workspace, manifest, review_store)
             output.writestr('methods-appendix.json', json.dumps(appendix, ensure_ascii=False))
+        from . import analysis_import
+        for name in analysis_import.stored_files(workspace):
+            if name not in output.namelist():
+                output.write(workspace / name, name)
         review_history.archive(workspace, output, manifest, store=review_store)
 
 
