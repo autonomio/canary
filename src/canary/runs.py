@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .processes import FINALIZATION_TIMEOUT_SECONDS
 from .runtime_paths import data_root
 
 ROOT = data_root()
@@ -151,6 +152,13 @@ def register_finish(key: str, status: str = "done", bundle: str = "",
         if status != "done" or current.get("status") in _ACTIVE_STATUS:
             current["status"] = status  # failed/interrupted win; done defers to bundle
         current["ended_at"] = recorded_end or utcnow()
+        if status == FINALIZATION_TIMED_OUT:
+            current.update(ended_at=utcnow(), duration_seconds=None, timing_source='registry',
+                           failure=f'Processing after an audit or correction exceeded {FINALIZATION_TIMEOUT_SECONDS} seconds. '
+                                   'Saved evidence remains available.')
+            start = _timestamp(current.get('started_at'))
+            if start:
+                current['duration_seconds'] = (_timestamp(current['ended_at']) - start).total_seconds()
         current["ended_at_estimated"] = False
         if container:
             current["container"] = container
@@ -358,8 +366,9 @@ def parse_bundle(bundle: str | Path) -> dict:
     return record
 
 
-_ACTIVE_STATUS = {'indexing_local_text', None, "", "unknown", "started", "starting", "running", "in_progress", "paused", "cancelling", "planning", "researching", "reading", "acquiring", "auditing", "correcting"}
-_FAILURE_STATUS = {"failed", "interrupted", "cancelled", "provider_blocked", "invalid_input"}
+_ACTIVE_STATUS = {'indexing_local_text', None, "", "unknown", "started", "starting", "running", "in_progress", "paused", "cancelling", "planning", "researching", "reading", "acquiring", "auditing", "correcting", "finalizing"}
+FINALIZATION_TIMED_OUT = "finalization_timed_out"
+_FAILURE_STATUS = {"failed", "interrupted", "cancelled", "provider_blocked", "invalid_input", FINALIZATION_TIMED_OUT}
 _LOG_FIELDS = ("started_at", "ended_at", "duration_seconds", "papers_covered", "papers_acquired", "answered",
                "input_tokens", "output_tokens", "cached_tokens", "timing_source",
                "ended_at_estimated", "papers_core", "papers_supporting", "target_papers", "audit_status", "preview_suspected_sources")
@@ -591,14 +600,19 @@ def log_rows(path: str | Path = REGISTRY, root: str | Path = ROOT) -> list[dict]
         parsed = (row if row.get('retention', {}).get('mode') == 'bundle_only' else
                   parse_bundle(bundle) if bundle and bundle.is_dir() else {})
         entry = {key: row.get(key) for key in ("key", "name", "kind", "status")}
-        if parsed.get("kind") == "question":
-            known_failure = row.get("status") in _FAILURE_STATUS and parsed.get("status") in _ACTIVE_STATUS
-            entry["status"] = row.get("status") if known_failure else parsed.get("status", row.get("status"))
+        known_failure = parsed.get("kind") == "question" and (
+            row.get("status") == FINALIZATION_TIMED_OUT or
+            row.get("status") in _FAILURE_STATUS and parsed.get("status") in _ACTIVE_STATUS)
+        if parsed.get("kind") == "question" and not known_failure:
+            entry["status"] = parsed.get("status", row.get("status"))
         entry["model"] = parsed.get("model", row.get("model"))
         entry["reasoning_effort"] = parsed.get("reasoning_effort", row.get("reasoning_effort"))
         entry.update({field: parsed.get(field, row.get(field)) for field in _LOG_FIELDS})
-        if parsed.get("kind") == "question" and row.get("status") in _FAILURE_STATUS and parsed.get("status") in _ACTIVE_STATUS:
+        if known_failure:
             entry["ended_at"] = row.get("ended_at")
+        if row.get("status") == FINALIZATION_TIMED_OUT:
+            entry.update(duration_seconds=row.get("duration_seconds"), timing_source=row.get("timing_source"),
+                         ended_at_estimated=False)
         entry["audit_status"] = settled_audit_status(entry["status"], entry["audit_status"])
         if entry["ended_at_estimated"] and not row.get("ended_at_estimated") and _timestamp(row.get("ended_at")):
             entry.update(ended_at=row["ended_at"], ended_at_estimated=False, duration_seconds=None)

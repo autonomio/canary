@@ -150,6 +150,8 @@ def schemas():
         'model capacity; the run keeps its status. Null otherwise. The role receipt keeps every pause as capacity_pauses.')
     run['properties']['status']['description'] = ('Run status. needs_clarification is terminal: the researcher stopped because the question '
         'cannot be researched as asked, and clarification holds its question for a person; nothing was audited. '
+        'finalizing means Canary is processing a completed audit or correction or saving the bundle. '
+        'finalization_timed_out is terminal and committed evidence remains accessible. '
         'failed means the run could not complete; failure holds the recorded reason.')
     run['properties']['failure']['description'] = 'Recorded reason the run stopped before completing (an error or a cancellation), verbatim. Null when none was recorded.'
     run['properties']['input_tokens']['description'] = 'Total input, including cached input. Null means unavailable.'

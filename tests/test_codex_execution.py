@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -745,6 +746,122 @@ def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_hist
             assert all(c['params']['model']=='gpt-6.1-sol' for c in recorded if c['method']=='thread/start')
     finally:
         server.shutdown();server.server_close();thread.join(5)
+
+
+@pytest.mark.parametrize('stall', ['audit-binding', 'after-export'])
+def test_worker_times_out_after_audit_and_keeps_saved_evidence(native, monkeypatch, capsys, stall):
+    from canary import mcp_server
+    from test_corrections import audit_for, prepared
+
+    pool, home, root = native
+    fixture = root / 'fixture'
+    fixture.mkdir()
+    payload, _ = prepared(fixture, rounds=0)
+    files = ('question-plan.json', 'selection.json', 'reviewed-papers.json', 'papers/W1.txt',
+             'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
+    engine.write(home / 'scripted.json', {
+        'research': [{'files': {name: (fixture / name).read_text() for name in files},
+                      'response': engine.read(fixture / 'investigation.json')}],
+        'audit': [{'response': audit_for(payload)}],
+    })
+    worker_code = """
+from pathlib import Path
+from runpy import run_module
+import sys
+from canary import processes
+
+processes.FINALIZATION_TIMEOUT_SECONDS = 2
+from canary import audit_validation, coverage_export
+
+stall = sys.argv.pop(3)
+workspace = Path(sys.argv[2])
+def stop_here():
+    (workspace / 'synthetic-stall').touch()
+    while True:
+        pass
+
+if stall == 'audit-binding':
+    audit_validation.bind = lambda *args, **kwargs: stop_here()
+else:
+    export = coverage_export.export_bundle
+    def export_then_stall(path):
+        result = export(path)
+        if result['run']['status'] == 'answered':
+            stop_here()
+        return result
+    coverage_export.export_bundle = export_then_stall
+run_module('canary.research_bundle', run_name='__main__')
+"""
+    spawn = subprocess.Popen
+    workers = []
+
+    def launch(argv, **kwargs):
+        env = kwargs.get('env') or {}
+        if 'CANARY_RUN_SPEC' not in env:
+            return spawn(argv, **kwargs)
+        worker = spawn([sys.executable, '-c', worker_code, env['CANARY_RUN_SPEC'], env['OUT'], stall], **kwargs)
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(subprocess, 'Popen', launch)
+    monkeypatch.setattr(runs, 'FINALIZATION_TIMEOUT_SECONDS', 2, raising=False)
+    server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth = pool.auth
+    supervisor.execution = pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    try:
+        with httpx.Client(base_url=base, timeout=10, trust_env=False) as client:
+            started = client.post('/api/runs', json={'spec': {'question': 'Synthetic fixture question?',
+                'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': 0}}}).raise_for_status().json()
+            path = '/api/runs/' + started['key']
+            workspace = Path(started['bundle'])
+            eventually(lambda: (workspace / 'synthetic-stall').is_file())
+            progress = client.get(path).raise_for_status().json()
+            assert progress['live'] and progress['status'] == 'finalizing', progress
+            assert progress['can_cancel'] == (stall == 'audit-binding')
+            evidence = {name: (workspace / name).read_bytes()
+                        for name in ('answer.json', 'papers/W1.txt', 'rounds/000/audit-response.json')}
+
+            def timed_out():
+                row = client.get(path).raise_for_status().json()
+                return row if row['status'] == 'finalization_timed_out' else None
+
+            row = eventually(timed_out)
+            assert row['live'] is False and row['can_cancel'] is False
+            assert workers[0].wait(timeout=5) == -signal.SIGALRM
+            assert 'exceeded 2 seconds' in row['failure']
+            assert evidence == {name: (workspace / name).read_bytes() for name in evidence}
+            view = client.get(path + '/research').raise_for_status().json()
+            assert view['live'] is False and view['research']['answer']['references']
+            assert view['research']['run']['status'] == row['status']
+            logged, = client.get('/api/log').raise_for_status().json()['runs']
+            assert (logged['status'], logged['ended_at']) == (row['status'], row['ended_at'])
+            contract = client.get('/openapi.json').raise_for_status().json()
+            jsonschema.validate(row, mcp_server.tool_catalog(contract)['canary_run']['tool'].outputSchema)
+
+        capsys.readouterr()
+        monkeypatch.setenv('CANARY_API_URL', base)
+        assert cli.main(['runs', 'show', started['key']]) == 0
+        assert json.loads(capsys.readouterr().out)['failure'] == row['failure']
+        run_dashboard(root, {'progress': progress, 'row': row}, """
+assert.ok(active(graph.progress));
+assert.equal(statusInfo(graph.progress)[1], 'Finalizing');
+assert.ok(!active(graph.row));
+assert.equal(statusInfo(graph.row)[1], 'Finalization timed out');
+assert.match(statusInfo(graph.row)[2], /Saved evidence remains available/);
+""")
+    finally:
+        for worker in workers:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait(timeout=5)
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
 
 
 @pytest.mark.parametrize('retry_fixes',[True,False],ids=['retry_accepted','retry_still_invalid'])
