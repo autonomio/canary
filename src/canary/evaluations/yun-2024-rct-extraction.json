@@ -1,0 +1,43 @@
+{
+  "id": "yun-2024-rct-extraction",
+  "version": "1bc768d",
+  "kind": "extraction",
+  "name": "Yun et al. 2024 annotated RCT outcomes",
+  "source": {
+    "repository": "https://github.com/hyesunyun/llm-meta-analysis",
+    "tag": null,
+    "commit": "1bc768d4d098c727c9866eeff909297c38a3e84c",
+    "doi": null,
+    "doi_version": null,
+    "package": null,
+    "licence": "Apache-2.0 (repository licence; no separate data licence)",
+    "citation": "Yun HS, Pogrebitskiy D, Marshall IJ, Wallace BC. Automatically Extracting Numerical Results from Randomized Controlled Trials with Large Language Models. MLHC 2024. arXiv:2405.01686",
+    "pinned_commit_date": "2024-09-04"
+  },
+  "assembled": "Each record names a PubMed Central article, an outcome, an intervention and a comparator, with events and group size per arm for binary outcomes or mean, standard deviation and group size per arm for continuous outcomes. Two annotators labelled each record independently and settled differences by consensus. An empty value means the annotators found no value in the article text. The records state no units and no time point; the annotators took the primary time point, else the last one.",
+  "inspect": "https://github.com/hyesunyun/llm-meta-analysis/tree/1bc768d4d098c727c9866eeff909297c38a3e84c/evaluation/data",
+  "split": "Records marked DEV are for development and records marked TEST are held out, as the dataset assigns them.",
+  "fields": {
+    "evaluated": [
+      "outcome",
+      "arm",
+      "events",
+      "group_size",
+      "mean",
+      "standard_deviation"
+    ],
+    "unevaluated": {
+      "unit": "The reference records no units.",
+      "time_point": "The reference records no time point."
+    }
+  },
+  "files": [
+    {
+      "path": "evaluation/data/annotated_rct_dataset.json",
+      "sha256": "21e67aefb54a8d45009a602854faf0992daa9e8195b88845e00a2a84df127129",
+      "bytes": 664361
+    }
+  ],
+  "exposure": "The annotation file is public from its first commit to the repository, f326ceb on 2024-03-18.",
+  "answers_public_since": "2024-03-18"
+}

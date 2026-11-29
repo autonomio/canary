@@ -1,0 +1,58 @@
+# Evaluation against reference reviews
+
+An evaluation measures how often Canary finds the studies a published review included, keeps them at screening and copies their results correctly. Canary is scored against reference sets labelled by other people. The [code regression suite](../evalpack/README.md) is a separate check on Canary's own software.
+
+## Reference sets
+
+Each reference set is pinned by commit and file hash in a manifest shipped with Canary under `src/canary/evaluations/`. The manifest records the source, licence, how the labels were assembled, where to inspect them and the date the answers became public.
+
+**Screening: SYNERGY+ 3.0.** The [SYNERGY+ dataset](https://github.com/asreview/synergy-dataset/tree/synergy_plus_v3.0) holds the records each published systematic review screened, keyed by OpenAlex work. `label_included` marks the records the review included after full-text screening. `label_abstract_included` marks the records that passed title and abstract screening, where the source data recorded that stage. The pin is tag `synergy_plus_v3.0` (commit `d6c46f3`), Dataverse doi:10.34894/DDCVCV version 3.0 and the `synergy-dataset==2.2` package. The labels are CC0.
+
+| Review | Role | Records | Included | Field |
+| --- | --- | ---: | ---: | --- |
+| Hanlon_2022 | development | 206 | 16 | Frailty in rheumatoid arthritis |
+| Abgaz_2023 | held out | 733 | 33 | Monolith decomposition into microservices |
+| Theobald_2021 | held out | 351 | 35 | Self-regulated learning training |
+| Toffalini_2021 | held out | 725 | 37 | Dyslexia treatment |
+| Tumkaya_2018 | held out | 721 | 52 | Drosophila short-term memory genetics |
+
+Included counts are the records marked `label_included = 1` in each label file, which is what is scored. Abgaz_2023's `metadata.json` states 34; its label file marks 33. Each held-out review is in the dataset's own test split, and each has title and abstract labels for every record. The development review is used to build and check the scorers; reported results use held-out reviews only.
+
+**Extraction: Yun et al. 2024.** The [annotated RCT outcomes](https://github.com/hyesunyun/llm-meta-analysis/tree/1bc768d4d098c727c9866eeff909297c38a3e84c/evaluation/data) name a PubMed Central article, an outcome, an intervention and a comparator. They give events and group size per arm for binary outcomes, or mean, standard deviation and group size for continuous outcomes. Two annotators labelled each record independently and settled differences by consensus. Records marked `DEV` are for development and records marked `TEST` are held out. The records state no units or time points, so those fields are reported as unevaluated. The pin is commit `1bc768d`.
+
+## Freezing an evaluation
+
+An evaluation is frozen before any run is scored. `canary.evaluation.freeze` writes `freeze.json` once into the evaluation's folder and refuses to overwrite it. The freeze holds:
+
+- its purpose, development or reported, and the reviews in scope; a reported evaluation accepts held-out reviews only;
+- the full reference manifests, so a later manifest change leaves the frozen scope as it was;
+- each review's search end date with the source it was taken from;
+- the scoring rules below, and the rule for comparing conclusions between selection modes;
+- the extraction split: `DEV` for development, `TEST` for reported evaluations.
+
+Freezing checks the local copy of each reference against its pinned hashes. The freeze carries a SHA-256 of its contents, and reading it back refuses a file edited after freezing.
+
+## Scoring rules
+
+**Screening.** Canary retains a record when it includes it at screening or selects it for full-text review. Against `label_included`, the score is how many studies the reference review finally included that Canary retained, out of those Canary retrieved. A record retained and later excluded after reading still counts as retained at screening. Against `label_abstract_included`, Canary's decisions are compared with the title and abstract decisions where the reference records them. Deferred records and records without a decision are counted as unscreened. Rates carry a Wilson 95% interval.
+
+**Retrieval.** Retrieval is measured against the studies the reference review included that were published on or before its search end date. SYNERGY+ records no search dates, so each date comes from the review's methods section and is cited in the freeze. A review without a documented date has no retrieval score. Included studies Canary found but could not obtain are reported apart from studies it never found.
+
+**Extraction.** A Canary result is matched to a reference record by paper, then outcome, then arm, before any number is compared. Outcome and arm names match when they are equal after case folding and removing punctuation and repeated spaces. A reference entry that matches more than one Canary entry, or the reverse, is listed as ambiguous and not scored. Reference records repeating the same article, outcome, intervention and comparator are listed as duplicates and not scored. Events and group sizes agree when the integers are equal. Means and standard deviations agree within half a unit in the last decimal the reference reports. A field the reference leaves empty is not scored, and a value Canary gives for it is listed. A value the reference gives and Canary omits is a missing value, counted apart from wrong values.
+
+**Comparing selection modes.** The comparison of coverage-guided and screen-all selection waits for the screen-all mode in [#223](https://github.com/autonomio/canary/issues/223). The rule for what counts as a material change in the conclusion is recorded in the freeze before either mode runs.
+
+## Keeping the answers out of the run
+
+`canary.evaluation.isolation` lists the ways reference answers could reach a run:
+
+- `reference_reachable`: a local reference copy sits inside the run's workspace or Canary's data root;
+- `reference_file_in_run`: a workspace file is byte-identical to a pinned reference file;
+- `reference_labels_in_run`: a workspace text file carries the reference's label columns as a CSV or TSV header or a JSON key, such as `label_included,` or `"intervention_events":`;
+- `answer_in_input`: a run input (`research.yaml`, `run-spec.json`, `compile-report.json`) names a record the reference included or passed at screening, by OpenAlex work, DOI or PubMed Central identifier.
+
+Records Canary retrieves itself name included studies by design, so they are not checked for identifiers. The identifiers are read only from reference files that still match the hashes frozen with the evaluation; a changed file stops the check.
+
+## Exposure to model training data
+
+Each published review lists its included studies, so those answers are public from the review's publication date: Tumkaya_2018 from 2018-08-02, Toffalini_2021 from 2021-03-10, Theobald_2021 from 2021-05-15, Hanlon_2022 from 2022-09-20 and Abgaz_2023 from 2023-06-23. The pinned SYNERGY+ label files date from 2026-08-27 at the latest. The Yun et al. annotation file is public from its first commit on 2024-03-18. These dates establish when the answers became public. They cannot establish whether a model saw them during training.
