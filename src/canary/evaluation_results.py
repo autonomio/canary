@@ -5,6 +5,7 @@ from importlib.resources import files
 import json
 from pathlib import Path
 
+from . import compact_bundle
 from .evaluation import read_freeze
 from .evaluation_extraction import run_results, score as extraction_score
 from .evaluation_screening import compare, run_record, score as screening_score
@@ -39,6 +40,11 @@ def configuration_from(recorded, report):
 def configuration(bundle):
     """The research settings a run used: tool and version, model, reasoning effort, prompt template and engine."""
     bundle = Path(bundle)
+    if not (bundle / 'compile-report.json').is_file() and compact_bundle.exists(bundle):
+        kept = compact_bundle.evaluation_input(bundle, 'research')
+        if kept is None:
+            raise ValueError('This run was retained without its research settings')
+        return kept['configuration'], kept['prompt_sha256']
     recorded = next((s['configuration'] for s in sessions(bundle) if s['configuration']['role'] == 'research' and s['round'] is None), None)
     if recorded is None:
         raise ValueError('The run saved no research session receipt')
@@ -48,6 +54,23 @@ def configuration(bundle):
     if missing:
         raise ValueError('The run does not record ' + ', '.join(missing))
     return found, recorded['prompt_sha256']
+
+
+def inputs(bundle):
+    """What a finished run keeps for scoring once its working files are released: each part, or None when the run lacks it."""
+    def kept(read, *names):
+        if not all((Path(bundle) / name).is_file() for name in names):
+            return None
+        try:
+            return read(bundle)
+        except ValueError:
+            return None
+
+    def research(path):
+        found, prompt = configuration(path)
+        return {'configuration': found, 'prompt_sha256': prompt}
+    return {'version': 1, 'screening': kept(run_record, 'candidates.jsonl', 'paper-selection.json'),
+            'extraction': kept(run_results, 'answer.json'), 'research': kept(research, 'compile-report.json')}
 
 
 def _limits(record, screening, comparisons):

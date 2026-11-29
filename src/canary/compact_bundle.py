@@ -89,6 +89,11 @@ def record(workspace):
     return read(workspace)['method_metadata']['canary_record']
 
 
+def evaluation_input(workspace, part):
+    """One evaluation input this run kept when its working files were released, or None when it kept none."""
+    return (read(workspace)['method_metadata'].get('evaluation_inputs') or {}).get(part)
+
+
 def retain(workspace):
     """Called only for a newly reserved API worker, after its final inventory seal.
 
@@ -110,7 +115,7 @@ def _sealed_inventory(workspace):
 
 
 def _retain(workspace):
-    from . import bundle_connectors, dashboard, methods, review_history, runs
+    from . import bundle_connectors, dashboard, evaluation_results, methods, review_history, runs
     if exists(workspace):
         retained = manifest(workspace)
         if (workspace / '.run-reservation').is_file():
@@ -145,6 +150,7 @@ def _retain(workspace):
     retention = {'mode': 'bundle_only', 'source_bytes_retained': False,
                  'verbatim_retained': True, 'limitation': LIMITATION}
     contribution['method_metadata'].update(retention=retention, canary_view=saved,
+        evaluation_inputs=evaluation_results.inputs(workspace),
         canary_record=dict(parsed, log_files=[], retention=retention, research_summary=summary))
     contribution['result']['limitations'] = [line for line in contribution['result']['limitations']
         if not line.startswith('Preserve the accompanying neutral bundle archive')]

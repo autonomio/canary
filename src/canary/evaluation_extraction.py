@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 
+from . import compact_bundle
 from .evaluation import read_freeze, verify
 from .evaluation_screening import wilson
 from .research_spec import digest
@@ -57,7 +58,13 @@ def _keys(reference):
 
 def run_results(bundle):
     """The study results a run saved, with the papers, outcome, unit, time point and named groups of each."""
-    graph = json.loads((Path(bundle) / 'answer.json').read_text(encoding='utf-8'))
+    bundle = Path(bundle)
+    if not (bundle / 'answer.json').is_file() and compact_bundle.exists(bundle):
+        kept = compact_bundle.evaluation_input(bundle, 'extraction')
+        if kept is None:
+            raise ValueError('This run was retained without its study results as saved, so extraction cannot be scored')
+        return kept
+    graph = json.loads((bundle / 'answer.json').read_text(encoding='utf-8'))
     references = {r.get('id'): r for r in _rows(graph.get('references'))}
     outcomes = {o.get('id'): o.get('name') for o in _rows(graph.get('protocol_outcomes'))}
     groups = {s.get('id'): {g.get('id'): _text(g.get('description')) for g in _rows(s.get('groups'))} for s in _rows(graph.get('studies'))}

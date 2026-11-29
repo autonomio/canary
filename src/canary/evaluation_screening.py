@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import zipfile
 
+from . import compact_bundle
 from .evaluation import read_freeze, verify
 from .research_spec import digest
 
@@ -43,6 +44,11 @@ def _rows(value):
 def run_record(bundle):
     """The retrieved records, screening decisions, full-text selections and unobtainable reports a run saved."""
     bundle = Path(bundle)
+    if not (bundle / 'candidates.jsonl').is_file() and compact_bundle.exists(bundle):
+        kept = compact_bundle.evaluation_input(bundle, 'screening')
+        if kept is None:
+            raise ValueError('This run was retained without its retrieved records, so retrieval and screening cannot be scored')
+        return kept
     retrieved = []
     with (bundle / 'candidates.jsonl').open(encoding='utf-8') as stream:
         for line in stream:
