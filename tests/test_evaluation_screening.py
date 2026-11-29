@@ -118,9 +118,19 @@ def test_a_record_kept_for_full_text_and_excluded_after_reading_is_retained_at_s
     assert ids(result['screening']['retained']) == ['w1', 'w2'] and result['screening']['retained'][0]['selected_for_review']
     assert ids(result['retrieval']['after_search_end']) == ['w12'] and result['retrieval']['rate']['total'] == 11
     stage = result['abstract_screening']
-    assert (stage['agree_include'], stage['agree_exclude'], stage['canary_exclude_reference_include']) == (['w2', 'w20'], ['w21'], ['w1'])
-    assert (stage['compared'], stage['unlabelled'], stage['agreement']['rate']) == (4, 1, 0.75)
+    assert (stage['agree_include'], stage['agree_exclude'], stage['canary_exclude_reference_include']) == (['w1', 'w2', 'w20'], ['w21'], [])
+    assert (stage['compared'], stage['unlabelled'], stage['agreement']['rate']) == (4, 1, 1.0)
     assert result['outside_reference'] == {'retrieved': 1, 'retained': ['w50']}
+
+
+def test_a_record_selected_for_full_text_passed_title_and_abstract_whatever_it_later_recorded(tmp_path, frozen):
+    folder = freeze(tmp_path, frozen)
+    decisions = {'w1': 'defer', 'w2': 'exclude', 'w3': 'exclude', 'w21': 'defer'}
+    stage = screening.score(folder, frozen, 'Held_2021', saved(['w1', 'w2', 'w3', 'w21'], decisions, selected=['w1', 'w3', 'w21'],
+                                                               unavailable=['w1']))['abstract_screening']
+    assert (stage['agree_include'], stage['canary_exclude_reference_include'], stage['canary_include_reference_exclude']) == (
+        ['w1', 'w3'], ['w2'], ['w21'])
+    assert (stage['compared'], stage['unscreened']) == (4, 0)
 
 
 def test_modes_are_compared_only_on_the_same_records_and_conclusions_wait_for_screen_all(tmp_path, frozen):

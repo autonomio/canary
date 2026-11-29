@@ -160,7 +160,7 @@ def score(folder, roots, key, saved, mode='coverage-guided'):
         if row['abstract_included'] is None:
             unlabelled += 1
             continue
-        verdict = (decisions.get(row['id']) or {}).get('decision')
+        verdict = 'include' if row['id'] in selected else (decisions.get(row['id']) or {}).get('decision')
         if verdict not in ('include', 'exclude'):
             undecided += 1
             continue

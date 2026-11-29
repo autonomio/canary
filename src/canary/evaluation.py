@@ -23,8 +23,10 @@ RULES = {
                  'retrieved is retained when Canary includes it at screening or selects it for full-text review. A '
                  'retained record Canary later excludes after reading is still retained at screening.',
         'abstract': 'Where the reference records title and abstract decisions (label_abstract_included), each '
-                    'retrieved record Canary decided is compared with that decision. Reviews or records without the '
-                    'label are left out of this comparison and counted.',
+                    'retrieved record Canary decided is compared with that decision. A record Canary selected for '
+                    'full-text review passed its title and abstract screening, whatever it later recorded after '
+                    'reading or failing to obtain the report. Reviews or records without the label are left out of '
+                    'this comparison and counted.',
         'retained': ['include'],
         'unscreened': ['defer', 'no decision'],
         'interval': {'method': 'wilson', 'level': 0.95}},
