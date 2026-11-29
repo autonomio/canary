@@ -41,11 +41,15 @@ class ExecutionFinished(ExecutionFinish):
     key: str
 
 
-class NativeError(TypedDict):
+class NativeErrorFields(TypedDict):
     code: str | None
     message: str | None
-    category: Literal['transient_provider_capacity', 'unclassified']
+    category: Literal['transient_provider_capacity', 'biological_safety', 'unclassified']
     same_run_retryable: bool
+
+
+class NativeError(NativeErrorFields, total=False):
+    phase: Literal['research', 'audit', 'correction']
 
 
 class CapacityPause(TypedDict):

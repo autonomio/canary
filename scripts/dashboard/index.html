@@ -2245,6 +2245,16 @@
       function diagnoseRun(row, logs) {
         // The native session's terminal error is recorded by the run API itself.
         const native = row.native_error;
+        if (native?.code === "bio_policy") {
+          return {
+            title: "Stopped by the provider’s biological safety policy",
+            explanation: "The specific trigger is unknown.",
+            next: "Canary recorded a non-retryable stop for this run.",
+            source: "timeline",
+            recorded: "the native Codex session",
+            text: [native.code, native.phase].filter(Boolean).join(" · "),
+          };
+        }
         if (native) {
           const capacity = native.category === "transient_provider_capacity";
           return {
@@ -3817,6 +3827,9 @@
     const roles=d.profile?.roles || {};
     return ['research','audit'].filter(role=>roles[role]?.native_error).map(role=>{
       const e=roles[role].native_error, capacity=e.category==='transient_provider_capacity';
+      if (e.code==='bio_policy') {
+        return `<details class="coverage" open data-detail="native-error-${role}"><summary>Stopped by the provider’s biological safety policy · ${esc(e.phase || role)}</summary><p>The specific trigger is unknown.</p></details>`;
+      }
       const pauses=Array.isArray(roles[role].capacity_pauses) ? roles[role].capacity_pauses : [], paused=Math.round(pauses.reduce((sum,p)=>sum+pauseSeconds(p),0)*1000)/1000;
       return `<details class="coverage" open data-detail="native-error-${role}"><summary>${capacity ? 'Model capacity unavailable' : 'Native Codex error'} · ${esc(role)}${e.code ? ` · <code>${esc(e.code)}</code>` : ''}</summary>${e.message ? `<pre class="search-query">${esc(e.message)}</pre>` : ''}<p>${capacity ? 'Native Codex reported transient provider capacity. This is not a scientific refusal or a research error.' : 'Recorded by the native Codex session. Canary does not classify this code.'}</p><p class="hint">${e.same_run_retryable ? `For this error Canary pauses the role and resumes the same native session on the same model and account, up to a bound per role. Recorded pauses: ${pauses.length} (${esc(paused)} s). Repeat these settings to start a new run with the same saved model and settings; this run keeps its committed sources.` : 'Canary does not retry a scientific role within this run. Repeat these settings to start a new run with the same saved model and settings; this run keeps its committed sources.'}</p></details>`;
     }).join('');

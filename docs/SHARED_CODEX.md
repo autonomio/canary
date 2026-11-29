@@ -68,10 +68,11 @@ A later service starts a new backend for new work, not an automatic research ret
 
 A failed role's receipt records `native_error` from the native session's final
 `task_complete` event; `codex exec --json` prints only its message. `code` is the
-verbatim `codex_error_info` and `message` is bounded and redacted. `server_overloaded`
-is `transient_provider_capacity`, not a scientific refusal or research error; other
-codes stay `unclassified`. The run API reports the research role's error, and
-`/research` keeps each role's under `profile.roles`.
+verbatim `codex_error_info`. `bio_policy` is classified as `biological_safety` and
+keeps the scientific `phase` when recorded, with a fixed message. The specific trigger
+is unknown. Other messages are bounded and redacted. `server_overloaded` is
+`transient_provider_capacity`; remaining codes stay `unclassified`. The run API
+reports the research role's error, and `/research` keeps each role's under `profile.roles`.
 
 `same_run_retryable` is true only for `server_overloaded`. When a turn fails with it,
 the API keeps the role's session registered and pauses for 30 s, doubling each time,
