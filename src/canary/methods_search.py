@@ -87,7 +87,7 @@ def searches(workspace: Path | None, progress: dict, plan: Iterable[dict] = (), 
             incomplete_logs.add(name)
         if incomplete and warnings is not None:
             warnings.append(f'Some requests in {name} could not be read. Counts from these receipts may be incomplete.')
-    keys = ('round', 'page', 'requested_at', 'status', 'matched', 'retrieved', 'ended', 'page_limit')
+    keys = ('round', 'page', 'requested_at', 'status', 'matched', 'retrieved', 'ended', 'page_limit', 'submitted')
     rows = []
     queries = {q['id']: q for q in plan if isinstance(q, dict) and q.get('id')}
     for key, state in (progress.get('queries') or {}).items():
@@ -139,6 +139,28 @@ def searches(workspace: Path | None, progress: dict, plan: Iterable[dict] = (), 
             rows.append(dict(query_id=query_id, source=source,
                              search=terms or 'Search terms were not recorded.', attempted=attempted,
                              round=number, matched=matched, retrieved=retrieved, retrieved_partial=name in incomplete_logs or len(known) < len(counts), ended=ended,
+                             first_search=next((r['requested_at'] for r in group if r.get('requested_at')), None),
                              last_search=next((r['requested_at'] for r in reversed(group) if r.get('requested_at')), None),
+                             submitted=next((r['submitted'] for r in group if isinstance(r.get('submitted'), str)), None),
+                             page_limit=next((r['page_limit'] for r in group if type(r.get('page_limit')) is int), None),
                              requests=[{k: r[k] for k in keys if k in r} for r in group]))
+    return _sequence(rows)
+
+
+def _sequence(rows: list[dict]) -> list[dict]:
+    """Link each round to the earlier rounds of the same search and to earlier searches with the same terms."""
+    numbered = [(position, row) for position, row in enumerate(rows) if type(row['round']) is int]
+    seen = [row['round'] for _, row in numbered if any(r.get('status') == 200 for r in row['requests'])]
+    first_results = min(seen) if seen else None
+    for row in rows:
+        row.update(continues=None, repeats=None, added_after=None)
+    for position, row in numbered:
+        number = row['round']
+        own = [r['round'] for _, r in numbered if (r['query_id'], r['source']) == (row['query_id'], row['source'])]
+        row['continues'] = max((n for n in own if n < number), default=None)
+        row['repeats'] = next((r['query_id'] for p, r in numbered
+                               if (r['round'], p) < (number, position) and r['query_id'] != row['query_id']
+                               and (r['source'], r['search']) == (row['source'], row['search'])), None)
+        if first_results is not None and number == min(own) > first_results:
+            row['added_after'] = first_results
     return rows

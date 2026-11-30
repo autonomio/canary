@@ -3,6 +3,7 @@ import json
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TypedDict
+from urllib.parse import parse_qsl, urlsplit
 
 from .methods_automation import ROLES, sessions
 from .methods_search import searches, working_file
@@ -68,21 +69,51 @@ def criteria_entries(plan: dict) -> list[Entry]:
     return criteria
 
 
-def search_entries(query_rows: list[dict], selection: dict) -> list[Entry]:
-    """Describe each search round and its recorded limits."""
+def _filters(submitted: str) -> str:
+    query = urlsplit(submitted).query if submitted.startswith('https://') else ''
+    named = [f'{key} = {value}' for key, value in parse_qsl(query) if 'filter' in key.lower()]
+    return '; '.join(named) or 'none in the request'
+
+
+def _proposals(versions: list[dict]) -> dict[str, str]:
+    proposed: dict[str, str] = {}
+    for index, version in enumerate(versions):
+        name = (f"protocol amendment {version['number'] - 1}" if index else
+                'the original protocol' if version['original'] else 'the earliest retained protocol')
+        for query in rows(version['plan'].get('queries')):
+            if isinstance(query.get('id'), str):
+                proposed.setdefault(query['id'], f"Proposed in {name}, recorded {version['recorded_at']}.")
+    return proposed
+
+
+def search_entries(query_rows: list[dict], selection: dict, versions: list[dict] | None = None) -> list[Entry]:
+    """Describe each search round as proposed and as run, with its recorded limits."""
     search = []
+    proposed = _proposals(versions or [])
     for row in query_rows:
         source = row['source'] if row['attempted'] else 'Planned query'
         number = row['round']
         label = f"{row['query_id']} · {source} · " + (f"Round {number}" if number else 'Round unknown')
         details = [row['search']]
+        if row['query_id'] in proposed:
+            details.append(proposed[row['query_id']])
+        if row['submitted']:
+            details.extend([f"Submitted as: {row['submitted']}", f"Filters: {_filters(row['submitted'])}"])
+        if row['page_limit'] is not None:
+            details.append(f"Page limit for this round: {row['page_limit']}")
         for key, name in [('matched', 'Matches reported by the source'), ('retrieved', 'Records retrieved'),
-                          ('last_search', 'Last search')]:
+                          ('first_search', 'First search'), ('last_search', 'Last search')]:
             value = row[key]
             if key == 'retrieved' and row['retrieved_partial'] and value is not None:
                 value = f'at least {value}'
             details.append(f"{name}: {value if value is not None else 'not recorded'}")
         details.append(row['ended'] or 'No stopping reason was recorded.')
+        if row['continues']:
+            details.append(f"Continues this search from round {row['continues']}.")
+        if row['repeats']:
+            details.append(f"Repeats the terms of {row['repeats']}.")
+        if row['added_after']:
+            details.append(f"Added after the results of round {row['added_after']} were seen.")
         search.append(entry(label, '\n'.join(details)))
     for limit in strings(selection.get('selection_limitations')):
         search.append(entry('Recorded limitation', limit))
@@ -384,7 +415,7 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
         protocol_sections.append(dict(title='Protocol registration', entries=details))
     warnings = []
     query_rows = searches(workspace, progress, plan.get('queries') or [], warnings=warnings)
-    search = search_entries(query_rows, selection)
+    search = search_entries(query_rows, selection, versions)
     search.extend(entry('Incomplete request log', warning) for warning in warnings)
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows,

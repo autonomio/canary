@@ -291,3 +291,9 @@ Open **PRISMA → Methods appendix** on the research overview, or run
 `canary methods RUN_KEY`. The API serves the same sections at
 `GET /api/runs/{key}/prisma/methods`. Each claim appears beside the passages
 cited in the saved review. Reading the appendix makes no provider requests.
+
+Each search round lists the terms as proposed, the protocol version that proposed them
+and the request as Canary submitted it, with its filters and page limit. It gives the
+matches the source reported, the records retrieved, the dates of the first and last
+request and why the search stopped. A round that resumes an earlier one, a search that
+repeats another's terms and a search added after earlier results were seen say so.

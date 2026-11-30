@@ -229,6 +229,7 @@ def discover(workspace, plan, config, pages):
                          complete=offset + returned >= matched, truncated=offset + returned < matched)
             append(workspace / 'local-search-requests.jsonl', dict(query_id=query['id'], round=search_round,
                    page_limit=pages, requested_at=now(), status=200, matched=matched, retrieved=returned,
+                   submitted=f'MATCH {query["search"]} LIMIT {limit} OFFSET {offset}',
                    ended='End of the local results.' if state['complete'] else 'Reached the page limit for this round.'))
             state.pop('failure', None)
             _commit_discovery(workspace, candidates, progress, plan)

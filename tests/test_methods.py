@@ -191,3 +191,67 @@ def test_a_translation_method_recorded_by_step_reads_as_prose(tmp_path):
     assert translation['text'] == ('Screening: German abstracts were read by the research model.\n'
                                    'Full text extraction: ["None"]')
     assert automation_entries({}, {'translation_method': 'None used.'}, tmp_path)[-1]['text'] == 'None used.'
+
+
+def test_appendix_separates_proposed_searches_from_what_ran(tmp_path):
+    import httpx
+    from canary import coverage_runtime as runtime, methods
+    from test_coverage_runtime import rich_plan, work
+
+    runtime.write(tmp_path / 'run.json', {'question': rich_plan()['question']})
+
+    def handler(request):
+        last = request.url.params['cursor'] == 'next'
+        number = 2 * len(request.url.params['search']) + last
+        return httpx.Response(200, json={'results': [work(f'W{number}')],
+                                         'meta': {'count': 300, 'next_cursor': None if last else 'next'}})
+
+    first = rich_plan()
+    later = dict(first, amendment_reason='A second term appeared in the first results.', queries=[
+        dict(id='q2', search='"context annotation" AND recall'), dict(id='q3', search=first['queries'][0]['search'])])
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        runtime.discover(tmp_path, first, root=tmp_path, pages=1, client=client)
+        runtime.discover(tmp_path, later, root=tmp_path, pages=2, client=client)
+    appendix = methods.report({}, tmp_path)
+    entries = {e['label']: e['text'] for s in appendix['sections'] for e in s['entries']}
+    assert entries['Added search · q2'].startswith('"context annotation" AND recall')
+    first_round, continued = entries['q1 · openalex · Round 1'], entries['q1 · openalex · Round 2']
+    supplemental, repeat = entries['q2 · openalex · Round 2'], entries['q3 · openalex · Round 2']
+    assert 'Proposed in the original protocol' in first_round
+    assert 'Proposed in protocol amendment 1' in supplemental
+    assert 'Submitted as: https://api.openalex.org/works?search=%22context+annotation%22+AND+recall' in supplemental
+    assert 'Filters: none in the request' in supplemental
+    assert 'Page limit for this round: 1' in first_round and 'Page limit for this round: 2' in supplemental
+    assert 'Reached the page limit for this round.' in first_round
+    assert 'The source returned its final page.' in continued and 'Continues this search from round 1.' in continued
+    assert 'Added after the results of round 1 were seen.' in supplemental
+    assert 'Repeats the terms of q1.' in repeat and 'Added after' in repeat
+    for text in (continued, supplemental, repeat):
+        assert 'Records retrieved: 2' in text or 'Records retrieved: 1' in text
+        assert 'First search: 20' in text and 'Matches reported by the source: 300' in text
+    rows = {(r['query_id'], r['round']): r for r in appendix['searches']}
+    assert rows['q1', 1]['retrieved'] == 1 and rows['q1', 2]['retrieved'] == 1
+    assert rows['q3', 2]['retrieved'] == 2 and rows['q3', 2]['repeats'] == 'q1'
+
+
+def test_registry_and_local_receipts_keep_the_request_as_submitted(tmp_path):
+    receipts = [dict(query_id='r', source='osf', round=1, status=200, matched=1, retrieved=1, page_limit=3,
+                     submitted='https://share.osf.io/trove/index-card-search?cardSearchText=gait&cardSearchFilter%5BresourceType%5D=Registration')]
+    (tmp_path / 'additional-source-requests.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in receipts))
+    (tmp_path / 'local-search-requests.jsonl').write_text(json.dumps(dict(
+        query_id='l', round=1, status=200, matched=0, retrieved=0, submitted='MATCH gait LIMIT 200 OFFSET 0')) + '\n')
+    from canary import methods
+    entries = {e['label']: e['text'] for e in methods.search_entries(
+        searches(tmp_path, {'queries': {}}), {})}
+    assert 'Filters: cardSearchFilter[resourceType] = Registration' in entries['r · osf · Round 1']
+    assert 'Submitted as: MATCH gait LIMIT 200 OFFSET 0' in entries['l · local_text · Round 1']
+    assert 'Filters: none in the request' in entries['l · local_text · Round 1']
+
+
+def test_a_search_after_an_empty_round_is_marked_as_added_later(tmp_path):
+    receipts = [dict(query_id='a', round=1, status=200, matched=0, retrieved=0),
+                dict(query_id='b', round=1, status=503),
+                dict(query_id='c', round=2, status=200, matched=3, retrieved=3)]
+    (tmp_path / 'openalex-requests.json').write_text(json.dumps(receipts))
+    rows = {row['query_id']: row for row in searches(tmp_path, {'queries': {}})}
+    assert rows['c']['added_after'] == 1 and rows['a']['added_after'] is None

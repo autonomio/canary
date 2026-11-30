@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 
 import httpx
 
-from .methods_search import request_address
+from .methods_search import paper_address, request_address
 
 SourceName = Literal['clinicaltrials', 'epo', 'osf']
 NAMES = ('clinicaltrials', 'epo', 'osf')
@@ -232,11 +232,27 @@ class Client:
                 _TOKENS[identity] = token, time.monotonic() + max(0, int(body.get('expires_in', 1200)) - 30)
         return {'Authorization': 'Bearer ' + token, 'Accept': 'application/xml'}
 
-    def search(self, provider, search, cursor):
+    @staticmethod
+    def request(provider, search, cursor):
         if provider == 'clinicaltrials':
             params = {'query.term': search, 'pageSize': 100, 'countTotal': 'true', 'format': 'json'}
             if cursor != '*': params['pageToken'] = cursor
-            response = self.http.get('https://clinicaltrials.gov/api/v2/studies', params=params)
+            return 'https://clinicaltrials.gov/api/v2/studies', params
+        if provider == 'osf':
+            params = {'cardSearchText': search, 'cardSearchFilter[resourceType]': 'Registration',
+                      'page[size]': 100, 'acceptMediatype': 'application/json'}
+            if cursor != '*': params['page[cursor]'] = cursor
+            return 'https://share.osf.io/trove/index-card-search', params
+        if provider != 'epo': raise ValueError('Unsupported source')
+        start = 1 if cursor == '*' else int(cursor)
+        if not 1 <= start <= 2000: raise ValueError('OPS result range exceeds 2,000; partition the query')
+        return ('https://ops.epo.org/3.2/rest-services/published-data/search/biblio',
+                {'q': search, 'Range': f'{start}-{min(start + 99, 2000)}'})
+
+    def search(self, provider, search, cursor):
+        address, params = self.request(provider, search, cursor)
+        if provider == 'clinicaltrials':
+            response = self.http.get(address, params=params)
             response.raise_for_status()
             body = response.json()
             total = body.get('totalCount')
@@ -246,10 +262,7 @@ class Client:
                 raise ValueError('Invalid ClinicalTrials.gov search response')
             return response, [clinical_record(d) for d in body.get('studies', [])], body.get('nextPageToken'), body.get('totalCount'), None
         if provider == 'osf':
-            params = {'cardSearchText': search, 'cardSearchFilter[resourceType]': 'Registration',
-                      'page[size]': 100, 'acceptMediatype': 'application/json'}
-            if cursor != '*': params['page[cursor]'] = cursor
-            response = self.http.get('https://share.osf.io/trove/index-card-search', params=params)
+            response = self.http.get(address, params=params)
             response.raise_for_status()
             body = response.json()
             if not isinstance(body.get('data'), list): raise ValueError('Invalid OSF search response')
@@ -262,12 +275,8 @@ class Client:
                 next_cursor = parse_qs(parsed.query).get('page[cursor]', [None])[0]
                 if not next_cursor: raise ValueError('OSF pagination link has no cursor')
             return response, [osf_record(d) for d in body.get('data', [])], next_cursor, body.get('meta', {}).get('total'), None
-        if provider != 'epo': raise ValueError('Unsupported source')
-        start = 1 if cursor == '*' else int(cursor)
-        if not 1 <= start <= 2000: raise ValueError('OPS result range exceeds 2,000; partition the query')
-        end = min(start + 99, 2000)
-        response = self.http.get('https://ops.epo.org/3.2/rest-services/published-data/search/biblio',
-            params={'q': search, 'Range': f'{start}-{end}'}, headers=self._headers())
+        end = int(params['Range'].split('-')[1])
+        response = self.http.get(address, params=params, headers=self._headers())
         if _epo_no_results(response):
             return response, [], None, 0, None
         response.raise_for_status()
@@ -413,6 +422,8 @@ def discover_query(workspace, root, http, index, query, state, pages, search_rou
         receipt = {'round': search_round, 'page_limit': pages, 'source': provider, 'query_id': query['id'], 'search': query['search'],
                    'page': state['pages'] + 1, 'requested_at': now(), 'status': None}
         try:
+            address, params = Client.request(provider, query['search'], cursor)
+            receipt['submitted'] = paper_address(httpx.URL(address, params=params))
             response, rows, next_cursor, matched, limitation = source.search(provider, query['search'], cursor)
             receipt.update(status=response.status_code, url=request_address(response.request.url),
                 rate_headers=_rate_headers(response))
