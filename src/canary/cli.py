@@ -122,6 +122,8 @@ def argument_parser():
     analyses = sub.add_parser("analyses", help="read or import analyses run outside Canary for a review's syntheses")
     analyses.add_argument("key", help="research run key")
     analyses.add_argument("--import", dest="import_file", help="analysis file (JSON) to import")
+    evaluations = sub.add_parser("evaluations", help="list published evaluations against reference reviews, or read one")
+    evaluations.add_argument("evaluation_id", nargs="?", help="evaluation identifier, such as EV-0123456789ab")
     methods = sub.add_parser("methods", help="read the methods appendix for a saved review")
     methods.add_argument("key", help="research run key")
     checklist = sub.add_parser("checklist", help="read the PRISMA checklist for a saved review")

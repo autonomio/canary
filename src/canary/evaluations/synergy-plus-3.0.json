@@ -1,0 +1,182 @@
+{
+  "id": "synergy-plus",
+  "version": "3.0",
+  "kind": "screening",
+  "name": "SYNERGY+ systematic review screening labels",
+  "source": {
+    "repository": "https://github.com/asreview/synergy-dataset",
+    "tag": "synergy_plus_v3.0",
+    "commit": "d6c46f32bd0e325a64eafa9da6dd3bdb9db5579f",
+    "doi": "10.34894/DDCVCV",
+    "doi_version": "3.0",
+    "package": "synergy-dataset==2.2",
+    "licence": "CC0-1.0",
+    "pinned_commit_date": "2026-08-27"
+  },
+  "assembled": "Each review folder holds the records the published review screened, keyed by OpenAlex work, with label_included (1 when the review included the record after full-text screening) and label_abstract_included (1 when it passed title and abstract screening; empty when the source data did not record that stage). The labels come from the reviewers of each published review, not from Canary.",
+  "inspect": "https://github.com/asreview/synergy-dataset/tree/synergy_plus_v3.0",
+  "split": "Development and held-out roles are Canary's. Every held-out review is in the dataset's own test split (synergy-dataset 2.2 TEST_SPLIT); the development review is in its training split.",
+  "reviews": [
+    {
+      "key": "Hanlon_2022",
+      "role": "development",
+      "title": "Frailty in people with rheumatoid arthritis: a systematic review of observational studies",
+      "review_doi": "10.12688/wellcomeopenres.17208.2",
+      "review_published": "2022-09-20",
+      "source_data_doi": "10.5281/zenodo.6966157",
+      "records": 206,
+      "included": 16,
+      "stated_included": 16,
+      "abstract_labels": 206,
+      "search_end_date": "2021-04-08",
+      "search_end_source": "Hanlon et al. 2022, Wellcome Open Research 6:244 v2, Methods, \"Information sources and screening\" (https://europepmc.org/article/PMC/PMC10511856): \"We searched Medline, Embase, Web of Science Core Collection and Scopus databases from 2001 ... to 8th April 2021\". Version 1 states the same date.",
+      "search_end_note": null,
+      "files": [
+        {
+          "path": "Hanlon_2022/labels.csv",
+          "sha256": "9e0f654bf3ee03619ef2e622b8876c5cd352f7be0a6b48e3a84b97fb016bdfef",
+          "bytes": 15636
+        },
+        {
+          "path": "Hanlon_2022/metadata.json",
+          "sha256": "293317cdd93584126610538f969bfb5fe90ce80ee2720e9d63ff88fdbd8e339d",
+          "bytes": 1939
+        },
+        {
+          "path": "Hanlon_2022/works_1.zip",
+          "sha256": "19113d9887f3681138fc8352135306b00dcabb355c357c063ff37a17bfc5018d",
+          "bytes": 645993
+        }
+      ]
+    },
+    {
+      "key": "Abgaz_2023",
+      "role": "held_out",
+      "title": "Decomposition of Monolith Applications Into Microservices Architectures: A Systematic Review",
+      "review_doi": "10.1109/tse.2023.3287297",
+      "review_published": "2023-06-23",
+      "source_data_doi": "10.5281/zenodo.7899996",
+      "records": 733,
+      "included": 33,
+      "stated_included": 34,
+      "abstract_labels": 733,
+      "search_end_date": "2021-10-28",
+      "search_end_source": "Abgaz et al. 2023, IEEE Transactions on Software Engineering, accepted version, Section III.B \"Selection of Primary Studies\", 1) Initial Search, p. 4217 (https://doras.dcu.ie/28925/): \"The last search on the platforms was conducted on the 28th of October, 2021.\"",
+      "search_end_note": "The included studies come from this search and one round of snowballing. The post-review reflection reports a later October 2021 to April 2023 search: 2,712 further records, 21 of which passed the original refinement. Those 21 are outside the review's included studies and outside the reference labels.",
+      "files": [
+        {
+          "path": "Abgaz_2023/labels.csv",
+          "sha256": "5821b3dfb0194544e76e63c4b3f7d945999fa6f98f20b041b65dd0962b04830d",
+          "bytes": 65169
+        },
+        {
+          "path": "Abgaz_2023/metadata.json",
+          "sha256": "92435875c18071c813371902fe6d1337e88c233f3b039c725374bd88b19ac5a2",
+          "bytes": 1197
+        },
+        {
+          "path": "Abgaz_2023/works_1.zip",
+          "sha256": "1bdda40c6668cb36f68880f6a5f4bff0f34cd9c7513e70f500edaaf88276f7c3",
+          "bytes": 1510474
+        }
+      ]
+    },
+    {
+      "key": "Theobald_2021",
+      "role": "held_out",
+      "title": "Self-regulated learning training programs enhance university students’ academic performance, self-regulated learning strategies, and motivation: A meta-analysis",
+      "review_doi": "10.1016/j.cedpsych.2021.101976",
+      "review_published": "2021-05-15",
+      "source_data_doi": "10.17605/OSF.IO/UYB7X",
+      "records": 351,
+      "included": 35,
+      "stated_included": 35,
+      "abstract_labels": 351,
+      "search_end_date": "2021-01",
+      "search_end_source": "Theobald 2021, Contemporary Educational Psychology, author manuscript, Method, \"Literature Search\" (https://osf.io/tf8nk): \"A systematic literature search was carried out ... in November 2018 and it was updated in January 2021.\"",
+      "search_end_note": "The review gives the month only. Read in the author manuscript; the published version was not accessible.",
+      "files": [
+        {
+          "path": "Theobald_2021/labels.csv",
+          "sha256": "4f48d57e6f17168631b0db7c9a98f642d44ccfc67137c8f3aba10ef4416f8ae6",
+          "bytes": 24994
+        },
+        {
+          "path": "Theobald_2021/metadata.json",
+          "sha256": "3d597e8b01812bdc2a7862b7adc40187fc257f6a829b11cb5e65f4b4a4196aeb",
+          "bytes": 2476
+        },
+        {
+          "path": "Theobald_2021/works_1.zip",
+          "sha256": "bacef533547a98731bd2b7d358eb8e21df7313604fe102003e92d01a7472f21c",
+          "bytes": 649315
+        }
+      ]
+    },
+    {
+      "key": "Toffalini_2021",
+      "role": "held_out",
+      "title": "Dyslexia treatment studies: A systematic review and suggestions on testing treatment efficacy with small effects and small samples",
+      "review_doi": "10.3758/s13428-021-01549-x",
+      "review_published": "2021-03-10",
+      "source_data_doi": "10.25340/R4/VB85L1",
+      "records": 725,
+      "included": 37,
+      "stated_included": 37,
+      "abstract_labels": 725,
+      "search_end_date": "2020-06",
+      "search_end_source": "Toffalini et al. 2021, Behavior Research Methods, Method, \"Literature search and inclusion criteria\" (https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8516770/): \"Articles published from 2013 through June 2020 were reviewed.\"",
+      "search_end_note": "The review states the publication window it covered, not the date it ran the search; the end of that window is used.",
+      "files": [
+        {
+          "path": "Toffalini_2021/labels.csv",
+          "sha256": "e815ac9690b6abf889005dd9156b1dcf8c533eaaea15ac8ea5618c2f438e56a1",
+          "bytes": 57243
+        },
+        {
+          "path": "Toffalini_2021/metadata.json",
+          "sha256": "a62198ace6d13920242c4c6edbd89182e4d9a985f59cf203d074fed1e19595f1",
+          "bytes": 2228
+        },
+        {
+          "path": "Toffalini_2021/works_1.zip",
+          "sha256": "dc8ed9673f5544c31132d32770169c06cdf1d9af15ce4089f3ad9cd4927f921e",
+          "bytes": 2180229
+        }
+      ]
+    },
+    {
+      "key": "Tumkaya_2018",
+      "role": "held_out",
+      "title": "A systematic review of Drosophila short-term-memory genetics: Meta-analysis reveals robust reproducibility",
+      "review_doi": "10.1016/j.neubiorev.2018.07.016",
+      "review_published": "2018-08-02",
+      "source_data_doi": "10.5281/zenodo.1307117",
+      "records": 721,
+      "included": 52,
+      "stated_included": 52,
+      "abstract_labels": 721,
+      "search_end_date": "2017-04-08",
+      "search_end_source": "Tumkaya et al. 2018, bioRxiv 10.1101/247650 (version of 26 July 2018), Materials and Methods, \"Information sources and database search\", p. 4: \"This review was conducted by searching PubMed and Embase databases on 8th April 2017\".",
+      "search_end_note": "Read in the preprint; the published version was not accessible.",
+      "files": [
+        {
+          "path": "Tumkaya_2018/labels.csv",
+          "sha256": "d87589805592963f5968908eeafb1af67ebacc5b398f73fe2e72dd31b6cd960d",
+          "bytes": 95782
+        },
+        {
+          "path": "Tumkaya_2018/metadata.json",
+          "sha256": "0b939570f1439d8e50d3407944465428722957d49781288989f056db6f70a88e",
+          "bytes": 885
+        },
+        {
+          "path": "Tumkaya_2018/works_1.zip",
+          "sha256": "122bfc2c64022b8c5501a43c0f64e67b780648abc05888422a3d58f0d8cd289a",
+          "bytes": 2517614
+        }
+      ]
+    }
+  ],
+  "exposure": "Each review lists its included studies, so those answers are public from the review's publication date (OpenAlex publication_date in the review's metadata_publication.json). The label files are public at least from the pinned commit; earlier SYNERGY releases may have carried them."
+}

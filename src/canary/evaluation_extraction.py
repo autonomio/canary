@@ -1,0 +1,244 @@
+"""Extracted study results scored against a frozen reference: matched by paper, outcome and arm, then compared by field."""
+from collections import Counter
+from decimal import Decimal, InvalidOperation
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+from . import compact_bundle
+from .evaluation import read_freeze, verify
+from .evaluation_screening import wilson
+from .research_spec import digest
+from .study_table import _unit
+
+ARMS = ('intervention', 'comparator')
+FIELDS = {'binary': {'events': 'value', 'group_size': 'denominator'},
+          'continuous': {'mean': 'value', 'standard_deviation': None, 'group_size': 'denominator'}}
+COUNTS = ('events', 'group_size')
+NOT_RECORDED = {'standard_deviation': "Canary's study table records one value and one denominator per group, so it has "
+                                      'no standard deviation to compare.'}
+REFERENCE_FILE = 'evaluation/data/annotated_rct_dataset.json'
+
+
+def _name(text: object) -> str:
+    return ' '.join(re.sub(r'[^\w\s]', ' ', str(text or '').casefold()).split())
+
+
+def _mapping(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _rows(value: object) -> list[dict]:
+    return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
+
+
+def _text(field: object) -> str | None:
+    if not isinstance(field, dict):
+        return None
+    return field.get('text') if 'text' in field else field.get('value')
+
+
+def _passages(field: object) -> list[str]:
+    if not isinstance(field, dict):
+        return []
+    return list(field.get('passage_ids') or field.get('paragraph_ids') or [])
+
+
+def _blank(value: object) -> bool:
+    return value is None or not str(value).strip()
+
+
+def _keys(reference: dict) -> list[str]:
+    paper = _mapping(reference.get('paper'))
+    extra = _mapping(paper.get('extra'))
+    found = {str(reference.get('id') or '').lower()}
+    if paper.get('doi'):
+        found.add(re.sub(r'^https?://doi\.org/', '', str(paper['doi']).strip().lower()))
+    places = ' '.join(str(v) for v in (paper.get('url'), reference.get('text_url'), extra.get('local_source'), extra.get('local_file')) if v)
+    found.update(m.lower() for m in re.findall(r'pmc\d+', places, re.I))
+    found.update(m.lower() for m in re.findall(r'openalex\.org/(w\d+)', places, re.I))
+    return sorted(k for k in found if k)
+
+
+def run_results(bundle: str | Path) -> list[dict]:
+    """The study results a run saved, with the papers, outcome, unit, time point and named groups of each."""
+    bundle = Path(bundle)
+    if not (bundle / 'answer.json').is_file() and compact_bundle.exists(bundle):
+        kept = compact_bundle.evaluation_input(bundle, 'extraction')
+        if kept is None:
+            raise ValueError('This run was retained without its study results as saved, so extraction cannot be scored')
+        return kept
+    graph = json.loads((bundle / 'answer.json').read_text(encoding='utf-8'))
+    references = {r.get('id'): r for r in _rows(graph.get('references'))}
+    outcomes = {o.get('id'): o.get('name') for o in _rows(graph.get('protocol_outcomes'))}
+    groups = {s.get('id'): {g.get('id'): _text(g.get('description')) for g in _rows(s.get('groups'))} for s in _rows(graph.get('studies'))}
+    found = []
+    for result in _rows(graph.get('study_results')):
+        recorded, linked, fields = (_mapping(result.get(name)) for name in ('outcome_result', 'outcome', 'fields'))
+        names = groups.get(result.get('study_id'), {})
+        found.append({'id': result.get('id'), 'study_id': result.get('study_id'),
+                      'papers': sorted({k for rid in result.get('reference_ids', []) for k in _keys(references.get(rid) or {'id': rid})}),
+                      'outcome': linked.get('name') or outcomes.get(linked.get('id')),
+                      'unit': _text(fields.get('units')), 'time_point': _text(recorded.get('time_point')),
+                      'unit_passage_ids': _passages(fields.get('units')),
+                      'time_point_passage_ids': _passages(recorded.get('time_point')),
+                      'groups': [{'group_id': g.get('group_id'), 'name': names.get(g.get('group_id')),
+                                  'value': _text(g.get('value')), 'denominator': _text(g.get('denominator')),
+                                  'passage_ids': sorted({*_passages(g.get('value')), *_passages(g.get('denominator'))})}
+                                 for g in _rows(recorded.get('groups'))]})
+    return found
+
+
+def _load(path: Path, default: Any) -> Any:
+    try:
+        value = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return default
+    return value if isinstance(value, type(default)) else default
+
+
+def papers_read(bundle: str | Path) -> list[str]:
+    """Every paper the run obtained and recorded a full-paper review of, by the same identifiers as its results,
+    whether or not it extracted any result from it."""
+    bundle = Path(bundle)
+    if not (bundle / 'paper-selection.json').is_file() and compact_bundle.exists(bundle):
+        kept = compact_bundle.evaluation_input(bundle, 'papers_read')
+        if kept is None:
+            raise ValueError('This run was retained without the papers it read, so extraction cannot be scored')
+        return kept
+    if not (bundle / 'paper-selection.json').is_file():
+        raise ValueError('The run saved no full-paper review records, so the papers it read are unknown')
+    reviewed = {r.get('work_id') for r in _rows(_load(bundle / 'paper-selection.json', {}).get('reviewed_papers'))}
+    source = next((p for p in (bundle / 'common', bundle / 'research') if (p / 'passages').is_dir()), bundle)
+    obtained = {r.get('id'): r for r in _rows(_load(source / 'references.json', []))}
+    for path in sorted((source / 'download-receipts').glob('*.json')):
+        receipt = _load(path, {})
+        disposition = receipt.get('disposition')
+        receipt = disposition if isinstance(disposition, dict) else receipt
+        if receipt.get('status') in ('downloaded_full_paper', 'source_retrieved') and isinstance(receipt.get('reference'), dict):
+            obtained.setdefault(receipt['reference'].get('id'), receipt['reference'])
+    cited = {r.get('id'): r for r in _rows(_load(bundle / 'answer.json', {}).get('references'))}
+    found = set()
+    for identifier in reviewed:
+        if not isinstance(identifier, str) or not (identifier in obtained or identifier in cited):
+            continue
+        saved = obtained.get(identifier, {})
+        found.update(_keys({'id': identifier, 'text_url': saved.get('url'),
+                            'paper': {'doi': saved.get('doi'), 'url': saved.get('record_url'),
+                                      'extra': {'local_source': saved.get('local_source')}}}))
+        found.update(_keys(cited.get(identifier, {'id': identifier})))
+    return sorted(found)
+
+
+def reference_records(record: dict, roots: dict[str, str | Path]) -> list[dict]:
+    """The frozen split of the extraction reference, read only from the file pinned with the evaluation."""
+    manifest = next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction')
+    if verify(manifest, roots['yun-2024-rct-extraction']):
+        raise ValueError('Reference yun-2024-rct-extraction no longer matches the files frozen with this evaluation')
+    rows = json.loads((Path(roots['yun-2024-rct-extraction']) / REFERENCE_FILE).read_text(encoding='utf-8'))
+    found = []
+    for row in rows:
+        if row.get('split') != record['extraction_split']:
+            continue
+        kind = row.get('outcome_type')
+        found.append({'id': row.get('id'), 'paper': f"pmc{row.get('pmcid')}", 'outcome': row.get('outcome'), 'type': kind,
+                      'intervention': row.get('intervention'), 'comparator': row.get('comparator'),
+                      'values': {arm: {name: '' if _blank(row.get(f'{arm}_{name}')) else str(row[f'{arm}_{name}']).strip()
+                                       for name in FIELDS.get(kind, {})} for arm in ARMS},
+                      **{name: row[name] for name in ('unit', 'time_point') if row.get(name)}})
+    return found
+
+
+def _number(text: object) -> Decimal | None:
+    try:
+        value = Decimal(str(text).strip().replace(',', ''))
+    except (InvalidOperation, ValueError):
+        return None
+    return value if value.is_finite() else None
+
+
+def _agrees(name: str, reference: str, recorded: object) -> bool:
+    expected, given = _number(reference), _number(recorded)
+    if expected is None or given is None:
+        return False
+    if name in COUNTS:
+        return expected == given
+    exponent = expected.as_tuple().exponent
+    return abs(expected - given) <= Decimal(5) * Decimal(10) ** (exponent - 1) if isinstance(exponent, int) else False
+
+
+def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict], *, papers_read: list[str] | None = None) -> dict:
+    """Matched results, then agreement, wrong values and missing values by field, for one run against the frozen split."""
+    record = read_freeze(folder)
+    reference = reference_records(record, roots)
+    unevaluated = dict(next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction').get('fields', {}).get('unevaluated', {}))
+    read = {k for r in results for k in r['papers']} | set(papers_read or ())
+    on_read = [r for r in reference if r['paper'] in read]
+    repeats = Counter((r['paper'], _name(r['outcome']), _name(r['intervention']), _name(r['comparator'])) for r in on_read)
+    duplicates = [r['id'] for r in on_read if repeats[(r['paper'], _name(r['outcome']), _name(r['intervention']), _name(r['comparator']))] > 1]
+    candidates = {}
+    for row in on_read:
+        if row['id'] in duplicates:
+            continue
+        options = []
+        for result in results:
+            if row['paper'] not in result['papers'] or _name(result['outcome']) != _name(row['outcome']):
+                continue
+            arms = [[g for g in result['groups'] if _name(g['name']) == _name(row[arm])] for arm in ARMS]
+            options.extend((result, a, b) for a in arms[0] for b in arms[1] if a['group_id'] != b['group_id'])
+        candidates[row['id']] = options
+    claimed = Counter(r['id'] for options in candidates.values() for r in {o[0]['id']: o[0] for o in options}.values())
+    matched, ambiguous, unmatched = [], [], []
+    for row in on_read:
+        if row['id'] in duplicates:
+            continue
+        options = candidates[row['id']]
+        if not options:
+            on_paper = [r for r in results if row['paper'] in r['papers']]
+            outcome = any(_name(r['outcome']) == _name(row['outcome']) for r in on_paper)
+            unmatched.append({'reference_id': row['id'], 'paper': row['paper'], 'outcome': row['outcome'],
+                              'reason': 'arm' if outcome else 'outcome' if on_paper else 'paper'})
+        elif len(options) > 1 or claimed[options[0][0]['id']] > 1:
+            ambiguous.append({'reference_id': row['id'], 'study_result_ids': sorted({r['id'] for r, _, _ in options})})
+        else:
+            matched.append((row, *options[0]))
+    fields = {}
+
+    def tally(name: str, outcome: str, example: dict) -> None:
+        entry = fields.setdefault(name, {'agree': 0, 'wrong': 0, 'missing': 0, 'reference_empty': 0, 'examples': []})
+        entry[outcome] += 1
+        if outcome != 'agree':
+            entry['examples'].append({'outcome': outcome, **example})
+
+    for row, result, *groups in matched:
+        owner = {'reference_id': row['id'], 'paper': row['paper'], 'study_result_id': result['id']}
+        for arm, group in zip(ARMS, groups):
+            for name, slot in FIELDS.get(row['type'], {}).items():
+                if slot is None:
+                    continue
+                expected, given = row['values'][arm][name], group.get(slot)
+                example = {**owner, 'arm': arm, 'group_id': group['group_id'], 'reference': expected or None,
+                           'canary': given, 'passage_ids': group['passage_ids']}
+                if not expected:
+                    if not _blank(given):
+                        tally(name, 'reference_empty', example)
+                elif _blank(given):
+                    tally(name, 'missing', example)
+                else:
+                    tally(name, 'agree' if _agrees(name, expected, given) else 'wrong', example)
+        for name, check in (('unit', lambda a, b: _unit(a) == _unit(b)), ('time_point', lambda a, b: _name(a) == _name(b))):
+            if name in row:
+                given = result.get(name)
+                example = {**owner, 'reference': row[name], 'canary': given, 'passage_ids': result.get(f'{name}_passage_ids', [])}
+                tally(name, 'missing' if _blank(given) else 'agree' if check(row[name], given) else 'wrong', example)
+    for name in ('unit', 'time_point'):
+        if name in fields:
+            unevaluated.pop(name, None)
+    scored = len(matched) + len(unmatched)
+    return {'freeze_id': record['id'], 'freeze_sha256': record['sha256'], 'split': record['extraction_split'],
+            'saved_sha256': digest(results), 'reference_records': len(reference), 'on_papers_read': len(on_read),
+            'not_read': len(reference) - len(on_read), 'duplicates': duplicates, 'ambiguous': ambiguous,
+            'results': {'denominator': f'{scored} reference results on papers this run read, excluding duplicates and '
+                                       'ambiguous matches', 'matched': wilson(len(matched), scored), 'unmatched': unmatched},
+            'fields': fields, 'unevaluated': {**unevaluated, **NOT_RECORDED}}

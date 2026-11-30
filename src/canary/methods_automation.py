@@ -65,6 +65,5 @@ def sessions(workspace: Path) -> list[dict]:
             url = None if follow_up else next((evaluation_url(r.get('url')) for r in references
                         if isinstance(r, dict) and all(config.values()) and r.get('configuration') == config and evaluation_url(r.get('url'))), None)
             result.append(dict(configuration=config, round=directory.name if directory != workspace else None,
-                               prompt=prompt.decode('utf-8', errors='replace') if prompt is not None else None,
                                evaluation=url, follow_up=follow_up, exit_code=receipt.get('exit_code')))
     return result

@@ -55,7 +55,8 @@ The contributor guide starts with the locked checkout-local environment and
 a synthetic API and MCP test. It also walks through a local dashboard and
 compile-only request. The separate installation receipt records an actual
 research run and its partial audit.
-[Contributor guide](GUIDANCE.md) · [Deployment evidence](docs/DEPLOYMENT_PROOF.md)
+[Contributor guide](GUIDANCE.md) · [Deployment evidence](docs/DEPLOYMENT_PROOF.md) ·
+[Evaluation against reference reviews](docs/EVALUATION.md)
 
 ## Retained broker workflows
 

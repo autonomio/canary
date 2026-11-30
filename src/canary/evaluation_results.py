@@ -1,0 +1,203 @@
+"""Evaluation results with a permanent identifier, the configuration they tested, and what they cannot tell readers."""
+from collections.abc import Callable
+from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version as installed
+from importlib.resources import files
+import json
+from pathlib import Path
+
+from . import compact_bundle
+from .evaluation import read_freeze
+from .evaluation_extraction import papers_read, run_results, score as extraction_score
+from .evaluation_screening import compare, run_record, score as screening_score
+from .methods_automation import sessions
+from .research_spec import digest
+
+RESULTS = 'results'
+PUBLISHED = 'https://github.com/autonomio/canary/blob/main/src/canary/evaluations/results/{id}.json'
+MATCHED = ('tool', 'version', 'model', 'effort', 'prompt_template_sha256')
+PROMPT_SOURCE = 'coverage_protocol.py'
+ENGINE = {'engine_sources_sha256': 'other engine files', 'python': 'Python version', 'dependency_lock_sha256': 'dependency lock'}
+
+
+def _package() -> str | None:
+    try:
+        return installed('canary')
+    except PackageNotFoundError:
+        return None
+
+
+def configuration_from(recorded: dict, report: object) -> dict:
+    """A research session's tool, version, model and effort with the prompt template and engine its run compiled."""
+    engine = report.get('engine') if isinstance(report, dict) else None
+    engine = engine if isinstance(engine, dict) else {}
+    sources = engine.get('sources')
+    sources = sources if isinstance(sources, dict) else {}
+    return {'role': 'research', 'tool': recorded.get('tool'), 'version': recorded.get('version'), 'model': recorded.get('model'),
+            'effort': recorded.get('effort'), 'prompt_template_sha256': sources.get(PROMPT_SOURCE),
+            'engine_sha256': digest(engine) if engine else None,
+            'engine_sources_sha256': digest({k: v for k, v in sources.items() if k != PROMPT_SOURCE}) if sources else None,
+            'python': engine.get('python'), 'dependency_lock_sha256': engine.get('dependency_lock_sha256')}
+
+
+def configuration(bundle: str | Path) -> tuple[dict, str | None]:
+    """The research settings a run used: tool and version, model, reasoning effort, prompt template and engine."""
+    bundle = Path(bundle)
+    if not (bundle / 'compile-report.json').is_file() and compact_bundle.exists(bundle):
+        kept = compact_bundle.evaluation_input(bundle, 'research')
+        if kept is None:
+            raise ValueError('This run was retained without its research settings')
+        return kept['configuration'], kept['prompt_sha256']
+    recorded = next((s['configuration'] for s in sessions(bundle) if s['configuration']['role'] == 'research' and s['round'] is None), None)
+    if recorded is None:
+        raise ValueError('The run saved no research session receipt')
+    report = json.loads((bundle / 'compile-report.json').read_text(encoding='utf-8')) if (bundle / 'compile-report.json').is_file() else {}
+    found = configuration_from(recorded, report)
+    missing = [name for name in (*MATCHED, 'engine_sha256', 'engine_sources_sha256', 'python') if not found[name]]
+    if missing:
+        raise ValueError('The run does not record ' + ', '.join(missing))
+    return found, recorded['prompt_sha256']
+
+
+def inputs(bundle: str | Path) -> dict:
+    """What a finished run keeps for scoring once its working files are released: each part, or None when the run lacks it."""
+    def kept(read: Callable[[str | Path], object], *names: str) -> object:
+        if not all((Path(bundle) / name).is_file() for name in names):
+            return None
+        try:
+            return read(bundle)
+        except ValueError:
+            return None
+
+    def research(path: str | Path) -> dict:
+        found, prompt = configuration(path)
+        return {'configuration': found, 'prompt_sha256': prompt}
+    return {'version': 1, 'screening': kept(run_record, 'candidates.jsonl', 'paper-selection.json'),
+            'extraction': kept(run_results, 'answer.json'), 'papers_read': kept(papers_read, 'paper-selection.json'),
+            'research': kept(research, 'compile-report.json')}
+
+
+def _limits(record: dict, screening: list[dict], comparisons: dict) -> list[str]:
+    found = []
+    if record['purpose'] == 'development':
+        found.append('Development evaluation on the development review and split; it is not a reported result.')
+    for name, reason in next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction').get('fields', {}).get('unevaluated', {}).items():
+        found.append(f'{name.replace("_", " ").capitalize()} is not evaluated: {reason}')
+    found.append("Standard deviations are not evaluated: Canary's study table records one value and one denominator per group.")
+    for score in screening:
+        if score['retrieval']['status'] == 'pending':
+            found.append(f"Retrieval for {score['review']} is pending: {score['retrieval']['reason']}")
+    for review, comparison in comparisons.items():
+        if comparison['status'] == 'pending':
+            found.append(f'The comparison of selection modes for {review} is pending: {comparison["reason"]}')
+    reviews = {r['key']: r for r in next(m for m in record['references'] if m['id'] == 'synergy-plus')['reviews']}
+    for review in record['reviews']:
+        published = reviews.get(review['key'], {}).get('review_published')
+        if published:
+            found.append(f"{review['key']}'s included studies are public from {published}, when the review was published.")
+    extraction = next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction')
+    if extraction.get('answers_public_since'):
+        found.append(f"The extraction annotations are public from {extraction['answers_public_since']}.")
+    found.append('Publication dates show when the answers became public; whether a model saw them in training is unknown.')
+    return found
+
+
+def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *, now: datetime | None = None) -> dict:
+    """Score each run against the frozen evaluation and save the result once under its content identifier."""
+    frozen = read_freeze(folder)
+    if not runs:
+        raise ValueError('No runs to score')
+    tested, prompts, screening, extraction = None, [], [], None
+    pairs = [(run.get('review'), run.get('mode', 'coverage-guided')) for run in runs if run['kind'] == 'screening']
+    if len(pairs) != len(set(pairs)):
+        raise ValueError('Each review is scored once per selection mode; record further runs separately')
+    for run in runs:
+        found, prompt = configuration(run['bundle'])
+        if tested not in (None, found):
+            raise ValueError('The runs used different configurations; record each configuration separately')
+        tested = found
+        prompts.append(prompt)
+        if run['kind'] == 'screening':
+            screening.append(screening_score(folder, roots, run['review'], run_record(run['bundle']), run.get('mode', 'coverage-guided')))
+        elif run['kind'] == 'extraction':
+            if extraction is not None:
+                raise ValueError('Only one extraction run can be scored per result')
+            extraction = extraction_score(folder, roots, run_results(run['bundle']), papers_read=papers_read(run['bundle']))
+        else:
+            raise ValueError(f"Unknown run kind: {run['kind']}")
+    comparisons = {key: compare(frozen, [s for s in screening if s['review'] == key]) for key in sorted({s['review'] for s in screening})}
+    disagreements = [*({'kind': 'wrongly_excluded', 'review': s['review'], 'mode': s['mode'], **c} for s in screening for c in s['screening']['excluded']),
+                     *({'kind': kind, 'review': s['review'], 'mode': s['mode'], 'id': i} for s in screening
+                       for kind in ('canary_include_reference_exclude', 'canary_exclude_reference_include') for i in s['abstract_screening'][kind]),
+                     *({'kind': f"extraction_{e['outcome']}", 'field': name, **e} for name, f in (extraction or {}).get('fields', {}).items()
+                       for e in f['examples'] if e['outcome'] in ('wrong', 'missing'))]
+    unresolved = [*({'kind': 'unscreened', 'review': s['review'], 'mode': s['mode'], **c} for s in screening for c in s['screening']['unscreened']),
+                  *({'kind': 'ambiguous_match', **a} for a in (extraction or {}).get('ambiguous', [])),
+                  *({'kind': 'duplicate_reference_record', 'reference_id': d} for d in (extraction or {}).get('duplicates', [])),
+                  *({'kind': 'unmatched_result', **u} for u in (extraction or {}).get('results', {}).get('unmatched', []))]
+    result = {'version': 1, 'recorded_at': (now or datetime.now(timezone.utc)).isoformat(timespec='seconds'),
+              'freeze': {k: frozen[k] for k in ('id', 'sha256', 'purpose', 'frozen_at')},
+              'references': [{'id': m['id'], 'version': m['version'], 'commit': m['source']['commit']} for m in frozen['references']],
+              'scope': {'purpose': frozen['purpose'], 'reviews': sorted({s['review'] for s in screening}),
+                        'modes': sorted({s['mode'] for s in screening}), 'extraction_split': frozen['extraction_split'] if extraction else None},
+              'configuration': tested, 'canary_version': _package(), 'prompt_sha256': prompts,
+              'screening': screening, 'comparisons': comparisons, 'extraction': extraction,
+              'disagreements': disagreements, 'resolutions': [], 'unresolved': unresolved,
+              'outside_reference': [{'review': s['review'], 'mode': s['mode'], 'retained': s['outside_reference']['retained']} for s in screening],
+              'limits': _limits(frozen, screening, comparisons)}
+    result = {'id': 'EV-' + digest(result)[:12], **result}
+    result['sha256'] = digest(result)
+    target = Path(folder) / RESULTS
+    target.mkdir(exist_ok=True)
+    with (target / f"{result['id']}.json").open('x', encoding='utf-8') as stream:
+        stream.write(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+    return result
+
+
+def _verified(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    body = {k: v for k, v in value.items() if k != 'sha256'}
+    return value.get('sha256') == digest(body) and value.get('id') == 'EV-' + digest({k: v for k, v in body.items() if k != 'id'})[:12]
+
+
+def published() -> list[dict]:
+    """The evaluation results shipped with Canary, each checked against its own identifier and hash."""
+    folder = files('canary').joinpath('evaluations', RESULTS)
+    found = []
+    if folder.is_dir():
+        for item in sorted(folder.iterdir(), key=lambda i: i.name):
+            if item.name.endswith('.json'):
+                value = json.loads(item.read_text(encoding='utf-8'))
+                if not _verified(value):
+                    raise ValueError(f'Evaluation result {item.name} does not match its identifier')
+                found.append(dict(value, url=PUBLISHED.format(id=value['id'])))
+    return found
+
+
+def summary(result: dict) -> dict:
+    """The headline figures of one result, for listing and citation."""
+    screening = [{'review': s['review'], 'mode': s['mode'], 'retrieval': s['retrieval']['rate'],
+                  'screening': s['screening']['rate'], 'abstract_agreement': s['abstract_screening']['agreement']}
+                 for s in result['screening']]
+    extraction = result.get('extraction') or {}
+    return {'id': result['id'], 'url': result.get('url'), 'recorded_at': result['recorded_at'], 'scope': result['scope'],
+            'configuration': result['configuration'], 'references': result['references'], 'screening': screening,
+            'extraction': {'matched': extraction['results']['matched'],
+                           'fields': {n: {k: f[k] for k in ('agree', 'wrong', 'missing', 'reference_empty')} for n, f in extraction['fields'].items()}}
+            if extraction else None, 'limits': result['limits']}
+
+
+def citation(configuration: dict, results: list[dict] | None = None) -> dict:
+    """Whether a run's research configuration was tested by a reported evaluation, and which results say so."""
+    reported = sorted((r for r in (published() if results is None else results) if r['scope']['purpose'] == 'reported'),
+                      key=lambda r: (r['recorded_at'], r['id']), reverse=True)
+    if not all(configuration.get(k) for k in MATCHED):
+        return {'status': 'not_recorded', 'results': []}
+    matching = [r for r in reported if all(r['configuration'].get(k) == configuration.get(k) for k in MATCHED)]
+    if matching:
+        return {'status': 'tested', 'results': [summary(r) for r in matching],
+                'engine_differences': {r['id']: [label for k, label in ENGINE.items() if r['configuration'].get(k) != configuration.get(k)]
+                                       for r in matching}}
+    return {'status': 'untested', 'results': [summary(r) for r in reported],
+            'differences': {r['id']: [k for k in MATCHED if r['configuration'].get(k) != configuration.get(k)] for r in reported}}

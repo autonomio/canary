@@ -1824,6 +1824,7 @@
         el.title = title;
         el.hidden = !title;
       }
+      const PRISMA_TABS = ["checklist", "methods", "evaluation"];
       function navigate(page = "research", key = null, tab = "overview") {
         S.page = page;
         const launchDialog = document.getElementById("launch-dialog");
@@ -1836,7 +1837,7 @@
         S.tab = tab;
         S.detailSignature = "";
         document.getElementById("composer").hidden = page !== "research" || !!key;
-        const checklist = !!key && ["checklist", "methods"].includes(tab);
+        const checklist = !!key && PRISMA_TABS.includes(tab);
         document.getElementById("detail").hidden = !key || checklist;
         document.getElementById("checklist-view").hidden = !checklist;
         document.getElementById("operations-view").hidden = page === "research";
@@ -1864,6 +1865,13 @@
           } catch {
             key = "";
           }
+          let evaluation = "";
+          try {
+            evaluation = bits[2] === "evaluation" ? decodeURIComponent(bits[3] || "") : "";
+          } catch {
+            evaluation = "";
+          }
+          S.evaluation = evaluation;
           navigate("research", key, bits[2] === "prisma" ? "checklist" : bits[2] || "overview");
         } else if (["log", "usage", "improvements", "checks"].includes(bits[0]))
           navigate(bits[0]);
@@ -2028,11 +2036,13 @@
           <footer class="hint">Checklist adapted from <a href="https://www.prisma-statement.org/prisma-2020-checklist">PRISMA 2020</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>`;
       }
 
-      function methodsSectionHtml(section) {
+      function methodsSectionHtml(section, key) {
         const groups = new Map();
         for (const row of section.entries || []) {
           if (!groups.has(row.label)) groups.set(row.label, []);
-          const evaluation = row.url && /^https:\/\//i.test(row.url)
+          const evaluation = row.evaluation
+            ? `<a class="text-action" href="#research/${encodeURIComponent(key)}/evaluation/${encodeURIComponent(row.evaluation)}">Read the evaluation</a>`
+            : row.url && /^https:\/\//i.test(row.url)
             ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">Read the evaluation</a>` : "";
           const passages = (row.passages || []).map(p =>
             `<blockquote>${esc(p.text)}<footer>${esc(p.source)}${p.warning ? ` · ${esc(p.warning)}` : ""}</footer></blockquote>`).join("");
@@ -2055,11 +2065,103 @@
         return `<details class="methods-section"><summary>${esc(section.title)}</summary>${body || "<p>No details were recorded.</p>"}</details>`;
       }
 
+      function evaluationRate(rate) {
+        if (!rate) return "Not scored";
+        const percent = value => `${(value * 100).toFixed(1)}%`;
+        return `${rate.found} of ${rate.total} · ${percent(rate.rate)} (95% CI ${percent(rate.lower)}–${percent(rate.upper)})`;
+      }
+
+      function evaluationGroup(title, body) {
+        return `<div class="methods-group"><h3>${esc(title)}</h3><div>${body}</div></div>`;
+      }
+
+      function evaluationList(items, render) {
+        return items.length ? `<ul>${items.map(item => `<li>${render(item)}</li>`).join("")}</ul>` : "<p>None.</p>";
+      }
+
+      function evaluationCase(c) {
+        const name = c.title ? esc(c.title) : `<code>${esc(c.id || c.reference_id || "")}</code>`;
+        const facts = [c.doi && `DOI ${esc(c.doi)}`, c.decision && `recorded ${esc(c.decision)}`, c.reason && esc(c.reason)].filter(Boolean);
+        return `${name}${facts.length ? `<br><span class="hint">${facts.join(" · ")}</span>` : ""}`;
+      }
+
+      function evaluationIssue(item) {
+        const kinds = {
+          wrongly_excluded: "Wrongly excluded at screening",
+          canary_include_reference_exclude: "Canary included at title and abstract; the reference excluded",
+          canary_exclude_reference_include: "Canary excluded at title and abstract; the reference included",
+          extraction_wrong: "Wrong extracted value", extraction_missing: "Missing extracted value",
+          unscreened: "Retrieved but not screened", ambiguous_match: "Ambiguous extraction match",
+          duplicate_reference_record: "Duplicate reference record", unmatched_result: "Reference result not matched"
+        };
+        const reasons = {paper: "Canary read this paper and extracted no result from it", outcome: "no Canary result for this outcome",
+          arm: "no Canary result named both arms"};
+        const where = [item.review, item.kind === "unmatched_result" && item.outcome, item.kind === "unmatched_result" && reasons[item.reason],
+          item.field && `field ${item.field}`, item.arm && `${item.arm} arm`].filter(Boolean).map(esc);
+        const values = "reference" in item ? `<br><span class="hint">Reference ${esc(String(item.reference ?? "—"))} · Canary ${esc(String(item.canary ?? "—"))}</span>` : "";
+        return `<strong>${esc(kinds[item.kind] || item.kind)}</strong>${where.length ? ` · ${where.join(" · ")}` : ""}<br>${evaluationCase(item)}${values}`;
+      }
+
+      function evaluationHtml(result) {
+        const config = result.configuration || {};
+        const scope = result.scope || {};
+        const short = value => value ? `<code title="${esc(value)}">${esc(value.slice(0, 12))}</code>` : "Not recorded";
+        const purpose = scope.purpose === "reported" ? "Reported evaluation on held-out reviews" : "Development evaluation, not a reported result";
+        const tested = `<dl class="study-fields"><dt>Purpose</dt><dd>${esc(purpose)}</dd>
+          <dt>Reviews</dt><dd>${esc((scope.reviews || []).join(", ") || "None")}</dd>
+          <dt>Selection</dt><dd>${esc((scope.modes || []).join(", ") || "Not scored")}</dd>
+          <dt>Extraction</dt><dd>${esc(scope.extraction_split ? `${scope.extraction_split} split` : "Not scored")}</dd>
+          <dt>Recorded</dt><dd>${esc(result.recorded_at)}</dd>
+          <dt>Frozen rules</dt><dd>${short(result.freeze?.id)} · frozen ${esc(result.freeze?.frozen_at || "")}</dd></dl>`;
+        const datasets = evaluationList(result.references || [], r => `${esc(r.id)} ${esc(r.version)} · commit ${short(r.commit)}`);
+        const configuration = `<dl class="study-fields"><dt>Evaluation ID</dt><dd><code>${esc(result.id)}</code>${/^https:\/\//i.test(result.url || "") ? ` · <a href="${esc(result.url)}" target="_blank" rel="noopener">Permanent record</a>` : ""}</dd>
+          <dt>Canary</dt><dd>${esc(result.canary_version || "Version not recorded")} · engine ${short(config.engine_sha256)}</dd>
+          <dt>Model</dt><dd>${esc(config.model || "Not recorded")}</dd>
+          <dt>Reasoning effort</dt><dd>${esc(config.effort || "Not recorded")}</dd>
+          <dt>Tool</dt><dd>${esc(config.version || config.tool || "Not recorded")}</dd>
+          <dt>Prompt template</dt><dd>${short(config.prompt_template_sha256)}</dd>
+          <dt>Saved prompts</dt><dd>${[...new Set(result.prompt_sha256 || [])].map(short).join(", ") || "Not recorded"}</dd>
+          <dt>Python</dt><dd>${esc(config.python || "Not recorded")} · lock ${short(config.dependency_lock_sha256)}</dd></dl>`;
+        const screening = (result.screening || []).map(s => {
+          const retrieval = s.retrieval || {}, kept = s.screening || {}, abstract = s.abstract_screening || {}, outside = s.outside_reference || {};
+          const retainedOutside = outside.retained || [];
+          const missed = (retrieval.missed || []).map(evaluationCase), excluded = (kept.excluded || []).map(evaluationCase);
+          return `<h4>${esc(s.review)} · ${esc(s.mode)}</h4><dl class="study-fields">
+            <dt>Retrieval</dt><dd><p>${esc(evaluationRate(retrieval.rate))}</p><p class="hint">${esc(retrieval.denominator || retrieval.reason || "")}</p></dd>
+            ${retrieval.search_end_date ? `<dt>Search end</dt><dd><p>${esc(retrieval.search_end_date)}</p><p class="hint">${esc(retrieval.search_end_source || "Source not recorded")}</p>${retrieval.search_end_note ? `<p class="hint">${esc(retrieval.search_end_note)}</p>` : ""}</dd>` : ""}
+            <dt>Screening</dt><dd><p>${esc(evaluationRate(kept.rate))}</p><p class="hint">${esc(kept.denominator || "")}</p></dd>
+            <dt>Title and abstract</dt><dd><p>${esc(evaluationRate(abstract.agreement))}</p><p class="hint">${esc(`${abstract.compared ?? 0} records compared · ${abstract.unscreened ?? 0} unscreened · ${abstract.unlabelled ?? 0} without a reference label`)}</p></dd>
+            <dt>Missed</dt><dd>${evaluationList(missed, html => html)}</dd>
+            <dt>Wrongly excluded</dt><dd>${evaluationList(excluded, html => html)}</dd>
+            <dt>Outside the reference</dt><dd><p>${esc(`${retainedOutside.length} retained of ${outside.retrieved ?? 0} retrieved records the reference does not list`)}</p>${retainedOutside.length ? `<details><summary>Retained records</summary>${evaluationList(retainedOutside, id => `<code>${esc(id)}</code>`)}</details>` : ""}</dd></dl>`;
+        }).join("") || "<p>No screening was scored.</p>";
+        const extraction = result.extraction;
+        const fields = Object.entries(extraction?.fields || {});
+        const extractionHtml = !extraction ? "<p>No extraction was scored.</p>"
+          : `<dl class="study-fields"><dt>Reference results</dt><dd><p>${esc(`${extraction.reference_records ?? 0} in the ${extraction.split || ""} split`)}</p><p class="hint">${esc(`${extraction.on_papers_read ?? 0} on papers this run read · ${extraction.not_read ?? 0} on papers it did not read, not scored`)}</p></dd>
+            <dt>Matched results</dt><dd><p>${esc(evaluationRate(extraction.results?.matched))}</p><p class="hint">${esc(extraction.results?.denominator || "")}</p></dd></dl>
+            ${fields.length ? `<div class="table-wrap"><table class="run-log"><thead><tr><th scope="col">Field</th><th scope="col">Agree</th><th scope="col">Wrong</th><th scope="col">Missing</th><th scope="col">Reference empty</th></tr></thead><tbody>${fields.map(([name, f]) => `<tr><th scope="row">${esc(name.replaceAll("_", " "))}</th><td>${f.agree}</td><td>${f.wrong}</td><td>${f.missing}</td><td>${f.reference_empty}</td></tr>`).join("")}</tbody></table></div>` : "<p>No fields were compared.</p>"}`;
+        const errors = evaluationList(result.disagreements || [], evaluationIssue);
+        const unresolved = evaluationList(result.unresolved || [], evaluationIssue);
+        const limits = evaluationList(result.limits || [], esc);
+        return `<h2>Evaluation <code>${esc(result.id)}</code></h2>
+          <section class="evaluation-view">${[
+            evaluationGroup("What was tested", tested),
+            evaluationGroup("Reference data", datasets),
+            evaluationGroup("Configuration", configuration),
+            evaluationGroup("Screening scores", screening),
+            evaluationGroup("Extraction scores", extractionHtml),
+            evaluationGroup("Errors", errors),
+            evaluationGroup("Unresolved cases", unresolved),
+            evaluationGroup("Limitations", limits)
+          ].join("")}</section>`;
+      }
+
       async function loadChecklist(key, tab = "checklist") {
         const request = ++checklistRequest;
         const content = document.getElementById("checklist-content");
         document.getElementById("checklist-back").href = "#research/" + encodeURIComponent(key) + "/overview";
-        const label = tab === "methods" ? "Methods appendix" : "PRISMA checklist";
+        const label = { methods: "Methods appendix", evaluation: "evaluation" }[tab] || "PRISMA checklist";
         for (const section of ["checklist", "methods"]) {
           const link = document.getElementById("prisma-" + section);
           link.href = "#research/" + encodeURIComponent(key) + "/" + section;
@@ -2067,11 +2169,18 @@
         }
         content.textContent = "Loading " + label + "…";
         try {
+          if (tab === "evaluation") {
+            const evaluation = S.evaluation;
+            const result = await api("/api/evaluations/" + encodeURIComponent(evaluation));
+            if (request !== checklistRequest || S.tab !== tab || S.selected !== key || S.evaluation !== evaluation) return;
+            content.innerHTML = evaluationHtml(result);
+            return;
+          }
           const report = await api("/api/runs/" + encodeURIComponent(key) + "/prisma/" + tab);
           if (request !== checklistRequest || S.tab !== tab || S.selected !== key) return;
           if (tab === "methods") {
             const download = report.protocol_versions?.length ? protocolDownload(key) : "";
-            content.innerHTML = download + report.sections.map(methodsSectionHtml).join("");
+            content.innerHTML = download + report.sections.map(section => methodsSectionHtml(section, key)).join("");
             return;
           }
           content.innerHTML = checklistHtml(report, key);
@@ -2082,7 +2191,7 @@
           for (let section = target.closest("details"); section; section = section.parentElement.closest("details")) section.open = true;
           (target.matches("details") ? target.querySelector("summary") : target).focus();
         } catch (error) {
-          if (request === checklistRequest && ["checklist", "methods"].includes(S.tab) && S.selected === key) {
+          if (request === checklistRequest && PRISMA_TABS.includes(S.tab) && S.selected === key) {
             content.innerHTML = `<p role="alert">${esc(error.message)}</p><button class="btn" data-action="retry-checklist">Try again</button>`;
           }
         }
@@ -2163,7 +2272,7 @@
       }
       function renderDetail() {
         const key = S.selected;
-        if (!key || ["checklist", "methods"].includes(S.tab)) return;
+        if (!key || PRISMA_TABS.includes(S.tab)) return;
         const r = S.runs.find((r) => r.key === key);
         const el = document.getElementById("detail");
         if (!r) {
@@ -3172,7 +3281,7 @@
         if (document.hidden) return;
         const before = S.runs.find((r) => r.key === S.selected);
         await loadRuns();
-        if (["checklist", "methods"].includes(S.tab)) return;
+        if (PRISMA_TABS.includes(S.tab)) return;
         if(S.page === "log") await loadOperations("log",true);
         const after = S.runs.find((r) => r.key === S.selected);
         if (

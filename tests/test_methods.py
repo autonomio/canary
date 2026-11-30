@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 from canary.methods_search import searches
@@ -31,7 +32,8 @@ def test_evaluation_matches_the_recorded_session(tmp_path):
         dict(configuration=config, url='https://example.org/evaluation')]))
     session, = sessions(tmp_path)
     assert session['evaluation'] == 'https://example.org/evaluation'
-    assert session['prompt'] == 'Screen the abstracts.'
+    assert config['prompt_sha256'] == hashlib.sha256(b'Screen the abstracts.').hexdigest()
+    assert 'prompt' not in session
 
 
 def test_partial_archive_shows_unknowns_and_only_attributes_recorded_decisions(tmp_path):
@@ -148,11 +150,12 @@ def test_nested_session_uses_its_own_prompt_and_defers_to_root_receipt(tmp_path)
     (folder / prompt).write_text('Nested instructions')
     (tmp_path / prompt).write_text('Root instructions')
     session, = sessions(tmp_path)
-    assert (session['configuration']['model'], session['prompt'], session['round']) == (
-        'nested', 'Nested instructions', None)
+    assert (session['configuration']['model'], session['configuration']['prompt_sha256'], session['round']) == (
+        'nested', hashlib.sha256(b'Nested instructions').hexdigest(), None)
     (tmp_path / receipt).write_text('{"model":"root"}')
     session, = sessions(tmp_path)
-    assert (session['configuration']['model'], session['prompt']) == ('root', 'Root instructions')
+    assert (session['configuration']['model'], session['configuration']['prompt_sha256']) == (
+        'root', hashlib.sha256(b'Root instructions').hexdigest())
 
 
 def test_each_claim_quotation_keeps_its_own_source_check():
@@ -166,3 +169,25 @@ def test_each_claim_quotation_keeps_its_own_source_check():
                          warning='Canary could not verify this quotation against the saved source text.')
     assert 'warning' not in verified and 'warning' not in older
     assert 'unique passage' in entry['text']
+
+
+def test_appendix_leaves_out_session_prompts(tmp_path):
+    from canary.methods import automation_entries, recited
+    (tmp_path / 'research-prompt.txt').write_text('Screen the abstracts.')
+    (tmp_path / 'research-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', reasoning_effort='high')))
+    entries = automation_entries({}, {}, tmp_path)
+    assert all('Screen the abstracts.' not in json.dumps(e) for e in entries)
+    assert hashlib.sha256(b'Screen the abstracts.').hexdigest() in entries[0]['text']
+    saved = dict(entries[0], passages=[dict(source='Saved prompt', text='Screen the abstracts.'),
+                                       dict(source='p1', text='Kept quotation')])
+    appendix = recited(dict(sections=[dict(title='Automation and checks', entries=[saved])]), None)
+    assert appendix['sections'][0]['entries'][0]['passages'] == [dict(source='p1', text='Kept quotation')]
+
+
+def test_a_translation_method_recorded_by_step_reads_as_prose(tmp_path):
+    from canary.methods import automation_entries
+    method = {'screening': 'German abstracts were read by the research model.', 'full_text_extraction': ['None']}
+    translation = automation_entries({}, {'translation_method': method}, tmp_path)[-1]
+    assert translation['text'] == ('Screening: German abstracts were read by the research model.\n'
+                                   'Full text extraction: ["None"]')
+    assert automation_entries({}, {'translation_method': 'None used.'}, tmp_path)[-1]['text'] == 'None used.'

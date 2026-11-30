@@ -50,6 +50,42 @@ def test_release_retains_exact_findings_and_standalone_consumer_contract(tmp_pat
     assert compact_bundle.retain(tmp_path) == manifest
 
 
+def test_a_released_run_keeps_what_its_evaluation_scores(tmp_path):
+    from canary import evaluation_extraction, evaluation_results, evaluation_screening
+    _, payload = completed(tmp_path)
+    (tmp_path/'candidates.jsonl').write_text(json.dumps({'id': 'W1', 'doi': 'https://doi.org/10.1/a'}) + '\n' + json.dumps({'id': 'W7', 'doi': None}) + '\n')
+    (tmp_path/'research-receipt.json').write_text(json.dumps({'cli_version': '0.9.1', 'model': 'gpt-6.1-sol', 'reasoning_effort': 'xhigh', 'exit_code': 0}))
+    (tmp_path/'research-prompt.txt').write_text('Question')
+    (tmp_path/'reviewed-papers.json').write_text(json.dumps([{'work_id': 'W1'}]))
+    (tmp_path/'.run-reservation').touch()
+    coverage_export.export_bundle(tmp_path)
+    research_bundle.seal(tmp_path)
+    screening, extraction = evaluation_screening.run_record(tmp_path), evaluation_extraction.run_results(tmp_path)
+    research, read = evaluation_results.configuration(tmp_path), evaluation_extraction.papers_read(tmp_path)
+    assert 'w1' in read
+    assert [r['id'] for r in screening['retrieved']] == ['W1', 'W7'] and extraction == evaluation_extraction.run_results(tmp_path)
+    compact_bundle.retain(tmp_path)
+    assert not (tmp_path/'candidates.jsonl').exists() and not (tmp_path/'answer.json').exists()
+    assert evaluation_screening.run_record(tmp_path) == screening
+    assert evaluation_extraction.run_results(tmp_path) == extraction
+    assert evaluation_extraction.papers_read(tmp_path) == read
+    assert evaluation_results.configuration(tmp_path) == research
+
+
+def test_a_run_released_without_its_retrieved_records_is_refused_for_scoring(tmp_path):
+    from canary import evaluation_extraction, evaluation_results, evaluation_screening
+    prepared(tmp_path)
+    (tmp_path/'paper-selection.json').unlink()
+    research_bundle.seal(tmp_path)
+    compact_bundle.retain(tmp_path)
+    with pytest.raises(ValueError, match='without its retrieved records'):
+        evaluation_screening.run_record(tmp_path)
+    with pytest.raises(ValueError, match='without its research settings'):
+        evaluation_results.configuration(tmp_path)
+    with pytest.raises(ValueError, match='without the papers it read'):
+        evaluation_extraction.papers_read(tmp_path)
+
+
 def test_retained_ui_and_agent_sources_expose_exact_excerpts_without_full_paper_claim(tmp_path):
     original = prepared(tmp_path)
     compact_bundle.retain(tmp_path)
@@ -372,7 +408,8 @@ def test_methods_and_receipts_survive_release_and_import(tmp_path):
     store = tmp_path / 'service'
     review_history.import_history(workspace, store)
     assert review_history.retained_methods(workspace, manifest['id'], checksum, store) == original
-    assert 'Check the measurements.' in json.dumps(original)
+    assert 'Check the measurements.' not in json.dumps(original)
+    assert hashlib.sha256(b'Check the measurements.').hexdigest() in json.dumps(original)
     assert not (workspace / 'research-prompt.txt').exists()
     archive = io.BytesIO()
     research_bundle.archive(workspace, archive, review_store=store)
