@@ -1204,10 +1204,10 @@ def _read_research_output(path, validator):
     error = next(validator.iter_errors(output), None)
     if error is not None:
         return None, f"failed investigation schema validation at {error.json_path} ({error.validator})"
-    summaries = output["executive_summary"]
+    summaries = output.get("executive_summary", [])
     if any(not summary["claim_ids"] for summary in summaries):
         return None, "had an executive summary paragraph without claim IDs"
-    claims = {claim["id"] for claim in output["claims"]}
+    claims = {claim["id"] for claim in output.get("claims", [])}
     missing = {claim_id for summary in summaries for claim_id in summary["claim_ids"] if claim_id not in claims}
     if missing:
         return None, "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
@@ -1226,16 +1226,16 @@ def _research_omission(saved, response):
         ("study_results", "study result", ()),
         ("gaps", "gap", ("claim_ids", "evidence_ids")),
     ):
-        returned = {row["id"]: row for row in response[records]}
-        for row in saved[records]:
+        returned = {row["id"]: row for row in response.get(records, [])}
+        for row in saved.get(records, []):
             identifier = row["id"]
             if identifier not in returned:
                 return f"{label} {identifier}"
             for field in link_fields:
-                if not set(returned[identifier][field]).issuperset(row[field]):
+                if not set(returned[identifier].get(field, [])).issuperset(row.get(field, [])):
                     links = field.removesuffix("_ids").replace("_", " ")
                     return f"{links} links on {label} {identifier}"
-    if protocol.clarification_request(saved) and not response["claims"]:
+    if protocol.clarification_request(saved) and not response.get("claims"):
         return "the saved clarification request"
     return None
 
