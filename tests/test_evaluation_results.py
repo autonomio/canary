@@ -139,8 +139,9 @@ def test_the_appendix_cites_a_reported_evaluation_only_for_the_configuration_it_
     saved, shipped = published_result(tmp_path, frozen, monkeypatch)
     config = {'role': 'research', 'tool': 'Codex CLI', 'version': '0.9.1', 'model': 'gpt-6.1-sol', 'effort': 'xhigh'}
     same = receipts(tmp_path / 'later-run')
-    line, url = methods.evaluation_line(config, same)
-    assert line == (f"Evaluated in {saved['id']} on held-out reviews (synergy-plus 3.0, yun-2024-rct-extraction 1bc768d): "
+    line, cited = methods.evaluation_line(config, same)
+    url = cited['url']
+    assert cited['id'] == saved['id'] and line == (f"Evaluated in {saved['id']} on held-out reviews (synergy-plus 3.0, yun-2024-rct-extraction 1bc768d): "
                     'Held_2021 retrieval not scored, screening 1/2.')
     assert url == f"https://github.com/autonomio/canary/blob/main/src/canary/evaluations/results/{saved['id']}.json"
     newer = receipts(tmp_path / 'newer-engine', engine={**ENGINE, 'sources': {**ENGINE['sources'], 'coverage_runtime.py': 'c' * 64}})
@@ -150,27 +151,27 @@ def test_the_appendix_cites_a_reported_evaluation_only_for_the_configuration_it_
         "This run's Python version and dependency lock differ from that evaluation.")
     changed = receipts(tmp_path / 'new-prompt', engine={**ENGINE, 'sources': {**ENGINE['sources'], 'coverage_protocol.py': 'd' * 64}})
     assert methods.evaluation_line(dict(config, model='gpt-7'), changed) == (
-        f"No reported evaluation tested this configuration. {saved['id']} tested a different model and prompt template.", None)
-    assert methods.evaluation_line(config, None) == ('No matching evaluation was recorded.', None)
+        f"This configuration has not been evaluated. {saved['id']} tested a different model and prompt template.", None)
+    assert methods.evaluation_line(config, None) == ('This configuration has not been evaluated.', None)
     older = dict(json.loads((shipped / 'evaluations' / 'results' / f"{saved['id']}.json").read_text()), url='https://example.org/old')
     older = dict(older, id='EV-older', recorded_at='2026-01-01T00:00:00+00:00')
     both = results.citation(results.configuration_from(config, {'engine': ENGINE}), [dict(saved, url='https://example.org/new'), older])
     assert [r['id'] for r in both['results']] == [saved['id'], 'EV-older'] and both['engine_differences'] == {saved['id']: [], 'EV-older': []}
     monkeypatch.setattr(results, 'published', lambda: [dict(saved, url='https://example.org/new'), older])
     line, cited = methods.evaluation_line(config, same)
-    assert line.split('\n')[1].startswith('Evaluated in EV-older') and cited == 'https://example.org/new'
+    assert line.split('\n')[1].startswith('Evaluated in EV-older') and cited['url'] == 'https://example.org/new'
     assert methods.evaluation_line(dict(config, effort='high'), same)[0] == (
-        f"No reported evaluation tested this configuration. {saved['id']} tested a different effort; EV-older tested a different effort.")
+        f"This configuration has not been evaluated. {saved['id']} tested a different effort; EV-older tested a different effort.")
     monkeypatch.undo()
     monkeypatch.setattr(results, 'files', lambda package: shipped)
     (same / 'research-receipt.json').write_text(json.dumps({'cli_version': '0.9.1', 'model': 'gpt-6.1-sol', 'reasoning_effort': 'xhigh',
                                                             'exit_code': 0, 'response_retry': True}))
     view = {'run': {}, 'answer': {}}
     cited = [e for e in methods.automation_entries(view, {}, same) if e['label'].startswith('Screening and extraction')]
-    assert cited[0]['url'] is None and 'No matching evaluation was recorded.' in cited[0]['text']
+    assert cited[0]['url'] is None and cited[0]['evaluation'] is None and 'This configuration has not been evaluated.' in cited[0]['text']
     (same / 'research-receipt.json').write_text(json.dumps({'cli_version': '0.9.1', 'model': 'gpt-6.1-sol', 'reasoning_effort': 'xhigh', 'exit_code': 0}))
     cited = [e for e in methods.automation_entries(view, {}, same) if e['label'].startswith('Screening and extraction')]
-    assert cited[0]['url'] == url and f"Evaluated in {saved['id']}" in cited[0]['text']
+    assert cited[0]['url'] == url and cited[0]['evaluation'] == saved['id'] and f"Evaluated in {saved['id']}" in cited[0]['text']
     record = json.loads((shipped / 'evaluations' / 'results' / f"{saved['id']}.json").read_text())
     (shipped / 'evaluations' / 'results' / f"{saved['id']}.json").write_text(json.dumps(dict(record, scope=dict(record['scope'], purpose='development'))))
     with pytest.raises(ValueError, match='does not match its identifier'):
@@ -205,3 +206,35 @@ def test_published_evaluations_are_served_by_the_api_and_cli(tmp_path, frozen, m
 
 def test_canary_ships_no_unverified_results():
     assert all(Path(r['url']).name == r['id'] + '.json' for r in results.published())
+
+
+def test_a_saved_appendix_cites_an_evaluation_published_after_the_run_finished(tmp_path, frozen, monkeypatch):
+    config = {'role': 'research', 'tool': 'Codex CLI', 'version': '0.9.1', 'model': 'gpt-6.1-sol', 'effort': 'xhigh'}
+    kept = {'configuration': results.configuration_from(config, {'engine': ENGINE}), 'prompt_sha256': 'f' * 64}
+    head = 'Tool: Codex CLI\nModel: gpt-6.1-sol\nSession completed.\nNo separate check of this step was recorded.'
+
+    def saved(*texts):
+        return {'question': 'q', 'searches': [], 'sections': [{'title': 'Automation and checks', 'entries': [
+            {'label': label, 'text': text, 'passages': [], 'url': None} for label, text in texts]}]}
+
+    before = saved(('Screening and extraction', head + '\nNo matching evaluation was recorded.'))
+    assert methods.recited(before, kept)['sections'][0]['entries'][0]['text'] == head + '\nThis configuration has not been evaluated.'
+    published, _ = published_result(tmp_path, frozen, monkeypatch)
+    audit = 'Tool: Codex CLI\nNo separate check of this step was recorded.\nNo matching evaluation was recorded.'
+    retried = head + '\n' + methods.RETRIED + '\nNo matching evaluation was recorded.'
+    after = methods.recited(saved(('Screening and extraction', head + '\nNo matching evaluation was recorded.'),
+                                  ('Audit of claims and evidence · Round 0', audit),
+                                  ('Screening and extraction · Round 1', retried)), kept)
+    after['sections'][0]['entries'].append({'label': 'Translation', 'text': {'screening': 'English abstracts.'}, 'passages': [], 'url': None})
+    after = methods.recited(after, kept)
+    research, other, round_one, translation = after['sections'][0]['entries']
+    assert translation['text'] == {'screening': 'English abstracts.'}
+    assert research['text'].startswith(head + f"\nEvaluated in {published['id']} on held-out reviews")
+    assert research['evaluation'] == published['id'] and research['url'].endswith(f"{published['id']}.json")
+    assert other['text'] == audit and 'evaluation' not in other and round_one['text'] == retried
+    unrecorded = saved(('Screening and extraction', head + '\nNo matching evaluation was recorded.'))
+    assert methods.recited(unrecorded, None)['sections'][0]['entries'][0] == {
+        'label': 'Screening and extraction', 'text': head + '\nThis configuration has not been evaluated.', 'passages': [],
+        'url': None, 'evaluation': None}
+    retried_first = saved(('Screening and extraction', retried))
+    assert methods.recited(retried_first, kept)['sections'][0]['entries'][0]['text'] == retried

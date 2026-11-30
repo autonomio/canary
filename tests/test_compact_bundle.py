@@ -401,7 +401,8 @@ def test_methods_and_receipts_survive_release_and_import(tmp_path):
     store = tmp_path / 'service'
     review_history.import_history(workspace, store)
     assert review_history.retained_methods(workspace, manifest['id'], checksum, store) == original
-    assert 'Check the measurements.' in json.dumps(original)
+    assert 'Check the measurements.' not in json.dumps(original)
+    assert hashlib.sha256(b'Check the measurements.').hexdigest() in json.dumps(original)
     assert not (workspace / 'research-prompt.txt').exists()
     archive = io.BytesIO()
     research_bundle.archive(workspace, archive, review_store=store)

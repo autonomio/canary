@@ -334,8 +334,9 @@ number of records retrieved and the last recorded request. A paper found by
 two queries counts in each query. Older reviews can show a match count
 without a retrieval count or date.
 
-A session receipt identifies the software that ran. The appendix includes
-the saved prompt and its SHA-256. Prompts in a compact review and its ZIP
+A session receipt identifies the software that ran. The appendix gives the
+SHA-256 of the saved prompt and leaves out its text, which Canary writes from the
+review question and its own template. Prompts in a compact review and its ZIP
 can reveal the operator’s username through the path to the Python interpreter.
 A review can supply
 `methods-evaluations.json`, an array with one HTTPS `url` and one

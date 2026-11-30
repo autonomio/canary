@@ -690,6 +690,10 @@ th, td { padding: 8px; }
   overflow-wrap: anywhere;
 }
 .methods-group h3 { margin: 0; font: 600 .95rem/1.5 var(--font-ui); }
+.evaluation-view { container-type: inline-size; margin-top: 1rem; }
+.evaluation-view h4 { margin: 0 0 .25rem; font: 600 .95rem/1.5 var(--font-ui); color: var(--strong); }
+.evaluation-view .study-fields { grid-template-columns: 140px minmax(0,1fr); margin-top: 0; }
+.evaluation-view .methods-group:last-child { border-bottom: 1px solid var(--line); }
 .methods-group .review-prose { margin: 0; line-height: 1.6; }
 .methods-group ul { margin: 0; padding-left: 1.2rem; }
 .methods-group li + li { margin-top: .5rem; }
@@ -698,4 +702,5 @@ th, td { padding: 8px; }
 #checklist-content .methods-group footer { margin: .25rem 0 0; color: var(--muted); font-size: .85rem; }
 @container (max-width: 36rem) {
   .methods-group { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
+  .evaluation-view .study-fields { grid-template-columns: minmax(0,1fr); gap: 2px; }
 }

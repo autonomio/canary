@@ -22,6 +22,7 @@ class Entry(TypedDict):
     text: str
     passages: list[Passage]
     url: str | None
+    evaluation: str | None
 
 
 class Section(TypedDict):
@@ -41,7 +42,7 @@ class Appendix(_ProtocolRecord):
 
 def entry(label: str, text: str, passages: Iterable[Passage] = ()) -> Entry:
     """Build a labelled appendix entry with its supporting passages."""
-    return dict(label=label, text=text, passages=list(passages), url=None)
+    return dict(label=label, text=text, passages=list(passages), url=None, evaluation=None)
 
 
 def rows(values: object) -> list[dict]:
@@ -143,15 +144,26 @@ def _listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
 
 
-def evaluation_line(config: dict, workspace: Path | None) -> tuple[str, str | None]:
-    """State whether a reported evaluation tested this research configuration, citing it when one did."""
+UNEVALUATED = 'This configuration has not been evaluated.'
+CHECKED = 'No separate check of this step was recorded.'
+RETRIED = 'The receipt records a retry or capacity pause. The saved prompt covers only the initial instructions.'
+
+
+def evaluation_line(config: dict, workspace: Path | None) -> tuple[str, dict | None]:
+    """State whether a reported evaluation tested this research session's configuration, and the newest result that did."""
     from . import evaluation_results
     path = working_file(workspace, 'compile-report.json') if workspace is not None else None
     try:
         report = json.loads(path.read_bytes()) if path is not None else {}
     except (OSError, ValueError):
         report = {}
-    found = evaluation_results.citation(evaluation_results.configuration_from(config, report))
+    return cite(evaluation_results.configuration_from(config, report))
+
+
+def cite(configuration: dict) -> tuple[str, dict | None]:
+    """State whether a reported evaluation tested a research configuration, and the newest result that did."""
+    from . import evaluation_results
+    found = evaluation_results.citation(configuration)
     if found['status'] == 'tested':
         lines = []
         for result in found['results']:
@@ -162,12 +174,12 @@ def evaluation_line(config: dict, workspace: Path | None) -> tuple[str, str | No
             if changed:
                 line += f" This run's {_listed(changed)} {'differs' if len(changed) == 1 and not changed[0].endswith('files') else 'differ'} from that evaluation."
             lines.append(line)
-        return '\n'.join(lines), found['results'][0]['url']
+        return '\n'.join(lines), found['results'][0]
     if found['status'] == 'untested' and found['results']:
         named = [f"{r['id']} tested a different {_listed([k.replace('_sha256', '').replace('_', ' ') for k in found['differences'][r['id']]])}"
                  for r in found['results']]
-        return 'No reported evaluation tested this configuration. ' + '; '.join(named) + '.', None
-    return 'No matching evaluation was recorded.', None
+        return f"{UNEVALUATED} " + '; '.join(named) + '.', None
+    return UNEVALUATED, None
 
 
 def automation_entries(view: dict, selection: dict, workspace: Path | None) -> list[Entry]:
@@ -190,20 +202,20 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
                     ('prompt_sha256', 'Prompt SHA-256')]]
         if session['exit_code'] is not None:
             details.append('Session completed.' if session['exit_code'] == 0 else 'Session stopped with an error.')
-        details.append('No separate check of this step was recorded.')
+        details.append(CHECKED)
         if session['follow_up']:
-            details.append('The receipt records a retry or capacity pause. The saved prompt covers only the initial instructions.')
-        url = session['evaluation']
+            details.append(RETRIED)
+        url, cited = session['evaluation'], None
         if url:
             details.append('Matching evaluation available.')
         elif config['role'] == 'research' and not session['follow_up']:
-            line, url = evaluation_line(config, workspace)
+            line, cited = evaluation_line(config, workspace)
             details.append(line)
         else:
-            details.append('No matching evaluation was recorded.')
-        passages = [dict(source='Saved prompt', text=session['prompt'])] if session['prompt'] else []
-        record = entry(name, '\n'.join(details), passages)
-        record['url'] = url
+            details.append(UNEVALUATED)
+        record = entry(name, '\n'.join(details))
+        record['url'] = cited['url'] if cited else url
+        record['evaluation'] = cited['id'] if cited else None
         automation.append(record)
     audit = (view.get('answer') or {}).get('audit') or {}
     if audit:
@@ -375,6 +387,24 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                           dict(title='Claims and supporting passages', entries=claim_entries(graph))])
 
 
+def recited(appendix: Appendix, kept: dict | None) -> Appendix:
+    """A saved appendix without session prompts, whose research session states the evaluations published since,
+    from the settings the run kept."""
+    for section in appendix['sections']:
+        for record in section['entries']:
+            record['passages'] = [p for p in record['passages'] if p.get('source') != 'Saved prompt']
+            if record['label'] != ROLES['research'] or not isinstance(record['text'], str):
+                continue
+            lines = record['text'].split('\n')
+            if CHECKED not in lines or RETRIED in lines:
+                continue
+            line, cited = cite(kept['configuration'] if kept else {})
+            record['text'] = '\n'.join([*lines[:lines.index(CHECKED) + 1], line])
+            record['url'] = cited['url'] if cited else None
+            record['evaluation'] = cited['id'] if cited else None
+    return appendix
+
+
 def for_bundle(workspace: Path, manifest: dict, store: Path | None = None) -> Appendix:
     """Read a finished bundle while the caller holds its read lock."""
     from . import compact_bundle, dashboard, review_history
@@ -382,7 +412,7 @@ def for_bundle(workspace: Path, manifest: dict, store: Path | None = None) -> Ap
         checksum = (workspace / compact_bundle.CHECKSUM).read_text().strip()
         saved = review_history.retained_methods(workspace, manifest['id'], checksum, store)
         if saved is not None:
-            return saved
+            return recited(saved, compact_bundle.evaluation_input(workspace, 'research'))
         result = report(compact_bundle.projection(workspace), None)
         result['sections'].insert(0, dict(title='Limits of the saved record', entries=[
             entry('Older bundle', 'Detailed search receipts, access decisions and session prompts were not retained.')]))
