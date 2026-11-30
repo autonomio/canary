@@ -2126,6 +2126,7 @@
           const missed = (retrieval.missed || []).map(evaluationCase), excluded = (kept.excluded || []).map(evaluationCase);
           return `<h4>${esc(s.review)} · ${esc(s.mode)}</h4><dl class="study-fields">
             <dt>Retrieval</dt><dd><p>${esc(evaluationRate(retrieval.rate))}</p><p class="hint">${esc(retrieval.denominator || retrieval.reason || "")}</p></dd>
+            ${retrieval.search_end_date ? `<dt>Search end</dt><dd><p>${esc(retrieval.search_end_date)}</p><p class="hint">${esc(retrieval.search_end_source || "Source not recorded")}</p>${retrieval.search_end_note ? `<p class="hint">${esc(retrieval.search_end_note)}</p>` : ""}</dd>` : ""}
             <dt>Screening</dt><dd><p>${esc(evaluationRate(kept.rate))}</p><p class="hint">${esc(kept.denominator || "")}</p></dd>
             <dt>Title and abstract</dt><dd><p>${esc(evaluationRate(abstract.agreement))}</p><p class="hint">${esc(`${abstract.compared ?? 0} records compared · ${abstract.unscreened ?? 0} unscreened · ${abstract.unlabelled ?? 0} without a reference label`)}</p></dd>
             <dt>Missed</dt><dd>${evaluationList(missed, html => html)}</dd>
@@ -2135,7 +2136,8 @@
         const extraction = result.extraction;
         const fields = Object.entries(extraction?.fields || {});
         const extractionHtml = !extraction ? "<p>No extraction was scored.</p>"
-          : `<dl class="study-fields"><dt>Matched results</dt><dd><p>${esc(evaluationRate(extraction.results?.matched))}</p><p class="hint">${esc(extraction.results?.denominator || "")}</p></dd></dl>
+          : `<dl class="study-fields"><dt>Reference results</dt><dd><p>${esc(`${extraction.reference_records ?? 0} in the ${extraction.split || ""} split`)}</p><p class="hint">${esc(`${extraction.on_papers_read ?? 0} on papers this run read · ${extraction.not_read ?? 0} on papers it did not read, not scored`)}</p></dd>
+            <dt>Matched results</dt><dd><p>${esc(evaluationRate(extraction.results?.matched))}</p><p class="hint">${esc(extraction.results?.denominator || "")}</p></dd></dl>
             ${fields.length ? `<div class="table-wrap"><table class="run-log"><thead><tr><th scope="col">Field</th><th scope="col">Agree</th><th scope="col">Wrong</th><th scope="col">Missing</th><th scope="col">Reference empty</th></tr></thead><tbody>${fields.map(([name, f]) => `<tr><th scope="row">${esc(name.replaceAll("_", " "))}</th><td>${f.agree}</td><td>${f.wrong}</td><td>${f.missing}</td><td>${f.reference_empty}</td></tr>`).join("")}</tbody></table></div>` : "<p>No fields were compared.</p>"}`;
         const errors = evaluationList(result.disagreements || [], evaluationIssue);
         const unresolved = evaluationList(result.unresolved || [], evaluationIssue);
