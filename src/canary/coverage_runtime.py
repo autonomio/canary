@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -27,6 +28,7 @@ import time
 import uuid
 
 import httpx
+from jsonschema import Draft202012Validator
 
 from .methods_search import paper_address, request_address
 from .api_client import endpoint
@@ -34,7 +36,7 @@ from .api_client import endpoint
 from .claim_uncertainty import unassessed as unassessed_uncertainty
 from . import coverage_protocol as protocol
 from .runtime_paths import data_root
-from .processes import RunCancelled, stop_tree, identity, tool_receipts
+from .processes import FINALIZATION_TIMEOUT_SECONDS, RunCancelled, finalization_marker, stop_tree, identity, tool_receipts
 from .candidate_index import CandidateIndex, abstract_text, SOURCE_ID, WORK_ID
 from .redact import redact_text
 from .paper_metadata import OPENALEX_SELECT, snapshot as paper_metadata_snapshot
@@ -1051,7 +1053,7 @@ CAPACITY_PAUSE_SECONDS = 30
 CAPACITY_PAUSE_BOUND_SECONDS = 600
 
 
-def native_error(thread_id, codex_home):
+def native_error(thread_id, codex_home, *, phase=None):
     """Terminal task error from the native session; `codex exec --json` prints only its message.
 
     Unreadable or absent evidence stays unknown (None). The message is bounded and redacted."""
@@ -1077,10 +1079,15 @@ def native_error(thread_id, codex_home):
     if isinstance(code, dict) and len(code) == 1:
         code = next(iter(code))  # struct variants serialize as {"name": {details}}
     code = code if isinstance(code, str) else None
+    if code == "bio_policy":
+        # The provider does not identify the trigger. Report the phase Canary was running.
+        return {"code": code, "category": "biological_safety", "same_run_retryable": False,
+                "message": "Stopped by the provider's biological safety policy.",
+                **({"phase": phase} if phase in ("research", "audit", "correction") else {})}
     message = redact_text(message)[:500] if isinstance(message, str) else None
     if code is None and message is None:
         return None
-    # Only the observed capacity code is classified. It is the only one resumed within the run.
+    # Capacity is the only error that resumes within the run.
     capacity = code == "server_overloaded"
     return {"code": code, "message": message,
             "category": "transient_provider_capacity" if capacity else "unclassified",
@@ -1162,8 +1169,20 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
         key = os.environ.get('RUN_KEY')
         if not key:
             raise RuntimeError('Scientific execution requires an API-owned run')
-        with httpx.Client(base_url=endpoint(), timeout=None, trust_env=False) as client:
-            response = client.post('/api/runs/' + quote(key, safe='') + '/execution', json={'role': role, **({'round': round_index} if round_index is not None else {})})
+        staged = os.environ.get('CANARY_RUN_SPEC') if role != 'research' else None
+        marker = finalization_marker(staged) if staged else None
+        if marker is not None:
+            marker.unlink(missing_ok=True)
+            signal.alarm(0)
+        try:
+            with httpx.Client(base_url=endpoint(), timeout=None, trust_env=False) as client:
+                response = client.post('/api/runs/' + quote(key, safe='') + '/execution', json={'role': role, **({'round': round_index} if round_index is not None else {})})
+        finally:
+            if marker is not None:
+                # Bound the detached worker's processing through the next session or exit.
+                # A hard process deadline also stops a worker stuck in native code.
+                signal.alarm(FINALIZATION_TIMEOUT_SECONDS)
+                marker.touch()
         body = response.json()
         if response.is_error:
             raise RuntimeError(body.get('error', 'Scientific execution failed'))
@@ -1173,6 +1192,61 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
         executable=executable, audit_timeout=audit_timeout, execution=execution, run_key=run_key, environment=execution_environment,
         round_index=round_index, resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived,
         review=review)
+
+
+def _read_research_output(path, validator):
+    try:
+        output = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return None, "was missing"
+    except ValueError:
+        return None, "did not contain valid JSON"
+    error = next(validator.iter_errors(output), None)
+    if error is not None:
+        return None, f"failed investigation schema validation at {error.json_path} ({error.validator})"
+    claims = {claim["id"] for claim in output.get("claims", [])}
+    missing = {claim_id for summary in output.get("executive_summary", [])
+               for claim_id in summary["claim_ids"] if claim_id not in claims}
+    if missing:
+        return None, "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
+    unbound = [row["id"] for row in output.get("evidence", []) if not row["passage_ids"]]
+    if unbound:
+        return None, "contained evidence without passage IDs " + ", ".join(unbound)
+    return output, None
+
+
+def _drops_research_records(saved, response):
+    if protocol.clarification_request(response):
+        return False
+    for records, links in (("claims", "evidence_ids"), ("evidence", "passage_ids")):
+        returned = {row["id"]: set(row[links]) for row in response.get(records, [])}
+        if any(row["id"] not in returned or not returned[row["id"]].issuperset(row[links])
+               for row in saved.get(records, [])):
+            return True
+    return bool(protocol.clarification_request(saved) and not response.get("claims"))
+
+
+def _complete_research(result_path, output_path, shape):
+    validator = Draft202012Validator(shape)
+    saved, saved_problem = _read_research_output(result_path, validator)
+    response, response_problem = _read_research_output(output_path, validator)
+    if response_problem:
+        if saved_problem:
+            return None, (f"Research output failed validation. {result_path.name} {saved_problem}. "
+                          f"{output_path.name} {response_problem}. Available outputs were preserved.")
+        return saved, f"Canary used the saved investigation because {output_path.name} {response_problem}."
+    if saved == response:
+        return saved, None
+    if saved is not None and _drops_research_records(saved, response):
+        return saved, "Canary used the saved investigation because the final response omitted recorded research."
+    note = None
+    if result_path.exists():
+        immutable_bytes(result_path.with_name("research-saved-investigation.json"), result_path.read_bytes())
+        note = "Canary used the final research response and preserved the differing saved investigation."
+        if saved_problem:
+            note += f" The saved investigation {saved_problem}."
+    write(result_path, response)
+    return response, note
 
 
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
@@ -1322,7 +1396,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     "exit_code": exit_code, "thread_id": thread_id, "model": model, "reasoning_effort": effort,
                     "timed_out": timed_out, "turn_usage": turn_usage,
                     "usage": usage_delta(usage, previous_usage), "thread_usage": usage,
-                    "native_error": native_error(thread_id, session.home) if exit_code and thread_id else None,
+                    "native_error": native_error(thread_id, session.home, phase=role) if exit_code and thread_id else None,
                     "capacity_pauses": pauses, **({"response_retry": retry} if review else {}), **invocation, 'cleanup': cleanup}
                 write(directory / (role + "-receipt.json"), receipt)
                 if resume_thread_id and thread_id != resume_thread_id:
@@ -1340,7 +1414,17 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             except (ValueError, OSError):
                 immutable_bytes(directory / "audit-incomplete-output.json", candidate.read_bytes())
                 candidate.unlink()
-        if output_path.exists():
+        if role == "research":
+            if exit_code:
+                raise RuntimeError("Research session failed to produce accepted final research. Available outputs and receipts were preserved" + detail)
+            result, note = _complete_research(result_path, output_path, shape)
+            if note:
+                receipt["research_output_note"] = note
+                write(directory / (role + "-receipt.json"), receipt)
+                invocation = dict(invocation, research_output_note=note)
+            if result is None:
+                raise RuntimeError(note)
+        elif output_path.exists():
             result = read(output_path)
             write(result_path, result)
         elif role == "audit" and (result_path).exists():
@@ -1357,7 +1441,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             write(result_path, result)
         else:
             raise RuntimeError("Research session failed to produce structured final research; partial files and receipts are preserved" + detail)
-        if exit_code and role in ("research", "correction"):
+        if exit_code and role == "correction":
             raise RuntimeError("Research session failed; existing partial investigation remains available" + detail)
         if role == "audit" and (exit_code or timed_out or not output_path.exists()):
             # Partial verdicts are preserved for inspection; none is accepted as an audit.

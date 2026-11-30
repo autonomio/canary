@@ -17,6 +17,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -241,8 +242,10 @@ class Supervisor:
         with self.lock:
             try:
                 row = runs.get(key, self.registry)
-                runs.register_finish(key, 'cancelled' if row and row.get('cancel_requested_at') else "done" if rc == 0 else "failed",
-                                     bundle, path=self.registry)
+                status = 'cancelled' if row and row.get('cancel_requested_at') else 'done' if rc == 0 else 'failed'
+                if status == 'failed' and rc == -signal.SIGALRM and row and row.get('run_spec_path'):
+                    status = runs.FINALIZATION_TIMED_OUT
+                runs.register_finish(key, status, bundle, path=self.registry)
             finally:
                 self.owned.pop(key, None)
         from . import compact_bundle
@@ -290,25 +293,35 @@ class Supervisor:
                 continue
             if isinstance(row.get('worker'), dict):
                 alive = processes.live(row['worker'])
+                staged = row.get('run_spec_path')
+                finalizing = bool(staged and processes.finalization_marker(staged).is_file())
                 if not alive and row.get('status') in runs._ACTIVE_STATUS:
-                    parsed = runs.parse_bundle(row['bundle'])
-                    finished = runs.register_finish(row['key'],
-                        'cancelled' if row.get('cancel_requested_at') else 'interrupted' if parsed.get('status') in runs._ACTIVE_STATUS else 'done',
-                        row.get('bundle', ''), path=self.registry)
-                    row.update(finished or {})
+                    with self.lock:
+                        if row['key'] in self.owned:
+                            # The waiter has the exit code and registers the outcome.
+                            row.update(runs.get(row['key'], self.registry) or {})
+                        else:
+                            parsed = runs.parse_bundle(row['bundle'])
+                            status = ('cancelled' if row.get('cancel_requested_at') else 'interrupted'
+                                      if finalizing or parsed.get('status') in runs._ACTIVE_STATUS else 'done')
+                            row.update(runs.register_finish(row['key'], status, row.get('bundle', ''), path=self.registry) or {})
                 elif alive and row.get('status') != 'cancelling':
                     parsed = runs.parse_bundle(row['bundle'])
                     if parsed.get('status') == 'cancelled':
                         parsed.update(status='cancelling', recorded_status='cancelled')
                     row.update({k:v for k,v in parsed.items() if v not in (None,'?',{})})
-                elif not alive:
+                elif not alive and row.get('status') != runs.FINALIZATION_TIMED_OUT:
                     # A restart observer may have registered an older completion
                     # using observation time. The recorded run remains authoritative.
                     parsed = runs.parse_bundle(row['bundle'])
                     if parsed.get('ended_at') and not parsed.get('ended_at_estimated'):
                         for field in ('started_at','ended_at','duration_seconds','timing_source','ended_at_estimated'):
                             row[field] = parsed.get(field)
-                row.update(live=alive, can_cancel=alive and row.get('status') in runs._ACTIVE_STATUS and row.get('status') != 'cancelling')
+                status = row.get('status')
+                if alive and finalizing and status != 'cancelling':
+                    row.update(status='finalizing', recorded_status=status)
+                row.update(live=alive, can_cancel=alive and not row.get('execution_closed') and
+                           status in runs._ACTIVE_STATUS and status != 'cancelling')
                 continue
             container = row.get("container") or ""
             if not container and row.get("bundle"):
@@ -831,16 +844,17 @@ def research_for_row(row: dict, supervisor: "Supervisor") -> tuple[dict, bool]:
     """Research record for a registry row, live-snapping running workers."""
     bundle = row.get("bundle", "")
     from . import compact_bundle
-    if bundle and compact_bundle.exists(bundle):
-        return compact_bundle.projection(bundle), processes.live(row.get('worker'))
-    if (Path(str(bundle)) / "run.json").exists():
+    if bundle and (compact_bundle.exists(bundle) or (Path(bundle) / "run.json").exists()):
         research = research_bundle(bundle)
+        run = research.get("run")
+        if isinstance(run, dict) and row.get("status") == runs.FINALIZATION_TIMED_OUT:
+            run.update(status=row["status"], failure=row.get("failure"), ended_at=row.get("ended_at"))
         # The registry knows a run stopped even when its worker died before a final export.
         audit = research.get("answer", {}).get("audit") if isinstance(research.get("answer"), dict) else None
         if isinstance(audit, dict) and audit.get("status") == "pending":
             audit["status"] = runs.settled_audit_status(row.get("status"), "pending")
-        if isinstance(research.get("run"), dict) and research["run"].get("audit_status") == "pending":
-            research["run"]["audit_status"] = runs.settled_audit_status(row.get("status"), "pending")
+        if isinstance(run, dict) and run.get("audit_status") == "pending":
+            run["audit_status"] = runs.settled_audit_status(row.get("status"), "pending")
         return research, processes.live(row.get('worker'))
     container = row.get("container") or ""
     if (row.get("status") in ("running", "paused") and container

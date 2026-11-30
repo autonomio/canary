@@ -150,6 +150,8 @@ def schemas():
         'model capacity; the run keeps its status. Null otherwise. The role receipt keeps every pause as capacity_pauses.')
     run['properties']['status']['description'] = ('Run status. needs_clarification is terminal: the researcher stopped because the question '
         'cannot be researched as asked, and clarification holds its question for a person; nothing was audited. '
+        'finalizing means Canary is processing a completed audit or correction or saving the bundle. '
+        'finalization_timed_out is terminal and committed evidence remains accessible. '
         'failed means the run could not complete; failure holds the recorded reason.')
     run['properties']['failure']['description'] = 'Recorded reason the run stopped before completing (an error or a cancellation), verbatim. Null when none was recorded.'
     run['properties']['input_tokens']['description'] = 'Total input, including cached input. Null means unavailable.'
@@ -263,7 +265,7 @@ def schemas():
         'LoginRequest':obj({'method':{'type':'string','enum':['browser','device'],'default':'browser'}}),
         'ExecutionRequest':typed(ExecutionRequest),'ExecutionReceipt':receipt,
         'NativeError':{**typed(NativeError),
-            'description':'Terminal native Codex error of a scientific role (task_complete.error in its native session); a run reports its research role. code is codex_error_info verbatim; message is bounded and redacted. transient_provider_capacity (server_overloaded) is not a scientific refusal or a research error; other codes stay unclassified. same_run_retryable is true only for transient_provider_capacity: the role pauses within its run and resumes the same native session, model and account, up to a bound (CapacityPause). Otherwise a role runs once per run, and rerun starts a new run with the saved settings.'},
+            'description':'Terminal native Codex error of a scientific role (task_complete.error in its native session); a run reports its research role. code is codex_error_info verbatim. bio_policy is biological_safety, with a fixed message and the recorded scientific phase when available. The specific trigger is unknown. Other messages are bounded and redacted. server_overloaded is transient_provider_capacity; remaining codes stay unclassified. same_run_retryable is true only for transient_provider_capacity: the role pauses within its run and resumes the same native session, model and account, up to a bound (CapacityPause). Otherwise a role runs once per run, and rerun starts a new run with the saved settings.'},
         'CapacityPause':{**typed(CapacityPause),
             'description':'A bounded pause of a scientific role (role names its profile role) after native_error reported transient model capacity. The same native session resumes at resume_at on the same model and account; committed work is kept. seconds is the scheduled pause; pauses double and stop at bound_seconds in total per role, and paused_seconds includes this pause. ended_at and resumed are null while waiting. resumed is true once the resumed turn has started, and false when the run stopped first or the session could not resume; such a pause lasted until ended_at. When the bound is exhausted the role fails with that native_error.'},
         'Clarification':{**protocol.clarification_schema(),

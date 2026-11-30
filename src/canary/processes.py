@@ -7,6 +7,13 @@ import subprocess
 import time
 
 
+FINALIZATION_TIMEOUT_SECONDS = 300
+
+
+def finalization_marker(staged):
+    return Path(staged).with_suffix('.finalizing')
+
+
 class RunCancelled(RuntimeError):
     pass
 

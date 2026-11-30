@@ -95,6 +95,10 @@ def run(args, port):
                 pause = row.get('capacity_pause')
                 note = (f"  [waiting for model capacity; {pause.get('role')} resumes {pause.get('resume_at')}]"
                         if isinstance(pause, dict) else '')
+                error = row.get('native_error')
+                if isinstance(error, dict) and error.get('code') == 'bio_policy':
+                    phase = error.get('phase')
+                    note = '  [provider biological safety stop' + (f'; phase: {phase}' if phase else '') + ']'
                 print(f"{row.get('key','?'):28} {row.get('status','?'):12} {row.get('kind','?'):8} {row.get('name','')}{note}")
         elif args.cmd == 'runs' and args.runs_cmd == 'log':
             if args.stream in ('all','timeline'):

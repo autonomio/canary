@@ -41,11 +41,15 @@ class ExecutionFinished(ExecutionFinish):
     key: str
 
 
-class NativeError(TypedDict):
+class NativeErrorFields(TypedDict):
     code: str | None
     message: str | None
-    category: Literal['transient_provider_capacity', 'unclassified']
+    category: Literal['transient_provider_capacity', 'biological_safety', 'unclassified']
     same_run_retryable: bool
+
+
+class NativeError(NativeErrorFields, total=False):
+    phase: Literal['research', 'audit', 'correction']
 
 
 class CapacityPause(TypedDict):
@@ -83,6 +87,7 @@ class ExecutionReceipt(TypedDict, total=False):
     native_error: NativeError | None
     capacity_pauses: list[CapacityPause]
     response_retry: ResponseRetry | None
+    research_output_note: str
     turn_usage: list[dict]
     usage: dict
     thread_usage: dict
