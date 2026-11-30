@@ -13,7 +13,7 @@ Z_95 = 1.959963984540054
 MODES = ('coverage-guided', 'screen-all')
 
 
-def wilson(found, total):
+def wilson(found: int, total: int) -> dict | None:
     """A rate with its Wilson 95% interval, or None when there is nothing to count."""
     if not total:
         return None
@@ -24,12 +24,12 @@ def wilson(found, total):
             'upper': round(min(1.0, centre + half), 4)}
 
 
-def _work(value):
+def _work(value: object) -> str:
     value = str(value or '').strip().lower()
     return value.rsplit('/', 1)[-1] if value.startswith('https://openalex.org/') else value
 
 
-def _doi(value):
+def _doi(value: object) -> str:
     value = str(value or '').strip().lower()
     for prefix in ('https://doi.org/', 'http://doi.org/', 'doi:'):
         if value.startswith(prefix):
@@ -37,11 +37,11 @@ def _doi(value):
     return value
 
 
-def _rows(value):
+def _rows(value: object) -> list[dict]:
     return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
 
 
-def run_record(bundle):
+def run_record(bundle: str | Path) -> dict:
     """The retrieved records, screening decisions, full-text selections and unobtainable reports a run saved."""
     bundle = Path(bundle)
     if not (bundle / 'candidates.jsonl').is_file() and compact_bundle.exists(bundle):
@@ -65,7 +65,7 @@ def run_record(bundle):
             'unavailable': [r.get('work_id') for r in _rows(access.get('excluded')) if r.get('work_id')]}
 
 
-def _reference(record, roots, key):
+def _reference(record: dict, roots: dict[str, str | Path], key: str) -> list[dict]:
     manifest = next(m for m in record['references'] if m['id'] == 'synergy-plus')
     if verify(manifest, roots['synergy-plus'], {key}):
         raise ValueError('Reference synergy-plus no longer matches the files frozen with this evaluation')
@@ -87,11 +87,11 @@ def _reference(record, roots, key):
     return rows
 
 
-def _case(row, **extra):
+def _case(row: dict, **extra: object) -> dict:
     return {'id': row['id'], 'doi': row['doi'] or None, 'title': row['title'], **extra}
 
 
-def score(folder, roots, key, saved, mode='coverage-guided'):
+def score(folder: str | Path, roots: dict[str, str | Path], key: str, saved: dict, mode: str = 'coverage-guided') -> dict:
     """Retrieval, final-inclusion screening and title-and-abstract agreement for one run of one frozen review."""
     record = read_freeze(folder)
     review = next((r for r in record['reviews'] if r['key'] == key), None)
@@ -118,7 +118,7 @@ def score(folder, roots, key, saved, mode='coverage-guided'):
     rules = record['rules']['screening']
     included = [r for r in reference if r['included']]
 
-    def stage(row):
+    def stage(row: dict) -> tuple[str, dict]:
         decision = decisions.get(row['id']) or {}
         verdict = decision.get('decision') or 'no decision'
         if verdict in rules['retained'] or row['id'] in selected:
@@ -179,7 +179,7 @@ def score(folder, roots, key, saved, mode='coverage-guided'):
             'abstract_screening': abstract, 'outside_reference': {'retrieved': len(outside), 'retained': retained_outside}}
 
 
-def compare(record, scores):
+def compare(record: dict, scores: list[dict]) -> dict:
     """Screening by each selection mode on the same frozen records; pending until both modes have been scored."""
     modes = {s['mode']: s for s in scores}
     if set(MODES) - set(modes):

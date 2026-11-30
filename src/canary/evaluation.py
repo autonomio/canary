@@ -54,7 +54,7 @@ RULES = {
                        'unevaluated.'}}
 
 
-def references():
+def references() -> dict[str, dict]:
     """The reference manifests shipped with Canary, by identifier."""
     found = {}
     for name in MANIFESTS:
@@ -63,7 +63,7 @@ def references():
     return found
 
 
-def reference_files(manifest):
+def reference_files(manifest: dict) -> list[dict]:
     """Every pinned file a manifest names, with its review key when it belongs to one."""
     entries = [dict(f, review=None) for f in manifest.get('files', [])]
     for review in manifest.get('reviews', []):
@@ -71,11 +71,11 @@ def reference_files(manifest):
     return entries
 
 
-def _inside(path, folder):
+def _inside(path: str | Path, folder: str | Path) -> bool:
     return Path(path).resolve().is_relative_to(Path(folder).resolve())
 
 
-def verify(manifest, root, reviews=None):
+def verify(manifest: dict, root: str | Path, reviews: set[str] | None = None) -> list[dict]:
     """Pinned files that are missing or differ from their recorded hash in a local copy of the reference, limited to
     the named reviews when given."""
     problems = []
@@ -90,14 +90,17 @@ def verify(manifest, root, reviews=None):
     return problems
 
 
-def _date(value):
+def _date(value: object) -> str:
     try:
-        return date.fromisoformat(value).isoformat() if len(str(value)) == 10 else date.fromisoformat(f'{value}-01').isoformat()[:7]
+        text = str(value)
+        return date.fromisoformat(text).isoformat() if len(text) == 10 else date.fromisoformat(f'{text}-01').isoformat()[:7]
     except (TypeError, ValueError):
         raise ValueError(f'Search end date must be an ISO date or year and month: {value!r}') from None
 
 
-def freeze(folder, purpose, reviews, roots, *, search_end_dates=None, conclusion_rule=None, now=None):
+def freeze(folder: str | Path, purpose: str, reviews: list[str], roots: dict[str, str | Path], *,
+           search_end_dates: dict[str, dict] | None = None, conclusion_rule: object = None,
+           now: datetime | None = None) -> dict:
     """Write the frozen scope, rules and reference versions once, before any run is scored."""
     if purpose not in PURPOSES:
         raise ValueError(f'Purpose must be one of {", ".join(PURPOSES)}')
@@ -137,7 +140,7 @@ def freeze(folder, purpose, reviews, roots, *, search_end_dates=None, conclusion
     return record
 
 
-def read_freeze(folder):
+def read_freeze(folder: str | Path) -> dict:
     """A frozen evaluation, refused when its contents no longer match the hash recorded at freezing."""
     record = json.loads((Path(folder) / FREEZE).read_text(encoding='utf-8'))
     body = {k: v for k, v in record.items() if k != 'sha256'}
@@ -146,7 +149,7 @@ def read_freeze(folder):
     return record
 
 
-def answers(record, roots):
+def answers(record: dict, roots: dict[str, str | Path]) -> set[str]:
     """Identifiers the reference marks as included or as passing screening, which a run must not be given, read
     only from files that still match the hashes frozen with the evaluation."""
     found = set()
@@ -165,14 +168,14 @@ def answers(record, roots):
     return found
 
 
-def _bare(identifier):
+def _bare(identifier: str) -> str:
     for prefix in ('https://openalex.org/', 'https://doi.org/'):
         if identifier.startswith(prefix):
             return identifier[len(prefix):]
     return identifier
 
 
-def _labelled(path):
+def _labelled(path: Path) -> bool:
     tail = b''
     with path.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
@@ -183,7 +186,7 @@ def _labelled(path):
     return False
 
 
-def isolation(record, roots, workspace):
+def isolation(record: dict, roots: dict[str, str | Path], workspace: str | Path) -> list[dict]:
     """Ways the reference answers could reach a run: a reachable copy, a copied file or identifiers in its inputs."""
     workspace = Path(workspace).resolve()
     found = []

@@ -1,4 +1,5 @@
 """Evaluation results with a permanent identifier, the configuration they tested, and what they cannot tell readers."""
+from collections.abc import Callable
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version as installed
 from importlib.resources import files
@@ -19,17 +20,19 @@ PROMPT_SOURCE = 'coverage_protocol.py'
 ENGINE = {'engine_sources_sha256': 'other engine files', 'python': 'Python version', 'dependency_lock_sha256': 'dependency lock'}
 
 
-def _package():
+def _package() -> str | None:
     try:
         return installed('canary')
     except PackageNotFoundError:
         return None
 
 
-def configuration_from(recorded, report):
+def configuration_from(recorded: dict, report: object) -> dict:
     """A research session's tool, version, model and effort with the prompt template and engine its run compiled."""
-    engine = report.get('engine') if isinstance(report, dict) and isinstance(report.get('engine'), dict) else {}
-    sources = engine.get('sources') if isinstance(engine.get('sources'), dict) else {}
+    engine = report.get('engine') if isinstance(report, dict) else None
+    engine = engine if isinstance(engine, dict) else {}
+    sources = engine.get('sources')
+    sources = sources if isinstance(sources, dict) else {}
     return {'role': 'research', 'tool': recorded.get('tool'), 'version': recorded.get('version'), 'model': recorded.get('model'),
             'effort': recorded.get('effort'), 'prompt_template_sha256': sources.get(PROMPT_SOURCE),
             'engine_sha256': digest(engine) if engine else None,
@@ -37,7 +40,7 @@ def configuration_from(recorded, report):
             'python': engine.get('python'), 'dependency_lock_sha256': engine.get('dependency_lock_sha256')}
 
 
-def configuration(bundle):
+def configuration(bundle: str | Path) -> tuple[dict, str | None]:
     """The research settings a run used: tool and version, model, reasoning effort, prompt template and engine."""
     bundle = Path(bundle)
     if not (bundle / 'compile-report.json').is_file() and compact_bundle.exists(bundle):
@@ -56,9 +59,9 @@ def configuration(bundle):
     return found, recorded['prompt_sha256']
 
 
-def inputs(bundle):
+def inputs(bundle: str | Path) -> dict:
     """What a finished run keeps for scoring once its working files are released: each part, or None when the run lacks it."""
-    def kept(read, *names):
+    def kept(read: Callable[[str | Path], object], *names: str) -> object:
         if not all((Path(bundle) / name).is_file() for name in names):
             return None
         try:
@@ -66,7 +69,7 @@ def inputs(bundle):
         except ValueError:
             return None
 
-    def research(path):
+    def research(path: str | Path) -> dict:
         found, prompt = configuration(path)
         return {'configuration': found, 'prompt_sha256': prompt}
     return {'version': 1, 'screening': kept(run_record, 'candidates.jsonl', 'paper-selection.json'),
@@ -74,7 +77,7 @@ def inputs(bundle):
             'research': kept(research, 'compile-report.json')}
 
 
-def _limits(record, screening, comparisons):
+def _limits(record: dict, screening: list[dict], comparisons: dict) -> list[str]:
     found = []
     if record['purpose'] == 'development':
         found.append('Development evaluation on the development review and split; it is not a reported result.')
@@ -99,7 +102,7 @@ def _limits(record, screening, comparisons):
     return found
 
 
-def record(folder, roots, runs, *, now=None):
+def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *, now: datetime | None = None) -> dict:
     """Score each run against the frozen evaluation and save the result once under its content identifier."""
     frozen = read_freeze(folder)
     if not runs:
@@ -148,14 +151,14 @@ def record(folder, roots, runs, *, now=None):
     return result
 
 
-def _verified(value):
+def _verified(value: object) -> bool:
     if not isinstance(value, dict):
         return False
     body = {k: v for k, v in value.items() if k != 'sha256'}
     return value.get('sha256') == digest(body) and value.get('id') == 'EV-' + digest({k: v for k, v in body.items() if k != 'id'})[:12]
 
 
-def published():
+def published() -> list[dict]:
     """The evaluation results shipped with Canary, each checked against its own identifier and hash."""
     folder = files('canary').joinpath('evaluations', RESULTS)
     found = []
@@ -169,7 +172,7 @@ def published():
     return found
 
 
-def summary(result):
+def summary(result: dict) -> dict:
     """The headline figures of one result, for listing and citation."""
     screening = [{'review': s['review'], 'mode': s['mode'], 'retrieval': s['retrieval']['rate'],
                   'screening': s['screening']['rate'], 'abstract_agreement': s['abstract_screening']['agreement']}
@@ -182,7 +185,7 @@ def summary(result):
             if extraction else None, 'limits': result['limits']}
 
 
-def citation(configuration, results=None):
+def citation(configuration: dict, results: list[dict] | None = None) -> dict:
     """Whether a run's research configuration was tested by a reported evaluation, and which results say so."""
     reported = sorted((r for r in (published() if results is None else results) if r['scope']['purpose'] == 'reported'),
                       key=lambda r: (r['recorded_at'], r['id']), reverse=True)

@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
 import re
+from typing import Any
 
 from . import compact_bundle
 from .evaluation import read_freeze, verify
@@ -20,33 +21,37 @@ NOT_RECORDED = {'standard_deviation': "Canary's study table records one value an
 REFERENCE_FILE = 'evaluation/data/annotated_rct_dataset.json'
 
 
-def _name(text):
+def _name(text: object) -> str:
     return ' '.join(re.sub(r'[^\w\s]', ' ', str(text or '').casefold()).split())
 
 
-def _rows(value):
+def _mapping(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _rows(value: object) -> list[dict]:
     return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
 
 
-def _text(field):
+def _text(field: object) -> str | None:
     if not isinstance(field, dict):
         return None
     return field.get('text') if 'text' in field else field.get('value')
 
 
-def _passages(field):
+def _passages(field: object) -> list[str]:
     if not isinstance(field, dict):
         return []
     return list(field.get('passage_ids') or field.get('paragraph_ids') or [])
 
 
-def _blank(value):
+def _blank(value: object) -> bool:
     return value is None or not str(value).strip()
 
 
-def _keys(reference):
-    paper = reference.get('paper') if isinstance(reference.get('paper'), dict) else {}
-    extra = paper.get('extra') if isinstance(paper.get('extra'), dict) else {}
+def _keys(reference: dict) -> list[str]:
+    paper = _mapping(reference.get('paper'))
+    extra = _mapping(paper.get('extra'))
     found = {str(reference.get('id') or '').lower()}
     if paper.get('doi'):
         found.add(re.sub(r'^https?://doi\.org/', '', str(paper['doi']).strip().lower()))
@@ -56,7 +61,7 @@ def _keys(reference):
     return sorted(k for k in found if k)
 
 
-def run_results(bundle):
+def run_results(bundle: str | Path) -> list[dict]:
     """The study results a run saved, with the papers, outcome, unit, time point and named groups of each."""
     bundle = Path(bundle)
     if not (bundle / 'answer.json').is_file() and compact_bundle.exists(bundle):
@@ -70,14 +75,13 @@ def run_results(bundle):
     groups = {s.get('id'): {g.get('id'): _text(g.get('description')) for g in _rows(s.get('groups'))} for s in _rows(graph.get('studies'))}
     found = []
     for result in _rows(graph.get('study_results')):
-        recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
-        linked = result.get('outcome') if isinstance(result.get('outcome'), dict) else {}
+        recorded, linked, fields = (_mapping(result.get(name)) for name in ('outcome_result', 'outcome', 'fields'))
         names = groups.get(result.get('study_id'), {})
         found.append({'id': result.get('id'), 'study_id': result.get('study_id'),
                       'papers': sorted({k for rid in result.get('reference_ids', []) for k in _keys(references.get(rid) or {'id': rid})}),
                       'outcome': linked.get('name') or outcomes.get(linked.get('id')),
-                      'unit': _text((result.get('fields') or {}).get('units')), 'time_point': _text(recorded.get('time_point')),
-                      'unit_passage_ids': _passages((result.get('fields') or {}).get('units')),
+                      'unit': _text(fields.get('units')), 'time_point': _text(recorded.get('time_point')),
+                      'unit_passage_ids': _passages(fields.get('units')),
                       'time_point_passage_ids': _passages(recorded.get('time_point')),
                       'groups': [{'group_id': g.get('group_id'), 'name': names.get(g.get('group_id')),
                                   'value': _text(g.get('value')), 'denominator': _text(g.get('denominator')),
@@ -86,7 +90,7 @@ def run_results(bundle):
     return found
 
 
-def _load(path, default):
+def _load(path: Path, default: Any) -> Any:
     try:
         value = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
@@ -94,7 +98,7 @@ def _load(path, default):
     return value if isinstance(value, type(default)) else default
 
 
-def papers_read(bundle):
+def papers_read(bundle: str | Path) -> list[str]:
     """Every paper the run obtained and recorded a full-paper review of, by the same identifiers as its results,
     whether or not it extracted any result from it."""
     bundle = Path(bundle)
@@ -127,7 +131,7 @@ def papers_read(bundle):
     return sorted(found)
 
 
-def reference_records(record, roots):
+def reference_records(record: dict, roots: dict[str, str | Path]) -> list[dict]:
     """The frozen split of the extraction reference, read only from the file pinned with the evaluation."""
     manifest = next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction')
     if verify(manifest, roots['yun-2024-rct-extraction']):
@@ -146,7 +150,7 @@ def reference_records(record, roots):
     return found
 
 
-def _number(text):
+def _number(text: object) -> Decimal | None:
     try:
         value = Decimal(str(text).strip().replace(',', ''))
     except (InvalidOperation, ValueError):
@@ -154,7 +158,7 @@ def _number(text):
     return value if value.is_finite() else None
 
 
-def _agrees(name, reference, recorded):
+def _agrees(name: str, reference: str, recorded: object) -> bool:
     expected, given = _number(reference), _number(recorded)
     if expected is None or given is None:
         return False
@@ -164,7 +168,7 @@ def _agrees(name, reference, recorded):
     return abs(expected - given) <= Decimal(5) * Decimal(10) ** (exponent - 1) if isinstance(exponent, int) else False
 
 
-def score(folder, roots, results, *, papers_read=None):
+def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict], *, papers_read: list[str] | None = None) -> dict:
     """Matched results, then agreement, wrong values and missing values by field, for one run against the frozen split."""
     record = read_freeze(folder)
     reference = reference_records(record, roots)
@@ -201,7 +205,7 @@ def score(folder, roots, results, *, papers_read=None):
             matched.append((row, *options[0]))
     fields = {}
 
-    def tally(name, outcome, example):
+    def tally(name: str, outcome: str, example: dict) -> None:
         entry = fields.setdefault(name, {'agree': 0, 'wrong': 0, 'missing': 0, 'reference_empty': 0, 'examples': []})
         entry[outcome] += 1
         if outcome != 'agree':
