@@ -58,6 +58,12 @@ def terminal_error(tid):
  (pathlib.Path(threads[tid]['cwd'])/'committed-before-capacity.txt').write_text('Synthetic review committed before capacity.')
  return True
 
+def default_response(cwd, shape):
+ props=shape.get('properties',{})
+ if 'executive_summary' not in props:
+  return {'marker':cwd.name,'value':17}
+ return dict.fromkeys(props,[]) | {'scope_note':'Synthetic run with no findings.','clarification':None}
+
 def turn(tid):
  t=threads[tid];cwd=pathlib.Path(t['cwd']);(cwd/'synthetic-committed.txt').write_text('Synthetic fixture only.')
  while (cwd/'hold').exists() and not t['cancelled']: time.sleep(.01)
@@ -73,7 +79,7 @@ def turn(tid):
     with (home/'commands.jsonl').open('a') as f:f.write(json.dumps({'command':command,'exit_code':done.returncode,'stderr':done.stderr})+'\n')
   for name,value in t.get('scripted',{}).get('files',{}).items():
    path=cwd/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(value)
-  send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'agentMessage','text':json.dumps(t.get('scripted',{}).get('response',{'marker':cwd.name,'value':17}))}}})
+  send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'agentMessage','text':json.dumps(t.get('scripted',{}).get('response',default_response(cwd,t['shape'])))}}})
  send({'method':'turn/completed','params':{'threadId':tid,'turn':{'id':'turn-'+tid,'status':'interrupted' if t['cancelled'] else 'completed'}}})
 
 if sys.argv[1]=='exec':
@@ -87,7 +93,8 @@ if sys.argv[1]=='exec':
   persist(tid)
   print(json.dumps({'type':'error','message':threads[tid]['error']['message']}),flush=True)
   print(json.dumps({'type':'turn.failed','error':{'message':threads[tid]['error']['message']}}),flush=True);raise SystemExit(1)
- pathlib.Path(sys.argv[sys.argv.index('-o')+1]).write_text(json.dumps({'marker':cwd.name,'value':17}));persist(tid)
+ shape=json.loads(pathlib.Path(sys.argv[sys.argv.index('--output-schema')+1]).read_text())
+ pathlib.Path(sys.argv[sys.argv.index('-o')+1]).write_text(json.dumps(default_response(cwd,shape)));persist(tid)
  print(json.dumps({'type':'turn.completed','usage':{}}),flush=True);raise SystemExit()
 for line in sys.stdin:
  m=json.loads(line);method=m.get('method');params=m.get('params',{});result={}
@@ -109,6 +116,7 @@ for line in sys.stdin:
   result={'thread':{'id':tid},'model':t['model'],'reasoningEffort':t['effort'],'cwd':t['cwd']}
  elif method=='turn/start':
   tid=params['threadId'];threads[tid]['turns']=threads[tid].get('turns',0)+1
+  threads[tid]['shape']=params.get('outputSchema') or {}
   fixture=home/'scripted.json'
   if fixture.exists():
    data=json.loads(fixture.read_text());props=params.get('outputSchema',{}).get('properties',{})
@@ -432,7 +440,9 @@ def test_capacity_pause_resumes_the_same_session_and_keeps_earlier_work(native,m
     # Earlier work stays committed, both attempts' native responses are counted, and the resumed turn completed the role.
     assert (workspace/'committed-before-capacity.txt').read_text()=='Synthetic review committed before capacity.'
     assert receipt['usage']['response_count']==2 and receipt['model']=='gpt-6.1-sol'
-    assert json.loads((workspace/'investigation.json').read_text())=={'marker':'paused','value':17}
+    saved=engine.read(workspace/'investigation.json')
+    assert saved==engine.read(workspace/'research-response.json') and saved['claims']==[]
+    jsonschema.validate(saved,engine.protocol.investigation_schema())
     events=[json.loads(line)['event'] for line in (workspace/'runtime-progress.jsonl').read_text().splitlines()]
     assert events.index('research_capacity_pause')<events.index('research_capacity_resumed')<events.index('research_finished')
     recorded=calls(home)
@@ -753,9 +763,10 @@ def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_hist
     proposed,_=corrections.apply(payload,engine.read(fixture/'audit.json',{'claim_checks':[]} ),corrected)
     # A fresh bound projection supplies the second auditor's current claim IDs.
     revised=engine.bind_payload(fixture,investigation=proposed)
-    names=['question-plan.json','selection.json','reviewed-papers.json','papers/W1.txt','texts/W1.txt',
-        'passages/W1.jsonl','download-receipts/W1.json']
-    engine.write(home/'scripted.json',{'research':[{'files':{n:(fixture/n).read_text() for n in names},'response':raw}],
+    names=['investigation.json','question-plan.json','selection.json','reviewed-papers.json','papers/W1.txt',
+        'texts/W1.txt','passages/W1.jsonl','download-receipts/W1.json']
+    stub=dict(raw,claims=[],evidence=[],scope_note='Full report saved in investigation.json.')
+    engine.write(home/'scripted.json',{'research':[{'files':{n:(fixture/n).read_text() for n in names},'response':stub}],
         'audit':[{'response':audit_for(payload,'correction_needed')},{'response':audit_for(revised)}],
         'correction':[{'response':corrected}]})
     server=dashboard.make_server(0,registry=root/'registry.json',root=root/'data')
@@ -780,7 +791,15 @@ def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_hist
             assert graph['source_checks'][0]['assessment']=='supported'
             assert graph['claim_revisions'][0]['investigation']==raw
             assert result['bundle']['retention']['mode']=='bundle_only'
+            for name, expected in [('investigation.json',raw),('research-response.json',stub)]:
+                assert client.get(f'/api/runs/{key}/bundle/artifacts/{name}').raise_for_status().json()==expected
             roles=result['research']['profile']['roles']
+            assert 'missing claims C1' in roles['research']['research_output_note']
+            run_dashboard(root, result['research'], r'''
+const html=answerHtml(graph.run,graph);
+assert.match(html,/Canary used the saved investigation/);
+assert.match(html,/Revised synthetic attributed source record/);
+''')
             assert sum(r['tokens']['input_tokens'] for r in roles.values())==400
             recorded=calls(home)
             assert len([c for c in recorded if c['method']=='thread/start'])==3
@@ -788,6 +807,74 @@ def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_hist
             assert all(c['params']['model']=='gpt-6.1-sol' for c in recorded if c['method']=='thread/start')
     finally:
         server.shutdown();server.server_close();thread.join(5)
+
+
+@pytest.mark.parametrize('completion', ['clarification', 'unused_evidence', 'referenced_evidence'])
+def test_actual_api_worker_accepts_final_clarification_and_repaired_evidence(native, completion):
+    from copy import deepcopy
+    from test_corrections import prepared, audit_for
+
+    pool, home, root = native
+    fixture = root / 'fixture'
+    fixture.mkdir()
+    payload, _ = prepared(fixture, rounds=0)
+    final = engine.read(fixture / 'investigation.json')
+    draft = deepcopy(final)
+    if completion == 'clarification':
+        final.update(executive_summary=[], claims=[], evidence=[], gaps=[], residue=[],
+                     clarification={'question': 'Which measure?', 'reason': 'The measure is unspecified.'})
+    else:
+        draft['evidence'].append(dict(draft['evidence'][0], id='E2', passage_ids=[]))
+        if completion == 'referenced_evidence':
+            draft['claims'][0]['evidence_ids'].append('E2')
+    for record in (draft, final):
+        jsonschema.validate(record, engine.protocol.investigation_schema())
+    names = ('question-plan.json', 'selection.json', 'reviewed-papers.json', 'papers/W1.txt',
+             'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
+    files = {name: (fixture / name).read_text() for name in names}
+    files['investigation.json'] = json.dumps(draft)
+    engine.write(home / 'scripted.json', {'research': [{'files': files, 'response': final}],
+                                        'audit': [{'response': audit_for(payload)}]})
+    server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth.close()
+    supervisor.auth = pool.auth
+    supervisor.execution = pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}', timeout=20, trust_env=False) as client:
+            started = client.post('/api/runs', json={'spec': {'question': 'Synthetic fixture question?',
+                'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': 0}}})
+            assert started.status_code == 201, started.text
+            key = started.json()['key']
+            eventually(lambda: not client.get('/api/runs/' + key).json().get('live', True), timeout=25)
+            result = client.get('/api/runs/' + key + '/bundle').raise_for_status().json()
+            graph = result['research']['answer']
+            for name, expected in [('investigation.json', final), ('research-saved-investigation.json', draft)]:
+                assert client.get(f'/api/runs/{key}/bundle/artifacts/{name}').raise_for_status().json() == expected
+            assert 'used the final research response' in result['research']['profile']['roles']['research']['research_output_note']
+            if completion == 'clarification':
+                assert result['research']['run']['status'] == 'needs_clarification'
+                assert graph['audit']['status'] == 'not_run' and not graph['claims']
+                assert len([call for call in calls(home) if call['method'] == 'thread/start']) == 1
+                expected_text = 'Clarification needed'
+            else:
+                assert graph['verification']['failure'] is None
+                assert graph['claims'][0]['id'] == 'C1' and not graph['withheld_claims']
+                assert graph['source_checks'][0]['assessment'] == 'supported'
+                assert not graph['claim_revisions'][0]['payload']['mechanical_audit']['claim_blocking_issues']
+                expected_text = 'contained evidence without passage IDs E2'
+            run_dashboard(root, result['research'], """
+const html=answerHtml(graph.run,graph);
+assert.ok(html.includes(""" + json.dumps(expected_text) + """));
+assert.match(html,/Canary used the final research response/);
+""")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
 
 
 @pytest.mark.parametrize('stall', ['audit-binding', 'after-export'])

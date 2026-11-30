@@ -78,7 +78,7 @@ def test_cleanup_retry_keeps_the_original_decision_and_its_base(tmp_path, monkey
     entry = record(tmp_path, decision('Included'))
     release = compact_bundle._release
 
-    def interrupt(workspace):
+    def interrupt(workspace, retained):
         (workspace / 'papers/W1.txt').unlink()
         raise OSError('Interrupted cleanup')
 
