@@ -124,6 +124,10 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
 
 def test_runs_with_different_configurations_or_missing_settings_are_refused(tmp_path, frozen):
     folder, roots = frozen
+    with pytest.raises(ValueError, match='once per selection mode'):
+        results.record(folder, roots, [{'bundle': screening_run(tmp_path), 'kind': 'screening', 'review': 'Held_2021'},
+                                       {'bundle': screening_run(tmp_path, 'again'), 'kind': 'screening', 'review': 'Held_2021',
+                                        'mode': 'coverage-guided'}])
     with pytest.raises(ValueError, match='different configurations'):
         results.record(folder, roots, [{'bundle': screening_run(tmp_path), 'kind': 'screening', 'review': 'Held_2021'},
                                        {'bundle': extraction_run(tmp_path, effort='high'), 'kind': 'extraction'}])

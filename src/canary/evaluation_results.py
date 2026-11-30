@@ -108,6 +108,9 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
     if not runs:
         raise ValueError('No runs to score')
     tested, prompts, screening, extraction = None, [], [], None
+    pairs = [(run.get('review'), run.get('mode', 'coverage-guided')) for run in runs if run['kind'] == 'screening']
+    if len(pairs) != len(set(pairs)):
+        raise ValueError('Each review is scored once per selection mode; record further runs separately')
     for run in runs:
         found, prompt = configuration(run['bundle'])
         if tested not in (None, found):
