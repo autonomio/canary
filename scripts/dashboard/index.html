@@ -2121,14 +2121,16 @@
           <dt>Saved prompts</dt><dd>${[...new Set(result.prompt_sha256 || [])].map(short).join(", ") || "Not recorded"}</dd>
           <dt>Python</dt><dd>${esc(config.python || "Not recorded")} · lock ${short(config.dependency_lock_sha256)}</dd></dl>`;
         const screening = (result.screening || []).map(s => {
-          const retrieval = s.retrieval || {}, kept = s.screening || {}, abstract = s.abstract_screening || {};
+          const retrieval = s.retrieval || {}, kept = s.screening || {}, abstract = s.abstract_screening || {}, outside = s.outside_reference || {};
+          const retainedOutside = outside.retained || [];
           const missed = (retrieval.missed || []).map(evaluationCase), excluded = (kept.excluded || []).map(evaluationCase);
           return `<h4>${esc(s.review)} · ${esc(s.mode)}</h4><dl class="study-fields">
             <dt>Retrieval</dt><dd><p>${esc(evaluationRate(retrieval.rate))}</p><p class="hint">${esc(retrieval.denominator || retrieval.reason || "")}</p></dd>
             <dt>Screening</dt><dd><p>${esc(evaluationRate(kept.rate))}</p><p class="hint">${esc(kept.denominator || "")}</p></dd>
             <dt>Title and abstract</dt><dd><p>${esc(evaluationRate(abstract.agreement))}</p><p class="hint">${esc(`${abstract.compared ?? 0} records compared · ${abstract.unscreened ?? 0} unscreened · ${abstract.unlabelled ?? 0} without a reference label`)}</p></dd>
             <dt>Missed</dt><dd>${evaluationList(missed, html => html)}</dd>
-            <dt>Wrongly excluded</dt><dd>${evaluationList(excluded, html => html)}</dd></dl>`;
+            <dt>Wrongly excluded</dt><dd>${evaluationList(excluded, html => html)}</dd>
+            <dt>Outside the reference</dt><dd><p>${esc(`${retainedOutside.length} retained of ${outside.retrieved ?? 0} retrieved records the reference does not list`)}</p>${retainedOutside.length ? `<details><summary>Retained records</summary>${evaluationList(retainedOutside, id => `<code>${esc(id)}</code>`)}</details>` : ""}</dd></dl>`;
         }).join("") || "<p>No screening was scored.</p>";
         const extraction = result.extraction;
         const fields = Object.entries(extraction?.fields || {});

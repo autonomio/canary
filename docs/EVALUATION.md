@@ -77,7 +77,7 @@ Runs with different configurations are refused; each configuration gets its own 
 
 The methods appendix cites every reported result whose research configuration matches the review's, newest first, and names any of the other engine sources, Python version or dependency lock that differ from each. A result keeps the scope it was recorded with; when the model, prompt template or tool changes, the appendix states "This configuration has not been evaluated." and names what changed. Development results are never cited. A finished review's appendix is saved when the run ends, so Canary restates its evaluation from the research settings the run kept each time the appendix is read; a result published after the run is cited too.
 
-In the dashboard, the citation opens the result inside the review's PRISMA view, at `#research/<key>/evaluation/<id>`. The view shows what was tested, the reference data and its versions, the Canary version and engine, model, reasoning effort, prompt hashes and evaluation ID, each rate with its denominator and 95% interval, the errors and unresolved cases, and the limits.
+In the dashboard, the citation opens the result inside the review's PRISMA view, at `#research/<key>/evaluation/<id>`. The view shows what was tested, the reference data and its versions, the Canary version and engine, model, reasoning effort, prompt hashes and evaluation ID, each rate with its denominator and 95% interval, the records Canary retained that the reference does not list, the errors and unresolved cases, and the limits.
 
 ## Keeping the answers out of the run
 
