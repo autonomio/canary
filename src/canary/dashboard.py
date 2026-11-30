@@ -1687,10 +1687,15 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if representation == 'methods':
                     versions = view.get('protocol_versions', [])
+                    try:
+                        entries = review_history.edition(workspace, store=store)['entries']
+                    except review_history.ReviewStorageError:
+                        raise
+                    except ValueError:
+                        entries = []
                     if versions:
                         from .review_protocol import approval_records
-                        edition = review_history.edition(workspace, store=store)
-                        decisions = approval_records(versions, edition['entries'])
+                        decisions = approval_records(versions, entries)
                         details = []
                         for version in versions:
                             records = [r for r in decisions if r['version'] == version['sha256']]
@@ -1705,6 +1710,13 @@ class Handler(BaseHTTPRequestHandler):
                                 details.append(methods.entry(label, f"{decision['status'].capitalize()} · "
                                     f"{actor.get('name', 'Unknown')} · {record['recorded_at']} · {decision['reason']}"))
                         view['sections'].append(dict(title='Protocol approval', entries=details))
+                    roles = methods.recorded_roles(entries)
+                    if roles:
+                        section = next((s for s in view['sections'] if s['title'] == 'Reviewer roles'), None)
+                        if section is None:
+                            view['sections'].append(dict(title='Reviewer roles', entries=roles))
+                        else:
+                            section['entries'].extend(roles)
                     self._send(200, view)
                     return
                 edition = review_history.edition(workspace, store=store)

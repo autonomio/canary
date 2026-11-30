@@ -260,3 +260,15 @@ def test_a_search_after_an_empty_round_is_marked_as_added_later(tmp_path):
     (tmp_path / 'openalex-requests.json').write_text(json.dumps(receipts))
     rows = {row['query_id']: row for row in searches(tmp_path, {'queries': {}})}
     assert rows['c']['added_after'] == 1 and rows['a']['added_after'] is None
+
+
+def test_reviewer_roles_name_the_session_behind_each_step():
+    from canary import methods
+    view = dict(run=dict(research_model='m', research_effort='high'),
+                paper_selection=dict(reviewed_papers=[dict(work_id='W1')]),
+                answer=dict(study_results=[dict(id='R1'), dict(id='R2')], studies=[dict(id='S1')]))
+    roles = {e['label']: e['text'] for e in methods.role_entries(view, dict(decisions=[dict(work_id='W1'), dict(work_id='W2')]))}
+    assert roles['Screening'] == 'Screened by the research session (m, reasoning effort high): 2 records.'
+    assert roles['Full-report check'] == 'Checked by the research session (m, reasoning effort high): 1 report.'
+    assert roles['Data extraction'].endswith(': 2 results from 1 study.')
+    assert roles['Contact with study authors'] == 'No attempt to confirm missing data with study authors was recorded.'

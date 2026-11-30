@@ -306,6 +306,81 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
     return automation
 
 
+STEPS = {'screening': 'Screening', 'full-report': 'Full-report check', 'extraction': 'Data extraction',
+         'bias': 'Risk of bias', 'author-contact': 'Contact with study authors'}
+
+
+def _count(number: int, one: str, many: str) -> str:
+    return f'{number} {one if number == 1 else many}'
+
+
+def role_entries(view: dict, selection: dict) -> list[Entry]:
+    """Name who or what carried out each review step in the saved records."""
+    run = view.get('run') or {}
+    model = run.get('research_model')
+    actor = 'the research session' + (f" ({model}, reasoning effort {run.get('research_effort') or 'not recorded'})"
+                                      if model else '')
+    graph = view.get('answer') or {}
+    screened = len(rows(selection.get('decisions')))
+    reviewed = len(rows((view.get('paper_selection') or {}).get('reviewed_papers')))
+    results, studies = rows(graph.get('study_results')), rows(graph.get('studies'))
+    return [entry(STEPS['screening'], f"Screened by {actor}: {_count(screened, 'record', 'records')}." if screened
+                  else 'No screening decision was recorded.'),
+            entry(STEPS['full-report'], f"Checked by {actor}: {_count(reviewed, 'report', 'reports')}." if reviewed
+                  else 'No full-report check was recorded.'),
+            entry(STEPS['extraction'], f"Extracted by {actor}: {_count(len(results), 'result', 'results')} from {_count(len(studies), 'study', 'studies')}."
+                  if results else 'No data extraction was recorded.'),
+            entry(STEPS['bias'], 'No risk-of-bias assessment was recorded.'),
+            entry(STEPS['author-contact'], 'No attempt to confirm missing data with study authors was recorded.')]
+
+
+def _actor(value: object) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    if value.get('kind') == 'software':
+        return f"software {value.get('name')} ({value.get('model_version')}, prompt {value.get('prompt_reference')})"
+    return f"{value.get('name')}, {value.get('role')} (self-declared)"
+
+
+def recorded_roles(entries: list[dict]) -> list[Entry]:
+    """List the decision history for each review step, keeping replaced and competing decisions."""
+    from .review_history import subject_id
+    subjects: dict[str, str] = {}
+    replaced: dict[str, str] = {}
+    grouped: dict[str, list[dict]] = {}
+    proposals = {row['id'] for row in entries if row['decision']['status'] == 'proposed'}
+    for row in entries:
+        subject = subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces'), row['id']))
+        if row.get('replaces'):
+            replaced[row['replaces']] = row['id']
+        if subject.partition(':')[0] in STEPS:
+            grouped.setdefault(subject, []).append(row)
+    result = []
+    for subject, history in grouped.items():
+        step, _, item = subject.partition(':')
+        lines = []
+        for row in history:
+            decision = row['decision']
+            parts = [f"Entry {row['id']}: {decision['judgement']} ({decision['status']}), recorded {row['recorded_at']}"]
+            parts.extend(f'{label} {_actor(decision.get(key))}' for key, label in
+                         [('proposed_by', 'proposed by'), ('decided_by', 'decided by'), ('checked_by', 'checked by')]
+                         if _actor(decision.get(key)))
+            line = '; '.join(parts) + '. ' + decision['reason']
+            if row.get('replaces'):
+                line += f" Replaces entry {row['replaces']}."
+            if row['id'] in replaced:
+                successor = replaced[row['id']]
+                line += (f" Entry {successor} proposes a replacement." if successor in proposals
+                         else f" Replaced by entry {successor}.")
+            lines.append(line)
+        current = {row['decision']['judgement'] for row in history if row['decision']['status'] != 'proposed'
+                   and (row['id'] not in replaced or replaced[row['id']] in proposals)}
+        if len(current) > 1:
+            lines.append('The current decisions disagree. No resolution was recorded.')
+        result.append(entry(f'{STEPS[step]} · {item}', '\n'.join(lines)))
+    return result
+
+
 def _protocol_text(value: object) -> str:
     if isinstance(value, dict):
         return ' · '.join(f"{key.replace('_', ' ')}: {_protocol_text(part)}" for key, part in value.items()) or 'None'
@@ -469,6 +544,7 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                                entries=criteria_entries(plan)),
                           dict(title='Searches', entries=search),
                           dict(title='Screening and access', entries=screening_entries(view, selection, coverage, workspace, sources, leads)),
+                          dict(title='Reviewer roles', entries=role_entries(view, selection)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
                           dict(title='Claims and supporting passages', entries=claim_entries(graph))])
 

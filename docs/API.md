@@ -300,3 +300,14 @@ repeats another's terms and a search added after earlier results were seen say s
 Each screening decision names the searches and rounds that returned its record. A citation
 search lists its anchors, its date, the records it examined and the leads it found, and a
 record it listed says which anchors it cites.
+
+**Reviewer roles** names who or what screened the records, checked the full reports,
+extracted data and assessed bias, and whether anyone tried to confirm missing data with
+study authors. To record a person's part in one of these steps, submit a review decision
+whose subject ID names the step and the item: `screening:W123`, `full-report:W123`,
+`extraction:S1`, `bias:S1` or `author-contact:S1`. The appendix lists every decision
+for that subject with who proposed, decided and checked it. Two reviewers who decide
+the same subject independently keep separate entries. A decision that settles their
+disagreement replaces one of them, and the appendix notes current decisions that
+still disagree. A proposed replacement leaves the earlier decision current until
+someone decides it.
