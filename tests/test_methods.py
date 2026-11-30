@@ -182,3 +182,12 @@ def test_appendix_leaves_out_session_prompts(tmp_path):
                                        dict(source='p1', text='Kept quotation')])
     appendix = recited(dict(sections=[dict(title='Automation and checks', entries=[saved])]), None)
     assert appendix['sections'][0]['entries'][0]['passages'] == [dict(source='p1', text='Kept quotation')]
+
+
+def test_a_translation_method_recorded_by_step_reads_as_prose(tmp_path):
+    from canary.methods import automation_entries
+    method = {'screening': 'German abstracts were read by the research model.', 'full_text_extraction': ['None']}
+    translation = automation_entries({}, {'translation_method': method}, tmp_path)[-1]
+    assert translation['text'] == ('Screening: German abstracts were read by the research model.\n'
+                                   'Full text extraction: ["None"]')
+    assert automation_entries({}, {'translation_method': 'None used.'}, tmp_path)[-1]['text'] == 'None used.'

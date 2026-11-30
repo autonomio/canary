@@ -228,7 +228,7 @@ def test_a_saved_appendix_cites_an_evaluation_published_after_the_run_finished(t
     after['sections'][0]['entries'].append({'label': 'Translation', 'text': {'screening': 'English abstracts.'}, 'passages': [], 'url': None})
     after = methods.recited(after, kept)
     research, other, round_one, translation = after['sections'][0]['entries']
-    assert translation['text'] == {'screening': 'English abstracts.'}
+    assert translation['text'] == 'Screening: English abstracts.'
     assert research['text'].startswith(head + f"\nEvaluated in {published['id']} on held-out reviews")
     assert research['evaluation'] == published['id'] and research['url'].endswith(f"{published['id']}.json")
     assert other['text'] == audit and 'evaluation' not in other and round_one['text'] == retried

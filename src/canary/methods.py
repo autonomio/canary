@@ -182,6 +182,14 @@ def cite(configuration: dict) -> tuple[str, dict | None]:
     return UNEVALUATED, None
 
 
+def translation_text(method: object) -> str:
+    """A recorded translation method as prose, with each step it names on its own line."""
+    if isinstance(method, dict):
+        return '\n'.join(f"{str(step).replace('_', ' ').capitalize()}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
+                         for step, value in method.items())
+    return method if isinstance(method, str) else json.dumps(method, ensure_ascii=False)
+
+
 def automation_entries(view: dict, selection: dict, workspace: Path | None) -> list[Entry]:
     """Describe the software and checks recorded for each review step."""
     automation = []
@@ -227,7 +235,7 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
     if not recorded:
         automation.append(entry('Software used', 'No session receipt was saved.'))
     translation = selection.get('translation_method')
-    automation.append(entry('Translation', translation or 'No translation method was recorded.'))
+    automation.append(entry('Translation', translation_text(translation) if translation else 'No translation method was recorded.'))
     return automation
 
 
@@ -393,6 +401,8 @@ def recited(appendix: Appendix, kept: dict | None) -> Appendix:
     for section in appendix['sections']:
         for record in section['entries']:
             record['passages'] = [p for p in record['passages'] if p.get('source') != 'Saved prompt']
+            if record['label'] == 'Translation' and not isinstance(record['text'], str):
+                record['text'] = translation_text(record['text'])
             if record['label'] != ROLES['research'] or not isinstance(record['text'], str):
                 continue
             lines = record['text'].split('\n')
