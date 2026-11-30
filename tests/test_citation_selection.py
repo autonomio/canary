@@ -60,6 +60,16 @@ def test_api_returns_only_new_within_scope_edges_and_preserves_decisions(api, mo
     report = response.json()
     validate_response(client.get('/openapi.json').json(), '/api/runs/{key}/tools/citation-leads', 'post', 200, report)
     assert [(row['work_id'], row['cites_anchors']) for row in report['leads']] == [('W4',['W1','W2']), ('W5',['W1'])]
+    assert report['ranked_at'].startswith('20')
+    from canary import methods
+    appendix = methods.report({'paper_selection': {'selection': {'decisions': decisions + [
+        {'work_id': 'W5', 'decision': 'include'}]}}}, workspace)
+    entries = {e['label']: e['text'] for s in appendix['sections'] for e in s['entries']}
+    assert f"Ranked: {report['ranked_at']}" in entries['Citation search']
+    assert 'Leads listed: W4, W5' in entries['Citation search']
+    assert 'Anchor for the citation search.' in entries['W1 · include']
+    assert 'Found by: scope · Source unknown · round not recorded' in entries['W5 · include']
+    assert f"Citation lead: cites W1 (citation search ranked {report['ranked_at']})." in entries['W5 · include']
     coverage = coverage_export.export_bundle(workspace)['coverage']
     assert coverage['citation_leads'] == report
     assert coverage['unscreened_citation_leads'] == ['W4','W5']

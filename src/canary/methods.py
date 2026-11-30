@@ -6,7 +6,7 @@ from typing import TypedDict
 from urllib.parse import parse_qsl, urlsplit
 
 from .methods_automation import ROLES, sessions
-from .methods_search import searches, working_file
+from .methods_search import routes, searches, working_file
 
 
 class _PassageWarning(TypedDict, total=False):
@@ -120,15 +120,48 @@ def search_entries(query_rows: list[dict], selection: dict, versions: list[dict]
     return search
 
 
-def screening_entries(view: dict, selection: dict, coverage: dict) -> list[Entry]:
-    """Summarise recorded decisions and account for unscreened records."""
+def citation_entry(leads: dict) -> Entry:
+    """Describe a citation search among the retrieved records."""
+    details = [f"Anchors: {', '.join(strings(leads.get('anchors'))) or 'not recorded'}",
+               f"Ranked: {leads.get('ranked_at') or 'not recorded'}",
+               f"OpenAlex records examined: {leads.get('openalex_works', 'not recorded')}",
+               f"Records with reference lists: {leads.get('works_with_references', 'not recorded')}",
+               f"Leads listed: {', '.join(str(lead.get('work_id')) for lead in rows(leads.get('leads'))) or 'none'}"]
+    return entry('Citation search', '\n'.join(details))
+
+
+def route_text(found: list[dict], sources: dict[str, str], leads: dict, work_id: object) -> list[str]:
+    """Say which searches returned a record and whether a citation search listed it."""
+    lines = []
+    if found:
+        lines.append('Found by: ' + '; '.join(
+            ' · '.join([str(f.get('query_id')), sources.get(str(f.get('query_id')), 'Source unknown'),
+                        f"round {f['round']}" if f.get('round') else 'round not recorded']) for f in found))
+    lead = next((l for l in rows(leads.get('leads')) if l.get('work_id') == work_id), None)
+    if lead is not None:
+        lines.append(f"Citation lead: cites {', '.join(strings(lead.get('cites_anchors')))} "
+                     f"(citation search ranked {leads.get('ranked_at') or 'on an unrecorded date'}).")
+    if work_id in strings(leads.get('anchors')):
+        lines.append('Anchor for the citation search.')
+    return lines
+
+
+def screening_entries(view: dict, selection: dict, coverage: dict, workspace: Path | None = None,
+                      sources: dict[str, str] | None = None, leads: dict | None = None) -> list[Entry]:
+    """Summarise recorded decisions, how each record was found, and account for unscreened records."""
     screening = []
-    for decision in rows(selection.get('decisions')):
+    decisions = rows(selection.get('decisions'))
+    warnings: list[str] = []
+    found = routes(workspace, [d['work_id'] for d in decisions if isinstance(d.get('work_id'), str)], warnings=warnings)
+    screening.extend(entry('Incomplete search index', warning) for warning in warnings)
+    for decision in decisions:
         quote = decision.get('supporting_abstract_text')
         disposition = decision.get('decision') or 'Decision unknown'
         reason = str(decision.get('reason') or '')
         if disposition == 'exclude' and decision.get('decided_by') == 'software_only':
             reason = (reason + ' Software made this decision alone.').strip()
+        reason = '\n'.join([reason, *route_text(found.get(decision.get('work_id'), []), sources or {}, leads or {},
+                                                  decision.get('work_id'))]).strip()
         screening.append(entry(f"{decision.get('work_id', 'Record')} · {disposition}", reason,
                                [dict(source='Abstract', text=quote)] if quote else []))
     for row in rows((view.get('access') or {}).get('excluded')):
@@ -416,6 +449,17 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
     warnings = []
     query_rows = searches(workspace, progress, plan.get('queries') or [], warnings=warnings)
     search = search_entries(query_rows, selection, versions)
+    leads = coverage.get('citation_leads')
+    if not isinstance(leads, dict):
+        path = working_file(workspace, 'citation-leads.json')
+        try:
+            leads = json.loads(path.read_bytes()) if path is not None else None
+        except (OSError, ValueError):
+            leads = None
+    leads = leads if isinstance(leads, dict) else {}
+    if leads:
+        search.append(citation_entry(leads))
+    sources = {row['query_id']: row['source'] for row in query_rows if row['attempted']}
     search.extend(entry('Incomplete request log', warning) for warning in warnings)
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows,
@@ -424,7 +468,7 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                          [dict(title='Current eligibility' if len(versions) > 1 else 'Eligibility',
                                entries=criteria_entries(plan)),
                           dict(title='Searches', entries=search),
-                          dict(title='Screening and access', entries=screening_entries(view, selection, coverage)),
+                          dict(title='Screening and access', entries=screening_entries(view, selection, coverage, workspace, sources, leads)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
                           dict(title='Claims and supporting passages', entries=claim_entries(graph))])
 

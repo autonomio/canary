@@ -144,20 +144,24 @@ class CandidateIndex:
     def metadata(self) -> CandidateMetadata:
         return {'storage': 'sqlite', 'records': self.count(), 'acquisition_lookup': 'selected_ids'}
 
-    def add_page(self, records, query_id):
+    def add_page(self, records, query_id, search_round=None):
         processed, position = 0, self.count()
+        found = {'query_id': query_id, 'round': search_round}
         with self.db:
             for work in records:
                 identifier = _identifier(work)
                 old = self.db.execute('SELECT position,record FROM works WHERE id=?', (identifier,)).fetchone()
                 if old:
                     saved = json.loads(old[1])
-                    if query_id not in saved['query_ids']:
-                        saved['query_ids'].append(query_id)
+                    routes = saved.setdefault('found_in', [{'query_id': q, 'round': None} for q in saved['query_ids']])
+                    if found not in routes:
+                        routes.append(found)
+                        if query_id not in saved['query_ids']:
+                            saved['query_ids'].append(query_id)
                         _save(self.db, saved, old[0])
                 else:
                     position += 1
-                    _save(self.db, dict(work, query_ids=[query_id], fresh_search_rank=position), position)
+                    _save(self.db, dict(work, query_ids=[query_id], found_in=[found], fresh_search_rank=position), position)
                 processed += 1
         return processed
 

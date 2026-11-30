@@ -1,7 +1,9 @@
 """Per-query search receipts, grouped by discovery round."""
 import json
+import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import unquote_plus
 
@@ -46,6 +48,32 @@ def working_file(workspace: Path | None, name: str) -> Path | None:
             if path.is_file() and path.resolve().is_relative_to(workspace.resolve()):
                 return path
     return None
+
+
+def routes(workspace: Path | None, identifiers: Iterable[str], *,
+           warnings: list[str] | None = None) -> dict[str, list[dict]]:
+    """Read the queries and rounds that returned each record, from the run's candidate index."""
+    path = working_file(workspace, '.candidate-index.sqlite')
+    identifiers = list(dict.fromkeys(identifiers))
+    found: dict[str, list[dict]] = {}
+    if path is None or not identifiers:
+        return found
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            for start in range(0, len(identifiers), 500):
+                batch = identifiers[start:start + 500]
+                for identifier, rounds, queries in db.execute(
+                        "SELECT id, json_extract(record, '$.found_in'), json_extract(record, '$.query_ids') FROM works "
+                        f"WHERE id IN ({','.join('?' for _ in batch)})", batch):
+                    recorded = json.loads(rounds) if rounds else []
+                    named = {r.get('query_id') for r in recorded if isinstance(r, dict)}
+                    found[identifier] = [*(r for r in recorded if isinstance(r, dict)), *(
+                        dict(query_id=query, round=None) for query in json.loads(queries or '[]') if query not in named)]
+    except (sqlite3.Error, ValueError):
+        if warnings is not None:
+            warnings.append('Canary could not read every record in the candidate index. '
+                            'A decision without a "Found by" line may have been found by any search.')
+    return found
 
 
 def searches(workspace: Path | None, progress: dict, plan: Iterable[dict] = (), *,

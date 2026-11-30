@@ -224,7 +224,7 @@ def discover(workspace, plan, config, pages):
             rows = db.execute('SELECT record FROM search JOIN documents ON documents.rowid=search.rowid '
                 'WHERE search MATCH ? ORDER BY bm25(search, 5.0, 2.0, 1.0), documents.id LIMIT ? OFFSET ?',
                 (query['search'], limit, offset))
-            returned = candidates.add_page((json.loads(value) for (value,) in rows), query['id'])
+            returned = candidates.add_page((json.loads(value) for (value,) in rows), query['id'], search_round)
             state.update(pages=state['pages'] + max(1, (returned + 199) // 200), matched=matched, returned=min(offset + returned, matched),
                          complete=offset + returned >= matched, truncated=offset + returned < matched)
             append(workspace / 'local-search-requests.jsonl', dict(query_id=query['id'], round=search_round,

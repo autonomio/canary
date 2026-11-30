@@ -229,6 +229,11 @@ def test_appendix_separates_proposed_searches_from_what_ran(tmp_path):
     for text in (continued, supplemental, repeat):
         assert 'Records retrieved: 2' in text or 'Records retrieved: 1' in text
         assert 'First search: 20' in text and 'Matches reported by the source: 300' in text
+    runtime.write(tmp_path / 'selection.json', {'decisions': [
+        dict(work_id=f"W{2 * len(first['queries'][0]['search'])}", decision='include')]})
+    entries = {e['label']: e['text'] for s in methods.report({}, tmp_path)['sections'] for e in s['entries']}
+    found, = [text for label, text in entries.items() if label.endswith(' · include')]
+    assert found.endswith('Found by: q1 · openalex · round 1; q2 · openalex · round 2; q3 · openalex · round 2')
     rows = {(r['query_id'], r['round']): r for r in appendix['searches']}
     assert rows['q1', 1]['retrieved'] == 1 and rows['q1', 2]['retrieved'] == 1
     assert rows['q3', 2]['retrieved'] == 2 and rows['q3', 2]['repeats'] == 'q1'
