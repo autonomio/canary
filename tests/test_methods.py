@@ -189,8 +189,9 @@ def test_a_translation_method_recorded_by_step_reads_as_prose(tmp_path):
     method = {'screening': 'German abstracts were read by the research model.', 'full_text_extraction': ['None']}
     translation = automation_entries({}, {'translation_method': method}, tmp_path)[-1]
     assert translation['text'] == ('Screening: German abstracts were read by the research model.\n'
-                                   'Full text extraction: ["None"]')
-    assert automation_entries({}, {'translation_method': 'None used.'}, tmp_path)[-1]['text'] == 'None used.'
+                                   'Full text extraction: ["None"]\n'
+                                   'No published Canary evaluation tested translation.')
+    assert automation_entries({}, {'translation_method': 'None used.'}, tmp_path)[-1]['text'].startswith('None used.\n')
 
 
 def test_appendix_separates_proposed_searches_from_what_ran(tmp_path):
@@ -272,3 +273,43 @@ def test_reviewer_roles_name_the_session_behind_each_step():
     assert roles['Full-report check'] == 'Checked by the research session (m, reasoning effort high): 1 report.'
     assert roles['Data extraction'].endswith(': 2 results from 1 study.')
     assert roles['Contact with study authors'] == 'No attempt to confirm missing data with study authors was recorded.'
+
+
+def test_each_session_states_its_part_and_prompt_template(tmp_path):
+    from canary import methods
+    (tmp_path / 'compile-report.json').write_text(json.dumps({'engine': {'sources': {'coverage_protocol.py': 'f' * 64}}}))
+    for role in ('research', 'audit'):
+        (tmp_path / f'{role}-prompt.txt').write_text(role)
+        (tmp_path / f'{role}-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', reasoning_effort='high')))
+    entries = {e['label']: e['text'] for e in methods.automation_entries({}, {'translation_method': 'Deepl for abstracts.'}, tmp_path)}
+    research, audit = entries[methods.ROLES['research']], entries[methods.ROLES['audit']]
+    assert f"Prompt template SHA-256: {'f' * 64}" in research and f"Prompt template SHA-256: {'f' * 64}" in audit
+    assert methods.PARTS['research'] in research and methods.AUDITED in research
+    assert 'It made no screening decisions.' in audit and methods.CHECKED in audit
+    assert entries['Translation'].endswith('No published Canary evaluation tested translation.')
+    stale = methods.entry('Translation', 'Deepl for abstracts.\n' + methods.translation_validation('old-evaluation'))
+    saved = methods.recited(dict(sections=[dict(title='Automation and checks', entries=[
+        methods.entry(methods.ROLES['research'], research), stale])]), None)
+    refreshed, translation = saved['sections'][0]['entries']
+    assert refreshed['text'].split('\n')[-2] == methods.AUDITED
+    assert translation['text'] == 'Deepl for abstracts.\n' + methods.translation_validation(refreshed['evaluation'])
+    assert 'old-evaluation' not in translation['text']
+
+
+def test_a_software_decision_and_a_checked_suggestion_read_differently():
+    from canary import methods
+    software = {'kind': 'software', 'name': 'Codex CLI', 'model_version': 'm', 'prompt_reference': 'sha256:' + 'a' * 64}
+    person = {'kind': 'person', 'name': 'A. Lee', 'role': 'screener', 'identity': 'self_declared'}
+
+    def row(identifier, subject, **actors):
+        decision = dict(subject=subject, subject_id='screening:' + subject, judgement='exclude', status='accepted',
+                        reason='Wrong outcome.', evidence=['Abstract'], proposed_by=None, decided_by=None, checked_by=None)
+        decision.update(actors)
+        return dict(id=identifier, replaces=None, recorded_at='2026-12-01', decision=decision)
+
+    roles = {e['label']: e['text'] for e in methods.recorded_roles([
+        row('e1', 'W1', decided_by=software), row('e2', 'W2', proposed_by=software, decided_by=person),
+        row('e3', 'W3', decided_by=software, checked_by=person)])}
+    assert 'Software made this decision. No person checked it.' in roles['Screening · W1']
+    assert 'A person decided after a software suggestion.' in roles['Screening · W2']
+    assert 'Software made this decision. A person checked it.' in roles['Screening · W3']

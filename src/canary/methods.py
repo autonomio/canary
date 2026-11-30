@@ -210,18 +210,27 @@ def _listed(names: list[str]) -> str:
 
 UNEVALUATED = 'This configuration has not been evaluated.'
 CHECKED = 'No separate check of this step was recorded.'
+AUDITED = 'The audit session checked its claims. Reviewer roles lists any person who checked its decisions.'
+PARTS = {'research': 'Software made the screening, full-report and extraction decisions in this session.',
+         'audit': "Software checked the research session's claims against their sources. It made no screening decisions.",
+         'correction': 'Software revised the claims the audit disputed.'}
 RETRIED = 'The receipt records a retry or capacity pause. The saved prompt covers only the initial instructions.'
 
 
-def evaluation_line(config: dict, workspace: Path | None) -> tuple[str, dict | None]:
-    """State whether a reported evaluation tested this research session's configuration, and the newest result that did."""
-    from . import evaluation_results
+def compile_report(workspace: Path | None) -> dict:
+    """Read the run's compile report, which names the engine and prompt template it ran."""
     path = working_file(workspace, 'compile-report.json') if workspace is not None else None
     try:
         report = json.loads(path.read_bytes()) if path is not None else {}
     except (OSError, ValueError):
         report = {}
-    return cite(evaluation_results.configuration_from(config, report))
+    return report if isinstance(report, dict) else {}
+
+
+def evaluation_line(config: dict, workspace: Path | None) -> tuple[str, dict | None]:
+    """State whether a reported evaluation tested this research session's configuration, and the newest result that did."""
+    from . import evaluation_results
+    return cite(evaluation_results.configuration_from(config, compile_report(workspace)))
 
 
 def cite(configuration: dict) -> tuple[str, dict | None]:
@@ -257,10 +266,23 @@ def translation_text(method: object) -> str:
     return method if isinstance(method, str) else json.dumps(method, ensure_ascii=False)
 
 
+UNTRANSLATED = 'No published Canary evaluation tested translation.'
+
+
+def translation_validation(evaluation: str | None) -> str:
+    """Say that no evaluation tested translation, naming the one cited for the research session."""
+    return UNTRANSLATED + (f' The evaluation cited for the research session, {evaluation}, did not test it.'
+                           if evaluation else '')
+
+
 def automation_entries(view: dict, selection: dict, workspace: Path | None) -> list[Entry]:
-    """Describe the software and checks recorded for each review step."""
+    """Describe the software, its prompt template and its part in each review step."""
+    from .evaluation_results import configuration_from
     automation = []
     recorded = sessions(workspace) if workspace is not None else []
+    template = configuration_from({}, compile_report(workspace))['prompt_template_sha256']
+    audited = any(session['configuration']['role'] == 'audit' for session in recorded)
+    research_evaluation = None
     run = view.get('run') or {}
     for role in ('research', 'audit'):
         if run.get(role + '_model'):
@@ -275,9 +297,11 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
         details = [f"{label}: {config[key] or 'not recorded'}" for key, label in
                    [('tool', 'Tool'), ('version', 'Version'), ('model', 'Model'), ('effort', 'Reasoning effort'),
                     ('prompt_sha256', 'Prompt SHA-256')]]
+        details.append(f"Prompt template SHA-256: {template or 'not recorded'}")
         if session['exit_code'] is not None:
             details.append('Session completed.' if session['exit_code'] == 0 else 'Session stopped with an error.')
-        details.append(CHECKED)
+        details.append(PARTS[config['role']])
+        details.append(AUDITED if config['role'] == 'research' and audited else CHECKED)
         if session['follow_up']:
             details.append(RETRIED)
         url, cited = session['evaluation'], None
@@ -291,6 +315,8 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
         record = entry(name, '\n'.join(details))
         record['url'] = cited['url'] if cited else url
         record['evaluation'] = cited['id'] if cited else None
+        if config['role'] == 'research' and session['round'] is None:
+            research_evaluation = record['evaluation']
         automation.append(record)
     audit = (view.get('answer') or {}).get('audit') or {}
     if audit:
@@ -302,7 +328,10 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
     if not recorded:
         automation.append(entry('Software used', 'No session receipt was saved.'))
     translation = selection.get('translation_method')
-    automation.append(entry('Translation', translation_text(translation) if translation else 'No translation method was recorded.'))
+    if translation:
+        automation.append(entry('Translation', translation_text(translation) + '\n' + translation_validation(research_evaluation)))
+    else:
+        automation.append(entry('Translation', 'No translation method was recorded.'))
     return automation
 
 
@@ -342,6 +371,18 @@ def _actor(value: object) -> str | None:
     return f"{value.get('name')}, {value.get('role')} (self-declared)"
 
 
+def _origin(decision: dict) -> str:
+    proposer, decider, checker = (decision.get(key) or {} for key in ('proposed_by', 'decided_by', 'checked_by'))
+    checked = ' A person checked it.' if checker else ''
+    if decider.get('kind') == 'software':
+        return 'Software made this decision.' + (checked or ' No person checked it.')
+    if decider.get('kind') == 'person':
+        return ('A person decided after a software suggestion.' if proposer.get('kind') == 'software'
+                else 'A person made this decision.') + checked
+    return ('Software suggested this decision.' if proposer.get('kind') == 'software'
+            else 'A person proposed this decision.') + ' No one has decided it yet.'
+
+
 def recorded_roles(entries: list[dict]) -> list[Entry]:
     """List the decision history for each review step, keeping replaced and competing decisions."""
     from .review_history import subject_id
@@ -365,7 +406,7 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
             parts.extend(f'{label} {_actor(decision.get(key))}' for key, label in
                          [('proposed_by', 'proposed by'), ('decided_by', 'decided by'), ('checked_by', 'checked by')]
                          if _actor(decision.get(key)))
-            line = '; '.join(parts) + '. ' + decision['reason']
+            line = '; '.join(parts) + '. ' + _origin(decision) + ' ' + decision['reason']
             if row.get('replaces'):
                 line += f" Replaces entry {row['replaces']}."
             if row['id'] in replaced:
@@ -551,7 +592,8 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
 
 def recited(appendix: Appendix, kept: dict | None) -> Appendix:
     """A saved appendix without session prompts, whose research session states the evaluations published since,
-    from the settings the run kept."""
+    from the settings the run kept, and whose translation entry names the same evaluation."""
+    research = next((r for s in appendix['sections'] for r in s['entries'] if r['label'] == ROLES['research']), None)
     for section in appendix['sections']:
         for record in section['entries']:
             record['passages'] = [p for p in record['passages'] if p.get('source') != 'Saved prompt']
@@ -561,12 +603,22 @@ def recited(appendix: Appendix, kept: dict | None) -> Appendix:
             if record['label'] != ROLES['research'] or not isinstance(record['text'], str):
                 continue
             lines = record['text'].split('\n')
-            if CHECKED not in lines or RETRIED in lines:
+            checked = next((i for i, line in enumerate(lines) if line in (CHECKED, AUDITED)), None)
+            if checked is None or RETRIED in lines:
                 continue
             line, cited = cite(kept['configuration'] if kept else {})
-            record['text'] = '\n'.join([*lines[:lines.index(CHECKED) + 1], line])
+            record['text'] = '\n'.join([*lines[:checked + 1], line])
             record['url'] = cited['url'] if cited else None
             record['evaluation'] = cited['id'] if cited else None
+    for section in appendix['sections']:
+        for record in section['entries']:
+            if record['label'] != 'Translation' or not isinstance(record['text'], str):
+                continue
+            lines = record['text'].split('\n')
+            stated = next((i for i, line in enumerate(lines) if line.startswith(UNTRANSLATED)), None)
+            if stated is not None:
+                lines[stated] = translation_validation(research['evaluation'] if research else None)
+                record['text'] = '\n'.join(lines)
     return appendix
 
 

@@ -310,4 +310,11 @@ for that subject with who proposed, decided and checked it. Two reviewers who de
 the same subject independently keep separate entries. A decision that settles their
 disagreement replaces one of them, and the appendix notes current decisions that
 still disagree. A proposed replacement leaves the earlier decision current until
-someone decides it.
+someone decides it. Each decision says whether software made it, software suggested it
+and a person decided, or a person checked it.
+
+Under **Automation and checks**, each session gives its tool, version, model, reasoning
+effort, prompt SHA-256 and the SHA-256 of the prompt template in `coverage_protocol.py`.
+It says whether the session made decisions, checked claims or revised them. A recorded
+translation method states that no published Canary evaluation has tested translation,
+and names the evaluation cited for the research session.
