@@ -591,13 +591,28 @@ class ScriptedExecution:
         return ScriptedAudit(output, self.exit_code, self.writes)
 
 
-@pytest.mark.parametrize('omission', ['summary_claim', 'claims', 'evidence', 'evidence_links'])
+@pytest.mark.parametrize('omission', ['summary_claim', 'claims', 'evidence', 'evidence_links',
+    'premise_links', 'study_result_links', 'study_result', 'gap_links'])
 def test_research_completion_preserves_the_committed_investigation(tmp_path, monkeypatch, omission):
     prepared(tmp_path)
     path = tmp_path / 'investigation.json'
     saved = engine.read(path)
+    if omission == 'premise_links':
+        saved['claims'].append(dict(saved['claims'][0], id='C2', text='Synthetic premise.', evidence_ids=['E2']))
+        saved['evidence'].append(dict(saved['evidence'][0], id='E2'))
+        saved['evidence'][0]['premise_claim_ids'] = ['C2']
+    if omission in ('study_result_links', 'study_result'):
+        saved['study_results'] = [{
+            'id': 'SR1', 'reference_ids': ['W1'], 'result_type': 'qualitative',
+            'fields': dict.fromkeys(('system', 'intervention', 'comparator', 'conditions', 'endpoint',
+                                     'value', 'units', 'sample_size', 'reported_uncertainty')),
+            'version_or_cohort_note': 'Synthetic cohort.', 'study_id': None, 'outcome': None, 'outcome_result': None,
+        }]
+        saved['claims'][0]['study_result_ids'] = ['SR1']
+    engine.write(path, saved)
     original = path.read_bytes()
-    stub = dict(saved, scope_note='Full report saved in investigation.json.')
+    stub = deepcopy(saved)
+    stub['scope_note'] = 'Full report saved in investigation.json.'
     if omission in ('summary_claim', 'claims'):
         stub.update(claims=[], evidence=[])
     if omission == 'claims':
@@ -605,7 +620,15 @@ def test_research_completion_preserves_the_committed_investigation(tmp_path, mon
     if omission == 'evidence':
         stub.update(evidence=[])
     if omission == 'evidence_links':
-        stub.update(claims=[dict(saved['claims'][0], evidence_ids=[])])
+        stub['claims'][0]['evidence_ids'] = []
+    if omission == 'premise_links':
+        stub['evidence'][0]['premise_claim_ids'] = []
+    if omission == 'study_result_links':
+        stub['claims'][0]['study_result_ids'] = []
+    if omission == 'study_result':
+        stub['study_results'] = []
+    if omission == 'gap_links':
+        stub['gaps'][0]['evidence_ids'] = []
     shape = engine.protocol.investigation_schema()
     jsonschema.validate(saved, shape)
     jsonschema.validate(stub, shape)
@@ -627,18 +650,20 @@ def test_research_completion_preserves_the_committed_investigation(tmp_path, mon
     assert bound['evidence'][0]['verbatims'][0]['id'] == 'W1-p0001'
 
 
-@pytest.mark.parametrize('mode', ['invalid', 'clarification', 'no_findings', 'saved_only'])
+@pytest.mark.parametrize('mode', ['invalid', 'clarification', 'no_findings', 'saved_only', 'expanded'])
 def test_research_completion_validates_outputs_before_replacing_the_saved_file(tmp_path, monkeypatch, mode):
     prepared(tmp_path)
     path = tmp_path / 'investigation.json'
     saved = engine.read(path)
-    if mode not in ('saved_only', 'clarification'):
+    if mode in ('invalid', 'no_findings'):
         saved.update(claims=[], evidence=[], gaps=[], residue=[])
         engine.write(path, saved)
     original = path.read_bytes()
     final = dict(saved, executive_summary=[])
     if mode == 'invalid':
         final = dict(saved, scope_note='Synthetic invalid final response.')
+    if mode == 'expanded':
+        final = dict(saved, gaps=[*saved['gaps'], dict(saved['gaps'][0], id='G2', description='Another gap.')])
     if mode == 'clarification':
         final.update(claims=[], evidence=[], gaps=[], residue=[],
                      clarification={'question': 'Which measure?', 'reason': 'The measure is unspecified.'})
