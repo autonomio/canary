@@ -86,6 +86,47 @@ def run_results(bundle):
     return found
 
 
+def _load(path, default):
+    try:
+        value = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return default
+    return value if isinstance(value, type(default)) else default
+
+
+def papers_read(bundle):
+    """Every paper the run obtained and recorded a full-paper review of, by the same identifiers as its results,
+    whether or not it extracted any result from it."""
+    bundle = Path(bundle)
+    if not (bundle / 'paper-selection.json').is_file() and compact_bundle.exists(bundle):
+        kept = compact_bundle.evaluation_input(bundle, 'papers_read')
+        if kept is None:
+            raise ValueError('This run was retained without the papers it read, so extraction cannot be scored')
+        return kept
+    if not (bundle / 'paper-selection.json').is_file():
+        raise ValueError('The run saved no full-paper review records, so the papers it read are unknown')
+    reviewed = {r.get('work_id') for r in _rows(_load(bundle / 'paper-selection.json', {}).get('reviewed_papers'))}
+    source = next((p for p in (bundle / 'common', bundle / 'research') if (p / 'passages').is_dir()), bundle)
+    obtained = {r.get('id'): r for r in _rows(_load(source / 'references.json', []))}
+    for path in sorted((source / 'download-receipts').glob('*.json')):
+        receipt = _load(path, {})
+        disposition = receipt.get('disposition')
+        receipt = disposition if isinstance(disposition, dict) else receipt
+        if receipt.get('status') in ('downloaded_full_paper', 'source_retrieved') and isinstance(receipt.get('reference'), dict):
+            obtained.setdefault(receipt['reference'].get('id'), receipt['reference'])
+    cited = {r.get('id'): r for r in _rows(_load(bundle / 'answer.json', {}).get('references'))}
+    found = set()
+    for identifier in reviewed:
+        if not isinstance(identifier, str) or not (identifier in obtained or identifier in cited):
+            continue
+        saved = obtained.get(identifier, {})
+        found.update(_keys({'id': identifier, 'text_url': saved.get('url'),
+                            'paper': {'doi': saved.get('doi'), 'url': saved.get('record_url'),
+                                      'extra': {'local_source': saved.get('local_source')}}}))
+        found.update(_keys(cited.get(identifier, {'id': identifier})))
+    return sorted(found)
+
+
 def reference_records(record, roots):
     """The frozen split of the extraction reference, read only from the file pinned with the evaluation."""
     manifest = next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction')
@@ -150,9 +191,10 @@ def score(folder, roots, results, *, papers_read=None):
             continue
         options = candidates[row['id']]
         if not options:
-            outcome = any(row['paper'] in r['papers'] and _name(r['outcome']) == _name(row['outcome']) for r in results)
+            on_paper = [r for r in results if row['paper'] in r['papers']]
+            outcome = any(_name(r['outcome']) == _name(row['outcome']) for r in on_paper)
             unmatched.append({'reference_id': row['id'], 'paper': row['paper'], 'outcome': row['outcome'],
-                              'reason': 'arm' if outcome else 'outcome'})
+                              'reason': 'arm' if outcome else 'outcome' if on_paper else 'paper'})
         elif len(options) > 1 or claimed[options[0][0]['id']] > 1:
             ambiguous.append({'reference_id': row['id'], 'study_result_ids': sorted({r['id'] for r, _, _ in options})})
         else:

@@ -2092,7 +2092,10 @@
           unscreened: "Retrieved but not screened", ambiguous_match: "Ambiguous extraction match",
           duplicate_reference_record: "Duplicate reference record", unmatched_result: "Reference result not matched"
         };
-        const where = [item.review, item.field && `field ${item.field}`, item.arm && `${item.arm} arm`].filter(Boolean).map(esc);
+        const reasons = {paper: "Canary read this paper and extracted no result from it", outcome: "no Canary result for this outcome",
+          arm: "no Canary result named both arms"};
+        const where = [item.review, item.kind === "unmatched_result" && item.outcome, item.kind === "unmatched_result" && reasons[item.reason],
+          item.field && `field ${item.field}`, item.arm && `${item.arm} arm`].filter(Boolean).map(esc);
         const values = "reference" in item ? `<br><span class="hint">Reference ${esc(String(item.reference ?? "—"))} · Canary ${esc(String(item.canary ?? "—"))}</span>` : "";
         return `<strong>${esc(kinds[item.kind] || item.kind)}</strong>${where.length ? ` · ${where.join(" · ")}` : ""}<br>${evaluationCase(item)}${values}`;
       }

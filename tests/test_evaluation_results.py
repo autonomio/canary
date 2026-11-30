@@ -14,7 +14,10 @@ NOW = datetime(2026, 11, 29, tzinfo=timezone.utc)
 ENGINE = {'python': '3.12.1', 'sources': {'coverage_protocol.py': 'a' * 64, 'coverage_runtime.py': 'b' * 64}}
 YUN = [{'id': 1, 'pmcid': 1, 'outcome': 'Mortality', 'intervention': 'Drug A', 'comparator': 'Placebo', 'outcome_type': 'binary',
         'split': 'TEST', 'intervention_events': '5', 'intervention_group_size': '50', 'comparator_events': '3',
-        'comparator_group_size': '50'}]
+        'comparator_group_size': '50'},
+       {'id': 2, 'pmcid': 2, 'outcome': 'Mortality', 'intervention': 'Drug A', 'comparator': 'Placebo', 'outcome_type': 'binary',
+        'split': 'TEST', 'intervention_events': '2', 'intervention_group_size': '30', 'comparator_events': '1',
+        'comparator_group_size': '30'}]
 
 
 def pinned(root, name):
@@ -77,6 +80,8 @@ def extraction_run(tmp_path, **settings):
                                                           'denominator': {'value': '50', 'paragraph_ids': ['R1-p1']}},
                                                          {'group_id': 'G2', 'value': None,
                                                           'denominator': {'value': '50', 'paragraph_ids': ['R1-p1']}}]}}]}))
+    (bundle / 'references.json').write_text(json.dumps([{'id': 'W2', 'url': 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC2/'}]))
+    (bundle / 'paper-selection.json').write_text(json.dumps({'selection': {}, 'reviewed_papers': [{'work_id': 'R1'}, {'work_id': 'W2'}]}))
     return bundle
 
 
@@ -97,8 +102,10 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
     assert (saved['screening'][0]['screening']['rate']['found'], saved['screening'][0]['screening']['rate']['total']) == (1, 2)
     assert [(d['kind'], d.get('id'), d.get('field')) for d in saved['disagreements']] == [
         ('wrongly_excluded', 'w2', None), ('canary_exclude_reference_include', 'w2', None), ('extraction_missing', None, 'events')]
+    assert (saved['extraction']['on_papers_read'], saved['extraction']['results']['matched']['total']) == (2, 2)
     assert saved['outside_reference'] == [{'review': 'Held_2021', 'mode': 'coverage-guided', 'retained': ['w9']}]
-    assert saved['resolutions'] == [] and saved['unresolved'] == []
+    assert saved['resolutions'] == [] and saved['unresolved'] == [
+        {'kind': 'unmatched_result', 'reference_id': 2, 'paper': 'pmc2', 'outcome': 'Mortality', 'reason': 'paper'}]
     assert saved['limits'] == [
         'Unit is not evaluated: The reference records no units.',
         'Time point is not evaluated: The reference records no time point.',

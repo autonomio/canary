@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import compact_bundle
 from .evaluation import read_freeze
-from .evaluation_extraction import run_results, score as extraction_score
+from .evaluation_extraction import papers_read, run_results, score as extraction_score
 from .evaluation_screening import compare, run_record, score as screening_score
 from .methods_automation import sessions
 from .research_spec import digest
@@ -70,7 +70,8 @@ def inputs(bundle):
         found, prompt = configuration(path)
         return {'configuration': found, 'prompt_sha256': prompt}
     return {'version': 1, 'screening': kept(run_record, 'candidates.jsonl', 'paper-selection.json'),
-            'extraction': kept(run_results, 'answer.json'), 'research': kept(research, 'compile-report.json')}
+            'extraction': kept(run_results, 'answer.json'), 'papers_read': kept(papers_read, 'paper-selection.json'),
+            'research': kept(research, 'compile-report.json')}
 
 
 def _limits(record, screening, comparisons):
@@ -115,7 +116,7 @@ def record(folder, roots, runs, *, now=None):
         elif run['kind'] == 'extraction':
             if extraction is not None:
                 raise ValueError('Only one extraction run can be scored per result')
-            extraction = extraction_score(folder, roots, run_results(run['bundle']))
+            extraction = extraction_score(folder, roots, run_results(run['bundle']), papers_read=papers_read(run['bundle']))
         else:
             raise ValueError(f"Unknown run kind: {run['kind']}")
     comparisons = {key: compare(frozen, [s for s in screening if s['review'] == key]) for key in sorted({s['review'] for s in screening})}

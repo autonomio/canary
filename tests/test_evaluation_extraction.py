@@ -152,3 +152,29 @@ def test_saved_results_are_read_from_the_exported_answer(tmp_path):
         'unit': 'deaths', 'time_point': '30 days', 'unit_passage_ids': ['R1-p4'], 'time_point_passage_ids': ['R1-p3'],
         'groups': [{'group_id': 'G1', 'name': 'Drug A', 'value': '5', 'denominator': '50', 'passage_ids': ['R1-p1', 'R1-p2']},
                    {'group_id': 'G2', 'name': 'Placebo', 'value': None, 'denominator': None, 'passage_ids': []}]}]
+
+
+def test_a_paper_read_without_results_counts_its_reference_results_as_unmatched(frozen):
+    folder, roots = frozen
+    scored = extraction.score(folder, roots, RESULTS, papers_read=['pmc3'])
+    assert (scored['on_papers_read'], scored['not_read']) == (10, 1)
+    assert {'reference_id': 8, 'paper': 'pmc3', 'outcome': 'Mortality', 'reason': 'paper'} in scored['results']['unmatched']
+    assert (scored['results']['matched']['found'], scored['results']['matched']['total']) == (2, 5)
+
+
+def test_papers_read_come_from_review_records_of_obtained_papers(tmp_path):
+    common = tmp_path / 'common'
+    (common / 'passages').mkdir(parents=True)
+    (common / 'download-receipts').mkdir()
+    (common / 'references.json').write_text(json.dumps([
+        {'id': 'W1', 'doi': 'https://doi.org/10.1/A', 'url': 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC11/'},
+        {'id': 'W4', 'url': 'https://example.org/unreviewed.pdf'}]))
+    (common / 'download-receipts' / 'W2.json').write_text(json.dumps(
+        {'status': 'source_retrieved', 'reference': {'id': 'W2', 'local_source': 'corpus/PMC22.txt'}}))
+    (common / 'download-receipts' / 'W3.json').write_text(json.dumps({'status': 'download_failed', 'work_id': 'W3'}))
+    (tmp_path / 'paper-selection.json').write_text(json.dumps({'selection': {}, 'reviewed_papers': [
+        {'work_id': 'W1'}, {'work_id': 'W2'}, {'work_id': 'W3'}, {'work_id': None}]}))
+    assert extraction.papers_read(tmp_path) == ['10.1/a', 'pmc11', 'pmc22', 'w1', 'w2']
+    (tmp_path / 'paper-selection.json').unlink()
+    with pytest.raises(ValueError, match='papers it read are unknown'):
+        extraction.papers_read(tmp_path)
