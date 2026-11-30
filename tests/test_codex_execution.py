@@ -753,7 +753,12 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
 
 
 
-def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_history(native):
+@pytest.mark.parametrize('omission, expected_note', [
+    ('missing_claim', 'missing claims C1'),
+    ('unbound_summary', 'executive summary paragraph without claim IDs'),
+    ('gap', 'the final response omitted gap G1'),
+])
+def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_history(native, omission, expected_note):
     from test_corrections import prepared, response, audit_for
     from canary import corrections, compact_bundle
     pool,home,root=native
@@ -765,7 +770,13 @@ def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_hist
     revised=engine.bind_payload(fixture,investigation=proposed)
     names=['investigation.json','question-plan.json','selection.json','reviewed-papers.json','papers/W1.txt',
         'texts/W1.txt','passages/W1.jsonl','download-receipts/W1.json']
-    stub=dict(raw,claims=[],evidence=[],scope_note='Full report saved in investigation.json.')
+    stub = dict(raw, scope_note='Full report saved in investigation.json.')
+    if omission == 'missing_claim':
+        stub.update(claims=[], evidence=[])
+    if omission == 'unbound_summary':
+        stub['executive_summary'] = [*raw['executive_summary'], {'text': 'Unbound paragraph.', 'claim_ids': []}]
+    if omission == 'gap':
+        stub['gaps'] = []
     engine.write(home/'scripted.json',{'research':[{'files':{n:(fixture/n).read_text() for n in names},'response':stub}],
         'audit':[{'response':audit_for(payload,'correction_needed')},{'response':audit_for(revised)}],
         'correction':[{'response':corrected}]})
@@ -794,10 +805,12 @@ def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_hist
             for name, expected in [('investigation.json',raw),('research-response.json',stub)]:
                 assert client.get(f'/api/runs/{key}/bundle/artifacts/{name}').raise_for_status().json()==expected
             roles=result['research']['profile']['roles']
-            assert 'missing claims C1' in roles['research']['research_output_note']
-            run_dashboard(root, result['research'], r'''
+            assert expected_note in roles['research']['research_output_note']
+            run_dashboard(root, dict(result['research'], expected_note=expected_note), r'''
 const html=answerHtml(graph.run,graph);
 assert.match(html,/Canary used the saved investigation/);
+assert.ok(html.includes(graph.expected_note));
+assert.match(html,/Synthetic missing comparator/);
 assert.match(html,/Revised synthetic attributed source record/);
 ''')
             assert sum(r['tokens']['input_tokens'] for r in roles.values())==400

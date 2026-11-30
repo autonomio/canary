@@ -1204,9 +1204,11 @@ def _read_research_output(path, validator):
     error = next(validator.iter_errors(output), None)
     if error is not None:
         return None, f"failed investigation schema validation at {error.json_path} ({error.validator})"
+    summaries = output.get("executive_summary", [])
+    if any(not summary["claim_ids"] for summary in summaries):
+        return None, "had an executive summary paragraph without claim IDs"
     claims = {claim["id"] for claim in output.get("claims", [])}
-    missing = {claim_id for summary in output.get("executive_summary", [])
-               for claim_id in summary["claim_ids"] if claim_id not in claims}
+    missing = {claim_id for summary in summaries for claim_id in summary["claim_ids"] if claim_id not in claims}
     if missing:
         return None, "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
     unbound = [row["id"] for row in output.get("evidence", []) if not row["passage_ids"]]
@@ -1215,15 +1217,27 @@ def _read_research_output(path, validator):
     return output, None
 
 
-def _drops_research_records(saved, response):
+def _research_omission(saved, response):
     if protocol.clarification_request(response):
-        return False
-    for records, links in (("claims", "evidence_ids"), ("evidence", "passage_ids")):
-        returned = {row["id"]: set(row[links]) for row in response.get(records, [])}
-        if any(row["id"] not in returned or not returned[row["id"]].issuperset(row[links])
-               for row in saved.get(records, [])):
-            return True
-    return bool(protocol.clarification_request(saved) and not response.get("claims"))
+        return None
+    for records, label, link_fields in (
+        ("claims", "claim", ("evidence_ids", "study_result_ids")),
+        ("evidence", "evidence", ("passage_ids", "premise_claim_ids")),
+        ("study_results", "study result", ()),
+        ("gaps", "gap", ("claim_ids", "evidence_ids")),
+    ):
+        returned = {row["id"]: row for row in response.get(records, [])}
+        for row in saved.get(records, []):
+            identifier = row["id"]
+            if identifier not in returned:
+                return f"{label} {identifier}"
+            for field in link_fields:
+                if not set(returned[identifier].get(field, [])).issuperset(row.get(field, [])):
+                    links = field.removesuffix("_ids").replace("_", " ")
+                    return f"{links} links on {label} {identifier}"
+    if protocol.clarification_request(saved) and not response.get("claims"):
+        return "the saved clarification request"
+    return None
 
 
 def _complete_research(result_path, output_path, shape):
@@ -1237,8 +1251,9 @@ def _complete_research(result_path, output_path, shape):
         return saved, f"Canary used the saved investigation because {output_path.name} {response_problem}."
     if saved == response:
         return saved, None
-    if saved is not None and _drops_research_records(saved, response):
-        return saved, "Canary used the saved investigation because the final response omitted recorded research."
+    omission = _research_omission(saved, response) if saved is not None else None
+    if omission:
+        return saved, f"Canary used the saved investigation because the final response omitted {omission}."
     note = None
     if result_path.exists():
         immutable_bytes(result_path.with_name("research-saved-investigation.json"), result_path.read_bytes())
