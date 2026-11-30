@@ -163,7 +163,10 @@ def evaluation_line(config: dict, workspace: Path | None) -> tuple[str, dict | N
 def cite(configuration: dict) -> tuple[str, dict | None]:
     """State whether a reported evaluation tested a research configuration, and the newest result that did."""
     from . import evaluation_results
-    found = evaluation_results.citation(configuration)
+    try:
+        found = evaluation_results.citation(configuration)
+    except ValueError as error:
+        return f'{UNEVALUATED} {error}.', None
     if found['status'] == 'tested':
         lines = []
         for result in found['results']:
@@ -401,6 +404,7 @@ def recited(appendix: Appendix, kept: dict | None) -> Appendix:
     for section in appendix['sections']:
         for record in section['entries']:
             record['passages'] = [p for p in record['passages'] if p.get('source') != 'Saved prompt']
+            record.setdefault('evaluation', None)
             if record['label'] == 'Translation' and not isinstance(record['text'], str):
                 record['text'] = translation_text(record['text'])
             if record['label'] != ROLES['research'] or not isinstance(record['text'], str):

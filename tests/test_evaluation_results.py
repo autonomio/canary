@@ -5,9 +5,10 @@ import threading
 import zipfile
 
 import httpx
+import jsonschema
 import pytest
 
-from canary import cli, dashboard, evaluation, evaluation_results as results, methods
+from canary import api_contract, cli, dashboard, evaluation, evaluation_results as results, methods
 from canary.research_bundle import file_hash
 
 NOW = datetime(2026, 11, 29, tzinfo=timezone.utc)
@@ -198,6 +199,7 @@ def test_published_evaluations_are_served_by_the_api_and_cli(tmp_path, frozen, m
             assert [(e['id'], e['scope']['purpose'], e['screening'][0]['screening']['found']) for e in listed] == [(saved['id'], 'reported', 1)]
             one = client.get(f"/api/evaluations/{saved['id']}")
             assert one.status_code == 200 and one.json()['sha256'] == saved['sha256'] and one.json()['url'].endswith(f"{saved['id']}.json")
+            jsonschema.validate(one.json(), api_contract.schemas()['Evaluation'])
             missing = client.get('/api/evaluations/EV-000000000000')
             assert (missing.status_code, missing.json()['code']) == (404, 'unknown_evaluation')
             paths = client.get('/openapi.json').json()['paths']
@@ -238,10 +240,21 @@ def test_a_saved_appendix_cites_an_evaluation_published_after_the_run_finished(t
     assert translation['text'] == 'Screening: English abstracts.'
     assert research['text'].startswith(head + f"\nEvaluated in {published['id']} on held-out reviews")
     assert research['evaluation'] == published['id'] and research['url'].endswith(f"{published['id']}.json")
-    assert other['text'] == audit and 'evaluation' not in other and round_one['text'] == retried
+    assert other['text'] == audit and other['evaluation'] is None and round_one['text'] == retried
     unrecorded = saved(('Screening and extraction', head + '\nNo matching evaluation was recorded.'))
     assert methods.recited(unrecorded, None)['sections'][0]['entries'][0] == {
         'label': 'Screening and extraction', 'text': head + '\nThis configuration has not been evaluated.', 'passages': [],
         'url': None, 'evaluation': None}
     retried_first = saved(('Screening and extraction', retried))
     assert methods.recited(retried_first, kept)['sections'][0]['entries'][0]['text'] == retried
+    older = dict(saved(('Who checked the findings', 'Audit status: partial.')), protocol_versions=[])
+    jsonschema.validate(methods.recited(older, kept), api_contract.schemas()['MethodsAppendix'])
+
+
+def test_an_unverified_shipped_result_leaves_the_rest_of_the_appendix_readable(monkeypatch):
+    def broken():
+        raise ValueError('Evaluation result EV-1.json does not match its identifier')
+    monkeypatch.setattr(results, 'published', broken)
+    config = {'role': 'research', 'tool': 'Codex CLI', 'version': '0.9.1', 'model': 'gpt-6.1-sol', 'effort': 'xhigh'}
+    assert methods.cite(results.configuration_from(config, {'engine': ENGINE})) == (
+        'This configuration has not been evaluated. Evaluation result EV-1.json does not match its identifier.', None)
