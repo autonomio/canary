@@ -73,7 +73,7 @@ missing/cyclic references, compressed data that inflates beyond its recorded siz
 metadata remains supported.
 
 `GET /api/runs/{key}/exports/resolvent` and `canary bundle RUN_KEY --connector resolvent`
-return compact UTF-8 JSON. For readers requiring the previous fully expanded
+return compact UTF-8 JSON or a manifest for an oversized verified export. For readers requiring the previous fully expanded
 Canary artifacts, use `?representation=expanded` or CLI `--representation expanded`.
 The MCP export tool advertises the same optional parameter through OpenAPI.
 Applications receiving a standalone compact contribution can call
@@ -89,17 +89,29 @@ download for compatibility. Manifest `encoding` fields are typed in OpenAPI.
 Old plain bundles remain readable; re-export can encode them without rewriting
 their stored files or checksums. Encoding is omitted when it would increase size.
 
-Resolvent refuses a contribution file above 10 MiB (`MAX_FILE_BYTES`). The compact
-export is that file: UTF-8 JSON and one newline. Canary measures it before returning
-it. A contribution above the limit is refused with HTTP 422 `contribution_too_large`,
-its measured `bytes` and `limit_bytes`; nothing is shortened or partially exported,
-and the retained bundle keeps all research. A retained bundle's manifest records
-`contribution` (`bytes`, `limit_bytes`, `within_limit`), so the API, CLI, MCP and
-dashboard state before any download whether the run's export fits; the dashboard then
-offers the retained archive. The expanded representation is for reading and is not
-size-bounded. A supplied research state is stored twice in the specification (its YAML
-and resolved JSON); compressing the manifest removes that repetition from the size the
-destination sees, and native round records name each bound payload snapshot by digest.
+Canary measures the compact export as UTF-8 JSON followed by one newline. At up
+to 10 MiB it returns the single file. Above 10 MiB, a verified export returns a
+`canary.export-parts.v1` manifest with the total byte count, cap, part count and
+SHA-256 of the complete file. The run's bundle manifest reports these delivery
+options in `contribution`, including `part_count` when the file is split.
+Fetch parts 1 through `part_count` with `?part=N` on the same export URL, with
+`canary bundle RUN_KEY --connector resolvent --part N`, or with the `part`
+argument of `canary_export`. The dashboard links to the manifest and each part.
+
+Each part is a JSON file within the cap and contains a base64 slice of the
+compact export and that slice's SHA-256. Pass the parsed manifest and the parsed
+parts in numeric order to `canary.export_parts.assemble(manifest, parts)`. It
+checks the count, order, slice sizes and checksums, and the complete file's
+checksum before returning the original UTF-8 bytes. The parts are transport
+files. The reassembled connector JSON retains its original size, findings and
+uncertainty. To recover a run previously refused for size, request the export for
+the same run key. The saved files and verification are reused.
+
+Oversized legacy contributions without a verified final projection still return
+HTTP 422 `contribution_too_large` with `bytes` and `limit_bytes`. The expanded
+representation is a size-unbounded reading copy. Compressing the bundle manifest
+removes repetition of supplied research state, and native round records name each
+bound payload snapshot by digest.
 The [offline replay](../validation/bundle-references-20261030/results.json) records
 size and component CPU measurements, exact value/embedded-string round trips and
 unchanged native records. It makes no full-question runtime or scientific-quality claim.
@@ -228,7 +240,7 @@ Freshness policies are `scheduled`, `event_driven`, `historical`, `unknown`. `as
 | Download archive | `GET /api/runs/{key}/bundle/archive` | Finished snapshot ZIP with manifest and inventoried artifacts |
 | Repeat settings | `POST /api/runs/{key}/rerun` with `{}` | A distinct run using the saved compiled settings |
 | Scientific round record | `GET /api/runs/{key}/revisions/{round}/{kind}` | Hash-checked original research, audit or correction record; survives source cleanup |
-| Consumer handoff | `GET /api/runs/{key}/exports/resolvent` | Resolvent source-material submission within the 10 MiB file limit; otherwise HTTP 422 `contribution_too_large` with its measured size |
+| Consumer handoff | `GET /api/runs/{key}/exports/resolvent` | Compact contribution within 10 MiB, or a verified export manifest with numbered part downloads |
 
 Invalid declarations return HTTP 400 with `code: invalid_research_spec` and located field issues. Compile/submit declarations require JSON; foreign browser origins/hosts are refused. Existing research/source endpoints remain usable. The frontend now loads the bundle endpoint and renders the API's projection, original/resolved settings, repeat action, artifact links and export actions. It never reads local run files directly.
 

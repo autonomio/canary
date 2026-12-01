@@ -40,16 +40,23 @@ def fetch_bundle(args, port):
     if not args.connector and args.representation != 'compact':
         print('--representation requires --connector', file=sys.stderr)
         return 1
+    if args.part is not None and not args.connector:
+        print('--part requires --connector', file=sys.stderr)
+        return 1
+    params = {'representation': args.representation} if args.connector else {}
+    if args.part is not None:
+        params['part'] = args.part
     try:
         with httpx.Client(base_url=endpoint(port), timeout=30, trust_env=False) as client:
-            response = client.get('/api/runs/' + quote(args.key, safe='') + suffix,
-                params={'representation': args.representation} if args.connector else None)
+            response = client.get('/api/runs/' + quote(args.key, safe='') + suffix, params=params)
         value = response.json()
         if response.is_error:
             print(value.get('error', f'HTTP {response.status_code}'), file=sys.stderr)
             return 1
-        print(json.dumps(value, ensure_ascii=False, separators=(',', ':')) if args.connector
-              else json.dumps(value, ensure_ascii=False, indent=2))
+        if args.connector:
+            sys.stdout.buffer.write(response.content + b'\n')
+        else:
+            print(json.dumps(value, ensure_ascii=False, indent=2))
         return 0
     except (httpx.HTTPError, ValueError):
         print('Cannot read the research bundle from the API.', file=sys.stderr)

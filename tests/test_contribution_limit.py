@@ -1,21 +1,27 @@
-"""A verified run's Resolvent contribution fits the destination file limit, or Canary refuses it explicitly."""
+"""Verified contributions are delivered intact at and above the file limit."""
+import asyncio
 import hashlib
 import json
 import os
 from pathlib import Path
 import random
 import subprocess
+import sys
 
 import jsonschema
 import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 from canary import (api_contract, audit_validation, bundle_connectors, bundle_encoding, cli, compact_bundle,
-                    corrections, coverage_export, coverage_runtime as engine, research_bundle, runs)
+                    corrections, coverage_export, coverage_runtime as engine, export_parts, research_bundle,
+                    research_spec, runs)
+from test_api_contract import api as contract_api, validate_response
 from canary.paper_metadata import snapshot
 from test_bundle_encoding import earlier_layout
 from test_corrections import audit_for, prepared, response
 from test_coverage_evidence_ui import run_dashboard
-from test_research_bundle import api  # noqa: F401
+from test_research_bundle import api, seed
 from test_verified_exports import finish
 
 WORDS = ('cohort measured outcome baseline treatment control interval variance trial dose response effect '
@@ -182,11 +188,129 @@ def test_retained_contribution_refused_before_is_packed_again_within_the_limit(t
     assert (workspace / compact_bundle.NAME).read_bytes() == body  # The retained file is not rewritten.
 
 
-def test_contribution_that_cannot_fit_is_refused_and_the_run_says_so(api, tmp_path, monkeypatch, capsys):
+def test_verified_run_reexports_in_parts_at_the_single_file_boundary(contract_api, tmp_path, monkeypatch, capsys):
+    server, client, _ = contract_api
+    workspace = tmp_path / 'retained-over-limit'
+    workspace.mkdir()
+    final = corrected_run(workspace)
+    runs.register_start('retained-over-limit', 'Fixture', '', kind='question', bundle=str(workspace), status='done',
+                        path=server.RequestHandlerClass.supervisor.registry)
+    root = '/api/runs/retained-over-limit'
+    url = root + '/exports/resolvent'
+    sealed_size = len(client.get(url).raise_for_status().content) + 1
+    with monkeypatch.context() as sealed_run:
+        sealed_run.setattr(bundle_connectors, 'CONTRIBUTION_LIMIT_BYTES', sealed_size - 1)
+        assert client.get(root + '/bundle').raise_for_status().json()['bundle']['contribution']['part_count'] == 2
+        assert client.get(url).raise_for_status().json()['part_count'] == 2
+    (workspace / '.run-reservation').touch()
+    compact_bundle.retain(workspace)
+    saved = (workspace / compact_bundle.NAME).read_bytes()
+    digest = (workspace / compact_bundle.CHECKSUM).read_bytes()
+    cli_args = ['bundle', 'retained-over-limit', '--connector', 'resolvent', '--port', str(server.server_port)]
+    contract = client.get('/openapi.json').raise_for_status().json()
+    path = '/api/runs/{key}/exports/{connector}'
+
+    monkeypatch.setattr(bundle_connectors, 'CONTRIBUTION_LIMIT_BYTES', len(saved))
+    single = client.get(url).raise_for_status()
+    assert single.content + b'\n' == saved
+    assert cli.main(cli_args) == 0
+    assert capsys.readouterr().out.encode('utf-8') == saved
+    assert client.get(url, params={'part': 1}).json()['code'] == 'invalid_export_part'
+
+    limit = len(saved) - 1
+    monkeypatch.setattr(bundle_connectors, 'CONTRIBUTION_LIMIT_BYTES', limit)
+    response = client.get(url).raise_for_status()
+    manifest = response.json()
+    validate_response(contract, path, 'get', 200, manifest)
+    assert len(response.content) + 1 <= limit
+    assert manifest == {'format': export_parts.MANIFEST_FORMAT, 'bytes': len(saved), 'limit_bytes': limit,
+                        'part_count': 2, 'sha256': hashlib.sha256(saved).hexdigest()}
+    parts = []
+    for number in range(1, manifest['part_count'] + 1):
+        response = client.get(url, params={'part': number}).raise_for_status()
+        assert len(response.content) + 1 <= limit
+        parts.append(response.json())
+        validate_response(contract, path, 'get', 200, parts[-1])
+    reassembled = export_parts.assemble(manifest, parts)
+    assert reassembled == saved
+    restored = json.loads(reassembled)
+    assert compact_bundle.payload(restored) == final
+    assert restored['method_metadata']['claim_metadata'] == single.json()['method_metadata']['claim_metadata']
+    assert (workspace / compact_bundle.NAME).read_bytes() == saved
+    assert (workspace / compact_bundle.CHECKSUM).read_bytes() == digest
+    assert cli.main(cli_args + ['--part', '2']) == 0
+    assert json.loads(capsys.readouterr().out) == parts[1]
+
+    for query in ('part=0', 'part=3', 'part=', 'part=1&part=2', 'part=1&representation=expanded'):
+        response = client.get(url + '?' + query)
+        assert response.status_code == 400
+        assert response.json()['code'] == 'invalid_export_part'
+        validate_response(contract, path, 'get', 400, response.json())
+    assert client.get(url, params={'representation': 'expanded'}).json() == bundle_encoding.expand(restored)
+    with pytest.raises(ValueError, match='Expected export part 1'):
+        export_parts.assemble(manifest, parts[::-1])
+    with pytest.raises(ValueError, match='part count or size'):
+        export_parts.assemble(manifest, parts[:1])
+    with pytest.raises(ValueError, match='part 1 failed'):
+        export_parts.assemble(manifest, [dict(parts[0], sha256='0' * 64), parts[1]])
+    with pytest.raises(ValueError, match='Reassembled export failed'):
+        export_parts.assemble(dict(manifest, sha256='0' * 64), parts)
+
+    result = client.get(root + '/bundle').raise_for_status().json()
+    assert result['bundle']['contribution'] == {'bytes': len(saved), 'limit_bytes': limit,
+                                               'within_limit': False, 'part_count': 2}
+    view = dict(result['research'], compiled_bundle=result['bundle'])
+    run_dashboard(tmp_path, view['answer'], """
+S.selected='retained-over-limit';
+const html=bundleHtml(""" + json.dumps(view) + """);
+assert.ok(html.includes('data-qa="export-parts"'));
+assert.ok(html.includes('2 parts, each within'));
+assert.ok(html.includes('download="export-manifest.json">Download export manifest'));
+assert.ok(html.includes('/exports/resolvent?part=1" download="export-part-1.json"'));
+assert.ok(html.includes('/exports/resolvent?part=2" download="export-part-2.json"'));
+assert.ok(!html.includes('data-qa="contribution-too-large"'));
+""")
+
+    async def read_parts_through_mcp():
+        parameters = StdioServerParameters(command=sys.executable,
+            args=['-m', 'canary.cli', 'mcp', '--port', str(server.server_port)])
+        async with stdio_client(parameters) as (incoming, outgoing):
+            async with ClientSession(incoming, outgoing) as session:
+                await session.initialize()
+                args = {'key': 'retained-over-limit', 'connector': 'resolvent'}
+                exported = await session.call_tool('canary_export', args)
+                assert not exported.isError and exported.structuredContent == manifest
+                numbered = await session.call_tool('canary_export', dict(args, part=2))
+                assert not numbered.isError and numbered.structuredContent == parts[1]
+
+    asyncio.run(read_parts_through_mcp())
+
+
+def test_export_part_files_fit_the_actual_limit_with_envelope_overhead():
+    limit = bundle_connectors.CONTRIBUTION_LIMIT_BYTES
+    value = {'method_metadata': {'verification': {'version': 1}}, 'fixture': ''}
+    overhead = len(export_parts.file_bytes(value))
+    value['fixture'] = 'x' * (limit - overhead)
+    assert bundle_connectors.contribution(value) == {'bytes': limit, 'limit_bytes': limit, 'within_limit': True}
+    value['fixture'] += 'é'
+    body = export_parts.file_bytes(value)
+    size = bundle_connectors.contribution(value, size=len(body))
+    assert size == {'bytes': limit + 2, 'limit_bytes': limit, 'within_limit': False, 'part_count': 2}
+    manifest = export_parts.manifest(body, size)
+    parts = [export_parts.part(body, limit, number) for number in (1, 2)]
+    assert len(export_parts.file_bytes(manifest)) <= limit
+    assert all(len(export_parts.file_bytes(part)) <= limit for part in parts)
+    assert export_parts.assemble(manifest, parts) == body
+
+
+def test_legacy_contribution_that_cannot_fit_is_refused_and_the_run_says_so(api, tmp_path, monkeypatch, capsys):
     server, client, _ = api
     workspace = tmp_path / 'refused'
     workspace.mkdir()
-    finish(workspace)
+    research_bundle.initialize(workspace, research_spec.compile_mapping({'question': 'Synthetic legacy fixture?'}))
+    seed(workspace)
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
     (workspace / '.run-reservation').touch()
     compact_bundle.retain(workspace)
     runs.register_start('refused', 'Fixture', '', kind='question', bundle=str(workspace), status='done',
