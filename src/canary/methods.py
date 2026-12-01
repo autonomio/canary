@@ -353,8 +353,16 @@ def role_entries(view: dict, selection: dict) -> list[Entry]:
     screened = len(rows(selection.get('decisions')))
     reviewed = len(rows((view.get('paper_selection') or {}).get('reviewed_papers')))
     results, studies = rows(graph.get('study_results')), rows(graph.get('studies'))
+    audit = (graph.get('audit') or {}).get('status')
+    sessions = '1: the research session.' if screened else 'No screening session was recorded.'
+    if audit in ('complete', 'partial'):
+        sessions += ' The claim audit checked findings and is not a screening session.'
+    elif audit not in (None, 'not_run'):
+        sessions += f' The claim audit ({audit}) is not a screening session.'
+
     return [entry(STEPS['screening'], f"Screened by {actor}: {_count(screened, 'record', 'records')}." if screened
                   else 'No screening decision was recorded.'),
+            entry('Screening sessions', sessions),
             entry(STEPS['full-report'], f"Checked by {actor}: {_count(reviewed, 'report', 'reports')}." if reviewed
                   else 'No full-report check was recorded.'),
             entry(STEPS['extraction'], f"Extracted by {actor}: {_count(len(results), 'result', 'results')} from {_count(len(studies), 'study', 'studies')}."
@@ -418,7 +426,17 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
                    and (row['id'] not in replaced or replaced[row['id']] in proposals)}
         if len(current) > 1:
             lines.append('The current decisions disagree. No resolution was recorded.')
+        separate = {_actor(row['decision']['decided_by']) for row in history
+                    if not row.get('replaces') and row['decision'].get('decided_by')}
+        if len(separate) > 1:
+            lines.append('Independence unknown: the record does not say whether these reviewers saw each other\'s decisions.')
         result.append(entry(f'{STEPS[step]} · {item}', '\n'.join(lines)))
+    screeners = list(dict.fromkeys(_actor(row['decision']['decided_by']) for subject, history in grouped.items()
+                                   if subject.startswith('screening:') for row in history
+                                   if row['decision'].get('decided_by')))
+    if screeners:
+        result.insert(0, entry('Screening sessions in the decision history',
+                               f"{len(screeners)}: " + '; '.join(str(name) for name in screeners) + '.'))
     return result
 
 

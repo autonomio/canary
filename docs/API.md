@@ -313,6 +313,12 @@ still disagree. A proposed replacement leaves the earlier decision current until
 someone decides it. Each decision says whether software made it, software suggested it
 and a person decided, or a person checked it.
 
+The appendix counts screening sessions. A run screened by its research session alone has
+one, and its claim audit is not counted as a second. Every person or tool that decided a
+`screening:` subject in the decision history is named as a further session. Where two
+reviewers decided the same subject separately, the appendix marks their independence
+unknown, because the record does not say whether either saw the other's decision.
+
 Under **Automation and checks**, each session gives its tool, version, model, reasoning
 effort, prompt SHA-256 and the SHA-256 of the prompt template in `coverage_protocol.py`.
 It says whether the session made decisions, checked claims or revised them. A recorded

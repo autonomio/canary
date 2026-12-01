@@ -313,3 +313,15 @@ def test_a_software_decision_and_a_checked_suggestion_read_differently():
     assert 'Software made this decision. No person checked it.' in roles['Screening · W1']
     assert 'A person decided after a software suggestion.' in roles['Screening · W2']
     assert 'Software made this decision. A person checked it.' in roles['Screening · W3']
+
+
+def test_one_screener_and_a_later_claim_audit_is_one_screening_session():
+    from canary import methods
+    view = dict(answer=dict(audit=dict(status='complete', checked_claims=4)))
+    roles = {e['label']: e['text'] for e in methods.role_entries(view, dict(decisions=[dict(work_id='W1')]))}
+    assert roles['Screening sessions'] == ('1: the research session. '
+                                           'The claim audit checked findings and is not a screening session.')
+    assert methods.recorded_roles([]) == []
+    view['answer']['audit'] = dict(status='failed')
+    roles = {e['label']: e['text'] for e in methods.role_entries(view, dict(decisions=[dict(work_id='W1')]))}
+    assert roles['Screening sessions'] == '1: the research session. The claim audit (failed) is not a screening session.'
