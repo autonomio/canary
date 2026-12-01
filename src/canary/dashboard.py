@@ -373,6 +373,7 @@ class Supervisor:
                 row['audit_status'] = runs.settled_audit_status(row.get('status'), 'pending')
             # Live API-owned state, never persisted: a role waiting for model capacity.
             row['capacity_pause'] = self.execution.capacity_pause(row.get('key'))
+            row['correction'] = self.execution.correction_status(row['key']) if not row.get('cancel_requested_at') else None
         return rows
 
     def cancel(self, key: str) -> dict:
@@ -397,6 +398,16 @@ class Supervisor:
             processes.stop_tree(receipt)
         threading.Thread(target=stop, daemon=True).start()
         return {'key': key, 'status': 'cancelling'}
+
+    def interrupt_correction(self, key, body):
+        if not isinstance(body, dict) or set(body) != {'round'} or type(body['round']) is not int or body['round'] < 1:
+            raise ValueError('Expected a positive correction round')
+        row = runs.get(key, self.registry)
+        if row is None:
+            raise KeyError(key)
+        if row.get('cancel_requested_at') or row.get('execution_closed'):
+            raise ValueError('This correction round is no longer interruptible')
+        return self.execution.interrupt_correction(key, body['round'])
 
     def _can_execute(self, key):
         with self.lock:
@@ -434,6 +445,7 @@ class Supervisor:
 
     def execute_scientific(self, key, body):
         from . import coverage_runtime as engine, coverage_protocol as protocol
+        from .codex_execution import DEFAULT_CORRECTION_SECONDS
         if (not isinstance(body, dict) or not {'role'} <= body.keys() or set(body) - {'role', 'round'} or
                 body['role'] not in ('research', 'audit', 'correction')):
             raise ValueError('Expected one scientific role and optional round')
@@ -453,7 +465,8 @@ class Supervisor:
             if role == 'research' and round_index is not None:
                 raise ValueError('Initial research has no correction round')
             frozen = _load_json_file(Path(row['run_spec_path']), {}).get('resolved', {}) if row.get('run_spec_path') else {}
-            max_rounds = frozen.get('audit', {}).get('max_correction_rounds', manifest.get('max_correction_rounds', 3))
+            audit_settings = frozen.get('audit', {})
+            max_rounds = audit_settings.get('max_correction_rounds', manifest.get('max_correction_rounds', 3))
             if role == 'correction' or round_index is not None:
                 field = 'correction_round' if role == 'correction' else 'audit_round'
                 if (round_index is None or manifest.get(field) != round_index or
@@ -519,6 +532,7 @@ class Supervisor:
         review = reviewer(workspace, round_index) if role == 'correction' else None
         _, receipt = engine.scientific_session(workspace, role, model, effort, prompt, shape,
             executable=context['CANARY_CODEX_EXECUTABLE'], audit_timeout=None, review=review,
+            correction_seconds=audit_settings.get('correction_seconds', DEFAULT_CORRECTION_SECONDS),
             execution=self.execution, run_key=key, round_index=round_index,
             resume_thread_id=resume.get('thread_id') if resume else None,
             expected_backend=resume.get('backend') if resume else None,
@@ -1921,6 +1935,8 @@ class Handler(BaseHTTPRequestHandler):
                 key = parsed.path[len("/api/runs/"):-len("/rerun")]
                 self._send(201, self.supervisor.rerun(
                     key, str(body.get("name", "")), str(body.get("brief", ""))))
+            elif re.fullmatch(r'/api/runs/[^/]+/interrupt-correction', parsed.path):
+                self._send(202, self.supervisor.interrupt_correction(unquote(parsed.path.split('/')[3]), body))
             elif re.fullmatch(r'/api/runs/[^/]+/cancel', parsed.path):
                 self._send(202, self.supervisor.cancel(unquote(parsed.path.split('/')[3])))
             elif re.fullmatch(r'/api/runs/[^/]+/analyses', parsed.path):

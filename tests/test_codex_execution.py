@@ -66,6 +66,13 @@ def default_response(cwd, shape):
 
 def turn(tid):
  t=threads[tid];cwd=pathlib.Path(t['cwd']);(cwd/'synthetic-committed.txt').write_text('Synthetic fixture only.')
+ if (interval:=t.get('scripted',{}).get('stream_error_interval')) is not None:
+  retry=0
+  while not t['cancelled']:
+   retry=retry%5+1
+   send({'method':'error','params':{'threadId':tid,'turnId':'turn-'+tid,'willRetry':True,
+    'error':{'message':f'Reconnecting... {retry}/5','codexErrorInfo':{'responseStreamDisconnected':{'httpStatusCode':None}}}}})
+   time.sleep(interval)
  while (cwd/'hold').exists() and not t['cancelled']: time.sleep(.01)
  if not t['cancelled'] and terminal_error(tid):
   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'commandExecution','command':'canary catalog','status':'completed'}}})
@@ -88,6 +95,12 @@ if sys.argv[1]=='exec':
  previous=home/(tid+'.jsonl');threads[tid]['turns']=sum(json.loads(line).get('type')=='token_usage_record' for line in previous.read_text().splitlines())+1 if previous.exists() else 1
  log('exec',{'argv':sys.argv,'cwd':str(cwd),'api_url':os.environ.get('CANARY_API_URL'),'prompt':sys.stdin.read()})
  print(json.dumps({'type':'thread.started','thread_id':tid}),flush=True)
+ if (home/'reconnect').exists() and pathlib.Path(sys.argv[sys.argv.index('-o')+1]).name=='correction-response.json':
+  retry=0
+  while True:
+   retry=retry%5+1
+   print(json.dumps({'type':'error','message':f'Reconnecting... {retry}/5 (stream disconnected before completion)'}),flush=True)
+   time.sleep(.01)
  if terminal_error(tid):
   print(json.dumps({'type':'item.completed','item':{'id':'item_0','type':'command_execution','command':'canary catalog','exit_code':0,'status':'completed'}}),flush=True)
   persist(tid)
@@ -1079,6 +1092,136 @@ if(graph.verification.failure){
  assert.match(withheldClaimsHtml(graph),/C1 · withheld/);
 } else assert.match(html,/its corrected response was accepted\./);
 ''')
+
+
+@pytest.mark.parametrize('stop,seconds,interval,reason', [
+    ('deadline', 1, .2, 'reached its deadline'),
+    ('reconnect_limit', 60, .01, 'exhausted its limit of 10 stream reconnects'),
+    ('interrupted', 60, .2, 'was interrupted by request'),
+])
+def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, stop, seconds, interval, reason):
+    import io
+    import zipfile
+    from canary import mcp_server
+    from test_corrections import two_claims
+
+    pool, home, root = native
+    fixture = root / 'fixture'
+    fixture.mkdir()
+    _, _, audit = two_claims(fixture)
+    files = ('question-plan.json', 'selection.json', 'reviewed-papers.json', 'papers/W1.txt',
+             'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
+    engine.write(home / 'scripted.json', {
+        'research': [{'files': {name: (fixture / name).read_text() for name in files},
+                      'response': engine.read(fixture / 'investigation.json')}],
+        'audit': [{'response': audit}],
+        'correction': [{'stream_error_interval': interval}],
+    })
+    server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth.close()
+    supervisor.auth, supervisor.execution = pool.auth, pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    try:
+        with httpx.Client(base_url=base, timeout=10, trust_env=False) as client:
+            start = client.post('/api/runs', json={'spec': {'question': 'Synthetic correction fixture?',
+                'retrieval': {'target_papers': 1},
+                'audit': {'max_correction_rounds': 1, 'correction_seconds': seconds}}}).raise_for_status().json()
+            key = start['key']
+            path = '/api/runs/' + key
+            contract = client.get('/openapi.json').raise_for_status().json()
+            schemas = contract['components']['schemas']
+
+            if stop == 'interrupted':
+                def running_correction():
+                    correction = client.get(path).raise_for_status().json()['correction']
+                    return correction if correction and correction['stream_reconnects'] else None
+
+                active = eventually(running_correction)
+                jsonschema.validate(active, schemas['CorrectionStatus'])
+                assert active['round'] == 1 and active['stop_reason'] is None
+                run_dashboard(root, active, """
+const live=correctionControlHtml({correction:graph});
+assert.match(live,/Correction round 1 · deadline/);
+assert.match(live,/data-action="interrupt-correction">Stop correction/);
+assert.doesNotMatch(correctionControlHtml({correction:{...graph,stop_reason:'interrupted'}}),/data-action=/);
+""")
+                assert client.post(path + '/interrupt-correction', json={'round': 2}).status_code == 400
+                assert client.get(path).json()['correction']['stop_reason'] is None
+                cli_result = subprocess.run([sys.executable, '-m', 'canary', 'runs', 'interrupt-correction', key,
+                    '--round', '1', '--port', str(server.server_port)], capture_output=True, text=True, timeout=10)
+                assert cli_result.returncode == 0, cli_result.stderr
+                accepted = json.loads(cli_result.stdout)
+                jsonschema.validate(accepted, schemas['CorrectionStatus'])
+                assert accepted['stop_reason'] == 'interrupted'
+                tool = mcp_server.tool_catalog(contract)['canary_interrupt_correction']['tool']
+                jsonschema.validate({'key': key, 'round': 1}, tool.inputSchema)
+                jsonschema.validate(accepted, tool.outputSchema)
+
+            def finished():
+                row = client.get(path).raise_for_status().json()
+                return row if not row['live'] else None
+
+            row = eventually(finished, timeout=15)
+            assert not row.get('cancel_requested_at') and row['correction'] is None
+            assert client.post(path + '/interrupt-correction', json={'round': 1}).status_code == 400
+            bundle = client.get(path + '/bundle').raise_for_status().json()
+            assert bundle['bundle']['execution']['status'] == 'partial'
+            graph = bundle['research']['answer']
+            assert graph['verification']['failure'] == 'RuntimeError: Correction ' + reason + '.'
+            assert graph['verification']['stopped'] == {
+                'kind': 'correction', 'round': 1, 'status': 'failed', 'audit_round': 0, 'changed_inputs': [],
+            }
+            assert [c['id'] for c in graph['claims']] == ['C2']
+            assert [r['claim']['id'] for r in graph['withheld_claims']] == ['C1']
+            [failed] = [r for r in graph['claim_revisions'] if r['kind'] == 'correction']
+            receipt = failed['receipt']
+            jsonschema.validate(receipt, schemas['ExecutionReceipt'])
+            assert receipt['exit_code'] != 0 and receipt['timed_out'] == (stop == 'deadline')
+            assert receipt['correction']['stop_reason'] == stop
+            if stop == 'deadline':
+                assert 1 <= receipt['correction']['stream_reconnects'] <= 10
+            if stop == 'reconnect_limit':
+                assert receipt['correction']['stream_reconnects'] == 11
+            contents = client.get(path + '/bundle/archive').raise_for_status().content
+            with zipfile.ZipFile(io.BytesIO(contents)) as archive:
+                exported = json.loads(archive.read('answer.json'))
+            assert [c['id'] for c in exported['claims']] == ['C2']
+            assert exported['verification']['stopped'] == graph['verification']['stopped']
+            run_dashboard(root, graph, """
+assert.match(verificationHtml(graph),/Only claims audit round 0 passed/);
+assert.ok(verificationHtml(graph).includes(graph.verification.failure));
+""")
+            recorded = calls(home)
+            correction_turns = [c for c in recorded if c['method'] == 'turn/start'
+                                and 'responses' in c['params']['outputSchema']['properties']]
+            assert len(correction_turns) == 1
+            assert [c['params']['threadId'] for c in recorded if c['method'] == 'turn/interrupt'] == [
+                correction_turns[0]['params']['threadId']]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def test_correction_reconnect_limit_stops_isolated_exec(native):
+    pool, home, root = native
+    (home / 'personal').touch()
+    (home / 'reconnect').touch()
+    _, first = execute(pool, root, 'isolated-reconnect')
+    workspace = root / 'isolated-reconnect'
+    with pytest.raises(RuntimeError, match='Correction exhausted its limit of 10 stream reconnects'):
+        engine.scientific_session(workspace, 'correction', first['model'], first['reasoning_effort'],
+            'Synthetic correction fixture', {'type': 'object'}, executable=str(root / 'codex'),
+            execution=pool, run_key='isolated-reconnect', round_index=1,
+            resume_thread_id=first['thread_id'], expected_backend=first['backend'], correction_seconds=5)
+    receipt = engine.read(workspace / 'rounds/001/correction-receipt.json')
+    assert receipt['backend'] == codex_execution.LEGACY and not receipt['timed_out']
+    assert receipt['correction']['stop_reason'] == 'reconnect_limit'
+    assert pool.status()['active_exec_sessions'] == 0
 
 
 @pytest.mark.parametrize('session_updates_map',[True,False],ids=['session_updates_map','canary_writers_only'])

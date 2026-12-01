@@ -12,6 +12,7 @@ import yaml
 
 from . import coverage_protocol as protocol
 from .research_state import validate as validate_state, MAX_DECLARATION_BYTES
+from .codex_execution import DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_SECONDS
 
 
 class CompileError(ValueError):
@@ -87,7 +88,7 @@ def compile_mapping(draft, *, source: str | None = None) -> CompiledResearch:
     except ValueError as error:
         raise CompileError('research_state', str(error)) from None
     research = block(draft.get('research', {}), {'model', 'effort'}, 'research')
-    audit = block(draft.get('audit', {}), {'model', 'effort', 'budget_seconds', 'max_correction_rounds'}, 'audit')
+    audit = block(draft.get('audit', {}), {'model', 'effort', 'budget_seconds', 'max_correction_rounds', 'correction_seconds'}, 'audit')
     retrieval = block(draft.get('retrieval', {}), {'selection', 'target_papers', 'corpus', 'access', 'local_text', 'additional_sources'}, 'retrieval')
     from .source_adapters import validate_names
     try:
@@ -133,9 +134,13 @@ def compile_mapping(draft, *, source: str | None = None) -> CompiledResearch:
     rounds = audit.get('max_correction_rounds', 3)
     if type(rounds) is not int or rounds < 0:
         raise CompileError('audit.max_correction_rounds', 'Expected a nonnegative integer.')
+    correction_seconds = audit.get('correction_seconds', DEFAULT_CORRECTION_SECONDS)
+    if type(correction_seconds) is not int or not 1 <= correction_seconds <= MAX_CORRECTION_SECONDS:
+        raise CompileError('audit.correction_seconds', f'Expected an integer from 1 to {MAX_CORRECTION_SECONDS} seconds.')
     resolved = {'version': 1, 'question': question.strip(),
                 'research': {'model': protocol.RESEARCH_MODEL, 'effort': protocol.RESEARCH_EFFORT},
-                'audit': {'model': protocol.AUDIT_MODEL, 'effort': protocol.AUDIT_EFFORT, 'budget_seconds': None, 'max_correction_rounds': rounds},
+                'audit': {'model': protocol.AUDIT_MODEL, 'effort': protocol.AUDIT_EFFORT, 'budget_seconds': None,
+                          'max_correction_rounds': rounds, 'correction_seconds': correction_seconds},
                 'retrieval': {'selection': selection, 'target_papers': target, 'corpus': corpus, 'access': 'open_full_text',
                               **({'local_text': dict(local)} if local is not None else {}),
                               **({'additional_sources': additional} if additional else {})},

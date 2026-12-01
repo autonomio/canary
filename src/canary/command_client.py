@@ -77,6 +77,8 @@ def run(args, port):
                     argv = list(args.argv)
                     if argv and argv[0] == '--': argv.pop(0)
                     value = request(client, 'POST', '/api/runs', json={'name':args.name,'brief':args.brief,'argv':argv,'env':ambient_launch_env()})
+                elif verb == 'interrupt-correction':
+                    value = request(client, 'POST', '/api/runs/' + key + '/interrupt-correction', json={'round': args.round})
                 else:
                     body = {'name':args.name,'brief':args.brief} if verb == 'rerun' else {}
                     value = request(client, 'POST', '/api/runs/'+key+'/'+verb, json=body)
