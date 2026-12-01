@@ -1728,8 +1728,18 @@ class Handler(BaseHTTPRequestHandler):
                     raise KeyError(parts[3])
                 from .bundle_encoding import dumps
                 try:
+                    part_values = parse_qs(parsed.query, keep_blank_values=True).get('part')
+                    part = None
+                    if part_values is not None:
+                        try:
+                            part_value, = part_values
+                            part = int(part_value)
+                        except ValueError as error:
+                            raise bundle_connectors.InvalidExportPart('Specify one positive integer export part') from error
                     contribution = bundle_connectors.export(row['bundle'], unquote(parts[5]),
-                        representation=query.get('representation', ['compact'])[0])
+                        representation=query.get('representation', ['compact'])[0], part=part)
+                except bundle_connectors.InvalidExportPart as error:
+                    self._send(400, {'error': str(error), 'code': 'invalid_export_part'})
                 except bundle_connectors.ContributionTooLarge as error:
                     self._send(422, {'error': str(error), 'code': 'contribution_too_large',
                                      'bytes': error.size, 'limit_bytes': error.limit})
@@ -1767,6 +1777,14 @@ class Handler(BaseHTTPRequestHandler):
                                   'created_at': None, 'execution': {'status': None, 'answered': None, 'audit_complete': None},
                                   'specification': None, 'artifacts': [], 'limitations': [str(error)]}
                     research, live = research_for_row(row, self.supervisor)
+                    if (bundle['state'] == 'finished' and 'contribution' not in bundle
+                            and (research.get('answer') or {}).get('verification', {}).get('version') == 1):
+                        try:
+                            result = bundle_connectors.resolvent(row['bundle'])
+                            bundle['contribution'] = bundle_connectors.contribution(bundle_connectors.compact(result))
+                        except (ValueError, KeyError, OSError, TypeError):
+                            # Bundle inspection remains available if a saved export fails its integrity checks.
+                            pass
                     data = {'key': key, 'live': live, 'bundle': bundle, 'research': research}
                     if bundle['state'] == 'running':
                         from .review_protocol import FILE

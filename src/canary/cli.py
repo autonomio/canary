@@ -139,7 +139,8 @@ def argument_parser():
     bundle.add_argument("--phase", choices=["research","audit","correction"], help="record kind for --round")
     bundle.add_argument("--connector", choices=['resolvent'])
     bundle.add_argument("--representation", choices=['compact','expanded'], default='compact',
-                        help='connector JSON: lossless references (default) or fully expanded')
+                        help='connector JSON: compact file or export parts manifest (default), or expanded for reading')
+    bundle.add_argument("--part", type=int, help="download one numbered part of a compact export")
     bundle.add_argument("--port", type=int, default=None)
     compiled = sub.add_parser("run", help="compile a YAML declaration and submit it through the API")
     compiled.add_argument("declaration", help="research YAML file")

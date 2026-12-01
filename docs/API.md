@@ -176,11 +176,13 @@ API origin, not the application's frontend origin. Source offsets address canoni
 extracted Unicode text; PDF originals have their own content hash and page context.
 
 New completed requests retain the research bundle and release working papers and
-full text. `bundle.retention.mode` is `bundle_only`; the downloadable artifact is
-`resolvent.json`, directly accepted as a Resolvent contribution while
-`bundle.contribution.within_limit` is true. Above Resolvent's 10 MiB file limit the
-export is refused with HTTP 422 `contribution_too_large`. The same bundle
-contains the dashboard projection and repeat settings. Source context then returns
+full text. `bundle.retention.mode` is `bundle_only`. When the verified compact
+export exceeds 10 MiB, the export endpoint returns a manifest. Download its
+numbered files with `?part=N` and verify the reassembled file against the
+manifest. See [export and recovery](RESEARCH_BUNDLE.md#storage-contract-version-1).
+
+The same bundle contains the dashboard projection and repeat settings. Source
+context then returns
 `scope: excerpts`, `text_complete: false`, `offset_verified: false` and no local
 file link. Cited verbatim, source URLs, hashes and recorded offsets remain; full
 original bytes are not part of this retention contract. Active requests and

@@ -14,6 +14,7 @@ from .connection import ConnectionStatus
 from .candidate_index import CandidateMetadata, OPENALEX_ID
 from .citation_selection import CitationLeads
 from .bundle_encoding import ReferenceEncoding
+from .export_parts import MANIFEST_FORMAT, PART_FORMAT
 from .paper_metadata import PaperMetadata
 from .source_adapters import NAMES as ADDITIONAL_SOURCES, SourceStatus
 from .codex_execution import ExecutionRequest, ExecutionReceipt, ExecutionFinish, ExecutionFinished, NativeError, CapacityPause
@@ -167,6 +168,7 @@ def schemas():
         'accepted as returned. Otherwise the response failed the checks verification applies; problem names every failure, the '
         'rejected response is kept as correction-rejected-response.json with this SHA-256, and the same session got one retry '
         '(resumed is true once that turn started). A response still invalid after it fails the correction round.')
+    sha256 = dict(S, pattern='^[a-f0-9]{64}$')
     named_findings = {name:generated['properties'][field]['items'] for name,field in (
         ('GeneratedClaim','claims'),('GeneratedEvidence','evidence'),('Gap','gaps'),('Residue','residue'),
         ('Study','studies'),('StudyResult','study_results'),('Synthesis','syntheses'),('Contradiction','contradictions'),('NextQuestion','next_questions'))}
@@ -205,6 +207,15 @@ def schemas():
             'result':O,'method_metadata':obj({'canary_encoding':ref('ReferenceEncoding'),
                 'paper_metadata':{'type':'object','additionalProperties':ref('PaperMetadata')}},closed=False)},
             ['schema_version','sources','evidence','claims','result','method_metadata'],closed=False),
+        'ExportResponse':{'type':'object','oneOf':[ref('ResolventExport'),ref('ExportPartsManifest'),ref('ExportPart')]},
+        'ExportPartsManifest':obj({'format':fixed(MANIFEST_FORMAT),'bytes':dict(I,minimum=1),
+            'limit_bytes':dict(I,minimum=1),'part_count':dict(I,minimum=2),
+            'sha256':dict(sha256, description='SHA-256 of the entire compact export including its final newline.')},
+            ['format','bytes','limit_bytes','part_count','sha256']),
+        'ExportPart':obj({'format':fixed(PART_FORMAT),'part':dict(I,minimum=1),
+            'sha256':dict(sha256, description='SHA-256 of the decoded slice.'),
+            'data':dict(S,contentEncoding='base64')},['format','part','sha256','data']),
+        'InvalidExportPart':obj({'error':S,'code':fixed('invalid_export_part')},['error','code']),
         'ContributionTooLarge':{**obj({'error':S,'code':fixed('contribution_too_large'),'bytes':I,'limit_bytes':I},
             ['error','code','bytes','limit_bytes']),
             'description':'The compact contribution file (JSON and one newline) would exceed limit_bytes, the file size '
@@ -419,13 +430,18 @@ def document():
     op('archive','get','/api/runs/{key}/bundle/archive','Download a finished bundle with exact saved materials',params=[key],media='application/zip')
     op('artifact','get','/api/runs/{key}/bundle/artifacts/{artifact_path}','Download one hash-checked inventoried artifact',params=[key,('artifact_path','path',S,True)],media='application/octet-stream')
     op('export','get','/api/runs/{key}/exports/{connector}',
-       'Export native Resolvent records with losslessly packed Canary JSON; compact output fits the 10 MiB contribution limit '
-       'or is refused with 422 contribution_too_large; expanded reconstructs original extension JSON for reading and is not size-bounded',
-       response='ResolventExport',
+       'Download a compact export within 10 MiB. An oversized verified compact export returns a manifest. '
+       'Request each numbered part with part, then verify and reassemble the exact file. Expanded returns a reading copy.',
+       response='ExportResponse',
        params=[key,('connector','path',{'enum':['resolvent']},True),
-               ('representation','query',{'enum':['compact','expanded'],'default':'compact'},False)],mcp=True)
-    result['paths']['/api/runs/{key}/exports/{connector}']['get']['responses']['422'] = {
-        'description':'Compact contribution above the destination file limit; nothing exported',
+               ('representation','query',{'enum':['compact','expanded'],'default':'compact'},False),
+               ('part','query',dict(I,minimum=1,description='One-based part number from the compact export manifest.'),False)],mcp=True)
+    export_responses = result['paths']['/api/runs/{key}/exports/{connector}']['get']['responses']
+    export_responses['400'] = {
+        'description':'Invalid export request',
+        'content':{'application/json':{'schema':{'anyOf':[ref('InvalidExportPart'),ref('Error')]}}}}
+    export_responses['422'] = {
+        'description':'Oversized legacy export without a verified final projection',
         'content':{'application/json':{'schema':ref('ContributionTooLarge')}}}
     op('source_context','get','/api/runs/{key}/sources/{source_id}/context','Read exact passages and broader saved section or paper','SourceContext',
        params=[key,source,('paragraph_id','query',S,False),('scope','query',{'enum':['section','paper'],'default':'section'},False)],mcp=True)
