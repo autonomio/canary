@@ -253,7 +253,8 @@ class CodexAuth:
             self._finish('complete' if success else 'failed',
                          None if success else 'Codex login failed. Retry, or use device login.')
 
-    def _rpc(self, method: str, params: dict | None = None, *, generation=None, stop=None, timeout=None) -> dict:
+    def _rpc(self, method: str, params: dict | None = None, *, generation=None, stop=None, timeout=None,
+             on_dispatch=None) -> dict:
         # Only ID assignment and the pipe write serialize; independent scientific
         # requests keep receiving replies and events while an account call waits.
         response = queue.Queue(maxsize=1)
@@ -266,6 +267,8 @@ class CodexAuth:
             pending = self.pending
             pending[request_id] = response
             try:
+                if on_dispatch is not None:
+                    on_dispatch()
                 self._write({'id': request_id, 'method': method, 'params': params or {}})
             except Exception:
                 pending.pop(request_id, None)

@@ -1295,6 +1295,50 @@ assert.ok(verificationHtml(graph).includes(graph.verification.failure));
         thread.join(5)
 
 
+def test_stop_before_turn_dispatch_keeps_unrelated_research_running(native, monkeypatch):
+    pool, home, root = native
+    key = 'stop-before-dispatch'
+    _, first = execute(pool, root, key)
+    generation = pool.auth.proc
+    reached_dispatch, release_dispatch = threading.Event(), threading.Event()
+
+    def correct():
+        return engine.scientific_session(root / key, 'correction', first['model'], first['reasoning_effort'],
+            'Synthetic correction fixture', {'type': 'object'}, execution=pool, run_key=key,
+            round_index=1, resume_thread_id=first['thread_id'], expected_backend=first['backend'])
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        unrelated = workers.submit(execute, pool, root, 'unrelated', hold=True)
+        try:
+            eventually((root / 'unrelated/synthetic-committed.txt').is_file)
+            native_rpc = pool.auth._rpc
+
+            def held_rpc(method, params, **kwargs):
+                if method == 'turn/start' and params['threadId'] == first['thread_id']:
+                    reached_dispatch.set()
+                    assert release_dispatch.wait(timeout=10)
+                return native_rpc(method, params, **kwargs)
+
+            monkeypatch.setattr(pool.auth, '_rpc', held_rpc)
+            correction = workers.submit(correct)
+            assert reached_dispatch.wait(timeout=10)
+            assert pool.interrupt_correction(key, 1)['stop_reason'] == 'interrupted'
+            release_dispatch.set()
+            with pytest.raises(RuntimeError, match='Correction was interrupted by request'):
+                correction.result(timeout=10)
+            receipt = engine.read(root / key / 'rounds/001/correction-receipt.json')
+            assert receipt['cleanup'] == {'archived': True}
+            assert pool.auth.proc is generation and generation.poll() is None
+            assert not unrelated.done()
+            starts = [c for c in calls(home) if c['method'] == 'turn/start'
+                      and c['params']['threadId'] == first['thread_id']]
+            assert len(starts) == 1
+        finally:
+            release_dispatch.set()
+            (root / 'unrelated/hold').unlink(missing_ok=True)
+        assert unrelated.result(timeout=10)[0]['marker'] == 'unrelated'
+
+
 def test_correction_reconnect_limit_stops_isolated_exec(native):
     pool, home, root = native
     (home / 'personal').touch()

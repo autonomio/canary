@@ -337,9 +337,15 @@ class Session:
         if 'id' in message or retry or method in ('item/completed', 'turn/completed', 'canary/connectionClosed'):
             self.messages.put(message)
 
-    def _rpc(self, method, params, *, startup=False, timeout=None):
+    def _rpc(self, method, params, *, startup=False, timeout=None, on_dispatch=None):
         stop = self.correction.stopped if startup and self.correction is not None else None
-        return self.auth._rpc(method, params, generation=self.generation, stop=stop, timeout=timeout)
+        return self.auth._rpc(method, params, generation=self.generation, stop=stop, timeout=timeout,
+                              on_dispatch=on_dispatch)
+
+    def _turn_dispatched(self):
+        # A failed pipe write can be partial. Treat the turn as a possible writer
+        # only once the transport has passed its stop and generation checks.
+        self.turn_may_write = True
 
     def start(self, prompt):
         if self.cancelled.is_set():
@@ -383,9 +389,9 @@ class Session:
             if self.cancelled.is_set():
                 self.exit_code = 130
                 return
-            self.turn_may_write = True
             result = self._rpc('turn/start', {'threadId': self.thread_id, 'effort': self.effort,
-                'input': [{'type': 'text', 'text': prompt}], 'outputSchema': self.shape}, startup=True)
+                'input': [{'type': 'text', 'text': prompt}], 'outputSchema': self.shape},
+                startup=True, on_dispatch=self._turn_dispatched)
             self.turn_id = result['turn']['id']
         if self.cancelled.is_set():
             self.interrupt()
