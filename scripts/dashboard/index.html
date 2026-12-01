@@ -1047,6 +1047,7 @@
           <div class="field-grid" id="question-limits">
             <div class="field"><label for="f-target">Paper target</label><input id="f-target" type="number" min="1" step="1" value="50" aria-describedby="target-help" /><p class="hint" id="target-help">How many full papers Canary aims to review. Available evidence may limit coverage.</p></div>
             <div class="field"><label for="f-corrections">Maximum correction rounds</label><input id="f-corrections" type="number" min="0" step="1" value="3" aria-describedby="correction-help" /><p class="hint" id="correction-help">The independent audit still runs at zero. Corrections give Canary a chance to repair findings and audit them again.</p></div>
+            <div class="field"><label for="f-correction-seconds">Seconds per correction round</label><input id="f-correction-seconds" type="number" min="1" max="3600" step="1" value="900" aria-describedby="correction-deadline-help" /><p class="hint" id="correction-deadline-help">If time runs out, Canary exports findings supported by the last valid audit.</p></div>
           </div>
           <details class="advanced" id="study-brief"><summary>Study brief</summary>
             <div class="field"><label for="f-protocol-author">Protocol author (optional)</label><input id="f-protocol-author" maxlength="200"></div>
@@ -2329,7 +2330,7 @@
               : `<p class="muted">Loading the research record…</p>`;
         preserveRender(
           el,
-          `<div class="detail-heading ${S.tab === "issue" ? "issue-heading" : ""}">${badge(r)}<h1 tabindex="-1" id="research-heading" data-focus="research-heading">${esc(questionOf(r))}</h1><div class="detail-meta"><span>${esc(r.name)}</span><span>Started ${dateText(r.started_at, true)}</span>${active(r) ? "<span>Updates automatically</span>" : ""}</div></div><div class="detail-actions">${prismaLink(d, key)}<button class="btn" data-action="retry-research">${active(r) ? "Use this question" : "Research again"}</button>${r.live && r.container ? `<button class="btn" data-action="${r.status === "paused" ? "unpause" : "pause"}">${r.status === "paused" ? "Resume research" : "Pause research"}</button>` : ""}${r.can_cancel ? '<button class="btn quiet" data-action="cancel">Cancel research</button>' : ""}${hasReport(r) ? '<button class="btn" data-action="export-report">Save report</button>' : ""}<button class="btn quiet" data-action="refresh-detail">Refresh</button></div><nav class="research-tabs" aria-label="Research sections">${tabs.map(([k, t]) => `<button class="${S.tab === k ? "on" : ""}" data-research-tab="${k}" aria-current="${S.tab === k ? "page" : "false"}" data-focus="tab-${k}">${t}</button>`).join("")}</nav>${S.errors[key] ? `<p class="error-banner" role="alert">Could not load the research record: ${esc(S.errors[key])}. <button class="btn small" data-action="refresh-detail">Try again</button></p>` : ""}<div class="reading-layout ${S.tab === "issue" ? "issue-layout" : ""}"><div class="report">${body}</div>${d && S.tab !== "issue" ? asideHtml(r, d) : ""}</div>${d ? technicalHtml(r, d) : ""}`,
+          `<div class="detail-heading ${S.tab === "issue" ? "issue-heading" : ""}">${badge(r)}<h1 tabindex="-1" id="research-heading" data-focus="research-heading">${esc(questionOf(r))}</h1><div class="detail-meta"><span>${esc(r.name)}</span><span>Started ${dateText(r.started_at, true)}</span>${active(r) ? "<span>Updates automatically</span>" : ""}</div></div><div class="detail-actions">${prismaLink(d, key)}<button class="btn" data-action="retry-research">${active(r) ? "Use this question" : "Research again"}</button>${r.live && r.container ? `<button class="btn" data-action="${r.status === "paused" ? "unpause" : "pause"}">${r.status === "paused" ? "Resume research" : "Pause research"}</button>` : ""}${correctionControlHtml(r)}${r.can_cancel ? '<button class="btn quiet" data-action="cancel">Cancel research</button>' : ""}${hasReport(r) ? '<button class="btn" data-action="export-report">Save report</button>' : ""}<button class="btn quiet" data-action="refresh-detail">Refresh</button></div><nav class="research-tabs" aria-label="Research sections">${tabs.map(([k, t]) => `<button class="${S.tab === k ? "on" : ""}" data-research-tab="${k}" aria-current="${S.tab === k ? "page" : "false"}" data-focus="tab-${k}">${t}</button>`).join("")}</nav>${S.errors[key] ? `<p class="error-banner" role="alert">Could not load the research record: ${esc(S.errors[key])}. <button class="btn small" data-action="refresh-detail">Try again</button></p>` : ""}<div class="reading-layout ${S.tab === "issue" ? "issue-layout" : ""}"><div class="report">${body}</div>${d && S.tab !== "issue" ? asideHtml(r, d) : ""}</div>${d ? technicalHtml(r, d) : ""}`,
         );
         if (S.logs[key]) paintLogs();
       }
@@ -2694,6 +2695,7 @@
         "selection",
         "target",
         "corrections",
+        "correction-seconds",
         "research-state",
         "corpus",
         "directory",
@@ -2772,6 +2774,8 @@
         if (!override && v.mode !== "cycle") {
           const target = launchInteger(v.target ?? 50, 1, "Paper target");
           const corrections = launchInteger(v.corrections ?? 3, 0, "Maximum correction rounds");
+          const correctionSeconds = launchInteger(v["correction-seconds"] ?? 900, 1, "Seconds per correction round");
+          if (correctionSeconds > 3600) throw new Error("Seconds per correction round must be at most 3600.");
           const retrieval = {};
           if (citationGraph) retrieval.selection = "citation_graph";
           if (target !== 50) retrieval.target_papers = target;
@@ -2786,6 +2790,7 @@
           const brief = (v.brief || "").trim();
           if (Object.keys(retrieval).length) spec.retrieval = retrieval;
           if (corrections !== 3) spec.audit = { max_correction_rounds: corrections };
+          if (correctionSeconds !== 900) spec.audit = { ...spec.audit, correction_seconds: correctionSeconds };
           return Object.keys(spec).length > 1 ? { name, brief, spec } : { kind: "question", question: q, name, brief };
         }
         let args;
@@ -2894,6 +2899,7 @@
         const values = {q: question, mode: "question", argv: "", "protocol-author": spec?.protocol_author || "",
           registration: spec?.registration ? JSON.stringify(spec.registration) : "", "study-brief": spec?.study_brief || "",
           target: retrieval?.target_papers ?? 50, corrections: spec?.audit?.max_correction_rounds ?? 3,
+          "correction-seconds": spec?.audit?.correction_seconds ?? 900,
           corpus: retrieval?.corpus || "fresh", selection: retrieval?.selection || "coverage",
           directory: retrieval?.local_text?.directory || "", metadata: retrieval?.local_text?.metadata || "",
           "research-state": spec?.research_state ? JSON.stringify(spec.research_state, null, 2) : ""};
@@ -3053,6 +3059,7 @@
           ["Selection", retrieval.selection === "citation_graph" ? "Citation-guided" : "Coverage-guided"],
           ["Full-paper target", retrieval.target_papers], ["Research model", `${research.model} · ${research.effort}`],
           ["Independent audit", `${audit.model} · ${audit.effort}`], ["Correction rounds", audit.max_correction_rounds],
+          ["Correction time limit", `${audit.correction_seconds ?? 900} seconds per round`],
           ["Audit time limit", audit.budget_seconds == null ? "No fixed limit" : `${audit.budget_seconds} seconds`]];
         if (retrieval.additional_sources?.length) rows.splice(1, 0, ["Additional records", retrieval.additional_sources.map(source => sourceNames[source]).join(" · ")]);
         if (research_state) rows.push(["Prior research", continue_research ? "Build on prior research" : "Use as background"]);
@@ -3258,6 +3265,16 @@
           );
           return;
         }
+        if (action === "interrupt-correction" && r?.correction && !r.correction.stop_reason) {
+          try {
+            await api(`/api/runs/${encodeURIComponent(r.key)}/interrupt-correction`, jsonPost({round:r.correction.round}));
+            toast("Stopping this correction. Canary will finalize findings from the last valid audit.");
+            await loadRuns();
+          } catch (e) {
+            toast(e.message, true);
+          }
+          return;
+        }
         if (["pause", "unpause", "cancel"].includes(action) && r) {
           try {
             await api(`/api/runs/${encodeURIComponent(r.key)}/${action}`, {
@@ -3370,6 +3387,12 @@
     const changed=s.changed_inputs || [], listed=changed.slice(0,5).join(', ')+(changed.length>5 ? ` and ${changed.length-5} more` : '');
     const kept=changed.length ? `It changed protected inputs (${listed}), so every claim was withheld.` : s.audit_round===null ? 'No audit completed, so every claim was withheld.' : `Only claims audit round ${s.audit_round} passed, unchanged since, stay active; every other claim was withheld.`;
     return `Verification stopped: ${v.failure}. ${s.kind==='audit' ? 'Audit' : 'Correction'} round ${s.round} did not finish. ${kept} Working sources are kept for inspection.`;
+  }
+  function correctionControlHtml(row) {
+    const correction = row.correction;
+    if (!correction) return "";
+    if (correction.stop_reason) return '<span class="hint">Stopping correction</span>';
+    return `<span class="hint">Correction round ${esc(correction.round)} · deadline ${dateText(correction.deadline_at, true)}</span><button class="btn quiet" data-action="interrupt-correction">Stop correction</button>`;
   }
   function responseRetryHtml(g) {
     return (g.claim_revisions || []).filter(r=>r.kind==='correction' && r.receipt?.response_retry).map(r=>{
@@ -4033,7 +4056,7 @@
     if(S.tab==="claims") S.tab="overview";
     if(!tabs.some(x=>x[0]===S.tab)) S.tab="overview";
     const body=S.tab==="issue" ? issueHtml(row) : S.tab==="sources" ? modernPapersHtml(d) : S.tab==="trail" ? queryNetHtml(d) : bundleHtml(d)+answerHtml(row,d);
-    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">Ask again</button>${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div></div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
+    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">Ask again</button>${correctionControlHtml(row)}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div></div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
     if(S.inspector) paintInspector(false,scrolls);
     if(S.logs[row.key]) paintLogs();
   }

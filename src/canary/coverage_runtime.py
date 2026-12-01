@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import fcntl
@@ -32,6 +32,7 @@ from jsonschema import Draft202012Validator
 
 from .methods_search import paper_address, request_address
 from .api_client import endpoint
+from .codex_execution import DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_RECONNECTS
 
 from .claim_uncertainty import unassessed as unassessed_uncertainty
 from . import coverage_protocol as protocol
@@ -1159,7 +1160,8 @@ def refresh_committed_progress(workspace, role, model, effort, thread_id, starte
 
 def scientific_session(workspace, role, model, effort, prompt, shape, *, executable, audit_timeout=None,
                        execution=None, run_key=None, execution_environment=None, round_index=None,
-                       resume_thread_id=None, expected_backend=None, resume_archived=True, review=None):
+                       resume_thread_id=None, expected_backend=None, resume_archived=True, review=None,
+                       correction_seconds=DEFAULT_CORRECTION_SECONDS):
     """review(response) names why a typed final response cannot be accepted, or returns None.
     A named problem returns the response to the same session once (response_retry)."""
     if execution is None:
@@ -1188,10 +1190,12 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
             raise RuntimeError(body.get('error', 'Scientific execution failed'))
         directory = Path(workspace) if round_index is None else Path(workspace) / 'rounds' / f'{round_index:03d}'
         return read(directory / ('investigation.json' if role == 'research' else role + '.json')), body
-    return _scientific_session(workspace, role, model, effort, prompt, shape,
-        executable=executable, audit_timeout=audit_timeout, execution=execution, run_key=run_key, environment=execution_environment,
-        round_index=round_index, resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived,
-        review=review)
+    control = execution.correction(run_key, round_index, correction_seconds) if role == 'correction' else nullcontext()
+    with control as correction:
+        return _scientific_session(workspace, role, model, effort, prompt, shape,
+            executable=executable, audit_timeout=audit_timeout, execution=execution, run_key=run_key, environment=execution_environment,
+            round_index=round_index, resume_thread_id=resume_thread_id, expected_backend=expected_backend,
+            resume_archived=resume_archived, review=review, correction=correction)
 
 
 def _read_research_output(path, validator):
@@ -1264,9 +1268,17 @@ def _complete_research(result_path, output_path, shape):
     return response, note
 
 
+def _stream_reconnecting(record):
+    if record.get('type') != 'error':
+        return False
+    info = record.get('codex_error_info')
+    return (isinstance(info, dict) and 'responseStreamDisconnected' in info or
+            (record.get('message') or '').startswith('Reconnecting... '))
+
+
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
-                        review=None):
+                        review=None, correction=None):
     session = None
     directory = workspace if round_index is None else workspace / "rounds" / f"{round_index:03d}"
     directory.mkdir(parents=True, exist_ok=True)
@@ -1317,6 +1329,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                             record = json.loads(line)
                         except ValueError:
                             continue
+                        if correction is not None and _stream_reconnecting(record):
+                            execution.correction_reconnecting(run_key, correction)
                         if record.get("type") == "thread.started":
                             thread_id = record.get("thread_id")
                             write(directory / (role + "-active.json"), {"thread_id": thread_id, "model": model, "effort": effort, "started_at": started})
@@ -1404,6 +1418,11 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                 if session.exit_code is None:
                     session.interrupt()
                 exit_code = session.wait()
+                correction_status = execution.seal_correction(correction) if correction is not None else None
+                stop = correction_status['stop_reason'] if correction_status else None
+                if stop:
+                    exit_code = 130
+                    timed_out = stop == 'deadline'
                 thread_id = thread_id or session.thread_id
                 cleanup = session.archive()
                 usage = native_usage(thread_id, session.home) if thread_id else {"available": False, "reason": "No scientific thread ID"}
@@ -1411,9 +1430,16 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     "exit_code": exit_code, "thread_id": thread_id, "model": model, "reasoning_effort": effort,
                     "timed_out": timed_out, "turn_usage": turn_usage,
                     "usage": usage_delta(usage, previous_usage), "thread_usage": usage,
-                    "native_error": native_error(thread_id, session.home, phase=role) if exit_code and thread_id else None,
+                    "native_error": native_error(thread_id, session.home, phase=role) if exit_code and thread_id and not stop else None,
                     "capacity_pauses": pauses, **({"response_retry": retry} if review else {}), **invocation, 'cleanup': cleanup}
+                if correction_status:
+                    receipt['correction'] = correction_status
                 write(directory / (role + "-receipt.json"), receipt)
+                if stop:
+                    reason = {'deadline': 'reached its deadline', 'interrupted': 'was interrupted by request',
+                              'reconnect_limit': f'exhausted its limit of {MAX_CORRECTION_RECONNECTS} stream reconnects'}[stop]
+                    event(workspace, 'correction_stopped', role=profile_role, reason=stop, text=f'Correction {reason}.')
+                    raise RuntimeError(f'Correction {reason}.')
                 if resume_thread_id and thread_id != resume_thread_id:
                     raise RuntimeError("Research continuation did not preserve its native thread")
         event(workspace, role + "_finished", seconds=receipt["seconds"], exit_code=exit_code, timed_out=timed_out)

@@ -17,7 +17,10 @@ from .bundle_encoding import ReferenceEncoding
 from .export_parts import MANIFEST_FORMAT, PART_FORMAT
 from .paper_metadata import PaperMetadata
 from .source_adapters import NAMES as ADDITIONAL_SOURCES, SourceStatus
-from .codex_execution import ExecutionRequest, ExecutionReceipt, ExecutionFinish, ExecutionFinished, NativeError, CapacityPause
+from .codex_execution import (
+    DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_SECONDS, CapacityPause, CorrectionStatus,
+    ExecutionFinish, ExecutionFinished, ExecutionReceipt, ExecutionRequest, NativeError,
+)
 
 S = {'type':'string'}
 I = {'type':'integer'}
@@ -70,7 +73,9 @@ def schemas():
         'research':obj({'model':fixed(protocol.RESEARCH_MODEL),'effort':fixed(protocol.RESEARCH_EFFORT)}),
         'audit':obj({'model':fixed(protocol.AUDIT_MODEL),'effort':fixed(protocol.AUDIT_EFFORT),
                      'budget_seconds':{'type':'null','default':None,'description':'Audits have no duration limit.'},
-                     'max_correction_rounds':dict(I,minimum=0,default=3)}),
+                     'max_correction_rounds':dict(I,minimum=0,default=3),
+                     'correction_seconds':dict(I,minimum=1,maximum=MAX_CORRECTION_SECONDS,
+                         default=DEFAULT_CORRECTION_SECONDS,description='Wall-clock limit for each correction round, including retries and pauses.')}),
         'retrieval':retrieval,
         'registration':{'oneOf':[obj({'status':fixed('unregistered')}, ['status']),
                                  dict(obj({'status':fixed('registered'), 'registry':dict(S, pattern=r'\S'),
@@ -145,6 +150,7 @@ def schemas():
         'answered':nullable(B),'papers_covered':nullable(I),'input_tokens':nullable(I),
         'output_tokens':nullable(I),'cached_tokens':nullable(I),'usage':O,'research_summary':O,
         'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),
+        'correction':nullable(ref('CorrectionStatus')),
         'failure':nullable(S),'clarification':nullable(ref('Clarification')),
         'retention':typed(BundleRetention)},['key'],closed=False)
     run['properties']['capacity_pause']['description'] = ('Present only while a scientific role of this run waits for transient '
@@ -196,6 +202,8 @@ def schemas():
         'OpenAlexRecheckRequest':obj({}),
         'RunStarted':obj({'key':S,'bundle':S,'spec_sha256':S,'bundle_url':S},['key'],closed=False),
         'RunControl':obj({'key':S,'status':nullable(S)},['key','status'],closed=False),
+        'InterruptCorrection':obj({'round':dict(I,minimum=1)},['round']),
+        'CorrectionStatus':typed(CorrectionStatus),
         'Research':research,'ResearchResponse':obj({'key':S,'live':B,'research':ref('Research')},['key','live','research']),
         'ReferenceEncoding':typed(ReferenceEncoding),
         'PaperMetadata':typed(PaperMetadata),
@@ -402,6 +410,9 @@ def document():
     op('runs','get','/api/runs','List registered runs and honest live state','Runs',mcp=True)
     op('run','get','/api/runs/{key}','Inspect one run and its available controls','Run',params=[key],mcp=True)
     op('cancel','post','/api/runs/{key}/cancel','Stop native worker/tools; preserve committed evidence','RunControl',params=[key],body='Object',status=202,mcp=True)
+    op('interrupt_correction','post','/api/runs/{key}/interrupt-correction',
+        'Stop this correction round and finalize using the last valid audit','CorrectionStatus',
+        params=[key],body='InterruptCorrection',status=202,mcp=True)
     op('rerun','post','/api/runs/{key}/rerun','Repeat saved settings in a new workspace','RunStarted',params=[key],body='Object',status=201,mcp=True)
     for verb in ('pause','unpause'):
         op(verb,'post','/api/runs/{key}/'+verb,'Retained container control; native workers use cancel','RunControl',params=[key],body='Object')

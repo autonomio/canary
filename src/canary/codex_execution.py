@@ -1,6 +1,9 @@
 """API-owned Codex sessions: multiplex one native server, retain exact CLI fallback."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import queue
@@ -11,6 +14,10 @@ from typing import Literal, TypedDict
 
 from .codex_auth import AuthError
 from .processes import RunCancelled, identity, stop_tree
+
+DEFAULT_CORRECTION_SECONDS = 900
+MAX_CORRECTION_SECONDS = 3600
+MAX_CORRECTION_RECONNECTS = 10
 
 SHARED = 'shared_codex_app_server'
 LEGACY = 'codex_exec'
@@ -72,6 +79,30 @@ class ResponseRetry(TypedDict):
     resumed: bool
 
 
+CorrectionStop = Literal['deadline', 'interrupted', 'reconnect_limit']
+
+
+class CorrectionStatus(TypedDict):
+    round: int
+    deadline_at: str
+    stop_reason: CorrectionStop | None
+    stream_reconnects: int
+
+
+@dataclass
+class Correction:
+    round: int
+    deadline: float
+    deadline_at: str
+    stop_reason: CorrectionStop | None = None
+    stream_reconnects: int = 0
+    sealed: bool = False
+
+    def status(self) -> CorrectionStatus:
+        return {'round': self.round, 'deadline_at': self.deadline_at,
+                'stop_reason': self.stop_reason, 'stream_reconnects': self.stream_reconnects}
+
+
 class ExecutionReceipt(TypedDict, total=False):
     backend: Literal['shared_codex_app_server', 'codex_exec']
     fallback_reason: str | None
@@ -87,6 +118,7 @@ class ExecutionReceipt(TypedDict, total=False):
     native_error: NativeError | None
     capacity_pauses: list[CapacityPause]
     response_retry: ResponseRetry | None
+    correction: CorrectionStatus
     research_output_note: str
     turn_usage: list[dict]
     usage: dict
@@ -101,6 +133,7 @@ class CodexExecution:
         self.auth, self.can_start = auth, can_start
         self.lock = threading.RLock()
         self.sessions: dict[str, Session] = {}
+        self.corrections: dict[str, Correction] = {}
         self.version = None
         self.closing = False
         self.cancelled_runs: set[str] = set()
@@ -134,7 +167,9 @@ class CodexExecution:
         with self.lock:
             if self.closing:
                 raise RuntimeError('The API-owned execution runtime is stopping')
-            if (key in self.cancelled_runs or replacing is not None and replacing.cancelled.is_set() or
+            correction = self.corrections.get(key) if role == 'correction' else None
+            stopped = correction is not None and correction.stop_reason is not None
+            if (key in self.cancelled_runs or replacing is not None and replacing.cancelled.is_set() and not stopped or
                     self.can_start is not None and not self.can_start(key)):
                 raise RunCancelled('Research was stopped before scientific execution ' + ('resumed' if replacing else 'started'))
             # A paused role's session stays registered until its resumed session replaces it,
@@ -150,8 +185,70 @@ class CodexExecution:
                 raise RuntimeError('Research continuation cannot change its native execution backend')
             session.resume_thread_id = resume_thread_id
             session.resume_archived = resume_archived
+            if stopped:
+                session.mark_interrupted()
             self.sessions[key] = session
         return session
+
+    @contextmanager
+    def correction(self, key, round_index, seconds):
+        correction = Correction(round_index, time.monotonic() + seconds,
+                                (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat())
+        with self.lock:
+            if key in self.corrections:
+                raise ValueError('A correction is already active for this run')
+            self.corrections[key] = correction
+        timer = threading.Timer(seconds, self._stop_correction, args=(key, correction, 'deadline'))
+        timer.daemon = True
+        timer.start()
+        try:
+            yield correction
+        finally:
+            timer.cancel()
+            with self.lock:
+                self.corrections.pop(key)
+
+    def correction_status(self, key) -> CorrectionStatus | None:
+        with self.lock:
+            correction = self.corrections.get(key)
+            return correction.status() if correction and not correction.sealed else None
+
+    def _stop_correction(self, key, correction, reason):
+        with self.lock:
+            if self.corrections.get(key) is not correction or correction.sealed:
+                return None
+            if correction.stop_reason is None:
+                correction.stop_reason = 'deadline' if time.monotonic() >= correction.deadline else reason
+                session = self.sessions.get(key)
+                if session and session.role == 'correction':
+                    session.mark_interrupted()
+                    if session.exit_code is None:
+                        threading.Thread(target=session.interrupt, daemon=True).start()
+            return correction.status()
+
+    def interrupt_correction(self, key, round_index) -> CorrectionStatus:
+        with self.lock:
+            correction = self.corrections.get(key)
+        if correction and correction.round == round_index:
+            status = self._stop_correction(key, correction, 'interrupted')
+            if status and status['stop_reason'] == 'interrupted':
+                return status
+        raise ValueError('This correction round is no longer interruptible')
+
+    def correction_reconnecting(self, key, correction):
+        with self.lock:
+            if correction.stop_reason is not None:
+                return
+            correction.stream_reconnects += 1
+            if correction.stream_reconnects > MAX_CORRECTION_RECONNECTS:
+                self._stop_correction(key, correction, 'reconnect_limit')
+
+    def seal_correction(self, correction) -> CorrectionStatus:
+        with self.lock:
+            if correction.stop_reason is None and time.monotonic() >= correction.deadline:
+                correction.stop_reason = 'deadline'
+            correction.sealed = True
+            return correction.status()
 
     def capacity_pause(self, key):
         """The run's live pause for transient model capacity, or None."""
@@ -216,7 +313,9 @@ class Session:
     def _receive(self, message):
         # Token/reasoning deltas are not operational progress and can be very
         # frequent. Keep complete native receipts without queuing those copies.
-        if 'id' in message or message.get('method') in ('item/completed', 'turn/completed', 'canary/connectionClosed'):
+        method = message.get('method')
+        retry = self.role == 'correction' and method == 'error' and message.get('params', {}).get('willRetry')
+        if 'id' in message or retry or method in ('item/completed', 'turn/completed', 'canary/connectionClosed'):
             self.messages.put(message)
 
     def _rpc(self, method, params):
@@ -278,11 +377,12 @@ class Session:
         if self.thread_id:
             yield json.dumps({'type': 'thread.started', 'thread_id': self.thread_id}) + '\n'
         while self.exit_code is None:
+            if self.cancel_at and time.monotonic() - self.cancel_at > 10:
+                self.exit_code = 130
+                break
             try:
                 message = self.messages.get(timeout=.25)
             except queue.Empty:
-                if self.cancel_at and time.monotonic() - self.cancel_at > 10:
-                    self.exit_code = 130
                 continue
             method, params = message.get('method'), message.get('params', {})
             if 'id' in message and method:
@@ -296,6 +396,10 @@ class Session:
             elif method == 'canary/connectionClosed':
                 self.exit_code = 1
                 yield json.dumps({'type': 'error', 'message': 'Shared Codex execution connection closed; no automatic rerun'}) + '\n'
+            elif method == 'error' and params.get('turnId') == self.turn_id:
+                error = params.get('error', {})
+                yield json.dumps({'type': 'error', 'message': error.get('message', ''),
+                                  'codex_error_info': error.get('codexErrorInfo')}) + '\n'
             elif method == 'item/completed':
                 item = params.get('item', {})
                 if item.get('type') == 'agentMessage':
@@ -310,9 +414,12 @@ class Session:
                 yield json.dumps({'type': 'turn.completed' if self.exit_code == 0 else 'turn.failed',
                                   'status': turn.get('status')}) + '\n'
 
-    def interrupt(self):
-        self.cancelled.set()
+    def mark_interrupted(self):
         self.cancel_at = self.cancel_at or time.monotonic()
+        self.cancelled.set()
+
+    def interrupt(self):
+        self.mark_interrupted()
         if self.process is not None:
             if self.process.poll() is None and self.process_receipt:
                 stop_tree(self.process_receipt, grace=5)

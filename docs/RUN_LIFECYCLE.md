@@ -10,8 +10,14 @@ canary ask "How do capsid amino acid changes affect folding and yield?"
 canary runs show RUN_KEY
 canary runs log RUN_KEY --tail 30
 canary runs cancel RUN_KEY
+canary runs interrupt-correction RUN_KEY --round N
 canary bundle RUN_KEY
 ```
+
+During correction, `canary runs show RUN_KEY` reports the active round and deadline.
+The dashboard's **Stop correction** action and `POST /api/runs/{key}/interrupt-correction`
+both target that round. An interrupted or expired correction is recorded as a failed round.
+Canary finishes the bundle with claims supported by the last valid audit.
 
 Submission is asynchronous and returns a run key. All commands accept `--port`;
 `CANARY_RUNS_PORT` supplies the default. `ask --out` is replaced by service-owned
