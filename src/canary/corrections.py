@@ -9,9 +9,9 @@ import jsonschema
 from . import audit_validation, coverage_protocol as protocol
 
 VERSION = 1
-# Active-graph projection rule. Rule 2 also moves evidence and study results that only withheld or
-# withdrawn claims use to withheld records; payloads finalized earlier keep their recorded rule 1.
-PROJECTION = 2
+# Rule 3 projects evidence premises into the graph and explains excluded and empty relationships.
+# Older payloads keep their recorded projection.
+PROJECTION = 3
 
 
 def schema():
@@ -79,6 +79,65 @@ def projected_evidence(payload, active, withdrawn=(), rule=PROJECTION):
 def projected_results(payload, active, withdrawn=()):
     _, hidden = withheld_only(payload, active, withdrawn)
     return [r for r in payload.get('study_results') or [] if r['id'] not in hidden]
+
+
+def evidence_premises(payload):
+    """Index the evidence for each recorded premise-to-dependent pair."""
+    evidence = {e['id']: e for e in payload.get('evidence') or []}
+    bindings = [(c['id'], c.get('evidence_ids', [])) for c in payload.get('claims') or []]
+    bindings.extend((link['to_claim_id'], link.get('evidence_ids', []))
+                    for link in payload.get('claim_links') or [] if link.get('kind') == 'dependency')
+    premises = {}
+    for dependent, evidence_ids in bindings:
+        for identifier in evidence_ids:
+            for premise in evidence.get(identifier, {}).get('premise_claim_ids', []):
+                if premise != dependent:
+                    premises.setdefault((premise, dependent), {})[identifier] = None
+    return premises
+
+
+def project_claim_graph(payload, active, active_evidence):
+    """Project both forms of recorded dependency, preserving explicit link assessments."""
+    recorded = payload.get('claim_links') or []
+    links, dropped = [], []
+
+    def record_drop(source, target, kind, evidence_ids, link_id=None):
+        dropped.append({'link_id': link_id, 'from_claim_id': source, 'to_claim_id': target,
+                        'kind': kind, 'withheld_claim_ids': sorted({source, target} - active),
+                        'withheld_evidence_ids': sorted(set(evidence_ids) - active_evidence)})
+
+    for link in recorded:
+        source, target = link['from_claim_id'], link['to_claim_id']
+        if {source, target} <= active and set(link['evidence_ids']) <= active_evidence:
+            links.append(deepcopy(link))
+        else:
+            record_drop(source, target, link['kind'], link['evidence_ids'], link['id'])
+
+    kept_dependencies = {(link['from_claim_id'], link['to_claim_id']) for link in links if link['kind'] == 'dependency'}
+    used_ids = {link['id'] for link in recorded}
+    next_id = 1
+    for (premise, dependent), evidence_ids in evidence_premises(payload).items():
+        if (premise, dependent) in kept_dependencies:
+            continue
+        available = [identifier for identifier in evidence_ids if identifier in active_evidence]
+        if {premise, dependent} - active or not available:
+            record_drop(premise, dependent, 'dependency', evidence_ids)
+            continue
+        while f'premise-{next_id}' in used_ids:
+            next_id += 1
+        links.append({'id': f'premise-{next_id}', 'from_claim_id': premise, 'to_claim_id': dependent,
+                      'kind': 'dependency', 'spec': 'structural:weak:outward',
+                      'reason': f'Evidence {", ".join(available)} records {premise} as a premise for {dependent}.',
+                      'uncertainty': {'class': 'high', 'score': 3,
+                                      'rationale': 'The evidence premise has no separate relationship assessment.'},
+                      'evidence_ids': available})
+        next_id += 1
+
+    empty_reason = None
+    if len(active) > 1 and not links:
+        empty_reason = ('All recorded claim relationships were excluded during verification.' if dropped else
+                        'The audited research recorded no relationships between distinct claims.')
+    return links, {'empty_reason': empty_reason, 'dropped_links': dropped}
 
 
 def targets(payload, audit):
@@ -202,15 +261,12 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
         and c['id'] not in flagged and checks.get(c['id'], {}).get('assessment') == 'supported'
         and audit_validation.current(payload, c, checks[c['id']])}
     dependencies = {c['id']: set() for c in payload.get('claims', [])}
-    evidence_by_id = {e['id']: e for e in payload.get('evidence', [])}
-    for claim in payload.get('claims', []):
-        for identifier in claim.get('evidence_ids', []):
-            dependencies[claim['id']].update(evidence_by_id.get(identifier, {}).get('premise_claim_ids', []))
+    for premise, dependent in evidence_premises(payload):
+        if dependent in dependencies:
+            dependencies[dependent].add(premise)
     for link in payload.get('claim_links', []):
         if link.get('kind') == 'dependency' and link.get('to_claim_id') in dependencies:
             dependencies[link['to_claim_id']].add(link.get('from_claim_id'))
-            for eid in link.get('evidence_ids', []):
-                dependencies[link['to_claim_id']].update(evidence_by_id.get(eid, {}).get('premise_claim_ids', []))
     while True:
         closed = {identifier for identifier in eligible_ids if dependencies[identifier] <= eligible_ids}
         if closed == eligible_ids:
@@ -273,8 +329,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
             record['evidence_ids'] = [i for i in record.get('evidence_ids', []) if i in active_evidence]
             if missing:
                 record['withheld_evidence_ids'] = missing
-    final['claim_links'] = [r for r in final.get('claim_links', [])
-        if r.get('from_claim_id') in active and r.get('to_claim_id') in active and set(r.get('evidence_ids', [])) <= active_evidence]
+    final['claim_links'], final['verification']['claim_graph'] = project_claim_graph(payload, active, active_evidence)
     from .revision_artifacts import inventory
     final['history_manifest'] = inventory(history)
     final['research_status'] = 'verified_research_with_withheld_claims'
@@ -318,8 +373,12 @@ def audit_basis(payload):
                 if missing:
                     record['withheld_evidence_ids'] = missing
         elif field == 'claim_links':
-            expected = [r for r in (expected or []) if r.get('from_claim_id') in active and r.get('to_claim_id') in active
-                and set(r.get('evidence_ids', [])) <= {e['id'] for e in payload.get('evidence', [])}]
+            evidence_ids = {e['id'] for e in payload.get('evidence', [])}
+            if rule >= 3:
+                expected, _ = project_claim_graph(basis, active.keys(), evidence_ids)
+            else:
+                expected = [r for r in (expected or []) if r.get('from_claim_id') in active and r.get('to_claim_id') in active
+                    and set(r.get('evidence_ids', [])) <= evidence_ids]
         if payload.get(field) != expected:
             current[field] = payload.get(field)
     return current
@@ -356,6 +415,17 @@ def verify_final(payload):
         [r for r in payload.get('withheld_claims', []) if r.get('status') == 'withdrawn'])
     if projection(payload) >= 2 and (hidden_evidence & evidence.keys() or hidden_results & results):
         raise ValueError('Active output keeps evidence or study results used only by withheld claims')
+    if projection(payload) >= 3:
+        recorded = payload['verification'].get('audit_basis')
+        if not isinstance(recorded, dict):
+            raise ValueError('Final claim graph requires its recorded audit basis')
+        summary = payload['verification'].get('claim_graph')
+        reason = summary.get('empty_reason') if isinstance(summary, dict) else None
+        if len(active) > 1 and not payload.get('claim_links') and not reason:
+            raise ValueError('Final claim graph is empty without a recorded reason')
+        links, expected_summary = project_claim_graph(recorded, active, evidence.keys())
+        if links != payload.get('claim_links') or summary != expected_summary:
+            raise ValueError('Final claim graph differs from its audited projection')
     for link in payload.get('claim_links', []):
         if not jsonschema.Draft202012Validator(protocol.investigation_schema()['properties']['claim_links']['items']).is_valid(link):
             raise ValueError('Claim link lacks its typed scientific basis')

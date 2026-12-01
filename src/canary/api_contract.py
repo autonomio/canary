@@ -103,7 +103,7 @@ def schemas():
     for field in ('uncertainty','freshness'): claim['properties'][field] = {}
     claim['description'] = 'Recorded claim. New generation follows GeneratedInvestigation; old values and binding failures are preserved.'
     evidence = obj({'id':S,'origin_evidence_id':S,'paragraph_id':nullable(S),'quote':S,
-        'interpretation':S,'relation':S,'passage_ids':arr(S),'verbatim_status':S},['id'],closed=False)
+        'interpretation':S,'relation':S,'passage_ids':arr(S),'premise_claim_ids':arr(S),'verbatim_status':S},['id'],closed=False)
     passage = obj({'id':S,'source_id':S,'reference_id':S,'kind':S,'text':S,'start':I,'end':I,
                    'page':nullable(I),'selected':B},['id'],closed=False)
     findings = obj({'question':S,'executive_summary':arr({}),'claims':arr(ref('RecordedClaim')),
@@ -231,7 +231,16 @@ def schemas():
         'CorrectionResponse':corrections.schema(),
         'VerificationSummary':obj({'version':I,'projection_version':dict(I,description='Active-graph rule the payload was '
                 'finalized with. 2 also moves evidence and study results used only by withheld or withdrawn claims to '
-                'withheld records; absent means rule 1, which payloads finalized earlier keep.'),
+                'withheld records. 3 also projects evidence premises into claim links and records claim graph diagnostics. '
+                'An absent version means rule 1.'),
+            'claim_graph':obj({'empty_reason':dict(nullable(S),
+                description='Reason a graph with multiple supported claims has zero links.'),
+                'dropped_links':arr(obj({
+                'link_id':dict(nullable(S),description='Recorded link ID, or null for a dependency recorded in evidence.'),
+                'from_claim_id':S,'to_claim_id':S,'kind':protocol.enum('dependency','coupling'),
+                'withheld_claim_ids':arr(S),'withheld_evidence_ids':arr(S)},
+                ['link_id','from_claim_id','to_claim_id','kind','withheld_claim_ids','withheld_evidence_ids']))},
+                ['empty_reason','dropped_links']),
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),

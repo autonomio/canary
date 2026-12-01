@@ -107,6 +107,93 @@ def test_dependency_and_premise_closure_withholds_supported_dependents(tmp_path)
     assert 'Depends on withheld' in final['withheld_claims'][1]['reason']
 
 
+@pytest.mark.parametrize('case', ['retained', 'withheld', 'unrecorded'])
+def test_final_claim_graph_survives_export_and_explains_empty_relationships(api, tmp_path, capsys, case):
+    from canary import bundle_encoding, cli, runs
+
+    server, client, _ = api
+    workspace = tmp_path / 'claim-graph'
+    workspace.mkdir()
+    _, run = prepared(workspace)
+    raw = engine.read(workspace / 'investigation.json')
+    raw['claims'].extend([
+        dict(deepcopy(raw['claims'][0]), id='C2', text='Synthetic dependent claim.', evidence_ids=['E2']),
+        dict(deepcopy(raw['claims'][0]), id='C3', text='Synthetic unrelated claim.'),
+    ])
+    raw['evidence'].append(dict(deepcopy(raw['evidence'][0]), id='E2',
+                                premise_claim_ids=[] if case == 'unrecorded' else ['C1']))
+    if case == 'withheld':
+        raw['claim_links'] = [link('C2', 'C3', 'coupling')]
+    engine.write(workspace / 'investigation.json', raw)
+    payload = engine.bind_payload(workspace)
+    assert payload['mechanical_audit']['pass']
+    review = audit_for(payload)
+    review['evidence_checks'].append(dict(review['evidence_checks'][0], evidence_id='E2'))
+    if case == 'withheld':
+        review['claim_checks'][1]['assessment'] = 'unresolved'
+    audit = audit_validation.bind(payload, review)
+    final = corrections.finalize(payload, audit, [])
+    engine.write(workspace / 'payload.json', final)
+    engine.write(workspace / 'audit.json', audit)
+    engine.write(workspace / 'run.json', dict(run, status='complete', answered=True))
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    supervisor = server.RequestHandlerClass.supervisor
+    runs.register_start('claim-graph', 'Synthetic graph', '', kind='question', bundle=str(workspace),
+                        status='done', path=supervisor.registry)
+
+    contract = client.get('/openapi.json').raise_for_status().json()
+    response = client.get('/api/runs/claim-graph/research').raise_for_status().json()
+    tool = mcp_server.tool_catalog(contract)['canary_research']['tool']
+    jsonschema.validate(response, tool.outputSchema)
+    graph = response['research']['answer']
+    summary = final['verification']['claim_graph']
+    assert graph['verification']['claim_graph'] == summary
+    assert graph['claim_links'] == final['claim_links']
+    assert cli.main(['bundle', 'claim-graph', '--port', str(server.server_port)]) == 0
+    assert json.loads(capsys.readouterr().out)['research']['answer']['verification']['claim_graph'] == summary
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    response = client.get(f'/api/runs/claim-graph/exports/{connector}').raise_for_status()
+    exported = bundle_encoding.expand(response.json())
+    assert exported['method_metadata']['verification']['claim_graph'] == summary
+
+    if case == 'retained':
+        premise, = final['claim_links']
+        assert (premise['from_claim_id'], premise['to_claim_id'], premise['evidence_ids']) == ('C1', 'C2', ['E2'])
+        assert final['verification']['audit_basis']['claim_links'] == []
+        assert summary == {'empty_reason': None, 'dropped_links': []}
+        native, = exported['connectors']
+        assert (native['from'], native['to'], native['evidence_ids']) == ('c2', 'c1', ['e2'])
+        assert exported['evidence'][1]['premise_claim_ids'] == ['c1']
+        run_dashboard(tmp_path, graph, "assert.match(claimLinksHtml(graph), /E2 records C1 as a premise for C2/);")
+        legacy = deepcopy(final)
+        legacy['claim_links'] = []
+        legacy['verification']['projection_version'] = 2
+        del legacy['verification']['claim_graph']
+        corrections.verify_final(legacy)
+        final['claim_links'].clear()
+        with pytest.raises(ValueError, match='empty without a recorded reason'):
+            corrections.verify_final(final)
+    else:
+        assert not final['claim_links'] and not exported['connectors']
+        reason = summary['empty_reason']
+        assert reason in exported['result']['limitations']
+        assert reason in coverage_export.render_markdown(graph)
+        run_dashboard(tmp_path, graph, "assert.ok(claimLinksHtml(graph).includes(graph.verification.claim_graph.empty_reason));")
+        if case == 'withheld':
+            assert [c['id'] for c in final['claims']] == ['C1', 'C3']
+            assert 'excluded' in reason
+            assert [(r['link_id'], r['from_claim_id'], r['to_claim_id'], r['withheld_claim_ids'])
+                    for r in summary['dropped_links']] == [
+                        ('L1', 'C2', 'C3', ['C2']), (None, 'C1', 'C2', ['C2'])]
+            run_dashboard(tmp_path, graph, "assert.match(claimLinksHtml(graph), /Withheld claims · C2/);")
+        else:
+            assert 'recorded no relationships' in reason and summary['dropped_links'] == []
+        del final['verification']['claim_graph']
+        with pytest.raises(ValueError, match='empty without a recorded reason'):
+            corrections.verify_final(final)
+
+
 @pytest.mark.parametrize('kind', ['dependency', 'coupling'])
 def test_v4_connectors_follow_resolvent_direction_contract(tmp_path, kind):
     # Resolvent 36e46a2/docs/ONTOLOGY.md:135: from is the dependent, to its premise.
