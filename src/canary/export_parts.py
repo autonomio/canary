@@ -51,7 +51,8 @@ def assemble(manifest, parts):
     capacity = _capacity(size, limit)
     chunks = []
     for number, item in enumerate(parts, 1):
-        if item.get('format') != PART_FORMAT or item.get('part') != number:
+        part_number = item.get('part')
+        if item.get('format') != PART_FORMAT or type(part_number) is not int or part_number != number:
             raise ValueError(f'Expected export part {number} in order')
         try:
             chunk = base64.b64decode(item.get('data', ''), validate=True)

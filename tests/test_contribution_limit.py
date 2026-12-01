@@ -1,6 +1,8 @@
 """Verified contributions are delivered intact at and above the file limit."""
 import asyncio
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -265,6 +267,7 @@ S.selected='retained-over-limit';
 const html=bundleHtml(""" + json.dumps(view) + """);
 assert.ok(html.includes('data-qa="export-parts"'));
 assert.ok(html.includes('2 parts, each within'));
+assert.ok(html.includes('The reassembled file keeps its original size.'));
 assert.ok(html.includes('download="export-manifest.json">Download export manifest'));
 assert.ok(html.includes('/exports/resolvent?part=1" download="export-part-1.json"'));
 assert.ok(html.includes('/exports/resolvent?part=2" download="export-part-2.json"'));
@@ -284,6 +287,66 @@ assert.ok(!html.includes('data-qa="contribution-too-large"'));
                 assert not numbered.isError and numbered.structuredContent == parts[1]
 
     asyncio.run(read_parts_through_mcp())
+
+
+def test_export_cli_supports_redirected_text_stdout(contract_api, tmp_path):
+    server, client, _ = contract_api
+    workspace = tmp_path / 'text-output'
+    workspace.mkdir()
+    finish(workspace)
+    runs.register_start('text-output', 'Fixture', '', kind='question', bundle=str(workspace), status='done',
+                        path=server.RequestHandlerClass.supervisor.registry)
+    expected = client.get('/api/runs/text-output/exports/resolvent').raise_for_status().text + '\n'
+    stdout = io.StringIO()
+    with redirect_stdout(stdout):
+        assert cli.main(['bundle', 'text-output', '--connector', 'resolvent', '--port', str(server.server_port)]) == 0
+    assert stdout.getvalue() == expected
+
+
+def test_single_file_verifier_explains_a_multipart_export(contract_api, tmp_path, monkeypatch, capsys):
+    from scripts import verify_resolvent_receiver as verifier
+    server, client, _ = contract_api
+    workspace = tmp_path / 'multipart'
+    workspace.mkdir()
+    finish(workspace)
+    runs.register_start('multipart', 'Fixture', '', kind='question', bundle=str(workspace), status='done',
+                        path=server.RequestHandlerClass.supervisor.registry)
+    url = '/api/runs/multipart/exports/resolvent'
+    limit = len(client.get(url).raise_for_status().content)
+    monkeypatch.setattr(bundle_connectors, 'CONTRIBUTION_LIMIT_BYTES', limit)
+    manifest = client.get(url).raise_for_status().json()
+    assert manifest['part_count'] == 2
+
+    receiver = tmp_path / 'receiver'
+    receiver.mkdir()
+    output = tmp_path / 'output'
+    monkeypatch.setattr(verifier.subprocess, 'check_output',
+                        lambda *args, **kwargs: bundle_connectors.RESOLVENT_REVISION)
+    monkeypatch.setattr(sys, 'argv', ['verify_resolvent_receiver.py', '--api', f'http://127.0.0.1:{server.server_port}',
+        '--run', 'multipart', '--receiver', str(receiver), '--decisions', str(tmp_path / 'decisions.json'),
+        '--output', str(output)])
+    with pytest.raises(SystemExit) as stopped:
+        verifier.main()
+    assert stopped.value.code == 1
+    error = capsys.readouterr().err
+    assert 'requires one file' in error
+    assert f"{manifest['bytes']:,} bytes in {manifest['part_count']} parts" in error
+    assert f'{limit:,} bytes' in error
+    assert 'Download the manifest and numbered parts' in error
+    assert not output.exists()
+    assert not list(receiver.iterdir())
+
+
+@pytest.mark.parametrize('number', [True, 1.0])
+def test_export_assembler_requires_integer_part_numbers(number):
+    body = b'x' * 250
+    limit = 200
+    count = export_parts.count(len(body), limit)
+    manifest = export_parts.manifest(body, {'bytes': len(body), 'limit_bytes': limit, 'part_count': count})
+    parts = [export_parts.part(body, limit, n) for n in range(1, count + 1)]
+    parts[0]['part'] = number
+    with pytest.raises(ValueError, match='Expected export part 1 in order'):
+        export_parts.assemble(manifest, parts)
 
 
 def test_export_part_files_fit_the_actual_limit_with_envelope_overhead():
