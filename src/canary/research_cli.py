@@ -54,7 +54,12 @@ def fetch_bundle(args, port):
             print(value.get('error', f'HTTP {response.status_code}'), file=sys.stderr)
             return 1
         if args.connector:
-            sys.stdout.buffer.write(response.content + b'\n')
+            body = response.content + b'\n'
+            stream = getattr(sys.stdout, 'buffer', None)
+            if stream is None:
+                sys.stdout.write(body.decode('utf-8'))
+            else:
+                stream.write(body)
         else:
             print(json.dumps(value, ensure_ascii=False, indent=2))
         return 0
