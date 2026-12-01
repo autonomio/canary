@@ -155,16 +155,22 @@ def relationship_omissions(payload, proposed, responses, audit):
     def original_pair(source, target):
         return parents.get(source, source), parents.get(target, target)
 
-    premises = {original_pair(*pair) for pair in evidence_premises(proposed)}
-    for (source, target), evidence_ids in evidence_premises(payload).items():
-        if protected(source, target) and (source, target) not in premises:
-            yield f'premise {source} → {target} from evidence {", ".join(evidence_ids)}'
     links = {(row['kind'], *original_pair(row['from_claim_id'], row['to_claim_id']))
              for row in proposed['claim_links']}
+    surviving_links = []
     for row in payload.get('claim_links') or []:
         source, target = row['from_claim_id'], row['to_claim_id']
-        if protected(source, target) and (row['kind'], source, target) not in links:
+        if (row['kind'], source, target) in links:
+            surviving_links.append(row)
+        elif protected(source, target):
             yield f'{row["kind"]} {source} → {target} from claim link {row["id"]}'
+
+    # A removed link no longer binds its evidence to the target claim.
+    prior = dict(payload, claim_links=surviving_links)
+    premises = {original_pair(*pair) for pair in evidence_premises(proposed)}
+    for (source, target), evidence_ids in evidence_premises(prior).items():
+        if protected(source, target) and (source, target) not in premises:
+            yield f'premise {source} → {target} from evidence {", ".join(evidence_ids)}'
 
 
 def targets(payload, audit):
