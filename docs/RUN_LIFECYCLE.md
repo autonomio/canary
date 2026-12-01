@@ -18,6 +18,9 @@ During correction, `canary runs show RUN_KEY` reports the active round and deadl
 The dashboard's **Stop correction** action and `POST /api/runs/{key}/interrupt-correction`
 both target that round. An interrupted or expired correction is recorded as a failed round.
 Canary finishes the bundle with claims supported by the last valid audit.
+If the shared native server cannot confirm the correction turn stopped during
+cleanup, Canary stops that server before finalizing. Other turns on the same
+server can lose their connection. The correction receipt records this escalation.
 
 Submission is asynchronous and returns a run key. All commands accept `--port`;
 `CANARY_RUNS_PORT` supplies the default. `ask --out` is replaced by service-owned

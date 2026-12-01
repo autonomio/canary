@@ -75,6 +75,11 @@ class AuthError(RuntimeError):
         self.code, self.status = code, status
 
 
+def _check_rpc_stop(stop):
+    if stop is not None and stop.is_set():
+        raise AuthError('Scientific execution stopped during a native request.', 'codex_request_stopped')
+
+
 def credential_home() -> str:
     return str(Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve())
 
@@ -132,7 +137,7 @@ class CodexAuth:
         with self.lock:
             self._stop()  # stopping a login process does not log out the account
 
-    def _start(self) -> None:
+    def _start(self, *, stop=None) -> None:
         if self.proc and self.proc.poll() is None:
             return
         self._stop()
@@ -192,20 +197,35 @@ class CodexAuth:
 
         threading.Thread(target=read, daemon=True).start()
         try:
-            self._rpc('initialize', {'clientInfo': {'name': 'canary', 'version': '0.3.0'}})
+            self._rpc('initialize', {'clientInfo': {'name': 'canary', 'version': '0.3.0'}}, stop=stop)
             self._write({'method': 'initialized'})
-            config = self._rpc('config/read', {'includeLayers': False})
+            config = self._rpc('config/read', {'includeLayers': False}, stop=stop)
             self.store = credential_store(config.get('config', {}).get('cli_auth_credentials_store'))
         except AuthError:
             self._stop()
             raise
 
-    def worker_environment(self) -> dict[str, str]:
+    def worker_environment(self, *, stop=None) -> dict[str, str]:
         """Pin the native runtime and resolved store; never read or move credentials."""
-        with self.lock:
-            self._start()
+        if stop is None:
+            self.lock.acquire()
+        else:
+            while not self.lock.acquire(timeout=.05):
+                _check_rpc_stop(stop)
+        try:
+            _check_rpc_stop(stop)
+            self._start(stop=stop)
             return {'CODEX_HOME': self.home, 'CANARY_CODEX_EXECUTABLE': self.executable,
                     'CANARY_CODEX_CREDENTIALS_STORE': self.store}
+        finally:
+            self.lock.release()
+
+    def stop_generation(self, generation, *, grace):
+        """Stop the exact owned connection, even if another caller is waiting on its RPCs."""
+        from .processes import identity, stop_tree
+        if generation.poll() is None:
+            stop_tree({'pid': generation.pid, 'identity': identity(generation.pid)}, grace=grace)
+        generation.wait(timeout=grace)
 
     def _write(self, message: dict) -> None:
         try:
@@ -233,11 +253,12 @@ class CodexAuth:
             self._finish('complete' if success else 'failed',
                          None if success else 'Codex login failed. Retry, or use device login.')
 
-    def _rpc(self, method: str, params: dict | None = None, *, generation=None) -> dict:
+    def _rpc(self, method: str, params: dict | None = None, *, generation=None, stop=None, timeout=None) -> dict:
         # Only ID assignment and the pipe write serialize; independent scientific
         # requests keep receiving replies and events while an account call waits.
         response = queue.Queue(maxsize=1)
         with self.rpc_lock:
+            _check_rpc_stop(stop)
             if generation is not None and self.proc is not generation:
                 raise AuthError('The Codex execution connection was replaced.')
             self.sequence += 1
@@ -249,22 +270,25 @@ class CodexAuth:
             except Exception:
                 pending.pop(request_id, None)
                 raise
+        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
         try:
-            message = response.get(timeout=self.timeout)
-        except queue.Empty:
-            raise AuthError('Codex request timed out; retry.') from None
+            while True:
+                _check_rpc_stop(stop)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AuthError('Codex request timed out; retry.')
+                try:
+                    message = response.get(timeout=min(remaining, .05) if stop is not None else remaining)
+                    break
+                except queue.Empty:
+                    continue
         finally:
             with self.rpc_lock:
                 pending.pop(request_id, None)
-        # Login-completed can precede its start response. Preserve those events
-        # without taking another session's replies off the transport.
-        while True:
-            try:
-                event = self.messages.get_nowait()
-            except queue.Empty:
-                break
-            if event is not None:
-                self._event(event)
+        # Auth replies own the login notification queue. A scientific request
+        # can finish independently even when an account request holds the auth lock.
+        if generation is None:
+            self._drain_events()
         if 'error' in message:
             # Provider error text can contain credentials or login URLs.
             raise AuthError('Codex rejected the request or its connection closed.',
