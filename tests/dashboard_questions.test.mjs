@@ -180,7 +180,7 @@ test("the dashboard interrupts only the displayed correction round", async () =>
     const path = requests[0].path;
     await respond(200, { bundle: { state: "running" }, research: { kind: "question" } }, path);
   }
-  assert.match(elements.get("detail").innerHTML, /Correction round 2 · deadline/);
+  assert.match(elements.get("detail").innerHTML, /Correction round 2 · deadline 2026-06-02 12:15:00 UTC/);
   click({ action: "interrupt-correction" });
   const stopped = { ...correction, stop_reason: "interrupted" };
   const sent = await respond(202, stopped, "/api/runs/lake/interrupt-correction", "POST");

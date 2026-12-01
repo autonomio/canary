@@ -490,7 +490,6 @@ class Supervisor:
             runs.upsert(row, self.registry)
         # Parameters come from the API-owned run, never caller-supplied model,
         # prompt, path, credentials or executable values.
-        context = self.execution.context()
         command = shlex.join([sys.executable, '-m', 'canary.tools_cli', '--run', key, '--port', str(self.port)])
         question = manifest['question']
         local = bool(manifest.get('local_text'))
@@ -531,7 +530,7 @@ class Supervisor:
         from .correction_runtime import reviewer
         review = reviewer(workspace, round_index) if role == 'correction' else None
         _, receipt = engine.scientific_session(workspace, role, model, effort, prompt, shape,
-            executable=context['CANARY_CODEX_EXECUTABLE'], audit_timeout=None, review=review,
+            audit_timeout=None, review=review,
             correction_seconds=audit_settings.get('correction_seconds', DEFAULT_CORRECTION_SECONDS),
             execution=self.execution, run_key=key, round_index=round_index,
             resume_thread_id=resume.get('thread_id') if resume else None,

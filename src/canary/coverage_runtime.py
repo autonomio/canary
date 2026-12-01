@@ -1158,7 +1158,7 @@ def refresh_committed_progress(workspace, role, model, effort, thread_id, starte
         return None
 
 
-def scientific_session(workspace, role, model, effort, prompt, shape, *, executable, audit_timeout=None,
+def scientific_session(workspace, role, model, effort, prompt, shape, *, executable=None, audit_timeout=None,
                        execution=None, run_key=None, execution_environment=None, round_index=None,
                        resume_thread_id=None, expected_backend=None, resume_archived=True, review=None,
                        correction_seconds=DEFAULT_CORRECTION_SECONDS):
@@ -1276,6 +1276,14 @@ def _stream_reconnecting(record):
             (record.get('message') or '').startswith('Reconnecting... '))
 
 
+def _raise_correction_stop(workspace, role, status):
+    stop = status['stop_reason']
+    reason = {'deadline': 'reached its deadline', 'interrupted': 'was interrupted by request',
+              'reconnect_limit': f'exhausted its limit of {MAX_CORRECTION_RECONNECTS} stream reconnects'}[stop]
+    event(workspace, 'correction_stopped', role=role, reason=stop, text=f'Correction {reason}.')
+    raise RuntimeError(f'Correction {reason}.')
+
+
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
                         review=None, correction=None):
@@ -1289,11 +1297,23 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
     try:
         started, before = now(), time.monotonic()
         schema_path, output_path = directory / (role + "-schema.json"), directory / (role + "-response.json")
-        context = execution.context()
-        executable = context['CANARY_CODEX_EXECUTABLE']
-        command = command_line(executable, model, effort, workspace, schema_path, output_path,
-                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id)
-        session = execution.open(run_key, role, workspace, model, effort, shape, output_path, None, command, environment, resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived)
+        try:
+            context = execution.context(stop=correction.stopped) if correction is not None else execution.context()
+            executable = context['CANARY_CODEX_EXECUTABLE']
+            command = command_line(executable, model, effort, workspace, schema_path, output_path,
+                                   store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id)
+            session = execution.open(run_key, role, workspace, model, effort, shape, output_path, None, command, environment,
+                resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived)
+        except Exception:
+            status = execution.seal_correction(correction) if correction is not None else None
+            if status and status['stop_reason']:
+                write(directory / (role + "-receipt.json"), {
+                    'started_at': started, 'ended_at': now(), 'seconds': round(time.monotonic() - before, 3),
+                    'model': model, 'reasoning_effort': effort, 'exit_code': 130, 'thread_id': None,
+                    'timed_out': status['stop_reason'] == 'deadline', 'correction': status,
+                })
+                _raise_correction_stop(workspace, profile_role, status)
+            raise
         write(schema_path, shape)
         (directory / (role + "-prompt.txt")).write_text(prompt)
         event(workspace, role + "_started", model=model, reasoning_effort=effort)
@@ -1436,10 +1456,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     receipt['correction'] = correction_status
                 write(directory / (role + "-receipt.json"), receipt)
                 if stop:
-                    reason = {'deadline': 'reached its deadline', 'interrupted': 'was interrupted by request',
-                              'reconnect_limit': f'exhausted its limit of {MAX_CORRECTION_RECONNECTS} stream reconnects'}[stop]
-                    event(workspace, 'correction_stopped', role=profile_role, reason=stop, text=f'Correction {reason}.')
-                    raise RuntimeError(f'Correction {reason}.')
+                    _raise_correction_stop(workspace, profile_role, correction_status)
                 if resume_thread_id and thread_id != resume_thread_id:
                     raise RuntimeError("Research continuation did not preserve its native thread")
         event(workspace, role + "_finished", seconds=receipt["seconds"], exit_code=exit_code, timed_out=timed_out)
