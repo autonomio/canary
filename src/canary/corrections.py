@@ -140,6 +140,39 @@ def project_claim_graph(payload, active, active_evidence):
     return links, {'empty_reason': empty_reason, 'dropped_links': dropped}
 
 
+def relationship_omissions(payload, proposed, responses, audit):
+    """Report lost relationships between surviving claim lineages unless the audit called for repair."""
+    revisions = {i: row for i, row in responses.items() if row['action'] == 'revise'}
+    parents = {child: parent for parent, row in revisions.items() for child in row['replacement_claim_ids']}
+    retained = {parents.get(claim['id'], claim['id']) for claim in proposed['claims']}
+    repairs = {check['claim_id'] for check in audit.get('claim_checks', [])
+               if 'claim_relationship' in check.get('issue_types', [])
+               and revisions.get(check['claim_id'], {}).get('passage_ids')}
+
+    def protected(source, target):
+        return {source, target} <= retained and not {source, target} & repairs
+
+    def original_pair(source, target):
+        return parents.get(source, source), parents.get(target, target)
+
+    links = {(row['kind'], *original_pair(row['from_claim_id'], row['to_claim_id']))
+             for row in proposed['claim_links']}
+    surviving_links = []
+    for row in payload.get('claim_links') or []:
+        source, target = row['from_claim_id'], row['to_claim_id']
+        if (row['kind'], source, target) in links:
+            surviving_links.append(row)
+        elif protected(source, target):
+            yield f'{row["kind"]} {source} → {target} from claim link {row["id"]}'
+
+    # A removed link no longer binds its evidence to the target claim.
+    prior = dict(payload, claim_links=surviving_links)
+    premises = {original_pair(*pair) for pair in evidence_premises(proposed)}
+    for (source, target), evidence_ids in evidence_premises(prior).items():
+        if protected(source, target) and (source, target) not in premises:
+            yield f'premise {source} → {target} from evidence {", ".join(evidence_ids)}'
+
+
 def targets(payload, audit):
     known = {c['id'] for c in payload.get('claims', [])}
     selected = {c['claim_id'] for c in audit.get('claim_checks', []) if c.get('assessment') != 'supported'}
@@ -212,6 +245,8 @@ def apply(payload, audit, response):
     named('replacement claims with more than one parent', sorted(i for i, n in owned.items() if n != 1))
     named('changed or removed claims without a response', [i for i, c in old.items() if new.get(i) != c and i not in responses])
     named('new claims without a revision parent', sorted(i for i in new.keys() - old.keys() if i not in owned))
+    named('recorded relationships missing from the proposed investigation',
+          list(relationship_omissions(payload, proposed, responses, audit)))
     if problems:
         raise ValueError('Correction response rejected: ' + '; '.join(problems))
     return proposed, withdrawn

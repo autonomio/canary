@@ -194,6 +194,126 @@ def two_claims(path, rounds=1):
     return payload, manifest, audit
 
 
+def test_audit_routes_an_unrecorded_premise_to_correction(tmp_path, monkeypatch):
+    payload, manifest, audit = two_claims(tmp_path)
+    protocol = engine.protocol
+    for continuation in (False, True):
+        prompt = protocol.research_prompt('What did the sources establish?', 'tools',
+            research_state=continuation, continue_research=continuation)
+        assert 'Record every source-justified relationship' in prompt
+    assert 'Check for omitted relationships even when both arrays are empty' in protocol.audit_prompt('Question?', 'tools')
+
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['evidence'].append(dict(deepcopy(raw['evidence'][0]), id='E2'))
+    raw['claims'][1]['evidence_ids'] = ['E2']
+    engine.write(tmp_path/'investigation.json', raw)
+    payload = engine.bind_payload(tmp_path)
+    reason = 'C1 relies on C2, but E1 does not identify that premise.'
+    audit['claim_checks'][0].update(assessment='supported', issue_types=['claim_relationship'], reason=reason)
+    audit['evidence_checks'].append(dict(audit['evidence_checks'][0], evidence_id='E2'))
+    correction = response(payload)
+    correction['investigation']['evidence'][0]['premise_claim_ids'] = ['C2']
+
+    def scientific(workspace, role, *args, round_index, **kwargs):
+        if role == 'correction':
+            pending = engine.read(workspace/'rounds/001/correction-input.json')
+            assert pending['claim_ids'] == ['C1']
+            assert pending['claim_checks'][0]['assessment'] == 'correction_needed'
+            assert pending['claim_checks'][0]['reason'] == reason
+            return correction, {}
+        if round_index == 0:
+            return audit, {}
+        reviewed = engine.read(workspace/'audit-input.json')
+        assert reviewed['evidence'][0]['premise_claim_ids'] == ['C2']
+        fresh = audit_for(reviewed)
+        fresh['evidence_checks'].append(dict(fresh['evidence_checks'][0], evidence_id='E2'))
+        return fresh, {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
+    assert not final['verification']['failure']
+    link, = final['claim_links']
+    assert (link['from_claim_id'], link['to_claim_id'], link['evidence_ids']) == ('C2', 'C1', ['E1'])
+    assert not final['withheld_claims']
+
+
+@pytest.mark.parametrize('kind', ['premise', 'coupling'])
+def test_correction_keeps_recorded_relationships_during_an_unrelated_revision(tmp_path, kind):
+    payload, _, audit = two_claims(tmp_path)
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['evidence'].append(dict(deepcopy(raw['evidence'][0]), id='E2'))
+    raw['claims'][1]['evidence_ids'] = ['E2']
+    if kind == 'premise':
+        raw['evidence'][0]['premise_claim_ids'] = ['C2']
+    else:
+        raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C2', 'to_claim_id': 'C1', 'kind': kind,
+            'spec': 'structural:moderate:balanced', 'reason': 'Synthetic source relationship.',
+            'uncertainty': raw['claims'][0]['uncertainty'], 'evidence_ids': ['E1']}]
+    payload = engine.bind_payload(tmp_path, investigation=raw)
+    revised = response(payload)
+    investigation = revised['investigation']
+    investigation['evidence'][0]['interpretation'] = 'Revised interpretation of the same source passage.'
+    corrections.apply(payload, audit, revised)
+
+    investigation['claims'][0]['id'] = 'C1-revised'
+    investigation['executive_summary'][0]['claim_ids'] = ['C1-revised']
+    investigation['gaps'][0]['claim_ids'] = ['C1-revised']
+    revised['responses'][0]['replacement_claim_ids'] = ['C1-revised']
+    for link in investigation['claim_links']:
+        link['to_claim_id'] = 'C1-revised'
+    corrections.apply(payload, audit, revised)
+
+    investigation['evidence'][0]['premise_claim_ids'] = []
+    investigation['claim_links'] = []
+    with pytest.raises(ValueError, match=r'C2 → C1'):
+        corrections.apply(payload, audit, revised)
+
+    audit['claim_checks'][0]['issue_types'] = ['claim_relationship']
+    corrections.apply(payload, audit, revised)
+
+
+@pytest.mark.parametrize('direct_binding', [False, True], ids=['link-only', 'also-claim'])
+def test_withdrawal_preserves_premises_only_for_surviving_bindings(tmp_path, direct_binding):
+    prepared(tmp_path)
+    raw = engine.read(tmp_path/'investigation.json')
+    source = raw['claims'][0]
+    target_evidence = ['E3', 'E4'] if direct_binding else ['E3']
+    raw['claims'].extend([
+        dict(source, id='C2', text='The premise claim remains active.', evidence_ids=['E2']),
+        dict(source, id='C3', text='The target claim remains active.', evidence_ids=target_evidence),
+    ])
+    raw['evidence'].extend([
+        dict(raw['evidence'][0], id='E2'),
+        dict(raw['evidence'][0], id='E3'),
+        dict(raw['evidence'][0], id='E4', premise_claim_ids=['C2']),
+    ])
+    raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C1', 'to_claim_id': 'C3',
+        'kind': 'dependency', 'spec': 'structural:moderate:outward', 'reason': 'Synthetic dependency.',
+        'uncertainty': source['uncertainty'], 'evidence_ids': ['E4']}]
+    payload = engine.bind_payload(tmp_path, investigation=raw)
+    assert payload['mechanical_audit']['pass']
+    audit = audit_for(payload)
+    audit['claim_checks'][0]['assessment'] = 'correction_needed'
+
+    revised = response(payload, 'withdraw')
+    investigation = revised['investigation']
+    investigation['claims'] = raw['claims'][1:]
+    investigation['claim_links'] = []
+    if direct_binding:
+        evidence = investigation['evidence'][-1]
+        evidence['premise_claim_ids'] = []
+        with pytest.raises(ValueError, match='premise C2 → C3 from evidence E4'):
+            corrections.apply(payload, audit, revised)
+        evidence['premise_claim_ids'] = ['C2']
+    else:
+        investigation['evidence'] = [row for row in investigation['evidence'] if row['id'] != 'E4']
+
+    proposed, withdrawn = corrections.apply(payload, audit, revised)
+    assert [row['claim']['id'] for row in withdrawn] == ['C1']
+    assert [row['id'] for row in proposed['claims']] == ['C2', 'C3']
+    assert engine.bind_payload(tmp_path, investigation=proposed)['mechanical_audit']['pass']
+
+
 @pytest.mark.parametrize('failure', ['session_error', 'invalid_response', 'cancelled', 'restored_investigation'])
 def test_a_failed_correction_keeps_the_claims_the_audit_passed(tmp_path, monkeypatch, failure):
     # Issue #187: a failed correction round withheld every claim, including those the audit passed.

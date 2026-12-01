@@ -165,7 +165,12 @@ def test_final_claim_graph_survives_export_and_explains_empty_relationships(api,
         native, = exported['connectors']
         assert (native['from'], native['to'], native['evidence_ids']) == ('c2', 'c1', ['e2'])
         assert exported['evidence'][1]['premise_claim_ids'] == ['c1']
-        run_dashboard(tmp_path, graph, "assert.match(claimLinksHtml(graph), /E2 records C1 as a premise for C2/);")
+        run_dashboard(tmp_path, graph, """
+assert.match(claimLinksHtml(graph), /E2 records C1 as a premise for C2/);
+const item=graph.evidence.find(e=>e.premise_claim_ids?.includes('C1'));
+assert.ok(item);
+assert.match(evidenceInspector(graph,item.navigation_id || item.id), /Premise claims<.*data-qa-claim="C1"/);
+""")
         legacy = deepcopy(final)
         legacy['claim_links'] = []
         legacy['verification']['projection_version'] = 2
