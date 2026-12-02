@@ -3389,7 +3389,14 @@
   }
   function verificationHtml(g) {
     const v=g?.verification;
-    if(!v?.version) return g?.verification_progress ? `<section class="coverage"><h3>${g.verification_progress.phase==='correction' ? 'Correcting findings' : 'Auditing findings'} · round ${esc(g.verification_progress.round)}</h3><p>Findings remain provisional while source checks and corrections continue.</p>${restoredInputsHtml(g)}${historyArtifactsHtml(g)}</section>` : '';
+    if (!v?.version) {
+      const progress = g?.verification_progress;
+      if (!progress) return '';
+      const correcting = progress.phase === 'correction';
+      const status = correcting ? 'Findings remain provisional. Canary requires a decision for every flagged claim before auditing the revision.'
+        : 'Findings remain provisional while source checks and corrections continue.';
+      return `<section class="coverage"><h3>${correcting ? 'Correcting findings' : 'Auditing findings'} · round ${esc(progress.round)}</h3><p>${status}</p>${restoredInputsHtml(g)}${historyArtifactsHtml(g)}</section>`;
+    }
     const stopped = v.stopped;
     const correctionRecord = stopped?.kind==='correction' && (g.history_manifest || []).some(r=>r.kind===stopped.kind && r.round===stopped.round);
     const correctionLink = correctionRecord ? ` <a href="${historyArtifactUrl(stopped)}" target="_blank" rel="noopener">Inspect correction record</a>` : '';
@@ -3459,7 +3466,7 @@
   }
   function withheldClaimsHtml(g) {
     const rows=g.withheld_claims || [];
-    return rows.length ? `<details data-detail="withheld-claims" open><summary>Withheld claims (${rows.length})</summary><p class="hint">Retained for inspection and excluded from active claims and consumer exports.</p>${rows.map(r=>`<article><h3>${esc(r.claim.id)} · ${esc(r.status)}</h3><p>${esc(r.claim.text)}</p><p>${esc(r.reason)}</p>${r.status==="withheld" && r.final_check?.assessment==="supported" ? '<p class="hint">Recorded audit verdict · supported</p>' : ""}${claimHistoryHtml(g,r.claim.id)}${(r.evidence || []).flatMap(e=>e.verbatims || []).filter(p=>(g.passages || []).some(x=>x.id===p.id)).map(p=>qaButton("data-qa-passage",p.id,"Inspect retained source passage")).join(" ")}<details><summary>Retained evidence and final finding</summary><pre class="search-query">${esc(JSON.stringify(r,null,2))}</pre></details></article>`).join('')}</details>` : '';
+    return rows.length ? `<details data-detail="withheld-claims" open><summary>Withheld claims (${rows.length})</summary><p class="hint">Retained for inspection and excluded from active claims and consumer exports.</p>${rows.map(r=>`<article><h3>${esc(r.claim.id)} · ${esc(r.status)}</h3><p>${esc(r.claim.text)}</p><p>${esc(r.reason)}</p>${r.status==="withheld" && r.final_check?.assessment ? '<p class="hint">Recorded audit verdict · ' + esc(r.final_check.assessment.replaceAll('_',' ')) + '</p>' : ""}${claimHistoryHtml(g,r.claim.id)}${(r.evidence || []).flatMap(e=>e.verbatims || []).filter(p=>(g.passages || []).some(x=>x.id===p.id)).map(p=>qaButton("data-qa-passage",p.id,"Inspect retained source passage")).join(" ")}<details><summary>Retained evidence and final finding</summary><pre class="search-query">${esc(JSON.stringify(r,null,2))}</pre></details></article>`).join('')}</details>` : '';
   }
   function claimReviewChecksHtml(g) {
     const rows=g?.claim_review_checks || [];
