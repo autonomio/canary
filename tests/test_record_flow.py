@@ -194,7 +194,7 @@ def test_the_flow_is_rebuilt_from_saved_decisions_and_one_new_decision_moves_onl
                                             not_fetched=8, not_fetched_bound='exact', duplicates=2, unique=10)
     assert before['screening'] == dict(screened=9, excluded=5, excluded_by={'person': 3, 'software': 2}, awaiting=1, deferred=0,
                                        disagreeing=0)
-    assert before['retrieval'] == dict(sought=4, not_retrieved=1, awaiting=0)
+    assert before['retrieval'] == dict(sought=4, not_retrieved=1, awaiting=0, without_decision=0)
     assert before['eligibility'] == dict(assessed=3, excluded=1, undecided=0, included=2)
     assert [(c['source'], c['page_limit'], c['ended']) for c in before['cutoffs']][-1] == (
         'openalex', 1, 'More results remained when fetching stopped.')
@@ -286,3 +286,17 @@ def test_a_rejected_software_exclusion_is_not_a_final_exclusion(tmp_path):
     assert texts['W3 · exclude'].endswith('rejected exclude, recorded 2026-12-02T09:00:00+00:00.\nNo replacement decision was recorded.')
     roles = {e['label']: e['text'] for e in methods.recorded_roles(entries + [person_decision('e4', 'W1', 'include')])}
     assert not any('disagree' in text for text in roles.values())
+
+
+def test_retrieval_attempts_count_whatever_the_screening_state(tmp_path):
+    selection = workspace_with_records(tmp_path)
+    receipts = tmp_path / 'download-receipts'
+    (receipts / 'W3.json').write_text(json.dumps(dict(work_id='W3', status='unavailable', started_at='2026-12-01T10:07:00+00:00')))
+    (receipts / 'W4.json').write_text(json.dumps(dict(work_id='W4', status='unavailable', started_at='2026-12-01T10:08:00+00:00')))
+    (receipts / 'W5.json').write_text(json.dumps(dict(work_id='W5', status='source_retrieved', started_at='2026-12-01T10:09:00+00:00')))
+    accounted = ledger(tmp_path, selection, [], 8)
+    counts = record_flow.flow([], accounted)
+    assert {row['id'] for row in accounted['not_retrieved']} == {'W2', 'W3', 'W4'}
+    assert counts['retrieval'] == dict(sought=5, not_retrieved=3, awaiting=2, without_decision=2)
+    assert (counts['screening']['excluded'], counts['screening']['awaiting']) == (1, 3)
+    assert 'Fetched without a recorded screening decision: 2' in methods.flow_entries(counts)[2]['text']

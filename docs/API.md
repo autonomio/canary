@@ -348,8 +348,9 @@ partial is a lower bound. `not_fetched_bound` says whether the never-fetched cou
 a `lower` bound (some match counts are missing), an `upper` bound (the fetched count is a
 lower bound) or `unknown` when both are incomplete. `screening` gives the records screened, those excluded with who
 excluded them (`person`, `software` alone or the research `session`) and those awaiting
-screening. `retrieval` gives the reports sought, those not retrieved and those awaiting
-retrieval or full-text review. `eligibility` gives the reports assessed, excluded, left
+screening. `retrieval` gives the reports sought, those not retrieved, those awaiting
+retrieval or full-text review and those fetched without a recorded screening decision; a fetch
+attempt counts whatever the record's screening state. `eligibility` gives the reports assessed, excluded, left
 without a decision and included, and `studies` the included studies by evidence role.
 `cutoffs` lists each search round's last search, planned page limit and how it ended.
 `screening.deferred` and `screening.disagreeing` count deferred records and records whose

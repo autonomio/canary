@@ -284,7 +284,8 @@ def flow_entries(counts: Flow) -> list[Entry]:
             f"Awaiting screening: {screened['awaiting']}" + (f" ({_listed(waiting)})" if waiting else '')])),
         entry('Retrieval', '\n'.join([
             f"Reports sought: {sought['sought']}", f"Not retrieved: {sought['not_retrieved']}",
-            f"Awaiting retrieval or full-text review: {sought['awaiting']}"])),
+            f"Awaiting retrieval or full-text review: {sought['awaiting']}"]
+            + ([f"Fetched without a recorded screening decision: {sought['without_decision']}"] if sought['without_decision'] else []))),
         entry('Eligibility', '\n'.join([
             f"Reports assessed: {assessed['assessed']}", f"Excluded after full-text review: {assessed['excluded']}",
             f"Assessed without a decision: {assessed['undecided']}", f"Reports included: {assessed['included']}"]))]

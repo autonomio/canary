@@ -303,6 +303,7 @@ class Sought(TypedDict):
     sought: int
     not_retrieved: int
     awaiting: int
+    without_decision: int
 
 
 class Assessed(TypedDict):
@@ -355,14 +356,17 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
     known = [max(values) for values in matches.values() if values]
     matched = sum(known) if known else None
     retrieved, unique = accounted['retrieved'], accounted['unique']
-    screened = excluded = awaiting = deferred = disagreeing = sought = assessed = not_retrieved = 0
+    screened = excluded = awaiting = deferred = disagreeing = sought = assessed = not_retrieved = without_decision = 0
     by: dict[str, int] = {}
     assessed_excluded = included = undecided = 0
     for record in accounted['records']:
-        decision, full_text = _decision(record), record['full_text']
+        decision, full_text, retrieval = _decision(record), record['full_text'], record['retrieval']
+        tried = retrieval is not None or full_text is not None
+        sought += tried or decision == 'include'
+        not_retrieved += retrieval is not None and full_text is None and retrieval['status'] not in RETRIEVED
+        without_decision += tried and decision not in ('include', 'exclude')
         if full_text is not None:
             screened += 1
-            sought += 1
             assessed += 1
             eligibility = full_text['eligibility']
             assessed_excluded += eligibility == 'irrelevant'
@@ -372,10 +376,8 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
             screened += 1
             excluded += 1
             by[_decider(record)] = by.get(_decider(record), 0) + 1
-        elif decision == 'include' or (record['retrieval'] and decision not in ('defer', None)):
+        elif decision == 'include' or (retrieval and decision not in ('defer', None)):
             screened += 1
-            sought += 1
-            not_retrieved += bool(record['retrieval']) and record['retrieval']['status'] not in RETRIEVED
         else:
             awaiting += 1
             deferred += decision == 'defer'
@@ -392,7 +394,8 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
             duplicates=max(retrieved - unique, 0) if retrieved is not None and unique is not None else None, unique=unique),
         screening=Screened(screened=screened, excluded=excluded, excluded_by={k: by[k] for k in ('person', 'software', 'session') if k in by}, awaiting=awaiting, deferred=deferred,
                            disagreeing=disagreeing),
-        retrieval=Sought(sought=sought, not_retrieved=not_retrieved, awaiting=sought - assessed - not_retrieved),
+        retrieval=Sought(sought=sought, not_retrieved=not_retrieved, awaiting=sought - assessed - not_retrieved,
+                         without_decision=without_decision),
         eligibility=Assessed(assessed=assessed, excluded=assessed_excluded, undecided=undecided, included=included),
         studies=studies(accounted['records']),
         cutoffs=[Cutoff(query_id=row['query_id'], source=row['source'], search=row['search'], round=row.get('round'),
