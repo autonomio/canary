@@ -8,6 +8,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
+from .record_flow import Final, Ledger, ledger
 
 
 class _PassageWarning(TypedDict, total=False):
@@ -34,6 +35,7 @@ class Section(TypedDict):
 
 class _ProtocolRecord(TypedDict, total=False):
     protocol_versions: list[dict]
+    records: Ledger
 
 
 class Appendix(_ProtocolRecord):
@@ -173,10 +175,27 @@ def route_text(found: list[dict], sources: dict[str, str], leads: dict, work_id:
     return lines
 
 
+def _when(record: dict | None) -> list[str]:
+    if not record:
+        return []
+    lines = []
+    screening = record.get('screening') or {}
+    if screening.get('recorded_at'):
+        lines.append(f"Decision first recorded: {screening['recorded_at']}")
+    retrieval = record.get('retrieval')
+    if retrieval:
+        lines.append(f"Retrieval: {retrieval['status'] or 'status not recorded'}, last attempted "
+                     f"{retrieval['attempted_at'] or 'on an unrecorded date'}"
+                     + (f" after {retrieval['attempts']} attempts" if retrieval['attempts'] > 1 else ''))
+    return lines
+
+
 def screening_entries(view: dict, selection: dict, coverage: dict, workspace: Path | None = None,
-                      sources: dict[str, str] | None = None, leads: dict | None = None) -> list[Entry]:
+                      sources: dict[str, str] | None = None, leads: dict | None = None,
+                      accounted: Ledger | None = None) -> list[Entry]:
     """Summarise recorded decisions, how each record was found, and account for unscreened records."""
     screening = []
+    ledgered = {record['id']: record for record in (accounted or {}).get('records', [])}
     decisions = rows(selection.get('decisions'))
     warnings: list[str] = []
     found = routes(workspace, [d['work_id'] for d in decisions if isinstance(d.get('work_id'), str)], warnings=warnings)
@@ -187,8 +206,9 @@ def screening_entries(view: dict, selection: dict, coverage: dict, workspace: Pa
         reason = str(decision.get('reason') or '')
         if disposition == 'exclude' and decision.get('decided_by') == 'software_only':
             reason = (reason + ' Software made this decision alone.').strip()
-        reason = '\n'.join([reason, *route_text(found.get(decision.get('work_id'), []), sources or {}, leads or {},
-                                                  decision.get('work_id'))]).strip()
+        reason = '\n'.join([reason, *_when(ledgered.get(decision.get('work_id'))),
+                             *route_text(found.get(decision.get('work_id'), []), sources or {}, leads or {},
+                                         decision.get('work_id'))]).strip()
         screening.append(entry(f"{decision.get('work_id', 'Record')} · {disposition}", reason,
                                [dict(source='Abstract', text=quote)] if quote else []))
     for row in rows((view.get('access') or {}).get('excluded')):
@@ -504,6 +524,60 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
     return result
 
 
+def settle(appendix: Appendix, entries: list[dict]) -> None:
+    """Give each screened record its final decision, naming who made it and any software suggestion behind it."""
+    from .review_history import subject_id
+    ledger_records = (appendix.get('records') or {}).get('records', [])
+    if not ledger_records:
+        return
+    subjects: dict[str, str] = {}
+    replaced: dict[str, str] = {}
+    for row in entries:
+        subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces'), row['id']))
+        if row.get('replaces'):
+            replaced[row['replaces']] = row['id']
+    proposals = {row['id'] for row in entries if row['decision']['status'] == 'proposed'}
+    texts = {e['label'].partition(' · ')[0]: e for s in appendix['sections'] if s['title'] == 'Screening and access'
+             for e in s['entries'] if ' · ' in e['label'] and not e['label'].endswith(('access', 'full-paper review'))}
+    for record in ledger_records:
+        history = [row for row in entries if subjects[row['id']] == 'screening:' + record['id']]
+        current = [row for row in history if row['id'] not in proposals and not _superseded(row['id'], replaced, proposals)]
+        pending = next((row for row in reversed(history) if row['id'] in proposals
+                        and not _superseded(row['id'], replaced, proposals)), None)
+        suggestion = (pending['decision']['judgement'] if pending and (pending['decision'].get('proposed_by') or {}).get('kind') == 'software'
+                      else None)
+        judgements = {row['decision']['judgement'] for row in current}
+        if len(judgements) > 1:
+            final = Final(decision=None, decided_by=None, recorded_at=None, pending=suggestion, software_suggested=False,
+                          disagreeing=[f"{row['decision']['judgement']} by {_actor(row['decision'].get('decided_by')) or 'Unknown'}"
+                                       for row in current])
+        elif current:
+            row = current[-1]
+            decision = row['decision']
+            final = Final(decision=decision['judgement'], decided_by=_actor(decision.get('decided_by')) or 'Unknown',
+                          recorded_at=row['recorded_at'], pending=suggestion, disagreeing=[],
+                          software_suggested=(decision.get('proposed_by') or {}).get('kind') == 'software')
+        elif record['screening']:
+            screening = record['screening']
+            final = Final(decision=screening['decision'], recorded_at=screening['recorded_at'], pending=suggestion,
+                          decided_by='software alone' if screening['decided_by'] == 'software_only' else 'the research session',
+                          software_suggested=False, disagreeing=[])
+        else:
+            continue
+        record['final'] = final
+        shown = texts.get(record['id'])
+        if shown is None:
+            continue
+        if final['disagreeing']:
+            shown['text'] += '\nNo final decision: the current decisions disagree (' + '; '.join(final['disagreeing']) + ').'
+        else:
+            shown['text'] += (f"\nFinal decision: {final['decision']} by {final['decided_by']}"
+                              + (f", recorded {final['recorded_at']}" if final['recorded_at'] else '')
+                              + (', after a software suggestion.' if final['software_suggested'] else '.'))
+        if suggestion:
+            shown['text'] += f"\nSoftware suggested {suggestion}. No one has decided it yet."
+
+
 def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
     """Add protocol approvals and the review decision history, including decisions recorded after compaction."""
     from .review_protocol import approval_records
@@ -523,6 +597,7 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
                 details.append(entry(label, f"{decision['status'].capitalize()} · "
                                             f"{actor.get('name', 'Unknown')} · {record['recorded_at']} · {decision['reason']}"))
         appendix['sections'].append(dict(title='Protocol approval', entries=details))
+    settle(appendix, entries)
     roles = recorded_roles(entries)
     if not roles:
         return appendix
@@ -696,14 +771,19 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
         search.append(citation_entry(leads))
     sources = {row['query_id']: row['source'] for row in query_rows if row['attempted']}
     search.extend(entry('Incomplete request log', warning) for warning in warnings)
+    attempted = [row for row in query_rows if row['attempted']]
+    accounted = ledger(workspace, selection, rows((view.get('paper_selection') or {}).get('reviewed_papers')),
+                       sum(row['retrieved'] for row in attempted if type(row['retrieved']) is int) if attempted else None,
+                       any(row['retrieved_partial'] or type(row['retrieved']) is not int for row in attempted))
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows,
+                records=accounted,
                 sections=([dict(title='Limits of the saved record', entries=missing)] if missing else []) +
                          protocol_sections +
                          [dict(title='Current eligibility' if len(versions) > 1 else 'Eligibility',
                                entries=criteria_entries(plan)),
                           dict(title='Searches', entries=search),
-                          dict(title='Screening and access', entries=screening_entries(view, selection, coverage, workspace, sources, leads)),
+                          dict(title='Screening and access', entries=screening_entries(view, selection, coverage, workspace, sources, leads, accounted)),
                           dict(title='Reviewer roles', entries=role_entries(view, selection)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
                           dict(title='Claims and supporting passages', entries=claim_entries(graph))])

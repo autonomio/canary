@@ -816,6 +816,8 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     raw = investigation if investigation is not None else read(workspace / "investigation.json")
     if raw is None:
         raise ValueError("Research investigation.json is not available")
+    from .record_flow import stamp
+    stamp(workspace)
     payload = json.loads(json.dumps(raw))
     from .source_adapters import validate_record
     references = {}

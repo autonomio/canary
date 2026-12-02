@@ -80,6 +80,7 @@ def test_interrupted_receipt_write_keeps_readable_pages(tmp_path):
     (tmp_path / 'additional-source-requests.jsonl').write_text(json.dumps(receipt) + '\n{"page":')
     report = methods.report(dict(query_net={'queries': [dict(id='a', source='clinicaltrials', search='water')]}), tmp_path)
     assert report['searches'][0]['retrieved'] == 2
+    assert (report['records']['retrieved'], report['records']['retrieved_partial']) == (2, True)
     assert any(row['label'] == 'Incomplete request log' for row in report['sections'][1]['entries'])
 
 

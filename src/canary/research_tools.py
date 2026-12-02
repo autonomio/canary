@@ -98,6 +98,9 @@ def execute(row, action: str, body: ToolRequest, root: Path):
                     and (pattern is None or pattern.search(p.get('text', '')))][:body.get('limit', 8)]
         raise ValueError('Research is complete; working sources have been released')
     writes = ('discover', 'acquire', 'finalize', 'citation-leads')
+    if row.get('status') in runs._ACTIVE_STATUS:
+        from .record_flow import stamp
+        stamp(workspace)
     if action in writes and row.get('status') not in runs._ACTIVE_STATUS:
         raise ValueError('This run is stopped; committed sources remain readable')
     if action in writes and row.get('status') == 'cancelling':

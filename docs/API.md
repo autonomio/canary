@@ -306,6 +306,19 @@ Each screening decision names the searches and rounds that returned its record. 
 search lists its anchors, its date, the records it examined and the leads it found, and a
 record it listed says which anchors it cites.
 
+The appendix's `records` field accounts for every retrieved record. It gives the rows the
+searches returned, the unique records left after duplicates were merged and, for each record
+Canary screened, fetched or read, its citation, the searches that returned it, how many of
+those returns were duplicates, its screening decision with the time Canary first recorded it,
+its retrieval attempts and its full-text decision. Records never screened are listed by ID,
+and deferred records keep their decision. Each record's `final` decision names who made it:
+the research session, software alone, or a person from the decision history, and whether a
+person decided after a software suggestion. A software suggestion no one has decided yet is
+shown as pending. When the current decisions disagree, `final` has no decision and lists the
+disagreeing decisions. `retrieved_partial` is true when a search round's retrieved count is a
+lower bound or missing, so the total is at least `retrieved`. The screening entries show the
+same dates, retrieval outcomes and final decisions.
+
 **Reviewer roles** names who or what screened the records, checked the full reports,
 extracted data and assessed bias, and whether anyone tried to confirm missing data with
 study authors. To record a person's part in one of these steps, submit a review decision
