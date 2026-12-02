@@ -757,7 +757,7 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
             first=client.post('/api/runs/round-http/execution',json={'role':'research'}).json()
             manifest.update(status='correcting',correction_round=1)
             engine.write(workspace/'run.json',manifest)
-            engine.write(workspace/'rounds/001/correction-input.json',{'claim_ids':['C1']})
+            engine.write(workspace/'rounds/001/correction-input.json',{'claim_ids':['C1','C2']})
             for body in ({'role':'correction'}, {'role':'correction','round':2}, {'role':'correction','round':True},
                          {'role':'correction','round':1,'thread_id':'another-thread'}):
                 assert client.post('/api/runs/round-http/execution',json=body).status_code==400
@@ -765,6 +765,9 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
             assert second.status_code==200,second.text
             jsonschema.validate(second.json(),api_contract.schemas()['ExecutionReceipt'])
             assert second.json()['thread_id']==first['thread_id']
+            [shape] = [c['params']['outputSchema'] for c in calls(home) if c['method'] == 'turn/start'
+                       and 'responses' in c['params']['outputSchema']['properties']]
+            assert shape['properties']['responses']['minItems'] == 2
             assert client.post('/api/runs/round-http/execution',json={'role':'correction','round':1}).status_code==400
             # Issue #187: the session's progress export records the phase as runtime_status; the tools stay closed.
             recorded=engine.read(workspace/'run.json')
@@ -1054,8 +1057,8 @@ assert.match(statusInfo(graph.row)[2], /Saved evidence remains available/);
         thread.join(5)
 
 
-@pytest.mark.parametrize('retry_fixes',[True,False],ids=['retry_accepted','retry_still_invalid'])
-def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry_naming_its_passages(native,retry_fixes):
+@pytest.mark.parametrize('retry_result', ['accepted', 'invalid_passage', 'empty_decisions'])
+def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, retry_result):
     # Issue #187: a correction session acquired a paper with canary.tools_cli and cited W…-r001-table5 passage IDs.
     import hashlib,shlex
     from copy import deepcopy
@@ -1065,7 +1068,19 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry_naming_i
     fixture=root/'fixture';fixture.mkdir();payload,_,first=two_claims(fixture)
     raw=json.loads((fixture/'investigation.json').read_text())
     corrected=response(payload);invalid,still=deepcopy(corrected),deepcopy(corrected)
-    invalid['responses'][0]['passage_ids']=['W1-r001-table5'];still['responses'][0]['passage_ids']=['W1-r001-figure9']
+    if retry_result == 'empty_decisions':
+        invalid['responses'][0]['replacement_claim_ids'] = ['missing']
+        still['responses'] = []
+        initial_problem = ('Correction response rejected: C1 is revised, so it must name its replacement claims in the '
+                           'proposed investigation without taking another claim ID; '
+                           'C1 is revised and stays active, so it must name itself as a replacement')
+        final_problem = 'Correction response does not match its schema at responses: expected at least one claim decision'
+    else:
+        invalid['responses'][0]['passage_ids'] = ['W1-r001-table5']
+        still['responses'][0]['passage_ids'] = ['W1-r001-figure9']
+        passage_problem = 'Correction response rejected: C1 cites passage IDs that are not source passages of this run: '
+        initial_problem = passage_problem + 'W1-r001-table5'
+        final_problem = passage_problem + 'W1-r001-figure9'
     proposed,_=corrections.apply(payload,audit_validation.bind(payload,first),corrected)
     revised=engine.bind_payload(fixture,investigation=proposed)
     # As a session does, it acquires after its progress export has recorded the correcting phase.
@@ -1075,7 +1090,7 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry_naming_i
         'passages/W1.jsonl','download-receipts/W1.json']
     engine.write(home/'scripted.json',{'research':[{'files':{n:(fixture/n).read_text() for n in names},'response':raw}],
         'audit':[{'response':first},{'response':audit_for(revised)}],
-        'correction':[{'commands':[acquire],'response':invalid},{'response':corrected if retry_fixes else still}]})
+        'correction':[{'commands':[acquire],'response':invalid},{'response':corrected if retry_result == 'accepted' else still}]})
     server=dashboard.make_server(0,registry=root/'registry.json',root=root/'data')
     supervisor=server.RequestHandlerClass.supervisor
     supervisor.auth.close();supervisor.auth=pool.auth;supervisor.execution=pool;pool.can_start=supervisor._can_execute
@@ -1094,24 +1109,30 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry_naming_i
     # The tool refuses the acquisition by name, and the run continues.
     [attempt]=[json.loads(line) for line in (home/'commands.jsonl').read_text().splitlines()]
     assert attempt['exit_code']==1 and 'acquire is closed during correction: ' in attempt['stderr'],attempt
-    # The invalid response goes back to the same session once, naming the exact passage IDs.
-    problem='Correction response rejected: C1 cites passage IDs that are not source passages of this run: '
+    # The invalid response goes back to the same session once, naming the problems.
     [correction]=[r for r in graph['claim_revisions'] if r['kind']=='correction']
     retry=correction['receipt']['response_retry']
-    assert (retry['problem'],retry['resumed'],retry['role'])==(problem+'W1-r001-table5',True,'correction_001')
+    assert (retry['problem'],retry['resumed'],retry['role'])==(initial_problem,True,'correction_001')
     assert retry['rejected_response_sha256']==hashlib.sha256(json.dumps(invalid).encode()).hexdigest()
     jsonschema.validate(correction['receipt'],api_contract.schemas()['ExecutionReceipt'])
     recorded=calls(home)
     turns=[c['params'] for c in recorded if c['method']=='turn/start' and 'responses' in c['params']['outputSchema']['properties']]
     assert len(turns)==2 and turns[0]['threadId']==turns[1]['threadId']
-    assert problem+'W1-r001-table5' in turns[1]['input'][0]['text'] and 'This is the only retry' in turns[1]['input'][0]['text']
+    retry_prompt = turns[1]['input'][0]['text']
+    if retry_result == 'empty_decisions':
+        for turn in turns:
+            errors = list(jsonschema.Draft202012Validator(turn['outputSchema']).iter_errors(still))
+            assert [(error.json_path, error.validator) for error in errors] == [('$.responses', 'minItems')]
+        assert 'one decision for each flagged claim' in retry_prompt
+        assert 'rounds/001/correction-input.json' in retry_prompt
+    assert initial_problem in retry_prompt and 'This is the only retry' in retry_prompt
     audits=len([c for c in recorded if c['method']=='thread/start'])-1
-    if retry_fixes:
+    if retry_result == 'accepted':
         assert graph['verification']['failure'] is None and 'stopped' not in graph['verification'] and audits==2
         assert [c['id'] for c in graph['claims']]==['C1','C2'] and graph['claims'][0]['text'].startswith('Revised')
     else:
         # The round still fails: the claim the audit passed stays supported; only the flagged one is withheld.
-        failure='ValueError: '+problem+'W1-r001-figure9'
+        failure = 'ValueError: ' + final_problem
         assert (graph['verification']['failure'],correction['status'],audits)==(failure,'failed',1)
         assert graph['verification']['stopped']=={'kind':'correction','round':1,'status':'failed','audit_round':0,'changed_inputs':[]}
         assert [c['id'] for c in graph['claims']]==['C2'] and [r['claim']['id'] for r in graph['withheld_claims']]==['C1']
@@ -1120,10 +1141,12 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry_naming_i
         assert corrections.stopped_text(graph['verification']) in exported['result']['limitations']
     run_dashboard(root,graph,r'''
 const html=verificationHtml(graph);
-assert.match(html,/Correction round 1 · Canary could not accept the first response\. Correction response rejected: C1 cites passage IDs that are not source passages of this run: W1-r001-table5\. The same session was asked once to fix it;/);
+const retry=graph.claim_revisions.find(r=>r.kind==='correction').receipt.response_retry;
+assert.ok(html.includes('Correction round 1 · Canary could not accept the first response. ' + retry.problem + '. The same session was asked once to fix it;'));
+assert.match(verificationHtml({verification_progress:{phase:'correction',round:1}}), /requires a decision for every flagged claim/);
 if(graph.verification.failure){
  assert.match(html,/Correction round 1 did not finish\. Only claims audit round 0 passed, unchanged since, stay active; every other claim was withheld\./);
- assert.match(html,/the round then stopped: ValueError: Correction response rejected: C1 cites passage IDs that are not source passages of this run: W1-r001-figure9/);
+ assert.ok(html.includes('the round then stopped: ' + graph.verification.failure));
  assert.match(withheldClaimsHtml(graph),/C1 · withheld/);
 } else assert.match(html,/its corrected response was accepted\./);
 ''')
