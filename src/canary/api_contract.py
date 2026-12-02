@@ -180,6 +180,7 @@ def schemas():
     receipt['properties']['writable_output_directory'] = dict(S, description=(
         'Configured verification output directory relative to the run. The native session can read frozen inputs '
         'and write within this directory. Absent for research and historical receipts.'))
+    receipt['properties']['startup_error']['description'] = 'Why the original research session could not be continued.'
     receipt['properties']['stream_resumes']['description'] = (
         'Terminal native stream interruptions in this correction round. Canary resumes the same native thread, model '
         'and account within the original round deadline. resumed records whether a new turn started.')
@@ -281,7 +282,8 @@ def schemas():
         'WithheldClaim':obj({'evidence':arr(O),'claim':ref('RecordedClaim'),'status':S,'reason':S,'final_check':O}, ['claim','status','reason'],closed=False),
         'ClaimRevision':obj({'round':I,'kind':{'enum':['research','audit','correction']},
             'investigation':O,'payload':O,'audit':O,'responses':arr(O),
-            'receipt':obj({'stream_resumes':receipt['properties']['stream_resumes']},closed=False),
+            'receipt':obj({field:receipt['properties'][field]
+                for field in ('startup_error', 'stream_resumes')},closed=False),
             'status':S,'failure':S,'claim_ids':arr(S),'response_text':nullable(S),
             'restored_inputs':dict(arr(obj({'path':S,'session_version':nullable(S)},['path','session_version'])),
                 description='Research records this session rewrote, removed or added that Canary put back before anything '
