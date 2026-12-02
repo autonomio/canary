@@ -64,7 +64,7 @@ def default_response(cwd, shape):
  props=shape.get('properties',{})
  if 'executive_summary' not in props:
   return {'marker':cwd.name,'value':17}
- return dict.fromkeys(props,[]) | {'scope_note':'Synthetic run with no findings.','clarification':None}
+ return dict.fromkeys(shape['required'],[]) | {'scope_note':'Synthetic run with no findings.','clarification':None}
 
 def receipt_file(shape):
  props=shape.get('properties',{})
