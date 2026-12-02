@@ -290,11 +290,56 @@ def test_correction_keeps_recorded_relationships_during_an_unrelated_revision(tm
 
     investigation['evidence'][0]['premise_claim_ids'] = []
     investigation['claim_links'] = []
-    with pytest.raises(ValueError, match=r'C2 → C1'):
+    expected = 'premise C2 from evidence E1' if kind == 'premise' else 'claim link L1'
+    with pytest.raises(ValueError, match=expected):
         corrections.apply(payload, audit, revised)
 
     audit['claim_checks'][0]['issue_types'] = ['claim_relationship']
+    with pytest.raises(ValueError, match=expected):
+        corrections.apply(payload, audit, revised)
+
+    repair = {'evidence_id': 'E1', 'premise_claim_id': 'C2'} if kind == 'premise' else {'claim_link_id': 'L1'}
+    audit['claim_checks'][0]['relationship_repairs'] = [repair]
     corrections.apply(payload, audit, revised)
+    bound = audit_validation.bind(payload, audit)
+    assert bound['claim_checks'][0]['relationship_repairs'] == [repair]
+    graph = {'claim_revisions': [{'round': 0, 'kind': 'audit', 'audit': bound}]}
+    label = 'Evidence E1 · premise C2' if kind == 'premise' else 'Claim link L1'
+    run_dashboard(tmp_path, graph, f"assert.ok(claimHistoryHtml(graph,'C1').includes({json.dumps(label)}));")
+
+
+@pytest.mark.parametrize('case', ['unrelated_repair', 'shared_pair', 'coupling_evidence', 'duplicate_pair'])
+def test_correction_preserves_each_relationship_record(tmp_path, case):
+    _, _, audit = two_claims(tmp_path)
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['evidence'].extend([
+        dict(raw['evidence'][0], id='E2', premise_claim_ids=['C2']),
+        dict(raw['evidence'][0], id='E3', premise_claim_ids=['C2']),
+    ])
+    raw['claim_links'] = [
+        {'id': identifier, 'from_claim_id': 'C2', 'to_claim_id': 'C1', 'kind': 'coupling',
+         'spec': 'structural:moderate:balanced', 'reason': f'Source rationale from {packet}.',
+         'uncertainty': raw['claims'][0]['uncertainty'], 'evidence_ids': [packet]}
+        for identifier, packet in [('L1', 'E2'), ('L2', 'E3')]
+    ]
+    if case != 'coupling_evidence':
+        raw['claims'][0]['evidence_ids'] += ['E2', 'E3']
+    payload = engine.bind_payload(tmp_path, investigation=raw)
+    revised = response(payload)
+    proposed = revised['investigation']
+    if case in ('unrelated_repair', 'duplicate_pair'):
+        if case == 'unrelated_repair':
+            audit['claim_checks'][0].update(issue_types=['claim_relationship'],
+                                            relationship_repairs=[{'claim_link_id': 'L1'}])
+            proposed['claim_links'].clear()
+        else:
+            proposed['claim_links'].pop()
+        expected = 'claim link L2'
+    else:
+        proposed['evidence'][1]['premise_claim_ids'] = []
+        expected = 'premise C2 from evidence E2'
+    with pytest.raises(ValueError, match=expected):
+        corrections.apply(payload, audit, revised)
 
 
 @pytest.mark.parametrize('direct_binding', [False, True], ids=['link-only', 'also-claim'])
@@ -327,7 +372,7 @@ def test_withdrawal_preserves_premises_only_for_surviving_bindings(tmp_path, dir
     if direct_binding:
         evidence = investigation['evidence'][-1]
         evidence['premise_claim_ids'] = []
-        with pytest.raises(ValueError, match='premise C2 → C3 from evidence E4'):
+        with pytest.raises(ValueError, match='premise C2 from evidence E4'):
             corrections.apply(payload, audit, revised)
         evidence['premise_claim_ids'] = ['C2']
     else:

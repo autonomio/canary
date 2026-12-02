@@ -770,25 +770,31 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     audit_case = _audit_record(audit)
     if audit_case.get("standard_version"):
         from .audit_validation import current, snapshot, matches_investigation
-        from .corrections import audit_basis
+        from .corrections import audit_basis, project_summary
         checked_payload = audit_basis(payload)
         current_claims = {c["id"]: c for c in investigation.get("claims", [])}
         originals = {c["id"]: c for c in checked_payload.get("claims", [])} if payload.get("verification") else {}
         inputs_changed = not matches_investigation(payload, investigation)
+        if payload.get("verification") and audit_case["standard_version"] >= 2:
+            summary, _ = project_summary(checked_payload, audit_case, payload.get("claim_revisions", []), current_claims)
+            if graph["executive_summary"] != summary:
+                inputs_changed = True
+                graph["executive_summary"] = []
+                graph["caveats"] = [*graph["caveats"], "Saved executive summary differs from its audited projection."]
         checked_ids = {c.get("claim_id") for c in _rows(audit_case.get("claim_checks"))}
         stale = inputs_changed or bool(current_claims.keys() - checked_ids)
         verified_checks = []
         for check in _rows(audit_case.get("claim_checks")):
             claim = current_claims.get(check.get("claim_id"))
             if inputs_changed or claim is not None and not current(
-                    checked_payload, claim, check, original=originals.get(claim["id"])):
+                    checked_payload, claim, check, original=originals.get(claim["id"]), audit=audit_case):
                 check = dict(check, assessment="not_checked",
                     reason="Scientific inputs changed since this verdict; a fresh audit is required.")
                 stale = True
             verified_checks.append(check)
         audit_case = dict(audit_case, claim_checks=verified_checks,
             audit_complete=audit_case.get("audit_complete", False) and not stale)
-        if inputs_changed or snapshot(checked_payload) != audit_case.get("snapshot_sha256"):
+        if inputs_changed or snapshot(checked_payload, audit=audit_case) != audit_case.get("snapshot_sha256"):
             audit_case["evidence_checks"] = [dict(check, assessment="unknown",
                 validation_issue="Scientific inputs changed since the independence assessment")
                 for check in audit_case.get("evidence_checks", [])]

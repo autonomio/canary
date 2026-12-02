@@ -9,18 +9,20 @@ import jsonschema
 
 from .research_spec import digest
 
-STANDARD_VERSION = 1
+STANDARD_VERSION = 2
 # Deliberately broad: a shared record edit invalidates every dependent judgment.
 SNAPSHOT_FIELDS = ('claims', 'evidence', 'study_results', 'references', 'contradictions',
                    'gaps', 'residue', 'claim_links', 'question_plan', 'selection', 'reviewed_papers',
-                   'coverage', 'coverage_map', 'accounting', 'mechanical_audit', 'claim_review_checks')
+                   'coverage', 'coverage_map', 'accounting', 'mechanical_audit', 'claim_review_checks', 'executive_summary')
 
 
 RECORDED_FIELDS = ('studies', 'syntheses')
 
 
-def snapshot(payload):
+def snapshot(payload, *, audit=None):
     value = {field: payload.get(field) for field in SNAPSHOT_FIELDS}
+    if audit is not None and audit.get('standard_version', 1) < 2:
+        value.pop('executive_summary')
     value.update({field: payload[field] for field in RECORDED_FIELDS if field in payload})
     if isinstance(value.get('mechanical_audit'), dict):
         value['mechanical_audit'] = {k: v for k, v in value['mechanical_audit'].items() if k != 'at'}
@@ -31,8 +33,8 @@ def statement_hash(claim):
     return hashlib.sha256(claim['text'].encode('utf-8')).hexdigest()
 
 
-def claim_hash(payload, claim):
-    return digest({'snapshot_sha256': snapshot(payload), 'claim': claim})
+def claim_hash(payload, claim, *, audit=None):
+    return digest({'snapshot_sha256': snapshot(payload, audit=audit), 'claim': claim})
 
 
 def projected_claim(claim, check):
@@ -46,13 +48,13 @@ def projected_claim(claim, check):
     return claim
 
 
-def current(payload, claim, check, *, original=None):
+def current(payload, claim, check, *, original=None, audit=None):
     if original is not None:
         if claim != projected_claim(original, check):
             return False
         claim = original
     return (check.get('statement_sha256') == statement_hash(claim) and
-            check.get('claim_snapshot_sha256') == claim_hash(payload, claim))
+            check.get('claim_snapshot_sha256') == claim_hash(payload, claim, audit=audit))
 
 
 
@@ -124,7 +126,8 @@ def bind(payload, raw, *, passages=()):
     passages = {p['id']: p for p in [*passages, *(p for e in evidence for p in e.get('verbatims', [])),
         *(p for r in payload.get('study_results', []) for f in r.get('fields', {}).values() if f for p in f.get('verbatims', []))]}
     checks = [dict(c, uncertainty_review=c.get('uncertainty_review', unassessed()),
-        independence_evidence_ids=c.get('independence_evidence_ids', []))
+        independence_evidence_ids=c.get('independence_evidence_ids', []),
+        relationship_repairs=c.get('relationship_repairs', []))
         for c in rows(audit.get('claim_checks')) if isinstance(c, dict) and isinstance(c.get('claim_id'), str)]
     counts = Counter(c.get('claim_id') for c in checks)
     claim_counts = Counter(c['id'] for c in claims)

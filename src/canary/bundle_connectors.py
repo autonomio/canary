@@ -249,7 +249,7 @@ def verified_export(result, payload):
     metadata = result['method_metadata']
     mapping = metadata['id_map']
     audit = payload['independent_audit']
-    current = audit_validation.snapshot(audit_basis(payload)) == audit.get('snapshot_sha256')
+    current = audit_validation.snapshot(audit_basis(payload), audit=audit) == audit.get('snapshot_sha256')
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
     for source in result['sources']:
         if isinstance(source.get('uri'), str) and source['uri'].startswith('10.'):
