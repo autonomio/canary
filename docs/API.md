@@ -376,6 +376,16 @@ match's status and basis, and, for a trial registry record, the registry's recru
 quotation under **Claims and supporting passages** carries `document`, naming the copy it was
 read from.
 
+The appendix's `studies` field gives each study with every report matched to it: the report's
+kind (registration, protocol, interim, primary, follow-up, secondary analysis or other), the
+match status (confirmed, uncertain or disputed), its basis and the quoted passages. What a study
+shares with another, such as participants or a dataset, is listed apart from the reports that
+identify it. A decision with subject ID `study-match:W123` records a person's resolution: its
+judgement names the study the report belongs to, or `separate` to split it into its own study,
+and its reason is kept. The current resolution is applied when the appendix is read, the report's
+match becomes confirmed, and the study notes who resolved it, when, why and what the match was
+before. Disagreeing current resolutions mark the match disputed.
+
 **Reviewer roles** names who or what screened the records, checked the full reports,
 extracted data and assessed bias, and whether anyone tried to confirm missing data with
 study authors. To record a person's part in one of these steps, submit a review decision

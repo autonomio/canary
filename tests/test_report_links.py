@@ -1,3 +1,5 @@
+import copy
+
 from canary import methods
 from canary.report_links import copy_read, describe, reports
 
@@ -23,9 +25,16 @@ def graph():
                     reference('W2', 'https://mirror.example.org/paper.pdf', [PUBLISHER]),
                     reference('NCT01234567', 'https://clinicaltrials.gov/study/NCT01234567', adapter='clinicaltrials',
                               source_metadata=dict(study_status='RECRUITING'))],
-        studies=[dict(id='S1', reports=[dict(reference_id='W1', match='confirmed', basis='Same registration number.'),
-                                        dict(reference_id='NCT01234567', match='confirmed', basis='Registration.')])],
-        passages=[dict(id='W1:p1', source_id='W1'), dict(id='W2:p4', source_id='W2')],
+        studies=[dict(id='S1', citation='Lee 2020 trial', subject='participants',
+                      reports=[dict(reference_id='W1', kind='primary', status='confirmed', basis='Same registration number.',
+                                    passage_ids=['W1:p1']),
+                               dict(reference_id='NCT01234567', kind='registration', status='confirmed', basis='Registration.')],
+                      shared_with=[dict(study_id='S2', shares='participants', status='uncertain',
+                                        basis='Same clinic and recruitment years.', passage_ids=['W2:p4'])]),
+                 dict(id='S2', subject='participants', reports=[dict(reference_id='W2', kind='follow_up', status='uncertain',
+                                                                      basis='Same first author.')])],
+        passages=[dict(id='W1:p1', source_id='W1', text='Caffeine raised power.'),
+                  dict(id='W2:p4', source_id='W2', text='No change in sprint time.')],
         evidence=[dict(id='E1', paragraph_id='W1:p1', quote='Caffeine raised power.'),
                   dict(id='E2', paragraph_id='W2:p4', quote='No change in sprint time.')],
         claims=[dict(id='C1', text='Caffeine helps.', evidence_ids=['E1', 'E2'])])
@@ -45,14 +54,15 @@ def test_reports_keep_record_copy_and_study_apart_and_flag_ongoing_registry_stud
     linked = reports(graph())
     assert linked['W1']['copy']['record'] == 'https://openalex.org/W1'
     assert linked['W1']['studies'] == [dict(study_id='S1', match='confirmed', basis='Same registration number.')]
-    assert linked['W2']['studies'] == [] and linked['NCT01234567']['ongoing']
+    assert linked['W2']['studies'] == [dict(study_id='S2', match='uncertain', basis='Same first author.')]
+    assert linked['NCT01234567']['ongoing'] and linked['NCT01234567']['studies'][0]['study_id'] == 'S1'
     texts = {e['label']: e['text'] for e in methods.report_entries(linked)}
     assert texts['Ongoing registry studies'] == 'NCT01234567.'
     assert texts['W1 · report read'].splitlines() == [
         'Database record: https://openalex.org/W1',
         'Copy read: W1, accepted manuscript in Europe PMC, read from www.ebi.ac.uk/europepmc/webservices/rest/PMC123/fullTextXML',
         'File SHA-256: ' + 'b' * 64, 'Text SHA-256: ' + 't' * 64, 'Study S1: match confirmed. Same registration number.']
-    assert texts['W2 · report read'].endswith('No study was recorded for this report.')
+    assert texts['W2 · report read'].endswith('Study S2: match uncertain. Same first author.')
     assert texts['NCT01234567 · report read'].endswith('Registry status: RECRUITING, still under way')
 
 
@@ -69,3 +79,64 @@ def test_the_appendix_saves_the_report_links_and_lists_them(tmp_path):
     assert set(appendix['reports']) == {'W1', 'W2', 'NCT01234567'}
     section = next(s for s in appendix['sections'] if s['title'] == 'Reports and studies')
     assert [e['label'] for e in section['entries']][:2] == ['Ongoing registry studies', 'W1 · report read']
+
+
+def decision(identifier, report, judgement, reason, name='A. Lee', status='accepted'):
+    person = {'kind': 'person', 'name': name, 'role': 'reviewer', 'identity': 'self_declared'}
+    return dict(id=identifier, replaces=None, recorded_at='2026-12-02T09:00:00+00:00', decision=dict(
+        subject=report, subject_id='study-match:' + report, judgement=judgement, status=status, reason=reason,
+        evidence=['Methods'], proposed_by=None, decided_by=person, checked_by=None))
+
+
+def entries_of(appendix):
+    return {e['label']: e for s in appendix['sections'] if s['title'] == 'Reports and studies' for e in s['entries']}
+
+
+def test_each_study_gives_the_evidence_for_its_reports_and_shared_subjects_apart(tmp_path):
+    appendix = methods.report(dict(answer=graph()), tmp_path)
+    study = entries_of(appendix)['S1 · study']
+    assert study['text'].splitlines() == ['Lee 2020 trial', 'Report W1 (primary report): match confirmed. Same registration number.',
+                                          'Report NCT01234567 (registration): match confirmed. Registration.']
+    assert [p['text'] for p in study['passages']] == ['Caffeine raised power.']
+    shared = entries_of(appendix)['S1 · shares participants with S2']
+    assert shared['text'] == 'Status: uncertain. Same clinic and recruitment years.'
+    assert appendix['studies']['S2']['reports'][0]['kind'] == 'follow_up'
+
+
+def test_a_recorded_decision_joins_or_splits_a_report_and_keeps_the_earlier_match(tmp_path):
+    saved = methods.report(dict(answer=graph()), tmp_path)
+    joined = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W2', 'S1', 'The follow-up reports the same 40 riders.')])
+    assert 'S2' not in joined['studies'] and [m['reference_id'] for m in joined['studies']['S1']['reports']] == ['W1', 'NCT01234567', 'W2']
+    assert joined['reports']['W2']['studies'] == [dict(study_id='S1', match='confirmed', basis='The follow-up reports the same 40 riders.')]
+    text = entries_of(joined)['S1 · study']['text']
+    assert ('Joined W2 to study S1 by A. Lee, reviewer (self-declared), recorded 2026-12-02T09:00:00+00:00: '
+            'The follow-up reports the same 40 riders. Before: study S2, match uncertain.') in text.splitlines()
+    split = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W1', 'separate', 'Different riders.')])
+    assert [m['reference_id'] for m in split['studies']['W1']['reports']] == ['W1']
+    assert 'Split W1 into its own study' in entries_of(split)['S1 · study']['text']
+    disputed = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W2', 'S1', 'Same riders.'),
+                                                          decision('e2', 'W2', 'separate', 'Different years.', name='B. Ortiz')])
+    assert disputed['studies']['S2']['reports'][0]['match'] == 'disputed'
+    assert 'Recorded decisions on W2 disagree: S1 by A. Lee' in entries_of(disputed)['S2 · study']['text']
+    rejected = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W2', 'S1', 'Same riders.', status='rejected')])
+    assert rejected['studies'] == saved['studies']
+
+
+def test_a_join_retires_shares_with_the_emptied_study_and_a_dispute_lands_on_an_unlinked_report(tmp_path):
+    saved = methods.report(dict(answer=graph()), tmp_path)
+    joined = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W2', 'S1', 'Same riders.')])
+    assert joined['studies']['S1']['shared_with'] == []
+    labels = entries_of(joined)
+    assert 'S1 · shares participants with S2' not in labels
+    assert ("The participants shared with S2 are no longer a separate link: S2's reports were joined to S1."
+            in labels['S1 · study']['text'])
+    data = graph()
+    data['studies'].append(dict(id='S3', subject='participants', reports=[dict(reference_id='W9', kind='primary', status='confirmed')]))
+    data['studies'][0]['shared_with'].append(dict(study_id='S2', shares='datasets', status='confirmed', basis='', passage_ids=[]))
+    moved = methods.with_history(copy.deepcopy(methods.report(dict(answer=data), tmp_path)),
+                                 [decision('e1', 'W2', 'S3', 'Same dataset as the W9 cohort.')])
+    assert {link['study_id'] for link in moved['studies']['S1']['shared_with']} == {'S3'}
+    disputed = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W7', 'S1', 'Same riders.'),
+                                                          decision('e2', 'W7', 'separate', 'Different years.', name='B. Ortiz')])
+    assert disputed['studies']['W7']['reports'][0]['match'] == 'disputed'
+    assert 'Recorded decisions on W7 disagree' in entries_of(disputed)['W7 · study']['text']

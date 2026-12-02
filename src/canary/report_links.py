@@ -20,10 +20,40 @@ class Copy(TypedDict):
     body_sha256: str | None
 
 
+class Quote(TypedDict):
+    source: str
+    text: str
+
+
 class StudyLink(TypedDict):
     study_id: str
     match: str | None
     basis: str | None
+
+
+class Member(TypedDict):
+    reference_id: str
+    kind: str | None
+    match: str | None
+    basis: str | None
+    passages: list[Quote]
+
+
+class Shared(TypedDict):
+    study_id: str
+    shares: str | None
+    status: str | None
+    basis: str | None
+    passages: list[Quote]
+
+
+class Study(TypedDict):
+    id: str
+    citation: str | None
+    subject: str | None
+    reports: list[Member]
+    shared_with: list[Shared]
+    resolutions: list[str]
 
 
 class Report(TypedDict):
@@ -101,7 +131,7 @@ def reports(graph: dict) -> dict[str, Report]:
         for report in _dicts(study.get('reports')):
             if isinstance(report.get('reference_id'), str):
                 links.setdefault(report['reference_id'], []).append(StudyLink(
-                    study_id=str(study.get('id')), match=report.get('match'), basis=report.get('basis')))
+                    study_id=str(study.get('id')), match=report.get('status'), basis=report.get('basis')))
     result = {}
     for reference in _dicts(graph.get('references')):
         if not isinstance(reference.get('id'), str):
@@ -122,3 +152,24 @@ def describe(copy: Copy) -> str:
     version = VERSIONS.get(copy['version'], 'version not stated')
     host = f" in {copy['host']}" if copy['host'] else ''
     return f"{copy['reference_id']}, {version}{host}, read from {where}"
+
+
+def _quotes(ids: object, texts: dict[str, str]) -> list[Quote]:
+    return [Quote(source=pid, text=texts[pid]) for pid in ids if isinstance(pid, str) and pid in texts] \
+        if isinstance(ids, list) else []
+
+
+def studies(graph: dict) -> dict[str, Study]:
+    """Each study with the evidence for every report matched to it and for what it shares with other studies."""
+    texts = {p['id']: p['text'] for p in _dicts(graph.get('passages')) if isinstance(p.get('id'), str) and isinstance(p.get('text'), str)}
+    result = {}
+    for study in _dicts(graph.get('studies')):
+        result[str(study.get('id'))] = Study(
+            id=str(study.get('id')), citation=study.get('citation'), subject=study.get('subject'),
+            reports=[Member(reference_id=str(r.get('reference_id')), kind=r.get('kind'), match=r.get('status'), basis=r.get('basis'),
+                            passages=_quotes(r.get('passage_ids'), texts)) for r in _dicts(study.get('reports'))],
+            shared_with=[Shared(study_id=str(link.get('study_id')), shares=link.get('shares'), status=link.get('status'),
+                                basis=link.get('basis'), passages=_quotes(link.get('passage_ids'), texts))
+                         for link in _dicts(study.get('shared_with'))],
+            resolutions=[])
+    return result
