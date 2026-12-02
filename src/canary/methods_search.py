@@ -178,8 +178,6 @@ def searches(workspace: Path | None, progress: dict, plan: Iterable[dict] = (), 
 def _sequence(rows: list[dict]) -> list[dict]:
     """Link each round to the earlier rounds of the same search and to earlier searches with the same terms."""
     numbered = [(position, row) for position, row in enumerate(rows) if type(row['round']) is int]
-    seen = [row['round'] for _, row in numbered if any(r.get('status') == 200 for r in row['requests'])]
-    first_results = min(seen) if seen else None
     for row in rows:
         row.update(continues=None, repeats=None, added_after=None)
     for position, row in numbered:
@@ -189,6 +187,4 @@ def _sequence(rows: list[dict]) -> list[dict]:
         row['repeats'] = next((r['query_id'] for p, r in numbered
                                if (r['round'], p) < (number, position) and r['query_id'] != row['query_id']
                                and (r['source'], r['search']) == (row['source'], row['search'])), None)
-        if first_results is not None and number == min(own) > first_results:
-            row['added_after'] = first_results
     return rows

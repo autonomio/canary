@@ -289,14 +289,17 @@ and link to the corresponding decision.
 
 Open **PRISMA → Methods appendix** on the research overview, or run
 `canary methods RUN_KEY`. The API serves the same sections at
-`GET /api/runs/{key}/prisma/methods`. Each claim appears beside the passages
+`GET /api/runs/{key}/prisma/methods`; the downloaded archive's `methods-appendix.json`
+holds the same appendix, decision history included. Each claim appears beside the passages
 cited in the saved review. Reading the appendix makes no provider requests.
 
 Each search round lists the terms as proposed, the protocol version that proposed them
 and the request as Canary submitted it, with its filters and page limit. It gives the
 matches the source reported, the records retrieved, the dates of the first and last
-request and why the search stopped. A round that resumes an earlier one, a search that
-repeats another's terms and a search added after earlier results were seen say so.
+request and why the search stopped. A round that resumes an earlier one and a search that
+repeats another's terms say so. A search is marked as added after earlier results were seen
+only when a protocol amendment recorded after those results introduced it; a planned search
+that first ran late is not.
 Each screening decision names the searches and rounds that returned its record. A citation
 search lists its anchors, its date, the records it examined and the leads it found, and a
 record it listed says which anchors it cites.
@@ -310,7 +313,8 @@ for that subject with who proposed, decided and checked it. Two reviewers who de
 the same subject independently keep separate entries. A decision that settles their
 disagreement replaces one of them, and the appendix notes current decisions that
 still disagree. A proposed replacement leaves the earlier decision current until
-someone decides it. Each decision says whether software made it, software suggested it
+someone decides it, directly or by replacing the proposal. When the history records a step,
+that step's summary points to the listed items instead of reporting the step as absent. Each decision says whether software made it, software suggested it
 and a person decided, and whether a person or software checked it.
 
 The appendix counts screening sessions. A run screened by its research session alone has
@@ -322,6 +326,8 @@ unknown, because the record does not say whether either saw the other's decision
 
 Under **Automation and checks**, each session gives its tool, version, model, reasoning
 effort, prompt SHA-256 and the SHA-256 of the prompt template in `coverage_protocol.py`.
-It says whether the session made decisions, checked claims or revised them. A recorded
+It says whether the session made decisions, checked claims or revised them, or, when it
+stopped with an error or its audit produced no accepted check, what it was asked to do.
+The research session states whether the audit checked all, some or none of its claims. A recorded
 translation method states that no published Canary evaluation has tested translation,
 and names the evaluation cited for the research session.

@@ -254,13 +254,20 @@ def test_registry_and_local_receipts_keep_the_request_as_submitted(tmp_path):
     assert 'Filters: none in the request' in entries['l · local_text · Round 1']
 
 
-def test_a_search_after_an_empty_round_is_marked_as_added_later(tmp_path):
-    receipts = [dict(query_id='a', round=1, status=200, matched=0, retrieved=0),
-                dict(query_id='b', round=1, status=503),
-                dict(query_id='c', round=2, status=200, matched=3, retrieved=3)]
+def test_only_an_amendment_after_seen_results_marks_a_search_as_added_later(tmp_path):
+    from canary import methods
+    receipts = [dict(query_id='a', round=1, status=200, matched=0, retrieved=0, requested_at='2026-12-01T10:00:00+00:00'),
+                dict(query_id='b', round=1, status=429, requested_at='2026-12-01T10:00:01+00:00'),
+                dict(query_id='b', round=2, status=200, matched=2, retrieved=2, requested_at='2026-12-01T11:00:00+00:00'),
+                dict(query_id='c', round=2, status=200, matched=3, retrieved=3, requested_at='2026-12-01T11:00:01+00:00'),
+                dict(query_id='d', round=2, status=200, matched=1, retrieved=1, requested_at='2026-12-01T11:00:02+00:00')]
     (tmp_path / 'openalex-requests.json').write_text(json.dumps(receipts))
-    rows = {row['query_id']: row for row in searches(tmp_path, {'queries': {}})}
-    assert rows['c']['added_after'] == 1 and rows['a']['added_after'] is None
+    versions = [dict(recorded_at='2026-12-01T09:00:00+00:00', plan={'queries': [{'id': 'a'}, {'id': 'b'}, {'id': 'd'}]}),
+                dict(recorded_at='2026-12-01T10:30:00+00:00', plan={'queries': [{'id': 'c'}]})]
+    rows = {(row['query_id'], row['round']): row for row in methods.supplements(searches(tmp_path, {'queries': {}}), versions)}
+    assert rows['c', 2]['added_after'] == 1
+    assert rows['a', 1]['added_after'] is None and rows['b', 2]['added_after'] is None and rows['d', 2]['added_after'] is None
+    assert all(row['added_after'] is None for row in methods.supplements(searches(tmp_path, {'queries': {}}), []))
 
 
 def test_reviewer_roles_name_the_session_behind_each_step():
@@ -281,11 +288,20 @@ def test_each_session_states_its_part_and_prompt_template(tmp_path):
     for role in ('research', 'audit'):
         (tmp_path / f'{role}-prompt.txt').write_text(role)
         (tmp_path / f'{role}-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', reasoning_effort='high')))
-    entries = {e['label']: e['text'] for e in methods.automation_entries({}, {'translation_method': 'Deepl for abstracts.'}, tmp_path)}
+    checked = dict(answer=dict(audit=dict(status='complete', checked_claims=3)))
+    entries = {e['label']: e['text'] for e in methods.automation_entries(checked, {'translation_method': 'Deepl for abstracts.'}, tmp_path)}
     research, audit = entries[methods.ROLES['research']], entries[methods.ROLES['audit']]
     assert f"Prompt template SHA-256: {'f' * 64}" in research and f"Prompt template SHA-256: {'f' * 64}" in audit
     assert methods.PARTS['research'] in research and methods.AUDITED in research
     assert 'It made no screening decisions.' in audit and methods.CHECKED in audit
+    for view, line in [(dict(answer=dict(audit=dict(status='failed', checked_claims=0))), methods.UNAUDITED),
+                       (dict(answer=dict(audit=dict(status='partial', checked_claims=2))), methods.PARTLY_AUDITED)]:
+        stated = {e['label']: e['text'] for e in methods.automation_entries(view, {}, tmp_path)}
+        assert line in stated[methods.ROLES['research']].split('\n')
+        assert (methods.ATTEMPTS['audit'] in stated[methods.ROLES['audit']]) == (line == methods.UNAUDITED)
+    (tmp_path / 'audit-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', exit_code=1)))
+    stopped = {e['label']: e['text'] for e in methods.automation_entries(checked, {}, tmp_path)}
+    assert methods.ATTEMPTS['audit'] in stopped[methods.ROLES['audit']]
     assert entries['Translation'].endswith('No published Canary evaluation tested translation.')
     stale = methods.entry('Translation', 'Deepl for abstracts.\n' + methods.translation_validation('old-evaluation'))
     saved = methods.recited(dict(sections=[dict(title='Automation and checks', entries=[

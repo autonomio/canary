@@ -612,12 +612,19 @@ def test_methods_lists_each_reviewer_and_how_a_disagreement_was_resolved(tmp_pat
     fourth = decide('screening:W2', 'exclude', 'B. Ortiz', 'd', third)
     resolved = decide('screening:W2', 'include', 'C. Diaz', 'e', fourth, replaces=fourth)
     contact = decide('author-contact:S1', 'no reply', 'A. Lee', 'f', resolved)
-    decide('screening:W1', 'include', 'C. Diaz', 'g', contact, replaces=second, status='proposed')
+    proposal = decide('screening:W1', 'include', 'C. Diaz', 'g', contact, replaces=second, status='proposed')
+    kept = decide('screening:W3', 'include', 'A. Lee', 'h', proposal)
+    suggested = decide('screening:W3', 'exclude', 'C. Diaz', 'i', kept, replaces=kept, status='proposed')
+    decide('screening:W3', 'exclude', 'C. Diaz', 'j', suggested, replaces=suggested)
     compact_bundle.retain(workspace)
     report = client.get('/api/runs/review/prisma/methods').json()
+    with zipfile.ZipFile(io.BytesIO(client.get('/api/runs/review/bundle/archive').content)) as archive:
+        assert json.loads(archive.read('methods-appendix.json')) == report
     roles = {e['label']: e['text'] for s in report['sections'] if s['title'] == 'Reviewer roles' for e in s['entries']}
-    assert roles['Screening'] == 'No screening decision was recorded.'
+    assert roles['Screening'] == 'The decision history records 3 items, listed below.'
+    assert roles['Contact with study authors'] == 'The decision history records 1 item, listed below.'
     assert roles['Risk of bias'] == 'No risk-of-bias assessment was recorded.'
+    assert 'disagree' not in roles['Screening · W3'] and 'Replaced by entry' in roles['Screening · W3']
     disputed, settled = roles['Screening · W1'], roles['Screening · W2']
     assert 'decided by A. Lee, screener (self-declared)' in disputed and 'decided by B. Ortiz' in disputed
     assert 'The current decisions disagree. No resolution was recorded.' in disputed

@@ -1686,37 +1686,13 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(409, unavailable)
                     return
                 if representation == 'methods':
-                    versions = view.get('protocol_versions', [])
                     try:
                         entries = review_history.edition(workspace, store=store)['entries']
                     except review_history.ReviewStorageError:
                         raise
                     except ValueError:
                         entries = []
-                    if versions:
-                        from .review_protocol import approval_records
-                        decisions = approval_records(versions, entries)
-                        details = []
-                        for version in versions:
-                            records = [r for r in decisions if r['version'] == version['sha256']]
-                            label = f"Protocol version {version['number']}"
-                            if not any(r['decision']['status'] == 'accepted' for r in records):
-                                details.append(methods.entry(label, 'No approval recorded.'))
-                            details.append(methods.entry('Decision subject for ' + label.lower(),
-                                                         'protocol:' + version['sha256']))
-                            for record in records:
-                                decision = record['decision']
-                                actor = decision.get('decided_by') or decision.get('proposed_by') or {}
-                                details.append(methods.entry(label, f"{decision['status'].capitalize()} · "
-                                    f"{actor.get('name', 'Unknown')} · {record['recorded_at']} · {decision['reason']}"))
-                        view['sections'].append(dict(title='Protocol approval', entries=details))
-                    roles = methods.recorded_roles(entries)
-                    if roles:
-                        section = next((s for s in view['sections'] if s['title'] == 'Reviewer roles'), None)
-                        if section is None:
-                            view['sections'].append(dict(title='Reviewer roles', entries=roles))
-                        else:
-                            section['entries'].extend(roles)
+                    view = methods.with_history(view, entries)
                     self._send(200, view)
                     return
                 edition = review_history.edition(workspace, store=store)
