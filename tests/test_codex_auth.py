@@ -8,6 +8,7 @@ import threading
 import signal
 import sys
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -404,3 +405,46 @@ def test_default_http_port_accepts_browser_normalization_without_other_origins(a
             assert client.post('/api/auth/login',json={},headers={'Host':'localhost','Origin':origin}).status_code==403
     finally:
         server.server_port=actual_port
+
+@pytest.mark.parametrize('prefill', [False, True], ids=['partial_frame', 'unsent_frame'])
+def test_stop_releases_a_write_to_a_full_native_pipe(monkeypatch, prefill):
+    auth = codex_auth.CodexAuth()
+    read_fd, write_fd = os.pipe()
+    pipe = os.fdopen(write_fd, 'wb', buffering=0)
+    auth.proc = SimpleNamespace(stdin=pipe)
+    os.set_blocking(write_fd, False)
+    real_write = os.write
+    if prefill:
+        with pytest.raises(BlockingIOError):
+            while True:
+                real_write(write_fd, b'x' * 4096)
+    waiting = threading.Event()
+    dispatched = []
+    stop = threading.Event()
+
+    def watch_write(fd, value):
+        try:
+            return real_write(fd, value)
+        except BlockingIOError:
+            if fd == write_fd:
+                waiting.set()
+            raise
+
+    monkeypatch.setattr(codex_auth.os, 'write', watch_write)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            future = workers.submit(auth._rpc, 'turn/start', {'input': 'x' * 1024**2},
+                generation=auth.proc, stop=stop, on_dispatch=lambda: dispatched.append(True))
+            try:
+                assert waiting.wait(timeout=5)
+            finally:
+                stop.set()
+            with pytest.raises(codex_auth.AuthError) as error:
+                future.result(timeout=5)
+        assert error.value.code == 'codex_request_stopped'
+        assert not auth.pending
+        assert dispatched == ([] if prefill else [True])
+        assert pipe.closed is not prefill
+    finally:
+        pipe.close()
+        os.close(read_fd)

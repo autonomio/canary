@@ -151,6 +151,7 @@ class ExecutionCleanup(TypedDict, total=False):
     archived: bool
     error: str
     shared_server_stopped: bool
+    shared_server_exited: bool
 
 
 ContinuationFailure = Literal['continuation_backend_unrecorded', 'continuation_isolation_conflict',
@@ -219,10 +220,13 @@ class CodexExecution:
         self.cancelled_runs: set[str] = set()
 
     def context(self, *, stop=None):
+        return self._connection(stop=stop)[0]
+
+    def _connection(self, *, stop=None):
         with self.lock:
             if self.closing:
                 raise RuntimeError('The API-owned execution runtime is stopping')
-        return self.auth.worker_environment(stop=stop) if stop is not None else self.auth.worker_environment()
+        return self.auth.worker_connection(stop=stop)
 
     def status(self) -> ExecutionStatus:
         with self.lock:
@@ -234,8 +238,7 @@ class CodexExecution:
         with self.lock:
             correction = self.corrections.get(key) if role == 'correction' else None
         stop = correction.stopped if correction is not None else None
-        context = self.context(stop=stop)
-        generation = self.auth.proc
+        context, generation = self._connection(stop=stop)
         executable = context['CANARY_CODEX_EXECUTABLE']
         store = context['CANARY_CODEX_CREDENTIALS_STORE']
         if (resume_thread_id or expected_backend is not None) and expected_backend not in (SHARED, LEGACY):
@@ -335,6 +338,7 @@ class CodexExecution:
         with self.lock:
             if correction.stop_reason is None and time.monotonic() >= correction.deadline:
                 correction.stop_reason = 'deadline'
+                correction.stopped.set()
             correction.sealed = True
             return correction.status()
 
@@ -361,7 +365,7 @@ class CodexExecution:
             session.cancelled.set()
             session.messages.put({'method': 'canary/connectionClosed', 'params': {}})
         # The service owns this shared process, never an individual run worker.
-        self.auth.close()
+        self.auth.shutdown()
         for session in sessions:
             if session.process is not None:
                 session.interrupt()
@@ -392,6 +396,7 @@ class Session:
         self.cleanup = {}
         self.resume_thread_id = None
         self.resume_archived = True
+        self.unarchived_thread_id = None
         self.capacity_pause = None
         self.correction = None
         self.turn_may_write = False
@@ -427,6 +432,9 @@ class Session:
         # only once the transport has passed its stop and generation checks.
         self.turn_may_write = True
 
+    def _unarchive_dispatched(self):
+        self.unarchived_thread_id = self.resume_thread_id
+
     def start(self, prompt):
         if self.cancelled.is_set():
             self.exit_code = 130
@@ -461,7 +469,8 @@ class Session:
                     'filesystem': verification_filesystem(self.writable_output_directory), 'network': {'enabled': True}}})
             if self.resume_thread_id:
                 if self.resume_archived:
-                    self._rpc('thread/unarchive', {'threadId': self.resume_thread_id}, startup=True)
+                    self._rpc('thread/unarchive', {'threadId': self.resume_thread_id}, startup=True,
+                              on_dispatch=self._unarchive_dispatched)
                 params.update(threadId=self.resume_thread_id, excludeTurns=True)
             result = self._rpc('thread/resume' if self.resume_thread_id else 'thread/start', params, startup=True)
             thread_id = result['thread']['id']
@@ -481,6 +490,8 @@ class Session:
                         or sandbox.get('networkAccess') is not True):
                     raise RuntimeError('Codex did not preserve the verification output sandbox')
             with self.auth.rpc_lock:
+                if self.auth.proc is not self.generation:
+                    raise AuthError('The Codex execution connection was replaced.')
                 self.auth.listeners[self.thread_id] = self._receive
             if self.cancelled.is_set():
                 self.exit_code = 130
@@ -512,9 +523,9 @@ class Session:
             if 'id' in message and method:
                 # Auto-review normally resolves approvals natively. Never leave a
                 # scientific turn waiting for an unimplemented interactive client.
-                with self.auth.rpc_lock:
-                    self.auth._write({'id': message['id'], 'error': {
-                        'code': -32601, 'message': 'Canary cannot answer this interactive Codex request'}})
+                self.auth._write({'id': message['id'], 'error': {
+                    'code': -32601, 'message': 'Canary cannot answer this interactive Codex request'}},
+                    generation=self.generation, stop=self.correction.stopped if self.correction else None)
                 self.interrupt()
                 yield json.dumps({'type': 'error', 'message': 'Scientific session requested unsupported interaction'}) + '\n'
             elif method == 'canary/connectionClosed':
@@ -563,25 +574,26 @@ class Session:
         return self.exit_code if self.exit_code is not None else 130 if self.cancelled.is_set() else 1
 
     def archive(self):
-        # Once per session: a role paused for capacity archives before its receipt does.
-        if self.backend == SHARED and self.thread_id and not self.cleanup:
+        # A stopped resume can leave the original thread open before returning its ID.
+        thread_id = self.thread_id or self.unarchived_thread_id
+        if self.backend == SHARED and thread_id and not self.cleanup:
             try:
                 stopping = self.correction and (self.turn_may_write or self.correction.stopped.is_set())
-                self._rpc('thread/archive', {'threadId': self.thread_id}, startup=not stopping,
+                self._rpc('thread/archive', {'threadId': thread_id}, startup=not stopping,
                           timeout=CORRECTION_STOP_GRACE_SECONDS if stopping else None)
-                self.cleanup = {'archived': True}
+                cleanup = {'archived': True}
             except AuthError:
-                self.cleanup = {'archived': False, 'error': 'Native thread archival unavailable'}
-            finally:
-                # Archival can acknowledge a shutdown timeout. Only a matching turn
-                # completion or a stopped process proves that this writer is gone.
-                if self.correction and self.turn_may_write:
-                    self.auth.stop_generation(self.generation, grace=CORRECTION_STOP_GRACE_SECONDS)
-                    self.turn_may_write = False
-                    self.cleanup['shared_server_stopped'] = True
-                with self.auth.rpc_lock:
-                    if self.auth.proc is self.generation:
-                        self.auth.listeners.pop(self.thread_id, None)
+                cleanup = {'archived': False, 'error': 'Native thread archival unavailable'}
+            # Archival can acknowledge a shutdown timeout. Only a matching turn
+            # completion or a stopped process proves that this writer is gone.
+            if self.correction and self.turn_may_write:
+                signalled = self.auth.stop_generation(self.generation, grace=CORRECTION_STOP_GRACE_SECONDS)
+                self.turn_may_write = False
+                cleanup['shared_server_stopped' if signalled else 'shared_server_exited'] = True
+            with self.auth.rpc_lock:
+                if self.auth.proc is self.generation:
+                    self.auth.listeners.pop(thread_id, None)
+            self.cleanup = cleanup
         return self.cleanup
 
     def close(self):

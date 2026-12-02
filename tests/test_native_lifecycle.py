@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -22,6 +23,20 @@ def eventually(check, timeout=10):
             return result
         time.sleep(.05)
     raise AssertionError('Expected process/state transition did not complete')
+
+
+def test_native_generation_stop_never_adopts_a_reused_pid(monkeypatch):
+    auth = dashboard.CodexAuth()
+    generation = SimpleNamespace(pid=12345, poll=lambda: None, wait=lambda **kwargs: 0)
+    auth._owner = (generation, {'pid': generation.pid, 'identity': 'captured-at-spawn'})
+    monkeypatch.setattr(processes, 'identity', lambda pid: 'replacement-birth')
+
+    def unexpected_signal(*args):
+        pytest.fail('A reused PID must not receive a signal')
+
+    monkeypatch.setattr(processes.os, 'kill', unexpected_signal)
+    monkeypatch.setattr(processes.os, 'killpg', unexpected_signal)
+    assert auth.stop_generation(generation, grace=1) is False
 
 
 def test_pid_birth_mismatch_never_kills_another_process():
