@@ -72,6 +72,7 @@ def projected_evidence(payload, active, withdrawn=(), rule=PROJECTION):
     rows = payload.get("evidence") or []
     counts = Counter(e["id"] for e in rows)
     hidden = withheld_only(payload, active, withdrawn)[0] if rule >= 2 else set()
+    hidden.update((payload.get('mechanical_audit') or {}).get('evidence_issues', {}))
     return [e for e in rows if counts[e["id"]] == 1 and set(e.get("premise_claim_ids", [])) <= active
             and e["id"] not in hidden]
 
@@ -444,6 +445,8 @@ def verify_final(payload):
             raise ValueError('Active claim has missing evidence: ' + claim['id'])
         if claim.get('kind') == 'reported_finding' and not set(claim.get('study_result_ids', [])) & results:
             raise ValueError('Empirical claim has no linked study result: ' + claim['id'])
+    if evidence.keys() & (basis.get('mechanical_audit') or {}).get('evidence_issues', {}).keys():
+        raise ValueError('Active output retains evidence that failed source binding')
     if any(not set(e.get('premise_claim_ids', [])) <= active for e in evidence.values()):
         raise ValueError('Active evidence refers to a withheld premise')
     hidden_evidence, hidden_results = withheld_only(basis, active,
