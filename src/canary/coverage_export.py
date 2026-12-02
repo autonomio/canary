@@ -359,6 +359,13 @@ def render_markdown(graph: dict):
                         lines.extend([f"Provenance failure: missing {kind} {issue.get(kind + '_id')} in {key} record {row.get('id', record_index)}.", ""])
                     elif issue.get("kind") == "missing_linked_record":
                         lines.extend([f"Provenance failure: missing {issue.get('target_section')} record {issue.get('target_id')} in {key} record {row.get('id', record_index)}.", ""])
+    independence_issues = [row for row in _rows(graph.get("evidence_independence")) if row.get("validation_issue")]
+    if independence_issues:
+        lines.extend(["## Evidence independence", ""])
+        for row in independence_issues:
+            identifier = row.get("evidence_id", "unknown")
+            assessment = row.get("assessment", "unknown")
+            lines.extend([f"Evidence {identifier} · {assessment}. {row['validation_issue']}", ""])
     if graph.get("withheld_claims"):
         lines.extend(["## Withheld claims", "", "Retained for inspection; excluded from active output.", ""])
         for record in graph["withheld_claims"]:

@@ -134,6 +134,7 @@ def schemas():
         'withheld_evidence':dict(arr(O),description='Evidence records used only by withheld or withdrawn claims; excluded from active evidence.'),
         'claim_review_checks':arr(ref('ClaimReviewCheck')),
         'source_checks':arr(ref('RecordedSourceCheck')), 'evidence_independence':arr(ref('EvidenceIndependence'))},closed=False)
+    evidence_check = protocol.audit_schema()['properties']['evidence_checks']['items']
     research = obj({'kind':S,'answer':ref('Findings'),'run':O,'peer_review':O,'query_net':ref('QueryNet'),
         'access':O,'profile':obj({'progress':obj({'updated_at':S,'findings_updated_at':nullable(S),
             'findings_refreshed':B,'final_refresh':B},closed=False)},closed=False),
@@ -278,11 +279,13 @@ def schemas():
             'claim_ids':arr(S),'blocking':B,'message':S}, ['kind','claim_ids','blocking','message']),
         'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'issue_types':audit_issue_types,
             'statement_sha256':S,'claim_snapshot_sha256':S,'validation_issues':arr(S),
+            'independence_evidence_ids':arr(S),
             'uncertainty_review':ref('RecordedUncertaintyReview')}, ['claim_id'], closed=False),
-        'EvidenceIndependence':dict(protocol.audit_schema()['properties']['evidence_checks']['items'], additionalProperties=True),
+        'EvidenceIndependence':dict(evidence_check, additionalProperties=True,
+            properties={**evidence_check['properties'], 'validation_issue':S}),
         'UncertaintyReview':protocol.uncertainty_review_schema(),
         'RecordedSourceCheck':obj({'claim_id':S,'assessment':S,'reason':S,'paragraph_ids':arr(S),
-            'issue_types':audit_issue_types,
+            'issue_types':audit_issue_types,'independence_evidence_ids':arr(S),
             'uncertainty_review':ref('RecordedUncertaintyReview')},['claim_id'],closed=False),
         'RecordedUncertaintyReview':obj({**protocol.uncertainty_review_schema()['properties'],
             'status':{'type':'string','enum':['assessed','not_assessed']},

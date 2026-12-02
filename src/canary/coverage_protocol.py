@@ -314,7 +314,7 @@ PRESENTATION_ISSUE_TYPES = ("presentation_citation_metadata", "presentation_cita
 
 AUDIT_ISSUE_TYPES = ("missing_scope", "unresolved_reference", "compound", "overstatement", "causal_wording",
                      "wrong_endpoint", "wrong_denominator", "misattribution", "source_version_mismatch",
-                     "claim_relationship", "other", *PRESENTATION_ISSUE_TYPES)
+                     "claim_relationship", "unsupported_independence", "other", *PRESENTATION_ISSUE_TYPES)
 
 
 def clarification_schema():
@@ -336,7 +336,8 @@ def audit_schema():
     return obj({
         "claim_checks": arr(obj({"claim_id": S, "assessment": enum("supported", "correction_needed", "unresolved", "not_checked"),
             "reason": S, "passage_ids": SS, "reference_ids": SS, "context_checked": SS,
-            "issue_types": arr(enum(*AUDIT_ISSUE_TYPES)), "uncertainty_review": uncertainty_review_schema()})),
+            "issue_types": arr(enum(*AUDIT_ISSUE_TYPES)), "independence_evidence_ids": SS,
+            "uncertainty_review": uncertainty_review_schema()})),
         "evidence_checks": arr(obj({"evidence_id": S, "assessment": enum("independent", "same_study_family", "unknown"),
             "reason": S, "reference_ids": SS, "passage_ids": SS, "study_family_ids": SS, "family_basis": S})),
         "findings": arr(obj({"id": S, "severity": enum("material", "minor", "uncertain"),
@@ -536,6 +537,7 @@ Record presentation requests in claim_checks. Reserve material findings for defe
 Return one evidence_checks entry per evidence ID. Judge evidence independence from inspected study-family/ancestry facts, never from URL differences, source counts or this audit's separate session.
 Record the study-family identifiers and source-based family_basis. Use unknown when independence cannot be established; same_study_family when evidence reuses the same underlying study.
 Independent requires inspected, addressable original-source evidence and a reason explaining independence from the other evidence supporting the claim. Do not equate independent with true or high quality.
+For each claim_check, list the claim's linked evidence IDs needed to establish independent study families in independence_evidence_ids. Use [] when the proposition does not rely on independence, such as a finding attributed to one study. A claim asserting replication across independent studies needs verified distinct study families. If the required independence is unverified, use correction_needed and unsupported_independence, naming the evidence and missing family basis. Assess source support separately from independence and from the uncertainty grade.
 Read claim_review_checks in audit-input.json. Missing linked study results are structural failures to correct.
 Context wording and possible duplicate checks are review cues, not semantic verdicts. Resolve them against the sources; do not mechanically reject or merge claims.
 Audit claim_links and evidence premise_claim_ids for source support, direction, scope and dependencies. For each claim, trace which other claims, if any, its reasoning relies on. Check for omitted relationships even when both arrays are empty.
