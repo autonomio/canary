@@ -309,12 +309,28 @@ def test_each_session_states_its_part_and_prompt_template(tmp_path):
         (rounds / 'rounds' / number / 'audit-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', exit_code=0)))
     (rounds / 'research-prompt.txt').write_text('research')
     (rounds / 'research-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', exit_code=0)))
+    checks = dict(claim_checks=[dict(claim_id='C1', assessment='supported')])
     history = dict(answer=dict(audit=dict(status='failed', checked_claims=0), claim_revisions=[
-        dict(round=0, kind='audit', audit={}), dict(round=1, kind='audit', status='failed')]))
+        dict(round=0, kind='audit', audit=checks), dict(round=1, kind='audit', status='failed')]))
     by_round = {e['label']: e['text'] for e in methods.automation_entries(history, {}, rounds)}
     assert methods.EARLIER_AUDITED in by_round[methods.ROLES['research']].split('\n')
     assert methods.PARTS['audit'] in by_round[methods.ROLES['audit'] + ' · Round 0']
     assert methods.ATTEMPTS['audit'] in by_round[methods.ROLES['audit'] + ' · Round 1']
+    unchecked = dict(claim_checks=[dict(claim_id='C1', assessment='not_checked')])
+    for revisions in ([dict(round=0, kind='audit', audit=unchecked), dict(round=1, kind='audit', status='failed')],
+                      [dict(round=0, kind='audit', audit=checks)]):
+        history['answer']['claim_revisions'] = revisions
+        empty = {e['label']: e['text'] for e in methods.automation_entries(history, {}, rounds)}
+        assert methods.UNAUDITED in empty[methods.ROLES['research']].split('\n')
+    history['answer']['claim_revisions'] = [dict(round=0, kind='audit', audit=unchecked)]
+    assert methods.ATTEMPTS['audit'] in {e['label']: e['text'] for e in methods.automation_entries(
+        history, {}, rounds)}[methods.ROLES['audit'] + ' · Round 0']
+    (rounds / 'rounds' / '001' / 'correction-prompt.txt').write_text('correction')
+    (rounds / 'rounds' / '001' / 'correction-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', exit_code=0)))
+    for responses, part in (([], methods.ATTEMPTS), ([dict(claim_id='C1', action='revise')], methods.PARTS)):
+        history['answer']['claim_revisions'] = [dict(round=1, kind='correction', responses=responses)]
+        assert part['correction'] in {e['label']: e['text'] for e in methods.automation_entries(
+            history, {}, rounds)}[methods.ROLES['correction'] + ' · Round 1']
     assert entries['Translation'].endswith('No published Canary evaluation tested translation.')
     stale = methods.entry('Translation', 'Deepl for abstracts.\n' + methods.translation_validation('old-evaluation'))
     saved = methods.recited(dict(sections=[dict(title='Automation and checks', entries=[

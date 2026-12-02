@@ -308,6 +308,15 @@ def translation_validation(evaluation: str | None) -> str:
                            if evaluation else '')
 
 
+def _delivered(revision: dict) -> bool:
+    if revision.get('status') is not None:
+        return False
+    if revision['kind'] == 'audit':
+        return any(isinstance(check, dict) and check.get('assessment') not in (None, 'not_checked')
+                   for check in rows((revision.get('audit') or {}).get('claim_checks')))
+    return bool(rows(revision.get('responses')))
+
+
 def automation_entries(view: dict, selection: dict, workspace: Path | None) -> list[Entry]:
     """Describe the software, its prompt template and its part in each review step."""
     from .evaluation_results import configuration_from
@@ -319,9 +328,10 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
     audit = answer.get('audit') or {}
     accepted = audit.get('status') in ('complete', 'partial') and type(audit.get('checked_claims')) is int \
         and audit['checked_claims'] > 0
-    outcomes = {(r['kind'], r['round']): r.get('status') is None for r in rows(answer.get('claim_revisions'))
+    outcomes = {(r['kind'], r['round']): _delivered(r) for r in rows(answer.get('claim_revisions'))
                 if r.get('kind') in ('audit', 'correction') and type(r.get('round')) is int}
-    earlier = any(done for (kind, _), done in outcomes.items() if kind == 'audit')
+    last_audit = max((number for kind, number in outcomes if kind == 'audit'), default=None)
+    earlier = any(done for (kind, number), done in outcomes.items() if kind == 'audit' and number != last_audit)
     audited = ((AUDITED if audit['status'] == 'complete' else PARTLY_AUDITED) if accepted
                else EARLIER_AUDITED if earlier else UNAUDITED if attempted else CHECKED)
     research_evaluation = None
