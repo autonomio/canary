@@ -10,7 +10,7 @@ import stat
 from tempfile import TemporaryDirectory
 import uuid
 
-from . import audit_validation, corrections, coverage_protocol as protocol, finalization
+from . import audit_validation, corrections, coverage_protocol as protocol, finalization, jsonl
 
 # The research's coverage bookkeeping. No claim, evidence record, source or count reads it, and a correction has no
 # typed field for it. A session that changes it, as the research thread a correction continues was told to keep it,
@@ -96,7 +96,7 @@ def is_completion_receipt(path):
 
 
 def source_passages(workspace):
-    return [json.loads(line) for p in (Path(workspace)/'passages').glob('*.jsonl') for line in p.read_text().splitlines()]
+    return [row for path in (Path(workspace)/'passages').glob('*.jsonl') for row in jsonl.records(path)]
 
 
 def reviewer(workspace, number):

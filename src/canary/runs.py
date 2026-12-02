@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import jsonl
 from .processes import FINALIZATION_TIMEOUT_SECONDS
 from .runtime_paths import data_root
 
@@ -203,7 +204,7 @@ def _load_json(path: Path, default):
 def journal_events(bundle: str | Path) -> list[dict]:
     events = []
     try:
-        lines = (Path(bundle) / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+        lines = list(jsonl.lines(Path(bundle) / "journal.jsonl"))
     except OSError:
         return events
     for line in lines:
@@ -219,7 +220,7 @@ def journal_events(bundle: str | Path) -> list[dict]:
 def ops_events(bundle: str | Path) -> list[dict]:
     events = []
     try:
-        lines = (Path(bundle) / "ops.jsonl").read_text(encoding="utf-8").splitlines()
+        lines = list(jsonl.lines(Path(bundle) / "ops.jsonl"))
     except OSError:
         return events
     for line in lines:

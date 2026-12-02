@@ -14,6 +14,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import jsonl
 from .runs import answers_question, has_native_findings
 from .claim_freshness import unknown as unknown_freshness
 from .claim_uncertainty import review as uncertainty_review
@@ -457,20 +458,17 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     else:
         seen = set()
         try:
-            with (source / 'candidates.jsonl').open(encoding='utf-8') as stream:
-                for line in stream:
-                    row = json.loads(line)
-                    if isinstance(row, dict) and row.get('id'):
-                        seen.add(row['id'])
-                        if row['id'] in refs:
-                            candidates[row['id']] = row
+            for row in jsonl.records(source / 'candidates.jsonl'):
+                if isinstance(row, dict) and row.get('id'):
+                    seen.add(row['id'])
+                    if row['id'] in refs:
+                        candidates[row['id']] = row
         except (OSError, ValueError):
             pass
         candidate_count = len(seen)
     spans = {}
     for path in sorted((source / "passages").glob("*.jsonl")):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            row = json.loads(line)
+        for row in jsonl.records(path):
             if isinstance(row, dict) and row.get("id"):
                 spans[row["id"]] = row
     # Older acquisition receipts may predate a newly observed preview marker.

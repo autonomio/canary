@@ -23,13 +23,13 @@ def _read_jsonl(path: Path):
     rows = []
     if not path.exists():
         return rows
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line:
-            try:
-                rows.append(json.loads(line))
-            except ValueError:
-                pass
+    with path.open(encoding="utf-8", newline="\n") as stream:
+        for line in stream:
+            if line.strip():
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    pass
     return rows
 
 

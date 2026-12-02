@@ -36,7 +36,7 @@ from .codex_auth import AuthError
 from .codex_execution import DEFAULT_CORRECTION_SECONDS, ContinuationError, verification_cli_options
 
 from .claim_uncertainty import unassessed as unassessed_uncertainty
-from . import coverage_protocol as protocol
+from . import coverage_protocol as protocol, jsonl
 from .runtime_paths import data_root
 from .processes import FINALIZATION_TIMEOUT_SECONDS, RunCancelled, finalization_marker, stop_tree, identity, tool_receipts
 from .candidate_index import CandidateIndex, abstract_text, SOURCE_ID, WORK_ID
@@ -61,11 +61,11 @@ def write(path, value):
     temporary.replace(path)
 
 
-def immutable_bytes(path, value):
+def immutable_bytes(path, value, *, legacy_value=None):
     """An interrupted commit may finish, but different source bytes never replace it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        if path.read_bytes() != value:
+        if path.read_bytes() not in (value, legacy_value):
             raise ValueError("Existing canonical source differs: " + path.name)
         return
     temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
@@ -76,7 +76,7 @@ def immutable_bytes(path, value):
 def append(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     with _LOCK, path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(value, ensure_ascii=False) + "\n")
+        stream.write(jsonl.escape_separators(json.dumps(value, ensure_ascii=False)) + "\n")
 
 
 def event(workspace, name, **fields):
@@ -739,7 +739,11 @@ def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extra
                     passage_path = workspace / "passages" / (identifier + ".jsonl")
                     immutable_bytes(original, raw)
                     immutable_bytes(text_path, text.encode("utf-8"))
-                    immutable_bytes(passage_path, "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in canonical_passages(text, identifier)).encode("utf-8"))
+                    passages = "".join(json.dumps(row, ensure_ascii=False) + "\n"
+                                       for row in canonical_passages(text, identifier))
+                    # A retry can encounter passages written before the acquisition receipt.
+                    immutable_bytes(passage_path, jsonl.escape_separators(passages).encode("utf-8"),
+                                    legacy_value=passages.encode("utf-8"))
                     preview = bool(re.search(r"article[- ]preview|section snippets|access through your organization|purchase this article|preview of subscription content", text, re.I))
                     reference = {"id": identifier, "title": work.get("display_name"), "doi": work.get("doi"),
                         "year": work.get("publication_year"), "authors": [a.get("author", {}).get("display_name") for a in work.get("authorships", [])],
@@ -785,7 +789,9 @@ def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extra
             transport.close()
         references = catalog(workspace)
         write(workspace / "references.json", references)
-        (workspace / "catalog.jsonl").write_text("".join(json.dumps(protocol.agent_reference(row), ensure_ascii=False) + "\n" for row in references))
+        catalog_records = "".join(json.dumps(protocol.agent_reference(row), ensure_ascii=False) + "\n"
+                                  for row in references)
+        (workspace / "catalog.jsonl").write_text(jsonl.escape_separators(catalog_records), encoding="utf-8")
         write(workspace / "acquisition-progress.json", {"at": now(), "batch_selected": ids,
             "batch_attempted": len(results), "sources_retrieved": len(references), "scientific_full_paper_verification": "researcher responsibility"})
         additional = read(workspace / 'run.json', {}).get('additional_sources', [])
@@ -801,7 +807,7 @@ def source(workspace, reference_id, *, match=None, page=None, context=2, limit=8
     if context < 0 or limit < 1:
         raise ValueError("Invalid source window")
     path = Path(workspace) / "passages" / (reference_id + ".jsonl")
-    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows = list(jsonl.records(path))
     pattern = re.compile(match, re.I) if match else None
     hits = [i for i, row in enumerate(rows) if (page is None or row["page"] == page) and (pattern is None or pattern.search(row["text"]))]
     selected = sorted({j for i in hits[:limit] for j in range(max(0, i - context), min(len(rows), i + context + 1))})
@@ -829,8 +835,7 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     texts = {identifier: (workspace / reference["text_file"]).read_text(encoding="utf-8")
              for identifier, reference in references.items()}
     for path in (workspace / "passages").glob("*.jsonl"):
-        for line in path.read_text().splitlines():
-            row = json.loads(line)
+        for row in jsonl.records(path):
             reference = references.get(row["reference_id"])
             if reference is None:
                 issues.append("Passage lacks committed source: " + row["id"]); continue
@@ -1040,7 +1045,7 @@ def _native_usage(thread_id, codex_home=None):
         return {"available": False, "reason": "Scientific thread receipt not found"}
     fields = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens")
     receipts, seen, contexts, incomplete = [], set(), {}, 0
-    with Path(row[0]).open() as stream:
+    with Path(row[0]).open(encoding="utf-8", newline="\n") as stream:
         for line in stream:
             try:
                 record = json.loads(line)
@@ -1107,7 +1112,7 @@ def native_error(thread_id, codex_home, *, phase=None):
         database = max(Path(codex_home).glob("state_*.sqlite"), key=lambda p: int(p.stem.split("_")[-1]))
         with sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True) as connection:
             rollout, = connection.execute("SELECT rollout_path FROM threads WHERE id=?", (thread_id,)).fetchone()
-        with Path(rollout).open(encoding="utf-8", errors="replace") as stream:
+        with Path(rollout).open(encoding="utf-8", errors="replace", newline="\n") as stream:
             for line in stream:
                 try:
                     record = json.loads(line)
@@ -1575,7 +1580,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                                   text="Resumed the same native session after a model capacity pause.")
                     resuming, failed_turn, attempt_thread_id = None, False, None
                     for line in session:
-                        events.write(line); events.flush()
+                        events.write(jsonl.escape_separators(line)); events.flush()
                         try:
                             record = json.loads(line)
                         except ValueError:

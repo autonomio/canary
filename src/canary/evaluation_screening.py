@@ -50,7 +50,7 @@ def run_record(bundle: str | Path) -> dict:
             raise ValueError('This run was retained without its retrieved records, so retrieval and screening cannot be scored')
         return kept
     retrieved = []
-    with (bundle / 'candidates.jsonl').open(encoding='utf-8') as stream:
+    with (bundle / 'candidates.jsonl').open(encoding='utf-8', newline='\n') as stream:
         for line in stream:
             if line.strip():
                 row = json.loads(line)
