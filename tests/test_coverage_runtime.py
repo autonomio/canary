@@ -650,6 +650,152 @@ def test_public_acquisition_saves_the_validated_extraction_once(tmp_path, monkey
     assert all(p['text'] == saved[p['start']:p['end']] for p in runtime.source(tmp_path, 'W1'))
 
 
+@pytest.mark.parametrize(('linked', 'http_status'), [(False, None), (True, None), (False, 503), (False, 429)],
+                         ids=['direct-timeout', 'mixed-copy-failures', 'server-delay', 'server-date'])
+def test_public_acquisition_retries_without_discarding_other_sources(tmp_path, monkeypatch, linked, http_status):
+    from canary import api_contract, coverage_export, dashboard, research_tools
+    from test_api_contract import validate_response
+    from test_coverage_evidence_ui import run_dashboard
+    from test_coverage_sources import public_resolver
+
+    ids = ['W1', 'W2', 'W3', 'W4']
+    setup_sources(tmp_path, ids)
+    runtime.write(tmp_path / 'works.json', [
+        dict(work(identifier), doi=None, primary_location={
+            'is_oa': True, 'landing_page_url': f'https://example.org/{identifier}/landing'
+        } if linked and identifier == 'W1' else {
+            'is_oa': True, 'pdf_url': f'https://example.org/{identifier}/paper.xml'
+        })
+        for identifier in ids
+    ])
+    runtime.write(tmp_path / 'run.json', {'status': 'researching'})
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(runtime.time, 'time', lambda: clock[0])
+    monkeypatch.setattr(runtime.socket, 'getaddrinfo', public_resolver)
+    requests = []
+
+    def handler(request):
+        path = request.url.path
+        requests.append(path)
+        if path == '/W1/landing':
+            return httpx.Response(200, content=(
+                b'<html><head><meta name="citation_title" content="Synthetic source W1">'
+                b'<meta name="citation_pdf_url" content="/W1/other.xml">'
+                b'<meta name="citation_pdf_url" content="/W1/paper.xml"></head><body>Abstract</body></html>'
+            ))
+        if path == '/W1/paper.xml' and requests.count(path) == 1:
+            if http_status:
+                delay = '120' if http_status == 503 else format_datetime(
+                    datetime.fromtimestamp(clock[0] + 120, timezone.utc), usegmt=True)
+                return httpx.Response(http_status, headers={'Retry-After': delay})
+            raise httpx.ReadTimeout('Synthetic timeout', request=request)
+        if path == '/W4/paper.xml':
+            return httpx.Response(511 if http_status else 403)
+        title = ('Unrelated publication' if path in ('/W1/other.xml', '/W3/paper.xml')
+                 else 'Synthetic source ' + path.split('/')[1])
+        return httpx.Response(200, content=(
+            b'<article><front><article-meta><title-group><article-title>' + title.encode() +
+            b'</article-title></title-group></article-meta></front><body><sec><title>Results</title><p>' +
+            b'Synthetic measured results. ' * 25 + b'</p></sec></body></article>'
+        ))
+
+    monkeypatch.setattr(runtime, 'LoggedTransport', lambda workspace: httpx.MockTransport(handler))
+
+    def acquire():
+        value = research_tools.execute({'bundle': tmp_path, 'status': 'researching'}, 'acquire', {'ids': ids}, tmp_path)
+        validate_response(api_contract.document(), '/api/runs/{key}/tools/acquire', 'post', 200, value)
+        return {r['work_id']: r for r in value['receipts']}
+
+    first = acquire()
+    retry = first['W1']
+    assert retry['status'] == 'public_download_retryable'
+    assert retry['public_timeout_seen'] is (http_status is None)
+    reason = f'HTTP {http_status}' if http_status else 'request timed out'
+    assert reason in retry['reason']
+    assert bool(retry.get('publication_identity_reason')) is linked
+    deadline = datetime.fromisoformat(retry['retry_not_before']).timestamp()
+    assert deadline == clock[0] + (120 if http_status else 5)
+    assert runtime.read(tmp_path / 'download-receipts/W1.json') == retry
+    assert first['W3']['status'] == 'publication_identity_unverified'
+    assert first['W4']['status'] == 'unavailable'
+    assert all('reference' not in first[identifier] for identifier in ('W1', 'W3', 'W4'))
+    preserved = runtime.catalog(tmp_path)
+    assert [ref['id'] for ref in preserved] == ['W2']
+    passage = runtime.source(tmp_path, 'W2')[0]
+    runtime.write(tmp_path / 'investigation.json', {
+        'claims': [{'id': 'C1', 'text': 'Synthetic measured results.', 'evidence_ids': ['E1']}],
+        'evidence': [{'id': 'E1', 'passage_ids': [passage['id']], 'relation': 'supports'}],
+    })
+    runtime.write(tmp_path / 'audit.json', {'claim_checks': [
+        {'claim_id': 'C1', 'assessment': 'supported', 'reason': 'Synthetic source check.'}
+    ]})
+    exported = coverage_export.export_bundle(tmp_path)
+    assert [claim['id'] for claim in exported['answer']['claims']] == ['C1']
+    assert exported['answer']['source_checks'][0]['assessment'] == 'supported'
+    assert [ref['id'] for ref in exported['answer']['references']] == ['W2']
+    assert retry in exported['access']['excluded']
+    assert first['W3'] in exported['access']['excluded'] and first['W4'] in exported['access']['excluded']
+    identity_reasons = {r['work_id']: r['reason'] for r in exported['coverage']['publication_identity_exclusions']}
+    assert identity_reasons == {
+        **({'W1': retry['publication_identity_reason']} if linked else {}),
+        'W3': first['W3']['reason'],
+    }
+    view = dashboard.question_research_bundle(tmp_path, exported['run'])
+    run_dashboard(tmp_path, view, r"""
+const html=coverageSelectionHtml(graph);
+assert.match(html,/Full-text acquisition · 1 retryable/);
+assert.match(html,/W1<\/strong> · Synthetic source W1/);
+assert.match(html,/request timed out|HTTP (429|503)/);
+assert.match(html,/Retry not before <time/);
+assert.ok(html.includes('Publication identity · '+graph.coverage.publication_identity_exclusions.length+' excluded'));
+""")
+
+    first_requests = len(requests)
+    clock[0] = deadline - 1
+    assert acquire() == first
+    assert len(requests) == first_requests
+    clock[0] = deadline
+    recovered = acquire()
+    assert recovered['W1']['status'] == 'source_retrieved'
+    assert recovered['W1']['validated_text_reused'] is True
+    assert recovered['W2'] == first['W2'] and recovered['W3'] == first['W3'] and recovered['W4'] == first['W4']
+    assert requests[first_requests:] == (['/W1/landing', '/W1/other.xml'] if linked else []) + ['/W1/paper.xml']
+    assert runtime.catalog(tmp_path)[1:] == preserved
+    history, = (tmp_path / 'download-history').glob('W1-*.json')
+    assert runtime.read(history) == retry
+
+
+def test_pdf_only_hint_retries_a_linked_pdf_timeout(tmp_path, monkeypatch):
+    from test_coverage_sources import _complete_landing, _paper_pdf, public_resolver
+
+    config = dict(work('W1'), doi=None, display_name='Synthetic context annotation study',
+                  primary_location={'raw_source_name': 'https://example.org/hint.pdf'})
+    runtime.write(tmp_path / 'works.json', [config])
+    monkeypatch.setenv('CANARY_DATA_DIR', str(tmp_path / 'service'))
+    monkeypatch.setattr(runtime.socket, 'getaddrinfo', public_resolver)
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(runtime.time, 'time', lambda: clock[0])
+    pdf = _paper_pdf('Synthetic context annotation study\nResults\n' + 'Synthetic measured results. ' * 35)
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        if request.url.path == '/hint.pdf':
+            return httpx.Response(200, content=_complete_landing())
+        if paths.count('/paper.pdf') == 1:
+            raise httpx.ReadTimeout('Synthetic linked PDF timeout', request=request)
+        return httpx.Response(200, content=pdf)
+
+    first, = runtime.acquire(tmp_path, ['W1'], transport=httpx.MockTransport(handler))
+    assert first['status'] == 'public_download_retryable'
+    assert first['public_timeout_seen'] and runtime.catalog(tmp_path) == []
+    clock[0] = datetime.fromisoformat(first['retry_not_before']).timestamp()
+    recovered, = runtime.acquire(tmp_path, ['W1'], transport=httpx.MockTransport(handler))
+    assert recovered['status'] == 'source_retrieved'
+    assert recovered['reference']['content_kind'] == 'application/pdf'
+    assert paths == ['/hint.pdf', '/paper.pdf'] * 2
+
+
 def test_publication_identity_exclusion_is_reported_without_saving_a_source(tmp_path, monkeypatch):
     from canary import coverage_export, dashboard, research_tools
     from test_coverage_evidence_ui import run_dashboard
