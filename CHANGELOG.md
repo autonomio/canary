@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.0 on 2nd of December, 2026
+
+- Add search execution and reviewer roles to the methods appendix. Each search round shows its source, the request as submitted, filters, page limit, totals, dates and how it ended, and whether the search was proposed in the original protocol or an amendment, continued an earlier round, repeated earlier terms or was added after results were seen. Registry, local and citation searches are included, and each screened record names the searches and rounds that found it. Readers can see who or what screened, checked, extracted and assessed each record, how many screening sessions ran, where recorded decisions disagree or were resolved, and where reviewer independence is unknown. Each automated step gives its tool version, model, reasoning effort and prompt template hash, and says whether software made, suggested or checked a decision.
+- Fix methods appendix entries in the dashboard so each detail sits on its own line, times are readable and long request addresses fold.
+
 ## v0.7.0 on 30th of November, 2026
 
 - Add evaluations of Canary against reference reviews. Each evaluation is frozen with its reference data and scoring rules before any run is scored. It records how many included studies Canary found and kept at screening, and how many study results it copied correctly, with denominators, 95% intervals, errors and limits. A review's methods appendix cites the published evaluation that tested its configuration, or states that the configuration has not been evaluated, and the citation opens the result in the dashboard. Evaluations are available from `canary evaluations`, `GET /api/evaluations` and MCP.

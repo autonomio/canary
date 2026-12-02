@@ -523,13 +523,14 @@ def discover(workspace, plan_source, *, root=None, pages=5, client=None):
                     if progress.get("incomplete_reason") in ("openalex_rate_limited", "openalex_service_unavailable", "openalex_legacy_scope_unknown"):
                         progress.pop("incomplete_reason", None)
                     started = time.monotonic()
+                    params = {"search": query["search"], "per_page": 200, "cursor": cursor, "select": OPENALEX_SELECT}
+                    request = paper_address(httpx.URL("https://api.openalex.org/works", params=params))
                     try:
-                        response = client.get("https://api.openalex.org/works",
-                            params={"search": query["search"], "per_page": 200, "cursor": cursor,
-                                    "select": OPENALEX_SELECT}, headers=headers)
+                        response = client.get("https://api.openalex.org/works", params=params, headers=headers)
                     except httpx.HTTPError as error:
                         receipt = {"round": search_round, "page_limit": pages, "query_id": query["id"], "search": query["search"], "page": state["pages"] + 1,
-                            "requested_at": now(), "status": None, "error": type(error).__name__, "local_cache_used": False}
+                            "requested_at": now(), "status": None, "error": type(error).__name__, "local_cache_used": False,
+                            "submitted": request}
                         requests.append(receipt); write(workspace / "openalex-requests.json", requests)
                         state.update(complete=False, truncated=True, failure=receipt["error"])
                         progress["queries"][query["id"]] = state; progress["complete"] = False
@@ -545,7 +546,7 @@ def discover(workspace, plan_source, *, root=None, pages=5, client=None):
                         progress["incomplete_reason"] = "openalex_" + progress["backoff"]["reason"]
                         stopped_for_backoff = True
                     receipt = {"round": search_round, "page_limit": pages, "query_id": query["id"], "search": query["search"], "page": state["pages"] + 1,
-                        "requested_at": now(), "status": response.status_code, "url": request_address(response.request.url),
+                        "requested_at": now(), "status": response.status_code, "url": request_address(response.request.url), "submitted": request,
                         "seconds": round(time.monotonic() - started, 3), "local_cache_used": False,
                         "rate_headers": {k: v for k, v in response.headers.items() if k.lower().startswith("x-ratelimit") or k.lower() == "retry-after"}}
                     requests.append(receipt); write(workspace / "openalex-requests.json", requests)
@@ -567,7 +568,7 @@ def discover(workspace, plan_source, *, root=None, pages=5, client=None):
                         if not WORK_ID.fullmatch(identifier):
                             raise ValueError("Invalid OpenAlex work ID")
                         work["metadata_retrieved_at"] = receipt["requested_at"]
-                    returned = index.add_page(body.get('results', []), query['id'])
+                    returned = index.add_page(body.get('results', []), query['id'], search_round)
                     state.update(pages=state["pages"] + 1, cursor=body.get("meta", {}).get("next_cursor"),
                                  matched=body.get("meta", {}).get("count"))
                     state.pop("failure_status", None)

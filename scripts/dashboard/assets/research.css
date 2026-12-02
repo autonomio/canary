@@ -694,7 +694,13 @@ th, td { padding: 8px; }
 .evaluation-view h4 { margin: 0 0 .25rem; font: 600 .95rem/1.5 var(--font-ui); color: var(--strong); }
 .evaluation-view .study-fields { grid-template-columns: 140px minmax(0,1fr); margin-top: 0; }
 .evaluation-view .methods-group:last-child { border-bottom: 1px solid var(--line); }
-.methods-group .review-prose { margin: 0; line-height: 1.6; }
+.methods-group .review-prose { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.methods-group .review-prose + .review-prose { margin-top: .35rem; }
+.methods-group .review-prose:first-child:not(:only-child) { font-weight: 600; color: var(--strong); }
+.methods-fields { grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr); gap: .3rem 1rem; margin: .6rem 0; font-size: 14px; }
+.methods-fields + .review-prose { margin-top: .5rem; }
+.methods-url summary { cursor: pointer; color: var(--muted); }
+.methods-url code { display: block; margin-top: .3rem; font: 12px/1.5 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
 .methods-group ul { margin: 0; padding-left: 1.2rem; }
 .methods-group li + li { margin-top: .5rem; }
 .methods-group li::marker { color: var(--muted); }
@@ -702,5 +708,7 @@ th, td { padding: 8px; }
 #checklist-content .methods-group footer { margin: .25rem 0 0; color: var(--muted); font-size: .85rem; }
 @container (max-width: 36rem) {
   .methods-group { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
+  .methods-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .methods-fields dd { margin-bottom: .4rem; }
   .evaluation-view .study-fields { grid-template-columns: minmax(0,1fr); gap: 2px; }
 }
