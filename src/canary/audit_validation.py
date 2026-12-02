@@ -111,7 +111,8 @@ def _independence_issues(required, linked, evidence, checks):
 def bind(payload, raw, *, passages=()):
     """No fabricated checks; missing, ambiguous or invalid judgments stay explicit."""
     from .claim_uncertainty import unassessed
-    from .coverage_protocol import AUDIT_ISSUE_TYPES, PRESENTATION_ISSUE_TYPES, audit_schema
+    from .coverage_protocol import (AUDIT_ISSUE_TYPES, CITATION_PRESENTATION_ISSUE_TYPES,
+                                    PRESENTATION_ISSUE_TYPES, audit_schema)
     audit = deepcopy(raw) if isinstance(raw, dict) else {}
     check_schema = audit_schema()['properties']['claim_checks']['items']
     evidence_schema = audit_schema()['properties']['evidence_checks']['items']
@@ -122,9 +123,12 @@ def bind(payload, raw, *, passages=()):
 
     claims = payload.get('claims', [])
     evidence = payload.get('evidence', [])
+    results = payload.get('study_results', [])
+    evidence_by_id = {e['id']: e for e in evidence}
+    results_by_id = {r['id']: r for r in results}
     references = {r['id']: r for r in payload.get('references', [])}
     passages = {p['id']: p for p in [*passages, *(p for e in evidence for p in e.get('verbatims', [])),
-        *(p for r in payload.get('study_results', []) for f in r.get('fields', {}).values() if f for p in f.get('verbatims', []))]}
+        *(p for r in results for f in r.get('fields', {}).values() if f for p in f.get('verbatims', []))]}
     checks = [dict(c, uncertainty_review=c.get('uncertainty_review', unassessed()),
         independence_evidence_ids=c.get('independence_evidence_ids', []),
         relationship_repairs=c.get('relationship_repairs', []))
@@ -156,14 +160,30 @@ def bind(payload, raw, *, passages=()):
         if any(p not in passages for p in ids) or any(r not in references for r in refs):
             problems.append('Audit cites an unknown passage or reference')
         if check.get('assessment') == 'supported':
-            if set(check['issue_types']).difference(PRESENTATION_ISSUE_TYPES):
+            issue_types = set(check['issue_types'])
+            if issue_types.difference(PRESENTATION_ISSUE_TYPES):
                 check['assessment'] = 'correction_needed'
             if not ids or not refs or not check.get('context_checked') or not check.get('reason', '').strip():
                 problems.append('Support lacks inspected source context or rationale')
             if any(r not in reviewed for r in refs):
                 problems.append('Supporting reference not recorded as inspected')
-            if any(passages.get(p, {}).get('reference_id') not in refs for p in ids):
+            inspected_sources = {passages.get(p, {}).get('reference_id') for p in ids}
+            if not inspected_sources.issubset(refs):
                 problems.append('Inspected passage and reference disagree')
+            if (not problems and check['assessment'] == 'supported' and
+                    issue_types.intersection(CITATION_PRESENTATION_ISSUE_TYPES)):
+                linked_sources = {ref for key, records in (('evidence_ids', evidence_by_id),
+                                                            ('study_result_ids', results_by_id))
+                                  for record_id in claim.get(key, [])
+                                  for ref in records.get(record_id, {}).get('reference_ids', [])}
+                if linked_sources.isdisjoint(inspected_sources):
+                    linked = ', '.join(sorted(linked_sources)) or 'none'
+                    inspected = ', '.join(sorted(inspected_sources))
+                    check.update(assessment='correction_needed',
+                                 issue_types=[*check['issue_types'], 'source_version_mismatch'],
+                                 reviewer_reason=check['reason'],
+                                 reason='Citation audit requires an inspected passage from a linked source edition. '
+                                        f'Linked source IDs: {linked}. Inspected passage source IDs: {inspected}.')
         blockers = [r['message'] for r in payload.get('claim_review_checks', [])
                     if r.get('blocking') and identifier in r.get('claim_ids', [])]
         if blockers and check.get('assessment') == 'supported':
@@ -203,7 +223,6 @@ def bind(payload, raw, *, passages=()):
             errors.append(item['id'] + ': No unique valid evidence-independence check')
         independence.append(check)
     family_checks = {c['evidence_id']: c for c in independence}
-    evidence_by_id = {e['id']: e for e in evidence}
     linked_evidence = {c['id']: set(c.get('evidence_ids', [])) for c in claims}
     for check in bound:
         required = check.get('independence_evidence_ids')

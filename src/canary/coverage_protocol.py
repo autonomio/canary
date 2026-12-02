@@ -310,8 +310,8 @@ def investigation_schema():
     })
 
 
-PRESENTATION_ISSUE_TYPES = ("presentation_citation_metadata", "presentation_citation_label",
-                            "presentation_terminology", "presentation_split")
+CITATION_PRESENTATION_ISSUE_TYPES = ("presentation_citation_metadata", "presentation_citation_label")
+PRESENTATION_ISSUE_TYPES = (*CITATION_PRESENTATION_ISSUE_TYPES, "presentation_terminology", "presentation_split")
 
 AUDIT_ISSUE_TYPES = ("missing_scope", "unresolved_reference", "compound", "overstatement", "causal_wording",
                      "wrong_endpoint", "wrong_denominator", "misattribution", "source_version_mismatch",
@@ -560,6 +560,7 @@ Use issue_types for each defect; use [] only when there is no defect. When inspe
 - presentation_citation_label: add or clarify the label of the exact source edition inspected. Use a substantive issue type for a mismatch in which source or edition supports the claim.
 - presentation_terminology: expand or define an already unambiguously identified term, intervention or edition without adding scientific scope.
 - presentation_split: split a sentence whose individual propositions are each independently supported and whose wording asserts no unsupported relationship.
+For a citation presentation issue, cite an inspected passage from the exact edition linked through this claim's evidence or study results. Passages from other editions can add context. If only a different edition was inspected, use correction_needed with source_version_mismatch.
 Record presentation requests in claim_checks. Reserve material findings for defects affecting substance or evidential support.
 Return one evidence_checks entry per evidence ID. Judge evidence independence from inspected study-family/ancestry facts, never from URL differences, source counts or this audit's separate session.
 Record the study-family identifiers and source-based family_basis. Use unknown when independence cannot be established; same_study_family when evidence reuses the same underlying study.
