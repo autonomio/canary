@@ -1,7 +1,9 @@
 """Per-query search receipts, grouped by discovery round."""
 import json
+import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import unquote_plus
 
@@ -48,6 +50,32 @@ def working_file(workspace: Path | None, name: str) -> Path | None:
     return None
 
 
+def routes(workspace: Path | None, identifiers: Iterable[str], *,
+           warnings: list[str] | None = None) -> dict[str, list[dict]]:
+    """Read the queries and rounds that returned each record, from the run's candidate index."""
+    path = working_file(workspace, '.candidate-index.sqlite')
+    identifiers = list(dict.fromkeys(identifiers))
+    found: dict[str, list[dict]] = {}
+    if path is None or not identifiers:
+        return found
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            for start in range(0, len(identifiers), 500):
+                batch = identifiers[start:start + 500]
+                for identifier, rounds, queries in db.execute(
+                        "SELECT id, json_extract(record, '$.found_in'), json_extract(record, '$.query_ids') FROM works "
+                        f"WHERE id IN ({','.join('?' for _ in batch)})", batch):
+                    recorded = json.loads(rounds) if rounds else []
+                    named = {r.get('query_id') for r in recorded if isinstance(r, dict)}
+                    found[identifier] = [*(r for r in recorded if isinstance(r, dict)), *(
+                        dict(query_id=query, round=None) for query in json.loads(queries or '[]') if query not in named)]
+    except (sqlite3.Error, ValueError):
+        if warnings is not None:
+            warnings.append('Canary could not read every record in the candidate index. '
+                            'A decision without a "Found by" line may have been found by any search.')
+    return found
+
+
 def searches(workspace: Path | None, progress: dict, plan: Iterable[dict] = (), *,
              warnings: list[str] | None = None) -> list[dict]:
     """Reconstruct search rounds and distinguish complete counts from lower bounds."""
@@ -87,7 +115,7 @@ def searches(workspace: Path | None, progress: dict, plan: Iterable[dict] = (), 
             incomplete_logs.add(name)
         if incomplete and warnings is not None:
             warnings.append(f'Some requests in {name} could not be read. Counts from these receipts may be incomplete.')
-    keys = ('round', 'page', 'requested_at', 'status', 'matched', 'retrieved', 'ended', 'page_limit')
+    keys = ('round', 'page', 'requested_at', 'status', 'matched', 'retrieved', 'ended', 'page_limit', 'submitted')
     rows = []
     queries = {q['id']: q for q in plan if isinstance(q, dict) and q.get('id')}
     for key, state in (progress.get('queries') or {}).items():
@@ -139,6 +167,24 @@ def searches(workspace: Path | None, progress: dict, plan: Iterable[dict] = (), 
             rows.append(dict(query_id=query_id, source=source,
                              search=terms or 'Search terms were not recorded.', attempted=attempted,
                              round=number, matched=matched, retrieved=retrieved, retrieved_partial=name in incomplete_logs or len(known) < len(counts), ended=ended,
+                             first_search=next((r['requested_at'] for r in group if r.get('requested_at')), None),
                              last_search=next((r['requested_at'] for r in reversed(group) if r.get('requested_at')), None),
+                             submitted=next((r['submitted'] for r in group if isinstance(r.get('submitted'), str)), None),
+                             page_limit=next((r['page_limit'] for r in group if type(r.get('page_limit')) is int), None),
                              requests=[{k: r[k] for k in keys if k in r} for r in group]))
+    return _sequence(rows)
+
+
+def _sequence(rows: list[dict]) -> list[dict]:
+    """Link each round to the earlier rounds of the same search and to earlier searches with the same terms."""
+    numbered = [(position, row) for position, row in enumerate(rows) if type(row['round']) is int]
+    for row in rows:
+        row.update(continues=None, repeats=None, added_after=None)
+    for position, row in numbered:
+        number = row['round']
+        own = [r['round'] for _, r in numbered if (r['query_id'], r['source']) == (row['query_id'], row['source'])]
+        row['continues'] = max((n for n in own if n < number), default=None)
+        row['repeats'] = next((r['query_id'] for p, r in numbered
+                               if (r['round'], p) < (number, position) and r['query_id'] != row['query_id']
+                               and (r['source'], r['search']) == (row['source'], row['search'])), None)
     return rows

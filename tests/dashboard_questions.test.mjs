@@ -563,3 +563,20 @@ test("methods groups repeated headings within each section and keeps each entry'
   assert.equal(html.split("<h3>Round one</h3>").length, 2);
   assert.match(html, /First<\/p><a href="https:\/\/example.org\/evaluation".*?<\/li><li>.*Second<\/p><blockquote>Quote<footer>Paper/s);
 });
+
+test("methods search entries list their fields and fold the submitted request", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/methods";
+  route();
+  await respond(200, {question:"Lake water", sections:[{title:"Searches", entries:[{label:"q1 · openalex · Round 1",
+    text:"lake water quality\nProposed in the original protocol, recorded 2026-12-02T05:17:03.791499+00:00.\n" +
+      "Submitted as: https://api.openalex.org/works?search=lake+water&cursor=%2A\nFilters: none in the request\n" +
+      "First search: 2026-12-02T05:17:06+00:00\nReached the page limit for this round."},
+    {label:"Recorded limitation", text:"Only one source: OpenAlex"}]}]}, "/api/runs/lake/prisma/methods");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<p class="review-prose">lake water quality<\/p><p class="review-prose">Proposed in the original protocol, recorded <time datetime="2026-12-02T05:17:03.791499\+00:00"/);
+  assert.match(html, /<dl class="study-fields methods-fields"><dt>Submitted as<\/dt><dd><details class="methods-url"><summary>api.openalex.org\/works<\/summary><code>https:\/\/api.openalex.org\/works\?search=lake\+water&amp;cursor=%2A<\/code><\/details><\/dd><dt>Filters<\/dt><dd>none in the request<\/dd><dt>First search<\/dt><dd><time datetime="2026-12-02T05:17:06\+00:00"/);
+  assert.match(html, /<\/dl><p class="review-prose">Reached the page limit for this round.<\/p>/);
+  assert.match(html, /<p class="review-prose">Only one source: OpenAlex<\/p>/);
+});

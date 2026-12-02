@@ -78,7 +78,10 @@ def session_outputs(directory, role):
     suffixes = ('.json', '-schema.json', '-response.json', '-prompt.txt', '-events.jsonl',
         '-stderr.log', '-invocation.json', '-receipt.json', '-active.json', '-incomplete-output.json',
         '-rejected-response.json', '-capacity-outputs.json', *('-' + name for name in RESTORED))
-    return {directory/(role+suffix) for suffix in suffixes}
+    outputs = {directory/(role+suffix) for suffix in suffixes}
+    if role == 'correction':
+        outputs.update(directory.glob('correction-interrupted-*-response.json'))
+    return outputs
 
 
 def source_passages(workspace):

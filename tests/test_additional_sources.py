@@ -415,3 +415,16 @@ def test_mixed_source_summary_counts_are_labeled_as_candidates(workspace):
     assert summary['papers_count']==4 and summary['papers_count_scope']=='source_candidates'
     engine.write(workspace/'run.json',dict(record,kind='question',additional_sources=[],discovered=4))
     assert 'papers_count_scope' not in dashboard.research_summary({'bundle':str(workspace)})
+
+
+def test_a_failed_registry_request_keeps_the_request_as_submitted(workspace):
+    def handler(request):
+        if request.url.host == 'clinicaltrials.gov': raise httpx.ConnectTimeout('timed out', request=request)
+        if request.url.host == 'share.osf.io': return httpx.Response(200, json={'data': 'not a list'})
+        return mock_provider(request)
+    discover(workspace, handler)
+    lines = (workspace / 'additional-source-requests.jsonl').read_text().splitlines()
+    receipts = {r['source']: r for r in map(json.loads, lines)}
+    assert receipts['clinicaltrials']['submitted'].startswith('https://clinicaltrials.gov/api/v2/studies?query.term=')
+    assert receipts['osf']['error'].startswith('ValueError')
+    assert 'cardSearchFilter%5BresourceType%5D=Registration' in receipts['osf']['submitted']

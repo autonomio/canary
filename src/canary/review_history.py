@@ -480,13 +480,13 @@ def bind(workspace: Path, bundle_id: str, checksum: str, appendix: Record | None
             target.unlink(missing_ok=True)
 
 
-def archive(workspace: Path, output: ZipFile, manifest: Mapping[str, Any], *, store: Path | None = None) -> None:
-    """Add the decision database and the same edition in readable JSON to the ZIP."""
+def archive(workspace: Path, output: ZipFile, manifest: Mapping[str, Any], *, store: Path | None = None) -> Record | None:
+    """Add the decision database and the same edition in readable JSON to the ZIP, and return that edition."""
     checksum = (workspace / compact_bundle.CHECKSUM).read_text().strip() if compact_bundle.exists(workspace) else None
     with _directory(workspace, manifest['id'], checksum, store) as directory:
         path = directory / NAME
         if not path.exists():
-            return
+            return None
         _recover_binding(workspace, directory, manifest['id'], checksum)
         with _connect(path, mode=_read_mode(path)) as db:
             db.execute('BEGIN')
@@ -501,3 +501,4 @@ def archive(workspace: Path, output: ZipFile, manifest: Mapping[str, Any], *, st
             else:
                 output.write(path, NAME)
         output.writestr('review-decisions.json', json.dumps(record, ensure_ascii=False))
+    return record

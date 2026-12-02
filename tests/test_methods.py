@@ -189,5 +189,185 @@ def test_a_translation_method_recorded_by_step_reads_as_prose(tmp_path):
     method = {'screening': 'German abstracts were read by the research model.', 'full_text_extraction': ['None']}
     translation = automation_entries({}, {'translation_method': method}, tmp_path)[-1]
     assert translation['text'] == ('Screening: German abstracts were read by the research model.\n'
-                                   'Full text extraction: ["None"]')
-    assert automation_entries({}, {'translation_method': 'None used.'}, tmp_path)[-1]['text'] == 'None used.'
+                                   'Full text extraction: ["None"]\n'
+                                   'No published Canary evaluation tested translation.')
+    assert automation_entries({}, {'translation_method': 'None used.'}, tmp_path)[-1]['text'].startswith('None used.\n')
+
+
+def test_appendix_separates_proposed_searches_from_what_ran(tmp_path):
+    import httpx
+    from canary import coverage_runtime as runtime, methods
+    from test_coverage_runtime import rich_plan, work
+
+    runtime.write(tmp_path / 'run.json', {'question': rich_plan()['question']})
+
+    def handler(request):
+        last = request.url.params['cursor'] == 'next'
+        number = 2 * len(request.url.params['search']) + last
+        return httpx.Response(200, json={'results': [work(f'W{number}')],
+                                         'meta': {'count': 300, 'next_cursor': None if last else 'next'}})
+
+    first = rich_plan()
+    later = dict(first, amendment_reason='A second term appeared in the first results.', queries=[
+        dict(id='q2', search='"context annotation" AND recall'), dict(id='q3', search=first['queries'][0]['search'])])
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        runtime.discover(tmp_path, first, root=tmp_path, pages=1, client=client)
+        runtime.discover(tmp_path, later, root=tmp_path, pages=2, client=client)
+    appendix = methods.report({}, tmp_path)
+    entries = {e['label']: e['text'] for s in appendix['sections'] for e in s['entries']}
+    assert entries['Added search · q2'].startswith('"context annotation" AND recall')
+    first_round, continued = entries['q1 · openalex · Round 1'], entries['q1 · openalex · Round 2']
+    supplemental, repeat = entries['q2 · openalex · Round 2'], entries['q3 · openalex · Round 2']
+    assert 'Proposed in the original protocol' in first_round
+    assert 'Proposed in protocol amendment 1' in supplemental
+    assert 'Submitted as: https://api.openalex.org/works?search=%22context+annotation%22+AND+recall' in supplemental
+    assert 'Filters: none in the request' in supplemental
+    assert 'Page limit for this round: 1' in first_round and 'Page limit for this round: 2' in supplemental
+    assert 'Reached the page limit for this round.' in first_round
+    assert 'The source returned its final page.' in continued and 'Continues this search from round 1.' in continued
+    assert 'Added after the results of round 1 were seen.' in supplemental
+    assert 'Repeats the terms of q1.' in repeat and 'Added after' in repeat
+    for text in (continued, supplemental, repeat):
+        assert 'Records retrieved: 2' in text or 'Records retrieved: 1' in text
+        assert 'First search: 20' in text and 'Matches reported by the source: 300' in text
+    runtime.write(tmp_path / 'selection.json', {'decisions': [
+        dict(work_id=f"W{2 * len(first['queries'][0]['search'])}", decision='include')]})
+    entries = {e['label']: e['text'] for s in methods.report({}, tmp_path)['sections'] for e in s['entries']}
+    found, = [text for label, text in entries.items() if label.endswith(' · include')]
+    assert found.endswith('Found by: q1 · openalex · round 1; q2 · openalex · round 2; q3 · openalex · round 2')
+    rows = {(r['query_id'], r['round']): r for r in appendix['searches']}
+    assert rows['q1', 1]['retrieved'] == 1 and rows['q1', 2]['retrieved'] == 1
+    assert rows['q3', 2]['retrieved'] == 2 and rows['q3', 2]['repeats'] == 'q1'
+
+
+def test_registry_and_local_receipts_keep_the_request_as_submitted(tmp_path):
+    receipts = [dict(query_id='r', source='osf', round=1, status=200, matched=1, retrieved=1, page_limit=3,
+                     submitted='https://share.osf.io/trove/index-card-search?cardSearchText=gait&cardSearchFilter%5BresourceType%5D=Registration')]
+    (tmp_path / 'additional-source-requests.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in receipts))
+    (tmp_path / 'local-search-requests.jsonl').write_text(json.dumps(dict(
+        query_id='l', round=1, status=200, matched=0, retrieved=0, submitted='MATCH gait LIMIT 200 OFFSET 0')) + '\n')
+    from canary import methods
+    entries = {e['label']: e['text'] for e in methods.search_entries(
+        searches(tmp_path, {'queries': {}}), {})}
+    assert 'Filters: cardSearchFilter[resourceType] = Registration' in entries['r · osf · Round 1']
+    assert 'Submitted as: MATCH gait LIMIT 200 OFFSET 0' in entries['l · local_text · Round 1']
+    assert 'Filters: none in the request' in entries['l · local_text · Round 1']
+
+
+def test_only_an_amendment_after_seen_results_marks_a_search_as_added_later(tmp_path):
+    from canary import methods
+    receipts = [dict(query_id='a', round=1, status=200, matched=0, retrieved=0, requested_at='2026-12-01T10:00:00+00:00'),
+                dict(query_id='b', round=1, status=429, requested_at='2026-12-01T10:00:01+00:00'),
+                dict(query_id='b', round=2, status=200, matched=2, retrieved=2, requested_at='2026-12-01T11:00:00+00:00'),
+                dict(query_id='c', round=2, status=200, matched=3, retrieved=3, requested_at='2026-12-01T11:00:01+00:00'),
+                dict(query_id='d', round=2, status=200, matched=1, retrieved=1, requested_at='2026-12-01T11:00:02+00:00')]
+    (tmp_path / 'openalex-requests.json').write_text(json.dumps(receipts))
+    versions = [dict(recorded_at='2026-12-01T09:00:00+00:00', plan={'queries': [{'id': 'a'}, {'id': 'b'}, {'id': 'd'}]}),
+                dict(recorded_at='2026-12-01T10:30:00+00:00', plan={'queries': [{'id': 'c'}]})]
+    rows = {(row['query_id'], row['round']): row for row in methods.supplements(searches(tmp_path, {'queries': {}}), versions)}
+    assert rows['c', 2]['added_after'] == 1
+    assert rows['a', 1]['added_after'] is None and rows['b', 2]['added_after'] is None and rows['d', 2]['added_after'] is None
+    assert all(row['added_after'] is None for row in methods.supplements(searches(tmp_path, {'queries': {}}), []))
+
+
+def test_reviewer_roles_name_the_session_behind_each_step():
+    from canary import methods
+    view = dict(run=dict(research_model='m', research_effort='high'),
+                paper_selection=dict(reviewed_papers=[dict(work_id='W1')]),
+                answer=dict(study_results=[dict(id='R1'), dict(id='R2')], studies=[dict(id='S1')]))
+    roles = {e['label']: e['text'] for e in methods.role_entries(view, dict(decisions=[dict(work_id='W1'), dict(work_id='W2')]))}
+    assert roles['Screening'] == 'Screened by the research session (m, reasoning effort high): 2 records.'
+    assert roles['Full-report check'] == 'Checked by the research session (m, reasoning effort high): 1 report.'
+    assert roles['Data extraction'].endswith(': 2 results from 1 study.')
+    assert roles['Contact with study authors'] == 'No attempt to confirm missing data with study authors was recorded.'
+
+
+def test_each_session_states_its_part_and_prompt_template(tmp_path):
+    from canary import methods
+    (tmp_path / 'compile-report.json').write_text(json.dumps({'engine': {'sources': {'coverage_protocol.py': 'f' * 64}}}))
+    for role in ('research', 'audit'):
+        (tmp_path / f'{role}-prompt.txt').write_text(role)
+        (tmp_path / f'{role}-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', reasoning_effort='high')))
+    checked = dict(answer=dict(audit=dict(status='complete', checked_claims=3)))
+    entries = {e['label']: e['text'] for e in methods.automation_entries(checked, {'translation_method': 'Deepl for abstracts.'}, tmp_path)}
+    research, audit = entries[methods.ROLES['research']], entries[methods.ROLES['audit']]
+    assert f"Prompt template SHA-256: {'f' * 64}" in research and f"Prompt template SHA-256: {'f' * 64}" in audit
+    assert methods.PARTS['research'] in research and methods.AUDITED in research
+    assert 'It made no screening decisions.' in audit and methods.CHECKED in audit
+    for view, line in [(dict(answer=dict(audit=dict(status='failed', checked_claims=0))), methods.UNAUDITED),
+                       (dict(answer=dict(audit=dict(status='partial', checked_claims=2))), methods.PARTLY_AUDITED)]:
+        stated = {e['label']: e['text'] for e in methods.automation_entries(view, {}, tmp_path)}
+        assert line in stated[methods.ROLES['research']].split('\n')
+        assert (methods.ATTEMPTS['audit'] in stated[methods.ROLES['audit']]) == (line == methods.UNAUDITED)
+    (tmp_path / 'audit-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', exit_code=1)))
+    stopped = {e['label']: e['text'] for e in methods.automation_entries(checked, {}, tmp_path)}
+    assert methods.ATTEMPTS['audit'] in stopped[methods.ROLES['audit']]
+    rounds = tmp_path / 'rounds-case'
+    for number in ('000', '001'):
+        (rounds / 'rounds' / number).mkdir(parents=True)
+        (rounds / 'rounds' / number / 'audit-prompt.txt').write_text('audit')
+        (rounds / 'rounds' / number / 'audit-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', exit_code=0)))
+    (rounds / 'research-prompt.txt').write_text('research')
+    (rounds / 'research-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', exit_code=0)))
+    checks = dict(claim_checks=[dict(claim_id='C1', assessment='supported')])
+    history = dict(answer=dict(audit=dict(status='failed', checked_claims=0), claim_revisions=[
+        dict(round=0, kind='audit', audit=checks), dict(round=1, kind='audit', status='failed')]))
+    by_round = {e['label']: e['text'] for e in methods.automation_entries(history, {}, rounds)}
+    assert methods.EARLIER_AUDITED in by_round[methods.ROLES['research']].split('\n')
+    assert methods.PARTS['audit'] in by_round[methods.ROLES['audit'] + ' · Round 0']
+    assert methods.ATTEMPTS['audit'] in by_round[methods.ROLES['audit'] + ' · Round 1']
+    unchecked = dict(claim_checks=[dict(claim_id='C1', assessment='not_checked')])
+    for revisions in ([dict(round=0, kind='audit', audit=unchecked), dict(round=1, kind='audit', status='failed')],
+                      [dict(round=0, kind='audit', audit=checks)]):
+        history['answer']['claim_revisions'] = revisions
+        empty = {e['label']: e['text'] for e in methods.automation_entries(history, {}, rounds)}
+        assert methods.UNAUDITED in empty[methods.ROLES['research']].split('\n')
+    history['answer']['claim_revisions'] = [dict(round=0, kind='audit', audit=unchecked)]
+    assert methods.ATTEMPTS['audit'] in {e['label']: e['text'] for e in methods.automation_entries(
+        history, {}, rounds)}[methods.ROLES['audit'] + ' · Round 0']
+    (rounds / 'rounds' / '001' / 'correction-prompt.txt').write_text('correction')
+    (rounds / 'rounds' / '001' / 'correction-receipt.json').write_text(json.dumps(dict(cli_version='1.2', model='m', exit_code=0)))
+    for responses, part in (([], methods.ATTEMPTS), ([dict(claim_id='C1', action='revise')], methods.PARTS)):
+        history['answer']['claim_revisions'] = [dict(round=1, kind='correction', responses=responses)]
+        assert part['correction'] in {e['label']: e['text'] for e in methods.automation_entries(
+            history, {}, rounds)}[methods.ROLES['correction'] + ' · Round 1']
+    assert entries['Translation'].endswith('No published Canary evaluation tested translation.')
+    stale = methods.entry('Translation', 'Deepl for abstracts.\n' + methods.translation_validation('old-evaluation'))
+    saved = methods.recited(dict(sections=[dict(title='Automation and checks', entries=[
+        methods.entry(methods.ROLES['research'], research), stale])]), None)
+    refreshed, translation = saved['sections'][0]['entries']
+    assert refreshed['text'].split('\n')[-2] == methods.AUDITED
+    assert translation['text'] == 'Deepl for abstracts.\n' + methods.translation_validation(refreshed['evaluation'])
+    assert 'old-evaluation' not in translation['text']
+
+
+def test_a_software_decision_and_a_checked_suggestion_read_differently():
+    from canary import methods
+    software = {'kind': 'software', 'name': 'Codex CLI', 'model_version': 'm', 'prompt_reference': 'sha256:' + 'a' * 64}
+    person = {'kind': 'person', 'name': 'A. Lee', 'role': 'screener', 'identity': 'self_declared'}
+
+    def row(identifier, subject, **actors):
+        decision = dict(subject=subject, subject_id='screening:' + subject, judgement='exclude', status='accepted',
+                        reason='Wrong outcome.', evidence=['Abstract'], proposed_by=None, decided_by=None, checked_by=None)
+        decision.update(actors)
+        return dict(id=identifier, replaces=None, recorded_at='2026-12-01', decision=decision)
+
+    roles = {e['label']: e['text'] for e in methods.recorded_roles([
+        row('e1', 'W1', decided_by=software), row('e2', 'W2', proposed_by=software, decided_by=person),
+        row('e3', 'W3', decided_by=software, checked_by=person), row('e4', 'W4', decided_by=person, checked_by=software)])}
+    assert 'Software made this decision. No one checked it.' in roles['Screening · W1']
+    assert 'A person decided after a software suggestion.' in roles['Screening · W2']
+    assert 'Software made this decision. A person checked it.' in roles['Screening · W3']
+    assert 'A person made this decision. Software checked it.' in roles['Screening · W4']
+
+
+def test_one_screener_and_a_later_claim_audit_is_one_screening_session():
+    from canary import methods
+    view = dict(answer=dict(audit=dict(status='complete', checked_claims=4)))
+    roles = {e['label']: e['text'] for e in methods.role_entries(view, dict(decisions=[dict(work_id='W1')]))}
+    assert roles['Screening sessions'] == ('1: the research session. '
+                                           'The claim audit checked findings and is not a screening session.')
+    assert methods.recorded_roles([]) == []
+    view['answer']['audit'] = dict(status='failed')
+    roles = {e['label']: e['text'] for e in methods.role_entries(view, dict(decisions=[dict(work_id='W1')]))}
+    assert roles['Screening sessions'] == '1: the research session. The claim audit (failed) is not a screening session.'

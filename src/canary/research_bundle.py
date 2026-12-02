@@ -210,15 +210,16 @@ def _archive(workspace: Path, target: str | Path | BinaryIO, review_store: Path 
             output.write(workspace / 'bundle.json', 'bundle.json')
         for entry in manifest['artifacts']:
             output.write(verified_artifact(workspace, entry), entry['path'])
-        if 'methods-appendix.json' not in output.namelist():
-            from . import methods
-            appendix = methods.for_bundle(workspace, manifest, review_store)
-            output.writestr('methods-appendix.json', json.dumps(appendix, ensure_ascii=False))
         from . import analysis_import
         for name in analysis_import.stored_files(workspace):
             if name not in output.namelist():
                 output.write(workspace / name, name)
-        review_history.archive(workspace, output, manifest, store=review_store)
+        record = review_history.archive(workspace, output, manifest, store=review_store)
+        if 'methods-appendix.json' not in output.namelist():
+            from . import methods
+            appendix = methods.with_history(methods.for_bundle(workspace, manifest, review_store),
+                                            record['entries'] if record else [])
+            output.writestr('methods-appendix.json', json.dumps(appendix, ensure_ascii=False))
 
 
 def verified_artifact(workspace, record):
