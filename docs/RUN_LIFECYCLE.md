@@ -77,7 +77,8 @@ stopped, not only that it stopped:
 
 A stopped run without a recorded audit reports `audit_status: not_run`; `pending` means the
 run is still active. An audit session that ran and then exited nonzero, timed out or returned no
-final structured response reports `audit_status: failed` (`cancelled` when stopped by the
+accepted final response (a verified completion receipt, or the full result from a backend without the
+receipt schema) reports `audit_status: failed` (`cancelled` when stopped by the
 service). The run is `partial` with `verification.failure` and `verification.stopped` set. No verdict
 from the stopped session is accepted: only claims an earlier completed audit passed, unchanged since,
 stay active. The same holds when a correction round fails; the claims the audit flagged stay withheld.

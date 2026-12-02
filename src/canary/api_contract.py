@@ -181,6 +181,12 @@ def schemas():
     receipt['properties']['writable_output_directory'] = dict(S, description=(
         'Configured verification output directory relative to the run. The native session can read frozen inputs '
         'and write within this directory. Absent for research and historical receipts.'))
+    receipt['properties']['completion']['description'] = ('How the final response was accepted. The session saves its '
+        'result at file and returns only a receipt naming that file and its SHA-256. kind receipt: Canary accepted the saved '
+        'bytes because the hash matched and the JSON matched the role schema; sha256 is their hash. kind response: the '
+        'final response was the full result itself and was kept unchanged. kind null: no final response was accepted, and '
+        'problem says why when a receipt could not be verified. retry is present when an unverifiable receipt went back to '
+        'the same session once; the rejected reply is kept as {role}-rejected-completion.json with this SHA-256.')
     receipt['properties']['startup_error']['description'] = 'Why the original research session could not be continued.'
     receipt['properties']['stream_resumes']['description'] = (
         'Terminal native stream interruptions in this correction round. Canary resumes the same native thread, model '

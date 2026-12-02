@@ -2,6 +2,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import threading
 from pathlib import Path
 
 import jsonschema
@@ -852,6 +853,7 @@ class ScriptedAudit:
     def __init__(self, output, exit_code, writes):
         self.output, self.code, self.writes = output, exit_code, writes
         self.home, self.thread_id, self.exit_code, self.stderr = str(output.parent), 'scripted-audit', None, None
+        self.cancelled = threading.Event()
 
     def invocation(self):
         return {'backend': self.backend}
@@ -1022,7 +1024,7 @@ def test_dead_audit_session_fails_verification_and_keeps_working_sources(tmp_pat
     assert [h['kind'] for h in final['claim_revisions']] == ['research', 'audit']
     failed = json.loads(revision_artifacts.read(final, 0, 'audit')['content'])
     assert failed['status'] == 'failed' and failed['receipt']['exit_code'] == exit_code
-    saved = engine.read(workspace/'rounds/000'/('audit-response.json' if 'final' in writes else 'audit.json'))
+    saved = engine.read(workspace/'rounds/000'/('audit-completion.json' if 'final' in writes else 'audit.json'))
     assert json.loads(failed['response_text']) == saved
     if writes == ('partial',): assert saved['audit_complete'] is False and saved['limitations']
     (workspace/'.run-reservation').touch()

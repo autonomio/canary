@@ -99,6 +99,22 @@ class ResponseRetry(TypedDict):
     resumed: bool
 
 
+class CompletionRetry(TypedDict):
+    role: str
+    problem: str
+    rejected_at: str
+    rejected_completion_sha256: str
+    resumed: bool
+
+
+class CompletionCheck(TypedDict, total=False):
+    file: str
+    kind: Literal['receipt', 'response'] | None
+    sha256: str | None
+    problem: str | None
+    retry: CompletionRetry
+
+
 # Keep reconnect_limit readable in historical correction receipts.
 CorrectionStop = Literal['deadline', 'interrupted', 'reconnect_limit']
 
@@ -179,6 +195,7 @@ class ExecutionReceipt(TypedDict, total=False):
     capacity_exhaustions: list[CapacityHold]
     stream_resumes: list[StreamResume]
     response_retry: ResponseRetry | None
+    completion: CompletionCheck
     correction: CorrectionStatus
     research_output_note: str
     turn_usage: list[dict]
