@@ -1229,7 +1229,8 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
                 # Bound the detached worker's processing through the next session or exit.
                 # A hard process deadline also stops a worker stuck in native code.
                 signal.alarm(FINALIZATION_TIMEOUT_SECONDS)
-                marker.touch()
+                from .finalization import cursor
+                cursor(role + '_inputs', round_index)
         body = response.json()
         if response.is_error:
             raise RuntimeError(body.get('error', 'Scientific execution failed'))
@@ -1698,16 +1699,7 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         from .correction_runtime import verify
         options = {"capacity_checkpoint": capacity_checkpoint, "resume_capacity": resuming_verification} if capacity_checkpoint else {}
         payload = verify(workspace, payload, manifest, command, executable, **options)
-        audit = payload["independent_audit"]
-        payload["profile"] = read(workspace / "profile.json", {})
-        write(workspace / "payload.json", payload)
-        target = "met" if payload["accounting"]["minimum_met"] else (
-            "scarcity_reported_not_certified" if payload["accounting"]["scarcity_statement"] else "unmet")
-        # A material run-level audit finding keeps supported claims but leaves the run partial.
-        manifest.update(status="partial" if target == "unmet" or payload["verification"].get("failure")
-                        or payload["verification"].get("run_findings") else "complete", minimum_target_status=target,
-                        audit_complete=audit.get("audit_complete", False), answered=bool(payload.get("claims")),
-                        scientific_acceptance="See individual independent claim checks and audit limitations")
+        record_verified_result(workspace, payload, manifest)
     except CapacityExhausted as error:
         manifest.update(status=CAPACITY_PAUSED, capacity_hold=error.hold)
         return {"capacity_hold": error.hold}
@@ -1721,6 +1713,20 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         manifest.update(ended_at=now(), seconds=round(prior_seconds + time.monotonic() - before, 3))
         write(workspace / "run.json", manifest)
     return payload
+
+
+def record_verified_result(workspace, payload, manifest):
+    audit = payload["independent_audit"]
+    payload["profile"] = read(workspace / "profile.json", {})
+    write(workspace / "payload.json", payload)
+    target = "met" if payload["accounting"]["minimum_met"] else (
+        "scarcity_reported_not_certified" if payload["accounting"]["scarcity_statement"] else "unmet")
+    # A material run-level audit finding keeps supported claims but leaves the run partial.
+    manifest.update(status="partial" if target == "unmet" or payload["verification"].get("failure")
+                    or payload["verification"].get("run_findings") else "complete", minimum_target_status=target,
+                    audit_complete=audit.get("audit_complete", False), answered=bool(payload.get("claims")),
+                    scientific_acceptance="See individual independent claim checks and audit limitations")
+    manifest["verification"] = {k: v for k, v in payload["verification"].items() if k != "audit_basis"}
 
 
 def sys_executable():

@@ -1579,6 +1579,12 @@
           d?.iterations?.some((i) => i.claims?.length)
         );
       }
+      function finalizationDetail(r, showPhase = true) {
+        const phase = r.finalization?.phase?.replaceAll("_", " ");
+        if (!phase) return "";
+        const audit = r.finalization.audit_round;
+        return [showPhase ? phase : "", Number.isInteger(audit) ? "Validated audit round " + audit : ""].filter(Boolean).join(" · ");
+      }
       function statusInfo(r) {
         const pause=r.capacity_pause, resume=new Date(pause?.resume_at);
         if(pause && r.status!=='cancelling') return ['active','Waiting for model capacity',`Native Codex reported the selected model at capacity. The same ${String(pause.role).replace(/_(\d+)$/,(_,n)=>' round '+Number(n))} session resumes ${isNaN(resume) ? 'after its pause' : 'at '+resume.toISOString().slice(11,19)+' UTC'} on the same model and account; committed work is kept.`];
@@ -1592,8 +1598,8 @@
           activity_unverified: ["neutral", "Activity unverified", "This imported run recorded active work, but no owned live worker is available to verify it. Saved evidence remains accessible."],
           capacity_paused: ["attention", "Paused for model capacity", "Committed work is saved. Resume the same native session when capacity returns."],
           cancelling: ["active", "Cancelling", "Stopping research; committed evidence is preserved."],
-          finalizing: ["active", "Finalizing", "Canary is checking the completed session or saving the research bundle."],
-          finalization_timed_out: ["attention", "Finalization timed out", r.failure || "Processing stopped. Saved evidence remains available."],
+          finalizing: ["active", "Finalizing", finalizationDetail(r) || "Canary is checking the completed session or saving the research bundle."],
+          finalization_timed_out: ["attention", "Finalization timed out", [r.failure || "Processing stopped. Saved evidence remains available.", finalizationDetail(r, !r.failure)].filter(Boolean).join(" · ")],
           answered: ["ready", "Answered", "The question has a grounded answer."],
           needs_clarification: ["neutral", "Needs clarification", "Research stopped because the question cannot be researched as asked. Answer the clarifying question, then ask again."],
           no_accessible_evidence: ["neutral", "No readable evidence", "No accessible full papers supported an answer."],
@@ -2331,7 +2337,7 @@
               : `<p class="muted">Loading the research record…</p>`;
         preserveRender(
           el,
-          `<div class="detail-heading ${S.tab === "issue" ? "issue-heading" : ""}">${badge(r)}<h1 tabindex="-1" id="research-heading" data-focus="research-heading">${esc(questionOf(r))}</h1><div class="detail-meta"><span>${esc(r.name)}</span><span>Started ${dateText(r.started_at, true)}</span>${active(r) ? "<span>Updates automatically</span>" : ""}</div></div><div class="detail-actions">${prismaLink(d, key)}<button class="btn" data-action="retry-research">${active(r) ? "Use this question" : "Research again"}</button>${r.live && r.container ? `<button class="btn" data-action="${r.status === "paused" ? "unpause" : "pause"}">${r.status === "paused" ? "Resume research" : "Pause research"}</button>` : ""}${capacityResumeControlHtml(r)}${correctionControlHtml(r)}${r.can_cancel ? '<button class="btn quiet" data-action="cancel">Cancel research</button>' : ""}${hasReport(r) ? '<button class="btn" data-action="export-report">Save report</button>' : ""}<button class="btn quiet" data-action="refresh-detail">Refresh</button></div><nav class="research-tabs" aria-label="Research sections">${tabs.map(([k, t]) => `<button class="${S.tab === k ? "on" : ""}" data-research-tab="${k}" aria-current="${S.tab === k ? "page" : "false"}" data-focus="tab-${k}">${t}</button>`).join("")}</nav>${S.errors[key] ? `<p class="error-banner" role="alert">Could not load the research record: ${esc(S.errors[key])}. <button class="btn small" data-action="refresh-detail">Try again</button></p>` : ""}<div class="reading-layout ${S.tab === "issue" ? "issue-layout" : ""}"><div class="report">${body}</div>${d && S.tab !== "issue" ? asideHtml(r, d) : ""}</div>${d ? technicalHtml(r, d) : ""}`,
+          `<div class="detail-heading ${S.tab === "issue" ? "issue-heading" : ""}">${badge(r)}<h1 tabindex="-1" id="research-heading" data-focus="research-heading">${esc(questionOf(r))}</h1><div class="detail-meta"><span>${esc(r.name)}</span><span>Started ${dateText(r.started_at, true)}</span>${active(r) ? "<span>Updates automatically</span>" : ""}</div></div><div class="detail-actions">${prismaLink(d, key)}<button class="btn" data-action="retry-research">${active(r) ? "Use this question" : "Research again"}</button>${r.live && r.container ? `<button class="btn" data-action="${r.status === "paused" ? "unpause" : "pause"}">${r.status === "paused" ? "Resume research" : "Pause research"}</button>` : ""}${capacityResumeControlHtml(r)}${correctionControlHtml(r)}${finalizationControlHtml(r)}${r.can_cancel ? '<button class="btn quiet" data-action="cancel">Cancel research</button>' : ""}${hasReport(r) ? '<button class="btn" data-action="export-report">Save report</button>' : ""}<button class="btn quiet" data-action="refresh-detail">Refresh</button></div><nav class="research-tabs" aria-label="Research sections">${tabs.map(([k, t]) => `<button class="${S.tab === k ? "on" : ""}" data-research-tab="${k}" aria-current="${S.tab === k ? "page" : "false"}" data-focus="tab-${k}">${t}</button>`).join("")}</nav>${S.errors[key] ? `<p class="error-banner" role="alert">Could not load the research record: ${esc(S.errors[key])}. <button class="btn small" data-action="refresh-detail">Try again</button></p>` : ""}<div class="reading-layout ${S.tab === "issue" ? "issue-layout" : ""}"><div class="report">${body}</div>${d && S.tab !== "issue" ? asideHtml(r, d) : ""}</div>${d ? technicalHtml(r, d) : ""}`,
         );
         if (S.logs[key]) paintLogs();
       }
@@ -3197,6 +3203,16 @@
         const r = S.runs.find((r) => r.key === S.selected);
         if (action === "retry-checklist" && S.selected) return loadChecklist(S.selected, S.tab);
         if (action === "review-decisions" && r) return openReviewDialog(r.key);
+        if (action === "resume-finalization" && r?.can_resume_finalization) {
+          try {
+            await api("/api/runs/" + encodeURIComponent(r.key) + "/resume-finalization", jsonPost({}));
+            await loadRuns();
+            await loadResearch(r.key);
+          } catch (error) {
+            toast(error.message, true);
+          }
+          return;
+        }
         if (action === "repeat-bundle" && r) {
           try {
             const started=await api(`/api/runs/${encodeURIComponent(r.key)}/rerun`,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
@@ -3412,6 +3428,9 @@
     const changed=s.changed_inputs || [], listed=changed.slice(0,5).join(', ')+(changed.length>5 ? ` and ${changed.length-5} more` : '');
     const kept=changed.length ? `It changed protected inputs (${listed}), so every claim was withheld.` : s.audit_round===null ? 'No audit completed, so every claim was withheld.' : `Only claims audit round ${s.audit_round} passed, unchanged since, stay active; every other claim was withheld.`;
     return `Verification stopped: ${v.failure}. ${s.kind==='audit' ? 'Audit' : 'Correction'} round ${s.round} did not finish. ${kept} Working sources are kept for inspection.`;
+  }
+  function finalizationControlHtml(row) {
+    return row.can_resume_finalization ? '<button class="btn" data-action="resume-finalization">Resume finalization</button>' : "";
   }
   function correctionControlHtml(row) {
     const correction = row.correction;
