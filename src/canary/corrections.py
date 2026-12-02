@@ -14,10 +14,12 @@ VERSION = 1
 PROJECTION = 3
 
 
-def schema():
-    return protocol.obj({'responses': protocol.arr(protocol.obj({
+def schema(minimum_responses=1):
+    decision = protocol.obj({
         'claim_id': protocol.S, 'action': protocol.enum('revise', 'withdraw', 'dispute'),
-        'reason': protocol.S, 'passage_ids': protocol.SS, 'replacement_claim_ids': protocol.SS})),
+        'reason': protocol.S, 'passage_ids': protocol.SS, 'replacement_claim_ids': protocol.SS})
+    return protocol.obj({'responses': dict(protocol.arr(decision), minItems=minimum_responses,
+        description='Exactly one decision for each flagged claim and for any other changed or removed claim.'),
         'investigation': protocol.investigation_schema()})
 
 
@@ -197,8 +199,11 @@ def apply(payload, audit, response):
     """
     error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema()).iter_errors(response))
     if error is not None:
+        detail = error.message[:300]
+        if error.validator == 'minItems' and list(error.absolute_path) == ['responses']:
+            detail = 'expected at least one claim decision'
         raise ValueError('Correction response does not match its schema at '
-                         + ('/'.join(map(str, error.absolute_path)) or 'the top level') + ': ' + error.message[:300])
+                         + ('/'.join(map(str, error.absolute_path)) or 'the top level') + ': ' + detail)
     old = {c['id']: c for c in payload['claims']}
     proposed = deepcopy(response['investigation'])
     new = {c['id']: c for c in proposed['claims']}
