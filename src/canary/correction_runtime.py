@@ -489,9 +489,13 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
                 raise ValueError('Protected scientific inputs changed during correction')
             finalization.cursor('correction_binding', next_round)
             proposed, removed = corrections.apply(dict(payload, canonical_passage_ids=[p['id'] for p in passages]), audit, response)
-            corrected = engine.bind_payload(workspace, investigation=proposed, record_edition=True)
+            # Preserve the submitted response and give the first continuation audit the omitted checkpoint prose.
+            subject, carryover = (corrections.carry_checkpoint_summary(proposed, history, first_round)
+                                  if from_checkpoint else (proposed, {}))
+            corrected = engine.bind_payload(workspace, investigation=subject, record_edition=True)
             history.append({'round': next_round, 'kind': 'correction', 'responses': response['responses'],
                 'investigation': proposed, 'payload': corrected, 'receipt': receipt,
+                **({'summary_carryover': carryover} if carryover else {}),
                 **({'restored_inputs': restored_records} if restored_records else {})})
             engine.immutable_bytes(workspace/'rounds'/f'{next_round:03d}'/'subject.json',
                 (json.dumps(corrected, ensure_ascii=False, indent=2)+'\n').encode())
