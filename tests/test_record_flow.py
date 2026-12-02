@@ -48,7 +48,8 @@ def test_the_ledger_accounts_for_each_record_from_search_to_full_text(tmp_path):
     assert (accounted['retrieved'], accounted['unique'], accounted['unscreened']) == (8, 6, ['W5', 'W6'])
     assert records['W1']['duplicate_retrievals'] == 1 and records['W3']['duplicate_retrievals'] == 0
     assert records['W1']['citation'] == 'Authors unknown (2026). Synthetic source W1. https://doi.org/10.999/W1'
-    assert records['W1']['full_text'] == dict(eligibility='irrelevant', reason='Measures sprint power only.', studies=[])
+    assert records['W1']['full_text'] == dict(eligibility='irrelevant', reason='Measures sprint power only.', studies=[],
+                                              decided_by=None)
     assert records['W2']['retrieval'] == dict(status='unavailable', reason=None, attempted_at='2026-12-01T10:06:00+00:00', attempts=2)
     assert records['W3']['screening']['decided_by'] == 'software_only' and records['W3']['screening']['recorded_at']
     assert records['W4']['screening']['decision'] == 'defer' and records['W4']['retrieval'] is None
@@ -141,7 +142,7 @@ def test_full_text_exclusions_failed_retrieval_and_studies_by_evidence_role_are_
                 dict(work_id='W5', eligibility='supporting')]
     accounted = ledger(tmp_path, selection, reviewed, 8)
     assert accounted['excluded_after_reading'] == [dict(id='W1', citation=accounted['records'][0]['citation'],
-                                                        reason='Measures sprint power only.')]
+                                                        reason='Measures sprint power only.', decided_by=None)]
     assert [(row['id'], row['status'], row['attempts']) for row in accounted['not_retrieved']] == [('W2', 'unavailable', 2)]
     assert accounted['studies'] == dict(core=1, core_reports=2, background=1, background_reports=1)
     texts = {e['label']: e['text'] for e in methods.outcome_entries(accounted)}
@@ -300,3 +301,53 @@ def test_retrieval_attempts_count_whatever_the_screening_state(tmp_path):
     assert counts['retrieval'] == dict(sought=5, not_retrieved=3, awaiting=2, without_decision=2)
     assert (counts['screening']['excluded'], counts['screening']['awaiting']) == (1, 3)
     assert 'Fetched without a recorded screening decision: 2' in methods.flow_entries(counts)[2]['text']
+
+
+def full_report(identifier, subject, judgement, reason='Read the methods.', status='accepted', name='A. Lee'):
+    row = person_decision(identifier, subject, judgement)
+    row['decision'].update(subject_id='full-report:' + subject, status=status, reason=reason,
+                           decided_by={'kind': 'person', 'name': name, 'role': 'screener', 'identity': 'self_declared'})
+    return row
+
+
+def test_full_report_decisions_change_the_presented_full_text_outcomes(tmp_path):
+    selection = workspace_with_records(tmp_path)
+    reviewed = [dict(work_id='W1', eligibility='core', related_study_ids=['S1']),
+                dict(work_id='W2', eligibility='supporting', related_study_ids=['S2']),
+                dict(work_id='W3', eligibility='core', related_study_ids=['S3'])]
+    accounted = ledger(tmp_path, selection, reviewed, 8)
+    appendix = dict(searches=[], records=accounted, sections=[
+        dict(title='Screening and access', entries=[]),
+        dict(title='Full-text outcomes', entries=methods.outcome_entries(accounted))])
+    saved = json.dumps(appendix)
+    methods.settle(appendix, [full_report('e1', 'W1', 'exclude', 'No outcome data.'),
+                              full_report('e2', 'W2', 'include'), full_report('e3', 'W2', 'exclude', name='B. Ortiz'),
+                              full_report('e4', 'W3', 'include')])
+    records = {r['id']: r for r in appendix['records']['records']}
+    assert records['W1']['full_text'] == dict(eligibility='irrelevant', reason='No outcome data.', studies=['S1'],
+                                              decided_by='A. Lee, screener (self-declared)')
+    assert records['W2']['full_text']['eligibility'] == 'uncertain'
+    assert records['W2']['full_text']['reason'].startswith('The current full-report decisions disagree: include by A. Lee')
+    assert records['W3']['full_text']['eligibility'] == 'core'
+    assert appendix['records']['studies'] == dict(core=1, core_reports=1, background=0, background_reports=0)
+    texts = {e['label']: e['text'] for e in appendix['sections'][1]['entries']}
+    assert texts['W1 · excluded after full-text review'].endswith(
+        'Reason: No outcome data.\nDecided by A. Lee, screener (self-declared).')
+    assert texts['Studies included'] == 'Core evidence: 1 study from 1 report. Background: 0 studies from 0 reports.'
+    assert record_flow.flow([], appendix['records'])['eligibility'] == dict(assessed=3, excluded=1, undecided=1, included=1)
+    assert json.loads(saved)['records']['studies']['core'] == 2
+
+
+def test_a_damaged_index_row_or_selection_file_does_not_lose_the_rest(tmp_path):
+    selection = workspace_with_records(tmp_path)
+    with CandidateIndex(tmp_path) as index:
+        index.db.execute("UPDATE works SET record='not valid JSON' WHERE id='W2'")
+        index.db.commit()
+    accounted = ledger(tmp_path, selection, [], 8)
+    assert accounted['unique'] == 6 and accounted['unscreened'] == ['W5', 'W6']
+    records = {r['id']: r for r in accounted['records']}
+    assert records['W1']['citation'].startswith('Authors unknown (2026). Synthetic source W1')
+    assert records['W2']['citation'] == 'Authors unknown (n.d.). Untitled record.'
+    assert records['W1']['found_in'] and records['W2']['found_in'] == []
+    (tmp_path / 'selection.json').write_text('{"decisions": [')
+    assert stamp(tmp_path) == 0

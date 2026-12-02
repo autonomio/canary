@@ -56,23 +56,30 @@ def routes(workspace: Path | None, identifiers: Iterable[str], *,
     path = working_file(workspace, '.candidate-index.sqlite')
     identifiers = list(dict.fromkeys(identifiers))
     found: dict[str, list[dict]] = {}
+    damaged = False
     if path is None or not identifiers:
         return found
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             for start in range(0, len(identifiers), 500):
                 batch = identifiers[start:start + 500]
-                for identifier, rounds, queries in db.execute(
-                        "SELECT id, json_extract(record, '$.found_in'), json_extract(record, '$.query_ids') FROM works "
-                        f"WHERE id IN ({','.join('?' for _ in batch)})", batch):
-                    recorded = json.loads(rounds) if rounds else []
+                for identifier, record in db.execute(
+                        f"SELECT id, record FROM works WHERE id IN ({','.join('?' for _ in batch)})", batch):
+                    try:
+                        work = json.loads(record)
+                    except (TypeError, ValueError):
+                        damaged = True
+                        continue
+                    recorded = work.get('found_in') if isinstance(work, dict) and isinstance(work.get('found_in'), list) else []
+                    queries = work.get('query_ids') if isinstance(work, dict) and isinstance(work.get('query_ids'), list) else []
                     named = {r.get('query_id') for r in recorded if isinstance(r, dict)}
                     found[identifier] = [*(r for r in recorded if isinstance(r, dict)), *(
-                        dict(query_id=query, round=None) for query in json.loads(queries or '[]') if query not in named)]
+                        dict(query_id=query, round=None) for query in queries if query not in named)]
     except (sqlite3.Error, ValueError):
-        if warnings is not None:
-            warnings.append('Canary could not read every record in the candidate index. '
-                            'A decision without a "Found by" line may have been found by any search.')
+        damaged = True
+    if damaged and warnings is not None:
+        warnings.append('Canary could not read every record in the candidate index. '
+                        'A decision without a "Found by" line may have been found by any search.')
     return found
 
 

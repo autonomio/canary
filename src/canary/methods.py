@@ -8,7 +8,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
-from .record_flow import Final, Flow, Ledger, flow, ledger, unscreened_record
+from .record_flow import Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record
 
 
 class _PassageWarning(TypedDict, total=False):
@@ -238,7 +238,8 @@ def outcome_entries(accounted: Ledger) -> list[Entry]:
               entry('Reports excluded after full-text review', str(len(accounted['excluded_after_reading']))),
               entry('Reports sought but not retrieved', str(len(accounted['not_retrieved'])))]
     result.extend(entry(f"{row['id']} · excluded after full-text review",
-                        f"{row['citation']}\nReason: {row['reason'] or 'No reason was recorded.'}")
+                        f"{row['citation']}\nReason: {row['reason'] or 'No reason was recorded.'}"
+                        + (f"\nDecided by {row['decided_by']}." if row.get('decided_by') else ''))
                   for row in accounted['excluded_after_reading'])
     result.extend(entry(f"{row['id']} · not retrieved",
                         f"{row['citation']}\nRetrieval: {row['status'] or 'status not recorded'} after "
@@ -625,7 +626,7 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
         by_subject.setdefault(subjects[row['id']], []).append(row)
         if row.get('replaces'):
             replaced[row['replaces']] = row['id']
-    decided = {i for i in accounted['unscreened'] if 'screening:' + i in by_subject}
+    decided = {i for i in accounted['unscreened'] if 'screening:' + i in by_subject or 'full-report:' + i in by_subject}
     accounted['records'].extend(unscreened_record(i) for i in accounted['unscreened'] if i in decided)
     accounted['unscreened'] = [i for i in accounted['unscreened'] if i not in decided]
     for section in appendix['sections']:
@@ -696,6 +697,39 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
             shown['text'] += '\nNo replacement decision was recorded.'
         if suggestion:
             shown['text'] += f"\nSoftware suggested {suggestion}. No one has decided it yet."
+    _reread(appendix, accounted, by_subject, replaced, proposals)
+
+
+FULL_REPORT = {'exclude': 'irrelevant', 'irrelevant': 'irrelevant', 'core': 'core', 'supporting': 'supporting',
+               'preview': 'preview', 'uncertain': 'uncertain', 'include': None}
+
+
+def _reread(appendix: Appendix, accounted: Ledger, by_subject: dict[str, list[dict]], replaced: dict[str, str],
+            proposals: set[str]) -> None:
+    changed = False
+    for record in accounted['records']:
+        standing = [row for row in by_subject.get('full-report:' + record['id'], []) if row['id'] not in proposals
+                    and row['decision']['status'] != 'rejected' and not _superseded(row['id'], replaced, proposals)]
+        if not standing:
+            continue
+        saved = record['full_text'] or {}
+        kept = saved.get('eligibility') if saved.get('eligibility') in ('core', 'supporting') else 'supporting'
+        roles = [FULL_REPORT.get(str(row['decision']['judgement']).lower(), 'uncertain') or kept for row in standing]
+        actors = [_actor(row['decision'].get('decided_by')) or 'Unknown' for row in standing]
+        if len(set(roles)) > 1:
+            eligibility, decided_by = 'uncertain', None
+            reason = 'The current full-report decisions disagree: ' + '; '.join(
+                f"{row['decision']['judgement']} by {actor}" for row, actor in zip(standing, actors)) + '.'
+        else:
+            eligibility, reason, decided_by = roles[-1], standing[-1]['decision']['reason'], actors[-1]
+        record['full_text'] = FullText(eligibility=eligibility, reason=reason, studies=saved.get('studies') or [],
+                                       decided_by=decided_by)
+        changed = True
+    if changed:
+        accounted.update(outcomes(accounted['records']))
+        for section in appendix['sections']:
+            if section['title'] == 'Full-text outcomes':
+                section['entries'] = outcome_entries(accounted)
 
 
 def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:

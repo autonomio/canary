@@ -32,6 +32,7 @@ class FullText(TypedDict):
     eligibility: str | None
     reason: str | None
     studies: list[str]
+    decided_by: str | None
 
 
 class Final(TypedDict):
@@ -70,6 +71,7 @@ class Excluded(TypedDict):
     id: str
     citation: str
     reason: str | None
+    decided_by: str | None
 
 
 class Studies(TypedDict):
@@ -124,14 +126,23 @@ def _decisions(selection: object) -> list[dict]:
     return [d for d in _dicts(selection.get('decisions')) if isinstance(d.get('work_id'), str)]
 
 
+def _selection(workspace: Path) -> dict:
+    from .coverage_runtime import read
+    try:
+        selection = read(workspace / 'selection.json', {})
+    except (OSError, ValueError):
+        return {}
+    return selection if isinstance(selection, dict) else {}
+
+
 def stamp(workspace: Path) -> int:
     """Date each new or changed screening decision the first time Canary reads it."""
-    from .coverage_runtime import now, read, workspace_lock
+    from .coverage_runtime import now, workspace_lock
     workspace = Path(workspace)
     with workspace_lock(workspace, 'screening-log'):
         latest = {line['work_id']: {k: line.get(k) for k in FIELDS} for line in _lines(workspace / LOG)}
         changed = [dict(work_id=d['work_id'], **{k: d.get(k) for k in FIELDS}, recorded_at=now())
-                   for d in _decisions(read(workspace / 'selection.json', {}))
+                   for d in _decisions(_selection(workspace))
                    if {k: d.get(k) for k in FIELDS} != latest.get(d['work_id'])]
         if changed:
             with (workspace / LOG).open('a', encoding='utf-8') as stream:
@@ -154,16 +165,19 @@ def _index(workspace: Path, wanted: set[str]) -> tuple[list[str], dict[str, dict
     path = working_file(workspace, '.candidate-index.sqlite')
     if path is None:
         return [], {}
-    identifiers, works = [], {}
+    works = {}
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
-        for identifier, record in db.execute(
-                "SELECT id, json_object('authorships', json_extract(record, '$.authorships'), "
-                "'publication_year', json_extract(record, '$.publication_year'), "
-                "'display_name', json_extract(record, '$.display_name'), 'title', json_extract(record, '$.title'), "
-                "'doi', json_extract(record, '$.doi'), 'returns', json_extract(record, '$.returns')) FROM works ORDER BY position"):
-            identifiers.append(identifier)
-            if identifier in wanted:
-                works[identifier] = json.loads(record)
+        identifiers = [identifier for (identifier,) in db.execute('SELECT id FROM works ORDER BY position')]
+        chosen = [i for i in identifiers if i in wanted]
+        for start in range(0, len(chosen), 500):
+            batch = chosen[start:start + 500]
+            for identifier, record in db.execute(f"SELECT id, record FROM works WHERE id IN ({','.join('?' * len(batch))})", batch):
+                try:
+                    work = json.loads(record)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(work, dict):
+                    works[identifier] = {k: work.get(k) for k in ('authorships', 'publication_year', 'display_name', 'title', 'doi', 'returns')}
     return identifiers, works
 
 
@@ -226,21 +240,33 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
                                   attempted_at=last.get('started_at'), attempts=len(attempts))
         review = reviews.get(identifier)
         full_text = FullText(eligibility=review.get('eligibility'), reason=review.get('reason'),
-                             studies=[i for i in review.get('related_study_ids') or [] if isinstance(i, str)]) if review else None
+                             studies=[i for i in review.get('related_study_ids') or [] if isinstance(i, str)],
+                             decided_by=None) if review else None
         routes_found = found.get(identifier, [])
         records.append(Record(id=identifier, citation=citation(works.get(identifier, {})), found_in=routes_found,
                               duplicate_retrievals=max(_returns(works.get(identifier, {}), routes_found) - 1, 0), screening=screening,
                               retrieval=retrieval, full_text=full_text))
     unscreened = [i for i in identifiers if i not in touched]
     return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=len(identifiers) if identifiers else None,
-                  records=records, unscreened=unscreened, method=method(workspace, selection),
-                  excluded_after_reading=[Excluded(id=r['id'], citation=r['citation'], reason=r['full_text']['reason'])
-                                          for r in records if r['full_text'] and r['full_text']['eligibility'] == 'irrelevant'],
-                  not_retrieved=[Unread(id=r['id'], citation=r['citation'], status=r['retrieval']['status'],
-                                        reason=r['retrieval']['reason'], attempts=r['retrieval']['attempts'])
-                                 for r in records if r['retrieval'] and r['retrieval']['status'] not in RETRIEVED
-                                 and not r['full_text']],
-                  studies=studies(records))
+                  records=records, unscreened=unscreened, method=method(workspace, selection), **outcomes(records))
+
+
+class Outcomes(TypedDict):
+    excluded_after_reading: list[Excluded]
+    not_retrieved: list[Unread]
+    studies: Studies
+
+
+def outcomes(records: list[Record]) -> Outcomes:
+    """List full-text exclusions and unretrieved reports, and count included studies, from each record's current state."""
+    return Outcomes(
+        excluded_after_reading=[Excluded(id=r['id'], citation=r['citation'], reason=r['full_text']['reason'],
+                                         decided_by=r['full_text'].get('decided_by'))
+                                for r in records if r['full_text'] and r['full_text']['eligibility'] == 'irrelevant'],
+        not_retrieved=[Unread(id=r['id'], citation=r['citation'], status=r['retrieval']['status'],
+                              reason=r['retrieval']['reason'], attempts=r['retrieval']['attempts'])
+                       for r in records if r['retrieval'] and r['retrieval']['status'] not in RETRIEVED and not r['full_text']],
+        studies=studies(records))
 
 
 def unscreened_record(identifier: str) -> Record:
@@ -408,11 +434,7 @@ STOPS = ('access', 'time', 'budget')
 
 
 def _decided(workspace) -> dict[str, str]:
-    from .coverage_runtime import read
-    selection = read(workspace/'selection.json', {})
-    rows = selection.get('decisions') if isinstance(selection, dict) else None
-    return {d['work_id']: d.get('decision') for d in rows if isinstance(d, dict) and isinstance(d.get('work_id'), str)} \
-        if isinstance(rows, list) else {}
+    return {d['work_id']: d.get('decision') for d in _decisions(_selection(Path(workspace)))}
 
 
 def unscreened(workspace, limit: int = 50) -> Unscreened:
@@ -432,7 +454,10 @@ def unscreened(workspace, limit: int = 50) -> Unscreened:
             else:
                 remaining += 1
                 if len(records) < limit:
-                    records.append(json.loads(candidate))
+                    try:
+                        records.append(json.loads(candidate))
+                    except (TypeError, ValueError):
+                        records.append({'id': identifier, 'unreadable': True})
     return Unscreened(screened=screened, deferred=deferred, remaining=remaining, records=records)
 
 
@@ -442,6 +467,5 @@ def screening_gap(workspace) -> int:
     workspace = Path(workspace)
     if read(workspace/'run.json', {}).get('selection_method') != 'screen-all':
         return 0
-    selection = read(workspace/'selection.json', {})
-    ended = selection.get('ended_by') if isinstance(selection, dict) else None
+    ended = _selection(workspace).get('ended_by')
     return 0 if ended in STOPS else unscreened(workspace, 0)['remaining']

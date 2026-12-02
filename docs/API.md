@@ -339,6 +339,11 @@ and reason. `not_retrieved` lists reports that were sought but never retrieved, 
 retrieval status and the number of attempts. `studies` counts included studies and their
 reports separately for core evidence and background; a study is core evidence when any of its
 reports is. The **Full-text outcomes** section of the appendix shows the same lists and counts.
+A current `full-report:W123` decision in the decision history replaces the saved full-text
+outcome when the appendix is read: `exclude` or `irrelevant` excludes the report with the
+decision's reason and decider, `core` or `supporting` sets its role, and `include` keeps the
+saved role or counts it as background. Disagreeing current decisions leave the report assessed
+without a decision. The saved appendix is not changed.
 
 The appendix's `flow` field counts records at each stage, rebuilt from the saved searches and
 decisions each time the appendix is read, so a decision recorded later moves only the counts
