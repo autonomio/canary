@@ -309,9 +309,12 @@ def investigation_schema():
     })
 
 
+PRESENTATION_ISSUE_TYPES = ("presentation_citation_metadata", "presentation_citation_label",
+                            "presentation_terminology", "presentation_split")
+
 AUDIT_ISSUE_TYPES = ("missing_scope", "unresolved_reference", "compound", "overstatement", "causal_wording",
                      "wrong_endpoint", "wrong_denominator", "misattribution", "source_version_mismatch",
-                     "claim_relationship", "other")
+                     "claim_relationship", "other", *PRESENTATION_ISSUE_TYPES)
 
 
 def clarification_schema():
@@ -524,8 +527,13 @@ References in audit-input.json are {SOURCE_ROWS}
 Never inspect researcher reasoning transcripts, CLI events/stderr/prompts, previous research workspaces or previous audits.
 Use {command} source WORK_ID --match REGEX --context 3 --limit 10 for source rereading; originals are available for table/figure checks.
 Return exactly one claim_checks entry for every claim ID in audit-input.json; do not put evidence or study-result IDs in claim_checks.
-Supported requires source fidelity AND the standalone claim standard. Even factually accurate claims that omit scope or use unresolved references need correction_needed. State the claim so it can be read on its own and check its evidential dependencies separately.
-Use issue_types to identify each defect; use [] only when no defect was found. Check source methods/results and context; cite inspected passages and references.
+Check source fidelity, the standalone claim standard and evidential dependencies separately. Use correction_needed for missing scientific scope, ambiguous identity, unsupported wording, or any other defect affecting the proposition or its source support. Check source methods/results and context; cite inspected passages and references.
+Use issue_types for each defect; use [] only when there is no defect. When inspected sources affirm everything asserted and only presentation remains, use supported with the applicable presentation issue types and explain both the source support and the requested change in reason:
+- presentation_citation_metadata: the exact source edition was inspected and supports the claim, but the structured freshness.as_of date is missing or wrong. Use a substantive issue type for a date that changes chronology, priority or the proposition.
+- presentation_citation_label: add or clarify the label of the exact source edition inspected. Use a substantive issue type for a mismatch in which source or edition supports the claim.
+- presentation_terminology: expand or define an already unambiguously identified term, intervention or edition without adding scientific scope.
+- presentation_split: split a sentence whose individual propositions are each independently supported and whose wording asserts no unsupported relationship.
+Record presentation requests in claim_checks. Reserve material findings for defects affecting substance or evidential support.
 Return one evidence_checks entry per evidence ID. Judge evidence independence from inspected study-family/ancestry facts, never from URL differences, source counts or this audit's separate session.
 Record the study-family identifiers and source-based family_basis. Use unknown when independence cannot be established; same_study_family when evidence reuses the same underlying study.
 Independent requires inspected, addressable original-source evidence and a reason explaining independence from the other evidence supporting the claim. Do not equate independent with true or high quality.
@@ -540,7 +548,7 @@ Findings name only current claim IDs from audit-input.json; a defect in specific
 Do not reward paper quantity or confidence; identify irrelevant padding, preview inclusion, important adverse alternatives and unsupported claims.
 For every claim_check, independently recommend uncertainty in uncertainty_review: low/moderate/high, with an evidence-based reason and evidence_ids from audit-input.json supporting that judgment. These IDs refer to this run's retained evidence, not inherited IDs. Assess methodological quality, directness, scope, limitations, contradictory/null findings and study/cohort independence. Source counts, repeated reports, a supported source check and agreement between models do not establish independent evidence or justify lower uncertainty. Low means comparatively well supported within the stated scope; moderate means material limitations or indirectness remain; high means substantial doubt, sparse evidence or an untested assumption. Grades are ordinal judgments, never probabilities. If not checked or no defensible assessment is possible, recommended_class=null and explain why; never copy a default grade.
 If research-state.json is supplied, propose a prior_claim_id only for an unambiguous claim with the same proposition and material scope; explain that match in prior_match_reason and copy its recorded prior_class (medium maps to moderate). Otherwise set both prior fields null and explain any noncomparability. Identify in reason which new inspected evidence justifies an increase, decrease or no change; revisiting the same observations alone is not corroboration. Prior state remains unverified background. Never rewrite the writer's grade or the prior claim.
-Check each claim's freshness policy, source as_of, review_after, triggers and rationale. Flag unsupported dates, wrong policies or passed review horizons in findings, distinguishing review due from evidence against the claim. Never invent a deadline, automatically expire a claim or alter uncertainty merely because a review date passed.
+Check each claim's freshness policy, source as_of, review_after, triggers and rationale. Record date defects using the claim check rules above. Flag wrong policies or passed review horizons in findings, distinguishing review due from evidence against the claim. Never invent a deadline, automatically expire a claim or alter uncertainty merely because a review date passed.
 {timing}
 Scores 0-5 are judgments within inspected scope, not calibrated probabilities or population recall. 3 means useful but consequential limitations; 5 requires strong inspected support.
 Never rewrite the research answer or invoke another agent/model. Return audit-schema.json JSON; audit_complete=true only if all declared audit scope is actually checked.
