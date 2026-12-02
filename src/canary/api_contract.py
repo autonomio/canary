@@ -188,7 +188,8 @@ def schemas():
         'final response was the full result itself and was kept unchanged. kind null: no final response was accepted, and '
         'problem says why when a receipt could not be verified. retry is present when an unverifiable receipt went back to '
         'the same session once; the rejected reply is kept as {role}-rejected-completion.json with this SHA-256.')
-    receipt['properties']['startup_error']['description'] = 'Why the original research session could not be continued.'
+    receipt['properties']['startup_error']['description'] = 'Why the correction round could not start.'
+    receipt['properties']['resume_error']['description'] = 'Why a correction round that already started could not resume.'
     receipt['properties']['stream_resumes']['description'] = (
         'Terminal native stream interruptions in this correction round. Canary resumes the same native thread, model '
         'and account within the original round deadline. resumed records whether a new turn started.')
@@ -311,7 +312,7 @@ def schemas():
             'summary_carryover':obj({'audit_round':I,'added':arr(obj({'checkpoint_paragraph':I,'audit_paragraph':I},
                 ['checkpoint_paragraph','audit_paragraph'])),'omitted':arr(S)}, ['audit_round','added','omitted']),
             'receipt':obj({field:receipt['properties'][field]
-                for field in ('startup_error', 'stream_resumes')},closed=False),
+                for field in ('startup_error', 'resume_error', 'stream_resumes')},closed=False),
             'status':S,'failure':S,'claim_ids':arr(S),'response_text':nullable(S),
             'restored_inputs':dict(arr(obj({'path':S,'session_version':nullable(S)},['path','session_version'])),
                 description='Research records this session rewrote, removed or added that Canary put back before anything '
@@ -324,13 +325,14 @@ def schemas():
         'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'reviewer_reason':S,
             'issue_types':audit_issue_types,
             'statement_sha256':S,'claim_snapshot_sha256':S,'validation_issues':arr(S),
-            'independence_evidence_ids':arr(S),
+            'independence_evidence_ids':arr(S), 'relationship_repairs':protocol.relationship_repairs_schema(),
             'uncertainty_review':ref('RecordedUncertaintyReview')}, ['claim_id'], closed=False),
         'EvidenceIndependence':dict(evidence_check, additionalProperties=True,
             properties={**evidence_check['properties'], 'validation_issue':S}),
         'UncertaintyReview':protocol.uncertainty_review_schema(),
         'RecordedSourceCheck':obj({'claim_id':S,'assessment':S,'reason':S,'paragraph_ids':arr(S),
             'issue_types':audit_issue_types,'independence_evidence_ids':arr(S),
+            'relationship_repairs':protocol.relationship_repairs_schema(),
             'uncertainty_review':ref('RecordedUncertaintyReview')},['claim_id'],closed=False),
         'RecordedUncertaintyReview':obj({**protocol.uncertainty_review_schema()['properties'],
             'status':{'type':'string','enum':['assessed','not_assessed']},

@@ -263,7 +263,7 @@ def correction_checkpoint(workspace, bundle):
     audit_round = pending['audit_round']
     subject = saved(f'rounds/{audit_round:03d}/subject.json')
     audit = saved(f'rounds/{audit_round:03d}/audit-bound.json')
-    if (audit != final['independent_audit'] or audit.get('snapshot_sha256') != audit_validation.snapshot(subject)
+    if (audit != final['independent_audit'] or audit.get('snapshot_sha256') != audit_validation.snapshot(subject, audit=audit)
             or pending['claim_ids'] != list(dict.fromkeys(corrections.targets(subject, audit)))
             or pending['round_limit'] != bundle['specification']['resolved']['audit']['max_correction_rounds']):
         raise ValueError('Correction checkpoint disagrees with its saved subject, audit or settings')

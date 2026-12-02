@@ -585,7 +585,8 @@ class Supervisor:
             elif role == 'correction' and not fresh_correction:
                 source = (workspace/'research-receipt.json' if round_index == 1 else
                     workspace/'rounds'/f'{round_index-1:03d}'/'correction-receipt.json')
-                resume = _load_json_file(source, {})
+                saved = _load_json_file(source, {})
+                resume = saved if isinstance(saved, dict) else {}
             row['executions_started'] = [*row.get('executions_started', []), phase]
             runs.upsert(row, self.registry)
         # Parameters come from the API-owned run, never caller-supplied model,
@@ -640,9 +641,10 @@ class Supervisor:
                 correction_seconds=audit_settings.get('correction_seconds', DEFAULT_CORRECTION_SECONDS),
                 execution=self.execution, run_key=key, round_index=round_index,
                 continuation_receipt=resume if not capacity_resume else None,
-                resume_thread_id=resume.get('thread_id') if resume else None,
-                expected_backend=resume.get('backend') if resume else None,
-                resume_archived=resume.get('cleanup', {}).get('archived', True) if resume else True, execution_environment={
+                resume_thread_id=capacity_resume.get('thread_id') if capacity_resume else None,
+                expected_backend=capacity_resume.get('backend') if capacity_resume else None,
+                resume_archived=capacity_resume.get('cleanup', {}).get('archived', True) if capacity_resume else True,
+                execution_environment={
                     'RUN_KEY': key, 'OUT': str(workspace), 'CANARY_DATA_DIR': str(self.root.resolve()),
                     'CANARY_RUNS_PORT': str(self.port), 'CANARY_API_URL': f'http://127.0.0.1:{self.port}',
                     'CANARY_RUNS_REGISTRY': str(self.registry.resolve())})
