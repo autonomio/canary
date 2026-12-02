@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 import uuid
 
 from . import audit_validation, corrections, coverage_protocol as protocol
@@ -15,7 +17,13 @@ from . import audit_validation, corrections, coverage_protocol as protocol
 RESTORED = ('coverage-map.json', 'review-protocol.json')
 
 
-def protected(workspace):
+def export_copy(workspace, path, hashes):
+    # A reader may copy canonical text into papers/ during a session.
+    return (path.parent == workspace/'papers' and hashes[path] is not None
+            and hashes[path] == hashes.get(workspace/'texts'/path.name.removesuffix('.export.tmp')))
+
+
+def protected(workspace, *, correction=False):
     """Auditing and correction may read scientific inputs, never rewrite them."""
     names = ('investigation.json', 'question-plan.json', 'review-protocol.json', 'selection.json', 'reviewed-papers.json',
              'references.json', 'research.yaml', 'run-spec.json', 'research-state.json', 'citation-leads.json', 'payload.json',
@@ -23,12 +31,28 @@ def protected(workspace):
              'local-corpus.json', 'research-receipt.json', 'study-table-editions.json')
     paths = [workspace / name for name in names]
     for name in ('papers', 'texts', 'passages', 'download-receipts', 'rounds'):
-        paths.extend(p for p in (workspace / name).rglob('*') if p.is_file())
-    hashes = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths if p.is_file()}
-    # Export copies a source's text from texts/ into papers/ once a record cites it, which can happen mid-session.
-    # A copy that matches its protected original is not a new input; one that differs still counts as a change.
-    return {p: sha for p, sha in hashes.items() if not (p.parent == workspace/'papers'
-        and sha == hashes.get(workspace/'texts'/p.name.removesuffix('.export.tmp')))}
+        root = workspace/name
+        if correction and (root.is_symlink() or (root.exists() and not root.is_dir())):
+            paths.append(root)
+        else:
+            paths.extend(p for p in root.rglob('*')
+                         if (correction and (p.is_symlink() or not p.is_dir())) or p.is_file())
+    hashes = {}
+    for path in paths:
+        if correction and path.is_symlink():
+            hashes[path] = 'link:' + os.readlink(path)
+        elif path.is_file():
+            try:
+                hashes[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError as error:
+                if not correction:
+                    raise
+                if not isinstance(error, FileNotFoundError):
+                    hashes[path] = None  # An unreadable input cannot match a saved file.
+        elif correction and path.exists():
+            hashes[path] = None  # A non-file at an input path is a change too.
+    return {p: sha for p, sha in hashes.items()
+            if not (export_copy(workspace, p, hashes) and (not correction or p.name.endswith('.export.tmp')))}
 
 
 def session_outputs(directory, role):
@@ -59,9 +83,10 @@ def remove_working_files(workspace, before, role, number):
     """A session's own scripts and notes in its round are neither inputs nor results: they go, so no later session reads them."""
     directory = workspace/'rounds'/f'{number:03d}'
     outputs = session_outputs(directory, role)
-    # Listed as protected() lists rounds, but nothing is read: a research record the session replaced with a link
-    # is put back only after this, so following that link here could fail the round.
-    working = [path for path in (workspace/'rounds').rglob('*') if path.is_file() and directory in path.parents
+    # A session can replace a directory with a link. Leave it for the integrity check.
+    if directory.parent.is_symlink() or directory.is_symlink():
+        return
+    working = [path for path in directory.rglob('*') if (path.is_symlink() or path.is_file())
                and path not in before and path not in outputs]
     if working:
         size = sum(path.lstat().st_size for path in working)
@@ -70,13 +95,41 @@ def remove_working_files(workspace, before, role, number):
         (directory/f'{role}-working-files.json').write_text(json.dumps({'removed_files': len(working), 'removed_bytes': size}))
 
 
-def input_changes(workspace, before, number):
+def input_changes(workspace, before, number, *, correction=False):
     """Protected inputs rewritten, removed or added since before, as workspace paths; round number's own files are not inputs."""
-    after = protected(workspace)
+    after = protected(workspace, correction=correction)
     directory = workspace/'rounds'/f'{number:03d}'
-    changed = {path for path, sha in before.items() if after.get(path) != sha}
-    changed.update(path for path in after.keys() - before.keys() if directory not in path.parents)
-    return sorted(str(path.relative_to(workspace)) for path in changed)
+    changed = {path for path, sha in before.items() if path not in after or after[path] != sha}
+    changed.update(path for path in after.keys() - before.keys()
+                   if directory not in path.parents and not export_copy(workspace, path, after))
+    return sorted(path.relative_to(workspace).as_posix() for path in changed)
+
+
+def correction_checkpoint(workspace, backup):
+    """Keep the original bytes outside the session's workspace without holding the corpus in memory."""
+    before = protected(workspace, correction=True)
+    for path, digest in before.items():
+        if digest is not None:
+            saved = backup/path.relative_to(workspace)
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, saved, follow_symlinks=False)
+    return before
+
+
+def restore_correction_inputs(workspace, backup, before, changed, number):
+    """Restore changed inputs from the checkpoint and verify the original fingerprints."""
+    for name in changed:  # Paths are sorted, so a replaced ancestor is removed before restoring its children.
+        path = workspace/name
+        if not path.is_symlink() and path.is_dir():
+            shutil.rmtree(path)
+        if path not in before:
+            path.unlink(missing_ok=True)
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+        shutil.copyfile(backup/name, temporary, follow_symlinks=False)
+        temporary.replace(path)
+    return not input_changes(workspace, before, number, correction=True)
 
 
 def research_records(workspace):
@@ -152,6 +205,7 @@ def verify(workspace, payload, manifest, command, executable):
     changed, checked = [], True  # protected inputs the current session changed; checked once it has ended
     restored_records = []  # research records the current session changed and Canary put back
     phase = ('audit', 0)
+    inputs_restored = False
     attempt, receipt = None, {}
     try:
         for round_index in range(manifest['max_correction_rounds'] + 1):
@@ -213,15 +267,29 @@ def verify(workspace, payload, manifest, command, executable):
                 'claim_checks': audit['claim_checks'], 'findings': audit.get('findings', []),
                 'claim_review_checks': payload.get('claim_review_checks', [])}
             engine.write(workspace/'rounds'/f'{next_round:03d}'/'correction-input.json', correction_input)
-            phase, before, checked = ('correction', next_round), protected(workspace), False
+            phase, changed = ('correction', next_round), []
             attempt, receipt, restored_records = None, {}, []
-            response, receipt = engine.scientific_session(workspace, 'correction', protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT,
-                protocol.correction_prompt(manifest['question'], command, next_round), corrections.schema(),
-                executable=executable, round_index=next_round)
-            attempt = response
-            engine.check_cancelled()
-            engine.wait_for_tools(os.environ.get('RUN_KEY'))
-            (changed, restored_records), checked = changed_inputs(workspace, before, 'correction', next_round, records), True
+            with TemporaryDirectory(prefix='canary-correction-') as backup_name:
+                backup = Path(backup_name)
+                before = correction_checkpoint(workspace, backup)
+                try:
+                    response, receipt = engine.scientific_session(workspace, 'correction', protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT,
+                        protocol.correction_prompt(manifest['question'], command, next_round), corrections.schema(),
+                        executable=executable, round_index=next_round)
+                    attempt = response
+                    engine.check_cancelled()
+                    engine.wait_for_tools(os.environ.get('RUN_KEY'))
+                finally:
+                    changed = input_changes(workspace, before, next_round, correction=True)
+                    try:
+                        remove_working_files(workspace, before, 'correction', next_round)
+                        if 'rounds' not in changed and f'rounds/{next_round:03d}' not in changed:
+                            restored_records = restore_records(workspace, records, 'correction', next_round)
+                            restored_paths = {record['path'] for record in restored_records}
+                            changed = [path for path in changed if path not in restored_paths]
+                    finally:
+                        if changed:
+                            inputs_restored = restore_correction_inputs(workspace, backup, before, changed, next_round)
             if changed:
                 raise ValueError('Correction changed protected inputs instead of returning a typed revision')
             proposed, removed = corrections.apply(dict(payload, canonical_passage_ids=[p['id'] for p in passages]), audit, response)
@@ -240,7 +308,7 @@ def verify(workspace, payload, manifest, command, executable):
         engine.write(workspace/'run.json', manifest)
         kind, number = phase
         # Leave no candidate silently accepted after a partial/failing correction.
-        restored = (workspace/'investigation.json').read_bytes() != original
+        restored = kind == 'audit' and (workspace/'investigation.json').read_bytes() != original
         if restored:
             engine.immutable_bytes(workspace/'investigation-unexpected-change.json', (workspace/'investigation.json').read_bytes())
             (workspace/'investigation.json').write_bytes(original)
@@ -254,7 +322,8 @@ def verify(workspace, payload, manifest, command, executable):
         # Active claims can only be those the last completed audit passed, unchanged since, with its inputs intact.
         stopped = {'kind': kind, 'round': number, 'status': status,
                    'audit_round': next((r['round'] for r in reversed(history) if r['kind'] == 'audit'), None),
-                   'changed_inputs': [p for p in changed if not (restored and p == 'investigation.json')]}
+                   'changed_inputs': [p for p in changed if not (restored and p == 'investigation.json')],
+                   **({'inputs_restored': True} if inputs_restored else {})}
         if not any(r['kind'] == kind and r['round'] == number for r in history):
             directory = workspace/'rounds'/f'{number:03d}'
             response_path = directory/(kind+'-response.json')
