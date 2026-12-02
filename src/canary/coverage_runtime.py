@@ -1612,16 +1612,7 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         payload = bind_payload(workspace, record_edition=True)
         from .correction_runtime import verify
         payload = verify(workspace, payload, manifest, command, executable)
-        audit = payload["independent_audit"]
-        payload["profile"] = read(workspace / "profile.json", {})
-        write(workspace / "payload.json", payload)
-        target = "met" if payload["accounting"]["minimum_met"] else (
-            "scarcity_reported_not_certified" if payload["accounting"]["scarcity_statement"] else "unmet")
-        # A material run-level audit finding keeps supported claims but leaves the run partial.
-        manifest.update(status="partial" if target == "unmet" or payload["verification"].get("failure")
-                        or payload["verification"].get("run_findings") else "complete", minimum_target_status=target,
-                        audit_complete=audit.get("audit_complete", False), answered=bool(payload.get("claims")),
-                        scientific_acceptance="See individual independent claim checks and audit limitations")
+        finish_verification(workspace, payload, manifest)
     except Exception as error:
         cancelled = isinstance(error, RunCancelled) or (os.environ.get('CANARY_CANCEL_MARKER') and Path(os.environ['CANARY_CANCEL_MARKER']).exists())
         manifest.update(status="cancelled" if cancelled else "failed", failure=type(error).__name__ + ": " + str(error))
@@ -1632,6 +1623,19 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         manifest.update(ended_at=now(), seconds=round(time.monotonic() - before, 3))
         write(workspace / "run.json", manifest)
     return payload
+
+
+def finish_verification(workspace, payload, manifest):
+    payload["profile"] = read(workspace / "profile.json", {})
+    write(workspace / "payload.json", payload)
+    target = "met" if payload["accounting"]["minimum_met"] else (
+        "scarcity_reported_not_certified" if payload["accounting"]["scarcity_statement"] else "unmet")
+    verification = payload["verification"]
+    partial = (target == "unmet" or verification.get("failure") or verification.get("run_findings")
+               or verification.get("pending_correction"))
+    manifest.update(status="partial" if partial else "complete", minimum_target_status=target,
+                    audit_complete=verification["audit_complete"], answered=bool(payload.get("claims")),
+                    scientific_acceptance="See individual independent claim checks and audit limitations")
 
 
 def sys_executable():

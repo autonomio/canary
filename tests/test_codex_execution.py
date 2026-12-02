@@ -777,6 +777,96 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
 
 
 
+def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_sources(native):
+    from copy import deepcopy
+    from canary import mcp_server
+    from test_corrections import audit_for, response, two_claims
+
+    pool, home, root = native
+    fixture = root/'fixture'
+    fixture.mkdir()
+    payload, _, flagged = two_claims(fixture, rounds=3)
+    fourth_audit = deepcopy(flagged)
+    fourth_audit['claim_checks'][0]['reason'] = 'Synthetic C1 leaves out the study population.'
+    raw = engine.read(fixture/'investigation.json')
+    dispute, repair = response(payload, 'dispute'), response(payload)
+    names = ('investigation.json', 'question-plan.json', 'selection.json', 'reviewed-papers.json',
+             'papers/W1.txt', 'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
+    engine.write(home/'scripted.json', {
+        'research': [{'files': {name: (fixture/name).read_text() for name in names}, 'response': raw}],
+        'audit': [{'response': flagged}]*3 + [{'response': fourth_audit}, {'response': audit_for(payload)}],
+        'correction': [{'response': dispute}]*3 + [{'response': repair}],
+    })
+    server = dashboard.make_server(0, registry=root/'registry.json', root=root/'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth.close()
+    supervisor.auth, supervisor.execution = pool.auth, pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_port
+        with httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=20, trust_env=False) as client:
+            start = client.post('/api/runs', json={'spec': {'question': 'Synthetic fixture question?',
+                                                          'retrieval': {'target_papers': 1}}})
+            run = '/api/runs/' + start.raise_for_status().json()['key']
+
+            def finished(path):
+                return eventually(lambda: not client.get(path).raise_for_status().json()['live'], timeout=25)
+
+            finished(run)
+            result = client.get(run+'/bundle').raise_for_status().json()
+            graph = result['research']['answer']
+            pending = {'round_limit': 3, 'audit_round': 3, 'claim_ids': ['C1']}
+            assert graph['verification']['pending_correction'] == pending
+            assert graph['verification']['failure'] is None
+            assert result['bundle']['execution']['status'] == 'partial'
+            assert 'retention' not in result['bundle']
+            assert [c['id'] for c in graph['claims']] == ['C2']
+            [withheld] = graph['withheld_claims']
+            assert withheld['claim']['id'] == 'C1'
+            assert withheld['final_check']['assessment'] == 'correction_needed'
+            assert 'leaves out the study population' in withheld['reason']
+            markdown = client.get(run+'/bundle/artifacts/answer.md').raise_for_status().text
+            assert 'Correction round limit reached (3)' in markdown
+            assert 'Pending claim IDs from audit round 3: C1' in markdown
+            run_dashboard(root, graph, r"""
+assert.match(verificationHtml(graph), /Correction round limit reached \(3\)/);
+assert.match(verificationHtml(graph), /data-qa-claim="C1"/);
+assert.match(verificationHtml(graph), /data-action="continue-corrections"/);
+assert.match(withheldClaimsHtml(graph), /leaves out the study population/);
+""")
+            tools = mcp_server.tool_catalog(client.get('/openapi.json').raise_for_status().json())
+            assert 'canary_continue_corrections' in tools
+
+            # CLI, dashboard and MCP share this single API action.
+            key = start.json()['key']
+            command = [sys.executable, '-m', 'canary.cli', 'runs', 'continue-corrections', key, '--port', str(port)]
+            started = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+            jsonschema.validate(started, api_contract.schemas()['CorrectionContinuationStarted'])
+            assert started['from'] == key
+            assert started['key'] != key
+            child = '/api/runs/' + started['key']
+            finished(child)
+            updated = client.get(child+'/research').raise_for_status().json()['research']['answer']
+            assert updated['verification']['failure'] is None, updated['verification']
+            assert updated['verification']['continued_from'] == {'key': key, 'audit_round': 3}
+            assert 'pending_correction' not in updated['verification']
+            assert [c['id'] for c in updated['claims']] == ['C1', 'C2']
+            assert updated['claims'][0]['text'] == repair['investigation']['claims'][0]['text']
+            assert not updated['withheld_claims']
+            rounds = updated['claim_revisions']
+            assert [(r['kind'], r['round']) for r in rounds[-2:]] == [('correction', 4), ('audit', 4)]
+            checks = rounds[-1]['audit']['claim_checks']
+            assert checks[0]['statement_sha256'] != withheld['final_check']['statement_sha256']
+            assert rounds[-1]['receipt']['thread_id'] != rounds[-2]['receipt']['thread_id']
+            assert client.get(run+'/research').raise_for_status().json()['research']['answer'] == graph
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 @pytest.mark.parametrize('omission, expected_note', [
     ('missing_claim', 'missing claims C1'),
     ('unbound_summary', 'executive summary paragraph without claim IDs'),

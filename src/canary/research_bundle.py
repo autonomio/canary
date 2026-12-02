@@ -8,6 +8,9 @@ import sys
 import datetime
 import zipfile
 import os
+import shlex
+import shutil
+import time
 from pathlib import Path
 from typing import BinaryIO, TypedDict
 
@@ -240,9 +243,93 @@ def artifact(workspace, name):
     return verified_artifact(workspace, records[name])
 
 
+def correction_checkpoint(workspace, bundle):
+    """Read the finished, hash-checked checkpoint and its unfiltered audited subject."""
+    from . import audit_validation, corrections
+    if bundle['state'] != 'finished' or bundle.get('retention'):
+        raise ValueError('Continuation requires a finished bundle with frozen sources')
+    records = {record['path']: record for record in bundle['artifacts']}
+
+    def saved(name):
+        if name not in records:
+            raise ValueError('Checkpoint artifact is missing: ' + name)
+        return json.loads(verified_artifact(workspace, records[name]).read_text(encoding='utf-8'))
+
+    final = saved('payload.json')
+    pending = final.get('verification', {}).get('pending_correction')
+    if not pending or pending['round_limit'] == 0:
+        raise ValueError('This run has no pending corrections enabled by its saved settings')
+    audit_round = pending['audit_round']
+    subject = saved(f'rounds/{audit_round:03d}/subject.json')
+    audit = saved(f'rounds/{audit_round:03d}/audit-bound.json')
+    if (audit != final['independent_audit'] or audit.get('snapshot_sha256') != audit_validation.snapshot(subject)
+            or pending['claim_ids'] != list(dict.fromkeys(corrections.targets(subject, audit)))
+            or pending['round_limit'] != bundle['specification']['resolved']['audit']['max_correction_rounds']):
+        raise ValueError('Correction checkpoint disagrees with its saved subject, audit or settings')
+    corrections.verify_final(final)
+    return final, subject
+
+
+def _continue_corrections(workspace, continuation, reserve):
+    from . import correction_runtime, coverage_runtime as engine
+    source = Path(continuation['workspace'])
+    if file_hash(source/'bundle.json') != continuation['bundle_sha256']:
+        raise ValueError('The sealed correction checkpoint changed before continuation')
+    bundle = read(source)
+    final, subject = correction_checkpoint(source, bundle)
+    audit_round = final['verification']['pending_correction']['audit_round']
+    if audit_round != continuation['audit_round']:
+        raise ValueError('The staged audit round disagrees with the correction checkpoint')
+    workspace.mkdir(parents=True, exist_ok=False)
+    (workspace/'.run-reservation').touch(exist_ok=False)
+    reserve()
+
+    # Copy only frozen scientific inputs and the immutable round records needed for validation.
+    files = {'investigation.json', 'question-plan.json', 'review-protocol.json', 'selection.json',
+             'reviewed-papers.json', 'coverage-map.json', 'scarcity.json', 'additional-sources.json',
+             'local-corpus.json', 'references.json', 'citation-leads.json', 'study-table-editions.json',
+             'search-progress.json', 'candidates.jsonl', 'audit.json', 'audit-receipt.json'}
+    records = {record['path']: record for record in bundle['artifacts']}
+    for name, record in records.items():
+        if (name not in files and name.split('/')[0] not in ARTIFACT_DIRS
+                and not (name.startswith('rounds/') and name.rsplit('/', 1)[-1] in ('subject.json', 'audit-bound.json'))):
+            continue
+        path = verified_artifact(source, record)
+        target = workspace/name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+        if file_hash(target) != record['sha256']:
+            raise ValueError('Checkpoint input changed while copying: ' + name)
+
+    spec = bundle['specification']['resolved']
+    manifest = engine.read(verified_artifact(source, records['run.json']))
+    for field in ('verification', 'verification_failure', 'ended_at', 'seconds', 'runtime_status', 'failure'):
+        manifest.pop(field, None)
+    continued_from = {'key': continuation['key'], 'audit_round': audit_round}
+    now, before = engine.now(), time.monotonic()
+    manifest.update(status='correcting', started_at=now, generated_at=now, continued_from=continued_from,
+                    max_correction_rounds=spec['audit']['max_correction_rounds'])
+    engine.write(workspace/'run.json', manifest)
+    # A new workspace starts a correction session from typed inputs, with read-only source tools.
+    command = shlex.join([sys.executable, '-m', 'canary.tools_cli', '--run', os.environ['RUN_KEY'],
+                          '--port', os.environ['CANARY_RUNS_PORT']])
+    try:
+        result = correction_runtime.verify(workspace, subject, manifest, command, None, checkpoint=final)
+        engine.finish_verification(workspace, result, manifest)
+        return result
+    except Exception as error:
+        manifest.update(status='cancelled' if engine.cancellation_requested() else 'failed',
+                        failure=type(error).__name__ + ': ' + str(error))
+        raise
+    finally:
+        manifest.update(ended_at=engine.now(), seconds=round(time.monotonic() - before, 3))
+        engine.write(workspace/'run.json', manifest)
+
+
 def run_compiled(staged, workspace):
     from . import coverage_runtime, coverage_export
-    packet = verify_compiled(json.loads(Path(staged).read_text(encoding='utf-8')))
+    staged_packet = json.loads(Path(staged).read_text(encoding='utf-8'))
+    packet = verify_compiled(staged_packet)
     spec = packet['resolved']
     workspace = Path(workspace)
     reserved = False
@@ -251,6 +338,8 @@ def run_compiled(staged, workspace):
         initialize(workspace, packet)
         reserved = True
     try:
+        if continuation := staged_packet.get('correction_checkpoint'):
+            return _continue_corrections(workspace, continuation, begin)
         return coverage_runtime.run(spec['question'], workspace,
             minimum_papers=spec['retrieval']['target_papers'], max_correction_rounds=spec['audit']['max_correction_rounds'],
             on_reserved=begin, **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
@@ -271,8 +360,11 @@ def run_compiled(staged, workspace):
                 coverage_export.export_bundle(workspace)
             finally:
                 seal(workspace)
-            if (os.environ.get('CANARY_COMPACT_OUTPUT') == '1' and
-                    not coverage_runtime.read(workspace/'run.json', {}).get('verification_failure')):
+            run = coverage_runtime.read(workspace/'run.json', {})
+            pending = run.get('verification', {}).get('pending_correction', {})
+            if (os.environ.get('CANARY_COMPACT_OUTPUT') == '1' and not run.get('verification_failure')
+                    and not pending.get('round_limit')
+                    and (not staged_packet.get('correction_checkpoint') or run.get('verification'))):
                 from .compact_bundle import retain
                 retain(workspace)
 

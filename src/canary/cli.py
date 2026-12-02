@@ -277,6 +277,8 @@ def argument_parser():
     interrupt.add_argument("key", help="registry key")
     interrupt.add_argument("--round", type=int, required=True, help="active correction round from runs show")
     interrupt.add_argument("--port", type=int, default=None)
+    continuation = rnsub.add_parser("continue-corrections", help="continue pending corrections from a frozen checkpoint")
+    continuation.add_argument("key", help="registry key")
     rr = rnsub.add_parser("rerun", help="relaunch a run's recorded spec as a new run")
     rr.add_argument("key", help="registry key")
     rr.add_argument("--name", default="")

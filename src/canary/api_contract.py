@@ -202,6 +202,8 @@ def schemas():
         'OpenAlexRecheckRequest':obj({}),
         'RunStarted':obj({'key':S,'bundle':S,'spec_sha256':S,'bundle_url':S},['key'],closed=False),
         'RunControl':obj({'key':S,'status':nullable(S)},['key','status'],closed=False),
+        'ContinueCorrections':obj({}),
+        'CorrectionContinuationStarted':obj({'key':S,'bundle':S,'from':S},['key','bundle','from']),
         'InterruptCorrection':obj({'round':dict(I,minimum=1)},['round']),
         'CorrectionStatus':typed(CorrectionStatus),
         'Research':research,'ResearchResponse':obj({'key':S,'live':B,'research':ref('Research')},['key','live','research']),
@@ -252,6 +254,11 @@ def schemas():
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
+            'pending_correction':dict(obj({'round_limit':I,'audit_round':I,'claim_ids':arr(S)},
+                ['round_limit','audit_round','claim_ids']),
+                description='Correction targets still outstanding when this pass used its saved round allowance. '
+                    'These IDs describe pending work. The indicated audit and withheld claims retain their individual findings.'),
+            'continued_from':obj({'key':S,'audit_round':I},['key','audit_round']),
             'stopped':dict(obj({'kind':{'enum':['audit','correction']},'round':I,'status':{'enum':['failed','cancelled']},
                 'audit_round':nullable(I),'changed_inputs':arr(S)},['kind','round','status','audit_round','changed_inputs']),
                 description='Present when verification stopped (failure is set): the phase and round that stopped, and the '
@@ -413,6 +420,9 @@ def document():
     op('interrupt_correction','post','/api/runs/{key}/interrupt-correction',
         'Stop this correction round and finalize using the last valid audit','CorrectionStatus',
         params=[key],body='InterruptCorrection',status=202,mcp=True)
+    op('continue_corrections','post','/api/runs/{key}/continue-corrections',
+        'Start a new correction pass from the frozen source and last bound audit','CorrectionContinuationStarted',
+        params=[key],body='ContinueCorrections',status=201,mcp=True)
     op('rerun','post','/api/runs/{key}/rerun','Repeat saved settings in a new workspace','RunStarted',params=[key],body='Object',status=201,mcp=True)
     for verb in ('pause','unpause'):
         op(verb,'post','/api/runs/{key}/'+verb,'Retained container control; native workers use cancel','RunControl',params=[key],body='Object')

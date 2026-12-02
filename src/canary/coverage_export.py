@@ -223,6 +223,9 @@ def render_markdown(graph: dict):
         if verification.get("failure"):
             from .corrections import stopped_text
             lines.extend([stopped_text(verification), ""])
+        if pending := verification.get("pending_correction"):
+            from .corrections import pending_correction_text
+            lines.extend([pending_correction_text(pending), ""])
         claim_graph = verification.get("claim_graph", {})
         if claim_graph.get("empty_reason"):
             lines.extend([claim_graph["empty_reason"], ""])

@@ -3194,6 +3194,14 @@
         const r = S.runs.find((r) => r.key === S.selected);
         if (action === "retry-checklist" && S.selected) return loadChecklist(S.selected, S.tab);
         if (action === "review-decisions" && r) return openReviewDialog(r.key);
+        if (action === "continue-corrections" && r) {
+          try {
+            const started = await api(`/api/runs/${encodeURIComponent(r.key)}/continue-corrections`, jsonPost({}));
+            toast("Correction continuation started");
+            await loadRuns(); openResearch(started.key);
+          } catch (error) { toast(error.message, true); }
+          return;
+        }
         if (action === "repeat-bundle" && r) {
           try {
             const started=await api(`/api/runs/${encodeURIComponent(r.key)}/rerun`,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
@@ -3384,7 +3392,10 @@
     const stopped = v.stopped;
     const correctionRecord = stopped?.kind==='correction' && (g.history_manifest || []).some(r=>r.kind===stopped.kind && r.round===stopped.round);
     const correctionLink = correctionRecord ? ` <a href="${historyArtifactUrl(stopped)}" target="_blank" rel="noopener">Inspect correction record</a>` : '';
-    return `<section class="coverage"><h3>Verified research output</h3><p>${esc(v.supported_claims)} supported claims · ${esc(v.withheld_claims)} withheld · ${esc(v.correction_rounds)} correction rounds · ${Math.round(100*(v.withheld_share || 0))}% withheld</p><p class="hint">Only claims with a current supported verdict are active. Every audit is a fresh session; corrections return to the original researcher. Model judgments retain their stated source and scope limits.</p>${(v.run_issues || []).filter(issue=>!String(issue).startsWith('Study table: ')).map(issue=>`<p role="alert">Run-level record check: ${esc(issue)}</p>`).join('')}${(n=>n ? `<p class="hint">${n} study table ${n===1 ? 'issue is' : 'issues are'} listed under Studies.</p>` : '')((v.run_issues || []).filter(issue=>String(issue).startsWith('Study table: ')).length)}${(v.run_findings || []).map(f=>`<p role="alert">Run-level audit finding · ${esc(f.severity || 'material')}: ${esc(f.description || '')}${(f.claim_ids || []).length ? ` · names no current claim (${esc(f.claim_ids.join(', '))})` : ''}. No claim was withheld for it; each claim keeps its own source check, and the run is reported as partial. ${(f.passage_ids || []).filter(id=>(g.passages || []).some(p=>p.id===id)).map(id=>qaButton('data-qa-passage',id,'Source passage')).join(' ')}</p>`).join('')}${v.failure ? `<p role="alert">${esc(stoppedText(v))}${correctionLink}</p>` : ''}${responseRetryHtml(g)}${restoredInputsHtml(g)}${historyArtifactsHtml(g)}</section>`;
+    const pending = v.pending_correction;
+    const checkpoint = pending ? `<p>Correction round limit reached (${esc(pending.round_limit)}). Pending from audit round ${esc(pending.audit_round)}: ${pending.claim_ids.map(id=>qaButton('data-qa-claim',id,id)).join(' ')}. These claims remain withheld with their last findings.</p>${pending.round_limit ? '<button class="btn small" data-action="continue-corrections">Continue pending corrections</button>' : '<p class="hint">This run was configured for audit only.</p>'}` : '';
+    const origin = v.continued_from ? `<p>Continued from ${esc(v.continued_from.key)}, audit round ${esc(v.continued_from.audit_round)}.</p>` : '';
+    return `<section class="coverage"><h3>Verified research output</h3><p>${esc(v.supported_claims)} supported claims · ${esc(v.withheld_claims)} withheld · ${esc(v.correction_rounds)} correction rounds · ${Math.round(100*(v.withheld_share || 0))}% withheld</p><p class="hint">Only claims with a current supported verdict are active. Every audit is a fresh session. Model judgments retain their stated source and scope limits.</p>${checkpoint}${origin}${(v.run_issues || []).filter(issue=>!String(issue).startsWith('Study table: ')).map(issue=>`<p role="alert">Run-level record check: ${esc(issue)}</p>`).join('')}${(n=>n ? `<p class="hint">${n} study table ${n===1 ? 'issue is' : 'issues are'} listed under Studies.</p>` : '')((v.run_issues || []).filter(issue=>String(issue).startsWith('Study table: ')).length)}${(v.run_findings || []).map(f=>`<p role="alert">Run-level audit finding · ${esc(f.severity || 'material')}: ${esc(f.description || '')}${(f.claim_ids || []).length ? ` · names no current claim (${esc(f.claim_ids.join(', '))})` : ''}. No claim was withheld for it; each claim keeps its own source check, and the run is reported as partial. ${(f.passage_ids || []).filter(id=>(g.passages || []).some(p=>p.id===id)).map(id=>qaButton('data-qa-passage',id,'Source passage')).join(' ')}</p>`).join('')}${v.failure ? `<p role="alert">${esc(stoppedText(v))}${correctionLink}</p>` : ''}${responseRetryHtml(g)}${restoredInputsHtml(g)}${historyArtifactsHtml(g)}</section>`;
   }
   function stoppedText(v) {
     // Payloads finalized before verification.stopped was recorded withheld every claim when verification stopped.
