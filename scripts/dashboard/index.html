@@ -3410,7 +3410,10 @@
     const s=v.stopped;
     if(!s) return `Verification stopped: ${v.failure}. Affected claims were withheld; working sources are kept for inspection.`;
     const changed=s.changed_inputs || [], listed=changed.slice(0,5).join(', ')+(changed.length>5 ? ` and ${changed.length-5} more` : '');
-    const kept=changed.length ? `Protected inputs changed (${listed}). The writer is unverified. Every claim was withheld.` : s.audit_round===null ? 'No audit completed, so every claim was withheld.' : `Only claims audit round ${s.audit_round} passed, unchanged since, stay active; every other claim was withheld.`;
+    let kept=s.audit_round===null ? 'No audit completed, so every claim was withheld.' : `Only claims audit round ${s.audit_round} passed, unchanged since, stay active; every other claim was withheld.`;
+    if(changed.length) {
+      kept=s.inputs_restored ? `Protected inputs changed (${changed.join(', ')}). The writer is unverified. Canary restored them and rejected the round. ${kept}` : `Protected inputs changed (${listed}). The writer is unverified. Every claim was withheld.`;
+    }
     return `Verification stopped: ${v.failure}. ${s.kind==='audit' ? 'Audit' : 'Correction'} round ${s.round} did not finish. ${kept} Working sources are kept for inspection.`;
   }
   function correctionControlHtml(row) {
@@ -3477,7 +3480,7 @@
   }
   function evidenceIndependenceHtml(g) {
     const rows=g?.evidence_independence || [];
-    return rows.length ? `<details data-detail="evidence-independence"><summary>Evidence independence (${rows.length})</summary><p class="hint">Source-based study-family judgments. A separate auditor or different URLs do not establish independent evidence.</p>${rows.map(r=>`<article><h4>${esc(r.evidence_id)} · ${esc(r.assessment.replaceAll('_',' '))}</h4><p>${esc(r.reason)}</p><p>${esc(r.family_basis || 'Study-family basis not established.')}</p>${r.validation_issue ? `<p role="alert">${esc(r.validation_issue)}</p>` : ''}</article>`).join('')}</details>` : '';
+    return rows.length ? `<details data-detail="evidence-independence"><summary>Evidence independence (${rows.length})</summary><p class="hint">Source-based study-family judgments. A separate auditor or different URLs do not establish independent evidence. Claims of independent replication require verified study families.</p>${rows.map(r=>`<article><h4>${esc(r.evidence_id)} · ${esc(r.assessment.replaceAll('_',' '))}</h4><p>${esc(r.reason)}</p><p>${esc(r.family_basis || 'Study-family basis not established.')}</p>${r.study_family_ids?.length ? `<p>Recorded study families · ${esc(r.study_family_ids.join(', '))}</p>` : ''}${r.validation_issue ? `<p role="alert">${esc(r.validation_issue)}</p>` : ''}</article>`).join('')}</details>` : '';
   }
   function sourceEfficiencyHtml(d) {
     const x=d.source_efficiency || d.answer?.source_efficiency;
