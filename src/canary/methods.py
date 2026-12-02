@@ -226,6 +226,24 @@ def screening_entries(view: dict, selection: dict, coverage: dict, workspace: Pa
     return screening
 
 
+def outcome_entries(accounted: Ledger) -> list[Entry]:
+    """List reports excluded after full-text review, reports not retrieved, and included studies by evidence role."""
+    counts = accounted['studies']
+    result = [entry('Studies included',
+                    f"Core evidence: {_count(counts['core'], 'study', 'studies')} from {_count(counts['core_reports'], 'report', 'reports')}. "
+                    f"Background: {_count(counts['background'], 'study', 'studies')} from {_count(counts['background_reports'], 'report', 'reports')}."),
+              entry('Reports excluded after full-text review', str(len(accounted['excluded_after_reading']))),
+              entry('Reports sought but not retrieved', str(len(accounted['not_retrieved'])))]
+    result.extend(entry(f"{row['id']} · excluded after full-text review",
+                        f"{row['citation']}\nReason: {row['reason'] or 'No reason was recorded.'}")
+                  for row in accounted['excluded_after_reading'])
+    result.extend(entry(f"{row['id']} · not retrieved",
+                        f"{row['citation']}\nRetrieval: {row['status'] or 'status not recorded'} after "
+                        f"{_count(row['attempts'], 'attempt', 'attempts')}." + (f" {row['reason']}" if row['reason'] else ''))
+                  for row in accounted['not_retrieved'])
+    return result
+
+
 def claim_entries(graph: dict) -> list[Entry]:
     """Pair claims with the passages cited in the saved answer."""
     evidence = {e['id']: e for e in rows(graph.get('evidence')) if e.get('id') and e.get('quote') and not e.get('navigation_id')}
@@ -784,6 +802,7 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                                entries=criteria_entries(plan)),
                           dict(title='Searches', entries=search),
                           dict(title='Screening and access', entries=screening_entries(view, selection, coverage, workspace, sources, leads, accounted)),
+                          dict(title='Full-text outcomes', entries=outcome_entries(accounted)),
                           dict(title='Reviewer roles', entries=role_entries(view, selection)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
                           dict(title='Claims and supporting passages', entries=claim_entries(graph))])

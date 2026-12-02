@@ -9,6 +9,7 @@ from .methods_search import working_file
 
 LOG = 'screening-log.jsonl'
 FIELDS = ('decision', 'reason', 'decided_by', 'evidence_role')
+RETRIEVED = ('downloaded_full_paper', 'source_retrieved')
 
 
 class Screening(TypedDict):
@@ -29,6 +30,7 @@ class Retrieval(TypedDict):
 class FullText(TypedDict):
     eligibility: str | None
     reason: str | None
+    studies: list[str]
 
 
 class Final(TypedDict):
@@ -54,12 +56,36 @@ class Record(_Settled):
     full_text: FullText | None
 
 
+class Unread(TypedDict):
+    id: str
+    citation: str
+    status: str | None
+    reason: str | None
+    attempts: int
+
+
+class Excluded(TypedDict):
+    id: str
+    citation: str
+    reason: str | None
+
+
+class Studies(TypedDict):
+    core: int
+    core_reports: int
+    background: int
+    background_reports: int
+
+
 class Ledger(TypedDict):
     retrieved: int | None
     retrieved_partial: bool
     unique: int | None
     records: list[Record]
     unscreened: list[str]
+    excluded_after_reading: list[Excluded]
+    not_retrieved: list[Unread]
+    studies: Studies
 
 
 def _dicts(values: object) -> list[dict]:
@@ -143,7 +169,8 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
            partial: bool = False) -> Ledger:
     """Account for every retrieved record: where it was found, how it was screened, fetched and read."""
     if workspace is None:
-        return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=None, records=[], unscreened=[])
+        return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=None, records=[], unscreened=[],
+                      excluded_after_reading=[], not_retrieved=[], studies=studies([]))
     log = _lines(working_file(workspace, LOG))
     decisions = {d['work_id']: d for d in _decisions(selection)}
     receipts = _receipts(workspace)
@@ -172,10 +199,30 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
             retrieval = Retrieval(status=last.get('status'), reason=last.get('reason'),
                                   attempted_at=last.get('started_at'), attempts=len(attempts))
         review = reviews.get(identifier)
-        full_text = FullText(eligibility=review.get('eligibility'), reason=review.get('reason')) if review else None
+        full_text = FullText(eligibility=review.get('eligibility'), reason=review.get('reason'),
+                             studies=[i for i in review.get('related_study_ids') or [] if isinstance(i, str)]) if review else None
         routes_found = found.get(identifier, [])
         records.append(Record(id=identifier, citation=citation(works.get(identifier, {})), found_in=routes_found,
                               duplicate_retrievals=max(len(routes_found) - 1, 0), screening=screening,
                               retrieval=retrieval, full_text=full_text))
     unscreened = [i for i in identifiers if i not in touched]
-    return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=len(identifiers) if identifiers else None, records=records, unscreened=unscreened)
+    return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=len(identifiers) if identifiers else None,
+                  records=records, unscreened=unscreened,
+                  excluded_after_reading=[Excluded(id=r['id'], citation=r['citation'], reason=r['full_text']['reason'])
+                                          for r in records if r['full_text'] and r['full_text']['eligibility'] == 'irrelevant'],
+                  not_retrieved=[Unread(id=r['id'], citation=r['citation'], status=r['retrieval']['status'],
+                                        reason=r['retrieval']['reason'], attempts=r['retrieval']['attempts'])
+                                 for r in records if r['retrieval'] and r['retrieval']['status'] not in RETRIEVED
+                                 and not r['full_text']],
+                  studies=studies(records))
+
+
+def studies(records: list[Record]) -> Studies:
+    """Count included studies and their reports. A study is core evidence when any of its reports is."""
+    included = [(r['full_text']['eligibility'], r['full_text']['studies'] or [r['id']]) for r in records
+                if r['full_text'] and r['full_text']['eligibility'] in ('core', 'supporting')]
+    core = {study for role, keys in included if role == 'core' for study in keys}
+    background = {study for _, keys in included for study in keys} - core
+    core_reports = sum(1 for _, keys in included if core.intersection(keys))
+    return Studies(core=len(core), core_reports=core_reports, background=len(background),
+                   background_reports=len(included) - core_reports)

@@ -319,6 +319,12 @@ disagreeing decisions. `retrieved_partial` is true when a search round's retriev
 lower bound or missing, so the total is at least `retrieved`. The screening entries show the
 same dates, retrieval outcomes and final decisions.
 
+`excluded_after_reading` lists each report excluded after full-text review with its citation
+and reason. `not_retrieved` lists reports that were sought but never retrieved, with the last
+retrieval status and the number of attempts. `studies` counts included studies and their
+reports separately for core evidence and background; a study is core evidence when any of its
+reports is. The **Full-text outcomes** section of the appendix shows the same lists and counts.
+
 **Reviewer roles** names who or what screened the records, checked the full reports,
 extracted data and assessed bias, and whether anyone tried to confirm missing data with
 study authors. To record a person's part in one of these steps, submit a review decision

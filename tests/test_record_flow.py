@@ -46,7 +46,7 @@ def test_the_ledger_accounts_for_each_record_from_search_to_full_text(tmp_path):
     assert (accounted['retrieved'], accounted['unique'], accounted['unscreened']) == (8, 6, ['W5', 'W6'])
     assert records['W1']['duplicate_retrievals'] == 1 and records['W3']['duplicate_retrievals'] == 0
     assert records['W1']['citation'] == 'Authors unknown (2026). Synthetic source W1. https://doi.org/10.999/W1'
-    assert records['W1']['full_text'] == dict(eligibility='irrelevant', reason='Measures sprint power only.')
+    assert records['W1']['full_text'] == dict(eligibility='irrelevant', reason='Measures sprint power only.', studies=[])
     assert records['W2']['retrieval'] == dict(status='unavailable', reason=None, attempted_at='2026-12-01T10:06:00+00:00', attempts=2)
     assert records['W3']['screening']['decided_by'] == 'software_only' and records['W3']['screening']['recorded_at']
     assert records['W4']['screening']['decision'] == 'defer' and records['W4']['retrieval'] is None
@@ -121,3 +121,31 @@ def test_a_partial_round_count_marks_the_retrieved_total_as_a_lower_bound(tmp_pa
     selection = workspace_with_records(tmp_path)
     assert ledger(tmp_path, selection, [], 8, True)['retrieved_partial']
     assert not ledger(tmp_path, selection, [], 8)['retrieved_partial']
+
+
+def test_full_text_exclusions_failed_retrieval_and_studies_by_evidence_role_are_listed(tmp_path):
+    selection = workspace_with_records(tmp_path)
+    receipts = tmp_path / 'download-receipts'
+    for identifier in ('W3', 'W4'):
+        (receipts / f'{identifier}.json').write_text(json.dumps(dict(work_id=identifier, status='downloaded_full_paper')))
+    reviewed = [dict(work_id='W1', eligibility='irrelevant', reason='Measures sprint power only.'),
+                dict(work_id='W3', eligibility='core', related_study_ids=['S1']),
+                dict(work_id='W4', eligibility='core', related_study_ids=['S1']),
+                dict(work_id='W5', eligibility='supporting')]
+    accounted = ledger(tmp_path, selection, reviewed, 8)
+    assert accounted['excluded_after_reading'] == [dict(id='W1', citation=accounted['records'][0]['citation'],
+                                                        reason='Measures sprint power only.')]
+    assert [(row['id'], row['status'], row['attempts']) for row in accounted['not_retrieved']] == [('W2', 'unavailable', 2)]
+    assert accounted['studies'] == dict(core=1, core_reports=2, background=1, background_reports=1)
+    texts = {e['label']: e['text'] for e in methods.outcome_entries(accounted)}
+    assert texts['Studies included'] == 'Core evidence: 1 study from 2 reports. Background: 1 study from 1 report.'
+    assert texts['W1 · excluded after full-text review'].endswith('\nReason: Measures sprint power only.')
+    assert texts['W2 · not retrieved'].endswith('Retrieval: unavailable after 2 attempts.')
+    assert (texts['Reports excluded after full-text review'], texts['Reports sought but not retrieved']) == ('1', '1')
+
+
+def test_a_background_report_does_not_demote_a_core_study(tmp_path):
+    selection = workspace_with_records(tmp_path)
+    reviewed = [dict(work_id='W3', eligibility='supporting', related_study_ids=['S1']),
+                dict(work_id='W4', eligibility='core', related_study_ids=['S1'])]
+    assert ledger(tmp_path, selection, reviewed, 8)['studies'] == dict(core=1, core_reports=2, background=0, background_reports=0)
