@@ -6,6 +6,8 @@ No provider, ledger, worker-service or experiment dependencies; no paid content.
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from html import escape
 from html.parser import HTMLParser
 import io
@@ -16,6 +18,7 @@ import shutil
 import socket
 import subprocess
 import threading
+import time
 import unicodedata
 from typing import NamedTuple
 from urllib.parse import quote, unquote, urljoin, urlsplit
@@ -330,6 +333,50 @@ class PublicationIdentityError(ValueError):
         self.public_timeout_seen = public_timeout_seen
 
 
+class RetryablePublicDownloadError(RuntimeError):
+    def __init__(self, message, *, public_timeout_seen=False, publication_identity_reason=None, retry_not_before=0):
+        super().__init__(message)
+        self.public_timeout_seen = public_timeout_seen
+        self.publication_identity_reason = publication_identity_reason
+        self.retry_not_before = retry_not_before
+
+
+_PUBLIC_COPY_FAILURES = (PublicationIdentityError, RetryablePublicDownloadError,
+                         httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
+
+
+class _PublicCopyFailures:
+    def __init__(self):
+        self.identity = set()
+        self.retryable = set()
+        self.timed_out = False
+        self.retry_not_before = 0
+
+    def record(self, error):
+        if isinstance(error, PublicationIdentityError):
+            self.identity.add(str(error))
+        elif isinstance(error, RetryablePublicDownloadError):
+            self.retryable.add(str(error))
+            self.timed_out |= error.public_timeout_seen
+            self.retry_not_before = max(self.retry_not_before, error.retry_not_before)
+            if error.publication_identity_reason:
+                self.identity.add(error.publication_identity_reason)
+        elif isinstance(error, httpx.TimeoutException):
+            self.timed_out = True
+            self.retryable.add("Public full-text request timed out.")
+        else:
+            self.retryable.add(f"Public full-text connection failed ({type(error).__name__}).")
+
+    def raise_if_any(self):
+        identity_reason = " ".join(sorted(self.identity))
+        if self.retryable:
+            raise RetryablePublicDownloadError(
+                " ".join(sorted(self.retryable)), public_timeout_seen=self.timed_out,
+                publication_identity_reason=identity_reason or None, retry_not_before=self.retry_not_before)
+        if identity_reason:
+            raise PublicationIdentityError(identity_reason)
+
+
 def _name_words(text):
     plain = ''.join(char for char in unicodedata.normalize('NFKD', text) if not unicodedata.combining(char))
     return re.findall(r'[^\W\d_]+', plain.casefold())
@@ -568,10 +615,30 @@ def _validate_paper_copy(raw, kind, expected, *, cancelled=None):
     return extraction
 
 
-def public_download(client, url, resolver, expected=None, discover_pdf=True, *, cancelled=None):
+def _public_retry_after(value):
+    if not value:
+        return 0
+    value = value.strip()
+    try:
+        if value.isascii() and value.isdigit():
+            deadline = time.time() + int(value)
+            datetime.fromtimestamp(deadline, timezone.utc)
+            return deadline
+        date = parsedate_to_datetime(value)
+        return (date if date.tzinfo else date.replace(tzinfo=timezone.utc)).timestamp()
+    except (ValueError, TypeError, OverflowError, OSError):
+        return 0
+
+
+def public_download(client, url, resolver, expected=None, discover_pdf=True, *, cancelled=None, pdf_only=False):
     for _ in range(6):
         _check_copy(cancelled)
-        public_url(url, resolver)
+        try:
+            public_url(url, resolver)
+        except socket.gaierror as error:
+            if error.errno == socket.EAI_AGAIN:
+                raise RetryablePublicDownloadError("Public full-text DNS lookup temporarily failed.") from error
+            raise
         # Explicitly empty credentials. Redirects are checked before following;
         # they never change the provider client's redirect/retry behavior.
         with client.stream("GET", url, headers={"User-Agent": "Canary/0.1 paper retrieval"},
@@ -582,6 +649,10 @@ def public_download(client, url, resolver, expected=None, discover_pdf=True, *, 
                     raise ValueError("Missing content redirect")
                 url = urljoin(url, location)
                 continue
+            if response.status_code in (408, 429, 500, 502, 503, 504):
+                raise RetryablePublicDownloadError(
+                    f"Public full-text server returned HTTP {response.status_code}.",
+                    retry_not_before=_public_retry_after(response.headers.get("Retry-After")))
             if response.status_code != 200:
                 raise ValueError("Content unavailable")
             def chunks():
@@ -592,8 +663,7 @@ def public_download(client, url, resolver, expected=None, discover_pdf=True, *, 
             _check_copy(cancelled)
             kind = content_kind(raw)
             if kind is None:
-                linked_timeout = None
-                identity_problem = None
+                failures = _PublicCopyFailures()
                 # Metadata-listed OA landing pages can expose a scholarly PDF
                 # link or the full article itself; an abstract is insufficient.
                 if discover_pdf:
@@ -602,28 +672,26 @@ def public_download(client, url, resolver, expected=None, discover_pdf=True, *, 
                     for link in dict.fromkeys([*explicit, *discovered]):
                         try:
                             result = public_download(client, urljoin(url, link), resolver, expected, False, cancelled=cancelled)
-                            if link in explicit or result[1] == "application/pdf":
+                            if result.kind == "application/pdf" or (link in explicit and not pdf_only):
                                 return result
-                        except PublicationIdentityError as exc:
-                            identity_problem = exc
-                        except httpx.TimeoutException as exc:
-                            linked_timeout = exc
-                            continue
+                        except _PUBLIC_COPY_FAILURES as error:
+                            failures.record(error)
                         except (httpx.HTTPError, ValueError, OSError, AccessFailure):
                             continue
                 try:
                     extraction = _validate_paper_copy(raw, "text/html", expected, cancelled=cancelled)
                 except ValueError as exc:
-                    if identity_problem is None and isinstance(exc, PublicationIdentityError):
-                        identity_problem = exc
-                    if identity_problem is not None:
-                        raise PublicationIdentityError(str(identity_problem), public_timeout_seen=linked_timeout is not None) from exc
-                    if linked_timeout is not None:
-                        raise linked_timeout
+                    if isinstance(exc, PublicationIdentityError):
+                        failures.record(exc)
+                    failures.raise_if_any()
                     raise
+                if pdf_only:
+                    failures.raise_if_any()
                 kind = "text/html"
             else:
                 extraction = _validate_paper_copy(raw, kind, expected, cancelled=cancelled)
+            if pdf_only and kind != "application/pdf":
+                raise ValueError("PDF-only location did not yield a PDF")
             return PaperCopy(raw, kind, url, extraction)
     raise ValueError("Too many content redirects")
 
@@ -803,23 +871,19 @@ def public_work_download(work, transport, resolver):
         try:
             _check_copy(selected)
             with client() as public:
-                result = public_download(public, url, resolver, work, cancelled=selected)
-                if url in raw_hints and result[1] != "application/pdf":
-                    return None, False
+                result = public_download(public, url, resolver, work, cancelled=selected, pdf_only=url in raw_hints)
             # Claim only after readability, preview and required identity checks,
             # and after the private client has closed successfully.
             with choice:
                 _check_copy(selected)
                 selected.set()
-            return result, False
+            return result
         except CopySuperseded:
-            return None, False
-        except PublicationIdentityError:
+            return None
+        except _PUBLIC_COPY_FAILURES:
             raise
-        except httpx.TimeoutException:
-            return None, True
         except (httpx.HTTPError, ValueError, OSError, AccessFailure):
-            return None, False
+            return None
 
     def metadata(provider):
         if selected.is_set():
@@ -829,8 +893,7 @@ def public_work_download(work, transport, resolver):
             return [] if selected.is_set() else result
 
     pending, tried, urls = {}, set(), deque(public_candidates(work))
-    timed_out = False
-    identity_problems = set()
+    failures = _PublicCopyFailures()
 
     def fill():
         while urls and not selected.is_set() and sum(kind == "paper" for kind in pending.values()) < 3:
@@ -852,18 +915,15 @@ def public_work_download(work, transport, resolver):
                     urls.extend(future.result())
                 else:
                     try:
-                        result, timeout = future.result()
-                    except PublicationIdentityError as exc:
-                        identity_problems.add(str(exc))
-                        timed_out |= exc.public_timeout_seen
+                        result = future.result()
+                    except _PUBLIC_COPY_FAILURES as error:
+                        failures.record(error)
                         continue
-                    timed_out |= timeout
                     if result is not None:
-                        return result, timed_out
+                        return result, failures.timed_out
             fill()
-        if identity_problems:
-            raise PublicationIdentityError(" ".join(sorted(identity_problems)), public_timeout_seen=timed_out)
-        return None, timed_out
+        failures.raise_if_any()
+        return None, False
     finally:
         selected.set()
         # Do not wait for slow losing requests. Each running task owns and closes
