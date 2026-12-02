@@ -321,9 +321,9 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
                    'changed_inputs': [p for p in changed if not (restored and p == 'investigation.json')]}
         if not any(r['kind'] == kind and r['round'] == number for r in history):
             directory = workspace/'rounds'/f'{number:03d}'
-            response_path = directory/(kind+'-response.json')
-            if not response_path.is_file():
-                response_path = directory/(kind+'.json')
+            # The accepted response, else the session's own final reply (its receipt), else its saved result.
+            response_path = next((path for path in (directory/(kind+'-response.json'), directory/(kind+'-completion.json'))
+                                  if path.is_file()), directory/(kind+'.json'))
             try:
                 response_text = response_path.read_text(encoding='utf-8')
             except OSError:
