@@ -103,6 +103,8 @@ def run(args, port):
                 if hold and row.get('can_resume'):
                     round_label = f" round {hold['round']}" if hold['round'] is not None else ''
                     note = f"  [model capacity pause; {hold['role']}{round_label}; canary runs resume {row['key']}]"
+                if row.get('status') == 'declined':
+                    note = '  [model safety decline]'
                 error = row.get('native_error')
                 if isinstance(error, dict) and error.get('code') == 'bio_policy':
                     phase = error.get('phase')

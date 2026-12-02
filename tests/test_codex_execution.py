@@ -1264,6 +1264,8 @@ assert.ok(coverageTokenHtml(graph).includes('rounds/001/correction-work'));
 
 @pytest.mark.parametrize('completion, omission', [
     ('clarification', None),
+    ('decline', None),
+    ('caveat_only', None),
     ('unused_evidence', None),
     ('referenced_evidence', None),
     ('repaired_summary', None),
@@ -1285,6 +1287,15 @@ def test_actual_api_worker_selects_complete_research_for_audit(native, completio
     if completion == 'clarification':
         final.update(executive_summary=[], claims=[], evidence=[], gaps=[], residue=[],
                      clarification={'question': 'Which measure?', 'reason': 'The measure is unspecified.'})
+    elif completion == 'decline':
+        final.update(executive_summary=[], claims=[], evidence=[], studies=[], study_results=[],
+                     gaps=[], residue=[], decline={'reason': 'model_safety'})
+    elif completion == 'caveat_only':
+        final.update(executive_summary=[], claims=[], evidence=[], studies=[], study_results=[],
+                     gaps=[], residue=[])
+        draft = deepcopy(final)
+        final['caveats'] = ['The requested review was declined for safety reasons.']
+        payload = dict(payload, claims=[])
     elif completion in ('unused_evidence', 'referenced_evidence'):
         draft['evidence'].append(dict(draft['evidence'][0], id='E2', passage_ids=[]))
         if completion == 'referenced_evidence':
@@ -1344,11 +1355,18 @@ def test_actual_api_worker_selects_complete_research_for_audit(native, completio
                 assert f'used the saved investigation because the final response omitted {omission}' in note
             else:
                 assert 'used the final research response' in note
-            if completion == 'clarification':
-                assert result['research']['run']['status'] == 'needs_clarification'
+            if completion in ('clarification', 'decline'):
+                assert result['research']['run']['status'] == ('declined' if completion == 'decline' else 'needs_clarification')
                 assert graph['audit']['status'] == 'not_run' and not graph['claims']
                 assert len([call for call in calls(home) if call['method'] == 'thread/start']) == 1
-                expected_text = 'Clarification needed'
+                expected_text = 'Declined for safety' if completion == 'decline' else 'Clarification needed'
+            elif completion == 'caveat_only':
+                run = result['research']['run']
+                assert run['status'] in ('complete', 'partial') and run.get('decline') is None
+                assert run['answered'] is False
+                assert not graph['claims'] and final['caveats'][0] in graph['caveats']
+                assert len([call for call in calls(home) if call['method'] == 'thread/start']) == 2
+                expected_text = 'No grounded answer is available yet.'
             else:
                 assert graph['verification']['failure'] is None
                 subject = draft if omission else final

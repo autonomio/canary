@@ -1300,7 +1300,7 @@ def _read_research_output(path, validator):
 
 
 def _research_omission(saved, response):
-    if protocol.clarification_request(response):
+    if protocol.clarification_request(response) or protocol.safety_decline(response):
         return None
     for records, label, link_fields in (
         ("claims", "claim", ("evidence_ids", "study_result_ids")),
@@ -1325,6 +1325,8 @@ def _research_omission(saved, response):
                         return f"passage links on study result {identifier} field {name}"
     if protocol.clarification_request(saved) and not response.get("claims"):
         return "the saved clarification request"
+    if protocol.safety_decline(saved) and not response.get("claims"):
+        return "the saved safety decline"
     return None
 
 
@@ -1933,11 +1935,16 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
                 protocol.investigation_schema(), executable=executable)
         check_cancelled()
         wait_for_tools(run_key)
-        clarification = protocol.clarification_request(read(workspace / "investigation.json"))
+        investigation = read(workspace / "investigation.json")
+        clarification = protocol.clarification_request(investigation)
         if clarification:
             # A recorded researcher stop, not a failure: nothing is bound or audited.
             manifest.update(status="needs_clarification", clarification=clarification, research_finished_at=now())
             return {"clarification": clarification}
+        decline = protocol.safety_decline(investigation)
+        if decline:
+            manifest.update(status="declined", decline=decline, answered=False, research_finished_at=now())
+            return {"decline": decline}
         resuming_verification = resumed_phase in ("audit", "correction")
         payload = None if resuming_verification else bind_payload(workspace, record_edition=True)
         from .correction_runtime import verify

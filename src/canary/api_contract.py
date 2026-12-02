@@ -136,7 +136,7 @@ def schemas():
         'claim_review_checks':arr(ref('ClaimReviewCheck')),
         'source_checks':arr(ref('RecordedSourceCheck')), 'evidence_independence':arr(ref('EvidenceIndependence'))},closed=False)
     evidence_check = protocol.audit_schema()['properties']['evidence_checks']['items']
-    research = obj({'kind':S,'answer':ref('Findings'),'run':O,'peer_review':O,'query_net':ref('QueryNet'),
+    research = obj({'kind':S,'answer':ref('Findings'),'run':obj({'decline':nullable(ref('Decline'))},closed=False),'peer_review':O,'query_net':ref('QueryNet'),
         'access':dict(O,description='Source access receipts. Coverage-guided runs include excluded acquisition '
                       'receipts with their status, reason and any retry deadline.'),'profile':obj({'progress':obj({'updated_at':S,'findings_updated_at':nullable(S),
             'findings_refreshed':B,'final_refresh':B},closed=False)},closed=False),
@@ -155,12 +155,14 @@ def schemas():
         'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),'capacity_hold':nullable(ref('CapacityHold')),
         'correction':nullable(ref('CorrectionStatus')),
         'finalization':nullable(ref('FinalizationProgress')), 'can_resume_finalization':B,
-        'failure':nullable(S),'clarification':nullable(ref('Clarification')),
+        'failure':nullable(S),'clarification':nullable(ref('Clarification')),'decline':nullable(ref('Decline')),
         'retention':typed(BundleRetention)},['key'],closed=False)
     run['properties']['capacity_pause']['description'] = ('Present only while a scientific role of this run waits for transient '
         'model capacity; the run keeps its status. Null otherwise. The role receipt keeps every pause as capacity_pauses.')
     run['properties']['status']['description'] = ('Run status. needs_clarification is terminal: the researcher stopped because the question '
         'cannot be researched as asked, and clarification holds its question for a person; nothing was audited. '
+        'declined is terminal: the model recorded a safety decline in a successful research turn. '
+        'decline holds the reason code, answered and can_resume are false, and no audit ran. '
         'finalizing means Canary is processing a completed audit or correction or saving the bundle. '
         'capacity_paused retains the native phase and committed work until the user resumes it. '
         'finalization_timed_out records the stopped substage. A saved audit allows finalization to resume on this run. '
@@ -350,6 +352,8 @@ def schemas():
             'description':'A bounded pause of a scientific role (role names its profile role) after native_error reported transient model capacity. The same native session resumes at resume_at on the same model and account; committed work is kept. seconds is the scheduled pause; pauses double and stop at bound_seconds in total per role, and paused_seconds includes this pause. ended_at and resumed are null while waiting. resumed is true once the resumed turn has started, and false when the run stopped first or the session could not resume; such a pause lasted until ended_at. When the bound is exhausted, a CapacityHold preserves the saved phase for manual resumption.'},
         'Clarification':{**protocol.clarification_schema(),
             'description':'The one question a person must answer before this question can be researched, and why. Answer it, then submit a revised question as a new run.'},
+        'Decline':{**protocol.decline_schema(),
+            'description':'Safety decline explicitly recorded by the model in a completed research turn.'},
         'ExecutionFinish':typed(ExecutionFinish),'ExecutionFinished':typed(ExecutionFinished),
         'CandidateMetadata':typed(CandidateMetadata),
         'CitationLeads':typed(CitationLeads),

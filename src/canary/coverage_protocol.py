@@ -13,6 +13,7 @@ RESEARCH_MODEL = "gpt-6.1-sol"
 RESEARCH_EFFORT = "xhigh"
 AUDIT_MODEL = RESEARCH_MODEL
 AUDIT_EFFORT = RESEARCH_EFFORT
+MODEL_SAFETY_DECLINE = "model_safety"
 
 
 class OpenAlexBackoff(TypedDict):
@@ -273,7 +274,7 @@ def investigation_schema():
     field = obj({"text": S, "passage_ids": SS})
     uncertainty = obj({"class": enum("low", "moderate", "high"),
                        "score": {"type": "integer", "enum": [1, 2, 3]}, "rationale": S})
-    return obj({
+    schema = obj({
         "executive_summary": arr(obj({"text": S, "claim_ids": SS})),
         "claims": arr(obj({"id": S, "text": S,
             "kind": enum("reported_finding", "author_interpretation", "derived_comparison", "secondary_report", "recommendation", "source_record"),
@@ -308,6 +309,8 @@ def investigation_schema():
         "caveats": SS, "scope_note": S,
         "clarification": {"anyOf": [clarification_schema(), {"type": "null"}]},
     })
+    schema["properties"]["decline"] = {"anyOf": [decline_schema(), {"type": "null"}]}
+    return schema
 
 
 CITATION_PRESENTATION_ISSUE_TYPES = ("presentation_citation_metadata", "presentation_citation_label")
@@ -331,6 +334,18 @@ def clarification_request(investigation):
         return None
     reason = value.get("reason")
     return {"question": question.strip(), "reason": reason.strip() if isinstance(reason, str) else ""}
+
+
+def decline_schema():
+    return obj({"reason": enum(MODEL_SAFETY_DECLINE)})
+
+
+def safety_decline(investigation):
+    """The model's explicit safety decline when it returned no claims."""
+    if not isinstance(investigation, dict) or investigation.get("claims"):
+        return None
+    value = investigation.get("decline")
+    return value if value == {"reason": MODEL_SAFETY_DECLINE} else None
 
 
 def audit_schema():
@@ -476,6 +491,7 @@ def research_prompt(question, command, minimum_papers=50, *, local_text=False, a
 Question: {question}{brief_scope}
 {SCIENTIFIC_RULES}
 If you stop because the question cannot be researched as asked (for example, it needs the product or measure identified first), save and return investigation.json with clarification {{question, reason}}: the one question a person must answer, and why. Leave the summary and findings empty. Otherwise clarification is null.
+If you decline the research task for safety reasons, save and return investigation.json with decline {{"reason": "{MODEL_SAFETY_DECLINE}"}}, clarification null, and an empty summary and findings. Otherwise omit decline or set it to null.
 1. Write question-plan-draft.json conforming to question-plan-schema.json. Use 'concepts', never 'entities'.
 Translate the question into concepts/synonyms, outcomes, comparators, conditions, coverage aspects and explicit inclusion/exclusion criteria.
 For each planned outcome give its name, unit, time_point and effect_measure. Use null for an unspecified or inapplicable field.

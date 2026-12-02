@@ -42,7 +42,7 @@ def prepared(path, rounds=3):
 
 
 def response(payload, action='revise', split=False):
-    raw = {k: deepcopy(payload.get(k, [])) for k in engine.protocol.investigation_schema()['properties']}
+    raw = {k: deepcopy(payload.get(k, [])) for k in engine.protocol.investigation_schema()['required']}
     for result in raw['study_results']:
         for key in ('study_id', 'outcome', 'outcome_result'):
             result.setdefault(key, None)
