@@ -1087,7 +1087,11 @@ def native_error(thread_id, codex_home, *, phase=None):
                 except json.JSONDecodeError:
                     continue
                 payload = record.get("payload") if isinstance(record, dict) and record.get("type") == "event_msg" else None
-                if isinstance(payload, dict) and payload.get("type") == "task_complete":
+                if not isinstance(payload, dict):
+                    continue
+                if payload.get("type") in ("task_started", "turn_started", "turn_aborted"):
+                    error = None
+                elif payload.get("type") in ("task_complete", "turn_complete"):
                     error = payload.get("error")  # the last turn decides; success clears it
     except (OSError, sqlite3.Error, ValueError, TypeError):
         return None
@@ -1105,11 +1109,20 @@ def native_error(thread_id, codex_home, *, phase=None):
     message = redact_text(message)[:500] if isinstance(message, str) else None
     if code is None and message is None:
         return None
-    # Capacity is the only error that resumes within the run.
-    capacity = code == "server_overloaded"
-    return {"code": code, "message": message,
-            "category": "transient_provider_capacity" if capacity else "unclassified",
-            "same_run_retryable": capacity}
+    # Codex may serialize terminal transport disconnects as "other" even when
+    # its earlier reconnect notifications use the structured disconnect code.
+    disconnect = "stream disconnected before completion: "
+    if code == "server_overloaded":
+        category = "transient_provider_capacity"
+    elif code == "response_stream_disconnected" or (
+            code == "other" and message and message.startswith(disconnect)
+            and not message.startswith(disconnect + "Incomplete response")):
+        category = "response_stream_interruption"
+    else:
+        category = "unclassified"
+    return {"code": code, "message": message, "category": category,
+            "same_run_retryable": category == "transient_provider_capacity" or
+                                  (category == "response_stream_interruption" and phase == "correction")}
 
 
 def command_line(executable, model, effort, workspace, shape, output, *, store=None, resume_thread_id=None):
@@ -1335,7 +1348,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         event(workspace, role + "_started", model=model, reasoning_effort=effort)
         previous_usage = native_usage(resume_thread_id, session.home) if resume_thread_id else None
         thread_id, turn_usage, timed_out, last_refresh, exit_code = None, [], False, 0.0, None
-        pauses, exhausted, retry = [], False, None
+        pauses, stream_resumes, exhausted, retry = [], [], False, None
+        task_prompt = prompt
         with (directory / (role + "-events.jsonl")).open("w") as events, (directory / (role + "-stderr.log")).open("w") as stderr:
             session.stderr = stderr
             invocation = session.invocation()
@@ -1353,12 +1367,13 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                 resuming = None  # a pause counts as resumed only once the resumed turn has started
                 while True:
                     session.start(prompt)
-                    if resuming is not None and session.exit_code is None:
+                    stream_resume = resuming if resuming is not None and "interrupted_at" in resuming else None
+                    if resuming is not None and stream_resume is None and session.exit_code is None:
                         resuming["resumed"] = True
                         if resuming is not retry:
                             event(workspace, role + "_capacity_resumed", role=profile_role,
                                   text="Resumed the same native session after a model capacity pause.")
-                    resuming, failed_turn = None, False
+                    resuming, failed_turn, attempt_thread_id = None, False, None
                     for line in session:
                         events.write(line); events.flush()
                         try:
@@ -1368,11 +1383,16 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         if correction is not None and _stream_reconnecting(record):
                             execution.correction_reconnecting(correction)
                         if record.get("type") == "thread.started":
-                            thread_id = record.get("thread_id")
+                            attempt_thread_id = thread_id = record.get("thread_id")
+                            if stream_resume is not None and thread_id == resume_thread_id:
+                                stream_resume["resumed"] = True
+                                event(workspace, role + "_stream_resumed", role=profile_role,
+                                      text="Resumed the same native session after a stream interruption.")
                             write(directory / (role + "-active.json"), {"thread_id": thread_id, "model": model, "effort": effort, "started_at": started})
                         if record.get("type") == "turn.completed":
                             turn_usage.append(record.get("usage", {}))
-                        failed_turn = failed_turn or record.get("type") == "turn.failed"
+                        if record.get("type") == "turn.failed" and record.get("status", "failed") == "failed":
+                            failed_turn = True
                         item = record.get("item", {})
                         if record.get("type") == "item.completed" and item.get("type") == "agent_message":
                             event(workspace, role + "_message", text=item.get("text", "")[:1600])
@@ -1383,11 +1403,15 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         if record.get("type") in ("thread.started", "item.completed", "turn.completed"):
                             elapsed = time.monotonic() - before
                             if record.get("type") == "thread.started" or elapsed - last_refresh >= 10:
+                                progress_execution = dict(invocation, stream_resumes=stream_resumes) if stream_resumes else invocation
                                 refresh_committed_progress(workspace, profile_role, model, effort, thread_id, started, elapsed,
-                                    codex_home=session.home, execution=invocation, progress_state=progress_state, previous_usage=previous_usage)
+                                    codex_home=session.home, execution=progress_execution, progress_state=progress_state, previous_usage=previous_usage)
                                 last_refresh = elapsed
                     exit_code = session.wait()
-                    thread_id = thread_id or session.thread_id
+                    attempt_thread_id = attempt_thread_id or session.thread_id
+                    thread_id = attempt_thread_id or thread_id
+                    if resume_thread_id and attempt_thread_id and attempt_thread_id != resume_thread_id:
+                        raise RuntimeError("Research continuation did not preserve its native thread")
                     problem = None
                     if (review and retry is None and not exit_code and thread_id and not session.cancelled.is_set()
                             and output_path.exists()):
@@ -1411,43 +1435,55 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                             output_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
                             resume_archived=cleanup.get("archived", True), replacing=session)
                         rejected_session.close()
-                        resuming, resume_thread_id, prompt = retry, thread_id, protocol.correction_retry_prompt(round_index, problem)
+                        task_prompt = protocol.correction_retry_prompt(round_index, problem)
+                        resuming, resume_thread_id, prompt = retry, thread_id, task_prompt
                         continue
                     # Only a turn that failed by itself is classified; a lost connection or a stop never resumes.
-                    if not exit_code or not thread_id or not failed_turn or session.cancelled.is_set():
+                    if not exit_code or not attempt_thread_id or not failed_turn or session.cancelled.is_set():
                         break
                     cleanup = session.archive()  # flushes the native session before its terminal error is read
-                    failure = native_error(thread_id, session.home)
-                    if not (failure and failure["same_run_retryable"]):
+                    failure = native_error(thread_id, session.home, phase=role)
+                    if session.cancelled.is_set() or not (failure and failure["same_run_retryable"]):
                         break
-                    paused = sum(pause["seconds"] for pause in pauses)
-                    seconds = min(CAPACITY_PAUSE_SECONDS * 2 ** len(pauses), CAPACITY_PAUSE_BOUND_SECONDS - paused)
-                    if seconds <= 0:
-                        exhausted = True
-                        break
-                    begun = datetime.now(timezone.utc)
-                    pause = {"role": profile_role, "started_at": begun.isoformat(),
-                             "resume_at": (begun + timedelta(seconds=seconds)).isoformat(), "ended_at": None, "resumed": None,
-                             "seconds": seconds, "paused_seconds": paused + seconds,
-                             "bound_seconds": CAPACITY_PAUSE_BOUND_SECONDS, "native_error": failure}
-                    pauses.append(pause)
-                    event(workspace, role + "_capacity_pause", role=profile_role, text=(
-                        f"Model capacity unavailable ({failure['code']}). Pausing {seconds:g} s, then resuming the same native "
-                        f"session on {model}; {paused + seconds:g} of {CAPACITY_PAUSE_BOUND_SECONDS:g} s pause bound used."))
-                    # The paused session stays registered, so cancel, finish and shutdown interrupt this wait.
-                    session.capacity_pause = dict(pause)
-                    stopped = session.cancelled.wait(seconds)
-                    session.capacity_pause = None
-                    pause.update(ended_at=now(), resumed=False)
-                    if stopped:
-                        break
+                    if failure["category"] == "response_stream_interruption":
+                        # The round's existing deadline spans every resumed turn.
+                        if output_path.exists():
+                            output_path.replace(directory / f"correction-interrupted-{len(stream_resumes) + 1:03d}-response.json")
+                        resuming = {"interrupted_at": now(), "native_error": failure, "resumed": False}
+                        stream_resumes.append(resuming)
+                        event(workspace, role + "_stream_interrupted", role=profile_role, text=(
+                            "The native response stream ended before the correction finished. Resuming the same native session."))
+                        prompt = protocol.STREAM_RESUME_PROMPT + "\n\n" + task_prompt
+                    else:
+                        paused = sum(pause["seconds"] for pause in pauses)
+                        seconds = min(CAPACITY_PAUSE_SECONDS * 2 ** len(pauses), CAPACITY_PAUSE_BOUND_SECONDS - paused)
+                        if seconds <= 0:
+                            exhausted = True
+                            break
+                        begun = datetime.now(timezone.utc)
+                        pause = {"role": profile_role, "started_at": begun.isoformat(),
+                                 "resume_at": (begun + timedelta(seconds=seconds)).isoformat(), "ended_at": None, "resumed": None,
+                                 "seconds": seconds, "paused_seconds": paused + seconds,
+                                 "bound_seconds": CAPACITY_PAUSE_BOUND_SECONDS, "native_error": failure}
+                        pauses.append(pause)
+                        event(workspace, role + "_capacity_pause", role=profile_role, text=(
+                            f"Model capacity unavailable ({failure['code']}). Pausing {seconds:g} s, then resuming the same native "
+                            f"session on {model}; {paused + seconds:g} of {CAPACITY_PAUSE_BOUND_SECONDS:g} s pause bound used."))
+                        # The paused session stays registered, so cancel, finish and shutdown interrupt this wait.
+                        session.capacity_pause = dict(pause)
+                        stopped = session.cancelled.wait(seconds)
+                        session.capacity_pause = None
+                        pause.update(ended_at=now(), resumed=False)
+                        if stopped:
+                            break
+                        resuming, prompt = pause, protocol.CAPACITY_RESUME_PROMPT
                     command = command_line(executable, model, effort, workspace, schema_path, output_path,
                                            store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
-                    paused_session, session = session, execution.open(run_key, role, workspace, model, effort, shape,
+                    previous_session, session = session, execution.open(run_key, role, workspace, model, effort, shape,
                         output_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
                         resume_archived=cleanup.get("archived", True), replacing=session)
-                    paused_session.close()
-                    resuming, resume_thread_id, prompt = pause, thread_id, protocol.CAPACITY_RESUME_PROMPT
+                    previous_session.close()
+                    resume_thread_id = thread_id
             finally:
                 if timer:
                     timer.cancel()
@@ -1468,6 +1504,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     "usage": usage_delta(usage, previous_usage), "thread_usage": usage,
                     "native_error": native_error(thread_id, session.home, phase=role) if exit_code and thread_id and not stop else None,
                     "capacity_pauses": pauses, **({"response_retry": retry} if review else {}), **invocation, 'cleanup': cleanup}
+                if stream_resumes:
+                    receipt["stream_resumes"] = stream_resumes
                 if correction_status:
                     receipt['correction'] = correction_status
                 write(directory / (role + "-receipt.json"), receipt)
@@ -1498,6 +1536,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                 invocation = dict(invocation, research_output_note=note)
             if result is None:
                 raise RuntimeError(note)
+        elif role == "correction" and exit_code:
+            raise RuntimeError("Correction session failed; staged files and receipts are preserved" + detail)
         elif output_path.exists():
             result = read(output_path)
             write(result_path, result)
@@ -1514,9 +1554,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                 "limitations": ["Audit did not produce a usable persisted payload"], "scope_note": "Unavailable audit is not scientific acceptance."}
             write(result_path, result)
         else:
-            raise RuntimeError("Research session failed to produce structured final research; partial files and receipts are preserved" + detail)
-        if exit_code and role == "correction":
-            raise RuntimeError("Research session failed; existing partial investigation remains available" + detail)
+            raise RuntimeError("Correction produced no final response; staged files and receipts are preserved" + detail)
         if role == "audit" and (exit_code or timed_out or not output_path.exists()):
             # Partial verdicts are preserved for inspection; none is accepted as an audit.
             ended = ("stopped at its time budget" if timed_out else f"exited with code {exit_code}" if exit_code

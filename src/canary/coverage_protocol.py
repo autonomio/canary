@@ -575,6 +575,11 @@ Persist the response in rounds/{round_index:03d}/correction.json, then return it
 """
 
 
+STREAM_RESUME_PROMPT = """The native response stream ended before the previous correction turn finished.
+Continue this correction in the same session using its saved inputs, staged files and completed tool results.
+Return the complete typed correction response using the instructions below."""
+
+
 # The only input of a turn that resumes a session after transient model capacity.
 CAPACITY_RESUME_PROMPT = """Native Codex ended your previous turn because the selected model was at capacity. This is the same session, model and workspace.
 Continue the same task from your committed workspace files without repeating completed work, then return the final response the task requires.

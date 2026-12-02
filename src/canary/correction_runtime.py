@@ -32,9 +32,12 @@ def protected(workspace):
 
 
 def session_outputs(directory, role):
-    return {directory/(role+suffix) for suffix in ('.json', '-schema.json', '-response.json',
+    outputs = {directory/(role+suffix) for suffix in ('.json', '-schema.json', '-response.json',
         '-prompt.txt', '-events.jsonl', '-stderr.log', '-invocation.json', '-receipt.json',
         '-active.json', '-incomplete-output.json', '-rejected-response.json')}
+    if role == 'correction':
+        outputs.update(directory.glob('correction-interrupted-*-response.json'))
+    return outputs
 
 
 def source_passages(workspace):
