@@ -16,8 +16,8 @@ from typing import Literal, TypedDict
 from .codex_auth import AuthError
 from .processes import RunCancelled, identity, stop_tree
 
-DEFAULT_CORRECTION_SECONDS = 900
-MAX_CORRECTION_SECONDS = 3600
+DEFAULT_CORRECTION_SECONDS = 7200
+MAX_CORRECTION_SECONDS = 10800
 MAX_CORRECTION_RECONNECTS = 10
 CORRECTION_STOP_GRACE_SECONDS = 5
 

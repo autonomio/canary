@@ -1047,7 +1047,7 @@
           <div class="field-grid" id="question-limits">
             <div class="field"><label for="f-target">Paper target</label><input id="f-target" type="number" min="1" step="1" value="50" aria-describedby="target-help" /><p class="hint" id="target-help">How many full papers Canary aims to review. Available evidence may limit coverage.</p></div>
             <div class="field"><label for="f-corrections">Maximum correction rounds</label><input id="f-corrections" type="number" min="0" step="1" value="3" aria-describedby="correction-help" /><p class="hint" id="correction-help">The independent audit still runs at zero. Corrections give Canary a chance to repair findings and audit them again.</p></div>
-            <div class="field"><label for="f-correction-seconds">Seconds per correction round</label><input id="f-correction-seconds" type="number" min="1" max="3600" step="1" value="900" aria-describedby="correction-deadline-help" /><p class="hint" id="correction-deadline-help">If time runs out, Canary exports findings supported by the last valid audit.</p></div>
+            <div class="field"><label for="f-correction-seconds">Seconds per correction round</label><input id="f-correction-seconds" type="number" min="1" max="10800" step="1" value="7200" aria-describedby="correction-deadline-help" /><p class="hint" id="correction-deadline-help">Includes retries and pauses. If time runs out, Canary exports findings supported by the last valid audit.</p></div>
           </div>
           <details class="advanced" id="study-brief"><summary>Study brief</summary>
             <div class="field"><label for="f-protocol-author">Protocol author (optional)</label><input id="f-protocol-author" maxlength="200"></div>
@@ -2774,8 +2774,10 @@
         if (!override && v.mode !== "cycle") {
           const target = launchInteger(v.target ?? 50, 1, "Paper target");
           const corrections = launchInteger(v.corrections ?? 3, 0, "Maximum correction rounds");
-          const correctionSeconds = launchInteger(v["correction-seconds"] ?? 900, 1, "Seconds per correction round");
-          if (correctionSeconds > 3600) throw new Error("Seconds per correction round must be at most 3600.");
+          const correctionLimit = document.getElementById("f-correction-seconds");
+          const defaultSeconds = Number(correctionLimit.defaultValue);
+          const correctionSeconds = launchInteger(v["correction-seconds"] ?? defaultSeconds, 1, "Seconds per correction round");
+          if (correctionSeconds > Number(correctionLimit.max)) throw new Error(`Seconds per correction round must be at most ${correctionLimit.max}.`);
           const retrieval = {};
           if (citationGraph) retrieval.selection = "citation_graph";
           if (target !== 50) retrieval.target_papers = target;
@@ -2790,7 +2792,7 @@
           const brief = (v.brief || "").trim();
           if (Object.keys(retrieval).length) spec.retrieval = retrieval;
           if (corrections !== 3) spec.audit = { max_correction_rounds: corrections };
-          if (correctionSeconds !== 900) spec.audit = { ...spec.audit, correction_seconds: correctionSeconds };
+          if (correctionSeconds !== defaultSeconds) spec.audit = { ...spec.audit, correction_seconds: correctionSeconds };
           return Object.keys(spec).length > 1 ? { name, brief, spec } : { kind: "question", question: q, name, brief };
         }
         let args;
@@ -2899,7 +2901,7 @@
         const values = {q: question, mode: "question", argv: "", "protocol-author": spec?.protocol_author || "",
           registration: spec?.registration ? JSON.stringify(spec.registration) : "", "study-brief": spec?.study_brief || "",
           target: retrieval?.target_papers ?? 50, corrections: spec?.audit?.max_correction_rounds ?? 3,
-          "correction-seconds": spec?.audit?.correction_seconds ?? 900,
+          "correction-seconds": spec?.audit?.correction_seconds ?? document.getElementById("f-correction-seconds").defaultValue,
           corpus: retrieval?.corpus || "fresh", selection: retrieval?.selection || "coverage",
           directory: retrieval?.local_text?.directory || "", metadata: retrieval?.local_text?.metadata || "",
           "research-state": spec?.research_state ? JSON.stringify(spec.research_state, null, 2) : ""};
@@ -3059,7 +3061,7 @@
           ["Selection", retrieval.selection === "citation_graph" ? "Citation-guided" : "Coverage-guided"],
           ["Full-paper target", retrieval.target_papers], ["Research model", `${research.model} · ${research.effort}`],
           ["Independent audit", `${audit.model} · ${audit.effort}`], ["Correction rounds", audit.max_correction_rounds],
-          ["Correction time limit", `${audit.correction_seconds ?? 900} seconds per round`],
+          ["Correction time limit", `${audit.correction_seconds} seconds per round`],
           ["Audit time limit", audit.budget_seconds == null ? "No fixed limit" : `${audit.budget_seconds} seconds`]];
         if (retrieval.additional_sources?.length) rows.splice(1, 0, ["Additional records", retrieval.additional_sources.map(source => sourceNames[source]).join(" · ")]);
         if (research_state) rows.push(["Prior research", continue_research ? "Build on prior research" : "Use as background"]);

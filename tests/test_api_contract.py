@@ -120,8 +120,14 @@ def test_live_openapi_cli_and_responses_share_the_contract(api,capsys):
     assert extraction['concurrent_pdf_conversions'] == 1
     assert extraction['capacity_scope'] == 'service_data_directory'
     assert extraction['skip_superseded_copies'] is True
+    limits = contract['components']['schemas']['ResearchDeclaration']['properties']['audit']['properties']['correction_seconds']
+    assert (limits['minimum'], limits['default'], limits['maximum']) == (1, 7200, 10800)
     compiled=client.post('/api/runs/compile',json={'spec':{'question':'Synthetic schema check?'}})
     validate_response(contract,'/api/runs/compile','post',200,compiled.json())
+    assert compiled.json()['resolved']['audit']['correction_seconds'] == 7200
+    at_max = client.post('/api/runs/compile', json={'spec': {'question': 'Synthetic limit check?',
+        'audit': {'correction_seconds': 10800}}}).raise_for_status().json()
+    assert at_max['resolved']['audit']['correction_seconds'] == 10800
     started=client.post('/api/runs',json={'spec':{'question':'Synthetic schema check?'}})
     validate_response(contract,'/api/runs','post',201,started.json())
     for path in ('/api/runs/{key}','/api/runs/{key}/research','/api/runs/{key}/bundle'):
@@ -233,6 +239,7 @@ def test_mcp_lists_live_schemas_and_navigates_claim_to_original_over_api(api):
                 compiled=await session.call_tool('canary_compile',{'spec':{'question':'Synthetic MCP fixture?'}})
                 assert not compiled.isError
                 assert compiled.structuredContent['resolved']['research']['effort']=='xhigh'
+                assert compiled.structuredContent['resolved']['audit']['correction_seconds'] == 7200
                 spec = {'question': 'Synthetic MCP fixture?', 'study_brief': 'Compare two procedures.',
                         'retrieval': {'selection': 'citation_graph'}}
                 started = await session.call_tool('canary_ask', {'spec': spec})
