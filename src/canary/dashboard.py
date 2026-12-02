@@ -482,10 +482,6 @@ class Supervisor:
                 source = (workspace/'research-receipt.json' if round_index == 1 else
                     workspace/'rounds'/f'{round_index-1:03d}'/'correction-receipt.json')
                 resume = _load_json_file(source, {})
-                if not resume.get('thread_id') or resume.get('exit_code') != 0:
-                    raise ValueError('Original research session is unavailable for continuation')
-                if (resume.get('model'), resume.get('reasoning_effort')) != (protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT):
-                    raise ValueError('Research continuation cannot change the original model or effort')
             row['executions_started'] = [*row.get('executions_started', []), phase]
             runs.upsert(row, self.registry)
         # Parameters come from the API-owned run, never caller-supplied model,
@@ -533,9 +529,7 @@ class Supervisor:
             audit_timeout=None, review=review,
             correction_seconds=audit_settings.get('correction_seconds', DEFAULT_CORRECTION_SECONDS),
             execution=self.execution, run_key=key, round_index=round_index,
-            resume_thread_id=resume.get('thread_id') if resume else None,
-            expected_backend=resume.get('backend') if resume else None,
-            resume_archived=resume.get('cleanup', {}).get('archived', True) if resume else True, execution_environment={
+            continuation_receipt=resume, execution_environment={
                 'RUN_KEY': key, 'OUT': str(workspace), 'CANARY_DATA_DIR': str(self.root.resolve()),
                 'CANARY_RUNS_PORT': str(self.port), 'CANARY_API_URL': f'http://127.0.0.1:{self.port}',
                 'CANARY_RUNS_REGISTRY': str(self.registry.resolve())})

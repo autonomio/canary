@@ -32,7 +32,8 @@ from jsonschema import Draft202012Validator
 
 from .methods_search import paper_address, request_address
 from .api_client import endpoint
-from .codex_execution import DEFAULT_CORRECTION_SECONDS
+from .codex_auth import AuthError
+from .codex_execution import DEFAULT_CORRECTION_SECONDS, ContinuationError
 
 from .claim_uncertainty import unassessed as unassessed_uncertainty
 from . import coverage_protocol as protocol
@@ -1161,7 +1162,7 @@ def refresh_committed_progress(workspace, role, model, effort, thread_id, starte
 def scientific_session(workspace, role, model, effort, prompt, shape, *, executable=None, audit_timeout=None,
                        execution=None, run_key=None, execution_environment=None, round_index=None,
                        resume_thread_id=None, expected_backend=None, resume_archived=True, review=None,
-                       correction_seconds=DEFAULT_CORRECTION_SECONDS):
+                       correction_seconds=DEFAULT_CORRECTION_SECONDS, continuation_receipt=None):
     """review(response) names why a typed final response cannot be accepted, or returns None.
     A named problem returns the response to the same session once (response_retry)."""
     if execution is None:
@@ -1195,7 +1196,8 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
         return _scientific_session(workspace, role, model, effort, prompt, shape,
             executable=executable, audit_timeout=audit_timeout, execution=execution, run_key=run_key, environment=execution_environment,
             round_index=round_index, resume_thread_id=resume_thread_id, expected_backend=expected_backend,
-            resume_archived=resume_archived, review=review, correction=correction)
+            resume_archived=resume_archived, review=review, correction=correction,
+            continuation_receipt=continuation_receipt)
 
 
 def _read_research_output(path, validator):
@@ -1285,7 +1287,7 @@ def _raise_correction_stop(workspace, role, status):
 
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
-                        review=None, correction=None):
+                        review=None, correction=None, continuation_receipt=None):
     session = None
     directory = workspace if round_index is None else workspace / "rounds" / f"{round_index:03d}"
     directory.mkdir(parents=True, exist_ok=True)
@@ -1297,21 +1299,41 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         started, before = now(), time.monotonic()
         schema_path, output_path = directory / (role + "-schema.json"), directory / (role + "-response.json")
         try:
+            if continuation_receipt is not None:
+                expected_backend = continuation_receipt.get('backend')
+                resume_thread_id = continuation_receipt.get('thread_id')
+                if not resume_thread_id or continuation_receipt.get('exit_code') != 0:
+                    raise ContinuationError('continuation_unavailable', expected_backend)
+                if (continuation_receipt.get('model'), continuation_receipt.get('reasoning_effort')) != (model, effort):
+                    raise ContinuationError('continuation_profile_mismatch', expected_backend)
+                resume_archived = continuation_receipt.get('cleanup', {}).get('archived', True)
             context = execution.context(stop=correction.stopped) if correction is not None else execution.context()
             executable = context['CANARY_CODEX_EXECUTABLE']
             command = command_line(executable, model, effort, workspace, schema_path, output_path,
                                    store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id)
             session = execution.open(run_key, role, workspace, model, effort, shape, output_path, None, command, environment,
                 resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived)
-        except Exception:
+        except Exception as error:
             status = execution.seal_correction(correction) if correction is not None else None
-            if status and status['stop_reason']:
-                write(directory / (role + "-receipt.json"), {
+            stop = status['stop_reason'] if status else None
+            startup_error = None
+            if status and not stop and (resume_thread_id or continuation_receipt is not None):
+                if isinstance(error, ContinuationError):
+                    startup_error = error
+                elif isinstance(error, (AuthError, OSError, subprocess.SubprocessError)):
+                    startup_error = ContinuationError('continuation_unavailable', expected_backend)
+            if stop or startup_error:
+                receipt = {
                     'started_at': started, 'ended_at': now(), 'seconds': round(time.monotonic() - before, 3),
-                    'model': model, 'reasoning_effort': effort, 'exit_code': 130, 'thread_id': None,
-                    'timed_out': status['stop_reason'] == 'deadline', 'correction': status,
-                })
-                _raise_correction_stop(workspace, profile_role, status)
+                    'model': model, 'reasoning_effort': effort, 'exit_code': 130 if stop else 1, 'thread_id': None,
+                    'timed_out': stop == 'deadline', 'correction': status,
+                }
+                if startup_error:
+                    receipt['startup_error'] = startup_error.diagnostic
+                write(directory / (role + "-receipt.json"), receipt)
+                if stop:
+                    _raise_correction_stop(workspace, profile_role, status)
+                raise startup_error from None
             raise
         write(schema_path, shape)
         (directory / (role + "-prompt.txt")).write_text(prompt)
@@ -1319,6 +1341,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         previous_usage = native_usage(resume_thread_id, session.home) if resume_thread_id else None
         thread_id, turn_usage, timed_out, last_refresh, exit_code = None, [], False, 0.0, None
         pauses, exhausted, retry = [], False, None
+        startup_error = None
         with (directory / (role + "-events.jsonl")).open("w") as events, (directory / (role + "-stderr.log")).open("w") as stderr:
             session.stderr = stderr
             invocation = session.invocation()
@@ -1335,7 +1358,13 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             try:
                 resuming = None  # a pause counts as resumed only once the resumed turn has started
                 while True:
-                    session.start(prompt)
+                    try:
+                        session.start(prompt)
+                    except (AuthError, OSError) as error:
+                        if correction is not None and resume_thread_id:
+                            startup_error = error if isinstance(error, ContinuationError) else ContinuationError(
+                                'continuation_unavailable', session.backend)
+                        raise
                     if resuming is not None and session.exit_code is None:
                         resuming["resumed"] = True
                         if resuming is not retry:
@@ -1453,9 +1482,15 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     "capacity_pauses": pauses, **({"response_retry": retry} if review else {}), **invocation, 'cleanup': cleanup}
                 if correction_status:
                     receipt['correction'] = correction_status
+                    if not stop and resume_thread_id and thread_id != resume_thread_id and startup_error is None:
+                        startup_error = ContinuationError('continuation_unavailable', session.backend)
+                    if not stop and startup_error:
+                        receipt.update(startup_error=startup_error.diagnostic, exit_code=exit_code or 1)
                 write(directory / (role + "-receipt.json"), receipt)
                 if stop:
                     _raise_correction_stop(workspace, profile_role, correction_status)
+                if startup_error:
+                    raise startup_error from None
                 if resume_thread_id and thread_id != resume_thread_id:
                     raise RuntimeError("Research continuation did not preserve its native thread")
         event(workspace, role + "_finished", seconds=receipt["seconds"], exit_code=exit_code, timed_out=timed_out)

@@ -174,6 +174,7 @@ def schemas():
         'accepted as returned. Otherwise the response failed the checks verification applies; problem names every failure, the '
         'rejected response is kept as correction-rejected-response.json with this SHA-256, and the same session got one retry '
         '(resumed is true once that turn started). A response still invalid after it fails the correction round.')
+    receipt['properties']['startup_error']['description'] = 'Why the original research session could not be continued.'
     sha256 = dict(S, pattern='^[a-f0-9]{64}$')
     named_findings = {name:generated['properties'][field]['items'] for name,field in (
         ('GeneratedClaim','claims'),('GeneratedEvidence','evidence'),('Gap','gaps'),('Residue','residue'),
@@ -264,7 +265,8 @@ def schemas():
                     'leave its status partial and withhold no claim; each claim keeps its own source check.')}),
         'WithheldClaim':obj({'evidence':arr(O),'claim':ref('RecordedClaim'),'status':S,'reason':S,'final_check':O}, ['claim','status','reason'],closed=False),
         'ClaimRevision':obj({'round':I,'kind':{'enum':['research','audit','correction']},
-            'investigation':O,'payload':O,'audit':O,'responses':arr(O),'receipt':O,
+            'investigation':O,'payload':O,'audit':O,'responses':arr(O),
+            'receipt':obj({'startup_error':receipt['properties']['startup_error']},closed=False),
             'status':S,'failure':S,'claim_ids':arr(S),'response_text':nullable(S),
             'restored_inputs':dict(arr(obj({'path':S,'session_version':nullable(S)},['path','session_version'])),
                 description='Research records this session rewrote, removed or added that Canary put back before anything '
