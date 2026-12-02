@@ -90,6 +90,112 @@ def link(source,target,kind='dependency'):
         'reason':'Synthetic source-based dependency.','uncertainty':{'class':'moderate','score':2,'rationale':'Synthetic.'},'evidence_ids':['E1']}
 
 
+@pytest.mark.parametrize('dependency', ['none', 'premise', 'link'])
+def test_evidence_without_passage_withholds_only_affected_claims(api, tmp_path, monkeypatch, dependency):
+    from canary import bundle_encoding, correction_runtime, runs
+    from test_corrections import response
+
+    server, client, _ = api
+    workspace = tmp_path / 'missing-passage'
+    workspace.mkdir()
+    _, manifest = prepared(workspace, rounds=1)
+    raw = engine.read(workspace / 'investigation.json')
+    first = raw['claims'][0]
+    raw['claims'].append(dict(first, id='C2', text='Second synthetic claim.',
+                              evidence_ids=['E1' if dependency == 'link' else 'E2']))
+    raw['evidence'].append(dict(raw['evidence'][0], id='E2'))
+    raw['gaps'][0]['evidence_ids'].append('E2')
+    if dependency == 'premise':
+        raw['claims'].append(dict(first, id='C3', text='Dependent synthetic claim.', evidence_ids=['E3']))
+        raw['evidence'].append(dict(raw['evidence'][0], id='E3', premise_claim_ids=['C2']))
+    elif dependency == 'link':
+        raw['claim_links'] = [dict(link('C1', 'C2'), evidence_ids=['E2'])]
+    engine.write(workspace / 'investigation.json', raw)
+    initial = engine.bind_payload(workspace)
+    assert initial['mechanical_audit']['pass']
+    correction = response(initial, 'dispute')
+    correction['responses'][0].update(claim_id='C2', action='revise', replacement_claim_ids=['C2'])
+    correction['investigation']['claims'][1]['text'] += ' Revised.'
+    correction['investigation']['evidence'][1]['passage_ids'] = []
+
+    def scientific(workspace, role, *args, round_index, **kwargs):
+        if role == 'correction':
+            return correction, {}
+        subject = engine.read(workspace / 'audit-input.json')
+        report = audit_for(subject)
+        report['evidence_checks'].extend(
+            dict(report['evidence_checks'][0], evidence_id=item['id'],
+                 assessment='independent' if item['passage_ids'] else 'unknown',
+                 passage_ids=item['passage_ids'], reference_ids=item['reference_ids'])
+            for item in subject['evidence'][1:])
+        if round_index == 0:
+            report['claim_checks'][1].update(assessment='correction_needed', issue_types=['missing_scope'])
+        return report, {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(workspace, initial, manifest, 'tools', 'synthetic')
+    assert final['verification']['failure'] is None
+    assert [claim['id'] for claim in final['claims']] == ['C1']
+    audit = final['independent_audit']
+    assert all(check['assessment'] == 'supported' for check in audit['claim_checks'])
+    assert audit_validation.current(corrections.audit_basis(final), final['claims'][0], audit['claim_checks'][0])
+    withheld = {record['claim']['id']: record for record in final['withheld_claims']}
+    issue = 'Evidence lacks verbatim: E2'
+    assert issue in withheld['C2']['reason']
+    assert set(withheld) == ({'C2', 'C3'} if dependency == 'premise' else {'C2'})
+    if dependency == 'premise':
+        assert 'Depends on withheld or unknown premise claims: C2' in withheld['C3']['reason']
+    mechanical = engine.read(workspace / 'mechanical-audit.json')
+    assert issue in mechanical['issues']
+    assert mechanical['claim_blocking_issues'] == []
+    assert mechanical['claim_issues'] == {'C2': [issue]}
+    assert mechanical['evidence_issues'] == {'E2': issue}
+    assert final['verification']['run_issues'] == []
+    assert [item['id'] for item in final['evidence']] == ['E1']
+    assert final['gaps'][0]['withheld_evidence_ids'] == ['E2']
+
+    engine.write(workspace / 'run.json', dict(manifest, status='complete', answered=True))
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    supervisor = server.RequestHandlerClass.supervisor
+    runs.register_start('missing-passage', 'Synthetic missing passage', '', kind='question',
+                        bundle=str(workspace), status='done', path=supervisor.registry)
+    api_path = '/api/runs/missing-passage'
+    graph = client.get(api_path + '/research').raise_for_status().json()['research']['answer']
+    assert [claim['id'] for claim in graph['claims']] == ['C1']
+    assert graph['source_checks'][0]['assessment'] == 'supported'
+    assert graph['withheld_claims'] == final['withheld_claims']
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    exported = bundle_encoding.expand(client.get(f'{api_path}/exports/{connector}').raise_for_status().json())
+    assert len(exported['claims']) == len(exported['evidence']) == 1
+    assert exported['method_metadata']['withheld_claims'] == final['withheld_claims']
+    assert any(item['id'] == 'E2' for item in exported['method_metadata']['withheld_evidence'])
+
+    run_dashboard(tmp_path, graph, """
+assert.match(verificationHtml(graph), /1 supported claims/);
+assert.match(withheldClaimsHtml(graph), /Evidence lacks verbatim: E2/);
+assert.match(withheldClaimsHtml(graph), /Recorded audit verdict · supported/);
+assert.doesNotMatch(verificationHtml(graph), /Evidence lacks verbatim: E2/);
+""")
+
+
+def test_missing_passage_does_not_mask_shared_source_hash_failure(tmp_path):
+    prepared(tmp_path)
+    raw = engine.read(tmp_path / 'investigation.json')
+    raw['evidence'].append(dict(raw['evidence'][0], id='E2', passage_ids=[]))
+    engine.write(tmp_path / 'investigation.json', raw)
+    with (tmp_path / 'papers/W1.txt').open('ab') as source:
+        source.write(b'Changed original bytes.')
+
+    payload = engine.bind_payload(tmp_path)
+    audit = audit_validation.bind(payload, audit_for(payload))
+    final = corrections.finalize(payload, audit, [])
+    assert audit['claim_checks'][0]['assessment'] == 'supported'
+    assert not final['claims']
+    assert payload['mechanical_audit']['claim_blocking_issues'] == ['Original source hash mismatch: W1']
+    assert final['withheld_claims'][0]['reason'] == 'Source binding checks failed: Original source hash mismatch: W1'
+
+
 def test_dependency_and_premise_closure_withholds_supported_dependents(tmp_path):
     payload,_=prepared(tmp_path)
     payload['claims'].extend([dict(deepcopy(payload['claims'][0]),id='C2'),dict(deepcopy(payload['claims'][0]),id='C3')])
