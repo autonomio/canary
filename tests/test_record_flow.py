@@ -261,3 +261,28 @@ def test_duplicate_returns_count_repeats_within_a_page_and_ignore_a_reimported_p
     (tmp_path / 'selection.json').write_text(json.dumps(dict(decisions=[decision('W1', 'include'), decision('W2', 'include')])))
     records = {r['id']: r for r in ledger(tmp_path, json.loads((tmp_path / 'selection.json').read_text()), [], 4)['records']}
     assert (records['W1']['duplicate_retrievals'], records['W2']['duplicate_retrievals']) == (1, 1)
+
+
+def test_a_rejected_software_exclusion_is_not_a_final_exclusion(tmp_path):
+    selection = workspace_with_records(tmp_path)
+    appendix = dict(searches=[], records=ledger(tmp_path, selection, [], 8), sections=[dict(title='Screening and access', entries=[
+        methods.entry('W1 · include', 'Included.'), methods.entry('W3 · exclude', 'Excluded.')])])
+    software = {'kind': 'software', 'name': 'Codex CLI', 'model_version': 'm', 'prompt_reference': 'sha256:' + 'a' * 64}
+    proposal = person_decision('e1', 'W1', 'exclude')
+    proposal['decision'].update(status='proposed', proposed_by=software, decided_by=None)
+    rejection = dict(person_decision('e2', 'W1', 'exclude'), replaces='e1')
+    rejection['decision'].update(status='rejected', proposed_by=software)
+    overruling = person_decision('e3', 'W3', 'exclude')
+    overruling['decision'].update(status='rejected')
+    entries = [proposal, rejection, overruling]
+    methods.settle(appendix, entries)
+    records = {r['id']: r for r in appendix['records']['records']}
+    assert (records['W1']['final']['decision'], records['W1']['final']['decider']) == ('include', 'session')
+    assert records['W3']['final']['decision'] is None
+    counts = record_flow.flow([], appendix['records'])['screening']
+    assert 'person' not in counts['excluded_by'] and counts['excluded'] == 0
+    texts = {e['label']: e['text'] for e in appendix['sections'][0]['entries']}
+    assert 'A. Lee, screener (self-declared) rejected exclude, recorded 2026-12-02T09:00:00+00:00.' in texts['W1 · include']
+    assert texts['W3 · exclude'].endswith('rejected exclude, recorded 2026-12-02T09:00:00+00:00.\nNo replacement decision was recorded.')
+    roles = {e['label']: e['text'] for e in methods.recorded_roles(entries + [person_decision('e4', 'W1', 'include')])}
+    assert not any('disagree' in text for text in roles.values())

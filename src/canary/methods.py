@@ -592,7 +592,7 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
                 line += (f" Entry {successor} proposes a replacement." if successor in proposals
                          else f" Replaced by entry {successor}.")
             lines.append(line)
-        current = {row['decision']['judgement'] for row in history if row['decision']['status'] != 'proposed'
+        current = {row['decision']['judgement'] for row in history if row['decision']['status'] not in ('proposed', 'rejected')
                    and not _superseded(row['id'], replaced, proposals)}
         if len(current) > 1:
             lines.append('The current decisions disagree. No resolution was recorded.')
@@ -641,7 +641,11 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
              for e in s['entries'] if ' · ' in e['label'] and not e['label'].endswith(('access', 'full-paper review'))}
     for record in ledger_records:
         history = by_subject.get('screening:' + record['id'], [])
-        current = [row for row in history if row['id'] not in proposals and not _superseded(row['id'], replaced, proposals)]
+        standing = [row for row in history if row['id'] not in proposals and not _superseded(row['id'], replaced, proposals)]
+        current = [row for row in standing if row['decision']['status'] != 'rejected']
+        rejections = [row for row in standing if row['decision']['status'] == 'rejected']
+        overruled = bool(record['screening']) and any(
+            row['decision']['judgement'] == record['screening']['decision'] for row in rejections)
         pending = next((row for row in reversed(history) if row['id'] in proposals
                         and not _superseded(row['id'], replaced, proposals)), None)
         suggestion = (pending['decision']['judgement'] if pending and (pending['decision'].get('proposed_by') or {}).get('kind') == 'software'
@@ -658,7 +662,7 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
                           recorded_at=row['recorded_at'], pending=suggestion, disagreeing=[],
                           decider='person' if (decision.get('decided_by') or {}).get('kind') == 'person' else 'software',
                           software_suggested=(decision.get('proposed_by') or {}).get('kind') == 'software')
-        elif record['screening'] or not suggestion:
+        elif (record['screening'] and not overruled) or not (suggestion or rejections):
             if not record['screening']:
                 continue
             screening = record['screening']
@@ -670,6 +674,8 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
             final = Final(decision=None, decided_by=None, recorded_at=None, pending=suggestion, software_suggested=False,
                           disagreeing=[], decider=None)
         record['final'] = final
+        rejected = [f"{_actor(row['decision'].get('decided_by')) or 'Unknown'} rejected {row['decision']['judgement']}, "
+                    f"recorded {row['recorded_at']}." for row in rejections]
         shown = texts.get(record['id'])
         if shown is None and record['id'] in decided:
             shown = entry(f"{record['id']} · {final['decision'] or 'awaiting screening'}",
@@ -683,6 +689,10 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
             shown['text'] += (f"\nFinal decision: {final['decision']} by {final['decided_by']}"
                               + (f", recorded {final['recorded_at']}" if final['recorded_at'] else '')
                               + (', after a software suggestion.' if final['software_suggested'] else '.'))
+        for line in rejected:
+            shown['text'] += '\n' + line
+        if final['decision'] is None and not final['disagreeing'] and rejections and not suggestion:
+            shown['text'] += '\nNo replacement decision was recorded.'
         if suggestion:
             shown['text'] += f"\nSoftware suggested {suggestion}. No one has decided it yet."
 
