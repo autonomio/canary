@@ -212,6 +212,12 @@ def _epo_no_results(response):
 _TOKENS, _TOKEN_LOCK = {}, threading.Lock()
 
 
+def _epo_range(cursor: str) -> tuple[int, int]:
+    start = 1 if cursor == '*' else int(cursor)
+    if not 1 <= start <= 2000: raise ValueError('OPS result range exceeds 2,000; partition the query')
+    return start, min(start + 99, 2000)
+
+
 class Client:
     def __init__(self, http, root):
         self.http, self.root = http, root
@@ -244,10 +250,8 @@ class Client:
             if cursor != '*': params['page[cursor]'] = cursor
             return 'https://share.osf.io/trove/index-card-search', params
         if provider != 'epo': raise ValueError('Unsupported source')
-        start = 1 if cursor == '*' else int(cursor)
-        if not 1 <= start <= 2000: raise ValueError('OPS result range exceeds 2,000; partition the query')
-        return ('https://ops.epo.org/3.2/rest-services/published-data/search/biblio',
-                {'q': search, 'Range': f'{start}-{min(start + 99, 2000)}'})
+        start, end = _epo_range(cursor)
+        return 'https://ops.epo.org/3.2/rest-services/published-data/search/biblio', {'q': search, 'Range': f'{start}-{end}'}
 
     def search(self, provider, search, cursor):
         address, params = self.request(provider, search, cursor)
@@ -275,7 +279,7 @@ class Client:
                 next_cursor = parse_qs(parsed.query).get('page[cursor]', [None])[0]
                 if not next_cursor: raise ValueError('OSF pagination link has no cursor')
             return response, [osf_record(d) for d in body.get('data', [])], next_cursor, body.get('meta', {}).get('total'), None
-        end = int(params['Range'].split('-')[1])
+        end = _epo_range(cursor)[1]
         response = self.http.get(address, params=params, headers=self._headers())
         if _epo_no_results(response):
             return response, [], None, 0, None

@@ -309,10 +309,11 @@ def test_a_software_decision_and_a_checked_suggestion_read_differently():
 
     roles = {e['label']: e['text'] for e in methods.recorded_roles([
         row('e1', 'W1', decided_by=software), row('e2', 'W2', proposed_by=software, decided_by=person),
-        row('e3', 'W3', decided_by=software, checked_by=person)])}
-    assert 'Software made this decision. No person checked it.' in roles['Screening · W1']
+        row('e3', 'W3', decided_by=software, checked_by=person), row('e4', 'W4', decided_by=person, checked_by=software)])}
+    assert 'Software made this decision. No one checked it.' in roles['Screening · W1']
     assert 'A person decided after a software suggestion.' in roles['Screening · W2']
     assert 'Software made this decision. A person checked it.' in roles['Screening · W3']
+    assert 'A person made this decision. Software checked it.' in roles['Screening · W4']
 
 
 def test_one_screener_and_a_later_claim_audit_is_one_screening_session():

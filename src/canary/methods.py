@@ -381,9 +381,9 @@ def _actor(value: object) -> str | None:
 
 def _origin(decision: dict) -> str:
     proposer, decider, checker = (decision.get(key) or {} for key in ('proposed_by', 'decided_by', 'checked_by'))
-    checked = ' A person checked it.' if checker else ''
+    checked = {'person': ' A person checked it.', 'software': ' Software checked it.'}.get(checker.get('kind'), '')
     if decider.get('kind') == 'software':
-        return 'Software made this decision.' + (checked or ' No person checked it.')
+        return 'Software made this decision.' + (checked or ' No one checked it.')
     if decider.get('kind') == 'person':
         return ('A person decided after a software suggestion.' if proposer.get('kind') == 'software'
                 else 'A person made this decision.') + checked
@@ -436,7 +436,8 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
                                    if row['decision'].get('decided_by')))
     if screeners:
         result.insert(0, entry('Screening sessions in the decision history',
-                               f"{len(screeners)}: " + '; '.join(str(name) for name in screeners) + '.'))
+                               f"{len(screeners)} more, beyond the sessions in the run's own records: "
+                               + '; '.join(str(name) for name in screeners) + '.'))
     return result
 
 
