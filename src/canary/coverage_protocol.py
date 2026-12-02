@@ -483,6 +483,7 @@ Exact abstract support or null; missing abstracts are uncertainty, not automatic
 read committed sources using {command} catalog and {command} source WORK_ID --match REGEX --context 2 --limit 8.
 catalog prints a JSON array of {SOURCE_ROWS} Read large catalogs with code so output is not silently truncated.
 Do useful screening, reading or synthesis while downloads proceed; never wait idly for an unavailable paper.
+For a public_download_retryable receipt, include the selected source in a later acquire call after retry_not_before when still relevant.
 Originals are papers/, full extracted texts texts/, immutable source spans passages/, per-paper receipts download-receipts/.
 Every retrieved source still requires identity, completeness and question relevance verification; source status is not scientific certification.
 4. Substantively investigate at least {minimum_papers} question-relevant accessible full publications, unless actual scarcity is documented.
