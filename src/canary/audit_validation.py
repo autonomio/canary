@@ -77,6 +77,35 @@ def matches_investigation(payload, investigation):
             return False
     return True
 
+
+def _independence_issues(required, linked, evidence, checks):
+    issues, families = [], {}
+    for identifier in required:
+        if identifier not in linked:
+            issues.append(f'Evidence {identifier} is missing from this claim’s evidence links.')
+            continue
+        item = evidence.get(identifier, {})
+        check = checks.get(identifier, {})
+        premises = item.get('premise_claim_ids', [])
+        family_ids = {family.strip() for family in check.get('study_family_ids', []) if family.strip()}
+        if check.get('validation_issue'):
+            issues.append(f'Evidence {identifier} · {check["validation_issue"]}.')
+        elif check.get('assessment') not in ('independent', 'same_study_family'):
+            issues.append(f'Evidence {identifier} has unknown study-family independence.')
+        elif premises:
+            issues.append(f'Evidence {identifier} relies on premise claims {", ".join(premises)}.')
+        elif item.get('relation') != 'supports' or len(family_ids) != 1:
+            issues.append(f'Evidence {identifier} must directly support the claim and identify one study family.')
+        else:
+            family = next(iter(family_ids))
+            if family in families:
+                issues.append(f'Evidence {families[family]} and {identifier} identify the same study family {family}.')
+            families[family] = identifier
+    if not issues and len(families) < 2:
+        issues.append(f'Evidence {", ".join(required)} establishes only one study family.')
+    return issues
+
+
 def bind(payload, raw, *, passages=()):
     """No fabricated checks; missing, ambiguous or invalid judgments stay explicit."""
     from .claim_uncertainty import unassessed
@@ -94,7 +123,8 @@ def bind(payload, raw, *, passages=()):
     references = {r['id']: r for r in payload.get('references', [])}
     passages = {p['id']: p for p in [*passages, *(p for e in evidence for p in e.get('verbatims', [])),
         *(p for r in payload.get('study_results', []) for f in r.get('fields', {}).values() if f for p in f.get('verbatims', []))]}
-    checks = [dict(c, uncertainty_review=c.get('uncertainty_review', unassessed()))
+    checks = [dict(c, uncertainty_review=c.get('uncertainty_review', unassessed()),
+        independence_evidence_ids=c.get('independence_evidence_ids', []))
         for c in rows(audit.get('claim_checks')) if isinstance(c, dict) and isinstance(c.get('claim_id'), str)]
     counts = Counter(c.get('claim_id') for c in checks)
     claim_counts = Counter(c['id'] for c in claims)
@@ -169,6 +199,16 @@ def bind(payload, raw, *, passages=()):
             check['validation_issue'] = 'No unique valid evidence-independence check'
             errors.append(item['id'] + ': No unique valid evidence-independence check')
         independence.append(check)
+    family_checks = {c['evidence_id']: c for c in independence}
+    evidence_by_id = {e['id']: e for e in evidence}
+    linked_evidence = {c['id']: set(c.get('evidence_ids', [])) for c in claims}
+    for check in bound:
+        required = check.get('independence_evidence_ids')
+        if check['assessment'] == 'supported' and required:
+            issues = _independence_issues(required, linked_evidence[check['claim_id']], evidence_by_id, family_checks)
+            if issues:
+                check.update(assessment='correction_needed', issue_types=[*check['issue_types'], 'unsupported_independence'],
+                             reviewer_reason=check['reason'], reason='Independent study support is required. ' + ' '.join(issues))
     findings = []
     for index, finding in enumerate(rows(audit.get('findings')), 1):
         if not isinstance(finding, dict):
