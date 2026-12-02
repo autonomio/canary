@@ -3577,9 +3577,10 @@
     const reason=!id && status?.empty_reason ? `<p>${esc(status.empty_reason)}</p>` : '';
     if(!rows.length && !dropped.length && !reason) return '';
     const exclusions=dropped.map(r=>{
-      const claims=r.withheld_claim_ids.length ? `<p>Withheld claims · ${esc(r.withheld_claim_ids.join(', '))}</p>` : '';
-      const evidence=r.withheld_evidence_ids.length ? `<p>Withheld evidence · ${esc(r.withheld_evidence_ids.join(', '))}</p>` : '';
-      return `<article><p>Excluded ${esc(r.kind)} · ${esc(r.from_claim_id)} → ${esc(r.to_claim_id)}</p>${claims}${evidence}</article>`;
+      const diagnostic=(label, ids)=>ids?.length ? `<p>${esc(label)} · ${esc(ids.join(', '))}</p>` : '';
+      const details=diagnostic('Withheld claims',r.withheld_claim_ids)+diagnostic('Withheld evidence',r.withheld_evidence_ids)
+        +diagnostic('Unknown claims',r.unknown_claim_ids)+diagnostic('Unknown evidence',r.unknown_evidence_ids);
+      return `<article><p>Excluded ${esc(r.kind)} · ${esc(r.from_claim_id)} → ${esc(r.to_claim_id)}</p>${details}</article>`;
     }).join('');
     return `<details data-detail="claim-links-${esc(id || 'all')}"${reason ? ' open' : ''}><summary>Within-run relationships (${rows.length})${dropped.length ? ` · ${dropped.length} excluded` : ''}</summary>${reason}${rows.length ? '<p class="hint">Source-justified dependencies and coupling within this research.</p>' : ''}${rows.map(r=>`<article><p>${qaButton('data-qa-claim',r.from_claim_id,r.from_claim_id)} → ${qaButton('data-qa-claim',r.to_claim_id,r.to_claim_id)} · ${esc(r.kind)}</p><p>${esc(r.reason)}</p><p class="hint">${esc(r.spec)} · ${esc(r.uncertainty?.class || 'Unknown')} uncertainty · ${esc(r.uncertainty?.rationale || '')}</p>${qaEvidencePackets(g,r.evidence_ids).map(qaEvidencePacketButton).join(' ')}</article>`).join('')}${exclusions}</details>`;
   }

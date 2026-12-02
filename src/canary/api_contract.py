@@ -270,13 +270,16 @@ def schemas():
         'VerificationSummary':obj({'version':I,'projection_version':dict(I,description='Active-graph rule the payload was '
                 'finalized with. 2 also moves evidence and study results used only by withheld or withdrawn claims to '
                 'withheld records. 3 also projects evidence premises into claim links and records claim graph diagnostics. '
-                'An absent version means rule 1.'),
+                '4 also excludes evidence used only by dropped links with missing passages. '
+                '5 deduplicates excluded premise links and identifies unknown IDs. An absent version means rule 1.'),
             'claim_graph':obj({'empty_reason':dict(nullable(S),
                 description='Reason a graph with multiple supported claims has zero links.'),
                 'dropped_links':arr(obj({
                 'link_id':dict(nullable(S),description='Recorded link ID, or null for a dependency recorded in evidence.'),
                 'from_claim_id':S,'to_claim_id':S,'kind':protocol.enum('dependency','coupling'),
-                'withheld_claim_ids':arr(S),'withheld_evidence_ids':arr(S)},
+                'withheld_claim_ids':arr(S),'withheld_evidence_ids':arr(S),
+                'unknown_claim_ids':dict(arr(S),description='Referenced claim IDs absent from the audited input.'),
+                'unknown_evidence_ids':dict(arr(S),description='Referenced evidence IDs absent from the audited input.')},
                 ['link_id','from_claim_id','to_claim_id','kind','withheld_claim_ids','withheld_evidence_ids']))},
                 ['empty_reason','dropped_links']),
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
