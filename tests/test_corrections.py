@@ -194,7 +194,127 @@ def two_claims(path, rounds=1):
     return payload, manifest, audit
 
 
-@pytest.mark.parametrize('failure', ['session_error', 'invalid_response', 'cancelled', 'restored_investigation'])
+def test_audit_routes_an_unrecorded_premise_to_correction(tmp_path, monkeypatch):
+    payload, manifest, audit = two_claims(tmp_path)
+    protocol = engine.protocol
+    for continuation in (False, True):
+        prompt = protocol.research_prompt('What did the sources establish?', 'tools',
+            research_state=continuation, continue_research=continuation)
+        assert 'Record every source-justified relationship' in prompt
+    assert 'Check for omitted relationships even when both arrays are empty' in protocol.audit_prompt('Question?', 'tools')
+
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['evidence'].append(dict(deepcopy(raw['evidence'][0]), id='E2'))
+    raw['claims'][1]['evidence_ids'] = ['E2']
+    engine.write(tmp_path/'investigation.json', raw)
+    payload = engine.bind_payload(tmp_path)
+    reason = 'C1 relies on C2, but E1 does not identify that premise.'
+    audit['claim_checks'][0].update(assessment='supported', issue_types=['claim_relationship'], reason=reason)
+    audit['evidence_checks'].append(dict(audit['evidence_checks'][0], evidence_id='E2'))
+    correction = response(payload)
+    correction['investigation']['evidence'][0]['premise_claim_ids'] = ['C2']
+
+    def scientific(workspace, role, *args, round_index, **kwargs):
+        if role == 'correction':
+            pending = engine.read(workspace/'rounds/001/correction-input.json')
+            assert pending['claim_ids'] == ['C1']
+            assert pending['claim_checks'][0]['assessment'] == 'correction_needed'
+            assert pending['claim_checks'][0]['reason'] == reason
+            return correction, {}
+        if round_index == 0:
+            return audit, {}
+        reviewed = engine.read(workspace/'audit-input.json')
+        assert reviewed['evidence'][0]['premise_claim_ids'] == ['C2']
+        fresh = audit_for(reviewed)
+        fresh['evidence_checks'].append(dict(fresh['evidence_checks'][0], evidence_id='E2'))
+        return fresh, {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
+    assert not final['verification']['failure']
+    link, = final['claim_links']
+    assert (link['from_claim_id'], link['to_claim_id'], link['evidence_ids']) == ('C2', 'C1', ['E1'])
+    assert not final['withheld_claims']
+
+
+@pytest.mark.parametrize('kind', ['premise', 'coupling'])
+def test_correction_keeps_recorded_relationships_during_an_unrelated_revision(tmp_path, kind):
+    payload, _, audit = two_claims(tmp_path)
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['evidence'].append(dict(deepcopy(raw['evidence'][0]), id='E2'))
+    raw['claims'][1]['evidence_ids'] = ['E2']
+    if kind == 'premise':
+        raw['evidence'][0]['premise_claim_ids'] = ['C2']
+    else:
+        raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C2', 'to_claim_id': 'C1', 'kind': kind,
+            'spec': 'structural:moderate:balanced', 'reason': 'Synthetic source relationship.',
+            'uncertainty': raw['claims'][0]['uncertainty'], 'evidence_ids': ['E1']}]
+    payload = engine.bind_payload(tmp_path, investigation=raw)
+    revised = response(payload)
+    investigation = revised['investigation']
+    investigation['evidence'][0]['interpretation'] = 'Revised interpretation of the same source passage.'
+    corrections.apply(payload, audit, revised)
+
+    investigation['claims'][0]['id'] = 'C1-revised'
+    investigation['executive_summary'][0]['claim_ids'] = ['C1-revised']
+    investigation['gaps'][0]['claim_ids'] = ['C1-revised']
+    revised['responses'][0]['replacement_claim_ids'] = ['C1-revised']
+    for link in investigation['claim_links']:
+        link['to_claim_id'] = 'C1-revised'
+    corrections.apply(payload, audit, revised)
+
+    investigation['evidence'][0]['premise_claim_ids'] = []
+    investigation['claim_links'] = []
+    with pytest.raises(ValueError, match=r'C2 → C1'):
+        corrections.apply(payload, audit, revised)
+
+    audit['claim_checks'][0]['issue_types'] = ['claim_relationship']
+    corrections.apply(payload, audit, revised)
+
+
+@pytest.mark.parametrize('direct_binding', [False, True], ids=['link-only', 'also-claim'])
+def test_withdrawal_preserves_premises_only_for_surviving_bindings(tmp_path, direct_binding):
+    prepared(tmp_path)
+    raw = engine.read(tmp_path/'investigation.json')
+    source = raw['claims'][0]
+    target_evidence = ['E3', 'E4'] if direct_binding else ['E3']
+    raw['claims'].extend([
+        dict(source, id='C2', text='The premise claim remains active.', evidence_ids=['E2']),
+        dict(source, id='C3', text='The target claim remains active.', evidence_ids=target_evidence),
+    ])
+    raw['evidence'].extend([
+        dict(raw['evidence'][0], id='E2'),
+        dict(raw['evidence'][0], id='E3'),
+        dict(raw['evidence'][0], id='E4', premise_claim_ids=['C2']),
+    ])
+    raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C1', 'to_claim_id': 'C3',
+        'kind': 'dependency', 'spec': 'structural:moderate:outward', 'reason': 'Synthetic dependency.',
+        'uncertainty': source['uncertainty'], 'evidence_ids': ['E4']}]
+    payload = engine.bind_payload(tmp_path, investigation=raw)
+    assert payload['mechanical_audit']['pass']
+    audit = audit_for(payload)
+    audit['claim_checks'][0]['assessment'] = 'correction_needed'
+
+    revised = response(payload, 'withdraw')
+    investigation = revised['investigation']
+    investigation['claims'] = raw['claims'][1:]
+    investigation['claim_links'] = []
+    if direct_binding:
+        evidence = investigation['evidence'][-1]
+        evidence['premise_claim_ids'] = []
+        with pytest.raises(ValueError, match='premise C2 → C3 from evidence E4'):
+            corrections.apply(payload, audit, revised)
+        evidence['premise_claim_ids'] = ['C2']
+    else:
+        investigation['evidence'] = [row for row in investigation['evidence'] if row['id'] != 'E4']
+
+    proposed, withdrawn = corrections.apply(payload, audit, revised)
+    assert [row['claim']['id'] for row in withdrawn] == ['C1']
+    assert [row['id'] for row in proposed['claims']] == ['C2', 'C3']
+    assert engine.bind_payload(tmp_path, investigation=proposed)['mechanical_audit']['pass']
+
+
+@pytest.mark.parametrize('failure', ['session_error', 'invalid_response', 'cancelled'])
 def test_a_failed_correction_keeps_the_claims_the_audit_passed(tmp_path, monkeypatch, failure):
     # Issue #187: a failed correction round withheld every claim, including those the audit passed.
     payload, manifest, flagged = two_claims(tmp_path)
@@ -203,8 +323,7 @@ def test_a_failed_correction_keeps_the_claims_the_audit_passed(tmp_path, monkeyp
         if failure == 'cancelled': raise engine.RunCancelled('Synthetic cancellation')
         if failure == 'session_error': raise RuntimeError('Synthetic correction failure')
         returned = response(payload)
-        if failure == 'restored_investigation': (workspace/'investigation.json').write_text('{}')
-        else: returned['responses'][0]['passage_ids'] = ['W1-r001-table5']
+        returned['responses'][0]['passage_ids'] = ['W1-r001-table5']
         return returned, {}
     monkeypatch.setattr(engine, 'scientific_session', scientific)
     if failure == 'cancelled':
@@ -220,25 +339,177 @@ def test_a_failed_correction_keeps_the_claims_the_audit_passed(tmp_path, monkeyp
         'every other claim was withheld. Working sources are kept.')
 
 
-@pytest.mark.parametrize('change', ['rewrote_cited_passages', 'added_source', 'rewrote_then_failed'])
-def test_a_correction_that_changes_protected_inputs_leaves_no_claim_active(tmp_path, monkeypatch, change):
-    # An audit-passed claim stays active only while the sources and records its audit read are intact.
-    payload, manifest, flagged = two_claims(tmp_path)
-    path = {'rewrote_cited_passages': 'passages/W1.jsonl', 'added_source': 'papers/W2.pdf',
-            'rewrote_then_failed': 'download-receipts/W1.json'}[change]
-    def scientific(workspace, role, *args, **kwargs):
-        if role == 'audit': return flagged, {}
-        (workspace/path).write_text('Synthetic changed source.')
-        if change == 'rewrote_then_failed': raise RuntimeError('Synthetic correction failure')
-        return response(payload), {}
+@pytest.mark.parametrize('claim_ids, expected_problem', [
+    pytest.param([], 'executive summary paragraphs without claim IDs: 3', id='unbound'),
+    pytest.param(['C1'], 'executive summary paragraph 2 references missing claims: C1', id='withdrawn'),
+    pytest.param(['C2', 'C1'], 'executive summary paragraph 2 references missing claims: C1', id='mixed'),
+])
+def test_correction_rejects_an_invalid_summary_and_keeps_the_supported_claim(tmp_path, monkeypatch, claim_ids, expected_problem):
+    _, manifest, audit = two_claims(tmp_path, rounds=2)
+    summary = {'text': 'Supported synthetic summary.', 'claim_ids': ['C2']}
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['executive_summary'].append(summary)
+    engine.write(tmp_path/'investigation.json', raw)
+    payload = engine.bind_payload(tmp_path)
+    if claim_ids:
+        invalid = response(payload, 'withdraw')
+        invalid['investigation'].update(claims=[payload['claims'][1]], executive_summary=[summary])
+    else:
+        invalid = response(payload)
+    invalid['investigation']['executive_summary'].append({'text': 'Invalid synthetic paragraph.', 'claim_ids': claim_ids})
+
+    def scientific(workspace, role, *args, round_index, **kwargs):
+        if role == 'audit':
+            return audit, {}
+        if round_index == 1:
+            return invalid, {}
+        raise RuntimeError('Synthetic correction interruption')
+
     monkeypatch.setattr(engine, 'scientific_session', scientific)
     final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
-    assert not final['claims'] and [r['claim']['id'] for r in final['withheld_claims']] == ['C1', 'C2']
-    assert final['verification']['stopped']['changed_inputs'] == [path]
-    assert final['withheld_claims'][1]['reason'] == ('Verification stopped (' + final['verification']['failure'] + '). '
-                                                     'Protected inputs changed after the last completed audit: ' + path)
-    assert corrections.stopped_text(final['verification']).endswith(
-        f'. Correction round 1 did not finish. It changed protected inputs ({path}), so every claim was withheld. Working sources are kept.')
+    assert final['claims'] == [payload['claims'][1]]
+    assert final['executive_summary'] == [summary]
+    assert [r['claim']['id'] for r in final['withheld_claims']] == ['C1']
+    check = final['independent_audit']['claim_checks'][1]
+    assert check['assessment'] == 'supported'
+    assert audit_validation.current(corrections.audit_basis(final), final['claims'][0], check)
+    assert final['evidence'] == payload['evidence']
+    problem = 'Correction response rejected: ' + expected_problem
+    assert correction_runtime.reviewer(tmp_path, 1)(invalid) == problem
+    assert final['verification']['failure'] == 'ValueError: ' + problem
+    assert final['claim_revisions'][-1]['response'] == invalid
+
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path/'answer.json')
+    run_dashboard(tmp_path, dict(graph, expected_problem=expected_problem), r"""
+S.selected='synthetic';
+const html=answerHtml({status:'partial'},{answer:graph});
+assert.match(html,/Supported synthetic summary/);
+assert.match(html,/1 supported claims · 1 withheld/);
+assert.doesNotMatch(html,/Invalid synthetic paragraph/);
+assert.ok(html.includes(graph.expected_problem));
+assert.match(html,/href="\/api\/runs\/synthetic\/revisions\/1\/correction"[^>]*>Inspect correction record/);
+""")
+
+
+@pytest.mark.parametrize('change', ['rewrote_payload_and_references', 'rewrote_cited_passages', 'added_source',
+                                    'added_text_and_copy', 'removed_investigation', 'removed_original_source',
+                                    'linked_passages', 'changed_linked_source', 'failed_stat', 'rewrote_then_failed'])
+def test_a_rejected_correction_restores_protected_inputs_and_keeps_audited_claims(tmp_path, monkeypatch, change):
+    payload, manifest, flagged = two_claims(tmp_path)
+    engine.write(tmp_path/'references.json', payload['references'])
+    paths = {'rewrote_payload_and_references': ['payload.json', 'references.json'],
+             'rewrote_cited_passages': ['passages/W1.jsonl'], 'added_source': ['papers/W2.pdf'],
+             'added_text_and_copy': ['papers/W2.txt', 'texts/W2.txt'], 'removed_investigation': ['investigation.json'],
+             'removed_original_source': ['papers/W1.txt'], 'linked_passages': ['passages/W1.jsonl'],
+             'changed_linked_source': ['papers/W1.txt'], 'failed_stat': ['references.json', 'selection.json'],
+             'rewrote_then_failed': ['download-receipts/W1.json']}[change]
+    outside = tmp_path.parent/(tmp_path.name + '-outside')
+    outside.write_bytes(b'Outside the correction workspace.')
+    if change == 'changed_linked_source':
+        source = tmp_path/'papers/W1.txt'
+        source.replace(outside)
+        source.symlink_to(outside)
+    original = {}
+    def scientific(workspace, role, *args, **kwargs):
+        if role == 'audit':
+            return flagged, {}
+        for name in paths:
+            path = workspace/name
+            original[name] = path.read_bytes() if path.exists() else None
+            if change in ('removed_investigation', 'removed_original_source', 'linked_passages'):
+                path.unlink()
+                if change == 'linked_passages':
+                    path.symlink_to(outside)
+            else:
+                path.write_text('Synthetic changed input.')
+        if change == 'failed_stat':
+            lstat = Path.lstat
+            def unavailable(path):
+                if path == workspace/'references.json':
+                    monkeypatch.setattr(Path, 'lstat', lstat)
+                    raise PermissionError('Synthetic input inspection failure')
+                return lstat(path)
+            monkeypatch.setattr(Path, 'lstat', unavailable)
+        if change == 'rewrote_then_failed':
+            (workspace/'rounds/001/correction-response.json').write_bytes(bytes([255]))
+            (workspace/'rounds/001/correction-receipt.json').write_text('Invalid JSON.')
+            raise RuntimeError('Synthetic correction failure')
+        return response(payload), {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
+    assert final['claims'] == [payload['claims'][1]]
+    [withheld] = final['withheld_claims']
+    assert withheld['claim'] == payload['claims'][0]
+    assert withheld['final_check']['assessment'] == 'correction_needed'
+    assert withheld['final_check']['reason'] in withheld['reason']
+    assert final['verification']['stopped'] == {'kind': 'correction', 'round': 1, 'status': 'failed', 'audit_round': 0,
+                                                'changed_inputs': paths, 'inputs_restored': True}
+    assert final['claim_revisions'][-1]['status'] == 'failed' and final['claim_revisions'][-1]['kind'] == 'correction'
+    assert audit_validation.snapshot(corrections.audit_basis(final)) == final['independent_audit']['snapshot_sha256']
+    for name in paths:
+        path = tmp_path/name
+        if original[name] is None:
+            assert not path.exists()
+        elif name != 'payload.json':  # verify() publishes the final projection at this path.
+            assert not path.is_symlink() and path.read_bytes() == original[name]
+    expected_outside = b'Synthetic changed input.' if change == 'changed_linked_source' else b'Outside the correction workspace.'
+    assert outside.read_bytes() == expected_outside
+
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path/'answer.json')
+    assert [claim['id'] for claim in graph['claims']] == ['C2']
+    assert graph['withheld_claims'][0]['reason'] == withheld['reason']
+    jsonschema.validate(graph['verification'], api_contract.schemas()['VerificationSummary'])
+    message = corrections.stopped_text(graph['verification'])
+    assert f"It changed protected inputs ({', '.join(paths)}). Canary restored them and rejected the round." in message
+    assert message in (tmp_path/'answer.md').read_text()
+    run_dashboard(tmp_path, graph, """
+const html=verificationHtml(graph);
+assert.match(html,/Canary restored them and rejected the round/);
+assert.match(html,/Only claims audit round 0 passed/);
+assert.doesNotMatch(html,/every claim was withheld/);
+""")
+
+
+@pytest.mark.parametrize('during_pause', [True, False])
+def test_capacity_pause_and_correction_rollback_preserve_the_last_audit(tmp_path, monkeypatch, during_pause):
+    payload, manifest, audit = two_claims(tmp_path)
+    references = tmp_path/'references.json'
+    engine.write(references, payload['references'])
+    original = references.read_bytes()
+    checkpoint = tmp_path/'verification-checkpoint.json'
+    working_note = tmp_path/'rounds/001/session-note.txt'
+
+    def scientific(workspace, role, *args, **kwargs):
+        if role == 'audit':
+            return audit, {}
+        if checkpoint.is_file():
+            assert working_note.read_text() == 'Saved during the pause.'
+            working_note.write_text('The resumed session updated its working note.')
+            references.write_text('Invalid references.')
+            return response(payload), {}
+        working_note.write_text('Saved during the pause.')
+        if during_pause:
+            references.write_text('Invalid references.')
+        raise engine.CapacityExhausted({'capacity_hold': {'role': role, 'round': 1}})
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    if during_pause:
+        final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic', capacity_checkpoint=checkpoint)
+        assert not checkpoint.is_file()
+    else:
+        with pytest.raises(engine.CapacityExhausted):
+            correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic', capacity_checkpoint=checkpoint)
+        assert engine.read(tmp_path/'payload.json')['claims'] == [payload['claims'][1]]
+        final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic',
+                                          capacity_checkpoint=checkpoint, resume_capacity=True)
+    assert final['claims'] == [payload['claims'][1]]
+    assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
+    assert final['verification']['stopped']['changed_inputs'] == ['references.json']
+    assert final['verification']['stopped']['inputs_restored'] is True
+    assert references.read_bytes() == original
 
 
 @pytest.mark.parametrize('change', ['rewrote', 'added', 'removed', 'linked', 'rewrote_then_failed', 'audit_rewrote',
@@ -591,13 +862,28 @@ class ScriptedExecution:
         return ScriptedAudit(output, self.exit_code, self.writes)
 
 
-@pytest.mark.parametrize('omission', ['summary_claim', 'claims', 'evidence', 'evidence_links'])
+@pytest.mark.parametrize('omission', ['summary_claim', 'claims', 'evidence', 'evidence_links',
+    'premise_links', 'study_result_links', 'study_result', 'gap_links'])
 def test_research_completion_preserves_the_committed_investigation(tmp_path, monkeypatch, omission):
     prepared(tmp_path)
     path = tmp_path / 'investigation.json'
     saved = engine.read(path)
+    if omission == 'premise_links':
+        saved['claims'].append(dict(saved['claims'][0], id='C2', text='Synthetic premise.', evidence_ids=['E2']))
+        saved['evidence'].append(dict(saved['evidence'][0], id='E2'))
+        saved['evidence'][0]['premise_claim_ids'] = ['C2']
+    if omission in ('study_result_links', 'study_result'):
+        saved['study_results'] = [{
+            'id': 'SR1', 'reference_ids': ['W1'], 'result_type': 'qualitative',
+            'fields': dict.fromkeys(('system', 'intervention', 'comparator', 'conditions', 'endpoint',
+                                     'value', 'units', 'sample_size', 'reported_uncertainty')),
+            'version_or_cohort_note': 'Synthetic cohort.', 'study_id': None, 'outcome': None, 'outcome_result': None,
+        }]
+        saved['claims'][0]['study_result_ids'] = ['SR1']
+    engine.write(path, saved)
     original = path.read_bytes()
-    stub = dict(saved, scope_note='Full report saved in investigation.json.')
+    stub = deepcopy(saved)
+    stub['scope_note'] = 'Full report saved in investigation.json.'
     if omission in ('summary_claim', 'claims'):
         stub.update(claims=[], evidence=[])
     if omission == 'claims':
@@ -605,7 +891,15 @@ def test_research_completion_preserves_the_committed_investigation(tmp_path, mon
     if omission == 'evidence':
         stub.update(evidence=[])
     if omission == 'evidence_links':
-        stub.update(claims=[dict(saved['claims'][0], evidence_ids=[])])
+        stub['claims'][0]['evidence_ids'] = []
+    if omission == 'premise_links':
+        stub['evidence'][0]['premise_claim_ids'] = []
+    if omission == 'study_result_links':
+        stub['claims'][0]['study_result_ids'] = []
+    if omission == 'study_result':
+        stub['study_results'] = []
+    if omission == 'gap_links':
+        stub['gaps'][0]['evidence_ids'] = []
     shape = engine.protocol.investigation_schema()
     jsonschema.validate(saved, shape)
     jsonschema.validate(stub, shape)
@@ -627,18 +921,20 @@ def test_research_completion_preserves_the_committed_investigation(tmp_path, mon
     assert bound['evidence'][0]['verbatims'][0]['id'] == 'W1-p0001'
 
 
-@pytest.mark.parametrize('mode', ['invalid', 'clarification', 'no_findings', 'saved_only'])
+@pytest.mark.parametrize('mode', ['invalid', 'clarification', 'no_findings', 'saved_only', 'expanded'])
 def test_research_completion_validates_outputs_before_replacing_the_saved_file(tmp_path, monkeypatch, mode):
     prepared(tmp_path)
     path = tmp_path / 'investigation.json'
     saved = engine.read(path)
-    if mode not in ('saved_only', 'clarification'):
+    if mode in ('invalid', 'no_findings'):
         saved.update(claims=[], evidence=[], gaps=[], residue=[])
         engine.write(path, saved)
     original = path.read_bytes()
     final = dict(saved, executive_summary=[])
     if mode == 'invalid':
         final = dict(saved, scope_note='Synthetic invalid final response.')
+    if mode == 'expanded':
+        final = dict(saved, gaps=[*saved['gaps'], dict(saved['gaps'][0], id='G2', description='Another gap.')])
     if mode == 'clarification':
         final.update(claims=[], evidence=[], gaps=[], residue=[],
                      clarification={'question': 'Which measure?', 'reason': 'The measure is unspecified.'})

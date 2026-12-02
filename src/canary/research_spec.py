@@ -12,6 +12,7 @@ import yaml
 
 from . import coverage_protocol as protocol
 from .research_state import validate as validate_state, MAX_DECLARATION_BYTES
+from .codex_execution import DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_SECONDS
 
 
 class CompileError(ValueError):
@@ -63,7 +64,8 @@ def compile_research(source: str) -> CompiledResearch:
     return compile_mapping(_declaration(source), source=source)
 
 
-def compile_mapping(draft, *, source: str | None = None) -> CompiledResearch:
+def compile_mapping(draft, *, source: str | None = None,
+                    default_correction_seconds: int = DEFAULT_CORRECTION_SECONDS) -> CompiledResearch:
     def block(value, allowed, path):
         if not isinstance(value, dict):
             raise CompileError(path, 'Expected an object.')
@@ -87,7 +89,7 @@ def compile_mapping(draft, *, source: str | None = None) -> CompiledResearch:
     except ValueError as error:
         raise CompileError('research_state', str(error)) from None
     research = block(draft.get('research', {}), {'model', 'effort'}, 'research')
-    audit = block(draft.get('audit', {}), {'model', 'effort', 'budget_seconds', 'max_correction_rounds'}, 'audit')
+    audit = block(draft.get('audit', {}), {'model', 'effort', 'budget_seconds', 'max_correction_rounds', 'correction_seconds'}, 'audit')
     retrieval = block(draft.get('retrieval', {}), {'selection', 'target_papers', 'corpus', 'access', 'local_text', 'additional_sources'}, 'retrieval')
     from .source_adapters import validate_names
     try:
@@ -133,9 +135,13 @@ def compile_mapping(draft, *, source: str | None = None) -> CompiledResearch:
     rounds = audit.get('max_correction_rounds', 3)
     if type(rounds) is not int or rounds < 0:
         raise CompileError('audit.max_correction_rounds', 'Expected a nonnegative integer.')
+    correction_seconds = audit.get('correction_seconds', default_correction_seconds)
+    if type(correction_seconds) is not int or not 1 <= correction_seconds <= MAX_CORRECTION_SECONDS:
+        raise CompileError('audit.correction_seconds', f'Expected an integer from 1 to {MAX_CORRECTION_SECONDS} seconds.')
     resolved = {'version': 1, 'question': question.strip(),
                 'research': {'model': protocol.RESEARCH_MODEL, 'effort': protocol.RESEARCH_EFFORT},
-                'audit': {'model': protocol.AUDIT_MODEL, 'effort': protocol.AUDIT_EFFORT, 'budget_seconds': None, 'max_correction_rounds': rounds},
+                'audit': {'model': protocol.AUDIT_MODEL, 'effort': protocol.AUDIT_EFFORT, 'budget_seconds': None,
+                          'max_correction_rounds': rounds, 'correction_seconds': correction_seconds},
                 'retrieval': {'selection': selection, 'target_papers': target, 'corpus': corpus, 'access': 'open_full_text',
                               **({'local_text': dict(local)} if local is not None else {}),
                               **({'additional_sources': additional} if additional else {})},
@@ -186,8 +192,12 @@ def verify_compiled(packet: dict) -> CompiledResearch:
     """Verify a frozen specification rather than replacing it with today's defaults."""
     if not isinstance(packet, dict) or packet.get('compiler_version') != 1:
         raise CompileError('compiler_version', 'Unsupported compiled specification.')
-    original = compile_research(packet.get('source_yaml'))
+    source = packet.get('source_yaml')
     resolved = compile_mapping(packet.get('resolved'))
+    # Frozen declarations that omit a deadline may still record a former default.
+    recorded_seconds = resolved['resolved']['audit']['correction_seconds']
+    default_seconds = recorded_seconds if recorded_seconds in (900, 7200) else DEFAULT_CORRECTION_SECONDS
+    original = compile_mapping(_declaration(source), source=source, default_correction_seconds=default_seconds)
     if original['resolved'] != resolved['resolved'] or digest(packet.get('resolved')) != packet.get('spec_sha256'):
         raise CompileError('spec_sha256', 'Declaration, resolved settings and digest disagree.')
     return original

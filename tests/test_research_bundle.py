@@ -68,6 +68,7 @@ def completed(tmp_path):
     'question: q\napi_key: secret', 'version: true\nquestion: q', 'question: q\nsubagents: true',
     'question: q\nresearch: {effort: low}', 'question: q\naudit: {model: other}',
     'question: q\nretrieval: {corpus: reuse}', 'question: q\nretrieval: {target_papers: false}',
+    'question: q\naudit: {correction_seconds: 0}', 'question: q\naudit: {correction_seconds: 86401}',
     'question: q\naudit: {budget_seconds: 0}', 'question: q\nretrieval: {access: abstracts}',
     'question: q\nresearch: {command: shell}', '[]', 'question: null'])
 def test_compiler_rejects_ambiguous_unsupported_or_executable_instructions(source):
@@ -79,8 +80,17 @@ def test_resolved_defaults_and_digest_are_stable_and_explicit():
     b=research_spec.compile_mapping(a['resolved'])
     assert a['spec_sha256']==b['spec_sha256']
     assert a['resolved']['research']=={'model':'gpt-6.1-sol','effort':'xhigh'}
-    assert a['resolved']['audit']=={'model':'gpt-6.1-sol','effort':'xhigh','budget_seconds':None,'max_correction_rounds':3}
+    assert a['resolved']['audit']=={'model':'gpt-6.1-sol','effort':'xhigh','budget_seconds':None,'max_correction_rounds':3,'correction_seconds':28800}
     assert a['resolved']['retrieval']['target_papers']==50
+    saved = research_spec.compile_research('question: Q?')
+    for previous_default in (900, 7200):
+        saved['resolved']['audit']['correction_seconds'] = previous_default
+        saved['spec_sha256'] = research_spec.digest(saved['resolved'])
+        assert research_spec.verify_compiled(saved) == saved
+    del saved['resolved']['audit']['correction_seconds']
+    saved['spec_sha256'] = research_spec.digest(saved['resolved'])
+    assert research_spec.verify_recorded(saved) == saved
+    assert research_spec.verify_compiled(saved)['resolved']['audit']['correction_seconds'] == 28800
     a['resolved']['audit']['budget_seconds']=1
     with pytest.raises(research_spec.CompileError):research_spec.verify_compiled(a)
 
@@ -221,6 +231,7 @@ def test_api_cli_compile_execute_read_archive_and_repeat_exact_settings(api,tmp_
     assert cli.main(['run',str(declaration),'--dry-run','--port',str(server.server_port)])==0
     compiled=json.loads(capsys.readouterr().out)
     assert calls==[] and compiled['resolved']['audit']['budget_seconds'] is None
+    assert compiled['resolved']['audit']['correction_seconds'] == 28800
     assert cli.main(['run',str(declaration),'--port',str(server.server_port)])==0
     started=json.loads(capsys.readouterr().out)
     result=wait_bundle(client,started['key'])

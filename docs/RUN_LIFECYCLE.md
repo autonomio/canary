@@ -10,8 +10,17 @@ canary ask "How do capsid amino acid changes affect folding and yield?"
 canary runs show RUN_KEY
 canary runs log RUN_KEY --tail 30
 canary runs cancel RUN_KEY
+canary runs interrupt-correction RUN_KEY --round N
 canary bundle RUN_KEY
 ```
+
+During correction, `canary runs show RUN_KEY` reports the active round and deadline.
+The dashboard's **Stop correction** action and `POST /api/runs/{key}/interrupt-correction`
+both target that round. An interrupted or expired correction is recorded as a failed round.
+Canary finishes the bundle with claims supported by the last valid audit.
+If the shared native server cannot confirm the correction turn stopped during
+cleanup, Canary stops that server before finalizing. Other turns on the same
+server can lose their connection. The correction receipt records this escalation.
 
 Submission is asynchronous and returns a run key. All commands accept `--port`;
 `CANARY_RUNS_PORT` supplies the default. `ask --out` is replaced by service-owned
@@ -72,9 +81,11 @@ final structured response reports `audit_status: failed` (`cancelled` when stopp
 service). The run is `partial` with `verification.failure` and `verification.stopped` set. No verdict
 from the stopped session is accepted: only claims an earlier completed audit passed, unchanged since,
 stay active. The same holds when a correction round fails; the claims the audit flagged stay withheld.
-A stopped session that changed protected inputs (`verification.stopped.changed_inputs`) leaves no
-claim active. The research's `coverage-map.json` is the exception: a session that changes it gets the
-research's version back, which does not stop the round, and the round's history records `restored_inputs`.
+A correction that changes protected inputs is rejected. Canary restores the pre-round inputs and
+records the affected paths in `verification.stopped.changed_inputs`. When `inputs_restored` is true,
+claims passed by the last completed audit stay active. Changes without verified restoration withhold
+every claim. Canary restores the research's `coverage-map.json` without stopping either kind of round
+and records the restoration in `restored_inputs` in the round history.
 
 ## Scientific tools
 

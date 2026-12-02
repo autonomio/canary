@@ -1,16 +1,24 @@
 """API-owned Codex sessions: multiplex one native server, retain exact CLI fallback."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import queue
 import subprocess
 import threading
+from threading import Timer
 import time
 from typing import Literal, TypedDict
 
 from .codex_auth import AuthError
 from .processes import RunCancelled, identity, stop_tree
+
+DEFAULT_CORRECTION_SECONDS = 28_800
+MAX_CORRECTION_SECONDS = 86_400
+CORRECTION_STOP_GRACE_SECONDS = 5
 
 SHARED = 'shared_codex_app_server'
 LEGACY = 'codex_exec'
@@ -44,7 +52,7 @@ class ExecutionFinished(ExecutionFinish):
 class NativeErrorFields(TypedDict):
     code: str | None
     message: str | None
-    category: Literal['transient_provider_capacity', 'biological_safety', 'unclassified']
+    category: Literal['transient_provider_capacity', 'response_stream_interruption', 'biological_safety', 'unclassified']
     same_run_retryable: bool
 
 
@@ -64,12 +72,56 @@ class CapacityPause(TypedDict):
     native_error: NativeError
 
 
+class StreamResume(TypedDict):
+    interrupted_at: str
+    native_error: NativeError
+    resumed: bool
+
+
 class ResponseRetry(TypedDict):
     role: str
     problem: str
     rejected_at: str
     rejected_response_sha256: str
     resumed: bool
+
+
+# Keep reconnect_limit readable in historical correction receipts.
+CorrectionStop = Literal['deadline', 'interrupted', 'reconnect_limit']
+
+
+class CorrectionStatus(TypedDict):
+    round: int
+    deadline_at: str
+    stop_reason: CorrectionStop | None
+    stream_reconnects: int
+
+
+@dataclass
+class Correction:
+    round: int
+    deadline: float
+    deadline_at: str
+    stop_reason: CorrectionStop | None = None
+    stream_reconnects: int = 0
+    sealed: bool = False
+    stopped: threading.Event = field(default_factory=threading.Event)
+
+    def status(self) -> CorrectionStatus:
+        return {'round': self.round, 'deadline_at': self.deadline_at,
+                'stop_reason': self.stop_reason, 'stream_reconnects': self.stream_reconnects}
+
+
+class CapacityHold(ScientificRole):
+    round: int | None
+    paused_at: str
+    native_error: NativeError
+
+
+class ExecutionCleanup(TypedDict, total=False):
+    archived: bool
+    error: str
+    shared_server_stopped: bool
 
 
 class ExecutionReceipt(TypedDict, total=False):
@@ -86,12 +138,16 @@ class ExecutionReceipt(TypedDict, total=False):
     timed_out: bool
     native_error: NativeError | None
     capacity_pauses: list[CapacityPause]
+    capacity_hold: CapacityHold | None
+    capacity_exhaustions: list[CapacityHold]
+    stream_resumes: list[StreamResume]
     response_retry: ResponseRetry | None
+    correction: CorrectionStatus
     research_output_note: str
     turn_usage: list[dict]
     usage: dict
     thread_usage: dict
-    cleanup: dict
+    cleanup: ExecutionCleanup
     subagents_enabled: bool
     configuration_policy: str
 
@@ -101,15 +157,16 @@ class CodexExecution:
         self.auth, self.can_start = auth, can_start
         self.lock = threading.RLock()
         self.sessions: dict[str, Session] = {}
+        self.corrections: dict[str, Correction] = {}
         self.version = None
         self.closing = False
         self.cancelled_runs: set[str] = set()
 
-    def context(self):
+    def context(self, *, stop=None):
         with self.lock:
             if self.closing:
                 raise RuntimeError('The API-owned execution runtime is stopping')
-            return self.auth.worker_environment()
+        return self.auth.worker_environment(stop=stop) if stop is not None else self.auth.worker_environment()
 
     def status(self) -> ExecutionStatus:
         with self.lock:
@@ -118,11 +175,15 @@ class CodexExecution:
                     'active_exec_sessions': sum(s.backend == LEGACY for s in self.sessions.values())}
 
     def open(self, key, role, workspace, model, effort, shape, output, stderr, command, environment=None, *, resume_thread_id=None, expected_backend=None, resume_archived=True, replacing=None):
-        self.context()
-        with self.auth.lock:
-            generation = self.auth.proc
-            executable, store = self.auth.executable, self.auth.store
-        config = self.auth._rpc('config/read', {'includeLayers': True, 'cwd': str(workspace)}, generation=generation)
+        with self.lock:
+            correction = self.corrections.get(key) if role == 'correction' else None
+        stop = correction.stopped if correction is not None else None
+        context = self.context(stop=stop)
+        generation = self.auth.proc
+        executable = context['CANARY_CODEX_EXECUTABLE']
+        store = context['CANARY_CODEX_CREDENTIALS_STORE']
+        config = self.auth._rpc('config/read', {'includeLayers': True, 'cwd': str(workspace)},
+                                generation=generation, stop=stop)
         # Native exec can omit the entire personal config layer. App-server 0.162
         # cannot: overriding selected keys would leave other scientific inputs live.
         layers = config.get('layers')
@@ -134,7 +195,8 @@ class CodexExecution:
         with self.lock:
             if self.closing:
                 raise RuntimeError('The API-owned execution runtime is stopping')
-            if (key in self.cancelled_runs or replacing is not None and replacing.cancelled.is_set() or
+            stopped = correction is not None and correction.stop_reason is not None
+            if (key in self.cancelled_runs or replacing is not None and replacing.cancelled.is_set() and not stopped or
                     self.can_start is not None and not self.can_start(key)):
                 raise RunCancelled('Research was stopped before scientific execution ' + ('resumed' if replacing else 'started'))
             # A paused role's session stays registered until its resumed session replaces it,
@@ -148,10 +210,73 @@ class CodexExecution:
                               stderr, command, shared, generation, store, environment or {})
             if expected_backend is not None and session.backend != expected_backend:
                 raise RuntimeError('Research continuation cannot change its native execution backend')
+            session.correction = correction
             session.resume_thread_id = resume_thread_id
             session.resume_archived = resume_archived
+            if stopped:
+                session.mark_interrupted()
             self.sessions[key] = session
         return session
+
+    @contextmanager
+    def correction(self, key, round_index, seconds, *, reconnects=0):
+        correction = Correction(round_index, time.monotonic() + seconds,
+                                (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat(),
+                                stream_reconnects=reconnects)
+        with self.lock:
+            if key in self.corrections:
+                raise ValueError('A correction is already active for this run')
+            self.corrections[key] = correction
+        timer = Timer(seconds, self._stop_correction, args=(key, correction, 'deadline'))
+        timer.daemon = True
+        timer.start()
+        try:
+            yield correction
+        finally:
+            timer.cancel()
+            with self.lock:
+                self.corrections.pop(key)
+
+    def correction_status(self, key) -> CorrectionStatus | None:
+        with self.lock:
+            correction = self.corrections.get(key)
+            return correction.status() if correction and not correction.sealed else None
+
+    def _stop_correction(self, key, correction, reason):
+        with self.lock:
+            if self.corrections.get(key) is not correction or correction.sealed:
+                return None
+            if correction.stop_reason is None:
+                correction.stop_reason = 'deadline' if time.monotonic() >= correction.deadline else reason
+                correction.stopped.set()
+                session = self.sessions.get(key)
+                if session and session.role == 'correction':
+                    session.mark_interrupted()
+                    if session.exit_code is None:
+                        threading.Thread(target=session.interrupt, daemon=True).start()
+            return correction.status()
+
+    def interrupt_correction(self, key, round_index) -> CorrectionStatus:
+        with self.lock:
+            correction = self.corrections.get(key)
+        if correction and correction.round == round_index:
+            status = self._stop_correction(key, correction, 'interrupted')
+            if status and status['stop_reason'] == 'interrupted':
+                return status
+        raise ValueError('This correction round is no longer interruptible')
+
+    def correction_reconnecting(self, correction):
+        with self.lock:
+            if correction.stop_reason is not None:
+                return
+            correction.stream_reconnects += 1
+
+    def seal_correction(self, correction) -> CorrectionStatus:
+        with self.lock:
+            if correction.stop_reason is None and time.monotonic() >= correction.deadline:
+                correction.stop_reason = 'deadline'
+            correction.sealed = True
+            return correction.status()
 
     def capacity_pause(self, key):
         """The run's live pause for transient model capacity, or None."""
@@ -207,6 +332,8 @@ class Session:
         self.resume_thread_id = None
         self.resume_archived = True
         self.capacity_pause = None
+        self.correction = None
+        self.turn_may_write = False
 
     def invocation(self):
         return {'backend': self.backend, 'fallback_reason': None if self.backend == SHARED else FALLBACK,
@@ -216,11 +343,23 @@ class Session:
     def _receive(self, message):
         # Token/reasoning deltas are not operational progress and can be very
         # frequent. Keep complete native receipts without queuing those copies.
-        if 'id' in message or message.get('method') in ('item/completed', 'turn/completed', 'canary/connectionClosed'):
+        method = message.get('method')
+        if method == 'turn/completed' and self.turn_id is not None:
+            if message.get('params', {}).get('turn', {}).get('id') == self.turn_id:
+                self.turn_may_write = False
+        retry = self.role == 'correction' and method == 'error' and message.get('params', {}).get('willRetry')
+        if 'id' in message or retry or method in ('item/completed', 'turn/completed', 'canary/connectionClosed'):
             self.messages.put(message)
 
-    def _rpc(self, method, params):
-        return self.auth._rpc(method, params, generation=self.generation)
+    def _rpc(self, method, params, *, startup=False, timeout=None, on_dispatch=None):
+        stop = self.correction.stopped if startup and self.correction is not None else None
+        return self.auth._rpc(method, params, generation=self.generation, stop=stop, timeout=timeout,
+                              on_dispatch=on_dispatch)
+
+    def _turn_dispatched(self):
+        # A failed pipe write can be partial. Treat the turn as a possible writer
+        # only once the transport has passed its stop and generation checks.
+        self.turn_may_write = True
 
     def start(self, prompt):
         if self.cancelled.is_set():
@@ -250,9 +389,9 @@ class Session:
                 'sandbox': 'workspace-write', 'config': config}
             if self.resume_thread_id:
                 if self.resume_archived:
-                    self._rpc('thread/unarchive', {'threadId': self.resume_thread_id})
+                    self._rpc('thread/unarchive', {'threadId': self.resume_thread_id}, startup=True)
                 params.update(threadId=self.resume_thread_id, excludeTurns=True)
-            result = self._rpc('thread/resume' if self.resume_thread_id else 'thread/start', params)
+            result = self._rpc('thread/resume' if self.resume_thread_id else 'thread/start', params, startup=True)
             self.thread_id = result['thread']['id']
             if self.resume_thread_id and self.thread_id != self.resume_thread_id:
                 raise RuntimeError('Research continuation returned a different native thread')
@@ -265,7 +404,8 @@ class Session:
                 self.exit_code = 130
                 return
             result = self._rpc('turn/start', {'threadId': self.thread_id, 'effort': self.effort,
-                'input': [{'type': 'text', 'text': prompt}], 'outputSchema': self.shape})
+                'input': [{'type': 'text', 'text': prompt}], 'outputSchema': self.shape},
+                startup=True, on_dispatch=self._turn_dispatched)
             self.turn_id = result['turn']['id']
         if self.cancelled.is_set():
             self.interrupt()
@@ -278,11 +418,13 @@ class Session:
         if self.thread_id:
             yield json.dumps({'type': 'thread.started', 'thread_id': self.thread_id}) + '\n'
         while self.exit_code is None:
+            grace = CORRECTION_STOP_GRACE_SECONDS if self.correction and self.correction.stopped.is_set() else 10
+            if self.cancel_at and time.monotonic() - self.cancel_at > grace:
+                self.exit_code = 130
+                break
             try:
                 message = self.messages.get(timeout=.25)
             except queue.Empty:
-                if self.cancel_at and time.monotonic() - self.cancel_at > 10:
-                    self.exit_code = 130
                 continue
             method, params = message.get('method'), message.get('params', {})
             if 'id' in message and method:
@@ -296,6 +438,10 @@ class Session:
             elif method == 'canary/connectionClosed':
                 self.exit_code = 1
                 yield json.dumps({'type': 'error', 'message': 'Shared Codex execution connection closed; no automatic rerun'}) + '\n'
+            elif method == 'error' and params.get('turnId') == self.turn_id:
+                error = params.get('error', {})
+                yield json.dumps({'type': 'error', 'message': error.get('message', ''),
+                                  'codex_error_info': error.get('codexErrorInfo')}) + '\n'
             elif method == 'item/completed':
                 item = params.get('item', {})
                 if item.get('type') == 'agentMessage':
@@ -304,21 +450,28 @@ class Session:
                 yield json.dumps({'type': 'item.completed', 'item': item}, ensure_ascii=False) + '\n'
             elif method == 'turn/completed':
                 turn = params.get('turn', {})
+                if turn.get('id') != self.turn_id:
+                    continue
+                self.turn_may_write = False
                 self.exit_code = 0 if turn.get('status') == 'completed' and not self.cancelled.is_set() else 130 if self.cancelled.is_set() else 1
                 if self.exit_code == 0 and self.last_message:
                     self.output.write_text(self.last_message, encoding='utf-8')
                 yield json.dumps({'type': 'turn.completed' if self.exit_code == 0 else 'turn.failed',
                                   'status': turn.get('status')}) + '\n'
 
-    def interrupt(self):
-        self.cancelled.set()
+    def mark_interrupted(self):
         self.cancel_at = self.cancel_at or time.monotonic()
+        self.cancelled.set()
+
+    def interrupt(self):
+        self.mark_interrupted()
         if self.process is not None:
             if self.process.poll() is None and self.process_receipt:
                 stop_tree(self.process_receipt, grace=5)
         elif self.thread_id and self.turn_id:
             try:
-                self._rpc('turn/interrupt', {'threadId': self.thread_id, 'turnId': self.turn_id})
+                self._rpc('turn/interrupt', {'threadId': self.thread_id, 'turnId': self.turn_id},
+                          timeout=CORRECTION_STOP_GRACE_SECONDS if self.correction else None)
             except AuthError:
                 self.messages.put({'method': 'canary/connectionClosed', 'params': {}})
 
@@ -331,13 +484,22 @@ class Session:
         # Once per session: a role paused for capacity archives before its receipt does.
         if self.backend == SHARED and self.thread_id and not self.cleanup:
             try:
-                self._rpc('thread/archive', {'threadId': self.thread_id})
+                stopping = self.correction and (self.turn_may_write or self.correction.stopped.is_set())
+                self._rpc('thread/archive', {'threadId': self.thread_id}, startup=not stopping,
+                          timeout=CORRECTION_STOP_GRACE_SECONDS if stopping else None)
                 self.cleanup = {'archived': True}
             except AuthError:
                 self.cleanup = {'archived': False, 'error': 'Native thread archival unavailable'}
             finally:
+                # Archival can acknowledge a shutdown timeout. Only a matching turn
+                # completion or a stopped process proves that this writer is gone.
+                if self.correction and self.turn_may_write:
+                    self.auth.stop_generation(self.generation, grace=CORRECTION_STOP_GRACE_SECONDS)
+                    self.turn_may_write = False
+                    self.cleanup['shared_server_stopped'] = True
                 with self.auth.rpc_lock:
-                    self.auth.listeners.pop(self.thread_id, None)
+                    if self.auth.proc is self.generation:
+                        self.auth.listeners.pop(self.thread_id, None)
         return self.cleanup
 
     def close(self):

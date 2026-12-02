@@ -77,6 +77,8 @@ def run(args, port):
                     argv = list(args.argv)
                     if argv and argv[0] == '--': argv.pop(0)
                     value = request(client, 'POST', '/api/runs', json={'name':args.name,'brief':args.brief,'argv':argv,'env':ambient_launch_env()})
+                elif verb == 'interrupt-correction':
+                    value = request(client, 'POST', '/api/runs/' + key + '/interrupt-correction', json={'round': args.round})
                 else:
                     body = {'name':args.name,'brief':args.brief} if verb == 'rerun' else {}
                     value = request(client, 'POST', '/api/runs/'+key+'/'+verb, json=body)
@@ -95,6 +97,10 @@ def run(args, port):
                 pause = row.get('capacity_pause')
                 note = (f"  [waiting for model capacity; {pause.get('role')} resumes {pause.get('resume_at')}]"
                         if isinstance(pause, dict) else '')
+                hold = row.get('capacity_hold')
+                if hold and row.get('can_resume'):
+                    round_label = f" round {hold['round']}" if hold['round'] is not None else ''
+                    note = f"  [model capacity pause; {hold['role']}{round_label}; canary runs resume {row['key']}]"
                 error = row.get('native_error')
                 if isinstance(error, dict) and error.get('code') == 'bio_policy':
                     phase = error.get('phase')

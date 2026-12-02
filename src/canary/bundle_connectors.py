@@ -7,7 +7,7 @@ from pathlib import Path
 from functools import lru_cache
 from urllib.parse import urlparse
 
-from . import research_bundle
+from . import bundle_encoding, export_parts, research_bundle
 from .claim_freshness import unknown as unknown_freshness
 from .claim_uncertainty import review as uncertainty_review
 from .source_adapters import record_metadata
@@ -29,11 +29,19 @@ class ContributionTooLarge(ValueError):
                          f'{self.limit:,} bytes. Nothing was exported; the retained bundle keeps the research.')
 
 
-def contribution(value):
-    """The saved compact file (UTF-8 JSON and one newline) against the destination limit."""
-    from .bundle_encoding import dumps
-    size = len(dumps(value).encode('utf-8')) + 1
-    return {'bytes': size, 'limit_bytes': CONTRIBUTION_LIMIT_BYTES, 'within_limit': size <= CONTRIBUTION_LIMIT_BYTES}
+class InvalidExportPart(ValueError):
+    """A part was requested outside the numbered compact export."""
+
+
+def contribution(value, *, size=None):
+    """Describe the exact compact file and any verified parts available for it."""
+    if size is None:
+        size = len(export_parts.file_bytes(value))
+    limit = CONTRIBUTION_LIMIT_BYTES
+    info = {'bytes': size, 'limit_bytes': limit, 'within_limit': size <= limit}
+    if size > limit and value['method_metadata'].get('verification', {}).get('version') == 1:
+        info['part_count'] = export_parts.count(size, limit)
+    return info
 
 
 def compact(value, expanded=None):
@@ -42,7 +50,6 @@ def compact(value, expanded=None):
     A contribution recorded before its bundle manifest was compressed is packed again only
     when it is over the limit; its native records stay as recorded.
     """
-    from . import bundle_encoding
     encoding = bundle_encoding.header(value)
     if encoding is None:
         return bundle_encoding.encode(value)
@@ -309,6 +316,9 @@ def verified_export(result, payload):
     result['result']['limitations'].extend([VERIFIED_UNCERTAINTY_POLICY,
         'Observed facts are source-attributed reported findings, bounded by the stated study and audit scope; they are not universal truths. Resolvent still owns admission.'])
     verification = payload['verification']
+    empty_reason = verification.get('claim_graph', {}).get('empty_reason')
+    if empty_reason:
+        result['result']['limitations'].append(empty_reason)
     result['result']['limitations'].extend(
         ['Run-level audit finding (material; names no current claim, so no claim was withheld for it): ' + str(f.get('description', ''))
          for f in verification.get('run_findings', [])]
@@ -326,18 +336,27 @@ def verified_export(result, payload):
 EXPORTERS = {'resolvent': resolvent}
 
 
-def export(workspace, connector, *, representation='compact'):
-    """The compact contribution fits the destination limit or is refused; expanded is for reading."""
-    from . import bundle_encoding
+def export(workspace, connector, *, representation='compact', part=None):
+    """Return one compact file, a parts manifest, a numbered part, or the expanded reading copy."""
     if connector not in EXPORTERS:
         raise ValueError('Unsupported connector: ' + connector)
     if representation not in ('compact', 'expanded'):
         raise ValueError('Unsupported bundle representation')
+    if part is not None and (representation != 'compact' or type(part) is not int or part < 1):
+        raise InvalidExportPart('Export part must be a positive integer in the compact representation')
     result = EXPORTERS[connector](workspace)
     if representation == 'expanded':
         return bundle_encoding.expand(result)
     result = compact(result)
-    size = contribution(result)
+    body = export_parts.file_bytes(result)
+    size = contribution(result, size=len(body))
+    count = size.get('part_count', 0)
+    if part is not None:
+        if part > count:
+            raise InvalidExportPart(f'This export has {count} numbered parts')
+        return export_parts.part(body, size['limit_bytes'], part)
+    if count:
+        return export_parts.manifest(body, size)
     if not size['within_limit']:
         raise ContributionTooLarge(size['bytes'])
     return result

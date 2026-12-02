@@ -7,14 +7,14 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from canary import (audit_validation, bundle_connectors, compact_bundle, corrections, coverage_export,
+from canary import (audit_validation, bundle_connectors, compact_bundle, correction_runtime, corrections, coverage_export,
     coverage_runtime as engine, research_bundle, revision_artifacts, mcp_server)
 from test_corrections import prepared, audit_for
 from test_research_bundle import api
 from test_coverage_evidence_ui import run_dashboard
 
 
-def finish(workspace, *, independent=True, low=True, uncertainty_review=None):
+def finish(workspace, *, independent=True, low=True, uncertainty_review=None, evidence_check=None):
     payload,_ = prepared(workspace)
     raw=engine.read(workspace/'investigation.json')
     raw['claims'][0].update(kind='reported_finding',study_result_ids=['S1'])
@@ -29,6 +29,8 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None):
     payload=engine.bind_payload(workspace)
     review=audit_for(payload)
     review['evidence_checks'][0]['assessment']='independent' if independent else 'same_study_family'
+    if evidence_check is not None:
+        review['evidence_checks'][0].update(evidence_check)
     if uncertainty_review is not None:
         review['claim_checks'][0]['uncertainty_review'] = uncertainty_review
     bound=audit_validation.bind(payload,review)
@@ -85,9 +87,217 @@ def test_same_study_family_and_unknown_independence_keep_the_uncertainty_floor(t
     assert result['method_metadata']['evidence_independence']['e1']['assessment']=='same_study_family'
 
 
+@pytest.mark.parametrize('assessment', ['invalid', 'unknown'])
+def test_supported_claim_exports_when_independence_assessment_lacks_basis(api, tmp_path, capsys, assessment):
+    from canary import bundle_encoding, cli, runs
+
+    server, client, _ = api
+    workspace = tmp_path / 'independence'
+    workspace.mkdir()
+    reported_reason = 'The source does not establish cohort ancestry.'
+    evidence_check = {'family_basis': '', 'reason': reported_reason,
+                      'assessment': 'independent' if assessment == 'invalid' else 'unknown'}
+    final, _ = finish(workspace, evidence_check=evidence_check)
+    bound = final['independent_audit']
+    basis = corrections.audit_basis(final)
+    check = bound['claim_checks'][0]
+    assert check['assessment'] == 'supported'
+    assert audit_validation.current(basis, basis['claims'][0], check)
+    assert corrections.targets(basis, bound) == []
+    assert [claim['id'] for claim in final['claims']] == ['C1']
+    assert not final['withheld_claims']
+
+    runs.register_start('independence', 'Synthetic study', '', kind='question', bundle=str(workspace),
+                        status='done', path=server.RequestHandlerClass.supervisor.registry)
+    contract = client.get('/openapi.json').raise_for_status().json()
+    response = client.get('/api/runs/independence/research').raise_for_status().json()
+    jsonschema.validate(response, mcp_server.tool_catalog(contract)['canary_research']['tool'].outputSchema)
+    graph = response['research']['answer']
+    assert cli.main(['bundle', 'independence', '--port', str(server.server_port)]) == 0
+    cli_graph = json.loads(capsys.readouterr().out)['research']['answer']
+    assert cli_graph['evidence_independence'] == graph['evidence_independence']
+    issue = 'Independence lacks inspected source/family basis'
+    independence = graph['evidence_independence'][0]
+    assert (independence['evidence_id'], independence['assessment']) == ('E1', 'unknown')
+    expected_issue = issue if assessment == 'invalid' else None
+    assert independence.get('validation_issue') == expected_issue
+    report_reason = expected_issue or reported_reason
+    assert f'Evidence E1 · unknown. {report_reason}' in (workspace / 'answer.md').read_text(encoding='utf-8')
+    run_dashboard(tmp_path, graph, r"""
+assert.match(evidenceIndependenceHtml(graph), /E1 · unknown/);
+assert.match(evidenceIndependenceHtml(graph), /The source does not establish cohort ancestry/);
+assert.ok(evidenceIndependenceHtml(graph).includes(
+  graph.evidence_independence[0].validation_issue || graph.evidence_independence[0].reason));
+assert.match(evidenceIndependenceHtml(graph), /Claims of independent replication require verified study families/);
+""")
+
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    exported = client.get(f'/api/runs/independence/exports/{connector}').raise_for_status().json()
+    result = bundle_encoding.expand(exported)
+    assert result['claims'][0]['uncertainty'] == 'medium'
+    assert result['evidence'][0]['independent'] is False
+    exported_check = result['method_metadata']['evidence_independence']['e1']
+    assert (exported_check['assessment'], exported_check.get('validation_issue')) == ('unknown', expected_issue)
+
+
 def link(source,target,kind='dependency'):
     return {'id':'L1','from_claim_id':source,'to_claim_id':target,'kind':kind,'spec':'structural:moderate:outward',
         'reason':'Synthetic source-based dependency.','uncertainty':{'class':'moderate','score':2,'rationale':'Synthetic.'},'evidence_ids':['E1']}
+
+
+@pytest.mark.parametrize('dependency', ['none', 'premise', 'link'])
+def test_evidence_without_passage_withholds_only_affected_claims(api, tmp_path, monkeypatch, dependency):
+    from canary import bundle_encoding, correction_runtime, runs
+    from test_corrections import response
+
+    server, client, _ = api
+    workspace = tmp_path / 'missing-passage'
+    workspace.mkdir()
+    _, manifest = prepared(workspace, rounds=1)
+    raw = engine.read(workspace / 'investigation.json')
+    first = raw['claims'][0]
+    raw['claims'].append(dict(first, id='C2', text='Second synthetic claim.',
+                              evidence_ids=['E1' if dependency == 'link' else 'E2']))
+    raw['evidence'].append(dict(raw['evidence'][0], id='E2'))
+    raw['gaps'][0]['evidence_ids'].append('E2')
+    if dependency == 'premise':
+        raw['claims'].append(dict(first, id='C3', text='Dependent synthetic claim.', evidence_ids=['E3']))
+        raw['evidence'].append(dict(raw['evidence'][0], id='E3', premise_claim_ids=['C2']))
+    elif dependency == 'link':
+        raw['claim_links'] = [dict(link('C1', 'C2'), evidence_ids=['E2'])]
+    engine.write(workspace / 'investigation.json', raw)
+    initial = engine.bind_payload(workspace)
+    assert initial['mechanical_audit']['pass']
+    correction = response(initial, 'dispute')
+    correction['responses'][0].update(claim_id='C2', action='revise', replacement_claim_ids=['C2'])
+    correction['investigation']['claims'][1]['text'] += ' Revised.'
+    correction['investigation']['evidence'][1]['passage_ids'] = []
+
+    def scientific(workspace, role, *args, round_index, **kwargs):
+        if role == 'correction':
+            return correction, {}
+        subject = engine.read(workspace / 'audit-input.json')
+        report = audit_for(subject)
+        report['evidence_checks'].extend(
+            dict(report['evidence_checks'][0], evidence_id=item['id'],
+                 assessment='independent' if item['passage_ids'] else 'unknown',
+                 passage_ids=item['passage_ids'], reference_ids=item['reference_ids'])
+            for item in subject['evidence'][1:])
+        if round_index == 0:
+            report['claim_checks'][1].update(assessment='correction_needed', issue_types=['missing_scope'])
+        return report, {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(workspace, initial, manifest, 'tools', 'synthetic')
+    assert final['verification']['failure'] is None
+    assert [claim['id'] for claim in final['claims']] == ['C1']
+    audit = final['independent_audit']
+    assert all(check['assessment'] == 'supported' for check in audit['claim_checks'])
+    assert audit_validation.current(corrections.audit_basis(final), final['claims'][0], audit['claim_checks'][0])
+    withheld = {record['claim']['id']: record for record in final['withheld_claims']}
+    issue = 'Evidence lacks verbatim: E2'
+    assert issue in withheld['C2']['reason']
+    assert set(withheld) == ({'C2', 'C3'} if dependency == 'premise' else {'C2'})
+    if dependency == 'premise':
+        assert 'Depends on withheld or unknown premise claims: C2' in withheld['C3']['reason']
+    mechanical = engine.read(workspace / 'mechanical-audit.json')
+    assert issue in mechanical['issues']
+    assert mechanical['claim_blocking_issues'] == []
+    assert mechanical['claim_issues'] == {'C2': [issue]}
+    assert mechanical['evidence_issues'] == {'E2': issue}
+    assert final['verification']['run_issues'] == []
+    assert [item['id'] for item in final['evidence']] == ['E1']
+    assert final['gaps'][0]['withheld_evidence_ids'] == ['E2']
+
+    engine.write(workspace / 'run.json', dict(manifest, status='complete', answered=True))
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    supervisor = server.RequestHandlerClass.supervisor
+    runs.register_start('missing-passage', 'Synthetic missing passage', '', kind='question',
+                        bundle=str(workspace), status='done', path=supervisor.registry)
+    api_path = '/api/runs/missing-passage'
+    graph = client.get(api_path + '/research').raise_for_status().json()['research']['answer']
+    assert [claim['id'] for claim in graph['claims']] == ['C1']
+    assert graph['source_checks'][0]['assessment'] == 'supported'
+    assert graph['withheld_claims'] == final['withheld_claims']
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    exported = bundle_encoding.expand(client.get(f'{api_path}/exports/{connector}').raise_for_status().json())
+    assert len(exported['claims']) == len(exported['evidence']) == 1
+    assert exported['method_metadata']['withheld_claims'] == final['withheld_claims']
+    assert any(item['id'] == 'E2' for item in exported['method_metadata']['withheld_evidence'])
+
+    run_dashboard(tmp_path, graph, """
+assert.match(verificationHtml(graph), /1 supported claims/);
+assert.match(withheldClaimsHtml(graph), /Evidence lacks verbatim: E2/);
+assert.match(withheldClaimsHtml(graph), /Recorded audit verdict · supported/);
+assert.doesNotMatch(verificationHtml(graph), /Evidence lacks verbatim: E2/);
+""")
+
+
+def test_missing_passage_retires_evidence_on_dropped_coupling_and_shows_verdict(tmp_path):
+    prepared(tmp_path)
+    raw = engine.read(tmp_path / 'investigation.json')
+    first = raw['claims'][0]
+    raw['claims'].extend([
+        dict(first, id='C2', text='Claim with defective evidence.', evidence_ids=['E2', 'E3']),
+        dict(first, id='C3', text='Another supported synthetic claim.'),
+    ])
+    raw['evidence'].extend([
+        dict(raw['evidence'][0], id='E2', passage_ids=[]),
+        dict(raw['evidence'][0], id='E3'),
+    ])
+    raw['claim_links'] = [dict(link('C1', 'C3', 'coupling'), evidence_ids=['E2', 'E3'])]
+    engine.write(tmp_path / 'investigation.json', raw)
+    payload = engine.bind_payload(tmp_path)
+    review = audit_for(payload)
+    review['claim_checks'][1].update(assessment='correction_needed', issue_types=['missing_scope'])
+    review['evidence_checks'].extend([
+        dict(review['evidence_checks'][0], evidence_id='E2', assessment='unknown', passage_ids=[], reference_ids=[]),
+        dict(review['evidence_checks'][0], evidence_id='E3'),
+    ])
+    audit = audit_validation.bind(payload, review)
+    final = corrections.finalize(payload, audit, [])
+    assert [claim['id'] for claim in final['claims']] == ['C1', 'C3']
+    assert [item['id'] for item in final['evidence']] == ['E1']
+    assert [item['id'] for item in final['withheld_evidence']] == ['E2', 'E3']
+    assert not final['claim_links']
+    dropped, = final['verification']['claim_graph']['dropped_links']
+    assert dropped['withheld_evidence_ids'] == ['E2', 'E3']
+
+    legacy = deepcopy(final)
+    legacy['verification']['projection_version'] = 3
+    legacy['evidence'].append(payload['evidence'][2])
+    legacy['withheld_evidence'] = [payload['evidence'][1]]
+    legacy['claim_links'], legacy['verification']['claim_graph'] = corrections.project_claim_graph(
+        payload, {'C1', 'C3'}, {'E1', 'E3'})
+    corrections.verify_final(legacy)
+
+    engine.write(tmp_path / 'payload.json', final)
+    engine.write(tmp_path / 'audit.json', audit)
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path / 'answer.json')
+    run_dashboard(tmp_path, graph, """
+const html = withheldClaimsHtml(graph);
+assert.match(html, /Evidence lacks verbatim: E2/);
+assert.match(html, /Recorded audit verdict · correction needed/);
+""")
+
+
+def test_missing_passage_does_not_mask_shared_source_hash_failure(tmp_path):
+    prepared(tmp_path)
+    raw = engine.read(tmp_path / 'investigation.json')
+    raw['evidence'].append(dict(raw['evidence'][0], id='E2', passage_ids=[]))
+    engine.write(tmp_path / 'investigation.json', raw)
+    with (tmp_path / 'papers/W1.txt').open('ab') as source:
+        source.write(b'Changed original bytes.')
+
+    payload = engine.bind_payload(tmp_path)
+    audit = audit_validation.bind(payload, audit_for(payload))
+    final = corrections.finalize(payload, audit, [])
+    assert audit['claim_checks'][0]['assessment'] == 'supported'
+    assert not final['claims']
+    assert payload['mechanical_audit']['claim_blocking_issues'] == ['Original source hash mismatch: W1']
+    assert final['withheld_claims'][0]['reason'] == 'Source binding checks failed: Original source hash mismatch: W1'
 
 
 def test_dependency_and_premise_closure_withholds_supported_dependents(tmp_path):
@@ -105,6 +315,192 @@ def test_dependency_and_premise_closure_withholds_supported_dependents(tmp_path)
     # E1 serves only withheld claims and their dropped link; E2 also has a withheld premise.
     assert not final['evidence'] and [e['id'] for e in final['withheld_evidence']]==['E1','E2']
     assert 'Depends on withheld' in final['withheld_claims'][1]['reason']
+
+
+@pytest.mark.parametrize(('kind', 'statement', 'presentation_reason'), [
+    ('citation_metadata', 'The synthetic manual reports 4 units under condition A.',
+     'The inspected second edition supports the value. The recorded date belongs to the first edition.'),
+    ('citation_label', 'The synthetic manual reports 4 units under condition A.',
+     'The inspected edition supports the value. Add its edition label to the citation.'),
+    ('terminology', 'In the synthetic trial, XR-2 outperformed control by 4 units under condition A.',
+     'The comparison and scope are supported. Expand the unambiguously identified XR-2 name.'),
+    ('split', 'The synthetic manual reports 4 units under A and 6 units under B.',
+     'Each scoped result is independently supported. Split the sentence.'),
+])
+def test_open_presentation_findings_survive_final_export(api, tmp_path, monkeypatch, capsys, kind, statement, presentation_reason):
+    from canary import bundle_encoding, cli, runs
+
+    server, client, _ = api
+    workspace = tmp_path / 'presentation'
+    workspace.mkdir()
+    _, manifest = prepared(workspace, rounds=0)
+    raw = engine.read(workspace/'investigation.json')
+    claim = raw['claims'][0]
+    claim['text'] = statement
+    if kind == 'citation_metadata':
+        claim['freshness'].update(policy='historical', as_of='2010-01-01', rationale='Date of first edition.')
+    if kind == 'citation_label':
+        claim['freshness'].update(policy='historical', as_of='2026-01-01', rationale='Date of inspected edition.')
+    raw['claims'].extend([
+        dict(deepcopy(claim), id='C2', text='The result was already published in the first edition in 2010.'),
+        dict(deepcopy(claim), id='C3', text='The synthetic manual describes measuring units.'),
+    ])
+    raw['claim_links'] = [link('C1', 'C3', 'coupling')]
+    engine.write(workspace/'investigation.json', raw)
+    payload = engine.bind_payload(workspace)
+    review = audit_for(payload)
+    issue = 'presentation_' + kind
+    mixed_issue = 'source_version_mismatch' if kind == 'citation_metadata' else 'missing_scope'
+    review['claim_checks'][0].update(issue_types=[issue], reason=presentation_reason)
+    review['claim_checks'][1].update(issue_types=[issue, mixed_issue],
+        reason='The inspected source does not establish that edition or broader scope.')
+    monkeypatch.setattr(engine, 'scientific_session', lambda *args, **kwargs: (review, {}))
+    final = correction_runtime.verify(workspace, payload, manifest, 'tools', 'synthetic')
+    assert [c['id'] for c in final['claims']] == ['C1', 'C3']
+    assert final['claim_links'] == raw['claim_links']
+    withheld, = final['withheld_claims']
+    assert withheld['claim']['id'] == 'C2'
+    assert withheld['final_check']['assessment'] == 'correction_needed'
+    assert withheld['reason'] == review['claim_checks'][1]['reason']
+    assert final['independent_audit']['claim_checks'][0]['reason'] == presentation_reason
+    assert final['claims'][0]['text'] == statement
+
+    if kind == 'citation_metadata':
+        assert final['claims'][0]['freshness']['as_of'] is None
+        assert final['verification']['audit_basis']['claims'][0]['freshness']['as_of'] == '2010-01-01'
+        corrected = deepcopy(final)
+        corrected['claims'][0]['freshness']['as_of'] = '2026-01-01'
+        with pytest.raises(ValueError, match='current supported audit'):
+            corrections.verify_final(corrected)
+        amended = deepcopy(payload)
+        amended['claims'][0]['freshness']['as_of'] = '2026-01-01'
+        assert 'C1' not in {c['id'] for c in corrections.finalize(amended, final['independent_audit'], [])['claims']}
+        rechecked = corrections.finalize(amended, audit_validation.bind(amended, audit_for(amended)), [])
+        assert rechecked['claims'][0]['freshness']['as_of'] == '2026-01-01'
+    else:
+        assert final['claims'][0]['freshness'] == claim['freshness']
+
+    engine.write(workspace/'run.json', dict(manifest, status='complete', answered=True))
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    runs.register_start('presentation', 'Synthetic presentation', '', kind='question', bundle=str(workspace),
+                        status='done', path=server.RequestHandlerClass.supervisor.registry)
+
+    contract = client.get('/openapi.json').raise_for_status().json()
+    response = client.get('/api/runs/presentation/research').raise_for_status().json()
+    jsonschema.validate(response, mcp_server.tool_catalog(contract)['canary_research']['tool'].outputSchema)
+    graph = response['research']['answer']
+    check = graph['source_checks'][0]
+    assert (check['assessment'], check['issue_types'], check['reason']) == ('supported', [issue], presentation_reason)
+    assert graph['claims'][0]['freshness'] == final['claims'][0]['freshness']
+    assert check['passage_ids'] == ['W1-p0001']
+    markdown = (workspace/'answer.md').read_text(encoding='utf-8')
+    assert 'Open presentation findings' in markdown and presentation_reason in markdown
+    assert cli.main(['bundle', 'presentation', '--port', str(server.server_port)]) == 0
+    assert json.loads(capsys.readouterr().out)['research']['answer']['source_checks'][0] == check
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    exported = bundle_encoding.expand(client.get(f'/api/runs/presentation/exports/{connector}').raise_for_status().json())
+    metadata = exported['method_metadata']['claim_metadata']['c1']
+    assert metadata['final_check']['issue_types'] == [issue]
+    assert metadata['freshness'] == graph['claims'][0]['freshness']
+    run_dashboard(tmp_path, graph, """
+const panel = sourceCheckHtml(graph, graph.claims[0]);
+assert.match(panel, /Supported · presentation findings open/);
+assert.ok(panel.includes(graph.source_checks[0].reason));
+assert.match(withheldClaimsHtml(graph), /C2/);
+""")
+
+
+@pytest.mark.parametrize('case', ['retained', 'withheld', 'unrecorded'])
+def test_final_claim_graph_survives_export_and_explains_empty_relationships(api, tmp_path, capsys, case):
+    from canary import bundle_encoding, cli, runs
+
+    server, client, _ = api
+    workspace = tmp_path / 'claim-graph'
+    workspace.mkdir()
+    _, run = prepared(workspace)
+    raw = engine.read(workspace / 'investigation.json')
+    raw['claims'].extend([
+        dict(deepcopy(raw['claims'][0]), id='C2', text='Synthetic dependent claim.', evidence_ids=['E2']),
+        dict(deepcopy(raw['claims'][0]), id='C3', text='Synthetic unrelated claim.'),
+    ])
+    raw['evidence'].append(dict(deepcopy(raw['evidence'][0]), id='E2',
+                                premise_claim_ids=[] if case == 'unrecorded' else ['C1']))
+    if case == 'withheld':
+        raw['claim_links'] = [link('C2', 'C3', 'coupling')]
+    engine.write(workspace / 'investigation.json', raw)
+    payload = engine.bind_payload(workspace)
+    assert payload['mechanical_audit']['pass']
+    review = audit_for(payload)
+    review['evidence_checks'].append(dict(review['evidence_checks'][0], evidence_id='E2'))
+    if case == 'withheld':
+        review['claim_checks'][1]['assessment'] = 'unresolved'
+    audit = audit_validation.bind(payload, review)
+    final = corrections.finalize(payload, audit, [])
+    engine.write(workspace / 'payload.json', final)
+    engine.write(workspace / 'audit.json', audit)
+    engine.write(workspace / 'run.json', dict(run, status='complete', answered=True))
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    supervisor = server.RequestHandlerClass.supervisor
+    runs.register_start('claim-graph', 'Synthetic graph', '', kind='question', bundle=str(workspace),
+                        status='done', path=supervisor.registry)
+
+    contract = client.get('/openapi.json').raise_for_status().json()
+    response = client.get('/api/runs/claim-graph/research').raise_for_status().json()
+    tool = mcp_server.tool_catalog(contract)['canary_research']['tool']
+    jsonschema.validate(response, tool.outputSchema)
+    graph = response['research']['answer']
+    summary = final['verification']['claim_graph']
+    assert graph['verification']['claim_graph'] == summary
+    assert graph['claim_links'] == final['claim_links']
+    assert cli.main(['bundle', 'claim-graph', '--port', str(server.server_port)]) == 0
+    assert json.loads(capsys.readouterr().out)['research']['answer']['verification']['claim_graph'] == summary
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    response = client.get(f'/api/runs/claim-graph/exports/{connector}').raise_for_status()
+    exported = bundle_encoding.expand(response.json())
+    assert exported['method_metadata']['verification']['claim_graph'] == summary
+
+    if case == 'retained':
+        premise, = final['claim_links']
+        assert (premise['from_claim_id'], premise['to_claim_id'], premise['evidence_ids']) == ('C1', 'C2', ['E2'])
+        assert final['verification']['audit_basis']['claim_links'] == []
+        assert summary == {'empty_reason': None, 'dropped_links': []}
+        native, = exported['connectors']
+        assert (native['from'], native['to'], native['evidence_ids']) == ('c2', 'c1', ['e2'])
+        assert exported['evidence'][1]['premise_claim_ids'] == ['c1']
+        run_dashboard(tmp_path, graph, """
+assert.match(claimLinksHtml(graph), /E2 records C1 as a premise for C2/);
+const item=graph.evidence.find(e=>e.premise_claim_ids?.includes('C1'));
+assert.ok(item);
+assert.match(evidenceInspector(graph,item.navigation_id || item.id), /Premise claims<.*data-qa-claim="C1"/);
+""")
+        legacy = deepcopy(final)
+        legacy['claim_links'] = []
+        legacy['verification']['projection_version'] = 2
+        del legacy['verification']['claim_graph']
+        corrections.verify_final(legacy)
+        final['claim_links'].clear()
+        with pytest.raises(ValueError, match='empty without a recorded reason'):
+            corrections.verify_final(final)
+    else:
+        assert not final['claim_links'] and not exported['connectors']
+        reason = summary['empty_reason']
+        assert reason in exported['result']['limitations']
+        assert reason in coverage_export.render_markdown(graph)
+        run_dashboard(tmp_path, graph, "assert.ok(claimLinksHtml(graph).includes(graph.verification.claim_graph.empty_reason));")
+        if case == 'withheld':
+            assert [c['id'] for c in final['claims']] == ['C1', 'C3']
+            assert 'excluded' in reason
+            assert [(r['link_id'], r['from_claim_id'], r['to_claim_id'], r['withheld_claim_ids'])
+                    for r in summary['dropped_links']] == [
+                        ('L1', 'C2', 'C3', ['C2']), (None, 'C1', 'C2', ['C2'])]
+            run_dashboard(tmp_path, graph, "assert.match(claimLinksHtml(graph), /Withheld claims · C2/);")
+        else:
+            assert 'recorded no relationships' in reason and summary['dropped_links'] == []
+        del final['verification']['claim_graph']
+        with pytest.raises(ValueError, match='empty without a recorded reason'):
+            corrections.verify_final(final)
 
 
 @pytest.mark.parametrize('kind', ['dependency', 'coupling'])

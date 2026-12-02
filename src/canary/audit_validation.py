@@ -35,7 +35,22 @@ def claim_hash(payload, claim):
     return digest({'snapshot_sha256': snapshot(payload), 'claim': claim})
 
 
-def current(payload, claim, check):
+def projected_claim(claim, check):
+    """Hide a flagged source date while retaining the exact audited claim in the audit basis."""
+    freshness = claim.get('freshness') or {}
+    if (check.get('assessment') == 'supported' and
+            'presentation_citation_metadata' in check.get('issue_types', []) and
+            freshness.get('as_of') is not None):
+        return dict(claim, freshness=dict(freshness, as_of=None,
+            rationale='The audit flagged the recorded source date. See the claim’s source check.'))
+    return claim
+
+
+def current(payload, claim, check, *, original=None):
+    if original is not None:
+        if claim != projected_claim(original, check):
+            return False
+        claim = original
     return (check.get('statement_sha256') == statement_hash(claim) and
             check.get('claim_snapshot_sha256') == claim_hash(payload, claim))
 
@@ -62,11 +77,39 @@ def matches_investigation(payload, investigation):
             return False
     return True
 
+
+def _independence_issues(required, linked, evidence, checks):
+    issues, families = [], {}
+    for identifier in required:
+        if identifier not in linked:
+            issues.append(f'Evidence {identifier} is missing from this claim’s evidence links.')
+            continue
+        item = evidence.get(identifier, {})
+        check = checks.get(identifier, {})
+        premises = item.get('premise_claim_ids', [])
+        family_ids = {family.strip() for family in check.get('study_family_ids', []) if family.strip()}
+        if check.get('validation_issue'):
+            issues.append(f'Evidence {identifier} · {check["validation_issue"]}.')
+        elif check.get('assessment') not in ('independent', 'same_study_family'):
+            issues.append(f'Evidence {identifier} has unknown study-family independence.')
+        elif premises:
+            issues.append(f'Evidence {identifier} relies on premise claims {", ".join(premises)}.')
+        elif item.get('relation') != 'supports' or len(family_ids) != 1:
+            issues.append(f'Evidence {identifier} must directly support the claim and identify one study family.')
+        else:
+            family = next(iter(family_ids))
+            if family in families:
+                issues.append(f'Evidence {families[family]} and {identifier} identify the same study family {family}.')
+            families[family] = identifier
+    if not issues and len(families) < 2:
+        issues.append(f'Evidence {", ".join(required)} establishes only one study family.')
+    return issues
+
+
 def bind(payload, raw, *, passages=()):
     """No fabricated checks; missing, ambiguous or invalid judgments stay explicit."""
     from .claim_uncertainty import unassessed
-    from .coverage_protocol import AUDIT_ISSUE_TYPES
-    from .coverage_protocol import audit_schema
+    from .coverage_protocol import AUDIT_ISSUE_TYPES, PRESENTATION_ISSUE_TYPES, audit_schema
     audit = deepcopy(raw) if isinstance(raw, dict) else {}
     check_schema = audit_schema()['properties']['claim_checks']['items']
     evidence_schema = audit_schema()['properties']['evidence_checks']['items']
@@ -80,7 +123,8 @@ def bind(payload, raw, *, passages=()):
     references = {r['id']: r for r in payload.get('references', [])}
     passages = {p['id']: p for p in [*passages, *(p for e in evidence for p in e.get('verbatims', [])),
         *(p for r in payload.get('study_results', []) for f in r.get('fields', {}).values() if f for p in f.get('verbatims', []))]}
-    checks = [dict(c, uncertainty_review=c.get('uncertainty_review', unassessed()))
+    checks = [dict(c, uncertainty_review=c.get('uncertainty_review', unassessed()),
+        independence_evidence_ids=c.get('independence_evidence_ids', []))
         for c in rows(audit.get('claim_checks')) if isinstance(c, dict) and isinstance(c.get('claim_id'), str)]
     counts = Counter(c.get('claim_id') for c in checks)
     claim_counts = Counter(c['id'] for c in claims)
@@ -109,7 +153,7 @@ def bind(payload, raw, *, passages=()):
         if any(p not in passages for p in ids) or any(r not in references for r in refs):
             problems.append('Audit cites an unknown passage or reference')
         if check.get('assessment') == 'supported':
-            if issues:
+            if set(check['issue_types']).difference(PRESENTATION_ISSUE_TYPES):
                 check['assessment'] = 'correction_needed'
             if not ids or not refs or not check.get('context_checked') or not check.get('reason', '').strip():
                 problems.append('Support lacks inspected source context or rationale')
@@ -155,6 +199,16 @@ def bind(payload, raw, *, passages=()):
             check['validation_issue'] = 'No unique valid evidence-independence check'
             errors.append(item['id'] + ': No unique valid evidence-independence check')
         independence.append(check)
+    family_checks = {c['evidence_id']: c for c in independence}
+    evidence_by_id = {e['id']: e for e in evidence}
+    linked_evidence = {c['id']: set(c.get('evidence_ids', [])) for c in claims}
+    for check in bound:
+        required = check.get('independence_evidence_ids')
+        if check['assessment'] == 'supported' and required:
+            issues = _independence_issues(required, linked_evidence[check['claim_id']], evidence_by_id, family_checks)
+            if issues:
+                check.update(assessment='correction_needed', issue_types=[*check['issue_types'], 'unsupported_independence'],
+                             reviewer_reason=check['reason'], reason='Independent study support is required. ' + ' '.join(issues))
     findings = []
     for index, finding in enumerate(rows(audit.get('findings')), 1):
         if not isinstance(finding, dict):

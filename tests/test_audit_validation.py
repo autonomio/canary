@@ -6,14 +6,14 @@ import jsonschema
 import pytest
 
 from canary.claim_uncertainty import unassessed
-from canary import api_contract, audit_validation as audit, coverage_protocol as protocol, coverage_export
+from canary import api_contract, audit_validation as audit, corrections, coverage_protocol as protocol, coverage_export
 from test_research_bundle import seed, completed
 from test_coverage_evidence_ui import run_dashboard
 
 
 def review():
     return {'claim_checks': [{'claim_id': 'C1', 'assessment': 'supported', 'reason': 'Synthetic inspected scope.',
-        'passage_ids': ['W1-p0001'], 'reference_ids': ['W1'], 'context_checked': ['Synthetic methods/results.'], 'issue_types': [], 'uncertainty_review': unassessed()}],
+        'passage_ids': ['W1-p0001'], 'reference_ids': ['W1'], 'context_checked': ['Synthetic methods/results.'], 'issue_types': [], 'independence_evidence_ids': [], 'uncertainty_review': unassessed()}],
         'evidence_checks': [{'evidence_id': 'E1', 'assessment': 'independent', 'reason': 'Synthetic family review.',
             'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'], 'study_family_ids': ['fixture-family'],
             'family_basis': 'Synthetic study identity in the inspected record.'}],
@@ -70,6 +70,17 @@ def test_scope_defects_require_correction_even_if_reviewer_says_supported(tmp_pa
     assert audit.bind(payload, raw)['claim_checks'][0]['assessment'] == 'correction_needed'
 
 
+@pytest.mark.parametrize(('fields', 'expected'), [
+    ({'assessment': 'correction_needed'}, 'correction_needed'),
+    ({'context_checked': []}, 'not_checked'),
+    ({'reference_ids': []}, 'not_checked'),
+])
+def test_presentation_tag_does_not_override_verdict_or_source_validation(tmp_path, fields, expected):
+    payload, raw = seed(tmp_path), review()
+    raw['claim_checks'][0].update(issue_types=['presentation_terminology'], **fields)
+    assert audit.bind(payload, raw)['claim_checks'][0]['assessment'] == expected
+
+
 @pytest.mark.parametrize('defect', ['no_review', 'no_family', 'no_basis', 'no_address', 'unrelated', 'duplicate'])
 def test_independence_requires_explicit_inspected_source_and_family_basis(tmp_path, defect):
     payload, raw = seed(tmp_path), review()
@@ -81,6 +92,68 @@ def test_independence_requires_explicit_inspected_source_and_family_basis(tmp_pa
     elif defect == 'unrelated': check['passage_ids'] = ['missing']
     else: raw['evidence_checks'] *= 2
     assert audit.bind(payload, raw)['evidence_checks'][0]['assessment'] == 'unknown'
+
+
+@pytest.mark.parametrize('case, reason', [
+    ('missing_basis', 'Evidence E2 · Independence lacks inspected source/family basis'),
+    ('same_family', 'Evidence E1 and E2 identify the same study family fixture-family'),
+    ('three_with_duplicate', 'Evidence E2 and E3 identify the same study family second-family'),
+    ('premise', 'Evidence E2 relies on premise claims C1'),
+    ('other_claim_same_family', None),
+    ('verified', None),
+])
+def test_claim_of_independent_replication_requires_verified_families(tmp_path, case, reason):
+    payload, raw = seed(tmp_path), review()
+    payload['mechanical_audit'] = {'pass': True}
+    payload['evidence'][0]['relation'] = 'supports'
+    claim = payload['claims'][0]
+    claim['kind'] = 'source_record'
+    payload['claims'].extend([
+        dict(claim, id='C2', kind='derived_comparison', text='Two independent studies replicated the finding.',
+             evidence_ids=['E1', 'E2']),
+        dict(claim, id='C3', text='The source reported a different result.'),
+    ])
+    reference = dict(payload['references'][0], id='W2', url='https://example.org/study-two')
+    passage = dict(payload['evidence'][0]['verbatims'][0], id='W2-p0001', reference_id='W2')
+    payload['references'].append(reference)
+    payload['evidence'].append(dict(payload['evidence'][0], id='E2', reference_ids=['W2'],
+                                    passage_ids=[passage['id']], verbatims=[passage]))
+    check = raw['claim_checks'][0]
+    raw['claim_checks'].extend([
+        dict(check, claim_id='C2', independence_evidence_ids=['E1', 'E2'], issue_types=['presentation_terminology'],
+             passage_ids=['W1-p0001', 'W2-p0001'], reference_ids=['W1', 'W2']),
+        dict(check, claim_id='C3'),
+    ])
+    raw['findings'] = [{'id': 'F1', 'severity': 'material', 'claim_ids': ['C3'],
+        'description': 'The source does not report that result.', 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001']}]
+    family = 'fixture-family' if case == 'same_family' else 'second-family'
+    raw['source_reviewed_ids'].append('W2')
+    raw['evidence_checks'].append(dict(raw['evidence_checks'][0], evidence_id='E2', reference_ids=['W2'],
+        passage_ids=['W2-p0001'], study_family_ids=[family],
+        family_basis='' if case == 'missing_basis' else 'Synthetic study identity in the inspected second record.'))
+    if case == 'three_with_duplicate':
+        payload['evidence'].append(dict(payload['evidence'][1], id='E3'))
+        raw['evidence_checks'].append(dict(raw['evidence_checks'][1], evidence_id='E3'))
+        payload['claims'][1].update(text='Three independent studies replicated the finding.', evidence_ids=['E1', 'E2', 'E3'])
+        raw['claim_checks'][1]['independence_evidence_ids'].append('E3')
+    elif case == 'premise':
+        payload['evidence'][1]['premise_claim_ids'] = ['C1']
+    elif case == 'other_claim_same_family':
+        payload['evidence'].append(dict(payload['evidence'][0], id='E3'))
+        raw['evidence_checks'][0].update(assessment='same_study_family', family_basis='Evidence E1 and E3 report the same study.')
+        raw['evidence_checks'].append(dict(raw['evidence_checks'][0], evidence_id='E3'))
+        claim['evidence_ids'] = ['E3']
+    bound = audit.bind(payload, raw)
+    assert corrections.targets(payload, bound) == (['C2', 'C3'] if reason else ['C3'])
+    final = corrections.finalize(payload, bound, [])
+    assert [claim['id'] for claim in final['claims']] == (['C1'] if reason else ['C1', 'C2'])
+    withheld = {row['claim']['id']: row for row in final['withheld_claims']}
+    assert 'The source does not report that result.' in withheld['C3']['reason']
+    if reason:
+        assert reason in withheld['C2']['reason']
+        assert withheld['C2']['final_check']['issue_types'] == ['presentation_terminology', 'unsupported_independence']
+    else:
+        assert bound['claim_checks'][1]['issue_types'] == ['presentation_terminology']
 
 
 def test_export_and_dashboard_show_verdict_binding_defects_and_independence(tmp_path):
