@@ -16,9 +16,8 @@ from typing import Literal, TypedDict
 from .codex_auth import AuthError
 from .processes import RunCancelled, identity, stop_tree
 
-DEFAULT_CORRECTION_SECONDS = 7200
-MAX_CORRECTION_SECONDS = 10800
-MAX_CORRECTION_RECONNECTS = 10
+DEFAULT_CORRECTION_SECONDS = 28_800
+MAX_CORRECTION_SECONDS = 86_400
 CORRECTION_STOP_GRACE_SECONDS = 5
 
 SHARED = 'shared_codex_app_server'
@@ -81,6 +80,7 @@ class ResponseRetry(TypedDict):
     resumed: bool
 
 
+# Keep reconnect_limit readable in historical correction receipts.
 CorrectionStop = Literal['deadline', 'interrupted', 'reconnect_limit']
 
 
@@ -249,13 +249,11 @@ class CodexExecution:
                 return status
         raise ValueError('This correction round is no longer interruptible')
 
-    def correction_reconnecting(self, key, correction):
+    def correction_reconnecting(self, correction):
         with self.lock:
             if correction.stop_reason is not None:
                 return
             correction.stream_reconnects += 1
-            if correction.stream_reconnects > MAX_CORRECTION_RECONNECTS:
-                self._stop_correction(key, correction, 'reconnect_limit')
 
     def seal_correction(self, correction) -> CorrectionStatus:
         with self.lock:

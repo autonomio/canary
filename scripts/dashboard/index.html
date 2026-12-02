@@ -1047,7 +1047,7 @@
           <div class="field-grid" id="question-limits">
             <div class="field"><label for="f-target">Paper target</label><input id="f-target" type="number" min="1" step="1" value="50" aria-describedby="target-help" /><p class="hint" id="target-help">How many full papers Canary aims to review. Available evidence may limit coverage.</p></div>
             <div class="field"><label for="f-corrections">Maximum correction rounds</label><input id="f-corrections" type="number" min="0" step="1" value="3" aria-describedby="correction-help" /><p class="hint" id="correction-help">The independent audit still runs at zero. Corrections give Canary a chance to repair findings and audit them again.</p></div>
-            <div class="field"><label for="f-correction-seconds">Seconds per correction round</label><input id="f-correction-seconds" type="number" min="1" max="10800" step="1" value="7200" aria-describedby="correction-deadline-help" /><p class="hint" id="correction-deadline-help">Includes retries and pauses. If time runs out, Canary exports findings supported by the last valid audit.</p></div>
+            <div class="field"><label for="f-correction-seconds">Seconds per correction round</label><input id="f-correction-seconds" type="number" min="1" max="86400" step="1" value="28800" aria-describedby="correction-deadline-help" /><p class="hint" id="correction-deadline-help">Includes retries and pauses. If time runs out, Canary exports findings supported by the last valid audit.</p></div>
           </div>
           <details class="advanced" id="study-brief"><summary>Study brief</summary>
             <div class="field"><label for="f-protocol-author">Protocol author (optional)</label><input id="f-protocol-author" maxlength="200"></div>
@@ -2687,8 +2687,8 @@
               `<p class="error-banner">${esc(e.message)}</p><button class="btn" data-action="retry-operations">Try again</button>`;
         }
       }
-      const DEFAULT_CORRECTION_SECONDS = 7200;
-      const MAX_CORRECTION_SECONDS = 10800;
+      const DEFAULT_CORRECTION_SECONDS = 28800;
+      const MAX_CORRECTION_SECONDS = 86400;
 
       const fields = [
         "mode",
@@ -3397,7 +3397,9 @@
     if (correction.stop_reason) return '<span class="hint">Stopping correction</span>';
     const time = new Date(correction.deadline_at);
     const deadline = correction.deadline_at && !isNaN(time) ? time.toISOString().slice(0, 19).replace("T", " ") + " UTC" : "unavailable";
-    return `<span class="hint">Correction round ${esc(correction.round)} · deadline ${deadline}</span><button class="btn quiet" data-action="interrupt-correction">Stop correction</button>`;
+    const count = correction.stream_reconnects;
+    const reconnects = count > 0 ? ` · ${esc(count)} stream reconnect${count === 1 ? "" : "s"}` : "";
+    return `<span class="hint">Correction round ${esc(correction.round)} · deadline ${deadline}${reconnects}</span><button class="btn quiet" data-action="interrupt-correction">Stop correction</button>`;
   }
   function responseRetryHtml(g) {
     return (g.claim_revisions || []).filter(r=>r.kind==='correction' && r.receipt?.response_retry).map(r=>{

@@ -309,12 +309,11 @@ New native audits require standalone claims, typed defects and source-based evid
 `audit.max_correction_rounds` defaults to 3; 0 performs an audit and withholds anything uncleared without a correction turn. This limits revision rounds, not research or audit duration. The API's scientific execution request accepts `role: correction` with a server-authorized `round`; callers cannot select a thread, model, prompt or artifact path. CLI and MCP clients consume the same research contract.
 
 `audit.correction_seconds` sets the wall-clock limit for each correction round, including
-native retries and pauses. The default is 7,200 seconds (2 hours) and the range is
-1–10,800 seconds (up to 3 hours). In the 38 Sol/xhigh rounds measured for
-[#272](https://github.com/autonomio/canary/issues/272), 32 finished within 2 hours and
-37 within 3 hours. Repeating a saved run honors its recorded deadline.
-Canary also stops a round if Codex reports more than 10 stream reconnects. Both stops
-record the reason and finalize from the last valid audit.
+native retries and pauses. The default is 28,800 seconds (8 hours) and the range is
+1–86,400 seconds (up to 24 hours). Repeating a saved run honors its recorded deadline.
+Canary reports stream reconnects in correction status and receipts, and a round can
+keep recovering until its deadline. If the deadline expires or a researcher stops
+the round, Canary records the reason and finalizes from the last valid audit.
 
 Final bundles expose `verification`, `withheld_claims` and `claim_revisions`. A fresh audit covers every revised/shared input; SHA-256 bindings remain verifiable against the recorded `verification.audit_basis` after filtering. The original investigation and all round records remain immutable scientific history. The dashboard shows counts/share withheld, per-claim history, split lineage and reasons. Original historical bundles retain their prior semantics; they are never retroactively corrected or filtered. New runs that fail before final projection cannot export raw claims.
 

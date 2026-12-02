@@ -32,7 +32,7 @@ from jsonschema import Draft202012Validator
 
 from .methods_search import paper_address, request_address
 from .api_client import endpoint
-from .codex_execution import DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_RECONNECTS
+from .codex_execution import DEFAULT_CORRECTION_SECONDS
 
 from .claim_uncertainty import unassessed as unassessed_uncertainty
 from . import coverage_protocol as protocol
@@ -1278,8 +1278,7 @@ def _stream_reconnecting(record):
 
 def _raise_correction_stop(workspace, role, status):
     stop = status['stop_reason']
-    reason = {'deadline': 'reached its deadline', 'interrupted': 'was interrupted by request',
-              'reconnect_limit': f'exhausted its limit of {MAX_CORRECTION_RECONNECTS} stream reconnects'}[stop]
+    reason = {'deadline': 'reached its deadline', 'interrupted': 'was interrupted by request'}[stop]
     event(workspace, 'correction_stopped', role=role, reason=stop, text=f'Correction {reason}.')
     raise RuntimeError(f'Correction {reason}.')
 
@@ -1350,7 +1349,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         except ValueError:
                             continue
                         if correction is not None and _stream_reconnecting(record):
-                            execution.correction_reconnecting(run_key, correction)
+                            execution.correction_reconnecting(correction)
                         if record.get("type") == "thread.started":
                             thread_id = record.get("thread_id")
                             write(directory / (role + "-active.json"), {"thread_id": thread_id, "model": model, "effort": effort, "started_at": started})
