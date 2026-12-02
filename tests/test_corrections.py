@@ -340,6 +340,50 @@ def test_a_failed_correction_keeps_the_claims_the_audit_passed(tmp_path, monkeyp
         'every other claim was withheld. Working sources are kept.')
 
 
+def test_correction_rejects_an_unbound_summary_and_keeps_the_supported_claim(tmp_path, monkeypatch):
+    _, manifest, audit = two_claims(tmp_path, rounds=2)
+    summary = {'text': 'Supported synthetic summary.', 'claim_ids': ['C2']}
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['executive_summary'].append(summary)
+    engine.write(tmp_path/'investigation.json', raw)
+    payload = engine.bind_payload(tmp_path)
+    invalid = response(payload)
+    invalid['investigation']['executive_summary'].append({'text': 'Unbound synthetic paragraph.', 'claim_ids': []})
+
+    def scientific(workspace, role, *args, round_index, **kwargs):
+        if role == 'audit':
+            return audit, {}
+        if round_index == 1:
+            return invalid, {}
+        raise RuntimeError('Synthetic correction interruption')
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
+    assert final['claims'] == [payload['claims'][1]]
+    assert final['executive_summary'] == [summary]
+    assert [r['claim']['id'] for r in final['withheld_claims']] == ['C1']
+    check = final['independent_audit']['claim_checks'][1]
+    assert check['assessment'] == 'supported'
+    assert audit_validation.current(corrections.audit_basis(final), final['claims'][0], check)
+    assert final['evidence'] == payload['evidence']
+    problem = 'Correction response rejected: executive summary paragraphs without claim IDs: 3'
+    assert correction_runtime.reviewer(tmp_path, 1)(invalid) == problem
+    assert final['verification']['failure'] == 'ValueError: ' + problem
+    assert final['claim_revisions'][-1]['response'] == invalid
+
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path/'answer.json')
+    run_dashboard(tmp_path, graph, r"""
+S.selected='synthetic';
+const html=answerHtml({status:'partial'},{answer:graph});
+assert.match(html,/Supported synthetic summary/);
+assert.match(html,/1 supported claims · 1 withheld/);
+assert.doesNotMatch(html,/Unbound synthetic paragraph/);
+assert.match(html,/executive summary paragraphs without claim IDs: 3/);
+assert.match(html,/href="\/api\/runs\/synthetic\/revisions\/1\/correction"[^>]*>Inspect correction record/);
+""")
+
+
 @pytest.mark.parametrize('change', ['rewrote_cited_passages', 'added_source', 'rewrote_then_failed'])
 def test_a_correction_that_changes_protected_inputs_leaves_no_claim_active(tmp_path, monkeypatch, change):
     # An audit-passed claim stays active only while the sources and records its audit read are intact.
