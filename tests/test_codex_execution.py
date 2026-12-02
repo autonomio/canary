@@ -466,6 +466,10 @@ def test_capacity_exhaustion_resumes_the_compiled_run_and_keeps_verified_claims(
                 hold_threads[role] = receipt['thread_id']
                 assert sum(p['seconds'] for p in receipt['capacity_pauses']) == .03
                 assert not compact_bundle.exists(workspace)
+                if role != 'research':
+                    staged = Path(row['run_spec_path'])
+                    saved_audit = engine.read(staged.with_suffix('.audit-checkpoint-0.json'))
+                    assert saved_audit['audit'] == engine.read(workspace/'rounds/000/audit-bound.json')
                 assert client.post(path + '/resume', json={'thread_id': 'other'}).status_code == 400
                 if role == 'correction':
                     run_dashboard(root, row, r'''
@@ -1082,30 +1086,35 @@ assert.match(html,/Canary used the final research response/);
         thread.join(5)
 
 
-@pytest.mark.parametrize('stall', ['audit-binding', 'after-export'])
+@pytest.mark.parametrize('stall', ['audit-binding', 'after-export', 'sealing', 'correction-inputs'])
 def test_worker_times_out_after_audit_and_keeps_saved_evidence(native, monkeypatch, capsys, stall):
-    from canary import mcp_server
-    from test_corrections import audit_for, prepared
+    import io
+    import zipfile
+    from canary import compact_bundle, mcp_server, research_bundle
+    from test_corrections import response, two_claims
 
     pool, home, root = native
     fixture = root / 'fixture'
     fixture.mkdir()
-    payload, _ = prepared(fixture, rounds=0)
+    rounds = int(stall == 'correction-inputs')
+    payload, _, audit = two_claims(fixture, rounds=rounds)
+    investigation = engine.read(fixture / 'investigation.json')
+    audit['claim_checks'][0]['reason'] = 'The source does not establish this statement.'
     files = ('question-plan.json', 'selection.json', 'reviewed-papers.json', 'papers/W1.txt',
              'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
     engine.write(home / 'scripted.json', {
         'research': [{'files': {name: (fixture / name).read_text() for name in files},
-                      'response': engine.read(fixture / 'investigation.json')}],
-        'audit': [{'response': audit_for(payload)}],
+                      'response': investigation}],
+        'audit': [{'response': audit}],
+        'correction': [{'response': response(payload)}] if rounds else [],
     })
     worker_code = """
 from pathlib import Path
-from runpy import run_module
 import sys
 from canary import processes
 
 processes.FINALIZATION_TIMEOUT_SECONDS = 2
-from canary import audit_validation, coverage_export
+from canary import audit_validation, correction_runtime, coverage_export, research_bundle
 
 stall = sys.argv.pop(3)
 workspace = Path(sys.argv[2])
@@ -1116,6 +1125,22 @@ def stop_here():
 
 if stall == 'audit-binding':
     audit_validation.bind = lambda *args, **kwargs: stop_here()
+elif stall == 'correction-inputs':
+    checked = correction_runtime.input_changes
+    def input_changes(path, before, number, *, correction=False):
+        if correction:
+            (workspace / 'papers/W1.txt').write_text('Synthetic unaudited replacement.')
+            (workspace / 'passages/not-audited.jsonl').write_text('Synthetic malformed record.')
+            stop_here()
+        return checked(path, before, number, correction=correction)
+    correction_runtime.input_changes = input_changes
+elif stall == 'sealing':
+    seal = research_bundle._seal
+    def seal_or_stall(path, state):
+        if state == 'finished':
+            stop_here()
+        return seal(path, state)
+    research_bundle._seal = seal_or_stall
 else:
     export = coverage_export.export_bundle
     def export_then_stall(path):
@@ -1124,7 +1149,7 @@ else:
             stop_here()
         return result
     coverage_export.export_bundle = export_then_stall
-run_module('canary.research_bundle', run_name='__main__')
+research_bundle.run_compiled(sys.argv[1], sys.argv[2])
 """
     spawn = subprocess.Popen
     workers = []
@@ -1133,6 +1158,10 @@ run_module('canary.research_bundle', run_name='__main__')
         env = kwargs.get('env') or {}
         if 'CANARY_RUN_SPEC' not in env:
             return spawn(argv, **kwargs)
+        if '--resume-finalization' in argv:
+            worker = spawn(argv, **kwargs)
+            workers.append(worker)
+            return worker
         worker = spawn([sys.executable, '-c', worker_code, env['CANARY_RUN_SPEC'], env['OUT'], stall], **kwargs)
         workers.append(worker)
         return worker
@@ -1150,13 +1179,13 @@ run_module('canary.research_bundle', run_name='__main__')
     try:
         with httpx.Client(base_url=base, timeout=10, trust_env=False) as client:
             started = client.post('/api/runs', json={'spec': {'question': 'Synthetic fixture question?',
-                'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': 0}}}).raise_for_status().json()
+                'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': rounds}}}).raise_for_status().json()
             path = '/api/runs/' + started['key']
             workspace = Path(started['bundle'])
             eventually(lambda: (workspace / 'synthetic-stall').is_file())
             progress = client.get(path).raise_for_status().json()
             assert progress['live'] and progress['status'] == 'finalizing', progress
-            assert progress['can_cancel'] == (stall == 'audit-binding')
+            assert progress['can_cancel'] == (stall in ('audit-binding', 'correction-inputs'))
             evidence = {name: (workspace / name).read_bytes()
                         for name in ('answer.json', 'papers/W1.txt', 'rounds/000/audit-response.json')}
 
@@ -1167,7 +1196,11 @@ run_module('canary.research_bundle', run_name='__main__')
             row = eventually(timed_out)
             assert row['live'] is False and row['can_cancel'] is False
             assert workers[0].wait(timeout=5) == -signal.SIGALRM
-            assert 'exceeded 2 seconds' in row['failure']
+            phase, round_index = {'audit-binding': ('audit_binding', 0), 'after-export': ('exporting', None),
+                                  'sealing': ('sealing', None), 'correction-inputs': ('correction_inputs', 1)}[stall]
+            assert row['finalization'] == {'phase': phase, 'round': round_index,
+                                           'audit_round': None if stall == 'audit-binding' else 0}
+            assert f"exceeded 2 seconds during {phase.replace('_', ' ')}" in row['failure']
             assert evidence == {name: (workspace / name).read_bytes() for name in evidence}
             view = client.get(path + '/research').raise_for_status().json()
             assert view['live'] is False and view['research']['answer']['references']
@@ -1187,7 +1220,61 @@ assert.equal(statusInfo(graph.progress)[1], 'Finalizing');
 assert.ok(!active(graph.row));
 assert.equal(statusInfo(graph.row)[1], 'Finalization timed out');
 assert.match(statusInfo(graph.row)[2], /Saved evidence remains available/);
+const detail = {innerHTML: '', querySelectorAll: () => [], contains: () => false};
+global.document = {activeElement: null};
+renderNativeDetail(graph.row, {}, detail);
+assert.equal(detail.innerHTML.includes('data-action="resume-finalization"'), graph.row.finalization.audit_round !== null);
 """)
+        if stall == 'audit-binding':
+            assert not row['can_resume_finalization']
+            with httpx.Client(base_url=base, trust_env=False) as client:
+                assert client.post(path + '/resume-finalization', json={}).status_code == 400
+            return
+
+        assert row['can_resume_finalization']
+        run_dashboard(root, {'row': row}, """
+assert.match(statusInfo(graph.row)[2], /Validated audit round 0/);
+""")
+        saved_audit = engine.read(workspace/'rounds/000/audit-bound.json')
+        scientific_calls = calls(home)
+        assert cli.main(['runs', 'resume-finalization', started['key']]) == 0
+        resumed = json.loads(capsys.readouterr().out)
+        assert resumed == {'key': started['key'], 'status': 'finalizing'}
+        contract = mcp_server.tool_catalog(contract)
+        jsonschema.validate(resumed, contract['canary_resume_finalization']['tool'].outputSchema)
+        with httpx.Client(base_url=base, timeout=10, trust_env=False) as client:
+            def finished():
+                checked = client.get(path).raise_for_status().json()
+                return checked if checked['status'] != 'finalizing' and not checked['live'] else None
+
+            completed = eventually(finished)
+            assert completed['status'] == ('partial' if rounds else 'answered'), completed
+            assert not completed.get('can_resume_finalization')
+            archive = client.get(path + '/bundle/archive').raise_for_status()
+            assert research_bundle.read(workspace)['state'] == 'finished'
+            if rounds:
+                with zipfile.ZipFile(io.BytesIO(archive.content)) as bundle:
+                    final = json.loads(bundle.read('payload.json'))
+                    assert bundle.read('papers/W1.txt') == (fixture/'papers/W1.txt').read_bytes()
+                    assert 'passages/not-audited.jsonl' not in bundle.namelist()
+                assert [claim['id'] for claim in final['claims']] == ['C2']
+                assert final['independent_audit'] == saved_audit
+                assert 'Unfinished correction output was excluded' in final['verification']['failure']
+                assert 'papers/W1.txt' in final['verification']['failure']
+                assert 'Excluded unaudited source paths: passages/not-audited.jsonl' in final['verification']['failure']
+                withheld, = final['withheld_claims']
+            else:
+                assert archive.content.startswith(b'PK')
+                export = compact_bundle.read(workspace, expanded=True)
+                metadata = export['method_metadata']
+                checked, = metadata['claim_metadata'].values()
+                assert checked['final_check'] == saved_audit['claim_checks'][1]
+                assert [claim['statement'] for claim in export['claims']] == [investigation['claims'][1]['text']]
+                assert any('Finalization resumed from validated audit round 0' in line for line in export['result']['limitations'])
+                withheld, = metadata['withheld_claims']
+            assert withheld['claim']['id'] == 'C1'
+            assert 'source does not establish' in withheld['reason']
+        assert calls(home) == scientific_calls
     finally:
         for worker in workers:
             if worker.poll() is None:
