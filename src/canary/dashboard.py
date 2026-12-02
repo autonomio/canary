@@ -152,34 +152,10 @@ class Supervisor:
                     n += 1
                     key = f"{base}-{n}"
                     bundle = self.root / "container-out" / key
-        env = dict(os.environ, OUT=str(bundle), RUN_KEY=key,
-                   RUN_NAME=name, RUN_BRIEF=brief,
-                   CANARY_DATA_DIR=str(self.root.resolve()),
-                   CANARY_RUNS_PORT=str(self.port),
-                   CANARY_API_URL=f'http://127.0.0.1:{self.port}',
-                   CANARY_RUNS_REGISTRY=str(self.registry))
-        env.update(extra)
-        if native or action:
-            env["CODEX_HOME"] = self.auth.home
-            env.update(native_environment)
-            env["CANARY_COVERAGE_PYTHON"] = sys.executable
-            env['CANARY_CANCEL_MARKER'] = str(packet_path.with_suffix('.cancel'))
-            if native:
-                env["CANARY_RUN_SPEC"] = str(packet_path.resolve())
-                env['CANARY_COMPACT_OUTPUT'] = '1'
-            else:
-                argv = [sys.executable, '-m', 'canary.service_commands', str(packet_path.resolve())]
-        launcher_log = self.root / "container-out" / f"{key}.launcher.log"
-        launcher_log.parent.mkdir(parents=True, exist_ok=True)
-        logfh = open(launcher_log, "a", encoding="utf-8", errors="replace")
-        try:
-            proc = subprocess.Popen(argv, cwd=launch_root, env=env,
-                                    stdout=logfh, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL,
-                                    start_new_session=True)
-        except Exception:
-            logfh.close()
-            raise
+        if action:
+            argv = [sys.executable, '-m', 'canary.service_commands', str(packet_path.resolve())]
+        proc, logfh = self._launch_worker(key, bundle, name, brief, argv, launch_root, extra, packet_path,
+                                         native_environment if native else None)
         with self.lock:
             self.owned[key] = proc
         runs.register_start(key, name, brief, kind, str(bundle), "",
@@ -191,6 +167,38 @@ class Supervisor:
         threading.Thread(target=self._wait, args=(key, proc, logfh),
                          daemon=True).start()
         return {"key": key, "bundle": str(bundle)}
+
+    def _launch_worker(self, key, bundle, name, brief, argv, launch_root, extra, packet_path,
+                       native_environment, *, resume=False):
+        env = dict(os.environ, OUT=str(bundle), RUN_KEY=key,
+                   RUN_NAME=name, RUN_BRIEF=brief,
+                   CANARY_DATA_DIR=str(self.root.resolve()),
+                   CANARY_RUNS_PORT=str(self.port),
+                   CANARY_API_URL=f'http://127.0.0.1:{self.port}',
+                   CANARY_RUNS_REGISTRY=str(self.registry))
+        env.update(extra)
+        if packet_path is not None:
+            env["CODEX_HOME"] = self.auth.home
+            env.update(native_environment or {})
+            env["CANARY_COVERAGE_PYTHON"] = sys.executable
+            env['CANARY_CANCEL_MARKER'] = str(packet_path.with_suffix('.cancel'))
+            if native_environment is not None:
+                env["CANARY_RUN_SPEC"] = str(packet_path.resolve())
+                env['CANARY_COMPACT_OUTPUT'] = '1'
+                if resume:
+                    env['CANARY_RESUME_CAPACITY'] = '1'
+        launcher_log = self.root / "container-out" / f"{key}.launcher.log"
+        launcher_log.parent.mkdir(parents=True, exist_ok=True)
+        logfh = open(launcher_log, "a", encoding="utf-8", errors="replace")
+        try:
+            proc = subprocess.Popen(argv, cwd=launch_root, env=env,
+                                    stdout=logfh, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL,
+                                    start_new_session=True)
+        except Exception:
+            logfh.close()
+            raise
+        return proc, logfh
 
     def start_action(self, body: dict) -> dict:
         from .service_commands import prepare
@@ -373,8 +381,49 @@ class Supervisor:
                 row['audit_status'] = runs.settled_audit_status(row.get('status'), 'pending')
             # Live API-owned state, never persisted: a role waiting for model capacity.
             row['capacity_pause'] = self.execution.capacity_pause(row.get('key'))
+            staged = row.get('run_spec_path')
+            row['can_resume'] = bool(row.get('status') == 'capacity_paused' and not row.get('live') and
+                staged and row.get('capacity_hold') and not row.get('cancel_requested_at') and
+                Path(staged).with_suffix('.native-capacity.json').is_file())
             row['correction'] = self.execution.correction_status(row['key']) if not row.get('cancel_requested_at') else None
         return rows
+
+    def resume_capacity(self, key, body):
+        from .coverage_runtime import CAPACITY_PAUSED
+        if body:
+            raise ValueError('Resume uses the saved scientific phase; expected an empty object')
+        with self.lock:
+            row = runs.get(key, self.registry)
+            if row is None:
+                raise KeyError(key)
+            staged = row.get('run_spec_path')
+            if row['status'] != CAPACITY_PAUSED or key in self.owned or not staged or row.get('cancel_requested_at'):
+                raise ValueError('This run has no paused scientific phase to resume')
+            path = Path(staged)
+            checkpoint = _load_json_file(path.with_suffix('.native-capacity.json'), {})
+            hold = checkpoint.get('capacity_hold')
+            bundle = Path(row['bundle'])
+            manifest = _load_json_file(bundle/'run.json', {})
+            if not (path.is_file() and hold and hold == manifest.get('capacity_hold') and
+                    manifest.get('status') == CAPACITY_PAUSED):
+                raise ValueError('The saved native capacity checkpoint is unavailable')
+            phase = f"{hold['role']}:{hold['round']}" if hold['round'] is not None else hold['role']
+        # Authentication can wait on the runtime. Keep it outside the supervisor lock.
+        native_environment = self.auth.worker_environment()
+        with self.lock:
+            if row != runs.get(key, self.registry) or key in self.owned:
+                raise ValueError('This run is already resuming')
+            proc, logfh = self._launch_worker(key, bundle, row['name'], row['brief'], row['launch_argv'],
+                QUESTION_ENGINE_ROOT, row.get('launch_env', {}), path, native_environment, resume=True)
+            row.update(status='starting', ended_at=None, execution_closed=False,
+                       worker={'pid': proc.pid, 'identity': processes.identity(proc.pid)})
+            row['executions_started'] = [started for started in row.get('executions_started', []) if started != phase]
+            row.pop('capacity_hold', None)
+            row.pop('native_error', None)
+            runs.upsert(row, self.registry)
+            self.owned[key] = proc
+        threading.Thread(target=self._wait, args=(key, proc, logfh), daemon=True).start()
+        return {'key': key, 'status': 'starting'}
 
     def cancel(self, key: str) -> dict:
         with self.lock:
@@ -474,13 +523,21 @@ class Supervisor:
                     raise ValueError('This scientific round has not been authorized by the run')
             directory = workspace if round_index is None else workspace / 'rounds' / f'{round_index:03d}'
             phase = role if round_index is None else f'{role}:{round_index}'
-            if row.get('execution_closed') or phase in row.get('executions_started', []) or (directory / (role + '-receipt.json')).is_file():
+            checkpoint_path = Path(row['run_spec_path']).with_suffix('.native-capacity.json') if row.get('run_spec_path') else None
+            checkpoint = _load_json_file(checkpoint_path, {}) if checkpoint_path else {}
+            hold = checkpoint.get('capacity_hold') or {}
+            capacity_resume = checkpoint if (hold.get('role'), hold.get('round')) == (role, round_index) else None
+            if (row.get('execution_closed') or phase in row.get('executions_started', []) or
+                    (not capacity_resume and (directory / (role + '-receipt.json')).is_file())):
                 raise ValueError('This scientific phase has already started; create a new run to repeat it')
             if role == 'correction':
                 correction_input = _load_json_file(directory / 'correction-input.json', {})
                 flagged = correction_input.get('claim_ids') if isinstance(correction_input, dict) else None
                 if round_index < 1 or not isinstance(flagged, list) or not flagged:
                     raise ValueError('Correction requires its saved review input with flagged claims')
+            if capacity_resume:
+                resume = capacity_resume
+            elif role == 'correction':
                 source = (workspace/'research-receipt.json' if round_index == 1 else
                     workspace/'rounds'/f'{round_index-1:03d}'/'correction-receipt.json')
                 resume = _load_json_file(source, {})
@@ -531,16 +588,27 @@ class Supervisor:
         # An invalid correction response goes back to the same session once, with every problem named.
         from .correction_runtime import reviewer
         review = reviewer(workspace, round_index) if role == 'correction' else None
-        _, receipt = engine.scientific_session(workspace, role, model, effort, prompt, shape,
-            audit_timeout=None, review=review,
-            correction_seconds=audit_settings.get('correction_seconds', DEFAULT_CORRECTION_SECONDS),
-            execution=self.execution, run_key=key, round_index=round_index,
-            resume_thread_id=resume.get('thread_id') if resume else None,
-            expected_backend=resume.get('backend') if resume else None,
-            resume_archived=resume.get('cleanup', {}).get('archived', True) if resume else True, execution_environment={
-                'RUN_KEY': key, 'OUT': str(workspace), 'CANARY_DATA_DIR': str(self.root.resolve()),
-                'CANARY_RUNS_PORT': str(self.port), 'CANARY_API_URL': f'http://127.0.0.1:{self.port}',
-                'CANARY_RUNS_REGISTRY': str(self.registry.resolve())})
+        if capacity_resume:
+            if (model, effort) != (resume['model'], resume['reasoning_effort']):
+                raise ValueError('Capacity resume cannot change the saved model or effort')
+            prompt = protocol.CAPACITY_RESUME_PROMPT
+        try:
+            _, receipt = engine.scientific_session(workspace, role, model, effort, prompt, shape,
+                audit_timeout=None, review=review, capacity_resume=capacity_resume,
+                correction_seconds=audit_settings.get('correction_seconds', DEFAULT_CORRECTION_SECONDS),
+                execution=self.execution, run_key=key, round_index=round_index,
+                resume_thread_id=resume.get('thread_id') if resume else None,
+                expected_backend=resume.get('backend') if resume else None,
+                resume_archived=resume.get('cleanup', {}).get('archived', True) if resume else True, execution_environment={
+                    'RUN_KEY': key, 'OUT': str(workspace), 'CANARY_DATA_DIR': str(self.root.resolve()),
+                    'CANARY_RUNS_PORT': str(self.port), 'CANARY_API_URL': f'http://127.0.0.1:{self.port}',
+                    'CANARY_RUNS_REGISTRY': str(self.registry.resolve())})
+        except engine.CapacityExhausted as error:
+            if checkpoint_path:
+                engine.write(checkpoint_path, error.receipt)
+            return error.receipt
+        if capacity_resume:
+            checkpoint_path.unlink()
         return receipt
 
     def execute_tool(self, key, action, body):
@@ -1938,6 +2006,8 @@ class Handler(BaseHTTPRequestHandler):
                     key, str(body.get("name", "")), str(body.get("brief", ""))))
             elif re.fullmatch(r'/api/runs/[^/]+/interrupt-correction', parsed.path):
                 self._send(202, self.supervisor.interrupt_correction(unquote(parsed.path.split('/')[3]), body))
+            elif re.fullmatch(r'/api/runs/[^/]+/resume', parsed.path):
+                self._send(202, self.supervisor.resume_capacity(unquote(parsed.path.split('/')[3]), body))
             elif re.fullmatch(r'/api/runs/[^/]+/cancel', parsed.path):
                 self._send(202, self.supervisor.cancel(unquote(parsed.path.split('/')[3])))
             elif re.fullmatch(r'/api/runs/[^/]+/analyses', parsed.path):

@@ -1590,6 +1590,7 @@
         const map = {
           indexing_local_text: ["active", "Indexing local texts", "Preparing the local paper library; progress is recorded in the search net."],
           activity_unverified: ["neutral", "Activity unverified", "This imported run recorded active work, but no owned live worker is available to verify it. Saved evidence remains accessible."],
+          capacity_paused: ["attention", "Paused for model capacity", "Committed work is saved. Resume the same native session when capacity returns."],
           cancelling: ["active", "Cancelling", "Stopping research; committed evidence is preserved."],
           finalizing: ["active", "Finalizing", "Canary is checking the completed session or saving the research bundle."],
           finalization_timed_out: ["attention", "Finalization timed out", r.failure || "Processing stopped. Saved evidence remains available."],
@@ -2330,7 +2331,7 @@
               : `<p class="muted">Loading the research record…</p>`;
         preserveRender(
           el,
-          `<div class="detail-heading ${S.tab === "issue" ? "issue-heading" : ""}">${badge(r)}<h1 tabindex="-1" id="research-heading" data-focus="research-heading">${esc(questionOf(r))}</h1><div class="detail-meta"><span>${esc(r.name)}</span><span>Started ${dateText(r.started_at, true)}</span>${active(r) ? "<span>Updates automatically</span>" : ""}</div></div><div class="detail-actions">${prismaLink(d, key)}<button class="btn" data-action="retry-research">${active(r) ? "Use this question" : "Research again"}</button>${r.live && r.container ? `<button class="btn" data-action="${r.status === "paused" ? "unpause" : "pause"}">${r.status === "paused" ? "Resume research" : "Pause research"}</button>` : ""}${correctionControlHtml(r)}${r.can_cancel ? '<button class="btn quiet" data-action="cancel">Cancel research</button>' : ""}${hasReport(r) ? '<button class="btn" data-action="export-report">Save report</button>' : ""}<button class="btn quiet" data-action="refresh-detail">Refresh</button></div><nav class="research-tabs" aria-label="Research sections">${tabs.map(([k, t]) => `<button class="${S.tab === k ? "on" : ""}" data-research-tab="${k}" aria-current="${S.tab === k ? "page" : "false"}" data-focus="tab-${k}">${t}</button>`).join("")}</nav>${S.errors[key] ? `<p class="error-banner" role="alert">Could not load the research record: ${esc(S.errors[key])}. <button class="btn small" data-action="refresh-detail">Try again</button></p>` : ""}<div class="reading-layout ${S.tab === "issue" ? "issue-layout" : ""}"><div class="report">${body}</div>${d && S.tab !== "issue" ? asideHtml(r, d) : ""}</div>${d ? technicalHtml(r, d) : ""}`,
+          `<div class="detail-heading ${S.tab === "issue" ? "issue-heading" : ""}">${badge(r)}<h1 tabindex="-1" id="research-heading" data-focus="research-heading">${esc(questionOf(r))}</h1><div class="detail-meta"><span>${esc(r.name)}</span><span>Started ${dateText(r.started_at, true)}</span>${active(r) ? "<span>Updates automatically</span>" : ""}</div></div><div class="detail-actions">${prismaLink(d, key)}<button class="btn" data-action="retry-research">${active(r) ? "Use this question" : "Research again"}</button>${r.live && r.container ? `<button class="btn" data-action="${r.status === "paused" ? "unpause" : "pause"}">${r.status === "paused" ? "Resume research" : "Pause research"}</button>` : ""}${capacityResumeControlHtml(r)}${correctionControlHtml(r)}${r.can_cancel ? '<button class="btn quiet" data-action="cancel">Cancel research</button>' : ""}${hasReport(r) ? '<button class="btn" data-action="export-report">Save report</button>' : ""}<button class="btn quiet" data-action="refresh-detail">Refresh</button></div><nav class="research-tabs" aria-label="Research sections">${tabs.map(([k, t]) => `<button class="${S.tab === k ? "on" : ""}" data-research-tab="${k}" aria-current="${S.tab === k ? "page" : "false"}" data-focus="tab-${k}">${t}</button>`).join("")}</nav>${S.errors[key] ? `<p class="error-banner" role="alert">Could not load the research record: ${esc(S.errors[key])}. <button class="btn small" data-action="refresh-detail">Try again</button></p>` : ""}<div class="reading-layout ${S.tab === "issue" ? "issue-layout" : ""}"><div class="report">${body}</div>${d && S.tab !== "issue" ? asideHtml(r, d) : ""}</div>${d ? technicalHtml(r, d) : ""}`,
         );
         if (S.logs[key]) paintLogs();
       }
@@ -2382,7 +2383,9 @@
               ? "Native Codex reported transient provider capacity. This is not a scientific refusal or a research error."
               : "Canary does not classify this native error code.",
             next: native.same_run_retryable
-              ? "Canary paused and resumed the same native session within this run until its pause bound was exhausted or the run stopped. Repeat these settings to start a new run with the same saved model and settings."
+              ? row.capacity_hold
+                ? "Resume the saved phase when capacity returns. Canary will reuse the same native thread."
+                : "Canary paused and resumed the same native session within this run until its pause bound was exhausted or the run stopped. Repeat these settings to start a new run with the same saved model and settings."
               : "Canary does not retry a scientific role within this run. Repeat these settings to start a new run with the same saved model and settings.",
             source: "timeline",
             recorded: "the native Codex session",
@@ -3278,7 +3281,7 @@
           }
           return;
         }
-        if (["pause", "unpause", "cancel"].includes(action) && r) {
+        if (["pause", "unpause", "cancel", "resume"].includes(action) && r) {
           try {
             await api(`/api/runs/${encodeURIComponent(r.key)}/${action}`, {
               method: "POST",
@@ -3286,7 +3289,7 @@
               body: "{}",
             });
             toast(
-              action === "cancel" ? "Cancellation requested; committed work is preserved." : action === "pause" ? "Research paused." : "Research resumed.",
+              action === "cancel" ? "Cancellation requested; committed work is preserved." : action === "pause" ? "Research paused." : action === "resume" ? "Resuming the saved scientific session." : "Research resumed.",
             );
             await loadRuns();
           } catch (e) {
@@ -4020,11 +4023,16 @@
     const waited=Date.parse(p.ended_at)-Date.parse(p.started_at);
     return p.ended_at && !p.resumed && Number.isFinite(waited) ? Math.max(0,Math.round(waited))/1000 : Number(p.seconds) || 0;
   }
+  function capacityResumeControlHtml(row) {
+    return row?.can_resume ? '<button class="btn" data-action="resume">Resume research</button>' : '';
+  }
   function capacityPauseHtml(row,d) {
     const at=s=>{const t=new Date(s);return isNaN(t) ? 'an unrecorded time' : t.toISOString().slice(11,19)+' UTC';}, label=role=>String(role).replace(/_(\d+)$/,(_,n)=>' round '+Number(n));
     const p=row?.capacity_pause, roles=d?.profile?.roles || {};
-    const live=p ? `<details class="coverage" open data-detail="capacity-pause"><summary>Waiting for model capacity · ${esc(label(p.role))} · resumes ${esc(at(p.resume_at))}</summary>${p.native_error?.message ? `<pre class="search-query">${esc(p.native_error.message)}</pre>` : ''}<p>Native Codex reported the selected model at capacity${p.native_error?.code ? ` (<code>${esc(p.native_error.code)}</code>)` : ''}. Canary paused this role and resumes the same native session on the same model and account. Committed work is kept.</p><p class="hint">This pause ${esc(p.seconds)} s · ${esc(p.paused_seconds)} of ${esc(p.bound_seconds)} s pause bound used. If capacity stays unavailable through the bound, the run stops with this error.</p></details>` : '';
-    return live+Object.entries(roles).filter(([,r])=>Array.isArray(r?.capacity_pauses) && r.capacity_pauses.length).map(([role,r])=>{
+    const hold=row?.capacity_hold || d?.run?.capacity_hold;
+    const saved=hold ? '<p class="hint">The model capacity wait ended during '+esc(hold.role+(hold.round == null ? '' : ' round '+hold.round))+'. Committed work is saved. Resume to continue on the same native thread.</p>' : '';
+    const live=p ? `<details class="coverage" open data-detail="capacity-pause"><summary>Waiting for model capacity · ${esc(label(p.role))} · resumes ${esc(at(p.resume_at))}</summary>${p.native_error?.message ? `<pre class="search-query">${esc(p.native_error.message)}</pre>` : ''}<p>Native Codex reported the selected model at capacity${p.native_error?.code ? ` (<code>${esc(p.native_error.code)}</code>)` : ''}. Canary paused this role and resumes the same native session on the same model and account. Committed work is kept.</p><p class="hint">This pause ${esc(p.seconds)} s · ${esc(p.paused_seconds)} of ${esc(p.bound_seconds)} s pause bound used. If capacity stays unavailable through the bound, this phase can be resumed on request.</p></details>` : '';
+    return saved+live+Object.entries(roles).filter(([,r])=>Array.isArray(r?.capacity_pauses) && r.capacity_pauses.length).map(([role,r])=>{
       const pauses=r.capacity_pauses, paused=Math.round(pauses.reduce((sum,x)=>sum+pauseSeconds(x),0)*1000)/1000;
       return `<details class="coverage" data-detail="capacity-pauses-${esc(role)}"><summary>Model capacity pauses · ${esc(label(role))} · ${pauses.length} · ${esc(paused)} s</summary><p class="hint">Native Codex reported transient model capacity. Canary resumed the same native session on the same model and account after each completed pause; work committed before a pause was kept.</p>${pauses.map(x=>`<p>${esc(at(x.started_at))} · ${x.resumed ? `${esc(x.seconds)} s · resumed the same session` : x.ended_at ? `ended without resuming after ${esc(pauseSeconds(x))} s of a ${esc(x.seconds)} s pause` : `${esc(x.seconds)} s · waiting`}${x.native_error?.code ? ` · <code>${esc(x.native_error.code)}</code>` : ''}</p>`).join('')}</details>`;
     }).join('');
@@ -4085,7 +4093,7 @@
     if(S.tab==="claims") S.tab="overview";
     if(!tabs.some(x=>x[0]===S.tab)) S.tab="overview";
     const body=S.tab==="issue" ? issueHtml(row) : S.tab==="sources" ? modernPapersHtml(d) : S.tab==="trail" ? queryNetHtml(d) : bundleHtml(d)+answerHtml(row,d);
-    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">Ask again</button>${correctionControlHtml(row)}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div></div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
+    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">Ask again</button>${capacityResumeControlHtml(row)}${correctionControlHtml(row)}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div></div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
     if(S.inspector) paintInspector(false,scrolls);
     if(S.logs[row.key]) paintLogs();
   }
