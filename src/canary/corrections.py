@@ -219,6 +219,9 @@ def apply(payload, audit, response):
             problems.append(text + ': ' + ', '.join(identifiers))
     named('executive summary paragraphs without claim IDs',
           [str(index) for index, paragraph in enumerate(proposed['executive_summary'], 1) if not paragraph['claim_ids']])
+    for index, paragraph in enumerate(proposed['executive_summary'], 1):
+        named(f'executive summary paragraph {index} references missing claims',
+              sorted(set(paragraph['claim_ids']) - new.keys()))
     named('claim IDs used more than once', sorted({i for claims in (payload['claims'], proposed['claims'])
                                                   for i, n in Counter(c['id'] for c in claims).items() if n > 1}))
     counts = Counter(r['claim_id'] for r in response['responses'])
