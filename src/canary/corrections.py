@@ -191,8 +191,6 @@ def targets(payload, audit):
         if finding.get('severity') == 'material':
             # Unknown or absent IDs never widen a finding to every claim; see run_findings.
             selected.update(set(finding.get('claim_ids') or []) & known)
-    invalid_evidence = {e['evidence_id'] for e in audit.get('evidence_checks', []) if e.get('validation_issue')}
-    selected.update(c['id'] for c in payload.get('claims', []) if invalid_evidence & set(c.get('evidence_ids', [])))
     if blocking_issues(payload):
         selected.update(known)
     selected.update(identifier for identifier, issues in claim_issues(payload).items() if issues)
@@ -221,6 +219,9 @@ def apply(payload, audit, response):
             problems.append(text + ': ' + ', '.join(identifiers))
     named('executive summary paragraphs without claim IDs',
           [str(index) for index, paragraph in enumerate(proposed['executive_summary'], 1) if not paragraph['claim_ids']])
+    for index, paragraph in enumerate(proposed['executive_summary'], 1):
+        named(f'executive summary paragraph {index} references missing claims',
+              sorted(set(paragraph['claim_ids']) - new.keys()))
     named('claim IDs used more than once', sorted({i for claims in (payload['claims'], proposed['claims'])
                                                   for i, n in Counter(c['id'] for c in claims).items() if n > 1}))
     counts = Counter(r['claim_id'] for r in response['responses'])
@@ -283,10 +284,14 @@ def stopped_text(verification):
     stopped = verification.get('stopped')
     if not stopped:  # Finalized before verification.stopped was recorded, when a stop withheld every claim.
         return 'Verification stopped: ' + str(verification['failure']) + '. Every claim was withheld; working sources are kept.'
-    kept = ('It changed protected inputs (' + listed(stopped['changed_inputs']) + '), so every claim was withheld.'
-            if stopped.get('changed_inputs') else 'No audit completed, so every claim was withheld.'
-            if stopped['audit_round'] is None else
+    changed = stopped.get('changed_inputs', [])
+    kept = ('No audit completed, so every claim was withheld.' if stopped['audit_round'] is None else
             f"Only claims audit round {stopped['audit_round']} passed, unchanged since, stay active; every other claim was withheld.")
+    if changed:
+        if stopped.get('inputs_restored'):
+            kept = f"It changed protected inputs ({', '.join(changed)}). Canary restored them and rejected the round. " + kept
+        else:
+            kept = "It changed protected inputs (" + listed(changed) + "), so every claim was withheld."
     return (f"Verification stopped: {verification['failure']}. {stopped['kind'].capitalize()} round {stopped['round']} "
             f"did not finish. {kept} Working sources are kept.")
 
@@ -304,8 +309,8 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     """Keep failed claims visible, while closing the active graph over supported claims.
 
     A stopped verification (failure, and where it stopped) keeps the claims the last completed audit passed,
-    unchanged since; nothing from the stopped session is accepted. If that session changed protected inputs,
-    the audited sources are no longer intact and no claim stays active.
+    unchanged since; nothing from the stopped session is accepted. Changed protected inputs block the
+    projection unless the worker restored the audited inputs.
     """
     original = deepcopy(payload)
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
@@ -313,7 +318,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     accepted, withheld = [], deepcopy(list(withdrawn))
     mechanical_issues = blocking_issues(payload)
     scoped_issues = claim_issues(payload)
-    changed = (stopped or {}).get('changed_inputs') if failure else None
+    changed = stopped.get('changed_inputs') if failure and stopped and not stopped.get('inputs_restored') else None
     eligible_ids = {c['id'] for c in payload.get('claims', []) if not mechanical_issues and not changed
         and c['id'] not in flagged and checks.get(c['id'], {}).get('assessment') == 'supported'
         and audit_validation.current(payload, c, checks[c['id']])}
@@ -344,7 +349,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
                 or ('Depends on withheld or unknown premise claims: ' + ', '.join(sorted(dependencies[claim['id']] - eligible_ids)) if dependencies[claim['id']] - eligible_ids else None)
                 or (check.get('reason') if check.get('assessment') != 'supported' else None)
                 or ('No completed audit checked this claim' if not check else None)
-                or 'The audit has incomplete evidence assessments or a stale verdict')
+                or 'The claim verdict is stale or a claim record check failed')
             if failure:
                 reason = 'Verification stopped (' + failure + '). ' + reason
             withheld.append({'claim': deepcopy(claim), 'status': 'withheld',

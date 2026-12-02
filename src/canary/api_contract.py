@@ -134,6 +134,7 @@ def schemas():
         'withheld_evidence':dict(arr(O),description='Evidence records used only by withheld or withdrawn claims; excluded from active evidence.'),
         'claim_review_checks':arr(ref('ClaimReviewCheck')),
         'source_checks':arr(ref('RecordedSourceCheck')), 'evidence_independence':arr(ref('EvidenceIndependence'))},closed=False)
+    evidence_check = protocol.audit_schema()['properties']['evidence_checks']['items']
     research = obj({'kind':S,'answer':ref('Findings'),'run':O,'peer_review':O,'query_net':ref('QueryNet'),
         'access':dict(O,description='Source access receipts. Coverage-guided runs include excluded acquisition '
                       'receipts with their status, reason and any retry deadline.'),'profile':obj({'progress':obj({'updated_at':S,'findings_updated_at':nullable(S),
@@ -266,11 +267,14 @@ def schemas():
                     'These IDs describe pending work. The indicated audit and withheld claims retain their individual findings.'),
             'continued_from':obj({'key':S,'audit_round':I},['key','audit_round']),
             'stopped':dict(obj({'kind':{'enum':['audit','correction']},'round':I,'status':{'enum':['failed','cancelled']},
-                'audit_round':nullable(I),'changed_inputs':arr(S)},['kind','round','status','audit_round','changed_inputs']),
+                'audit_round':nullable(I),'changed_inputs':arr(S),'inputs_restored':B},
+                ['kind','round','status','audit_round','changed_inputs']),
                 description='Present when verification stopped (failure is set): the phase and round that stopped, and the '
                     'round of the last completed audit. Active claims are only those that audit passed, unchanged since; '
                     'audit_round null means no audit completed, so every claim is withheld. changed_inputs lists protected '
-                    'inputs the stopped session rewrote, removed or added (workspace paths); any withholds every claim.'),
+                    'inputs the stopped session rewrote, removed or added (workspace paths). inputs_restored is true '
+                    'when the correction was rejected and Canary verified restoration of those inputs. Changes '
+                    'without verified restoration withhold every claim.'),
             'run_findings':dict(arr(obj({'id':S,'severity':S,'description':S,'claim_ids':arr(S),
                 'reference_ids':arr(S),'passage_ids':arr(S)},['severity','description'],closed=False)),
                 description='Material audit findings that name no current claim. They are disclosed for the run, '
@@ -289,11 +293,13 @@ def schemas():
             'claim_ids':arr(S),'blocking':B,'message':S}, ['kind','claim_ids','blocking','message']),
         'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'issue_types':audit_issue_types,
             'statement_sha256':S,'claim_snapshot_sha256':S,'validation_issues':arr(S),
+            'independence_evidence_ids':arr(S),
             'uncertainty_review':ref('RecordedUncertaintyReview')}, ['claim_id'], closed=False),
-        'EvidenceIndependence':dict(protocol.audit_schema()['properties']['evidence_checks']['items'], additionalProperties=True),
+        'EvidenceIndependence':dict(evidence_check, additionalProperties=True,
+            properties={**evidence_check['properties'], 'validation_issue':S}),
         'UncertaintyReview':protocol.uncertainty_review_schema(),
         'RecordedSourceCheck':obj({'claim_id':S,'assessment':S,'reason':S,'paragraph_ids':arr(S),
-            'issue_types':audit_issue_types,
+            'issue_types':audit_issue_types,'independence_evidence_ids':arr(S),
             'uncertainty_review':ref('RecordedUncertaintyReview')},['claim_id'],closed=False),
         'RecordedUncertaintyReview':obj({**protocol.uncertainty_review_schema()['properties'],
             'status':{'type':'string','enum':['assessed','not_assessed']},
