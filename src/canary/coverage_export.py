@@ -919,8 +919,11 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         ]
     if review_record_issues:
         coverage["review_record_issues"] = review_record_issues
-    identity_exclusions = [{key: receipt.get(key) for key in ("work_id", "title", "reason")}
-                           for receipt in receipts if receipt.get("status") == "publication_identity_unverified"]
+    identity_exclusions = []
+    for receipt in receipts:
+        reason = receipt.get("reason") if receipt.get("status") == "publication_identity_unverified" else receipt.get("publication_identity_reason")
+        if reason:
+            identity_exclusions.append({"work_id": receipt.get("work_id"), "title": receipt.get("title"), "reason": reason})
     if identity_exclusions:
         coverage["publication_identity_exclusions"] = identity_exclusions
     search_progress = _load(source / "search-progress.json", _load(bundle / "search-progress.json", None))
