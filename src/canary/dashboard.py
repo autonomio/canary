@@ -568,10 +568,6 @@ class Supervisor:
                 source = (workspace/'research-receipt.json' if round_index == 1 else
                     workspace/'rounds'/f'{round_index-1:03d}'/'correction-receipt.json')
                 resume = _load_json_file(source, {})
-                if not resume.get('thread_id') or resume.get('exit_code') != 0:
-                    raise ValueError('Original research session is unavailable for continuation')
-                if (resume.get('model'), resume.get('reasoning_effort')) != (protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT):
-                    raise ValueError('Research continuation cannot change the original model or effort')
             row['executions_started'] = [*row.get('executions_started', []), phase]
             runs.upsert(row, self.registry)
         # Parameters come from the API-owned run, never caller-supplied model,
@@ -625,6 +621,7 @@ class Supervisor:
                 audit_timeout=None, review=review, capacity_resume=capacity_resume,
                 correction_seconds=audit_settings.get('correction_seconds', DEFAULT_CORRECTION_SECONDS),
                 execution=self.execution, run_key=key, round_index=round_index,
+                continuation_receipt=resume if not capacity_resume else None,
                 resume_thread_id=resume.get('thread_id') if resume else None,
                 expected_backend=resume.get('backend') if resume else None,
                 resume_archived=resume.get('cleanup', {}).get('archived', True) if resume else True, execution_environment={
@@ -1797,25 +1794,13 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(409, unavailable)
                     return
                 if representation == 'methods':
-                    versions = view.get('protocol_versions', [])
-                    if versions:
-                        from .review_protocol import approval_records
-                        edition = review_history.edition(workspace, store=store)
-                        decisions = approval_records(versions, edition['entries'])
-                        details = []
-                        for version in versions:
-                            records = [r for r in decisions if r['version'] == version['sha256']]
-                            label = f"Protocol version {version['number']}"
-                            if not any(r['decision']['status'] == 'accepted' for r in records):
-                                details.append(methods.entry(label, 'No approval recorded.'))
-                            details.append(methods.entry('Decision subject for ' + label.lower(),
-                                                         'protocol:' + version['sha256']))
-                            for record in records:
-                                decision = record['decision']
-                                actor = decision.get('decided_by') or decision.get('proposed_by') or {}
-                                details.append(methods.entry(label, f"{decision['status'].capitalize()} · "
-                                    f"{actor.get('name', 'Unknown')} · {record['recorded_at']} · {decision['reason']}"))
-                        view['sections'].append(dict(title='Protocol approval', entries=details))
+                    try:
+                        entries = review_history.edition(workspace, store=store)['entries']
+                    except review_history.ReviewStorageError:
+                        raise
+                    except ValueError:
+                        entries = []
+                    view = methods.with_history(view, entries)
                     self._send(200, view)
                     return
                 edition = review_history.edition(workspace, store=store)

@@ -107,3 +107,19 @@ assert.match(html,/All 2 candidate records were available for relevance assessme
 assert.match(html,/Paper acquisition reads only selected records/);
 assert.equal(JSON.stringify(graph),before);
 ''')
+
+
+def test_each_record_keeps_every_query_and_round_that_returned_it(tmp_path):
+    from canary import methods
+    from canary.methods_search import routes
+    (tmp_path / 'works.json').write_text(json.dumps([dict(work('W1'), query_ids=['q1', 'q2'])]))
+    with CandidateIndex(tmp_path) as index:
+        index.add_page([work('W1'), work('W2')], 'q3', 4)
+        index.add_page([work('W1')], 'q3', 4)
+        index.add_page([work('W2')], 'q1', 5)
+    found = routes(tmp_path, ['W1', 'W2', 'W9'])
+    assert found['W1'] == [dict(query_id='q1', round=None), dict(query_id='q2', round=None), dict(query_id='q3', round=4)]
+    assert found['W2'] == [dict(query_id='q3', round=4), dict(query_id='q1', round=5)] and 'W9' not in found
+    (tmp_path / NAME).write_bytes(b'not a database')
+    entries = methods.screening_entries({}, {'decisions': [dict(work_id='W1', decision='include')]}, {}, tmp_path)
+    assert entries[0]['label'] == 'Incomplete search index' and 'Found by' not in entries[1]['text']

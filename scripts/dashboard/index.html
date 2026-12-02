@@ -2039,6 +2039,51 @@
           <footer class="hint">Checklist adapted from <a href="https://www.prisma-statement.org/prisma-2020-checklist">PRISMA 2020</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>`;
       }
 
+      const METHODS_STAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
+      const METHODS_FIELD = /^([A-Z][^:]{1,40}): (.+)$/;
+
+      function methodsStampHtml(text) {
+        return esc(text).replace(METHODS_STAMP, stamp => {
+          const date = new Date(stamp);
+          return isNaN(date) ? stamp
+            : `<time datetime="${stamp}" title="${stamp}">${date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}</time>`;
+        });
+      }
+
+      function methodsValueHtml(value) {
+        let address;
+        try {
+          address = /^https:\/\//i.test(value) ? new URL(value) : null;
+        } catch {
+          address = null;
+        }
+        if (!address) return methodsStampHtml(value);
+        return `<details class="methods-url"><summary>${esc(address.host + address.pathname)}</summary><code>${esc(value)}</code></details>`;
+      }
+
+      function methodsTextHtml(text) {
+        const lines = String(text ?? "").split("\n").filter(line => line.trim());
+        if (lines.filter(line => METHODS_FIELD.test(line)).length < 2)
+          return lines.map(line => `<p class="review-prose">${methodsStampHtml(line)}</p>`).join("");
+        const html = [];
+        let fields = [];
+        const flush = () => {
+          if (fields.length) html.push(`<dl class="study-fields methods-fields">${fields.join("")}</dl>`);
+          fields = [];
+        };
+        for (const line of lines) {
+          const field = line.match(METHODS_FIELD);
+          if (field) {
+            fields.push(`<dt>${esc(field[1])}</dt><dd>${methodsValueHtml(field[2])}</dd>`);
+            continue;
+          }
+          flush();
+          html.push(`<p class="review-prose">${methodsStampHtml(line)}</p>`);
+        }
+        flush();
+        return html.join("");
+      }
+
       function methodsSectionHtml(section, key) {
         const groups = new Map();
         for (const row of section.entries || []) {
@@ -2049,7 +2094,7 @@
             ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">Read the evaluation</a>` : "";
           const passages = (row.passages || []).map(p =>
             `<blockquote>${esc(p.text)}<footer>${esc(p.source)}${p.warning ? ` · ${esc(p.warning)}` : ""}</footer></blockquote>`).join("");
-          groups.get(row.label).push(`<p class="review-prose">${esc(row.text)}</p>${evaluation}${passages}`);
+          groups.get(row.label).push(`${methodsTextHtml(row.text)}${evaluation}${passages}`);
         }
         const labels = [...groups.keys()];
         const fullPaper = labels.indexOf("Full-paper check"), screening = labels.indexOf("Screening instruction");
@@ -3414,9 +3459,9 @@
     const pending = v.pending_correction;
     const checkpoint = pending ? `<p>Correction round limit reached (${esc(pending.round_limit)}). Pending from audit round ${esc(pending.audit_round)}: ${pending.claim_ids.map(id=>qaButton('data-qa-claim',id,id)).join(' ')}. These claims remain withheld with their last findings.</p>${pending.round_limit ? '<button class="btn small" data-action="continue-corrections">Continue pending corrections</button>' : '<p class="hint">This run was configured for audit only.</p>'}` : '';
     const origin = v.continued_from ? `<p>Continued from ${esc(v.continued_from.key)}, audit round ${esc(v.continued_from.audit_round)}.</p>` : '';
-    return `<section class="coverage"><h3>Verified research output</h3><p>${esc(v.supported_claims)} supported claims · ${esc(v.withheld_claims)} withheld · ${esc(v.correction_rounds)} correction rounds · ${Math.round(100*(v.withheld_share || 0))}% withheld</p><p class="hint">Only claims with a current supported verdict are active. Every audit is a fresh session. Model judgments retain their stated source and scope limits.</p>${checkpoint}${origin}${(v.run_issues || []).filter(issue=>!String(issue).startsWith('Study table: ')).map(issue=>`<p role="alert">Run-level record check: ${esc(issue)}</p>`).join('')}${(n=>n ? `<p class="hint">${n} study table ${n===1 ? 'issue is' : 'issues are'} listed under Studies.</p>` : '')((v.run_issues || []).filter(issue=>String(issue).startsWith('Study table: ')).length)}${(v.run_findings || []).map(f=>`<p role="alert">Run-level audit finding · ${esc(f.severity || 'material')}: ${esc(f.description || '')}${(f.claim_ids || []).length ? ` · names no current claim (${esc(f.claim_ids.join(', '))})` : ''}. No claim was withheld for it; each claim keeps its own source check, and the run is reported as partial. ${(f.passage_ids || []).filter(id=>(g.passages || []).some(p=>p.id===id)).map(id=>qaButton('data-qa-passage',id,'Source passage')).join(' ')}</p>`).join('')}${v.failure ? `<p role="alert">${esc(stoppedText(v))}${correctionLink}</p>` : ''}${responseRetryHtml(g)}${restoredInputsHtml(g)}${historyArtifactsHtml(g)}</section>`;
+    return `<section class="coverage"><h3>Verified research output</h3><p>${esc(v.supported_claims)} supported claims · ${esc(v.withheld_claims)} withheld · ${esc(v.correction_rounds)} correction rounds · ${Math.round(100*(v.withheld_share || 0))}% withheld</p><p class="hint">Only claims with a current supported verdict are active. Every audit is a fresh session. Model judgments retain their stated source and scope limits.</p>${checkpoint}${origin}${(v.run_issues || []).filter(issue=>!String(issue).startsWith('Study table: ')).map(issue=>`<p role="alert">Run-level record check: ${esc(issue)}</p>`).join('')}${(n=>n ? `<p class="hint">${n} study table ${n===1 ? 'issue is' : 'issues are'} listed under Studies.</p>` : '')((v.run_issues || []).filter(issue=>String(issue).startsWith('Study table: ')).length)}${(v.run_findings || []).map(f=>`<p role="alert">Run-level audit finding · ${esc(f.severity || 'material')}: ${esc(f.description || '')}${(f.claim_ids || []).length ? ` · names no current claim (${esc(f.claim_ids.join(', '))})` : ''}. No claim was withheld for it; each claim keeps its own source check, and the run is reported as partial. ${(f.passage_ids || []).filter(id=>(g.passages || []).some(p=>p.id===id)).map(id=>qaButton('data-qa-passage',id,'Source passage')).join(' ')}</p>`).join('')}${v.failure ? `<p role="alert">${esc(stoppedText(v, g.claim_revisions))}${correctionLink}</p>` : ''}${responseRetryHtml(g)}${restoredInputsHtml(g)}${historyArtifactsHtml(g)}</section>`;
   }
-  function stoppedText(v) {
+  function stoppedText(v, revisions = []) {
     // Payloads finalized before verification.stopped was recorded withheld every claim when verification stopped.
     const s=v.stopped;
     if(!s) return `Verification stopped: ${v.failure}. Affected claims were withheld; working sources are kept for inspection.`;
@@ -3425,7 +3470,9 @@
     if(changed.length) {
       kept=s.inputs_restored ? `It changed protected inputs (${changed.join(', ')}). Canary restored them and rejected the round. ${kept}` : `It changed protected inputs (${listed}), so every claim was withheld.`;
     }
-    return `Verification stopped: ${v.failure}. ${s.kind==='audit' ? 'Audit' : 'Correction'} round ${s.round} did not finish. ${kept} Working sources are kept for inspection.`;
+    const startup = s.kind === 'correction' && revisions.find(r=>r.kind===s.kind && r.round===s.round)?.receipt?.startup_error;
+    const failure = startup ? `Correction could not start. ${startup.message}` : `Verification stopped: ${v.failure}.`;
+    return `${failure} ${s.kind==='audit' ? 'Audit' : 'Correction'} round ${s.round} did not finish. ${kept} Working sources are kept for inspection.`;
   }
   function correctionControlHtml(row) {
     const correction = row.correction;
@@ -3504,7 +3551,7 @@
     if(d.run?.selection_method!=='coverage-guided') return '';
     const roles=d.profile?.roles || d.answer?.profile_summary?.roles || d.profile || {}, valid=v=>Number.isInteger(v) && v>=0, f=v=>valid(v) ? fmt(v) : '—';
     const progress=d.profile?.progress, freshness=progress ? `<p class="hint">Usage updated ${dateText(progress.updated_at,true)} · Findings updated ${progress.findings_updated_at ? dateText(progress.findings_updated_at,true) : 'not yet published'}. Findings refresh when saved research changes; full source verification repeats at completion.</p>` : '';
-    return `<details data-detail="token-receipts"><summary>Full token and timing receipts</summary>${freshness}${Object.entries(roles).filter(([role,r])=>/^(research|audit|correction)(?:_\d+)?$/.test(role) && r.backend).map(([role,r])=>`<p>${esc(role.replace(/_(\d+)$/,(_,n)=>' round '+Number(n)))} · ${r.backend==='shared_codex_app_server' ? (role.startsWith('correction_') ? 'Shared Codex server · resumed research conversation' : 'Shared Codex server · separate conversation') : (role.startsWith('correction_') ? 'Isolated Codex process · resumed research conversation' : 'Isolated Codex process')}${r.thread_id ? ` · <code>${esc(r.thread_id)}</code>` : ''}${r.fallback_reason ? `<br><span class="hint">${esc(r.fallback_reason)}</span>` : ''}${r.cleanup?.shared_server_stopped ? '<br><span role="alert">Canary stopped the shared native server to end an unconfirmed correction turn.</span>' : r.cleanup?.archived===false ? '<br><span role="alert">Native thread cleanup was not confirmed.</span>' : ''}</p>`).join('')}<p class="hint">Cached input is included in input; reasoning is included in output. These are scientific-session counts; parent orchestration is separate when recorded.</p><div class="table-wrap"><table class="run-log"><thead><tr><th>Stage</th><th>Seconds</th><th>Input</th><th>Cached</th><th>Uncached</th><th>Output</th><th>Reasoning</th></tr></thead><tbody>${Object.entries(roles).map(([role,r])=>{const t=r.tokens || {};return `<tr><th>${esc(role.replace(/_(\d+)$/,(_,n)=>' round '+Number(n)))}</th><td>${logMetric(r.seconds)}</td><td>${f(t.input_tokens)}</td><td>${f(t.cached_input_tokens)}</td><td>${f(valid(t.input_tokens) && valid(t.cached_input_tokens) ? t.input_tokens-t.cached_input_tokens : null)}</td><td>${f(t.output_tokens)}</td><td>${f(t.reasoning_output_tokens)}</td></tr>`;}).join('')}</tbody></table></div>${Object.keys(roles).length ? '' : '<p class="hint">Per-stage profile not committed yet.</p>'}</details>`;
+    return `<details data-detail="token-receipts"><summary>Full token and timing receipts</summary>${freshness}${Object.entries(roles).filter(([role,r])=>/^(research|audit|correction)(?:_\d+)?$/.test(role) && r.backend && !r.startup_error).map(([role,r])=>`<p>${esc(role.replace(/_(\d+)$/,(_,n)=>' round '+Number(n)))} · ${r.backend==='shared_codex_app_server' ? (role.startsWith('correction_') ? 'Shared Codex server · resumed research conversation' : 'Shared Codex server · separate conversation') : (role.startsWith('correction_') ? 'Isolated Codex process · resumed research conversation' : 'Isolated Codex process')}${r.thread_id ? ` · <code>${esc(r.thread_id)}</code>` : ''}${r.fallback_reason ? `<br><span class="hint">${esc(r.fallback_reason)}</span>` : ''}${r.cleanup?.shared_server_stopped ? '<br><span role="alert">Canary stopped the shared native server to end an unconfirmed correction turn.</span>' : r.cleanup?.archived===false ? '<br><span role="alert">Native thread cleanup was not confirmed.</span>' : ''}</p>`).join('')}<p class="hint">Cached input is included in input; reasoning is included in output. These are scientific-session counts; parent orchestration is separate when recorded.</p><div class="table-wrap"><table class="run-log"><thead><tr><th>Stage</th><th>Seconds</th><th>Input</th><th>Cached</th><th>Uncached</th><th>Output</th><th>Reasoning</th></tr></thead><tbody>${Object.entries(roles).map(([role,r])=>{const t=r.tokens || {};return `<tr><th>${esc(role.replace(/_(\d+)$/,(_,n)=>' round '+Number(n)))}</th><td>${logMetric(r.seconds)}</td><td>${f(t.input_tokens)}</td><td>${f(t.cached_input_tokens)}</td><td>${f(valid(t.input_tokens) && valid(t.cached_input_tokens) ? t.input_tokens-t.cached_input_tokens : null)}</td><td>${f(t.output_tokens)}</td><td>${f(t.reasoning_output_tokens)}</td></tr>`;}).join('')}</tbody></table></div>${Object.keys(roles).length ? '' : '<p class="hint">Per-stage profile not committed yet.</p>'}</details>`;
   }
   function qaGraph(d) { const g=d?.answer; return ['claims','gaps','residue','contradictions','withheld_claims','studies','syntheses'].some(key=>Array.isArray(g?.[key]) && g[key].length) || (Array.isArray(g?.references) && g.references.length) || (Array.isArray(g?.executive_summary) && g.executive_summary.some(p=>typeof p==='string' ? p.trim() : typeof p?.text==='string' && p.text.trim())) ? g : null; }
   function qaLinks(g, id) {
