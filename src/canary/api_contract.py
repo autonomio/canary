@@ -177,6 +177,12 @@ def schemas():
         'accepted as returned. Otherwise the response failed the checks verification applies; problem names every failure, the '
         'rejected response is kept as correction-rejected-response.json with this SHA-256, and the same session got one retry '
         '(resumed is true once that turn started). A response still invalid after it fails the correction round.')
+    receipt['properties']['completion']['description'] = ('How the final response was accepted. The session saves its '
+        'result at file and returns only a receipt naming that file and its SHA-256. kind receipt: Canary accepted the saved '
+        'bytes because the hash matched and the JSON matched the role schema; sha256 is their hash. kind response: the '
+        'final response was the full result itself and was kept unchanged. kind null: no final response was accepted, and '
+        'problem says why when a receipt could not be verified. retry is present when an unverifiable receipt went back to '
+        'the same session once; the rejected reply is kept as {role}-rejected-completion.json with this SHA-256.')
     sha256 = dict(S, pattern='^[a-f0-9]{64}$')
     audit_issue_types = dict(arr(S), description='Typed audit issue codes. A supported verdict can carry open '
         'presentation issues: ' + ', '.join(protocol.PRESENTATION_ISSUE_TYPES) + '.')

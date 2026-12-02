@@ -20,7 +20,7 @@ from test_coverage_evidence_ui import run_dashboard
 
 
 FAKE = r'''#!/usr/bin/env python3
-import json,os,pathlib,sqlite3,subprocess,sys,threading,time
+import hashlib,json,os,pathlib,sqlite3,subprocess,sys,threading,time
 home=pathlib.Path(os.environ['CODEX_HOME']);home.mkdir(exist_ok=True)
 if '--version' in sys.argv:
  print('codex-fixture 0.162.0');raise SystemExit()
@@ -66,6 +66,37 @@ def default_response(cwd, shape):
   return {'marker':cwd.name,'value':17}
  return dict.fromkeys(props,[]) | {'scope_note':'Synthetic run with no findings.','clarification':None}
 
+def receipt_file(shape):
+ props=shape.get('properties',{})
+ return props['file']['enum'][0] if set(props)=={'file','sha256'} else None
+
+def role_of(shape):
+ name=receipt_file(shape)
+ if name:
+  name=name.rsplit('/',1)[-1];return 'research' if name=='investigation.json' else name[:-len('.json')]
+ props=shape.get('properties',{})
+ return 'correction' if 'responses' in props else 'audit' if 'claim_checks' in props else 'research'
+
+def full_shape(cwd, shape):
+ name=receipt_file(shape)
+ if not name:return shape
+ return json.loads((cwd/('research-schema.json' if name=='investigation.json' else name[:-len('.json')]+'-schema.json')).read_text())
+
+def reply(cwd, shape, scripted):
+ # A scripted receipt saves the result and names it; otherwise the fixture returns the full result itself.
+ name=receipt_file(shape);mode=scripted.get('receipt')
+ if not name or mode is None:
+  return scripted['response'] if 'response' in scripted else default_response(cwd,full_shape(cwd,shape))
+ path=cwd/name
+ if 'response' in scripted or not path.exists():
+  path.parent.mkdir(parents=True,exist_ok=True)
+  path.write_text(json.dumps(scripted['response'] if 'response' in scripted else default_response(cwd,full_shape(cwd,shape))))
+ digest=hashlib.sha256(path.read_bytes()).hexdigest()
+ if isinstance(mode,list):
+  mode=mode.pop(0) if mode else 'valid'
+ return {'file':mode.get('file',name) if isinstance(mode,dict) else name,
+  'sha256':mode.get('sha256',digest) if isinstance(mode,dict) else digest}
+
 def turn(tid):
  t=threads[tid];cwd=pathlib.Path(t['cwd']);(cwd/'synthetic-committed.txt').write_text('Synthetic fixture only.')
  script=t.get('scripted',{})
@@ -94,16 +125,16 @@ def turn(tid):
   for name,value in t.get('scripted',{}).get('files',{}).items():
    path=cwd/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(value)
   if not script.get('omit_response'):
-   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'agentMessage','text':json.dumps(t.get('scripted',{}).get('response',default_response(cwd,t['shape'])))}}})
+   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'agentMessage','text':json.dumps(reply(cwd,t['shape'],t.get('scripted',{})))}}})
  send({'method':'turn/completed','params':{'threadId':tid,'turn':{'id':'turn-'+tid,'status':'interrupted' if t['cancelled'] else 'completed'}}})
 
 if sys.argv[1]=='exec':
  assert '--ignore-user-config' in sys.argv
- cwd=pathlib.Path.cwd();tid=sys.argv[-2] if 'resume' in sys.argv else ('exec-audit-'+str(os.getpid()) if pathlib.Path(sys.argv[sys.argv.index('-o')+1]).name=='audit-response.json' else 'exec-'+cwd.name);threads[tid]={'cwd':str(cwd),'model':sys.argv[sys.argv.index('-m')+1],'effort':'xhigh','cancelled':False}
+ cwd=pathlib.Path.cwd();tid=sys.argv[-2] if 'resume' in sys.argv else ('exec-audit-'+str(os.getpid()) if pathlib.Path(sys.argv[sys.argv.index('-o')+1]).name in ('audit-response.json','audit-completion.json') else 'exec-'+cwd.name);threads[tid]={'cwd':str(cwd),'model':sys.argv[sys.argv.index('-m')+1],'effort':'xhigh','cancelled':False}
  previous=home/(tid+'.jsonl');threads[tid]['turns']=sum(json.loads(line).get('type')=='token_usage_record' for line in previous.read_text().splitlines())+1 if previous.exists() else 1
  log('exec',{'argv':sys.argv,'cwd':str(cwd),'api_url':os.environ.get('CANARY_API_URL'),'prompt':sys.stdin.read()})
  print(json.dumps({'type':'thread.started','thread_id':tid}),flush=True)
- if (home/'reconnect').exists() and pathlib.Path(sys.argv[sys.argv.index('-o')+1]).name=='correction-response.json':
+ if (home/'reconnect').exists() and pathlib.Path(sys.argv[sys.argv.index('-o')+1]).name in ('correction-response.json','correction-completion.json'):
   for index in range(int((home/'reconnect').read_text())):
    retry=index%5+1
    print(json.dumps({'type':'error','message':f'Reconnecting... {retry}/5 (stream disconnected before completion)'}),flush=True)
@@ -113,7 +144,12 @@ if sys.argv[1]=='exec':
   print(json.dumps({'type':'error','message':threads[tid]['error']['message']}),flush=True)
   print(json.dumps({'type':'turn.failed','error':{'message':threads[tid]['error']['message']}}),flush=True);raise SystemExit(1)
  shape=json.loads(pathlib.Path(sys.argv[sys.argv.index('--output-schema')+1]).read_text())
- pathlib.Path(sys.argv[sys.argv.index('-o')+1]).write_text(json.dumps(default_response(cwd,shape)));persist(tid)
+ scripted={}
+ fixture=home/'scripted-exec.json'
+ if fixture.exists():
+  data=json.loads(fixture.read_text());queue=data.get(role_of(shape),[])
+  if queue:scripted=queue.pop(0);fixture.write_text(json.dumps(data))
+ pathlib.Path(sys.argv[sys.argv.index('-o')+1]).write_text(json.dumps(reply(cwd,shape,scripted)));persist(tid)
  print(json.dumps({'type':'turn.completed','usage':{}}),flush=True);raise SystemExit()
 for line in sys.stdin:
  m=json.loads(line);method=m.get('method');params=m.get('params',{});result={}
@@ -141,8 +177,7 @@ for line in sys.stdin:
   threads[tid]['shape']=params.get('outputSchema') or {}
   fixture=home/'scripted.json'
   if fixture.exists():
-   data=json.loads(fixture.read_text());props=params.get('outputSchema',{}).get('properties',{})
-   role='correction' if 'responses' in props else 'audit' if 'claim_checks' in props else 'research'
+   data=json.loads(fixture.read_text());role=role_of(params.get('outputSchema') or {})
    threads[tid]['scripted']=data[role].pop(0);fixture.write_text(json.dumps(data))
   result={'turn':{'id':'turn-'+tid}}
   if not threads[tid].get('scripted',{}).get('hold_turn_start'):
@@ -191,6 +226,12 @@ def execute(pool,root,key,*,role='research',hold=False):
     return engine.scientific_session(workspace,role,model,effort,'Synthetic fixture request',
         {'type':'object'},executable=str(root/'codex'),execution=pool,run_key=key,
         execution_environment={'RUN_KEY':key,'CANARY_API_URL':'http://127.0.0.1:9999'})
+
+
+def correction_turn(call, round_index=1):
+    """A recorded turn/start whose final response is round round_index's correction receipt."""
+    receipt = call['params'].get('outputSchema', {}).get('properties', {}).get('file', {}) if call['method'] == 'turn/start' else {}
+    return receipt.get('enum') == [f'rounds/{round_index:03d}/correction.json']
 
 
 def calls(home):
@@ -319,7 +360,9 @@ def test_http_execution_owns_parameters_and_frontend_discloses_backend(native,mo
             assert client.post('/api/runs/http/execution',json={'role':'audit'}).status_code==400
         request=next(c for c in calls(home) if c['method']=='turn/start')
         assert 'Synthetic HTTP fixture?' in request['params']['input'][0]['text']
-        assert request['params']['outputSchema']==engine.protocol.investigation_schema()
+        # The final response is a receipt for the saved investigation; the full schema is saved beside it.
+        assert request['params']['outputSchema']==engine.protocol.completion_schema('investigation.json')
+        assert engine.read(workspace/'research-schema.json')==engine.protocol.investigation_schema()
         run_dashboard(root,{'run':{'selection_method':'coverage-guided'},'profile':{'roles':{'research':response.json()}}},r'''
 const html=coverageTokenHtml(graph);
 assert.match(html,/Shared Codex server · separate conversation/);
@@ -379,7 +422,8 @@ def test_native_capacity_exhaustion_reaches_run_research_and_frontend(native,mon
     assert len(launches)==3 and all(l['argv'][l['argv'].index('-m')+1]=='gpt-6.1-sol' for l in launches)
     assert 'resume' not in launches[0]['argv'] and 'Synthetic capacity fixture?' in launches[0]['prompt']
     assert all('resume' in l['argv'] and l['argv'][-2]==receipt['thread_id'] and
-               l['prompt']==engine.protocol.CAPACITY_RESUME_PROMPT for l in launches[1:])
+               l['prompt']==engine.protocol.CAPACITY_RESUME_PROMPT+engine.protocol.completion_instruction('investigation.json')
+               for l in launches[1:])
     run_dashboard(root,{'row':row,'research':research['research']},r'''
 const html=answerHtml(graph.row,graph.research), issue=diagnoseRun(graph.row,{});
 assert.match(html,/Model capacity unavailable · research · <code>server_overloaded<\/code>/);
@@ -588,12 +632,13 @@ def test_capacity_pause_resumes_the_same_session_and_keeps_earlier_work(native,m
     if backend=='exec':
         launches=[c['params'] for c in recorded if c['method']=='exec']
         assert len(launches)==2 and 'resume' in launches[1]['argv'] and launches[1]['argv'][-2]==receipt['thread_id']
-        assert launches[1]['prompt']==engine.protocol.CAPACITY_RESUME_PROMPT
+        assert launches[1]['prompt']==engine.protocol.CAPACITY_RESUME_PROMPT+engine.protocol.completion_instruction('investigation.json')
     else:
         assert [c['method'] for c in recorded].count('thread/start')==1
         assert [c['params']['threadId'] for c in recorded if c['method']=='thread/resume']==[receipt['thread_id']]
         turns=[c['params'] for c in recorded if c['method']=='turn/start']
-        assert len(turns)==2 and turns[1]['input'][0]['text']==engine.protocol.CAPACITY_RESUME_PROMPT
+        assert len(turns)==2 and turns[1]['input'][0]['text']==(
+            engine.protocol.CAPACITY_RESUME_PROMPT+engine.protocol.completion_instruction('investigation.json'))
         assert turns[1]['threadId']==receipt['thread_id'] and turns[1]['outputSchema']==turns[0]['outputSchema']
     run_dashboard(root,{'receipt':receipt},r'''
 const done=capacityPauseHtml({capacity_pause:null},{profile:{roles:{research:graph.receipt}}});
@@ -880,9 +925,9 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
             assert second.status_code==200,second.text
             jsonschema.validate(second.json(),api_contract.schemas()['ExecutionReceipt'])
             assert second.json()['thread_id']==first['thread_id']
-            [shape] = [c['params']['outputSchema'] for c in calls(home) if c['method'] == 'turn/start'
-                       and 'responses' in c['params']['outputSchema']['properties']]
-            assert shape['properties']['responses']['minItems'] == 2
+            [shape] = [c['params']['outputSchema'] for c in calls(home) if correction_turn(c)]
+            assert shape == engine.protocol.completion_schema('rounds/001/correction.json')
+            assert engine.read(workspace/'rounds/001/correction-schema.json')['properties']['responses']['minItems'] == 2
             assert client.post('/api/runs/round-http/execution',json={'role':'correction','round':1}).status_code==400
             # Issue #187: the session's progress export records the phase as runtime_status; the tools stay closed.
             recorded=engine.read(workspace/'run.json')
@@ -1231,12 +1276,13 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, 
     assert retry['rejected_response_sha256']==hashlib.sha256(json.dumps(invalid).encode()).hexdigest()
     jsonschema.validate(correction['receipt'],api_contract.schemas()['ExecutionReceipt'])
     recorded=calls(home)
-    turns=[c['params'] for c in recorded if c['method']=='turn/start' and 'responses' in c['params']['outputSchema']['properties']]
+    turns=[c['params'] for c in recorded if correction_turn(c)]
     assert len(turns)==2 and turns[0]['threadId']==turns[1]['threadId']
     retry_prompt = turns[1]['input'][0]['text']
     if retry_result == 'empty_decisions':
         for turn in turns:
-            errors = list(jsonschema.Draft202012Validator(turn['outputSchema']).iter_errors(still))
+            full = engine.read(next((root/'data').rglob('rounds/001/correction-schema.json')))
+            errors = list(jsonschema.Draft202012Validator(full).iter_errors(still))
             assert [(error.json_path, error.validator) for error in errors] == [('$.responses', 'minItems')]
         assert 'one decision for each flagged claim' in retry_prompt
         assert 'rounds/001/correction-input.json' in retry_prompt
@@ -1433,8 +1479,7 @@ assert.match(verificationHtml(graph),/Only claims audit round 0 passed/);
 assert.ok(verificationHtml(graph).includes(graph.verification.failure));
 """)
             recorded = calls(home)
-            correction_turns = [c for c in recorded if c['method'] == 'turn/start'
-                                and 'responses' in c['params']['outputSchema']['properties']]
+            correction_turns = [c for c in recorded if correction_turn(c)]
             interrupts = [c['params']['threadId'] for c in recorded if c['method'] == 'turn/interrupt']
             if scenario.startswith('config_'):
                 assert correction_turns == interrupts == []
@@ -1589,7 +1634,7 @@ def test_actual_api_worker_restores_the_research_coverage_map_a_correction_rewri
     if session_updates_map:
         assert correction_round['restored_inputs']==[{'path':'coverage-map.json','session_version':'rounds/001/correction-coverage-map.json'}]
         jsonschema.validate(correction_round,{'$ref':'#/components/schemas/ClaimRevision','components':{'schemas':api_contract.schemas()}})
-        [turn]=[c['params'] for c in calls(home) if c['method']=='turn/start' and 'responses' in c['params']['outputSchema']['properties']]
+        [turn]=[c['params'] for c in calls(home) if correction_turn(c)]
         assert 'Leave selection.json, reviewed-papers.json, coverage-map.json and scarcity.json as research recorded them;' in turn['input'][0]['text']
     else:
         assert not any('restored_inputs' in r for r in graph['claim_revisions'])
@@ -1616,3 +1661,73 @@ def test_failed_research_archival_can_resume_the_still_open_thread(native):
     run_dashboard(root,{'run':{'selection_method':'coverage-guided'},'profile':{'roles':{'correction_001':resumed}}},"""
 assert.match(coverageTokenHtml(graph),/resumed research conversation/);
 """)
+
+
+def scripted_session(home, backend, role, turns):
+    """Script the fixture's turns for role on the shared server or on the exec fallback."""
+    if backend == 'exec':
+        (home/'personal').write_text('PERSONAL-SENTINEL')
+    (home/('scripted-exec.json' if backend == 'exec' else 'scripted.json')).write_text(json.dumps({role: turns}))
+
+
+@pytest.mark.parametrize('backend', ['shared', 'exec'])
+def test_final_response_is_a_receipt_for_the_saved_result(native, backend):
+    import hashlib
+    pool,home,root=native
+    saved={'marker':'saved','value':23}
+    scripted_session(home,backend,'audit',[{'receipt':'valid','response':saved}])
+    result,receipt=execute(pool,root,'receipt-'+backend,role='audit')
+    workspace=root/('receipt-'+backend)
+    reply=engine.read(workspace/'audit-completion.json')
+    assert result==saved and engine.read(workspace/'audit-response.json')==saved
+    assert reply=={'file':'audit.json','sha256':receipt['completion']['sha256']}
+    assert receipt['completion']['kind']=='receipt' and receipt['completion']['problem'] is None
+    assert receipt['backend']==(codex_execution.LEGACY if backend=='exec' else codex_execution.SHARED)
+    jsonschema.validate(receipt,api_contract.schemas()['ExecutionReceipt'])
+    assert engine.read(workspace/'audit-completion-schema.json')==engine.protocol.completion_schema('audit.json')
+    assert (workspace/'audit-prompt.txt').read_text().endswith(engine.protocol.completion_instruction('audit.json'))
+    if backend=='exec':
+        [launch]=[c['params'] for c in calls(home) if c['method']=='exec']
+        argv=launch['argv']
+        assert argv[argv.index('--output-schema')+1].endswith('audit-completion-schema.json')
+        assert argv[argv.index('-o')+1].endswith('audit-completion.json')
+    else:
+        [turn]=[c['params'] for c in calls(home) if c['method']=='turn/start']
+        assert turn['outputSchema']==engine.protocol.completion_schema('audit.json')
+
+
+@pytest.mark.parametrize('backend', ['shared', 'exec'])
+def test_unverifiable_receipt_returns_once_to_the_same_session(native, backend):
+    pool,home,root=native
+    saved={'marker':'saved','value':29}
+    scripted_session(home,backend,'audit',[{'receipt':{'sha256':'0'*64},'response':saved},{'receipt':'valid'}])
+    result,receipt=execute(pool,root,'retry-'+backend,role='audit')
+    workspace=root/('retry-'+backend)
+    retry=receipt['completion']['retry']
+    assert result==saved and receipt['completion']['kind']=='receipt'
+    assert 'does not match audit.json' in retry['problem'] and retry['resumed'] is True
+    assert engine.read(workspace/'audit-rejected-completion.json')['sha256']=='0'*64
+    jsonschema.validate(receipt,api_contract.schemas()['ExecutionReceipt'])
+    if backend=='exec':
+        launches=[c['params'] for c in calls(home) if c['method']=='exec']
+        assert len(launches)==2 and 'resume' in launches[1]['argv'] and launches[1]['argv'][-2]==receipt['thread_id']
+        prompt=launches[1]['prompt']
+    else:
+        turns=[c['params'] for c in calls(home) if c['method']=='turn/start']
+        assert len(turns)==2 and turns[0]['threadId']==turns[1]['threadId']==receipt['thread_id']
+        prompt=turns[1]['input'][0]['text']
+    assert prompt.startswith(engine.protocol.completion_retry_prompt('audit.json',retry['problem']))
+    events=[json.loads(line)['event'] for line in (workspace/'runtime-progress.jsonl').read_text().splitlines()]
+    assert 'audit_completion_rejected' in events and 'audit_capacity_resumed' not in events
+
+
+def test_receipt_that_stays_unverifiable_fails_the_audit_without_accepting_a_verdict(native):
+    pool,home,root=native
+    scripted_session(home,'shared','audit',[{'receipt':{'sha256':'0'*64},'response':{'marker':'draft','value':1}},
+                                            {'receipt':{'sha256':'1'*64}}])
+    with pytest.raises(RuntimeError, match='completion receipt not verified: The receipt.s SHA-256 1{64}'):
+        execute(pool,root,'unverified',role='audit')
+    workspace=root/'unverified'
+    receipt=engine.read(workspace/'audit-receipt.json')
+    assert receipt['completion']['kind'] is None and 'does not match audit.json' in receipt['completion']['problem']
+    assert not (workspace/'audit-response.json').exists()

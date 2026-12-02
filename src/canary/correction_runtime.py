@@ -34,7 +34,8 @@ def protected(workspace):
 def session_outputs(directory, role):
     suffixes = ('.json', '-schema.json', '-response.json', '-prompt.txt', '-events.jsonl',
         '-stderr.log', '-invocation.json', '-receipt.json', '-active.json', '-incomplete-output.json',
-        '-rejected-response.json', '-capacity-outputs.json', *('-' + name for name in RESTORED))
+        '-rejected-response.json', '-capacity-outputs.json', '-completion.json', '-completion-schema.json',
+        '-rejected-completion.json', *('-' + name for name in RESTORED))
     return {directory/(role+suffix) for suffix in suffixes}
 
 
@@ -223,8 +224,7 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
                     # The audit sees findings and source facts, never correction responses/reasoning.
                     feedback = {'claim_checks': audit.get('claim_checks', []), 'findings': audit.get('findings', [])}
                     engine.write(directory / 'audit-feedback.json', feedback if round_index else {})
-                prompt = protocol.audit_prompt(manifest['question'], command).replace('Persist audit.json as you go',
-                    f'Persist rounds/{round_index:03d}/audit.json as you go').replace('Return audit-schema.json JSON', f'Return rounds/{round_index:03d}/audit-schema.json JSON')
+                prompt = protocol.audit_round_prompt(protocol.audit_prompt(manifest['question'], command), round_index)
                 prompt += (f'\nFor this round, prior source findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
                     'Recheck every current claim and shared scientific record against original sources. '
                     'Do not inspect correction-input.json, correction responses, researcher transcripts or other round files.\n')

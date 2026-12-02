@@ -1317,6 +1317,51 @@ def _complete_research(result_path, output_path, shape):
     return response, note
 
 
+def _accept_completion(completion_path, result_path, output_path, relative, shape):
+    """Accept a session's final response into output_path, or say why it cannot be accepted.
+
+    The final response is a receipt naming the saved result file and the SHA-256 of its bytes. Canary accepts
+    those exact bytes only when the receipt names this result, the hash matches and the JSON matches the role's
+    schema; output_path then holds them, as it held a full response before. A reply that is itself the full
+    response, from a backend without the receipt schema, is kept unchanged. No reply leaves output_path absent.
+    """
+    state = {"kind": None, "sha256": None, "problem": None}
+    if not completion_path.is_file():
+        return state
+    raw = completion_path.read_bytes()
+    try:
+        reply = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return dict(state, problem="The final response is not a JSON completion receipt")
+    if not (isinstance(reply, dict) and set(reply) == {"file", "sha256"}):
+        output_path.write_bytes(raw)
+        return dict(state, kind="response", sha256=hashlib.sha256(raw).hexdigest())
+    if reply["file"] != relative:
+        return dict(state, problem=f"The receipt names {reply['file']!r}, but this session's result is {relative}")
+    claimed = re.match(r"\s*([0-9A-Fa-f]{64})(?![0-9A-Fa-f])", reply["sha256"]) if isinstance(reply["sha256"], str) else None
+    if not claimed:
+        return dict(state, problem="The receipt's sha256 is not a 64-character hexadecimal SHA-256")
+    try:
+        data = result_path.read_bytes()
+    except OSError:
+        return dict(state, problem=f"{relative} does not exist")
+    actual, claimed = hashlib.sha256(data).hexdigest(), claimed.group(1).lower()
+    if actual != claimed:
+        return dict(state, problem=(f"The receipt's SHA-256 {claimed} does not match {relative} ({actual}); "
+                                    "compute it after the file's last write"))
+    try:
+        saved = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return dict(state, problem=f"{relative} is not valid JSON")
+    errors = sorted(Draft202012Validator(shape).iter_errors(saved), key=lambda error: list(error.absolute_path))
+    if errors:
+        where = "/".join(str(part) for part in errors[0].absolute_path) or "the top level"
+        more = f" ({len(errors)} schema errors)" if len(errors) > 1 else ""
+        return dict(state, problem=f"{relative} does not match its schema at {where}: {errors[0].message[:300]}{more}")
+    output_path.write_bytes(data)
+    return dict(state, kind="receipt", sha256=actual)
+
+
 def _stream_reconnecting(record):
     if record.get('type') != 'error':
         return False
@@ -1341,6 +1386,14 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
     directory.mkdir(parents=True, exist_ok=True)
     result_name = "investigation.json" if role == "research" else role + ".json"
     result_path = directory / result_name
+    # The session saves its result at result_path and its final response is only a receipt naming that file
+    # and its SHA-256, so the response stays small however large the result is.
+    relative = result_path.relative_to(workspace).as_posix()
+    completion_path = directory / (role + "-completion.json")
+    completion_schema_path = directory / (role + "-completion-schema.json")
+    completion_shape = protocol.completion_schema(relative)
+    completion_state = {"kind": None, "sha256": None, "problem": None}
+    prompt = prompt + protocol.completion_instruction(relative)
     profile_role = role if round_index is None else f"{role}_{round_index:03d}"
     progress_state = {}
     try:
@@ -1349,9 +1402,9 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         try:
             context = execution.context(stop=correction.stopped) if correction is not None else execution.context()
             executable = context['CANARY_CODEX_EXECUTABLE']
-            command = command_line(executable, model, effort, workspace, schema_path, output_path,
+            command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                    store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id)
-            session = execution.open(run_key, role, workspace, model, effort, shape, output_path, None, command, environment,
+            session = execution.open(run_key, role, workspace, model, effort, completion_shape, completion_path, None, command, environment,
                 resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived)
         except Exception:
             status = execution.seal_correction(correction) if correction is not None else None
@@ -1367,14 +1420,16 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             # Keep the original instructions, logs and any partial response. A
             # resumed turn has to produce its own response before it can pass.
             snapshot = {path.name: path.read_text(encoding="utf-8", errors="replace")
-                        for path in (result_path, output_path) if path.is_file()}
+                        for path in (result_path, output_path, completion_path) if path.is_file()}
             if snapshot:
                 history_path = directory / (role + "-capacity-outputs.json")
                 write(history_path, [*read(history_path, []), snapshot])
             output_path.unlink(missing_ok=True)
+            completion_path.unlink(missing_ok=True)
         else:
             (directory / (role + "-prompt.txt")).write_text(prompt)
         write(schema_path, shape)
+        write(completion_schema_path, completion_shape)
         event(workspace, role + "_started", model=model, reasoning_effort=effort)
         previous_usage = native_usage(resume_thread_id, session.home) if resume_thread_id and not prior else None
         if prior and role == "correction":
@@ -1385,6 +1440,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         thread_id, timed_out, last_refresh, exit_code = None, False, 0.0, None
         turn_usage = list(prior.get("turn_usage", []))
         pauses, exhausted, retry = [], None, prior.get("response_retry")
+        completion_retry = prior.get("completion_retry")
         mode = "a" if prior else "w"
         with (directory / (role + "-events.jsonl")).open(mode) as events, (directory / (role + "-stderr.log")).open(mode) as stderr:
             session.stderr = stderr
@@ -1413,7 +1469,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                               text="Resumed the saved native session after the capacity wait ended.")
                     if resuming is not None and session.exit_code is None:
                         resuming["resumed"] = True
-                        if resuming is not retry:
+                        if resuming is not retry and resuming is not completion_retry:
                             event(workspace, role + "_capacity_resumed", role=profile_role,
                                   text="Resumed the same native session after a model capacity pause.")
                     resuming, failed_turn = None, False
@@ -1446,6 +1502,31 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                                 last_refresh = elapsed
                     exit_code = session.wait()
                     thread_id = thread_id or session.thread_id
+                    completion_state = {"kind": None, "sha256": None, "problem": None}
+                    if not exit_code and not session.cancelled.is_set():
+                        completion_state = _accept_completion(completion_path, result_path, output_path, relative, shape)
+                    if completion_state["problem"] and completion_retry is None and thread_id:
+                        # One receipt retry in the same session, naming the problem; the unverified reply is kept.
+                        cleanup = session.archive()
+                        rejected = completion_path.read_bytes()
+                        immutable_bytes(directory / (role + "-rejected-completion.json"), rejected)
+                        completion_path.unlink(missing_ok=True)
+                        output_path.unlink(missing_ok=True)
+                        completion_retry = {"role": profile_role, "problem": completion_state["problem"], "rejected_at": now(),
+                                            "rejected_completion_sha256": hashlib.sha256(rejected).hexdigest(), "resumed": False}
+                        event(workspace, role + "_completion_rejected", role=profile_role, text=(
+                            "Canary could not verify the completion receipt and returns it once to the same session. "
+                            + completion_state["problem"])[:1600])
+                        command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
+                                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
+                        rejected_session, session = session, execution.open(run_key, role, workspace, model, effort,
+                            completion_shape, completion_path, stderr, command, environment, resume_thread_id=thread_id,
+                            expected_backend=session.backend, resume_archived=cleanup.get("archived", True), replacing=session)
+                        rejected_session.close()
+                        resuming, resume_thread_id = completion_retry, thread_id
+                        prompt = (protocol.completion_retry_prompt(relative, completion_state["problem"])
+                                  + protocol.completion_instruction(relative))
+                        continue
                     problem = None
                     if (review and retry is None and not exit_code and thread_id and not session.cancelled.is_set()
                             and output_path.exists()):
@@ -1459,17 +1540,19 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         rejected = output_path.read_bytes()
                         immutable_bytes(directory / (role + "-rejected-response.json"), rejected)
                         output_path.unlink()
+                        completion_path.unlink(missing_ok=True)
                         retry = {"role": profile_role, "problem": problem, "rejected_at": now(),
                                  "rejected_response_sha256": hashlib.sha256(rejected).hexdigest(), "resumed": False}
                         event(workspace, role + "_response_rejected", role=profile_role, text=(
                             "Canary could not accept the response and returns it once to the same session. " + problem)[:1600])
-                        command = command_line(executable, model, effort, workspace, schema_path, output_path,
+                        command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                                store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
-                        rejected_session, session = session, execution.open(run_key, role, workspace, model, effort, shape,
-                            output_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
+                        rejected_session, session = session, execution.open(run_key, role, workspace, model, effort, completion_shape,
+                            completion_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
                             resume_archived=cleanup.get("archived", True), replacing=session)
                         rejected_session.close()
-                        resuming, resume_thread_id, prompt = retry, thread_id, protocol.correction_retry_prompt(round_index, problem)
+                        resuming, resume_thread_id = retry, thread_id
+                        prompt = protocol.correction_retry_prompt(round_index, problem) + protocol.completion_instruction(relative)
                         continue
                     # Only a turn that failed by itself is classified; a lost connection or a stop never resumes.
                     if not exit_code or not thread_id or not failed_turn or session.cancelled.is_set():
@@ -1499,13 +1582,15 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     pause.update(ended_at=now(), resumed=False)
                     if stopped:
                         break
-                    command = command_line(executable, model, effort, workspace, schema_path, output_path,
+                    completion_path.unlink(missing_ok=True)
+                    command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                            store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
-                    paused_session, session = session, execution.open(run_key, role, workspace, model, effort, shape,
-                        output_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
+                    paused_session, session = session, execution.open(run_key, role, workspace, model, effort, completion_shape,
+                        completion_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
                         resume_archived=cleanup.get("archived", True), replacing=session)
                     paused_session.close()
-                    resuming, resume_thread_id, prompt = pause, thread_id, protocol.CAPACITY_RESUME_PROMPT
+                    resuming, resume_thread_id = pause, thread_id
+                    prompt = protocol.CAPACITY_RESUME_PROMPT + protocol.completion_instruction(relative)
             finally:
                 if timer:
                     timer.cancel()
@@ -1530,7 +1615,9 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     "timed_out": timed_out, "turn_usage": turn_usage,
                     "usage": usage_delta(usage, previous_usage), "thread_usage": usage,
                     "native_error": native_failure,
-                    "capacity_pauses": [*prior.get("capacity_pauses", []), *pauses], **({"response_retry": retry} if review else {}), **invocation, 'cleanup': cleanup}
+                    "capacity_pauses": [*prior.get("capacity_pauses", []), *pauses], **({"response_retry": retry} if review else {}),
+                    "completion": {"file": relative, **completion_state, **({"retry": completion_retry} if completion_retry else {})},
+                    **invocation, 'cleanup': cleanup}
                 if hold or prior:
                     receipt['capacity_hold'] = hold
                     receipt['capacity_exhaustions'] = [*prior.get('capacity_exhaustions', []), *([hold] if hold else [])]
@@ -1544,6 +1631,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         event(workspace, role + "_finished", seconds=receipt["seconds"], exit_code=exit_code, timed_out=timed_out)
         failure = receipt["native_error"]
         detail = "; native Codex error " + ": ".join(filter(None, (failure["code"], failure["message"]))) if failure else ""
+        if completion_state["problem"]:
+            detail += "; completion receipt not verified: " + completion_state["problem"]
         if hold:
             event(workspace, role + "_capacity_exhausted", role=profile_role, detail=hold,
                   text="The model capacity wait ended. The native session can be resumed on request.")

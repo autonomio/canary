@@ -580,7 +580,7 @@ class Supervisor:
             if manifest.get("research_state"):
                 prompt += "\nRead research-state.json as supplied, unverified background. Check that inherited findings and reviews were not counted as fresh work; assess the stated continuation contribution.\n"
             if round_index is not None:
-                prompt = prompt.replace('Persist audit.json as you go', f'Persist rounds/{round_index:03d}/audit.json as you go').replace('Return audit-schema.json JSON', f'Return rounds/{round_index:03d}/audit-schema.json JSON')
+                prompt = protocol.audit_round_prompt(prompt, round_index)
                 prompt += (f'\nPrior findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
                     'Recheck every current claim and shared scientific record against original sources. '
                     'Never inspect correction-input.json, correction responses/reasoning or other round files.\n')
