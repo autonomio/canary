@@ -207,6 +207,8 @@ def apply(payload, audit, response):
     def named(text, identifiers):
         if identifiers:
             problems.append(text + ': ' + ', '.join(identifiers))
+    named('executive summary paragraphs without claim IDs',
+          [str(index) for index, paragraph in enumerate(proposed['executive_summary'], 1) if not paragraph['claim_ids']])
     named('claim IDs used more than once', sorted({i for claims in (payload['claims'], proposed['claims'])
                                                   for i, n in Counter(c['id'] for c in claims).items() if n > 1}))
     counts = Counter(r['claim_id'] for r in response['responses'])
@@ -312,7 +314,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
         check = checks.get(claim['id'], {})
         eligible = claim['id'] in eligible_ids
         if eligible:
-            accepted.append(deepcopy(claim))
+            accepted.append(deepcopy(audit_validation.projected_claim(claim, check)))
         else:
             material = [f.get('description', '') for f in audit.get('findings', []) if f.get('severity') == 'material'
                 and claim['id'] in (f.get('claim_ids') or [])]
@@ -385,7 +387,13 @@ def audit_basis(payload):
     withheld = {r['claim']['id'] for r in payload.get('withheld_claims', [])}
     withdrawn = [r for r in payload.get('withheld_claims', []) if r.get('status') == 'withdrawn']
     rule = projection(payload)
-    current['claims'] = [active.get(c['id'], c) for c in basis.get('claims', [])]
+    checks = {c['claim_id']: c for c in payload.get('independent_audit', {}).get('claim_checks', [])}
+    current['claims'] = []
+    for claim in basis.get('claims', []):
+        identifier = claim['id']
+        delivered = active.get(identifier, claim)
+        projected = audit_validation.projected_claim(claim, checks.get(identifier, {}))
+        current['claims'].append(claim if delivered == projected else delivered)
     current['claims'].extend(c for identifier, c in active.items() if identifier not in known)
     if known - active.keys() - withheld:
         current['claims'] = payload.get('claims', [])  # Undocumented removal is not a valid projection.
@@ -434,12 +442,13 @@ def verify_final(payload):
     evidence = {e['id']: e for e in payload.get('evidence', [])}
     results = {r['id'] for r in payload.get('study_results', [])}
     flagged = set(targets(basis, audit))
+    originals = {c['id']: c for c in basis.get('claims', [])}
     if len(active) != len(claims) or len(evidence) != len(payload.get('evidence', [])):
         raise ValueError('Final claims and evidence require unique IDs')
     for claim in claims:
         check = checks.get(claim['id'], {})
         if (claim['id'] in flagged or check.get('assessment') != 'supported' or
-                not audit_validation.current(basis, claim, check)):
+                not audit_validation.current(basis, claim, check, original=originals.get(claim['id']))):
             raise ValueError('Active claim lacks a current supported audit: ' + claim['id'])
         if not claim.get('evidence_ids') or not set(claim['evidence_ids']) <= evidence.keys():
             raise ValueError('Active claim has missing evidence: ' + claim['id'])

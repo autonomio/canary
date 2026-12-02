@@ -176,6 +176,8 @@ def schemas():
         '(resumed is true once that turn started). A response still invalid after it fails the correction round.')
     receipt['properties']['startup_error']['description'] = 'Why the original research session could not be continued.'
     sha256 = dict(S, pattern='^[a-f0-9]{64}$')
+    audit_issue_types = dict(arr(S), description='Typed audit issue codes. A supported verdict can carry open '
+        'presentation issues: ' + ', '.join(protocol.PRESENTATION_ISSUE_TYPES) + '.')
     named_findings = {name:generated['properties'][field]['items'] for name,field in (
         ('GeneratedClaim','claims'),('GeneratedEvidence','evidence'),('Gap','gaps'),('Residue','residue'),
         ('Study','studies'),('StudyResult','study_results'),('Synthesis','syntheses'),('Contradiction','contradictions'),('NextQuestion','next_questions'))}
@@ -276,12 +278,13 @@ def schemas():
             ['round','kind'],closed=False),
         'ClaimReviewCheck':obj({'kind':{'enum':['missing_study_result','context_wording','possible_duplicate']},
             'claim_ids':arr(S),'blocking':B,'message':S}, ['kind','claim_ids','blocking','message']),
-        'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'issue_types':arr(S),
+        'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'issue_types':audit_issue_types,
             'statement_sha256':S,'claim_snapshot_sha256':S,'validation_issues':arr(S),
             'uncertainty_review':ref('RecordedUncertaintyReview')}, ['claim_id'], closed=False),
         'EvidenceIndependence':dict(protocol.audit_schema()['properties']['evidence_checks']['items'], additionalProperties=True),
         'UncertaintyReview':protocol.uncertainty_review_schema(),
         'RecordedSourceCheck':obj({'claim_id':S,'assessment':S,'reason':S,'paragraph_ids':arr(S),
+            'issue_types':audit_issue_types,
             'uncertainty_review':ref('RecordedUncertaintyReview')},['claim_id'],closed=False),
         'RecordedUncertaintyReview':obj({**protocol.uncertainty_review_schema()['properties'],
             'status':{'type':'string','enum':['assessed','not_assessed']},
