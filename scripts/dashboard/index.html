@@ -1579,6 +1579,12 @@
           d?.iterations?.some((i) => i.claims?.length)
         );
       }
+      function finalizationDetail(r, showPhase = true) {
+        const phase = r.finalization?.phase?.replaceAll("_", " ");
+        if (!phase) return "";
+        const audit = r.finalization.audit_round;
+        return [showPhase ? phase : "", Number.isInteger(audit) ? "Validated audit round " + audit : ""].filter(Boolean).join(" · ");
+      }
       function statusInfo(r) {
         const pause=r.capacity_pause, resume=new Date(pause?.resume_at);
         if(pause && r.status!=='cancelling') return ['active','Waiting for model capacity',`Native Codex reported the selected model at capacity. The same ${String(pause.role).replace(/_(\d+)$/,(_,n)=>' round '+Number(n))} session resumes ${isNaN(resume) ? 'after its pause' : 'at '+resume.toISOString().slice(11,19)+' UTC'} on the same model and account; committed work is kept.`];
@@ -1592,8 +1598,8 @@
           activity_unverified: ["neutral", "Activity unverified", "This imported run recorded active work, but no owned live worker is available to verify it. Saved evidence remains accessible."],
           capacity_paused: ["attention", "Paused for model capacity", "Committed work is saved. Resume the same native session when capacity returns."],
           cancelling: ["active", "Cancelling", "Stopping research; committed evidence is preserved."],
-          finalizing: ["active", "Finalizing", "Canary is checking the completed session or saving the research bundle."],
-          finalization_timed_out: ["attention", "Finalization timed out", r.failure || "Processing stopped. Saved evidence remains available."],
+          finalizing: ["active", "Finalizing", finalizationDetail(r) || "Canary is checking the completed session or saving the research bundle."],
+          finalization_timed_out: ["attention", "Finalization timed out", [r.failure || "Processing stopped. Saved evidence remains available.", finalizationDetail(r, !r.failure)].filter(Boolean).join(" · ")],
           answered: ["ready", "Answered", "The question has a grounded answer."],
           needs_clarification: ["neutral", "Needs clarification", "Research stopped because the question cannot be researched as asked. Answer the clarifying question, then ask again."],
           no_accessible_evidence: ["neutral", "No readable evidence", "No accessible full papers supported an answer."],
@@ -3242,6 +3248,16 @@
         const r = S.runs.find((r) => r.key === S.selected);
         if (action === "retry-checklist" && S.selected) return loadChecklist(S.selected, S.tab);
         if (action === "review-decisions" && r) return openReviewDialog(r.key);
+        if (action === "resume-finalization" && r?.can_resume_finalization) {
+          try {
+            await api("/api/runs/" + encodeURIComponent(r.key) + "/resume-finalization", jsonPost({}));
+            await loadRuns();
+            await loadResearch(r.key);
+          } catch (error) {
+            toast(error.message, true);
+          }
+          return;
+        }
         if (action === "repeat-bundle" && r) {
           try {
             const started=await api(`/api/runs/${encodeURIComponent(r.key)}/rerun`,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
@@ -4161,7 +4177,7 @@
     if(S.tab==="claims") S.tab="overview";
     if(!tabs.some(x=>x[0]===S.tab)) S.tab="overview";
     const body=S.tab==="issue" ? issueHtml(row) : S.tab==="sources" ? modernPapersHtml(d) : S.tab==="trail" ? queryNetHtml(d) : bundleHtml(d)+answerHtml(row,d);
-    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">Ask again</button>${capacityResumeControlHtml(row)}${correctionControlHtml(row)}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div></div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
+    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">Ask again</button>${capacityResumeControlHtml(row)}${correctionControlHtml(row)}${row.can_resume_finalization ? '<button class="text-action" data-action="resume-finalization">Resume finalization</button>' : ""}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div></div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
     if(S.inspector) paintInspector(false,scrolls);
     if(S.logs[row.key]) paintLogs();
   }
