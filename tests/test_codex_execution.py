@@ -1190,7 +1190,10 @@ assert.equal(statusInfo(graph.progress)[1], 'Finalizing');
 assert.ok(!active(graph.row));
 assert.equal(statusInfo(graph.row)[1], 'Finalization timed out');
 assert.match(statusInfo(graph.row)[2], /Saved evidence remains available/);
-assert.equal(finalizationControlHtml(graph.row).includes('Resume finalization'), graph.row.finalization.audit_round !== null);
+const detail = {innerHTML: '', querySelectorAll: () => [], contains: () => false};
+global.document = {activeElement: null};
+renderNativeDetail(graph.row, {}, detail);
+assert.equal(detail.innerHTML.includes('data-action="resume-finalization"'), graph.row.finalization.audit_round !== null);
 """)
         if stall == 'audit-binding':
             assert not row['can_resume_finalization']
