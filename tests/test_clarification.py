@@ -20,6 +20,7 @@ from test_research_bundle import DECLARATION
 
 CLARIFICATION = {'question': 'Which product and which outcome measure should be compared?',
                  'reason': 'The question names neither the product nor the measure.'}
+DECLINE = {'reason': 'model_safety'}
 
 
 def investigation(clarification, summary=()):
@@ -178,6 +179,68 @@ S.runs = [graph.listed];
 S.loaded = true;
 renderLibrary();
 assert.doesNotMatch(elements['research-list'].innerHTML,/Answer available/);
+''')
+
+
+def test_research_contract_types_the_safety_decline():
+    schema = Draft202012Validator(protocol.investigation_schema())
+    for record in (investigation(None), dict(investigation(None), decline=None),
+                   dict(investigation(None), decline=DECLINE)):
+        schema.validate(record)
+    with pytest.raises(ValidationError):
+        schema.validate(dict(investigation(None), decline={'reason': 'other'}))
+    assert '"reason": "model_safety"' in protocol.research_prompt('A synthetic question?', 'canary', 50)
+
+
+def test_empty_final_response_keeps_the_saved_safety_decline(tmp_path):
+    saved = tmp_path / 'investigation.json'
+    final = tmp_path / 'research-response.json'
+    decline = dict(investigation(None), decline=DECLINE)
+    coverage_runtime.write(saved, decline)
+    coverage_runtime.write(final, investigation(None))
+    accepted, note = coverage_runtime._complete_research(saved, final, protocol.investigation_schema())
+    assert accepted == decline
+    assert 'omitted the saved safety decline' in note
+
+
+@pytest.mark.parametrize('compact', [False, True])
+def test_safety_decline_is_terminal_across_api_cli_agent_and_dashboard(tmp_path, monkeypatch, capsys, worker, compact):
+    start, roles = worker
+    if compact:
+        monkeypatch.setenv('CANARY_COMPACT_OUTPUT', '1')
+    workspace = tmp_path / 'run'
+    assert start(dict(investigation(None), decline=DECLINE), workspace) == {'decline': DECLINE}
+    assert roles == ['research']
+    assert research_bundle.read(workspace)['execution']['status'] == 'declined'
+    registry = finish(tmp_path, workspace, 'declined', 0)
+    with serve(tmp_path, registry, 'declined') as seen:
+        assert cli.main(['runs', 'show', 'declined', '--port', str(seen['port'])]) == 0
+        shown = json.loads(capsys.readouterr().out)
+        assert cli.main(['runs', 'list', '--port', str(seen['port'])]) == 0
+        assert 'model safety decline' in capsys.readouterr().out
+        with httpx.Client(base_url=f'http://127.0.0.1:{seen["port"]}', trust_env=False) as client:
+            response = client.post('/api/runs/declined/resume', json={})
+            assert response.status_code == 400
+            assert 'no paused scientific phase' in response.json()['error']
+    for record in (seen['row'], seen['listed'], seen['log'], shown, seen['research']['research']['run']):
+        assert record['status'] == 'declined' and record['decline'] == DECLINE
+        assert record['answered'] is False and record['audit_status'] == 'not_run'
+        assert all(record.get(key) is None for key in ('failure', 'native_error', 'clarification'))
+    assert seen['row']['live'] is False and seen['row']['can_resume'] is False
+    research = seen['research']['research']
+    assert not research['answer']['claims']
+    run_dashboard(tmp_path, {'row': seen['row'], 'listed': seen['listed'], 'research': research}, r'''
+const row=graph.row, [cls,label]=statusInfo(row);
+assert.equal(cls,'neutral');assert.equal(label,'Declined for safety');assert.equal(active(row),false);
+assert.equal(hasReport(row),false);
+assert.match(answerHtml(row,graph.research),/The model recorded a safety decline/);
+assert.match(answerHtml(row,graph.research),/without an answer or resumable work/);
+const elements={};
+global.document={activeElement:null,getElementById:id=>elements[id]||(elements[id]={textContent:'',innerHTML:'',querySelectorAll:()=>[],contains:()=>false})};
+S.runs = [graph.listed];
+S.loaded = true;
+renderLibrary();
+assert.match(elements['research-list'].innerHTML,/Declined for safety/);
 ''')
 
 

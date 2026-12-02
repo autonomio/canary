@@ -72,6 +72,12 @@ stopped, not only that it stopped:
   as asked. `clarification` holds `{question, reason}` for a person, `answered` is false and
   nothing is bound or audited. Answer the question, then submit a revised question as a new
   run. The dashboard shows the question on the answer page and in the question list.
+- `declined` records a model safety decline in a successfully completed research turn.
+  The accepted investigation explicitly carries `decline: {"reason": "model_safety"}`.
+  The run has `answered: false`, `audit_status: not_run` and no resumable work. The
+  dashboard shows "Declined for safety" in the question list and on the answer page.
+  An ordinary empty result follows the usual lifecycle regardless of its caveat text.
+  A native provider policy stop is reported through `native_error`.
 - `failed`: the run could not complete. `failure` holds the recorded reason verbatim;
   `native_error` adds the native Codex terminal error when one was recorded. The dashboard's
   Run issue view shows the recorded reason before any log inference. `answered` is true only
