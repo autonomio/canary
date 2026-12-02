@@ -191,8 +191,6 @@ def targets(payload, audit):
         if finding.get('severity') == 'material':
             # Unknown or absent IDs never widen a finding to every claim; see run_findings.
             selected.update(set(finding.get('claim_ids') or []) & known)
-    invalid_evidence = {e['evidence_id'] for e in audit.get('evidence_checks', []) if e.get('validation_issue')}
-    selected.update(c['id'] for c in payload.get('claims', []) if invalid_evidence & set(c.get('evidence_ids', [])))
     if blocking_issues(payload):
         selected.update(known)
     selected.update(identifier for identifier, issues in claim_issues(payload).items() if issues)
@@ -221,6 +219,9 @@ def apply(payload, audit, response):
             problems.append(text + ': ' + ', '.join(identifiers))
     named('executive summary paragraphs without claim IDs',
           [str(index) for index, paragraph in enumerate(proposed['executive_summary'], 1) if not paragraph['claim_ids']])
+    for index, paragraph in enumerate(proposed['executive_summary'], 1):
+        named(f'executive summary paragraph {index} references missing claims',
+              sorted(set(paragraph['claim_ids']) - new.keys()))
     named('claim IDs used more than once', sorted({i for claims in (payload['claims'], proposed['claims'])
                                                   for i, n in Counter(c['id'] for c in claims).items() if n > 1}))
     counts = Counter(r['claim_id'] for r in response['responses'])
@@ -337,7 +338,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
                 or ('Depends on withheld or unknown premise claims: ' + ', '.join(sorted(dependencies[claim['id']] - eligible_ids)) if dependencies[claim['id']] - eligible_ids else None)
                 or (check.get('reason') if check.get('assessment') != 'supported' else None)
                 or ('No completed audit checked this claim' if not check else None)
-                or 'The audit has incomplete evidence assessments or a stale verdict')
+                or 'The claim verdict is stale or a claim record check failed')
             if failure:
                 reason = 'Verification stopped (' + failure + '). ' + reason
             withheld.append({'claim': deepcopy(claim), 'status': 'withheld',
