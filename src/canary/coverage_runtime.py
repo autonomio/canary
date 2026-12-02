@@ -851,13 +851,17 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
         require(summary.get("claim_ids", []), claims, "claim", "executive_summary")
         if not summary.get("claim_ids"):
             issues.append("Executive assertion lacks claim binding")
+    evidence_issues = {}
     for item in payload.get("evidence", []):
         require(item.get("premise_claim_ids", []), claims, "premise claim", item["id"])
         require(item.get("passage_ids", []), passages, "passage", item["id"])
         item["verbatims"] = [passages[p] for p in item.get("passage_ids", []) if p in passages]
         item["reference_ids"] = list(dict.fromkeys(p["reference_id"] for p in item["verbatims"]))
         if not item.get("passage_ids"):
-            issues.append("Evidence lacks verbatim: " + item["id"])
+            issue = "Evidence lacks verbatim: " + item["id"]
+            scoped.add(len(issues))
+            issues.append(issue)
+            evidence_issues[item["id"]] = issue
     for result in payload.get("study_results", []):
         require(result.get("reference_ids", []), references, "reference", result["id"])
         for name, field in result.get("fields", {}).items():
@@ -887,6 +891,18 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     for question in raw.get("next_questions", []):
         require(question.get("gap_ids", []), {r["id"] for r in raw.get("gaps", [])}, "gap", question["id"])
         require(question.get("residue_ids", []), {r["id"] for r in raw.get("residue", [])}, "residue", question["id"])
+    if evidence_issues:
+        # Dependency links supply provenance for the dependent claim as well as direct evidence bindings.
+        bindings = [(claim["id"], claim.get("evidence_ids", [])) for claim in claims.values()]
+        bindings.extend((link["to_claim_id"], link.get("evidence_ids", []))
+                        for link in raw.get("claim_links", [])
+                        if link.get("kind") == "dependency" and link.get("to_claim_id") in claims)
+        for claim_id, evidence_ids in bindings:
+            found = claim_issues[claim_id]
+            for evidence_id in evidence_ids:
+                issue = evidence_issues.get(evidence_id)
+                if issue and issue not in found:
+                    found.append(issue)
     claim_blocking_issues = [issue for index, issue in enumerate(issues) if index not in scoped]
     reviews = [protocol.restore_review_reason(row) for row in read(workspace / "reviewed-papers.json", [])]
     selected = set(read(workspace / "selection.json", {}).get("selected_for_review_ids", []))
@@ -966,6 +982,7 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     mechanical = {"at": now(), "pass": not issues, "issues": issues,
                   "claim_blocking_issues": claim_blocking_issues,
                   "claim_issues": {identifier: found for identifier, found in claim_issues.items() if found},
+                  **({"evidence_issues": evidence_issues} if evidence_issues else {}),
                   "scope": "Identity/span/hash/graph/record checks; does not certify scientific interpretation, relevance or population coverage."}
     payload["raw_investigation_sha256"] = hashlib.sha256((workspace / "investigation.json").read_bytes()).hexdigest()
     payload["mechanical_audit"] = mechanical
