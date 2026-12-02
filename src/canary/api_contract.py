@@ -280,6 +280,9 @@ def schemas():
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
+            'summary_notes':dict(arr(S),
+                description='Summary paragraph omissions by recorded position and audit round, fallback provenance, '
+                    'or the reason the answer is pending.'),
             'pending_correction':dict(obj({'round_limit':I,'audit_round':I,'claim_ids':arr(S)},
                 ['round_limit','audit_round','claim_ids']),
                 description='Correction targets still outstanding when this pass used its saved round allowance. '

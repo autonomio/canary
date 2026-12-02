@@ -868,9 +868,14 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
         scoped.update(range(start, len(issues)))
         claim_issues.setdefault(claim["id"], []).extend(issues[start:])
     for summary in raw.get("executive_summary", []):
-        require(summary.get("claim_ids", []), claims, "claim", "executive_summary")
-        if not summary.get("claim_ids"):
+        start = len(issues)
+        ids = summary.get("claim_ids") if isinstance(summary, dict) else None
+        if isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids):
+            require(ids, claims, "claim", "executive_summary")
+        else:
             issues.append("Executive assertion lacks claim binding")
+        # A summary binding defect excludes its paragraph, independently of claim checks.
+        scoped.update(range(start, len(issues)))
     evidence_issues = {}
     for item in payload.get("evidence", []):
         require(item.get("premise_claim_ids", []), claims, "premise claim", item["id"])
