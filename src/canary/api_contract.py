@@ -11,7 +11,7 @@ from .research_bundle import ResearchBundle, BundleRetention
 from .service_status import ServiceStatus
 from .keyword_search import KeywordSearch
 from .connection import ConnectionStatus
-from .candidate_index import CandidateMetadata, OPENALEX_ID
+from .candidate_index import CandidateMetadata, OPENALEX_ID, Unscreened
 from .citation_selection import CitationLeads
 from .bundle_encoding import ReferenceEncoding
 from .export_parts import MANIFEST_FORMAT, PART_FORMAT
@@ -66,8 +66,9 @@ def schemas():
                         'metadata':dict(S,pattern='^/',maxLength=4096)}, ['directory'])
     additional = dict(arr({'type':'string','enum':list(ADDITIONAL_SOURCES)}),uniqueItems=True,maxItems=3,default=[])
     retrieval = {'oneOf': [obj(dict(retrieval_fields, corpus=fixed('fresh'), additional_sources=additional,
-                                    selection=dict(S,enum=['coverage','citation_graph'],default='coverage'))),
+                                    selection=dict(S,enum=['coverage','citation_graph','screen_all'],default='coverage'))),
         obj(dict(retrieval_fields, corpus=fixed('local_text'), local_text=local_config,
+                 selection=dict(S,enum=['coverage','screen_all'],default='coverage'),
                  additional_sources=dict(additional,maxItems=0)), ['corpus','local_text'])]}
     declaration = obj({'version':{'type':'integer','const':1},'question':dict(S,minLength=1,maxLength=20000),
         'research':obj({'model':fixed(protocol.RESEARCH_MODEL),'effort':fixed(protocol.RESEARCH_EFFORT)}),
@@ -345,6 +346,8 @@ def schemas():
         'ExecutionFinish':typed(ExecutionFinish),'ExecutionFinished':typed(ExecutionFinished),
         'CandidateMetadata':typed(CandidateMetadata),
         'CitationLeads':typed(CitationLeads),
+        'Unscreened':{**typed(Unscreened),'description':'Retrieved, deduplicated records with no screening decision, in index order. screened counts include and exclude decisions; deferred records are counted apart and not listed.'},
+        'UnscreenedRequest':obj({'limit':dict(I,minimum=1,default=50)}),
         'CitationLeadsRequest':obj({'anchors':dict(arr(dict(S,pattern=f'^{OPENALEX_ID}$')),
                                                   minItems=1,maxItems=3,uniqueItems=True)}, ['anchors']),
         'AdditionalSourceStatus':typed(SourceStatus),
@@ -546,7 +549,7 @@ def document():
     op('finish_execution','post','/api/runs/{key}/execution/finish','Close scientific admission and stop writers before sealing','ExecutionFinished',body='ExecutionFinish',params=[key])
     op('execute_scientific','post','/api/runs/{key}/execution','Execute the active scientific role through the service-owned native runtime','ExecutionReceipt',body='ExecutionRequest',params=[key])
     for action, body, response in (('discover','DiscoverRequest','DiscoverResult'),('acquire','AcquireRequest','AcquireResult'),
-                                   ('citation-leads','CitationLeadsRequest','CitationLeads'),
+                                   ('citation-leads','CitationLeadsRequest','CitationLeads'),('unscreened','UnscreenedRequest','Unscreened'),
                                    ('catalog','Object',None),('source','ReadSourceRequest',None),('finalize','FinalizeRequest','Object')):
         op('tool_'+action,'post','/api/runs/{key}/tools/'+action,'Run-scoped deterministic '+action,response or 'Object',body=body,params=[key])
         if response is None:

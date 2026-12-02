@@ -910,7 +910,7 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
             groups.setdefault(group, []).append(row["work_id"])
     covered = len(publications)
     target = run.get("minimum_papers", run.get("target_papers", run.get("target_publications", 50)))
-    coverage = {"selection_method": "coverage-guided", "target_papers": target, "reviewed_papers": covered,
+    coverage = {"selection_method": run.get("selection_method", "coverage-guided"), "target_papers": target, "reviewed_papers": covered,
                 "core_papers": roles.get("core", 0), "supporting_papers": roles.get("supporting", 0),
                 "cited_sources": len({p["source_id"] for p in graph["passages"]}),
                 "available_papers": len(refs) - preview_count, "retrieved_sources": len(refs),
@@ -1026,7 +1026,7 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
                        "limitations": audit_case.get("limitations", []), "scores": audit_case.get("scores", {}),
                        "is_scientific_certification": False}
     run.update(kind="question", run_id=run.get("run_id", bundle.name), question=question,
-               execution_mode=EXECUTION_MODE, selection_method="coverage-guided", model=run.get("model", "gpt-6.1-sol"),
+               execution_mode=EXECUTION_MODE, selection_method=run.get("selection_method", "coverage-guided"), model=run.get("model", "gpt-6.1-sol"),
                reasoning_effort="xhigh", reviewer_model=audit_model, reviewer_reasoning_effort=audit_effort,
                generated_at=run.get("generated_at", run.get("started_at", context.get("started_at"))),
                status=status, runtime_status=lifecycle, answered=has_findings, receipts=model_receipts,

@@ -700,6 +700,20 @@ th, td { padding: 8px; }
 .methods-fields { grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr); gap: .3rem 1rem; margin: .6rem 0; font-size: 14px; }
 .methods-fields + .review-prose { margin-top: .5rem; }
 .methods-url summary { cursor: pointer; color: var(--muted); }
+.record-flow { container-type: inline-size; margin: 1rem 0 1.5rem; }
+.record-flow h3 { margin: 0 0 .6rem; font: 600 .95rem/1.5 var(--font-ui); color: var(--strong); }
+.record-flow ol { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.record-flow li { display: grid; grid-template-columns: 7rem minmax(0, 1fr) minmax(0, 1fr); gap: .5rem; align-items: stretch; }
+.record-flow h4 { margin: 0; padding-top: .45rem; font: 600 .85rem/1.4 var(--font-ui); color: var(--muted); }
+.record-flow li > div { padding: .45rem .7rem; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--paper); }
+.record-flow li > div:last-child { border-style: dashed; }
+.record-flow p { margin: 0; display: flex; justify-content: space-between; gap: .75rem; font-size: 14px; }
+.record-flow p span { color: var(--muted); }
+.record-flow p strong { color: var(--strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+@container (max-width: 36rem) {
+  .record-flow li { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
+  .record-flow h4 { padding-top: 0; }
+}
 .methods-url code { display: block; margin-top: .3rem; font: 12px/1.5 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
 .methods-group ul { margin: 0; padding-left: 1.2rem; }
 .methods-group li + li { margin-top: .5rem; }

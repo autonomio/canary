@@ -569,7 +569,7 @@ def discover(workspace, plan_source, *, root=None, pages=5, client=None):
                         if not WORK_ID.fullmatch(identifier):
                             raise ValueError("Invalid OpenAlex work ID")
                         work["metadata_retrieved_at"] = receipt["requested_at"]
-                    returned = index.add_page(body.get('results', []), query['id'], search_round)
+                    returned = index.add_page(body.get('results', []), query['id'], search_round, state['pages'] + 1)
                     state.update(pages=state["pages"] + 1, cursor=body.get("meta", {}).get("next_cursor"),
                                  matched=body.get("meta", {}).get("count"))
                     state.pop("failure_status", None)
@@ -817,6 +817,8 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     raw = investigation if investigation is not None else read(workspace / "investigation.json")
     if raw is None:
         raise ValueError("Research investigation.json is not available")
+    from .record_flow import stamp
+    stamp(workspace)
     payload = json.loads(json.dumps(raw))
     from .source_adapters import validate_record
     references = {}
@@ -1869,10 +1871,11 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         spec = read(workspace / "run-spec.json", {})
         study_brief = bool(spec.get("study_brief"))
         citation_graph = spec.get("retrieval", {}).get("selection") == "citation_graph"
+        screen_all = spec.get("retrieval", {}).get("selection") == "screen_all"
         started, before = now(), time.monotonic()
         manifest = {"question": question, "kind": "question", "execution_mode": "coverage-guided full-paper research",
             "status": "researching", "started_at": started, "generated_at": started,
-            "selection_method": "coverage-guided", "minimum_papers": minimum_papers, "research_model": protocol.RESEARCH_MODEL,
+            "selection_method": "screen-all" if screen_all else "coverage-guided", "minimum_papers": minimum_papers, "research_model": protocol.RESEARCH_MODEL,
             "research_effort": protocol.RESEARCH_EFFORT, "audit_model": protocol.AUDIT_MODEL, "audit_effort": protocol.AUDIT_EFFORT,
             "max_correction_rounds": max_correction_rounds, "verification_version": 1, "protocol_version": 1,
             "study_table_version": 1, "synthesis_version": 1,
@@ -1909,7 +1912,8 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
                 protocol.research_prompt(question, command, minimum_papers, local_text=bool(local_text),
                                          additional_sources=additional_sources, research_state=research_state is not None,
                                          continue_research=continue_research, study_brief=bool(manifest.get("study_brief_supplied")),
-                                         citation_graph=bool(manifest.get("citation_graph_requested"))),
+                                         citation_graph=bool(manifest.get("citation_graph_requested")),
+                                         screen_all=manifest.get("selection_method") == "screen-all"),
                 protocol.investigation_schema(), executable=executable)
         check_cancelled()
         wait_for_tools(run_key)
@@ -1946,7 +1950,13 @@ def record_verified_result(workspace, payload, manifest):
     target = "met" if payload["accounting"]["minimum_met"] else (
         "scarcity_reported_not_certified" if payload["accounting"]["scarcity_statement"] else "unmet")
     verification = payload["verification"]
-    partial = (target == "unmet" or verification.get("failure") or verification.get("run_findings")
+    from .record_flow import screening_gap
+    unscreened_left = screening_gap(workspace)
+    if unscreened_left:
+        manifest["screen_all_incomplete"] = {"unscreened": unscreened_left, "recorded_at": now()}
+        event(workspace, "screen_all_incomplete", unscreened=unscreened_left,
+              text=f"Research ended with {unscreened_left} retrieved records unscreened and no access, time or budget stop recorded.")
+    partial = (target == "unmet" or manifest.get("screen_all_incomplete") or verification.get("failure") or verification.get("run_findings")
                or verification.get("pending_correction"))
     manifest.update(status="partial" if partial else "complete", minimum_target_status=target,
                     audit_complete=audit.get("audit_complete", False), answered=bool(payload.get("claims")),

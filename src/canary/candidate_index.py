@@ -100,6 +100,13 @@ def _save(db, work, position):
                (_identifier(work), position, _json(work), json.dumps(candidate(work), ensure_ascii=False)))
 
 
+class Unscreened(TypedDict):
+    screened: int
+    deferred: int
+    remaining: int
+    records: list[dict]
+
+
 class CandidateIndex:
     def __init__(self, workspace):
         self.workspace = Path(workspace)
@@ -144,25 +151,33 @@ class CandidateIndex:
     def metadata(self) -> CandidateMetadata:
         return {'storage': 'sqlite', 'records': self.count(), 'acquisition_lookup': 'selected_ids'}
 
-    def add_page(self, records, query_id, search_round=None):
-        processed, position = 0, self.count()
+    def add_page(self, records, query_id, search_round=None, page=None):
+        position = self.count()
         found = {'query_id': query_id, 'round': search_round}
+        key = f'{query_id}|{search_round}|{page}'
+        works = {}
+        processed = 0
+        for work in records:
+            identifier = _identifier(work)
+            works.setdefault(identifier, [work, 0])[1] += 1
+            processed += 1
         with self.db:
-            for work in records:
-                identifier = _identifier(work)
+            for identifier, (work, count) in works.items():
                 old = self.db.execute('SELECT position,record FROM works WHERE id=?', (identifier,)).fetchone()
                 if old:
                     saved = json.loads(old[1])
                     routes = saved.setdefault('found_in', [{'query_id': q, 'round': None} for q in saved['query_ids']])
+                    returns = saved.setdefault('returns', {f"{r['query_id']}|{r['round']}|None": 1 for r in routes})
                     if found not in routes:
                         routes.append(found)
                         if query_id not in saved['query_ids']:
                             saved['query_ids'].append(query_id)
-                        _save(self.db, saved, old[0])
+                    returns[key] = count
+                    _save(self.db, saved, old[0])
                 else:
                     position += 1
-                    _save(self.db, dict(work, query_ids=[query_id], found_in=[found], fresh_search_rank=position), position)
-                processed += 1
+                    _save(self.db, dict(work, query_ids=[query_id], found_in=[found], returns={key: count},
+                                        fresh_search_rank=position), position)
         return processed
 
     def selected(self, identifiers, *, projection=False):
@@ -179,6 +194,10 @@ class CandidateIndex:
     def records(self):
         for (value,) in self.db.execute('SELECT record FROM works ORDER BY position'):
             yield json.loads(value)
+
+    def candidates(self):
+        for identifier, value in self.db.execute('SELECT id, candidate FROM works ORDER BY position'):
+            yield identifier, value
 
     def citation_records(self):
         rows = self.db.execute(

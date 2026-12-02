@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from canary import compact_bundle, research_bundle, review_history
+from canary import compact_bundle, methods, research_bundle, review_history
 from test_compact_bundle import prepared
 
 
@@ -430,6 +430,7 @@ def test_service_decisions_written_before_release_keep_the_retained_methods(tmp_
     output = io.BytesIO()
     research_bundle.archive(workspace, output, review_store=store)
     with zipfile.ZipFile(output) as archive:
-        assert json.loads(archive.read('methods-appendix.json')) == review_history.retained_methods(
-            workspace, manifest['id'], checksum, None)
-        assert json.loads(archive.read('review-decisions.json'))['entries']
+        entries = json.loads(archive.read('review-decisions.json'))['entries']
+        assert entries
+        assert json.loads(archive.read('methods-appendix.json')) == methods.with_history(
+            review_history.retained_methods(workspace, manifest['id'], checksum, None), entries)

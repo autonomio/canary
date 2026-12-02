@@ -440,8 +440,16 @@ CITATION_AUDIT_SCOPE = (
 )
 
 
+SCREEN_ALL_SCOPE = (
+    "\nScreen-all selection: screen every retrieved, deduplicated record by title and abstract, not only a coverage-guided batch. "
+    "Run {command} unscreened to list the records that still have no decision, screen them, save selection.json, and repeat "
+    "until it lists none. Save selection.json after every batch, so an interrupted session continues from the first record "
+    "without a decision. The paper target does not end screening; acquire and review every included record.\n")
+
+
 def research_prompt(question, command, minimum_papers=50, *, local_text=False, additional_sources=(),
-                    research_state=False, continue_research=False, study_brief=False, citation_graph=False):
+                    research_state=False, continue_research=False, study_brief=False, citation_graph=False,
+                    screen_all=False):
     search = (LOCAL_TEXT_SCOPE if local_text else
         "Queries must use OpenAlex full-text-inclusive search=; abstract/title-only filters are prohibited. "
         "Collapse genuinely shared root queries while preserving question relevance.\n"
@@ -459,7 +467,11 @@ def research_prompt(question, command, minimum_papers=50, *, local_text=False, a
                       "If acquisition supplies the citation pass, read citation-leads.json, screen the listed works, "
                       "and retry with the selected IDs. The links provide a route to the work. "
                       "Use the paper to judge how it used its references. If the first searches provide no suitable "
-                      "OpenAlex anchors, document the gap.\n" if citation_graph else "")
+                      "OpenAlex anchors, document the gap.\n" if citation_graph else
+                      SCREEN_ALL_SCOPE.format(command=command) if screen_all else "")
+    method = 'screen_all' if screen_all else 'coverage'
+    batches = ('Screen every record in index order; order acquisition of included records' if screen_all
+               else 'Choose batches')
     return f"""Read the repository AGENTS.md first, then this workspace AGENTS.md. This is real research.
 Question: {question}{brief_scope}
 {SCIENTIFIC_RULES}
@@ -476,8 +488,9 @@ When revising a plan, supply amendment_reason and explain why any new results wa
 Discovery alone commits the validated question-plan.json; never overwrite that canonical file directly.
 2. Run {command} discover --plan question-plan-draft.json. Read search-progress.json and candidates.jsonl.
 Apply the saved eligibility criteria and follow screening_instructions during screening and full-paper review.
-Choose batches by coverage-guided marginal information gain: direct comparisons, contrasting/adverse/null findings, condition/outcome differences, methods, then needed context.
-Record selection.json as {{method:'coverage', approach, assessed_candidate_ids, decisions:[{{work_id,decision:'include|exclude|defer',evidence_role:'core|supporting|unknown',reason,criterion_matches,unknowns,supporting_abstract_text,priority_rank,coverage_contribution}}], selected_for_review_ids, stopping_reason, selection_limitations}}.
+{batches} by coverage-guided marginal information gain: direct comparisons, contrasting/adverse/null findings, condition/outcome differences, methods, then needed context.
+Record selection.json as {{method:'{method}', approach, assessed_candidate_ids, decisions:[{{work_id,decision:'include|exclude|defer',evidence_role:'core|supporting|unknown',reason,criterion_matches,unknowns,supporting_abstract_text,priority_rank,coverage_contribution}}], selected_for_review_ids, stopping_reason, ended_by, selection_limitations}}.
+Set ended_by to what ended selection: complete when every record that could be screened was, access when sources could not be obtained, time, budget, or paper_target.
 For each software-only exclusion set decided_by to software_only. In translation_method, record whether translation was used for screening or extraction and how.
 Write selection_limitations for a reader who has not seen the search log. Use one short sentence per limit. Say what happened, how many papers it affected when known, and what the review might have missed. Spell out technical terms and keep file names and error codes in the search log.
 Exact abstract support or null; missing abstracts are uncertainty, not automatic exclusion. All omitted candidates remain unassessed.{citation_scope}

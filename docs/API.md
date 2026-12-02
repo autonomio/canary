@@ -36,6 +36,18 @@ and shared keyword searches. Acquisition requires a recorded decision for each
 lead. The dashboard and `research.coverage.citation_leads` show the citation
 paths and pending decisions. Supply `--study-brief` on `canary ask` to add context.
 
+To screen every retrieved, deduplicated record, use `canary ask "Your question" --screen-all`
+or set `retrieval.selection: screen_all`, for public searches or a local text library. The
+paper target then does not end screening. The research session lists the records still
+without a decision with `POST /api/runs/{key}/tools/unscreened` (`{"limit":50}`), which
+also counts screened and deferred records, and `finalize` refuses while records remain
+unless `selection.json` records that access, time or budget ended the work. A research session
+that ends without finalize faces the same check: the run is marked partial and `run.json`
+records `screen_all_incomplete` with the number of records left unscreened. A session
+stopped when model usage ran out resumes from its saved decisions, so screening continues
+from the first record without one. Coverage-guided and citation-guided selection remain
+the default and the alternative. Screening every record takes longer.
+
 Use `POST /api/sources/openalex/search` with `{"query":"lake water quality","limit":15}`
 for one page of candidate metadata without starting research. It honors the service's
 recorded OpenAlex hold and returns the match count, upstream status and any retry
@@ -305,6 +317,55 @@ that first ran late is not.
 Each screening decision names the searches and rounds that returned its record. A citation
 search lists its anchors, its date, the records it examined and the leads it found, and a
 record it listed says which anchors it cites.
+
+The appendix's `records` field accounts for every retrieved record. It gives the rows the
+searches returned, the unique records left after duplicates were merged and, for each record
+Canary screened, fetched or read, its citation, the searches that returned it, how many of
+those returns were duplicates, its screening decision with the time Canary first recorded it,
+its retrieval attempts and its full-text decision. Records never touched are listed by ID in
+`unscreened`; a screening decision or software suggestion recorded for one later moves it into
+`records` without a citation and adds its entry to the screening section. Duplicate returns
+count every return of a record, including repeats within one page; importing the same page
+again does not add to them. Deferred records keep their decision. Each record's `final` decision names who made it:
+the research session, software alone, or a person from the decision history, and whether a
+person decided after a software suggestion. A software suggestion no one has decided yet is
+shown as pending. When the current decisions disagree, `final` has no decision and lists the
+disagreeing decisions. `retrieved_partial` is true when a search round's retrieved count is a
+lower bound or missing, so the total is at least `retrieved`. The screening entries show the
+same dates, retrieval outcomes and final decisions.
+
+`excluded_after_reading` lists each report excluded after full-text review with its citation
+and reason. `not_retrieved` lists reports that were sought but never retrieved, with the last
+retrieval status and the number of attempts. `studies` counts included studies and their
+reports separately for core evidence and background; a study is core evidence when any of its
+reports is. The **Full-text outcomes** section of the appendix shows the same lists and counts.
+A current `full-report:W123` decision in the decision history replaces the saved full-text
+outcome when the appendix is read: `exclude` or `irrelevant` excludes the report with the
+decision's reason and decider, `core` or `supporting` sets its role, and `include` keeps the
+saved role or counts it as background. Disagreeing current decisions leave the report assessed
+without a decision. The saved appendix is not changed.
+
+The appendix's `flow` field counts records at each stage, rebuilt from the saved searches and
+decisions each time the appendix is read, so a decision recorded later moves only the counts
+it affects. `identification` gives the matches the sources reported, the records fetched,
+the matches never fetched, the duplicates removed and the unique records; a count marked
+partial is a lower bound. `not_fetched_bound` says whether the never-fetched count is exact,
+a `lower` bound (some match counts are missing), an `upper` bound (the fetched count is a
+lower bound) or `unknown` when both are incomplete. `screening` gives the records screened, those excluded with who
+excluded them (`person`, `software` alone or the research `session`) and those awaiting
+screening. `retrieval` gives the reports sought, those not retrieved, those awaiting
+retrieval or full-text review and those fetched without a recorded screening decision; a fetch
+attempt counts whatever the record's screening state. `eligibility` gives the reports assessed, excluded, left
+without a decision and included, and `studies` the included studies by evidence role.
+`cutoffs` lists each search round's last search, planned page limit and how it ended.
+`screening.deferred` and `screening.disagreeing` count deferred records and records whose
+current decisions disagree among those awaiting screening. `method` gives
+the selection method requested and the one the research session recorded, `ended_by` as the
+session recorded it (`complete`, `access`, `time`, `budget` or `paper_target`), any stop the
+runtime recorded (`interrupted`: `budget` or `time`) and how many usage stops the session
+resumed after (`budget_stops`). The **Record flow** section says what remained at that point. The
+dashboard draws the flow above the appendix, and the **Record flow** section states the same
+counts and each search cut-off.
 
 **Reviewer roles** names who or what screened the records, checked the full reports,
 extracted data and assessed bias, and whether anyone tried to confirm missing data with

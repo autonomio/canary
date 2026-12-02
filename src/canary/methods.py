@@ -8,6 +8,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
+from .record_flow import Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record
 
 
 class _PassageWarning(TypedDict, total=False):
@@ -34,6 +35,8 @@ class Section(TypedDict):
 
 class _ProtocolRecord(TypedDict, total=False):
     protocol_versions: list[dict]
+    records: Ledger
+    flow: Flow
 
 
 class Appendix(_ProtocolRecord):
@@ -173,10 +176,27 @@ def route_text(found: list[dict], sources: dict[str, str], leads: dict, work_id:
     return lines
 
 
+def _when(record: dict | None) -> list[str]:
+    if not record:
+        return []
+    lines = []
+    screening = record.get('screening') or {}
+    if screening.get('recorded_at'):
+        lines.append(f"Decision first recorded: {screening['recorded_at']}")
+    retrieval = record.get('retrieval')
+    if retrieval:
+        lines.append(f"Retrieval: {retrieval['status'] or 'status not recorded'}, last attempted "
+                     f"{retrieval['attempted_at'] or 'on an unrecorded date'}"
+                     + (f" after {retrieval['attempts']} attempts" if retrieval['attempts'] > 1 else ''))
+    return lines
+
+
 def screening_entries(view: dict, selection: dict, coverage: dict, workspace: Path | None = None,
-                      sources: dict[str, str] | None = None, leads: dict | None = None) -> list[Entry]:
+                      sources: dict[str, str] | None = None, leads: dict | None = None,
+                      accounted: Ledger | None = None) -> list[Entry]:
     """Summarise recorded decisions, how each record was found, and account for unscreened records."""
     screening = []
+    ledgered = {record['id']: record for record in (accounted or {}).get('records', [])}
     decisions = rows(selection.get('decisions'))
     warnings: list[str] = []
     found = routes(workspace, [d['work_id'] for d in decisions if isinstance(d.get('work_id'), str)], warnings=warnings)
@@ -187,8 +207,9 @@ def screening_entries(view: dict, selection: dict, coverage: dict, workspace: Pa
         reason = str(decision.get('reason') or '')
         if disposition == 'exclude' and decision.get('decided_by') == 'software_only':
             reason = (reason + ' Software made this decision alone.').strip()
-        reason = '\n'.join([reason, *route_text(found.get(decision.get('work_id'), []), sources or {}, leads or {},
-                                                  decision.get('work_id'))]).strip()
+        reason = '\n'.join([reason, *_when(ledgered.get(decision.get('work_id'))),
+                             *route_text(found.get(decision.get('work_id'), []), sources or {}, leads or {},
+                                         decision.get('work_id'))]).strip()
         screening.append(entry(f"{decision.get('work_id', 'Record')} · {disposition}", reason,
                                [dict(source='Abstract', text=quote)] if quote else []))
     for row in rows((view.get('access') or {}).get('excluded')):
@@ -199,11 +220,98 @@ def screening_entries(view: dict, selection: dict, coverage: dict, workspace: Pa
         details = [str(value) for value in (eligibility, row.get('reason'), row.get('substantive_review_note')) if value]
         screening.append(entry(f"{row.get('work_id', 'Report')} · full-paper review", '\n'.join(dict.fromkeys(details))))
     found, assessed = coverage.get('discovered_candidates'), coverage.get('assessed_candidates')
-    if type(found) is int and type(assessed) is int and found >= assessed >= 0:
+    if accounted and accounted['unique'] is not None:
+        screening.append(entry('Records left unscreened', str(len(accounted['unscreened']))))
+    elif type(found) is int and type(assessed) is int and found >= assessed >= 0:
         screening.append(entry('Records left unscreened', str(found - assessed)))
     screening.append(entry('Why screening ended', selection.get('stopping_reason') or
                            coverage.get('stopping_reason') or 'No reason was recorded.'))
     return screening
+
+
+def outcome_entries(accounted: Ledger) -> list[Entry]:
+    """List reports excluded after full-text review, reports not retrieved, and included studies by evidence role."""
+    counts = accounted['studies']
+    result = [entry('Studies included',
+                    f"Core evidence: {_count(counts['core'], 'study', 'studies')} from {_count(counts['core_reports'], 'report', 'reports')}. "
+                    f"Background: {_count(counts['background'], 'study', 'studies')} from {_count(counts['background_reports'], 'report', 'reports')}."),
+              entry('Reports excluded after full-text review', str(len(accounted['excluded_after_reading']))),
+              entry('Reports sought but not retrieved', str(len(accounted['not_retrieved'])))]
+    result.extend(entry(f"{row['id']} · excluded after full-text review",
+                        f"{row['citation']}\nReason: {row['reason'] or 'No reason was recorded.'}"
+                        + (f"\nDecided by {row['decided_by']}." if row.get('decided_by') else ''))
+                  for row in accounted['excluded_after_reading'])
+    result.extend(entry(f"{row['id']} · not retrieved",
+                        f"{row['citation']}\nRetrieval: {row['status'] or 'status not recorded'} after "
+                        f"{_count(row['attempts'], 'attempt', 'attempts')}." + (f" {row['reason']}" if row['reason'] else ''))
+                  for row in accounted['not_retrieved'])
+    return result
+
+
+DECIDERS = {'person': 'people', 'software': 'software alone', 'session': 'the research session'}
+
+
+METHODS = {'coverage-guided': 'coverage-guided selection', 'citation-guided': 'coverage-guided selection with citation leads',
+           'screen-all': 'screen every retrieved record', 'coverage': 'coverage-guided selection',
+           'citation_graph': 'citation-guided selection', 'screen_all': 'screen every retrieved record'}
+ENDINGS = {'complete': 'Every record that could be screened was screened.',
+           'access': 'Work ended when sources could not be obtained.',
+           'time': 'Work ended at its time limit.',
+           'budget': 'Work stopped when model usage ran out. The session can be resumed from its saved position.',
+           'paper_target': 'Work ended when the paper target was reached.'}
+BOUNDS = {'exact': '{}', 'lower': 'at least {}', 'upper': 'at most {}', 'unknown': 'not known'}
+
+
+def _bound(value: int | None, partial: bool) -> str:
+    return 'not recorded' if value is None else f'at least {value}' if partial else str(value)
+
+
+def flow_entries(counts: Flow) -> list[Entry]:
+    """Describe each stage of the record flow and each search's cut-off."""
+    found, screened, sought, assessed = counts['identification'], counts['screening'], counts['retrieval'], counts['eligibility']
+    waiting = [text for number, text in ((screened['deferred'], f"{screened['deferred']} deferred"),
+                                         (screened['disagreeing'], f"{screened['disagreeing']} with disagreeing decisions")) if number]
+    excluded_by = '; '.join(f"{number} by {DECIDERS.get(key, key)}" for key, number in screened['excluded_by'].items())
+    result = [
+        entry('Identification', '\n'.join([
+            f"Matches reported by the sources: {_bound(found['matched'], found['matched_partial'])}",
+            f"Records fetched: {_bound(found['retrieved'], found['retrieved_partial'])}",
+            f"Matches never fetched: {BOUNDS[found['not_fetched_bound']].format(found['not_fetched'])}",
+            f"Duplicates removed: {_bound(found['duplicates'], found['retrieved_partial'])}",
+            f"Unique records: {_bound(found['unique'], False)}"])),
+        entry('Screening', '\n'.join([
+            f"Records screened: {screened['screened']}",
+            f"Excluded at screening: {screened['excluded']}" + (f" ({excluded_by})" if excluded_by else ''),
+            f"Awaiting screening: {screened['awaiting']}" + (f" ({_listed(waiting)})" if waiting else '')])),
+        entry('Retrieval', '\n'.join([
+            f"Reports sought: {sought['sought']}", f"Not retrieved: {sought['not_retrieved']}",
+            f"Awaiting retrieval or full-text review: {sought['awaiting']}"]
+            + ([f"Fetched without a recorded screening decision: {sought['without_decision']}"] if sought['without_decision'] else []))),
+        entry('Eligibility', '\n'.join([
+            f"Reports assessed: {assessed['assessed']}", f"Excluded after full-text review: {assessed['excluded']}",
+            f"Assessed without a decision: {assessed['undecided']}", f"Reports included: {assessed['included']}"]))]
+    chosen = counts['method']
+    stop = chosen['interrupted'] or chosen['ended_by']
+    result.append(entry('Selection method', '\n'.join(filter(None, [
+        f"Requested: {METHODS.get(chosen['requested'], chosen['requested'] or 'not recorded')}",
+        f"Recorded by the research session: {METHODS.get(chosen['recorded'], chosen['recorded'] or 'not recorded')}",
+        f"Resumed after {_count(chosen['budget_stops'], 'stop', 'stops')} for model usage."
+        if chosen['budget_stops'] and not chosen['interrupted'] else None]))))
+    result.append(entry('What ended the work', '\n'.join(filter(None, [
+        ENDINGS.get(stop, f'Recorded as {stop}.' if stop else 'No ending was recorded.'),
+        chosen['stopping_reason'],
+        f"Remaining: {screened['awaiting']} retrieved records awaiting screening"
+        + (f" ({_listed(waiting)})" if waiting else '')
+        + f", {sought['awaiting']} reports awaiting retrieval or full-text review"
+        + f", {BOUNDS[found['not_fetched_bound']].format(found['not_fetched'])} matches never fetched."]))))
+    for cut in counts['cutoffs']:
+        lines = [cut['search'], f"Last search: {cut['last_search'] or 'not recorded'}"]
+        if cut['page_limit'] is not None:
+            lines.append(f"Planned page limit: {cut['page_limit']}")
+        lines.append(cut['ended'])
+        result.append(entry(f"Search cut-off · {cut['source']}" + (f" round {cut['round']}" if cut['round'] is not None else ''),
+                            '\n'.join(lines)))
+    return result
 
 
 def claim_entries(graph: dict) -> list[Entry]:
@@ -486,7 +594,7 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
                 line += (f" Entry {successor} proposes a replacement." if successor in proposals
                          else f" Replaced by entry {successor}.")
             lines.append(line)
-        current = {row['decision']['judgement'] for row in history if row['decision']['status'] != 'proposed'
+        current = {row['decision']['judgement'] for row in history if row['decision']['status'] not in ('proposed', 'rejected')
                    and not _superseded(row['id'], replaced, proposals)}
         if len(current) > 1:
             lines.append('The current decisions disagree. No resolution was recorded.')
@@ -502,6 +610,126 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
         result.insert(0, entry('Recorded screening decision-makers',
                                f"{len(screeners)}: " + '; '.join(str(name) for name in screeners) + '.'))
     return result
+
+
+def settle(appendix: Appendix, entries: list[dict]) -> None:
+    """Give each screened record its final decision, naming who made it and any software suggestion behind it."""
+    from .review_history import subject_id
+    accounted = appendix.get('records')
+    if not accounted:
+        return
+    subjects: dict[str, str] = {}
+    replaced: dict[str, str] = {}
+    by_subject: dict[str, list[dict]] = {}
+    for row in entries:
+        subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces'), row['id']))
+        by_subject.setdefault(subjects[row['id']], []).append(row)
+        if row.get('replaces'):
+            replaced[row['replaces']] = row['id']
+    decided = {i for i in accounted['unscreened'] if 'screening:' + i in by_subject or 'full-report:' + i in by_subject}
+    accounted['records'].extend(unscreened_record(i) for i in accounted['unscreened'] if i in decided)
+    accounted['unscreened'] = [i for i in accounted['unscreened'] if i not in decided]
+    for section in appendix['sections']:
+        for row in section['entries']:
+            if section['title'] == 'Screening and access' and row['label'] == 'Records left unscreened' and accounted['unique'] is not None:
+                row['text'] = str(len(accounted['unscreened']))
+    ledger_records = accounted['records']
+    screening_section = next((section for section in appendix['sections'] if section['title'] == 'Screening and access'), None)
+    if screening_section is None:
+        screening_section = dict(title='Screening and access', entries=[])
+        appendix['sections'].append(screening_section)
+    proposals = {row['id'] for row in entries if row['decision']['status'] == 'proposed'}
+    texts = {e['label'].partition(' · ')[0]: e for s in appendix['sections'] if s['title'] == 'Screening and access'
+             for e in s['entries'] if ' · ' in e['label'] and not e['label'].endswith(('access', 'full-paper review'))}
+    for record in ledger_records:
+        history = by_subject.get('screening:' + record['id'], [])
+        standing = [row for row in history if row['id'] not in proposals and not _superseded(row['id'], replaced, proposals)]
+        current = [row for row in standing if row['decision']['status'] != 'rejected']
+        rejections = [row for row in standing if row['decision']['status'] == 'rejected']
+        overruled = bool(record['screening']) and any(
+            row['decision']['judgement'] == record['screening']['decision'] for row in rejections)
+        pending = next((row for row in reversed(history) if row['id'] in proposals
+                        and not _superseded(row['id'], replaced, proposals)), None)
+        suggestion = (pending['decision']['judgement'] if pending and (pending['decision'].get('proposed_by') or {}).get('kind') == 'software'
+                      else None)
+        judgements = {row['decision']['judgement'] for row in current}
+        if len(judgements) > 1:
+            final = Final(decision=None, decided_by=None, recorded_at=None, pending=suggestion, software_suggested=False, decider=None,
+                          disagreeing=[f"{row['decision']['judgement']} by {_actor(row['decision'].get('decided_by')) or 'Unknown'}"
+                                       for row in current])
+        elif current:
+            row = current[-1]
+            decision = row['decision']
+            final = Final(decision=decision['judgement'], decided_by=_actor(decision.get('decided_by')) or 'Unknown',
+                          recorded_at=row['recorded_at'], pending=suggestion, disagreeing=[],
+                          decider='person' if (decision.get('decided_by') or {}).get('kind') == 'person' else 'software',
+                          software_suggested=(decision.get('proposed_by') or {}).get('kind') == 'software')
+        elif (record['screening'] and not overruled) or not (suggestion or rejections):
+            if not record['screening']:
+                continue
+            screening = record['screening']
+            final = Final(decision=screening['decision'], recorded_at=screening['recorded_at'], pending=suggestion,
+                          decided_by='software alone' if screening['decided_by'] == 'software_only' else 'the research session',
+                          software_suggested=False, disagreeing=[],
+                          decider='software' if screening['decided_by'] == 'software_only' else 'session')
+        else:
+            final = Final(decision=None, decided_by=None, recorded_at=None, pending=suggestion, software_suggested=False,
+                          disagreeing=[], decider=None)
+        record['final'] = final
+        rejected = [f"{_actor(row['decision'].get('decided_by')) or 'Unknown'} rejected {row['decision']['judgement']}, "
+                    f"recorded {row['recorded_at']}." for row in rejections]
+        shown = texts.get(record['id'])
+        if shown is None and record['id'] in decided:
+            shown = entry(f"{record['id']} · {final['decision'] or 'awaiting screening'}",
+                          'Recorded in the decision history after the appendix was saved.')
+            screening_section['entries'].append(shown)
+        if shown is None:
+            continue
+        if final['disagreeing']:
+            shown['text'] += '\nNo final decision: the current decisions disagree (' + '; '.join(final['disagreeing']) + ').'
+        elif final['decision'] is not None:
+            shown['text'] += (f"\nFinal decision: {final['decision']} by {final['decided_by']}"
+                              + (f", recorded {final['recorded_at']}" if final['recorded_at'] else '')
+                              + (', after a software suggestion.' if final['software_suggested'] else '.'))
+        for line in rejected:
+            shown['text'] += '\n' + line
+        if final['decision'] is None and not final['disagreeing'] and rejections and not suggestion:
+            shown['text'] += '\nNo replacement decision was recorded.'
+        if suggestion:
+            shown['text'] += f"\nSoftware suggested {suggestion}. No one has decided it yet."
+    _reread(appendix, accounted, by_subject, replaced, proposals)
+
+
+FULL_REPORT = {'exclude': 'irrelevant', 'irrelevant': 'irrelevant', 'core': 'core', 'supporting': 'supporting',
+               'preview': 'preview', 'uncertain': 'uncertain', 'include': None}
+
+
+def _reread(appendix: Appendix, accounted: Ledger, by_subject: dict[str, list[dict]], replaced: dict[str, str],
+            proposals: set[str]) -> None:
+    changed = False
+    for record in accounted['records']:
+        standing = [row for row in by_subject.get('full-report:' + record['id'], []) if row['id'] not in proposals
+                    and row['decision']['status'] != 'rejected' and not _superseded(row['id'], replaced, proposals)]
+        if not standing:
+            continue
+        saved = record['full_text'] or {}
+        kept = saved.get('eligibility') if saved.get('eligibility') in ('core', 'supporting') else 'supporting'
+        roles = [FULL_REPORT.get(str(row['decision']['judgement']).lower(), 'uncertain') or kept for row in standing]
+        actors = [_actor(row['decision'].get('decided_by')) or 'Unknown' for row in standing]
+        if len(set(roles)) > 1:
+            eligibility, decided_by = 'uncertain', None
+            reason = 'The current full-report decisions disagree: ' + '; '.join(
+                f"{row['decision']['judgement']} by {actor}" for row, actor in zip(standing, actors)) + '.'
+        else:
+            eligibility, reason, decided_by = roles[-1], standing[-1]['decision']['reason'], actors[-1]
+        record['full_text'] = FullText(eligibility=eligibility, reason=reason, studies=saved.get('studies') or [],
+                                       decided_by=decided_by)
+        changed = True
+    if changed:
+        accounted.update(outcomes(accounted['records']))
+        for section in appendix['sections']:
+            if section['title'] == 'Full-text outcomes':
+                section['entries'] = outcome_entries(accounted)
 
 
 def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
@@ -523,6 +751,10 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
                 details.append(entry(label, f"{decision['status'].capitalize()} · "
                                             f"{actor.get('name', 'Unknown')} · {record['recorded_at']} · {decision['reason']}"))
         appendix['sections'].append(dict(title='Protocol approval', entries=details))
+    settle(appendix, entries)
+    if appendix.get('records'):
+        appendix['flow'] = flow(appendix.get('searches') or [], appendix['records'])
+        appendix['sections'].append(dict(title='Record flow', entries=flow_entries(appendix['flow'])))
     roles = recorded_roles(entries)
     if not roles:
         return appendix
@@ -696,14 +928,20 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
         search.append(citation_entry(leads))
     sources = {row['query_id']: row['source'] for row in query_rows if row['attempted']}
     search.extend(entry('Incomplete request log', warning) for warning in warnings)
+    attempted = [row for row in query_rows if row['attempted']]
+    accounted = ledger(workspace, selection, rows((view.get('paper_selection') or {}).get('reviewed_papers')),
+                       sum(row['retrieved'] for row in attempted if type(row['retrieved']) is int) if attempted else None,
+                       any(row['retrieved_partial'] or type(row['retrieved']) is not int for row in attempted))
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows,
+                records=accounted,
                 sections=([dict(title='Limits of the saved record', entries=missing)] if missing else []) +
                          protocol_sections +
                          [dict(title='Current eligibility' if len(versions) > 1 else 'Eligibility',
                                entries=criteria_entries(plan)),
                           dict(title='Searches', entries=search),
-                          dict(title='Screening and access', entries=screening_entries(view, selection, coverage, workspace, sources, leads)),
+                          dict(title='Screening and access', entries=screening_entries(view, selection, coverage, workspace, sources, leads, accounted)),
+                          dict(title='Full-text outcomes', entries=outcome_entries(accounted)),
                           dict(title='Reviewer roles', entries=role_entries(view, selection)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
                           dict(title='Claims and supporting passages', entries=claim_entries(graph))])

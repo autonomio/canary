@@ -9,6 +9,7 @@ from . import runs
 from .candidate_index import CandidateIndex, WORK_ID
 from .citation_selection import rank
 from .coverage_protocol import agent_reference
+from .record_flow import screening_gap, unscreened
 
 
 class ToolRequest(TypedDict, total=False):
@@ -28,7 +29,7 @@ class ToolRequest(TypedDict, total=False):
 
 FIELDS = {'discover': {'plan', 'pages'}, 'acquire': {'ids', 'workers', 'retry_failed'},
           'catalog': set(), 'source': {'reference_id', 'match', 'page', 'context', 'limit'},
-          'finalize': {'investigation'}, 'citation-leads': {'anchors'}}
+          'finalize': {'investigation'}, 'citation-leads': {'anchors'}, 'unscreened': {'limit'}}
 
 
 def inline_source_read(action, body):
@@ -98,6 +99,9 @@ def execute(row, action: str, body: ToolRequest, root: Path):
                     and (pattern is None or pattern.search(p.get('text', '')))][:body.get('limit', 8)]
         raise ValueError('Research is complete; working sources have been released')
     writes = ('discover', 'acquire', 'finalize', 'citation-leads')
+    if row.get('status') in runs._ACTIVE_STATUS:
+        from .record_flow import stamp
+        stamp(workspace)
     if action in writes and row.get('status') not in runs._ACTIVE_STATUS:
         raise ValueError('This run is stopped; committed sources remain readable')
     if action in writes and row.get('status') == 'cancelling':
@@ -135,6 +139,8 @@ def execute(row, action: str, body: ToolRequest, root: Path):
         return {'attempted': len(receipts), 'sources_available': len(engine.catalog(workspace)), 'receipts': receipts}
     if action == 'catalog':
         return [agent_reference(r) for r in engine.catalog(workspace)]
+    if action == 'unscreened':
+        return unscreened(workspace, body.get('limit', 50))
     if action == 'source':
         if not isinstance(body.get('reference_id'), str):
             raise ValueError('reference_id is required')
@@ -146,6 +152,10 @@ def execute(row, action: str, body: ToolRequest, root: Path):
     from .source_adapters import validate_record
     for reference in engine.catalog(workspace):
         validate_record(reference)
+    left = screening_gap(workspace)
+    if left:
+        raise ValueError(f'Screen-all selection has {left} records without a screening decision. Run unscreened and screen '
+                         'them, or set ended_by in selection.json to access, time or budget and say why in stopping_reason.')
     if 'investigation' in body: engine.write(workspace/'investigation.json', body['investigation'])
     payload = engine.bind_payload(workspace)
     return {'accounting': payload['accounting'], 'mechanical_audit': payload['mechanical_audit']}
