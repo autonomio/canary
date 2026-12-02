@@ -1475,7 +1475,7 @@ assert.match(statusInfo(graph.row)[2], /Validated audit round 0/);
 
 
 @pytest.mark.parametrize('receipts', [False, True], ids=['full_replies', 'receipts'])
-@pytest.mark.parametrize('retry_result', ['accepted', 'invalid_passage', 'empty_decisions'])
+@pytest.mark.parametrize('retry_result', ['accepted', 'invalid_passage', 'empty_decisions', 'restore_relationship'])
 def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, retry_result, receipts):
     # Issue #187: a correction session acquired a paper with canary.tools_cli and cited W…-r001-table5 passage IDs.
     import hashlib,shlex
@@ -1485,14 +1485,25 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, 
     pool,home,root=native
     fixture=root/'fixture';fixture.mkdir();payload,_,first=two_claims(fixture)
     raw=json.loads((fixture/'investigation.json').read_text())
+    retry_accepted = retry_result in ('accepted', 'restore_relationship')
+    if retry_result == 'restore_relationship':
+        raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C2', 'to_claim_id': 'C1', 'kind': 'coupling',
+            'spec': 'structural:moderate:balanced', 'reason': 'Synthetic source relationship.',
+            'uncertainty': raw['claims'][0]['uncertainty'], 'evidence_ids': ['E1']}]
+        payload = engine.bind_payload(fixture, investigation=raw)
     corrected=response(payload);invalid,still=deepcopy(corrected),deepcopy(corrected)
-    if retry_result == 'empty_decisions':
+    if retry_result == 'restore_relationship':
+        invalid = {'responses': [], 'investigation': dict(deepcopy(raw), claim_links=[])}
+        initial_problem = ('Correction response rejected: flagged claims without a response: C1; '
+                           'recorded relationships missing from the proposed investigation: coupling C2 → C1 from claim link L1')
+    elif retry_result == 'empty_decisions':
         invalid['responses'][0]['replacement_claim_ids'] = ['missing']
         still['responses'] = []
         initial_problem = ('Correction response rejected: C1 is revised, so it must name its replacement claims in the '
                            'proposed investigation without taking another claim ID; '
                            'C1 is revised and stays active, so it must name itself as a replacement')
-        final_problem = 'Correction response does not match its schema at responses: expected at least one claim decision'
+        final_problem = ('Correction response rejected: flagged claims without a response: C1; '
+                         'changed or removed claims without a response: C1')
     else:
         invalid['responses'][0]['passage_ids'] = ['W1-r001-table5']
         still['responses'][0]['passage_ids'] = ['W1-r001-figure9']
@@ -1508,7 +1519,7 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, 
         'passages/W1.jsonl','download-receipts/W1.json']
     scripted={'research':[{'files':{n:(fixture/n).read_text() for n in names},'response':raw}],
         'audit':[{'response':first},{'response':audit_for(revised)}],
-        'correction':[{'commands':[acquire],'response':invalid},{'response':corrected if retry_result == 'accepted' else still}]}
+        'correction':[{'commands':[acquire],'response':invalid},{'response':corrected if retry_accepted else still}]}
     if receipts:  # each session saves its result and replies only with the receipt
         for turns in scripted.values():
             for scripted_turn in turns:
@@ -1552,9 +1563,11 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, 
         assert 'rounds/001/correction-input.json' in retry_prompt
     assert initial_problem in retry_prompt and 'This is the only retry' in retry_prompt
     audits=len([c for c in recorded if c['method']=='thread/start'])-1
-    if retry_result == 'accepted':
+    if retry_accepted:
         assert graph['verification']['failure'] is None and 'stopped' not in graph['verification'] and audits==2
         assert [c['id'] for c in graph['claims']]==['C1','C2'] and graph['claims'][0]['text'].startswith('Revised')
+        if retry_result == 'restore_relationship':
+            assert graph['claim_links'] == raw['claim_links']
     else:
         # The round still fails: the claim the audit passed stays supported; only the flagged one is withheld.
         failure = 'ValueError: ' + final_problem
@@ -1567,13 +1580,14 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, 
     run_dashboard(root,graph,r'''
 const html=verificationHtml(graph);
 const retry=graph.claim_revisions.find(r=>r.kind==='correction').receipt.response_retry;
-assert.ok(html.includes('Correction round 1 · Canary could not accept the first response. ' + retry.problem + '. The same session was asked once to fix it;'));
+assert.ok(html.includes('Correction round 1 · First response rejected</strong><br>' + retry.problem));
+assert.match(html,/Canary asked the same session once to fix the response/);
 assert.match(verificationHtml({verification_progress:{phase:'correction',round:1}}), /requires a decision for every flagged claim/);
 if(graph.verification.failure){
  assert.match(html,/Correction round 1 did not finish\. Only claims audit round 0 passed, unchanged since, stay active; every other claim was withheld\./);
- assert.ok(html.includes('the round then stopped: ' + graph.verification.failure));
+ assert.ok(html.includes('The round stopped. ' + graph.verification.failure));
  assert.match(withheldClaimsHtml(graph),/C1 · withheld/);
-} else assert.match(html,/its corrected response was accepted\./);
+} else assert.match(html,/Canary accepted the corrected response for a fresh audit\./);
 ''')
 
 
