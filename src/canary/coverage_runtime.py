@@ -1460,11 +1460,12 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             if continuation_receipt is not None:
                 expected_backend = continuation_receipt.get('backend')
                 resume_thread_id = continuation_receipt.get('thread_id')
-                if not resume_thread_id or continuation_receipt.get('exit_code') != 0:
+                if not isinstance(resume_thread_id, str) or not resume_thread_id or continuation_receipt.get('exit_code') != 0:
                     raise ContinuationError('continuation_unavailable', expected_backend)
                 if (continuation_receipt.get('model'), continuation_receipt.get('reasoning_effort')) != (model, effort):
                     raise ContinuationError('continuation_profile_mismatch', expected_backend)
-                resume_archived = continuation_receipt.get('cleanup', {}).get('archived', True)
+                cleanup = continuation_receipt.get('cleanup')
+                resume_archived = cleanup.get('archived', True) if isinstance(cleanup, dict) else True
             context = execution.context(stop=correction.stopped) if correction is not None else execution.context()
             executable = context['CANARY_CODEX_EXECUTABLE']
             command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
@@ -1476,25 +1477,28 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         except Exception as error:
             status = execution.seal_correction(correction) if correction is not None else None
             stop = status['stop_reason'] if status else None
-            startup_error = None
+            continuation_error = None
             if status and not stop and (resume_thread_id or continuation_receipt is not None):
                 if isinstance(error, ContinuationError):
-                    startup_error = error
+                    continuation_error = error
                 elif isinstance(error, (AuthError, OSError, subprocess.SubprocessError)):
-                    startup_error = ContinuationError('continuation_unavailable', expected_backend)
-            if stop or startup_error:
+                    continuation_error = ContinuationError('continuation_unavailable', expected_backend)
+            if stop or continuation_error:
                 receipt = {
-                    'started_at': started, 'ended_at': now(), 'seconds': round(time.monotonic() - before, 3),
-                    'model': model, 'reasoning_effort': effort, 'exit_code': 130 if stop else 1, 'thread_id': None,
-                    'timed_out': stop == 'deadline', 'correction': status,
-                    **({'stream_resumes': prior['stream_resumes']} if prior.get('stream_resumes') else {}),
+                    **prior,
+                    'started_at': prior.get('started_at', started), 'ended_at': now(),
+                    'seconds': round(prior.get('seconds', 0) + time.monotonic() - before, 3),
+                    'model': model, 'reasoning_effort': effort, 'exit_code': 130 if stop else 1,
+                    'thread_id': prior.get('thread_id'), 'timed_out': stop == 'deadline', 'correction': status,
                 }
-                if startup_error:
-                    receipt['startup_error'] = startup_error.diagnostic
+                if prior:
+                    receipt['capacity_hold'] = None
+                if continuation_error:
+                    receipt['resume_error' if prior else 'startup_error'] = continuation_error.diagnostic
                 write(directory / (role + "-receipt.json"), receipt)
                 if stop:
                     _raise_correction_stop(workspace, profile_role, status)
-                raise startup_error from None
+                raise continuation_error from None
             raise
         if prior:
             # Keep the original instructions, logs and any partial response. A
@@ -1520,7 +1524,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         thread_id, timed_out, last_refresh, exit_code = None, False, 0.0, None
         turn_usage = list(prior.get("turn_usage", []))
         pauses, exhausted, retry = [], None, prior.get("response_retry")
-        startup_error = None
+        continuation_error = None
+        diagnostic_field = 'resume_error' if prior else 'startup_error'
         stream_resumes = list(prior.get("stream_resumes", []))
         completion_retry = (prior.get("completion") or {}).get("retry")
         task_prompt = protocol.correction_retry_prompt(round_index, retry["problem"]) + instruction if retry else prompt
@@ -1548,11 +1553,13 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             try:
                 resuming = None  # a pause counts as resumed only once the resumed turn has started
                 while True:
+                    if resuming is not None:
+                        diagnostic_field = 'resume_error'
                     try:
                         session.start(prompt)
                     except (AuthError, OSError) as error:
                         if correction is not None and resume_thread_id:
-                            startup_error = error if isinstance(error, ContinuationError) else ContinuationError(
+                            continuation_error = error if isinstance(error, ContinuationError) else ContinuationError(
                                 'continuation_unavailable', session.backend)
                         raise
                     if prior and not pauses and resuming is None and session.exit_code is None:
@@ -1755,15 +1762,16 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     receipt["stream_resumes"] = stream_resumes
                 if correction_status:
                     receipt['correction'] = correction_status
-                    if not stop and resume_thread_id and thread_id != resume_thread_id and startup_error is None:
-                        startup_error = ContinuationError('continuation_unavailable', session.backend)
-                    if not stop and startup_error:
-                        receipt.update(startup_error=startup_error.diagnostic, exit_code=exit_code or 1)
+                    if not stop and resume_thread_id and thread_id != resume_thread_id and continuation_error is None:
+                        continuation_error = ContinuationError('continuation_unavailable', session.backend)
+                    if not stop and continuation_error:
+                        receipt[diagnostic_field] = continuation_error.diagnostic
+                        receipt['exit_code'] = exit_code or 1
                 write(directory / (role + "-receipt.json"), receipt)
                 if stop:
                     _raise_correction_stop(workspace, profile_role, correction_status)
-                if startup_error:
-                    raise startup_error from None
+                if continuation_error:
+                    raise continuation_error from None
                 if resume_thread_id and thread_id != resume_thread_id:
                     raise RuntimeError("Research continuation did not preserve its native thread")
         event(workspace, role + "_finished", seconds=receipt["seconds"], exit_code=exit_code, timed_out=timed_out)

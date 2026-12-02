@@ -158,7 +158,7 @@ ContinuationFailure = Literal['continuation_backend_unrecorded', 'continuation_i
                               'continuation_profile_mismatch', 'continuation_unavailable']
 
 
-class CorrectionStartupDiagnostic(TypedDict):
+class ContinuationDiagnostic(TypedDict):
     code: ContinuationFailure
     backend: NativeBackend | None
     message: str
@@ -173,7 +173,7 @@ class ContinuationError(AuthError):
             'continuation_unavailable': 'Canary could not reopen the original native research session.',
         }
         super().__init__(messages[code], code, 503 if code == 'continuation_unavailable' else 409)
-        self.diagnostic: CorrectionStartupDiagnostic = {
+        self.diagnostic: ContinuationDiagnostic = {
             'code': code, 'backend': backend if backend in (SHARED, LEGACY) else None, 'message': messages[code],
         }
 
@@ -206,7 +206,8 @@ class ExecutionReceipt(TypedDict, total=False):
     subagents_enabled: bool
     configuration_policy: str
     writable_output_directory: str
-    startup_error: CorrectionStartupDiagnostic
+    startup_error: ContinuationDiagnostic
+    resume_error: ContinuationDiagnostic
 
 
 class CodexExecution:
