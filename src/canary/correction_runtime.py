@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 from tempfile import TemporaryDirectory
 import uuid
 
@@ -17,42 +18,60 @@ from . import audit_validation, corrections, coverage_protocol as protocol
 RESTORED = ('coverage-map.json', 'review-protocol.json')
 
 
-def export_copy(workspace, path, hashes):
+PROTECTED_FILES = ('investigation.json', 'question-plan.json', 'review-protocol.json', 'selection.json',
+    'reviewed-papers.json', 'references.json', 'research.yaml', 'run-spec.json', 'research-state.json',
+    'citation-leads.json', 'payload.json', 'audit-input.json', 'mechanical-audit.json', 'coverage-map.json',
+    'scarcity.json', 'local-corpus.json', 'research-receipt.json', 'study-table-editions.json')
+PROTECTED_TREES = ('papers', 'texts', 'passages', 'download-receipts', 'rounds')
+DIRECTORY, OTHER, UNREADABLE = object(), object(), object()
+
+
+def export_copy(workspace, path, digest, text_hashes):
     # A reader may copy canonical text into papers/ during a session.
-    return (path.parent == workspace/'papers' and hashes[path] is not None
-            and hashes[path] == hashes.get(workspace/'texts'/path.name.removesuffix('.export.tmp')))
+    return (path.parent == workspace/'papers' and isinstance(digest, str)
+            and digest == text_hashes.get(workspace/'texts'/path.name.removesuffix('.export.tmp')))
 
 
-def protected(workspace, *, correction=False):
-    """Auditing and correction may read scientific inputs, never rewrite them."""
-    names = ('investigation.json', 'question-plan.json', 'review-protocol.json', 'selection.json', 'reviewed-papers.json',
-             'references.json', 'research.yaml', 'run-spec.json', 'research-state.json', 'citation-leads.json', 'payload.json',
-             'audit-input.json', 'mechanical-audit.json', 'coverage-map.json', 'scarcity.json',
-             'local-corpus.json', 'research-receipt.json', 'study-table-editions.json')
-    paths = [workspace / name for name in names]
-    for name in ('papers', 'texts', 'passages', 'download-receipts', 'rounds'):
-        root = workspace/name
-        if correction and (root.is_symlink() or (root.exists() and not root.is_dir())):
-            paths.append(root)
-        else:
-            paths.extend(p for p in root.rglob('*')
-                         if (correction and (p.is_symlink() or not p.is_dir())) or p.is_file())
-    hashes = {}
-    for path in paths:
-        if correction and path.is_symlink():
-            hashes[path] = 'link:' + os.readlink(path)
-        elif path.is_file():
-            try:
-                hashes[path] = hashlib.sha256(path.read_bytes()).hexdigest()
-            except OSError as error:
-                if not correction:
-                    raise
-                if not isinstance(error, FileNotFoundError):
-                    hashes[path] = None  # An unreadable input cannot match a saved file.
-        elif correction and path.exists():
-            hashes[path] = None  # A non-file at an input path is a change too.
-    return {p: sha for p, sha in hashes.items()
-            if not (export_copy(workspace, p, hashes) and (not correction or p.name.endswith('.export.tmp')))}
+def fingerprint(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def protected(workspace):
+    """Audits may read scientific inputs, never rewrite them."""
+    paths = [workspace/name for name in PROTECTED_FILES]
+    for name in PROTECTED_TREES:
+        paths.extend(p for p in (workspace/name).rglob('*') if p.is_file())
+    hashes = {p: fingerprint(p) for p in paths if p.is_file()}
+    return {p: sha for p, sha in hashes.items() if not export_copy(workspace, p, sha, hashes)}
+
+
+def correction_inputs(workspace, before=None):
+    """Inventory inputs without following newly introduced links or ignoring unreadable entries."""
+    inputs = {}
+    pending = [(workspace/name, False) for name in PROTECTED_FILES]
+    pending.extend((workspace/name, True) for name in PROTECTED_TREES)
+    while pending:
+        path, tree = pending.pop()
+        try:
+            mode = path.lstat().st_mode
+            if stat.S_ISDIR(mode):
+                inputs[path] = DIRECTORY
+                if tree:
+                    pending.extend((child, True) for child in path.iterdir())
+            elif stat.S_ISREG(mode):
+                inputs[path] = fingerprint(path)
+            elif stat.S_ISLNK(mode):
+                target = os.readlink(path)
+                previous = before.get(path) if before is not None else (target, None)
+                inspect = isinstance(previous, tuple) and previous[0] == target
+                inputs[path] = (target, fingerprint(path) if inspect and path.is_file() else None)
+            else:
+                inputs[path] = OTHER
+        except FileNotFoundError:
+            inputs.pop(path, None)
+        except OSError:
+            inputs[path] = UNREADABLE
+    return inputs
 
 
 def session_outputs(directory, role):
@@ -97,39 +116,84 @@ def remove_working_files(workspace, before, role, number):
 
 def input_changes(workspace, before, number, *, correction=False):
     """Protected inputs rewritten, removed or added since before, as workspace paths; round number's own files are not inputs."""
-    after = protected(workspace, correction=correction)
+    after = correction_inputs(workspace, before) if correction else protected(workspace)
     directory = workspace/'rounds'/f'{number:03d}'
-    changed = {path for path, sha in before.items() if path not in after or after[path] != sha}
+    changed = {path for path, digest in before.items() if after.get(path) != digest}
     changed.update(path for path in after.keys() - before.keys()
-                   if directory not in path.parents and not export_copy(workspace, path, after))
+                   if directory not in path.parents
+                   and not export_copy(workspace, path, after[path], before if correction else after))
     return sorted(path.relative_to(workspace).as_posix() for path in changed)
 
 
 def correction_checkpoint(workspace, backup):
     """Keep the original bytes outside the session's workspace without holding the corpus in memory."""
-    before = protected(workspace, correction=True)
+    inputs = correction_inputs(workspace)
+    before = {path: digest for path, digest in inputs.items()
+              if not (path.name.endswith('.export.tmp') and export_copy(workspace, path, digest, inputs))}
     for path, digest in before.items():
-        if digest is not None:
-            saved = backup/path.relative_to(workspace)
-            saved.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, saved, follow_symlinks=False)
+        if digest is UNREADABLE:
+            raise OSError('Could not checkpoint protected input ' + path.relative_to(workspace).as_posix())
+        if digest in (DIRECTORY, OTHER):
+            continue
+        saved = backup/path.relative_to(workspace)
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        linked_bytes = isinstance(digest, tuple) and digest[1] is not None
+        shutil.copyfile(path, saved, follow_symlinks=linked_bytes)
     return before
 
 
 def restore_correction_inputs(workspace, backup, before, changed, number):
-    """Restore changed inputs from the checkpoint and verify the original fingerprints."""
-    for name in changed:  # Paths are sorted, so a replaced ancestor is removed before restoring its children.
-        path = workspace/name
-        if not path.is_symlink() and path.is_dir():
-            shutil.rmtree(path)
-        if path not in before:
-            path.unlink(missing_ok=True)
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-        shutil.copyfile(backup/name, temporary, follow_symlinks=False)
-        temporary.replace(path)
-    return not input_changes(workspace, before, number, correction=True)
+    """Repair each changed path independently and verify the restored state before publication."""
+    expected = before.copy()
+    pending = remaining = changed
+    attempted = set()
+    while pending:
+        for name in pending:  # Parent paths precede their children.
+            path = workspace/name
+            original = before.get(path)
+            temporary = None
+            try:
+                if any(parent.is_symlink() for parent in path.parents if workspace in parent.parents):
+                    continue  # An ancestor could not be restored; do not write through it.
+                is_directory = not path.is_symlink() and path.is_dir()
+                if original is DIRECTORY:
+                    if not is_directory:
+                        path.unlink(missing_ok=True)
+                        path.mkdir(parents=True)
+                    continue
+                if is_directory:
+                    shutil.rmtree(path)
+                if original is None:
+                    path.unlink(missing_ok=True)
+                    continue
+                path.parent.mkdir(parents=True, exist_ok=True)
+                temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+                shutil.copyfile(backup/name, temporary, follow_symlinks=False)
+                # If bytes behind a link were changed, restore the original bytes at the input path.
+                digest = original[1] if isinstance(original, tuple) else original
+                if digest is None:
+                    if not temporary.is_symlink() or os.readlink(temporary) != original[0]:
+                        continue
+                elif temporary.is_symlink() or fingerprint(temporary) != digest:
+                    continue
+                temporary.replace(path)
+                if digest is not None:
+                    expected[path] = digest
+            except OSError:
+                continue  # Check all other paths even if this one could not be restored.
+            finally:
+                if temporary is not None:
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError:
+                        pass  # The final scan will report an unremoved temporary file.
+        attempted.update(pending)
+        remaining = input_changes(workspace, expected, number, correction=True)
+        pending = [name for name in remaining if name not in attempted]
+        changed[:] = sorted(set(changed) | set(remaining))
+    if remaining:
+        raise OSError('Could not verify restoration of protected inputs: ' + ', '.join(remaining))
+    return True
 
 
 def research_records(workspace):
@@ -326,16 +390,21 @@ def verify(workspace, payload, manifest, command, executable):
                    **({'inputs_restored': True} if inputs_restored else {})}
         if not any(r['kind'] == kind and r['round'] == number for r in history):
             directory = workspace/'rounds'/f'{number:03d}'
-            response_path = directory/(kind+'-response.json')
-            if not response_path.is_file():
-                response_path = directory/(kind+'.json')
             try:
-                response_text = response_path.read_text(encoding='utf-8')
-            except OSError:
+                response_path = directory/(kind+'-response.json')
+                if not response_path.is_file():
+                    response_path = directory/(kind+'.json')
+                response_text = None if response_path.is_symlink() else response_path.read_text(encoding='utf-8')
+            except (OSError, UnicodeError):
                 response_text = None
+            receipt_path = directory/(kind+'-receipt.json')
+            try:
+                saved_receipt = receipt if receipt_path.is_symlink() else engine.read(receipt_path, receipt)
+            except (OSError, ValueError):
+                saved_receipt = receipt
             history.append({'round': number, 'kind': kind, 'status': status,
                 'failure': failure, 'claim_ids': [c['id'] for c in payload.get('claims', [])],
-                'receipt': engine.read(directory/(kind+'-receipt.json'), receipt), 'response_text': response_text,
+                'receipt': saved_receipt, 'response_text': response_text,
                 'raw_audit' if kind == 'audit' else 'response': attempt,
                 **({'restored_inputs': restored_records} if restored_records else {})})
         if isinstance(error, engine.RunCancelled) or engine.cancellation_requested():

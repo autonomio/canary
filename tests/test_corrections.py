@@ -384,17 +384,23 @@ assert.match(html,/href="\/api\/runs\/synthetic\/revisions\/1\/correction"[^>]*>
 
 
 @pytest.mark.parametrize('change', ['rewrote_payload_and_references', 'rewrote_cited_passages', 'added_source',
-                                    'removed_investigation', 'removed_original_source', 'linked_passages',
-                                    'rewrote_then_failed'])
+                                    'added_text_and_copy', 'removed_investigation', 'removed_original_source',
+                                    'linked_passages', 'changed_linked_source', 'failed_stat', 'rewrote_then_failed'])
 def test_a_rejected_correction_restores_protected_inputs_and_keeps_audited_claims(tmp_path, monkeypatch, change):
     payload, manifest, flagged = two_claims(tmp_path)
     engine.write(tmp_path/'references.json', payload['references'])
     paths = {'rewrote_payload_and_references': ['payload.json', 'references.json'],
              'rewrote_cited_passages': ['passages/W1.jsonl'], 'added_source': ['papers/W2.pdf'],
-             'removed_investigation': ['investigation.json'], 'removed_original_source': ['papers/W1.txt'],
-             'linked_passages': ['passages/W1.jsonl'], 'rewrote_then_failed': ['download-receipts/W1.json']}[change]
+             'added_text_and_copy': ['papers/W2.txt', 'texts/W2.txt'], 'removed_investigation': ['investigation.json'],
+             'removed_original_source': ['papers/W1.txt'], 'linked_passages': ['passages/W1.jsonl'],
+             'changed_linked_source': ['papers/W1.txt'], 'failed_stat': ['references.json', 'selection.json'],
+             'rewrote_then_failed': ['download-receipts/W1.json']}[change]
     outside = tmp_path.parent/(tmp_path.name + '-outside')
     outside.write_bytes(b'Outside the correction workspace.')
+    if change == 'changed_linked_source':
+        source = tmp_path/'papers/W1.txt'
+        source.replace(outside)
+        source.symlink_to(outside)
     original = {}
     def scientific(workspace, role, *args, **kwargs):
         if role == 'audit':
@@ -408,7 +414,17 @@ def test_a_rejected_correction_restores_protected_inputs_and_keeps_audited_claim
                     path.symlink_to(outside)
             else:
                 path.write_text('Synthetic changed input.')
+        if change == 'failed_stat':
+            lstat = Path.lstat
+            def unavailable(path):
+                if path == workspace/'references.json':
+                    monkeypatch.setattr(Path, 'lstat', lstat)
+                    raise PermissionError('Synthetic input inspection failure')
+                return lstat(path)
+            monkeypatch.setattr(Path, 'lstat', unavailable)
         if change == 'rewrote_then_failed':
+            (workspace/'rounds/001/correction-response.json').write_bytes(bytes([255]))
+            (workspace/'rounds/001/correction-receipt.json').write_text('Invalid JSON.')
             raise RuntimeError('Synthetic correction failure')
         return response(payload), {}
 
@@ -429,7 +445,8 @@ def test_a_rejected_correction_restores_protected_inputs_and_keeps_audited_claim
             assert not path.exists()
         elif name != 'payload.json':  # verify() publishes the final projection at this path.
             assert not path.is_symlink() and path.read_bytes() == original[name]
-    assert outside.read_bytes() == b'Outside the correction workspace.'
+    expected_outside = b'Synthetic changed input.' if change == 'changed_linked_source' else b'Outside the correction workspace.'
+    assert outside.read_bytes() == expected_outside
 
     coverage_export.export_bundle(tmp_path)
     graph = engine.read(tmp_path/'answer.json')
