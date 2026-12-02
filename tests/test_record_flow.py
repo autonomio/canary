@@ -233,3 +233,31 @@ def test_untouched_records_are_saved_by_id_and_a_later_decision_promotes_one(tmp
     assert promoted['final']['decision'] == 'exclude' and promoted['citation'].startswith('Citation not saved')
     assert appendix['records']['unscreened'] == ['W6']
     assert record_flow.flow([], appendix['records'])['screening']['awaiting'] == 2
+
+
+def test_a_software_suggestion_on_an_untouched_record_stays_pending_and_visible(tmp_path):
+    selection = workspace_with_records(tmp_path)
+    appendix = dict(searches=[], records=ledger(tmp_path, selection, [], 8),
+                    sections=[dict(title='Screening and access', entries=[])])
+    software = {'kind': 'software', 'name': 'Codex CLI', 'model_version': 'm', 'prompt_reference': 'sha256:' + 'a' * 64}
+    proposal = person_decision('e5', 'W5', 'exclude')
+    proposal['decision'].update(status='proposed', proposed_by=software, decided_by=None)
+    methods.settle(appendix, [proposal, person_decision('e6', 'W6', 'include')])
+    records = {r['id']: r for r in appendix['records']['records']}
+    assert (records['W5']['final']['decision'], records['W5']['final']['pending']) == (None, 'exclude')
+    texts = {e['label']: e['text'] for e in appendix['sections'][0]['entries']}
+    assert texts['W5 · awaiting screening'] == ('Recorded in the decision history after the appendix was saved.\n'
+                                                'Software suggested exclude. No one has decided it yet.')
+    assert texts['W6 · include'].endswith('Final decision: include by A. Lee, screener (self-declared), '
+                                          'recorded 2026-12-02T09:00:00+00:00.')
+    assert record_flow.flow([], appendix['records'])['screening']['awaiting'] == 2
+
+
+def test_duplicate_returns_count_repeats_within_a_page_and_ignore_a_reimported_page(tmp_path):
+    with CandidateIndex(tmp_path) as index:
+        index.add_page([work('W1'), work('W1'), work('W2')], 'q1', 1, 1)
+        index.add_page([work('W1'), work('W1'), work('W2')], 'q1', 1, 1)
+        index.add_page([work('W2')], 'q1', 1, 2)
+    (tmp_path / 'selection.json').write_text(json.dumps(dict(decisions=[decision('W1', 'include'), decision('W2', 'include')])))
+    records = {r['id']: r for r in ledger(tmp_path, json.loads((tmp_path / 'selection.json').read_text()), [], 4)['records']}
+    assert (records['W1']['duplicate_retrievals'], records['W2']['duplicate_retrievals']) == (1, 1)

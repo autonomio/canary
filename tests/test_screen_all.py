@@ -134,3 +134,11 @@ def test_an_incomplete_screen_all_run_stays_partial_through_finalization(tmp_pat
     continued.mkdir()
     coverage_runtime.record_verified_result(continued, dict(verified), manifest)
     assert manifest['status'] == 'partial' and manifest['screen_all_incomplete']['unscreened'] == 5
+
+
+def test_dashboard_offers_screen_all_for_local_libraries(tmp_path):
+    run_dashboard(tmp_path, {}, r'''
+const local=buildLaunch({mode:"question",q:"Which protocol?",corpus:"local_text",directory:"/library",selection:"screen_all"});
+assert.equal(local.spec.retrieval.selection,"screen_all");
+assert.equal(local.spec.retrieval.corpus,"local_text");
+''')

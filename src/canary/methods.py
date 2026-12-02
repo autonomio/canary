@@ -632,6 +632,10 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
             if section['title'] == 'Screening and access' and row['label'] == 'Records left unscreened' and accounted['unique'] is not None:
                 row['text'] = str(len(accounted['unscreened']))
     ledger_records = accounted['records']
+    screening_section = next((section for section in appendix['sections'] if section['title'] == 'Screening and access'), None)
+    if screening_section is None:
+        screening_section = dict(title='Screening and access', entries=[])
+        appendix['sections'].append(screening_section)
     proposals = {row['id'] for row in entries if row['decision']['status'] == 'proposed'}
     texts = {e['label'].partition(' · ')[0]: e for s in appendix['sections'] if s['title'] == 'Screening and access'
              for e in s['entries'] if ' · ' in e['label'] and not e['label'].endswith(('access', 'full-paper review'))}
@@ -654,21 +658,28 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
                           recorded_at=row['recorded_at'], pending=suggestion, disagreeing=[],
                           decider='person' if (decision.get('decided_by') or {}).get('kind') == 'person' else 'software',
                           software_suggested=(decision.get('proposed_by') or {}).get('kind') == 'software')
-        elif record['screening']:
+        elif record['screening'] or not suggestion:
+            if not record['screening']:
+                continue
             screening = record['screening']
             final = Final(decision=screening['decision'], recorded_at=screening['recorded_at'], pending=suggestion,
                           decided_by='software alone' if screening['decided_by'] == 'software_only' else 'the research session',
                           software_suggested=False, disagreeing=[],
                           decider='software' if screening['decided_by'] == 'software_only' else 'session')
         else:
-            continue
+            final = Final(decision=None, decided_by=None, recorded_at=None, pending=suggestion, software_suggested=False,
+                          disagreeing=[], decider=None)
         record['final'] = final
         shown = texts.get(record['id'])
+        if shown is None and record['id'] in decided:
+            shown = entry(f"{record['id']} · {final['decision'] or 'awaiting screening'}",
+                          'Recorded in the decision history after the appendix was saved.')
+            screening_section['entries'].append(shown)
         if shown is None:
             continue
         if final['disagreeing']:
             shown['text'] += '\nNo final decision: the current decisions disagree (' + '; '.join(final['disagreeing']) + ').'
-        else:
+        elif final['decision'] is not None:
             shown['text'] += (f"\nFinal decision: {final['decision']} by {final['decided_by']}"
                               + (f", recorded {final['recorded_at']}" if final['recorded_at'] else '')
                               + (', after a software suggestion.' if final['software_suggested'] else '.'))

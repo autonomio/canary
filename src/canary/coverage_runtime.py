@@ -569,7 +569,7 @@ def discover(workspace, plan_source, *, root=None, pages=5, client=None):
                         if not WORK_ID.fullmatch(identifier):
                             raise ValueError("Invalid OpenAlex work ID")
                         work["metadata_retrieved_at"] = receipt["requested_at"]
-                    returned = index.add_page(body.get('results', []), query['id'], search_round)
+                    returned = index.add_page(body.get('results', []), query['id'], search_round, state['pages'] + 1)
                     state.update(pages=state["pages"] + 1, cursor=body.get("meta", {}).get("next_cursor"),
                                  matched=body.get("meta", {}).get("count"))
                     state.pop("failure_status", None)

@@ -160,11 +160,18 @@ def _index(workspace: Path, wanted: set[str]) -> tuple[list[str], dict[str, dict
                 "SELECT id, json_object('authorships', json_extract(record, '$.authorships'), "
                 "'publication_year', json_extract(record, '$.publication_year'), "
                 "'display_name', json_extract(record, '$.display_name'), 'title', json_extract(record, '$.title'), "
-                "'doi', json_extract(record, '$.doi')) FROM works ORDER BY position"):
+                "'doi', json_extract(record, '$.doi'), 'returns', json_extract(record, '$.returns')) FROM works ORDER BY position"):
             identifiers.append(identifier)
             if identifier in wanted:
                 works[identifier] = json.loads(record)
     return identifiers, works
+
+
+def _returns(work: dict, routes: list[dict]) -> int:
+    counts = work.get('returns')
+    if isinstance(counts, dict) and counts:
+        return sum(n for n in counts.values() if type(n) is int and n > 0)
+    return len(routes)
 
 
 def _receipts(workspace: Path) -> dict[str, list[dict]]:
@@ -222,7 +229,7 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
                              studies=[i for i in review.get('related_study_ids') or [] if isinstance(i, str)]) if review else None
         routes_found = found.get(identifier, [])
         records.append(Record(id=identifier, citation=citation(works.get(identifier, {})), found_in=routes_found,
-                              duplicate_retrievals=max(len(routes_found) - 1, 0), screening=screening,
+                              duplicate_retrievals=max(_returns(works.get(identifier, {}), routes_found) - 1, 0), screening=screening,
                               retrieval=retrieval, full_text=full_text))
     unscreened = [i for i in identifiers if i not in touched]
     return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=len(identifiers) if identifiers else None,

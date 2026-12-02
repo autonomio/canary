@@ -2960,7 +2960,9 @@
         document.getElementById("prior-research").hidden = !questionResearch;
         document.getElementById("study-brief").hidden = !questionResearch;
         const publicResearch = v.corpus !== "local_text" && questionResearch;
-        document.getElementById("citation-selection-controls").hidden = !publicResearch;
+        document.getElementById("citation-selection-controls").hidden = !questionResearch;
+        const citationOption = [...(document.getElementById("f-selection").options || [])].find(o => o.value === "citation_graph");
+        if (citationOption) citationOption.disabled = v.corpus === "local_text";
         document.getElementById("additional-source-controls").hidden = !publicResearch;
         const count = document.getElementById("question-count");
         count.textContent = `${v.q.length.toLocaleString()} characters`;
@@ -3116,7 +3118,7 @@
           const v = formValues();
           const payload = buildLaunch(v.mode === "cycle" ? { ...v, corpus: "fresh", selection: "coverage",
             "study-brief": "", "protocol-author": "", registration: "", "research-state": "", continue_research: false } : { ...v, argv: "",
-            selection: v.corpus === "local_text" ? "coverage" : v.selection });
+            selection: v.corpus === "local_text" && v.selection === "citation_graph" ? "coverage" : v.selection });
           const spec = payload.spec || (payload.kind === "question" ? { question: payload.question,
             ...(payload.research_state ? { research_state: payload.research_state, continue_research: payload.continue_research } : {}) } : null);
           if (spec) {

@@ -436,7 +436,7 @@ def discover_query(workspace, root, http, index, query, state, pages, search_rou
             path = workspace / 'search-responses' / f'{query["id"]}-{state["pages"] + 1:04}.{extension}'
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(response.content)
-            returned = index.add_page(rows, query['id'], search_round)
+            returned = index.add_page(rows, query['id'], search_round, state['pages'] + 1)
             receipt.update(retrieved=returned, matched=matched)
             state.update(pages=state['pages'] + 1, cursor=next_cursor, matched=matched if matched is not None else state.get('matched'),
                          complete=next_cursor is None and not limitation, truncated=bool(next_cursor or limitation))

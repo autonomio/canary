@@ -323,8 +323,10 @@ searches returned, the unique records left after duplicates were merged and, for
 Canary screened, fetched or read, its citation, the searches that returned it, how many of
 those returns were duplicates, its screening decision with the time Canary first recorded it,
 its retrieval attempts and its full-text decision. Records never touched are listed by ID in
-`unscreened`; a screening decision recorded for one later moves it into `records` without a
-citation. Deferred records keep their decision. Each record's `final` decision names who made it:
+`unscreened`; a screening decision or software suggestion recorded for one later moves it into
+`records` without a citation and adds its entry to the screening section. Duplicate returns
+count every return of a record, including repeats within one page; importing the same page
+again does not add to them. Deferred records keep their decision. Each record's `final` decision names who made it:
 the research session, software alone, or a person from the decision history, and whether a
 person decided after a software suggestion. A software suggestion no one has decided yet is
 shown as pending. When the current decisions disagree, `final` has no decision and lists the
