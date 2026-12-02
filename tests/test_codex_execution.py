@@ -1226,9 +1226,10 @@ def test_terminal_native_stream_interruption_resumes_correction_with_staged_work
         assert recovery['native_error'] == {'code': 'other', 'message': interrupted['message'],
             'category': 'response_stream_interruption', 'same_run_retryable': True}
         run_dashboard(root, data, """
-assert.match(streamResumeHtml(graph), /Response stream interruptions · correction round 1/);
-assert.match(streamResumeHtml(graph), /Resumed the same native session on the same model and account/);
-assert.match(streamResumeHtml(graph), /idle timeout waiting for websocket/);
+const html=answerHtml(graph.run,graph);
+assert.match(html, /Response stream interruptions · correction round 1/);
+assert.match(html, /Resumed the same native session on the same model and account/);
+assert.match(html, /idle timeout waiting for websocket/);
 """)
     if outcome == 'recovered':
         assert graph['verification']['failure'] is None
