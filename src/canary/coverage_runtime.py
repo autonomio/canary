@@ -1284,16 +1284,19 @@ def _read_research_output(path, validator):
     if error is not None:
         return None, f"failed investigation schema validation at {error.json_path} ({error.validator})"
     summaries = output.get("executive_summary", [])
-    if any(not summary["claim_ids"] for summary in summaries):
-        return None, "had an executive summary paragraph without claim IDs"
     claims = {claim["id"] for claim in output.get("claims", [])}
     missing = {claim_id for summary in summaries for claim_id in summary["claim_ids"] if claim_id not in claims}
-    if missing:
-        return None, "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
+    summary_problem = None
+    if any(not summary["claim_ids"] for summary in summaries):
+        summary_problem = "had an executive summary paragraph without claim IDs"
+    elif missing:
+        summary_problem = "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
     unbound = [row["id"] for row in output.get("evidence", []) if not row["passage_ids"]]
     if unbound:
-        return None, "contained evidence without passage IDs " + ", ".join(unbound)
-    return output, None
+        return None, summary_problem or ("contained evidence without passage IDs " + ", ".join(unbound))
+    # Summary binding defects are scoped to their paragraphs. Keep the saved records
+    # available for omission checks even when the summary fails completion validation.
+    return output, summary_problem
 
 
 def _research_omission(saved, response):
@@ -1302,18 +1305,24 @@ def _research_omission(saved, response):
     for records, label, link_fields in (
         ("claims", "claim", ("evidence_ids", "study_result_ids")),
         ("evidence", "evidence", ("passage_ids", "premise_claim_ids")),
-        ("study_results", "study result", ()),
+        ("study_results", "study result", ("reference_ids",)),
         ("gaps", "gap", ("claim_ids", "evidence_ids")),
     ):
         returned = {row["id"]: row for row in response.get(records, [])}
         for row in saved.get(records, []):
             identifier = row["id"]
-            if identifier not in returned:
+            returned_row = returned.get(identifier)
+            if returned_row is None:
                 return f"{label} {identifier}"
             for field in link_fields:
-                if not set(returned[identifier].get(field, [])).issuperset(row.get(field, [])):
+                if not set(returned_row.get(field, [])).issuperset(row.get(field, [])):
                     links = field.removesuffix("_ids").replace("_", " ")
                     return f"{links} links on {label} {identifier}"
+            if records == "study_results":
+                for name, saved_field in row["fields"].items():
+                    returned_field = returned_row["fields"][name] or {}
+                    if saved_field and not set(returned_field.get("passage_ids", [])).issuperset(saved_field["passage_ids"]):
+                        return f"passage links on study result {identifier} field {name}"
     if protocol.clarification_request(saved) and not response.get("claims"):
         return "the saved clarification request"
     return None
@@ -1331,14 +1340,13 @@ def _complete_research(result_path, output_path, shape):
     if saved == response:
         return saved, None
     omission = _research_omission(saved, response) if saved is not None else None
+    saved_detail = f" The saved investigation {saved_problem}." if saved_problem else ""
     if omission:
-        return saved, f"Canary used the saved investigation because the final response omitted {omission}."
+        return saved, f"Canary used the saved investigation because the final response omitted {omission}.{saved_detail}"
     note = None
     if result_path.exists():
         immutable_bytes(result_path.with_name("research-saved-investigation.json"), result_path.read_bytes())
-        note = "Canary used the final research response and preserved the differing saved investigation."
-        if saved_problem:
-            note += f" The saved investigation {saved_problem}."
+        note = f"Canary used the final research response and preserved the differing saved investigation.{saved_detail}"
     write(result_path, response)
     return response, note
 
