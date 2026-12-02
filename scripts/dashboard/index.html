@@ -2039,6 +2039,51 @@
           <footer class="hint">Checklist adapted from <a href="https://www.prisma-statement.org/prisma-2020-checklist">PRISMA 2020</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>`;
       }
 
+      const METHODS_STAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
+      const METHODS_FIELD = /^([A-Z][^:]{1,40}): (.+)$/;
+
+      function methodsStampHtml(text) {
+        return esc(text).replace(METHODS_STAMP, stamp => {
+          const date = new Date(stamp);
+          return isNaN(date) ? stamp
+            : `<time datetime="${stamp}" title="${stamp}">${date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}</time>`;
+        });
+      }
+
+      function methodsValueHtml(value) {
+        let address;
+        try {
+          address = /^https:\/\//i.test(value) ? new URL(value) : null;
+        } catch {
+          address = null;
+        }
+        if (!address) return methodsStampHtml(value);
+        return `<details class="methods-url"><summary>${esc(address.host + address.pathname)}</summary><code>${esc(value)}</code></details>`;
+      }
+
+      function methodsTextHtml(text) {
+        const lines = String(text ?? "").split("\n").filter(line => line.trim());
+        if (lines.filter(line => METHODS_FIELD.test(line)).length < 2)
+          return lines.map(line => `<p class="review-prose">${methodsStampHtml(line)}</p>`).join("");
+        const html = [];
+        let fields = [];
+        const flush = () => {
+          if (fields.length) html.push(`<dl class="study-fields methods-fields">${fields.join("")}</dl>`);
+          fields = [];
+        };
+        for (const line of lines) {
+          const field = line.match(METHODS_FIELD);
+          if (field) {
+            fields.push(`<dt>${esc(field[1])}</dt><dd>${methodsValueHtml(field[2])}</dd>`);
+            continue;
+          }
+          flush();
+          html.push(`<p class="review-prose">${methodsStampHtml(line)}</p>`);
+        }
+        flush();
+        return html.join("");
+      }
+
       function methodsSectionHtml(section, key) {
         const groups = new Map();
         for (const row of section.entries || []) {
@@ -2049,7 +2094,7 @@
             ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">Read the evaluation</a>` : "";
           const passages = (row.passages || []).map(p =>
             `<blockquote>${esc(p.text)}<footer>${esc(p.source)}${p.warning ? ` · ${esc(p.warning)}` : ""}</footer></blockquote>`).join("");
-          groups.get(row.label).push(`<p class="review-prose">${esc(row.text)}</p>${evaluation}${passages}`);
+          groups.get(row.label).push(`${methodsTextHtml(row.text)}${evaluation}${passages}`);
         }
         const labels = [...groups.keys()];
         const fullPaper = labels.indexOf("Full-paper check"), screening = labels.indexOf("Screening instruction");
@@ -4051,9 +4096,16 @@
       return `<details class="coverage" data-detail="capacity-pauses-${esc(role)}"><summary>Model capacity pauses · ${esc(label(role))} · ${pauses.length} · ${esc(paused)} s</summary><p class="hint">Native Codex reported transient model capacity. Canary resumed the same native session on the same model and account after each completed pause; work committed before a pause was kept.</p>${pauses.map(x=>`<p>${esc(at(x.started_at))} · ${x.resumed ? `${esc(x.seconds)} s · resumed the same session` : x.ended_at ? `ended without resuming after ${esc(pauseSeconds(x))} s of a ${esc(x.seconds)} s pause` : `${esc(x.seconds)} s · waiting`}${x.native_error?.code ? ` · <code>${esc(x.native_error.code)}</code>` : ''}</p>`).join('')}</details>`;
     }).join('');
   }
+  function streamResumeHtml(d) {
+    return Object.entries(d.profile?.roles || {}).filter(([,r])=>r?.stream_resumes?.length).map(([role,r])=>{
+      const round=Number(role.split('_').at(-1));
+      return `<details class="coverage" data-detail="stream-resumes-${esc(role)}"><summary>Response stream interruptions · correction round ${esc(round)}</summary>
+        ${r.stream_resumes.map(x=>`<p>${x.resumed ? 'Resumed the same native session on the same model and account.' : 'The correction could not resume.'} ${esc(x.native_error.message || x.native_error.code || '')}</p>`).join('')}</details>`;
+    }).join('');
+  }
   function answerHtml(row,d) {
     const outputNote=d.profile?.roles?.research?.research_output_note;
-    const diagnostics=`${clarificationHtml(row,d)}${nativeErrorHtml(d)}${capacityPauseHtml(row,d)}${outputNote ? `<p class="hint">${esc(outputNote)}</p>` : ''}`;
+    const diagnostics=`${clarificationHtml(row,d)}${nativeErrorHtml(d)}${capacityPauseHtml(row,d)}${streamResumeHtml(d)}${outputNote ? `<p class="hint">${esc(outputNote)}</p>` : ''}`;
     const g=qaGraph(d), claims=(Array.isArray(g?.claims) ? g.claims : []).filter(c=>typeof c?.text==='string' && c.text.trim()), summaries=(Array.isArray(g?.executive_summary) ? g.executive_summary : []).filter(p=>typeof p==='string' ? p.trim() : typeof p?.text==='string' && p.text.trim());
     if (!claims.length && !summaries.length && !(g?.gaps?.length || g?.residue?.length || g?.contradictions?.length || g?.withheld_claims?.length)) return `${diagnostics}${d.startup_error ? `<details class="coverage" open><summary>Native worker diagnostic</summary><p>No native model thread was recorded.</p><pre class="search-query">${esc(d.startup_error)}</pre></details>` : ""}${acquisitionHtml(d)}${coverageAuditHtml(d)}${studyTableHtml(d.answer)}${peerReviewHtml(d,{claims:[],passages:[]})}<p>${esc(row.status === "cancelling" ? "Stopping research; committed evidence is preserved." : active(row) ? (cliResearch(d) ? "Reading selected sources from the saved corpus…" : "Building the search net and reading accessible full papers…") : "No grounded answer is available yet.")}</p>${(d.decisions || d.journal?.events)?.length ? `<details open><summary>Progress</summary>${(d.decisions || d.journal.events).slice(-4).map(e=>`<p>${esc(e.detail || e.event || "")}</p>`).join("")}</details>` : ""}`;
     const summary = summaries.length ? `<section class="answer-summary" aria-label="Executive summary">${summaries.map(p=>`<p>${esc(typeof p === "string" ? p : p.text)} <span class="finding-links">${(p.claim_ids || []).map(id=>qaButton("data-qa-claim",id,id)).join(" ")}</span>${!(p.claim_ids || []).length ? '<span role="alert">Provenance failure · summary has no recorded claim IDs</span>' : (p.claim_ids || []).some(id=>!(g.claims || []).some(c=>c.id===id)) ? '<span role="alert">Provenance failure · missing claim link</span>' : ''}</p>`).join("")}</section>` : "";

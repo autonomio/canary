@@ -619,6 +619,11 @@ def completion_retry_prompt(path, problem):
             'if the receipt still cannot be verified, Canary does not accept a final response from this session.\n')
 
 
+STREAM_RESUME_PROMPT = """The native response stream ended before the previous correction turn finished.
+Continue this correction in the same session using its saved inputs, staged files and completed tool results.
+Save the complete typed correction response using the instructions below, then return its completion receipt."""
+
+
 # The only input of a turn that resumes a session after transient model capacity.
 CAPACITY_RESUME_PROMPT = """Native Codex ended your previous turn because the selected model was at capacity. This is the same session, model and workspace.
 Continue the same task from your committed workspace files without repeating completed work, then return the final response the task requires.

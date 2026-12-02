@@ -14,7 +14,11 @@ class CitationLead(TypedDict):
     incoming_links: int
 
 
-class CitationLeads(TypedDict):
+class _RankingDate(TypedDict, total=False):
+    ranked_at: str
+
+
+class CitationLeads(_RankingDate):
     anchors: list[str]
     openalex_works: int
     works_with_references: int

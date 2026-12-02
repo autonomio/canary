@@ -79,7 +79,11 @@ def session_outputs(directory, role):
         '-stderr.log', '-invocation.json', '-receipt.json', '-active.json', '-incomplete-output.json',
         '-rejected-response.json', '-capacity-outputs.json', '-completion.json', '-completion-schema.json',
         '-rejected-completion.json', *('-' + name for name in RESTORED))
-    return {directory/(role+suffix) for suffix in suffixes}
+    outputs = {directory/(role+suffix) for suffix in suffixes}
+    if role == 'correction':
+        outputs.update(directory.glob('correction-interrupted-*-response.json'))
+        outputs.update(directory.glob('correction-interrupted-*-completion.json'))
+    return outputs
 
 
 def is_completion_receipt(path):

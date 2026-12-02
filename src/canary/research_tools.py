@@ -69,6 +69,7 @@ def _citation_pass(workspace, anchors=None):
                 if not anchors:
                     return None, screened
             result = rank(index.citation_records(), anchors, set(screened))
+        result['ranked_at'] = engine.now()
         engine.write(path, result)
         return result, screened
 
