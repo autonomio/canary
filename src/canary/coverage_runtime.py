@@ -673,7 +673,7 @@ def catalog(workspace):
 
 def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extract=None, transport=None, root=None):
     """Only explicitly selected works, concurrent failures contained, receipts committed individually."""
-    from .coverage_sources import PaperCopy, PublicationIdentityError
+    from .coverage_sources import PaperCopy, PublicationIdentityError, RetryablePublicDownloadError
     workspace = Path(workspace).resolve()
     ids = list(dict.fromkeys(ids))
     if not ids or any(not SOURCE_ID.fullmatch(identifier) for identifier in ids):
@@ -694,8 +694,17 @@ def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extra
         def one(identifier):
             path = workspace / "download-receipts" / (identifier + ".json")
             old = read(path)
-            if old and (old.get("reference") or not retry_failed):
+            if old and old.get("reference"):
                 return old
+            if old and not retry_failed:
+                if old.get("status") == "public_download_retryable":
+                    try:
+                        if datetime.fromisoformat(old["retry_not_before"]).timestamp() > time.time():
+                            return old
+                    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                        pass  # A missing or unreadable deadline must not strand this source.
+                elif old.get("public_timeout_seen") is not True:
+                    return old  # Older timeout receipts had no retry deadline.
             work, started = works[identifier], time.monotonic()
             receipt = {"work_id": identifier, "title": work.get("display_name"), "started_at": now(),
                        "fresh_download": not bool(local), "previous_run_body_used": False,
@@ -747,6 +756,15 @@ def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extra
                         reference.update({k: work[k] for k in ('adapter', 'source_kind', 'source_metadata', 'record_url')})
                         reference['full_text_status'] = 'record_requires_source_verification'
                     receipt.update(status="source_retrieved", reference=reference, url=url, bytes=len(raw))
+            except RetryablePublicDownloadError as error:
+                previous_delay = (old or {}).get("retry_delay_seconds")
+                delay = min(max(previous_delay * 2, 5), 60) if type(previous_delay) is int else 5
+                deadline = datetime.fromtimestamp(max(time.time() + delay, error.retry_not_before), timezone.utc).isoformat()
+                receipt.update(status="public_download_retryable", reason=str(error),
+                               public_timeout_seen=error.public_timeout_seen,
+                               retry_not_before=deadline, retry_delay_seconds=delay)
+                if error.publication_identity_reason:
+                    receipt["publication_identity_reason"] = error.publication_identity_reason
             except PublicationIdentityError as error:
                 receipt.update(status="publication_identity_unverified", reason=str(error),
                                public_timeout_seen=error.public_timeout_seen)

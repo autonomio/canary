@@ -265,6 +265,7 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
                 if not flagged or round_index == manifest['max_correction_rounds']:
                     break
             next_round = round_index + 1
+            correction_input_path = workspace/'rounds'/f'{next_round:03d}'/'correction-input.json'
             if resume_phase != ('correction', next_round):
                 manifest.update(status='correcting', correction_round=next_round)
                 engine.write(workspace/'run.json', manifest)
@@ -272,11 +273,12 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
                 correction_input = {'question': manifest['question'], 'claim_ids': flagged, 'payload': agent_payload(payload),
                     'claim_checks': audit['claim_checks'], 'findings': audit.get('findings', []),
                     'claim_review_checks': payload.get('claim_review_checks', [])}
-                engine.write(workspace/'rounds'/f'{next_round:03d}'/'correction-input.json', correction_input)
+                engine.write(correction_input_path, correction_input)
             else:
+                flagged = engine.read(correction_input_path)['claim_ids']
                 passages = source_passages(workspace)
             response, receipt = execute('correction', next_round, protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT,
-                protocol.correction_prompt(manifest['question'], command, next_round), corrections.schema())
+                protocol.correction_prompt(manifest['question'], command, next_round), corrections.schema(len(flagged)))
             attempt = response
             engine.check_cancelled()
             engine.wait_for_tools(os.environ.get('RUN_KEY'))
