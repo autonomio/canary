@@ -532,11 +532,11 @@ test("methods appendix shows the saved claim beside its quotation", async () => 
   route();
   await respond(200, {question:"Lake water", sections:[{title:"Claims and supporting passages",
     entries:[{label:"C1", text:"Recorded claim", passages:[{source:"p1", text:"First quotation", warning:"Unverified <quotation>"},
-      {source:"p2", text:"A <measurement>"}]}]}]},
+      {source:"p2", text:"A <measurement>", document:"W1, accepted manuscript in Europe PMC, read from europepmc.org/a"}]}]}]},
     "/api/runs/lake/prisma/methods");
   assert.doesNotMatch(elements.get("checklist-content").innerHTML, /Lake water/);
   assert.match(elements.get("checklist-content").innerHTML, /First quotation<footer>p1 · Unverified &lt;quotation&gt;<\/footer>/);
-  assert.match(elements.get("checklist-content").innerHTML, /A &lt;measurement&gt;<footer>p2<\/footer>/);
+  assert.match(elements.get("checklist-content").innerHTML, /A &lt;measurement&gt;<footer>p2 · W1, accepted manuscript in Europe PMC, read from europepmc.org\/a<\/footer>/);
   assert.equal(elements.get("prisma-methods").attrs["aria-current"], "page");
   location.hash = elements.get("prisma-checklist").href;
   route();

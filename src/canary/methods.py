@@ -9,10 +9,12 @@ from urllib.parse import parse_qsl, urlsplit
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
 from .record_flow import Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record
+from .report_links import Report, describe, reports as linked_reports
 
 
 class _PassageWarning(TypedDict, total=False):
     warning: str
+    document: str
 
 
 class Passage(_PassageWarning):
@@ -37,6 +39,7 @@ class _ProtocolRecord(TypedDict, total=False):
     protocol_versions: list[dict]
     records: Ledger
     flow: Flow
+    reports: dict[str, Report]
 
 
 class Appendix(_ProtocolRecord):
@@ -314,9 +317,34 @@ def flow_entries(counts: Flow) -> list[Entry]:
     return result
 
 
-def claim_entries(graph: dict) -> list[Entry]:
-    """Pair claims with the passages cited in the saved answer."""
+def report_entries(linked: dict[str, Report]) -> list[Entry]:
+    """Name each report's database record, the copy read and the studies it was matched to."""
+    result = []
+    for identifier, report in linked.items():
+        copy = report['copy']
+        lines = [f"Database record: {copy['record'] or 'not recorded'}", f"Copy read: {describe(copy)}"]
+        if copy['body_sha256']:
+            lines.append(f"File SHA-256: {copy['body_sha256']}")
+        if copy['text_sha256']:
+            lines.append(f"Text SHA-256: {copy['text_sha256']}")
+        lines.extend(f"Study {link['study_id']}: match {link['match'] or 'not stated'}" + (f". {link['basis']}" if link['basis'] else '')
+                     for link in report['studies'])
+        if not report['studies']:
+            lines.append('No study was recorded for this report.')
+        if report['registry_status']:
+            lines.append(f"Registry status: {report['registry_status']}" + (', still under way' if report['ongoing'] else ''))
+        result.append(entry(f'{identifier} · report read', '\n'.join(lines)))
+    registered = [i for i, report in linked.items() if report['registry_status']]
+    if registered:
+        ongoing = [i for i in registered if linked[i]['ongoing']]
+        result.insert(0, entry('Ongoing registry studies', ', '.join(ongoing) + '.' if ongoing else 'None of the registry records reported a study still under way.'))
+    return result
+
+
+def claim_entries(graph: dict, linked: dict[str, Report] | None = None) -> list[Entry]:
+    """Pair claims with the passages cited in the saved answer, and name the copy each passage came from."""
     evidence = {e['id']: e for e in rows(graph.get('evidence')) if e.get('id') and e.get('quote') and not e.get('navigation_id')}
+    owners = {p['id']: p.get('source_id') for p in rows(graph.get('passages')) if isinstance(p.get('id'), str)}
     claims = []
     for claim in rows(graph.get('claims')):
         passages: list[Passage] = []
@@ -326,6 +354,9 @@ def claim_entries(graph: dict) -> list[Entry]:
                 passage = Passage(source=record.get('paragraph_id') or 'Source unknown', text=record['quote'])
                 if record.get('anchored') is False:
                     passage['warning'] = 'Canary could not verify this quotation against the saved source text.'
+                read = (linked or {}).get(owners.get(record.get('paragraph_id')))
+                if read is not None:
+                    passage['document'] = describe(read['copy'])
                 passages.append(passage)
         missing = any(k not in evidence for k in strings(claim.get('evidence_ids')))
         text = claim.get('text') or 'Claim text was not recorded.'
@@ -932,9 +963,10 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
     accounted = ledger(workspace, selection, rows((view.get('paper_selection') or {}).get('reviewed_papers')),
                        sum(row['retrieved'] for row in attempted if type(row['retrieved']) is int) if attempted else None,
                        any(row['retrieved_partial'] or type(row['retrieved']) is not int for row in attempted))
+    linked = linked_reports(graph)
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows,
-                records=accounted,
+                records=accounted, reports=linked,
                 sections=([dict(title='Limits of the saved record', entries=missing)] if missing else []) +
                          protocol_sections +
                          [dict(title='Current eligibility' if len(versions) > 1 else 'Eligibility',
@@ -944,7 +976,8 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                           dict(title='Full-text outcomes', entries=outcome_entries(accounted)),
                           dict(title='Reviewer roles', entries=role_entries(view, selection)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
-                          dict(title='Claims and supporting passages', entries=claim_entries(graph))])
+                          dict(title='Reports and studies', entries=report_entries(linked)),
+                          dict(title='Claims and supporting passages', entries=claim_entries(graph, linked))])
 
 
 def recited(appendix: Appendix, kept: dict | None) -> Appendix:

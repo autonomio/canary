@@ -367,6 +367,15 @@ resumed after (`budget_stops`). The **Record flow** section says what remained a
 dashboard draws the flow above the appendix, and the **Record flow** section states the same
 counts and each search cut-off.
 
+The appendix's `reports` field keeps each report Canary read apart from its database record
+and its study. For each report it gives the database record, the copy read (its address, the
+record location it matches with that location's version and host, or that it matches none of
+them, and the hashes of its file and text), the studies the report was matched to with each
+match's status and basis, and, for a trial registry record, the registry's recruitment status.
+**Reports and studies** lists the same, and names registry studies still under way. Each
+quotation under **Claims and supporting passages** carries `document`, naming the copy it was
+read from.
+
 **Reviewer roles** names who or what screened the records, checked the full reports,
 extracted data and assessed bias, and whether anyone tried to confirm missing data with
 study authors. To record a person's part in one of these steps, submit a review decision
