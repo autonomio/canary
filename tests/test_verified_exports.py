@@ -14,7 +14,7 @@ from test_research_bundle import api
 from test_coverage_evidence_ui import run_dashboard
 
 
-def finish(workspace, *, independent=True, low=True, uncertainty_review=None):
+def finish(workspace, *, independent=True, low=True, uncertainty_review=None, evidence_check=None):
     payload,_ = prepared(workspace)
     raw=engine.read(workspace/'investigation.json')
     raw['claims'][0].update(kind='reported_finding',study_result_ids=['S1'])
@@ -29,6 +29,8 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None):
     payload=engine.bind_payload(workspace)
     review=audit_for(payload)
     review['evidence_checks'][0]['assessment']='independent' if independent else 'same_study_family'
+    if evidence_check is not None:
+        review['evidence_checks'][0].update(evidence_check)
     if uncertainty_review is not None:
         review['claim_checks'][0]['uncertainty_review'] = uncertainty_review
     bound=audit_validation.bind(payload,review)
@@ -83,6 +85,59 @@ def test_same_study_family_and_unknown_independence_keep_the_uncertainty_floor(t
     assert result['claims'][0]['uncertainty']=='medium'
     assert not result['evidence'][0]['independent']
     assert result['method_metadata']['evidence_independence']['e1']['assessment']=='same_study_family'
+
+
+@pytest.mark.parametrize('assessment', ['invalid', 'unknown'])
+def test_supported_claim_exports_when_independence_assessment_lacks_basis(api, tmp_path, capsys, assessment):
+    from canary import bundle_encoding, cli, runs
+
+    server, client, _ = api
+    workspace = tmp_path / 'independence'
+    workspace.mkdir()
+    reported_reason = 'The source does not establish cohort ancestry.'
+    evidence_check = {'family_basis': '', 'reason': reported_reason,
+                      'assessment': 'independent' if assessment == 'invalid' else 'unknown'}
+    final, _ = finish(workspace, evidence_check=evidence_check)
+    bound = final['independent_audit']
+    basis = corrections.audit_basis(final)
+    check = bound['claim_checks'][0]
+    assert check['assessment'] == 'supported'
+    assert audit_validation.current(basis, basis['claims'][0], check)
+    assert corrections.targets(basis, bound) == []
+    assert [claim['id'] for claim in final['claims']] == ['C1']
+    assert not final['withheld_claims']
+
+    runs.register_start('independence', 'Synthetic study', '', kind='question', bundle=str(workspace),
+                        status='done', path=server.RequestHandlerClass.supervisor.registry)
+    contract = client.get('/openapi.json').raise_for_status().json()
+    response = client.get('/api/runs/independence/research').raise_for_status().json()
+    jsonschema.validate(response, mcp_server.tool_catalog(contract)['canary_research']['tool'].outputSchema)
+    graph = response['research']['answer']
+    assert cli.main(['bundle', 'independence', '--port', str(server.server_port)]) == 0
+    cli_graph = json.loads(capsys.readouterr().out)['research']['answer']
+    assert cli_graph['evidence_independence'] == graph['evidence_independence']
+    issue = 'Independence lacks inspected source/family basis'
+    independence = graph['evidence_independence'][0]
+    assert (independence['evidence_id'], independence['assessment']) == ('E1', 'unknown')
+    expected_issue = issue if assessment == 'invalid' else None
+    assert independence.get('validation_issue') == expected_issue
+    report_reason = expected_issue or reported_reason
+    assert f'Evidence E1 · unknown. {report_reason}' in (workspace / 'answer.md').read_text(encoding='utf-8')
+    run_dashboard(tmp_path, graph, r"""
+assert.match(evidenceIndependenceHtml(graph), /E1 · unknown/);
+assert.match(evidenceIndependenceHtml(graph), /The source does not establish cohort ancestry/);
+assert.ok(evidenceIndependenceHtml(graph).includes(
+  graph.evidence_independence[0].validation_issue || graph.evidence_independence[0].reason));
+assert.match(evidenceIndependenceHtml(graph), /Claims of independent replication require verified study families/);
+""")
+
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    exported = client.get(f'/api/runs/independence/exports/{connector}').raise_for_status().json()
+    result = bundle_encoding.expand(exported)
+    assert result['claims'][0]['uncertainty'] == 'medium'
+    assert result['evidence'][0]['independent'] is False
+    exported_check = result['method_metadata']['evidence_independence']['e1']
+    assert (exported_check['assessment'], exported_check.get('validation_issue')) == ('unknown', expected_issue)
 
 
 def link(source,target,kind='dependency'):

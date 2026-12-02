@@ -1100,14 +1100,14 @@ def stop_here():
 if stall == 'audit-binding':
     audit_validation.bind = lambda *args, **kwargs: stop_here()
 elif stall == 'correction-inputs':
-    checked = correction_runtime.changed_inputs
-    def changed_inputs(path, before, role, number, records):
-        if role == 'correction':
+    checked = correction_runtime.input_changes
+    def input_changes(path, before, number, *, correction=False):
+        if correction:
             (workspace / 'papers/W1.txt').write_text('Synthetic unaudited replacement.')
             (workspace / 'passages/not-audited.jsonl').write_text('Synthetic malformed record.')
             stop_here()
-        return checked(path, before, role, number, records)
-    correction_runtime.changed_inputs = changed_inputs
+        return checked(path, before, number, correction=correction)
+    correction_runtime.input_changes = input_changes
 elif stall == 'sealing':
     seal = research_bundle._seal
     def seal_or_stall(path, state):
