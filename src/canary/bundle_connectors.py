@@ -319,6 +319,7 @@ def verified_export(result, payload):
     empty_reason = verification.get('claim_graph', {}).get('empty_reason')
     if empty_reason:
         result['result']['limitations'].append(empty_reason)
+    result['result']['limitations'].extend(verification.get('summary_notes', []))
     result['result']['limitations'].extend(
         ['Run-level audit finding (material; names no current claim, so no claim was withheld for it): ' + str(f.get('description', ''))
          for f in verification.get('run_findings', [])]

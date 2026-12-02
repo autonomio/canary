@@ -9,7 +9,7 @@ import pytest
 
 from canary import (audit_validation, bundle_connectors, compact_bundle, correction_runtime, corrections, coverage_export,
     coverage_runtime as engine, research_bundle, revision_artifacts, mcp_server)
-from test_corrections import prepared, audit_for
+from test_corrections import audit_for, prepared, response, two_claims
 from test_research_bundle import api
 from test_coverage_evidence_ui import run_dashboard
 
@@ -42,6 +42,121 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None, ev
     engine.write(workspace/'run.json',run)
     coverage_export.export_bundle(workspace);research_bundle.seal(workspace)
     return final,original
+
+
+@pytest.mark.parametrize('ending', [
+    'deadline', 'structured-result-failure', 'rejected-response', 'all-paragraphs-supported',
+    'stopped-without-summary', 'all-paragraphs-withheld', 'corrected-summary', 'audited-fallback',
+    'reused-claim-id', 'bad-binding',
+])
+def test_export_projects_summary_with_its_audited_claims(api, tmp_path, monkeypatch, capsys, ending):
+    from canary import bundle_encoding, cli, runs
+
+    server, client, _ = api
+    workspace = tmp_path / 'summary'
+    workspace.mkdir()
+    corrected = ending in ('corrected-summary', 'audited-fallback', 'reused-claim-id', 'all-paragraphs-withheld')
+    only_mixed = ending in ('stopped-without-summary', 'all-paragraphs-withheld')
+    _, manifest, flagged = two_claims(workspace, rounds=0 if ending == 'bad-binding' else 1)
+    original = {'text': 'Original supported paragraph.', 'claim_ids': ['C2']}
+    second = {'text': 'Another supported paragraph.', 'claim_ids': ['C2']}
+    mixed = {'text': 'Mixed paragraph to omit.', 'claim_ids': ['C2', 'C1']}
+    replacement = {'text': 'Corrected supported paragraph.', 'claim_ids': ['C2']}
+    raw = engine.read(workspace / 'investigation.json')
+    raw['executive_summary'] = [mixed] if only_mixed else [original, mixed, second]
+    if ending == 'all-paragraphs-supported':
+        raw['executive_summary'] = [original, second]
+    if ending == 'bad-binding':
+        raw['executive_summary'].append({'text': 'Broken paragraph to omit.', 'claim_ids': ['missing']})
+    engine.write(workspace / 'investigation.json', raw)
+    subject = engine.bind_payload(workspace)
+    proposal = response(subject, 'withdraw')
+    proposal['investigation']['claims'] = [deepcopy(subject['claims'][1])]
+    if ending == 'corrected-summary':
+        proposal['investigation']['executive_summary'] = [replacement]
+    if ending == 'reused-claim-id':
+        proposal['investigation']['claims'][0]['text'] = 'A different supported claim under the same ID.'
+        proposal['responses'].append(dict(proposal['responses'][0], claim_id='C2', action='revise',
+                                          replacement_claim_ids=['C2']))
+
+    def scientific(workspace, role, *args, round_index, **kwargs):
+        if role == 'audit':
+            return (flagged if round_index == 0 else audit_for(engine.read(workspace / 'audit-input.json'))), {}
+        if corrected:
+            return proposal, {}
+        if ending == 'structured-result-failure':
+            raise RuntimeError('Research session failed to produce structured final research')
+        if ending == 'rejected-response':
+            invalid = deepcopy(proposal)
+            invalid['investigation']['executive_summary'] = [mixed]
+            return invalid, {}
+        raise RuntimeError('Correction reached its deadline.')
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(workspace, subject, manifest, 'tools', 'synthetic')
+    engine.record_verified_result(workspace, final, manifest)
+    engine.write(workspace / 'run.json', manifest)
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    supervisor = server.RequestHandlerClass.supervisor
+    runs.register_start('summary', 'Synthetic summary', '', kind='question',
+                        bundle=str(workspace), status='done', path=supervisor.registry)
+
+    expected = [original, second]
+    if ending == 'corrected-summary':
+        expected = [replacement]
+    if only_mixed or ending == 'reused-claim-id':
+        expected = []
+    assert [claim['id'] for claim in final['claims']] == ['C2']
+    assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
+    assert final['executive_summary'] == expected
+    verification = final['verification']
+    notes = verification.get('summary_notes', [])
+    if corrected:
+        assert verification['failure'] is None
+        assert manifest['status'] == 'complete'
+    else:
+        assert manifest['status'] == 'partial'
+        if ending != 'bad-binding':
+            assert verification['stopped']['audit_round'] == 0
+    if ending in ('corrected-summary', 'all-paragraphs-supported'):
+        assert notes == []
+    else:
+        index = 1 if only_mixed else 2
+        assert any(f'Summary paragraph {index} (audit round 0) omitted.' in note and 'C1' in note for note in notes)
+    if ending == 'audited-fallback':
+        assert any('Using summary paragraphs from audit round 0' in note for note in notes)
+    if not expected:
+        assert notes[-1] == 'Answer pending. No summary paragraph rests only on supported claims.'
+    if ending == 'bad-binding':
+        assert any('Summary paragraph 4' in note and 'missing' in note for note in notes)
+
+    api_path = '/api/runs/summary'
+    contract = client.get('/openapi.json').raise_for_status().json()
+    response_body = client.get(api_path + '/research').raise_for_status().json()
+    jsonschema.validate(response_body, mcp_server.tool_catalog(contract)['canary_research']['tool'].outputSchema)
+    graph = response_body['research']['answer']
+    assert graph['executive_summary'] == expected
+    assert graph['verification'].get('summary_notes', []) == notes
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    exported = bundle_encoding.expand(client.get(f'{api_path}/exports/{connector}').raise_for_status().json())
+    assert len(exported['claims']) == 1
+    assert all(note in exported['result']['limitations'] for note in notes)
+    if expected:
+        assert exported['result']['summary'] == '\n\n'.join(row['text'] for row in expected)
+    else:
+        assert exported['result']['summary'].startswith('Saved Canary research bundle')
+    report = coverage_export.render_markdown(graph)
+    assert all(note in report for note in notes)
+    if ending == 'audited-fallback':
+        assert cli.main(['bundle', 'summary', '--port', str(server.server_port)]) == 0
+        assert json.loads(capsys.readouterr().out)['research']['answer']['executive_summary'] == expected
+    run_dashboard(tmp_path, graph, """
+const html = answerHtml({status:'partial'}, {answer:graph});
+for (const paragraph of graph.executive_summary) assert.ok(html.includes(paragraph.text));
+for (const note of graph.verification.summary_notes || []) assert.ok(html.includes(note));
+assert.doesNotMatch(html, /Mixed paragraph to omit|Broken paragraph to omit/);
+""")
 
 
 def test_v4_preserves_audited_class_independence_low_uncertainty_and_typed_results(tmp_path):

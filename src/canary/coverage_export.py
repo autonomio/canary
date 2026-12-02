@@ -239,6 +239,8 @@ def render_markdown(graph: dict):
             lines.extend([f"Excluded {link['kind']} {link['from_claim_id']} → {link['to_claim_id']} ({', '.join(details)}).", ""])
         for finding in _rows(verification.get("run_findings")):
             lines.extend(["Run-level audit finding (material; names no current claim): " + str(finding.get("description", "")), ""])
+    for note in verification.get("summary_notes", []):
+        lines.extend([note, ""])
     for summary_index, summary in enumerate(graph.get("executive_summary", []), 1):
         if isinstance(summary, str):
             lines.extend([summary, ""])
