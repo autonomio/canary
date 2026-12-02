@@ -1955,7 +1955,7 @@
         const c=b.contribution, mb=x=>(x/1000000).toFixed(2);
         if (!c || !Number.isFinite(c.bytes) || !Number.isFinite(c.limit_bytes)) return '';
         if (c.within_limit) return `<p class="hint">Resolvent contribution · ${mb(c.bytes)} MB of the ${mb(c.limit_bytes)} MB (10 MiB) file limit</p>`;
-        if (c.part_count) return `<p class="hint" data-qa="export-parts">${mb(c.bytes)} MB export · ${esc(c.part_count)} parts, each within the ${mb(c.limit_bytes)} MB (10 MiB) limit. Download the manifest and all parts to verify and reconstruct the complete export. The reassembled file keeps its original size.</p>`;
+        if (c.part_count) return `<p class="hint" data-qa="export-parts">${mb(c.bytes)} MB export · ${esc(c.part_count)} parts, each within the ${mb(c.limit_bytes)} MB (10 MiB) limit. Verify the reassembled file against the SHA-256 in the manifest. If verification fails, download a fresh manifest and all parts.</p>`;
         return `<div class="notice" data-qa="contribution-too-large">The Resolvent contribution would be ${mb(c.bytes)} MB, above the ${mb(c.limit_bytes)} MB (10 MiB) file limit Resolvent accepts. Canary does not export it. The retained bundle keeps all research and its verification record; download the archive below.</div>`;
       }
       function studyBriefHtml(spec) {
