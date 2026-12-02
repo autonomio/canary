@@ -178,6 +178,9 @@ def schemas():
         'accepted as returned. Otherwise the response failed the checks verification applies; problem names every failure, the '
         'rejected response is kept as correction-rejected-response.json with this SHA-256, and the same session got one retry '
         '(resumed is true once that turn started). A response still invalid after it fails the correction round.')
+    receipt['properties']['writable_output_directory'] = dict(S, description=(
+        'Configured verification output directory relative to the run. The native session can read frozen inputs '
+        'and write within this directory. Absent for research and historical receipts.'))
     receipt['properties']['completion']['description'] = ('How the final response was accepted. The session saves its '
         'result at file and returns only a receipt naming that file and its SHA-256. kind receipt: Canary accepted the saved '
         'bytes because the hash matched and the JSON matched the role schema; sha256 is their hash. kind response: the '
@@ -288,7 +291,7 @@ def schemas():
                 description='Present when verification stopped (failure is set): the phase and round that stopped, and the '
                     'round of the last completed audit. Active claims are only those that audit passed, unchanged since; '
                     'audit_round null means no audit completed, so every claim is withheld. changed_inputs lists protected '
-                    'inputs the stopped session rewrote, removed or added (workspace paths). inputs_restored is true '
+                    'inputs rewritten, removed or added (workspace paths). The list does not identify a writer. inputs_restored is true '
                     'when the correction was rejected and Canary verified restoration of those inputs. Changes '
                     'without verified restoration withhold every claim.'),
             'run_findings':dict(arr(obj({'id':S,'severity':S,'description':S,'claim_ids':arr(S),

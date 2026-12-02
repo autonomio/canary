@@ -423,7 +423,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
                     # The audit sees findings and source facts, never correction responses/reasoning.
                     feedback = {'claim_checks': audit.get('claim_checks', []), 'findings': audit.get('findings', [])}
                     engine.write(directory / 'audit-feedback.json', feedback if round_index else {})
-                prompt = protocol.audit_round_prompt(protocol.audit_prompt(manifest['question'], command), round_index)
+                prompt = protocol.audit_prompt(manifest['question'], command, round_index=round_index)
                 prompt += (f'\nFor this round, prior source findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
                     'Recheck every current claim and shared scientific record against original sources. '
                     'Do not inspect correction-input.json, correction responses, researcher transcripts or other round files.\n')
@@ -446,7 +446,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
                 (changed, restored), checked = changed_inputs(workspace, before, 'audit', round_index, records), True
                 restored_records.extend(restored)
                 if changed:
-                    raise ValueError('Read-only audit changed protected scientific inputs')
+                    raise ValueError('Protected scientific inputs changed during audit')
                 finalization.cursor('audit_binding', round_index)
                 passages = source_passages(workspace)
                 bound = audit_validation.bind(payload, raw, passages=passages)
@@ -486,7 +486,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
                 protocol.correction_prompt(manifest['question'], command, next_round, from_checkpoint=from_checkpoint),
                 corrections.schema(len(flagged)))
             if changed:
-                raise ValueError('Correction changed protected inputs instead of returning a typed revision')
+                raise ValueError('Protected scientific inputs changed during correction')
             finalization.cursor('correction_binding', next_round)
             proposed, removed = corrections.apply(dict(payload, canonical_passage_ids=[p['id'] for p in passages]), audit, response)
             corrected = engine.bind_payload(workspace, investigation=proposed, record_edition=True)

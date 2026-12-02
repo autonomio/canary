@@ -488,10 +488,12 @@ def test_a_rejected_correction_restores_protected_inputs_and_keeps_audited_claim
     assert graph['withheld_claims'][0]['reason'] == withheld['reason']
     jsonschema.validate(graph['verification'], api_contract.schemas()['VerificationSummary'])
     message = corrections.stopped_text(graph['verification'])
-    assert f"It changed protected inputs ({', '.join(paths)}). Canary restored them and rejected the round." in message
+    assert (f"Protected inputs changed ({', '.join(paths)}). The writer is unverified. "
+            'Canary restored them and rejected the round.') in message
     assert message in (tmp_path/'answer.md').read_text()
     run_dashboard(tmp_path, graph, """
 const html=verificationHtml(graph);
+assert.match(html,/The writer is unverified/);
 assert.match(html,/Canary restored them and rejected the round/);
 assert.match(html,/Only claims audit round 0 passed/);
 assert.doesNotMatch(html,/every claim was withheld/);
@@ -535,6 +537,27 @@ def test_capacity_pause_and_correction_rollback_preserve_the_last_audit(tmp_path
     assert final['verification']['stopped']['changed_inputs'] == ['references.json']
     assert final['verification']['stopped']['inputs_restored'] is True
     assert references.read_bytes() == original
+
+
+def test_a_valid_audit_is_withheld_if_selection_bytes_change(tmp_path, monkeypatch):
+    payload, manifest = prepared(tmp_path, rounds=0)
+
+    def scientific(workspace, role, *args, **kwargs):
+        selection = workspace/'selection.json'
+        selection.write_text(json.dumps(engine.read(selection)))
+        return audit_for(payload), {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
+    assert final['claims'] == []
+    assert final['verification']['stopped']['changed_inputs'] == ['selection.json']
+    assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
+    assert not (tmp_path/'rounds/000/audit-bound.json').exists()
+    coverage_export.export_bundle(tmp_path)
+    run_dashboard(tmp_path, engine.read(tmp_path/'answer.json'), '''
+const html = verificationHtml(graph);
+assert.ok(html.includes('Protected inputs changed (selection.json). The writer is unverified.'));
+''')
 
 
 @pytest.mark.parametrize('change', ['rewrote', 'added', 'removed', 'linked', 'rewrote_then_failed', 'audit_rewrote',
@@ -819,7 +842,7 @@ def test_added_scientific_files_are_rejected_and_failed_attempts_are_retained(tm
     monkeypatch.setattr(engine, 'scientific_session', scientific)
     final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
     assert not final['claims']
-    assert 'protected' in final['verification']['failure']
+    assert final['verification']['failure'] == f'ValueError: Protected scientific inputs changed during {role}'
     number = 0 if role == 'audit' else 1
     from canary import revision_artifacts
     artifact = revision_artifacts.read(final, number, role)
@@ -862,7 +885,7 @@ class ScriptedAudit:
     def start(self, prompt):
         # Supported verdicts for every claim; none may become active after a dead session.
         verdicts = audit_for(engine.read(self.output.parents[2]/'audit-input.json'))
-        if 'partial' in self.writes: engine.write(self.output.parent/'audit.json', dict(verdicts, audit_complete=False))
+        if 'partial' in self.writes: engine.write(self.output.parent/'audit-work'/'audit.json', dict(verdicts, audit_complete=False))
         if 'final' in self.writes: engine.write(self.output, verdicts)
 
     def __iter__(self):

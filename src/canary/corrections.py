@@ -289,9 +289,10 @@ def stopped_text(verification):
             f"Only claims audit round {stopped['audit_round']} passed, unchanged since, stay active; every other claim was withheld.")
     if changed:
         if stopped.get('inputs_restored'):
-            kept = f"It changed protected inputs ({', '.join(changed)}). Canary restored them and rejected the round. " + kept
+            kept = (f"Protected inputs changed ({', '.join(changed)}). The writer is unverified. "
+                    'Canary restored them and rejected the round. ' + kept)
         else:
-            kept = "It changed protected inputs (" + listed(changed) + "), so every claim was withheld."
+            kept = f"Protected inputs changed ({listed(changed)}). The writer is unverified. Every claim was withheld."
     return (f"Verification stopped: {verification['failure']}. {stopped['kind'].capitalize()} round {stopped['round']} "
             f"did not finish. {kept} Working sources are kept.")
 

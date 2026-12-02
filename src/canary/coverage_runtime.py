@@ -33,7 +33,7 @@ from jsonschema import Draft202012Validator
 from .methods_search import paper_address, request_address
 from .api_client import endpoint
 from .codex_auth import AuthError
-from .codex_execution import DEFAULT_CORRECTION_SECONDS, ContinuationError
+from .codex_execution import DEFAULT_CORRECTION_SECONDS, ContinuationError, verification_cli_options
 
 from .claim_uncertainty import unassessed as unassessed_uncertainty
 from . import coverage_protocol as protocol
@@ -1145,7 +1145,7 @@ def native_error(thread_id, codex_home, *, phase=None):
                                   (category == "response_stream_interruption" and phase == "correction")}
 
 
-def command_line(executable, model, effort, workspace, shape, output, *, store=None, resume_thread_id=None):
+def command_line(executable, model, effort, workspace, shape, output, *, store=None, resume_thread_id=None, writable_output_directory=None):
     from .codex_auth import credential_store
     store = credential_store(store or os.environ.get('CANARY_CODEX_CREDENTIALS_STORE', 'file'))
     command = [executable, "exec", "--ignore-user-config",
@@ -1153,14 +1153,16 @@ def command_line(executable, model, effort, workspace, shape, output, *, store=N
         "-m", model, "-c", f'model_reasoning_effort="{effort}"', "-c", "agents.enabled=false",
         "-c", "features.memories=false", "-c", "features.plugins=false", "-c", "features.apps=false",
         "-c", 'web_search="disabled"', "--skip-git-repo-check", "--json",
-        "-c", 'sandbox_workspace_write.network_access=true',
-        "--approve-for-me", "--output-schema", str(shape), "-o", str(output)]
-    # Exec options precede its resume subcommand; retain the same isolation policy.
+        "--output-schema", str(shape), "-o", str(output)]
+    approvals = []
+    if writable_output_directory is None:
+        command.extend(["-c", 'sandbox_workspace_write.network_access=true'])
+        approvals = ["--approve-for-me"]
+    else:
+        command.extend(verification_cli_options(writable_output_directory))
     if resume_thread_id:
-        # Resume has its own schema/output arguments; approval mode belongs to exec.
-        command.remove("--approve-for-me")
-        return [executable, "exec", "--approve-for-me", "resume", *command[2:], resume_thread_id, "-"]
-    return command + ["-"]
+        return [executable, "exec", *approvals, "resume", *command[2:], resume_thread_id, "-"]
+    return command + approvals + ["-"]
 
 
 def refresh_committed_progress(workspace, role, model, effort, thread_id, started, elapsed, *, finished=False, codex_home=None, execution=None, progress_state=None, previous_usage=None):
@@ -1412,13 +1414,22 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         review=None, correction=None, prior=None, continuation_receipt=None):
     prior = prior or {}
     session = None
+    workspace = workspace.resolve()
     directory = workspace if round_index is None else workspace / "rounds" / f"{round_index:03d}"
+    saved_path = None if role == "research" else workspace / protocol.verification_output(role, round_index)
+    writable = saved_path.parent if saved_path is not None else None
+    if writable is not None and directory.resolve() != directory:
+        raise ValueError("Verification round must be inside the run directory")
     directory.mkdir(parents=True, exist_ok=True)
+    if writable is not None:
+        if writable.is_symlink():
+            raise ValueError("Verification output directory must be inside the round directory")
+        writable.mkdir(exist_ok=bool(prior))
     result_name = "investigation.json" if role == "research" else role + ".json"
     result_path = directory / result_name
-    # The session saves its result at result_path and its final response is only a receipt naming that file
-    # and its SHA-256, so the response stays small however large the result is.
-    relative = result_path.relative_to(workspace).as_posix()
+    # The native role saves to its writable directory and returns a receipt for those bytes.
+    native_result_path = saved_path if saved_path is not None else result_path
+    relative = native_result_path.relative_to(workspace).as_posix()
     completion_path = directory / (role + "-completion.json")
     completion_schema_path = directory / (role + "-completion-schema.json")
     completion_shape = protocol.completion_schema(relative)
@@ -1442,9 +1453,11 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             context = execution.context(stop=correction.stopped) if correction is not None else execution.context()
             executable = context['CANARY_CODEX_EXECUTABLE']
             command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
-                                   store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id)
+                                   store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id,
+                                   writable_output_directory=writable)
             session = execution.open(run_key, role, workspace, model, effort, completion_shape, completion_path, None, command, environment,
-                resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived)
+                resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived,
+                writable_output_directory=writable)
         except Exception as error:
             status = execution.seal_correction(correction) if correction is not None else None
             stop = status['stop_reason'] if status else None
@@ -1577,8 +1590,11 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         raise RuntimeError("Research continuation did not preserve its native thread")
                     completion_state = {"kind": None, "sha256": None, "problem": None}
                     if not exit_code and not session.cancelled.is_set():
-                        completion_state = _accept_completion(completion_path, result_path, output_path, relative, shape,
-                                                              validate=review is None)
+                        if saved_path is not None and saved_path.is_symlink() and completion_path.is_file():
+                            completion_state["problem"] = f"{relative} must be a regular file"
+                        else:
+                            completion_state = _accept_completion(completion_path, native_result_path, output_path,
+                                                                  relative, shape, validate=review is None)
                     if completion_state["problem"] and completion_retry is None and thread_id:
                         # One receipt retry in the same session, naming the problem; the unverified reply is kept.
                         cleanup = session.archive()
@@ -1592,10 +1608,12 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                             "Canary could not verify the completion receipt and returns it once to the same session. "
                             + completion_state["problem"])[:1600])
                         command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
-                                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
+                                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
+                                               writable_output_directory=writable)
                         rejected_session, session = session, execution.open(run_key, role, workspace, model, effort,
                             completion_shape, completion_path, stderr, command, environment, resume_thread_id=thread_id,
-                            expected_backend=session.backend, resume_archived=cleanup.get("archived", True), replacing=session)
+                            expected_backend=session.backend, resume_archived=cleanup.get("archived", True), replacing=session,
+                            writable_output_directory=writable)
                         rejected_session.close()
                         resuming, resume_thread_id = completion_retry, thread_id
                         prompt = protocol.completion_retry_prompt(relative, completion_state["problem"]) + instruction
@@ -1619,10 +1637,12 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         event(workspace, role + "_response_rejected", role=profile_role, text=(
                             "Canary could not accept the response and returns it once to the same session. " + problem)[:1600])
                         command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
-                                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
+                                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
+                                               writable_output_directory=writable)
                         rejected_session, session = session, execution.open(run_key, role, workspace, model, effort, completion_shape,
                             completion_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
-                            resume_archived=cleanup.get("archived", True), replacing=session)
+                            resume_archived=cleanup.get("archived", True), replacing=session,
+                            writable_output_directory=writable)
                         rejected_session.close()
                         task_prompt = protocol.correction_retry_prompt(round_index, problem) + instruction
                         resuming, resume_thread_id, prompt = retry, thread_id, task_prompt
@@ -1670,10 +1690,12 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         resuming, prompt = pause, protocol.CAPACITY_RESUME_PROMPT + instruction
                     completion_path.unlink(missing_ok=True)
                     command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
-                                           store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
+                                           store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
+                                           writable_output_directory=writable)
                     previous_session, session = session, execution.open(run_key, role, workspace, model, effort, completion_shape,
                         completion_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
-                        resume_archived=cleanup.get("archived", True), replacing=session)
+                        resume_archived=cleanup.get("archived", True), replacing=session,
+                        writable_output_directory=writable)
                     previous_session.close()
                     resume_thread_id = thread_id
             finally:
@@ -1689,6 +1711,14 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     timed_out = stop == 'deadline'
                 thread_id = thread_id or session.thread_id
                 cleanup = session.archive()
+                if saved_path is not None and completion_state["kind"] == "receipt" and output_path.is_file():
+                    # Publish exactly the verified bytes, independent of the writable working file.
+                    temporary = result_path.with_name(result_path.name + "." + uuid.uuid4().hex + ".tmp")
+                    shutil.copyfile(output_path, temporary)
+                    temporary.replace(result_path)
+                    saved_path.unlink(missing_ok=True)
+                elif saved_path is not None and not saved_path.is_symlink() and saved_path.is_file():
+                    saved_path.replace(result_path)
                 usage = native_usage(thread_id, session.home) if thread_id else {"available": False, "reason": "No scientific thread ID"}
                 native_failure = native_error(thread_id, session.home, phase=role) if exit_code and thread_id and not stop else None
                 hold = None

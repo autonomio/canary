@@ -135,8 +135,8 @@ def test_protocol_asks_for_a_receipt_instead_of_repeating_the_result():
 
 
 def test_audit_round_prompt_points_at_the_round_files():
-    prompt = protocol.audit_round_prompt(protocol.audit_prompt('Synthetic question?', 'canary-tools'), 2)
-    assert 'Persist rounds/002/audit.json as you go' in prompt
+    prompt = protocol.audit_prompt('Synthetic question?', 'canary-tools', round_index=2)
+    assert 'Persist rounds/002/audit-work/audit.json as you go' in prompt
     assert 'complete rounds/002/audit-schema.json JSON' in prompt
     assert 'Persist audit.json' not in prompt and ' audit-schema.json JSON' not in prompt.replace('rounds/002/audit-schema.json', '')
 

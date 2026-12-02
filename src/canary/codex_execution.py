@@ -25,7 +25,19 @@ LEGACY = 'codex_exec'
 NativeBackend = Literal['shared_codex_app_server', 'codex_exec']
 FALLBACK = ('Personal Codex configuration requires --ignore-user-config, which app-server '
             'does not support. This session uses isolated codex exec.')
+VERIFICATION_PROFILE = 'canary-verification'
 
+
+def verification_filesystem(output_directory):
+    return {':root': 'read', str(output_directory): 'write'}
+
+
+def verification_cli_options(output_directory):
+    filesystem = ', '.join(f'{json.dumps(path, ensure_ascii=False)} = "{mode}"'
+                           for path, mode in verification_filesystem(output_directory).items())
+    return ['-c', f'default_permissions="{VERIFICATION_PROFILE}"',
+            '-c', f'permissions.{VERIFICATION_PROFILE}={{filesystem={{{filesystem}}}, network={{enabled=true}}}}',
+            '-c', 'approval_policy="never"']
 
 class ScientificRole(TypedDict):
     role: Literal['research', 'audit', 'correction']
@@ -192,6 +204,7 @@ class ExecutionReceipt(TypedDict, total=False):
     cleanup: ExecutionCleanup
     subagents_enabled: bool
     configuration_policy: str
+    writable_output_directory: str
     startup_error: CorrectionStartupDiagnostic
 
 
@@ -217,7 +230,7 @@ class CodexExecution:
                     'active_shared_sessions': sum(s.backend == SHARED for s in self.sessions.values()),
                     'active_exec_sessions': sum(s.backend == LEGACY for s in self.sessions.values())}
 
-    def open(self, key, role, workspace, model, effort, shape, output, stderr, command, environment=None, *, resume_thread_id=None, expected_backend=None, resume_archived=True, replacing=None):
+    def open(self, key, role, workspace, model, effort, shape, output, stderr, command, environment=None, *, resume_thread_id=None, expected_backend=None, resume_archived=True, replacing=None, writable_output_directory=None):
         with self.lock:
             correction = self.corrections.get(key) if role == 'correction' else None
         stop = correction.stopped if correction is not None else None
@@ -256,7 +269,7 @@ class CodexExecution:
                 self.version = subprocess.run([executable, '--version'], capture_output=True,
                     text=True, check=True, timeout=5).stdout.strip()
             session = Session(self, key, role, workspace, model, effort, shape, output,
-                              stderr, command, shared, generation, store, environment or {})
+                              stderr, command, shared, generation, store, environment or {}, writable_output_directory)
             session.correction = correction
             session.resume_thread_id = resume_thread_id
             session.resume_archived = resume_archived
@@ -362,13 +375,14 @@ class CodexExecution:
 
 class Session:
     def __init__(self, owner, key, role, workspace, model, effort, shape, output, stderr,
-                 command, shared, generation, store, environment):
+                 command, shared, generation, store, environment, writable_output_directory=None):
         self.owner, self.auth, self.key = owner, owner.auth, key
         self.role, self.workspace, self.model, self.effort = role, Path(workspace), model, effort
         self.shape, self.output, self.stderr, self.command = shape, Path(output), stderr, command
         self.backend = SHARED if shared else LEGACY
         self.generation, self.store, self.environment = generation, store, environment
         self.home = self.auth.home
+        self.writable_output_directory = writable_output_directory
         self.messages = queue.Queue()
         self.cancelled, self.finished = threading.Event(), threading.Event()
         self.thread_id, self.turn_id, self.process = None, None, None
@@ -388,7 +402,9 @@ class Session:
             reason = 'Continuation kept the original isolated backend.' if self.resume_thread_id else FALLBACK
         return {'backend': self.backend, 'fallback_reason': reason,
                 'cli_version': self.owner.version, 'subagents_enabled': False,
-                'configuration_policy': 'native_clean_or_credentials_only' if self.backend == SHARED else 'ignore_user_config'}
+                'configuration_policy': 'native_clean_or_credentials_only' if self.backend == SHARED else 'ignore_user_config',
+                **({'writable_output_directory': self.writable_output_directory.relative_to(self.workspace).as_posix()}
+                   if self.writable_output_directory is not None else {})}
 
     def _receive(self, message):
         # Token/reasoning deltas are not operational progress and can be very
@@ -437,6 +453,12 @@ class Session:
             params = {'cwd': str(self.workspace), 'model': self.model,
                 'approvalPolicy': 'on-request', 'approvalsReviewer': 'auto_review',
                 'sandbox': 'workspace-write', 'config': config}
+            if self.writable_output_directory is not None:
+                # An explicit legacy sandbox mode overrides the named profile.
+                params.pop('sandbox')
+                params.update(approvalPolicy='never')
+                config.update(default_permissions=VERIFICATION_PROFILE, permissions={VERIFICATION_PROFILE: {
+                    'filesystem': verification_filesystem(self.writable_output_directory), 'network': {'enabled': True}}})
             if self.resume_thread_id:
                 if self.resume_archived:
                     self._rpc('thread/unarchive', {'threadId': self.resume_thread_id}, startup=True)
@@ -451,6 +473,13 @@ class Session:
                 if self.resume_thread_id:
                     raise ContinuationError('continuation_profile_mismatch', self.backend)
                 raise RuntimeError('Codex did not preserve the scientific model, effort or workspace')
+            if self.writable_output_directory is not None:
+                sandbox = result.get('sandbox', {})
+                if (result.get('approvalPolicy') != 'never' or sandbox.get('type') != 'workspaceWrite'
+                        or sandbox.get('writableRoots') != [str(self.writable_output_directory)]
+                        or not sandbox.get('excludeTmpdirEnvVar') or not sandbox.get('excludeSlashTmp')
+                        or sandbox.get('networkAccess') is not True):
+                    raise RuntimeError('Codex did not preserve the verification output sandbox')
             with self.auth.rpc_lock:
                 self.auth.listeners[self.thread_id] = self._receive
             if self.cancelled.is_set():
