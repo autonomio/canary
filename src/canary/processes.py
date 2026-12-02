@@ -48,37 +48,51 @@ def tool_receipts(root, key):
     return result
 
 
-def stop_tree(receipt, grace=10):
+def signal_owned(receipt, signum, *, group=False):
+    if not live(receipt):
+        return False
+    try:
+        (os.killpg if group else os.kill)(receipt['pid'], signum)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def stop_tree(receipt, grace=10, *, group_fallback=False):
     if not live(receipt):
         return False
     root = receipt['pid']
-    snapshot = subprocess.run(['ps', '-axo', 'pid=,ppid='], capture_output=True, text=True, check=True, timeout=5)
-    parents = {}
-    for line in snapshot.stdout.splitlines():
-        pid, parent = map(int, line.split())
-        parents.setdefault(parent, []).append(pid)
+    try:
+        snapshot = subprocess.run(['ps', '-axo', 'pid=,ppid='], capture_output=True, text=True, check=True, timeout=5)
+        parents = {}
+        for line in snapshot.stdout.splitlines():
+            pid, parent = map(int, line.split())
+            parents.setdefault(parent, []).append(pid)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        if not group_fallback:
+            raise
+        # The server was started in its own process group. If enumeration
+        # fails, stop that checked group before allowing fallback delivery.
+        return signal_owned(receipt, signal.SIGKILL, group=True)
     descendants = []
+
     def walk(pid):
         for child in parents.get(pid, []):
             walk(child)
-        descendants.append({'pid': pid, 'identity': identity(pid)})
+        descendants.append(receipt if pid == root else {'pid': pid, 'identity': identity(pid)})
+
     walk(root)
+    if not live(receipt):
+        return False
     # Signal the owner first so its cancellation handler protects final cleanup.
     # Killing a child first can start normal failure cleanup before the owner is
     # signalled, interrupting its bundle seal halfway through.
-    for row in reversed(descendants):
-        if live(row):
-            try:
-                os.kill(row['pid'], signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+    signalled = signal_owned(receipt, signal.SIGTERM)
+    for row in reversed(descendants[:-1]):
+        signal_owned(row, signal.SIGTERM)
     deadline = time.monotonic() + grace
     while time.monotonic() < deadline and any(live(row) for row in descendants):
         time.sleep(.05)
-    for row in descendants:
-        if live(row):
-            try:
-                os.kill(row['pid'], signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-    return True
+    for row in descendants[:-1]:
+        signal_owned(row, signal.SIGKILL)
+    return signal_owned(receipt, signal.SIGKILL) or signalled

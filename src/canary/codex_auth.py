@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import select
 import shutil
 import signal
 import subprocess
@@ -13,6 +14,8 @@ import threading
 import time
 from typing import Literal, TypedDict
 from urllib.parse import urlparse
+
+from . import processes
 
 
 class LoginRequest(TypedDict):
@@ -80,6 +83,14 @@ def _check_rpc_stop(stop):
         raise AuthError('Scientific execution stopped during a native request.', 'codex_request_stopped')
 
 
+def _rpc_remaining(deadline, stop):
+    _check_rpc_stop(stop)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise AuthError('Codex request timed out; retry.')
+    return remaining
+
+
 def credential_home() -> str:
     return str(Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve())
 
@@ -101,6 +112,10 @@ class CodexAuth:
         self.home = home or credential_home()
         self.lock = threading.RLock()
         self.proc: subprocess.Popen | None = None
+        self._owner = (None, None)
+        self._shutdown = False
+        self.stop_lock = threading.Lock()
+        self.write_lock = threading.Lock()
         self.messages: queue.Queue = queue.Queue()
         self.sequence = 0
         self.rpc_lock = threading.RLock()
@@ -114,22 +129,27 @@ class CodexAuth:
         self._usage_cache: tuple[float, AuthUsage] | None = None
 
     def _stop(self) -> None:
-        proc, self.proc = self.proc, None
-        if proc is not None:
-            if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                    proc.wait(timeout=2)
-                except (ProcessLookupError, subprocess.TimeoutExpired):
-                    if proc.poll() is None:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                        proc.wait(timeout=2)
-            for stream in (proc.stdin, proc.stdout):
-                if stream:
+        with self.stop_lock:
+            proc, receipt = self._owner
+            if proc is not None:
+                if proc.poll() is None:
+                    processes.signal_owned(receipt, signal.SIGTERM, group=True)
                     try:
-                        stream.close()
-                    except (OSError, ValueError):
-                        pass
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        processes.signal_owned(receipt, signal.SIGKILL, group=True)
+                        proc.wait(timeout=2)
+                self.proc = None
+                self._owner = (None, None)
+        if proc is not None:
+            with self.write_lock:
+                if proc.stdin:
+                    proc.stdin.close()
+            if proc.stdout:
+                try:
+                    proc.stdout.close()
+                except (OSError, ValueError):
+                    pass
         if self.login and self.login['state'] == 'pending':
             self._finish('failed', 'Login stopped with the authentication service; start again.')
 
@@ -137,8 +157,15 @@ class CodexAuth:
         with self.lock:
             self._stop()  # stopping a login process does not log out the account
 
+    def shutdown(self) -> None:
+        with self.lock:
+            self._shutdown = True
+            self._stop()
+
     def _start(self, *, stop=None) -> None:
-        if self.proc and self.proc.poll() is None:
+        if self._shutdown:
+            raise AuthError('The API-owned execution runtime is stopping.')
+        if self.proc and self.proc.poll() is None and not self.proc.stdin.closed:
             return
         self._stop()
         executable = shutil.which('codex')
@@ -149,6 +176,7 @@ class CodexAuth:
         self.pending = pending = {}
         self.listeners = listeners = {}
         self.completions.clear()
+        proc = None
         try:
             Path(self.home).mkdir(parents=True, exist_ok=True, mode=0o700)
             self.executable = executable
@@ -156,14 +184,26 @@ class CodexAuth:
             override = os.environ.get('CANARY_CODEX_CREDENTIALS_STORE')
             if override:
                 command += ['-c', 'cli_auth_credentials_store=' + json.dumps(credential_store(override))]
-            self.proc = subprocess.Popen(
+            proc = subprocess.Popen(
                 command, cwd=self.home,
                 env=dict(os.environ, CODEX_HOME=self.home),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 text=True, encoding='utf-8', start_new_session=True)
+            os.set_blocking(proc.stdin.fileno(), False)
+            receipt = {'pid': proc.pid, 'identity': processes.identity(proc.pid)}
+            if not receipt['identity']:
+                raise OSError('Native server ownership is unavailable')
+            with self.stop_lock:
+                self._owner = (proc, receipt)
+                self.proc = proc
         except OSError:
+            if proc is not None:
+                # The child has not been published, so no other caller can reap it.
+                proc.kill()
+                proc.wait(timeout=2)
+                proc.stdin.close()
+                proc.stdout.close()
             raise AuthError('Codex authentication could not start.') from None
-        proc = self.proc
 
         def read():
             try:
@@ -171,15 +211,17 @@ class CodexAuth:
                     try:
                         message = json.loads(line)
                         with self.rpc_lock:
-                            response = pending.pop(message.get('id'), None) if 'method' not in message else None
+                            if 'id' in message and 'method' not in message:
+                                response = pending.pop(message['id'], None)
+                                if response is not None:
+                                    response.put(message)
+                                continue  # Late replies belong only to their original request.
                             params = message.get('params') or {}
                             thread_id = params.get('threadId') or (params.get('thread') or {}).get('id')
                             listener = listeners.get(thread_id)
-                        if response is not None:
-                            response.put(message)
-                        elif listener is not None:
+                        if listener is not None:
                             listener(message)
-                        else:
+                        elif message.get('method') == 'account/login/completed':
                             messages.put(message)
                     except ValueError:
                         pass
@@ -198,7 +240,7 @@ class CodexAuth:
         threading.Thread(target=read, daemon=True).start()
         try:
             self._rpc('initialize', {'clientInfo': {'name': 'canary', 'version': '0.3.0'}}, stop=stop)
-            self._write({'method': 'initialized'})
+            self._write({'method': 'initialized'}, generation=proc, stop=stop)
             config = self._rpc('config/read', {'includeLayers': False}, stop=stop)
             self.store = credential_store(config.get('config', {}).get('cli_auth_credentials_store'))
         except AuthError:
@@ -206,7 +248,10 @@ class CodexAuth:
             raise
 
     def worker_environment(self, *, stop=None) -> dict[str, str]:
-        """Pin the native runtime and resolved store; never read or move credentials."""
+        return self.worker_connection(stop=stop)[0]
+
+    def worker_connection(self, *, stop=None):
+        """Read the process and environment together while startup and shutdown are serialized."""
         if stop is None:
             self.lock.acquire()
         else:
@@ -216,23 +261,52 @@ class CodexAuth:
             _check_rpc_stop(stop)
             self._start(stop=stop)
             return {'CODEX_HOME': self.home, 'CANARY_CODEX_EXECUTABLE': self.executable,
-                    'CANARY_CODEX_CREDENTIALS_STORE': self.store}
+                    'CANARY_CODEX_CREDENTIALS_STORE': self.store}, self.proc
         finally:
             self.lock.release()
 
     def stop_generation(self, generation, *, grace):
-        """Stop the exact owned connection, even if another caller is waiting on its RPCs."""
-        from .processes import identity, stop_tree
-        if generation.poll() is None:
-            stop_tree({'pid': generation.pid, 'identity': identity(generation.pid)}, grace=grace)
-        generation.wait(timeout=grace)
+        """Stop the pinned server and report whether Canary signalled it."""
+        with self.stop_lock:
+            proc, receipt = self._owner
+            signalled = False
+            if proc is generation and generation.poll() is None:
+                signalled = processes.stop_tree(receipt, grace=grace, group_fallback=True)
+            generation.wait(timeout=grace)
+            return signalled
 
-    def _write(self, message: dict) -> None:
+    def _write(self, message: dict, *, generation, stop=None, deadline=None, on_dispatch=None) -> None:
+        deadline = time.monotonic() + self.timeout if deadline is None else deadline
+        data = (json.dumps(message) + '\n').encode()
+        while not self.write_lock.acquire(timeout=min(_rpc_remaining(deadline, stop), .05)):
+            pass
+        written = 0
         try:
-            self.proc.stdin.write(json.dumps(message) + '\n')
-            self.proc.stdin.flush()
+            if generation is None or self.proc is not generation:
+                raise AuthError('The Codex execution connection was replaced.')
+            fd = generation.stdin.fileno()
+            writable = select.poll()
+            writable.register(fd, select.POLLOUT)
+            view = memoryview(data)
+            while written < len(data):
+                remaining = _rpc_remaining(deadline, stop)
+                try:
+                    count = os.write(fd, view[written:])
+                except BlockingIOError:
+                    writable.poll(max(1, int(min(remaining, .05) * 1000)))
+                    continue
+                written += count
+                if written == count and on_dispatch is not None:
+                    on_dispatch()
         except (OSError, ValueError, AttributeError):
             raise AuthError('Codex authentication connection closed.') from None
+        finally:
+            # A partial JSON frame cannot be followed by another request safely.
+            try:
+                if 0 < written < len(data):
+                    generation.stdin.close()
+            finally:
+                self.write_lock.release()
 
     def _event(self, message: dict) -> None:
         with self.lock:
@@ -255,31 +329,22 @@ class CodexAuth:
 
     def _rpc(self, method: str, params: dict | None = None, *, generation=None, stop=None, timeout=None,
              on_dispatch=None) -> dict:
-        # Only ID assignment and the pipe write serialize; independent scientific
-        # requests keep receiving replies and events while an account call waits.
+        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
         response = queue.Queue(maxsize=1)
         with self.rpc_lock:
             _check_rpc_stop(stop)
-            if generation is not None and self.proc is not generation:
+            proc = self.proc
+            if generation is not None and proc is not generation:
                 raise AuthError('The Codex execution connection was replaced.')
             self.sequence += 1
             request_id = self.sequence
             pending = self.pending
             pending[request_id] = response
-            try:
-                if on_dispatch is not None:
-                    on_dispatch()
-                self._write({'id': request_id, 'method': method, 'params': params or {}})
-            except Exception:
-                pending.pop(request_id, None)
-                raise
-        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
         try:
+            self._write({'id': request_id, 'method': method, 'params': params or {}},
+                        generation=proc, stop=stop, deadline=deadline, on_dispatch=on_dispatch)
             while True:
-                _check_rpc_stop(stop)
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise AuthError('Codex request timed out; retry.')
+                remaining = _rpc_remaining(deadline, stop)
                 try:
                     message = response.get(timeout=min(remaining, .05) if stop is not None else remaining)
                     break

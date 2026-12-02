@@ -21,6 +21,9 @@ Canary finishes the bundle with claims supported by the last valid audit.
 If the shared native server cannot confirm the correction turn stopped during
 cleanup, Canary stops that server before finalizing. Other turns on the same
 server can lose their connection. The correction receipt records this escalation.
+If the server already exited, the receipt and dashboard report that separately.
+The startup transport observes the correction stop while sending or waiting on a
+native request. A stopped resume attempts to archive the original thread.
 
 Submission is asynchronous and returns a run key. All commands accept `--port`;
 `CANARY_RUNS_PORT` supplies the default. `ask --out` is replaced by service-owned
