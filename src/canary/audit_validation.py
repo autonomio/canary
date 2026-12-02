@@ -78,21 +78,31 @@ def matches_investigation(payload, investigation):
     return True
 
 
-def _independence_issues(required, linked, checks):
-    issues, families = [], set()
-    for identifier in dict.fromkeys(required):
+def _independence_issues(required, linked, evidence, checks):
+    issues, families = [], {}
+    for identifier in required:
         if identifier not in linked:
-            issues.append(f'Evidence {identifier} is not linked to this claim.')
+            issues.append(f'Evidence {identifier} is missing from this claim’s evidence links.')
             continue
+        item = evidence.get(identifier, {})
         check = checks.get(identifier, {})
+        premises = item.get('premise_claim_ids', [])
+        family_ids = {family.strip() for family in check.get('study_family_ids', []) if family.strip()}
         if check.get('validation_issue'):
             issues.append(f'Evidence {identifier} · {check["validation_issue"]}.')
-        elif check.get('assessment') != 'independent':
-            issues.append(f'Evidence {identifier} has independence assessment {check.get("assessment", "unknown")}.')
+        elif check.get('assessment') not in ('independent', 'same_study_family'):
+            issues.append(f'Evidence {identifier} has unknown study-family independence.')
+        elif premises:
+            issues.append(f'Evidence {identifier} relies on premise claims {", ".join(premises)}.')
+        elif item.get('relation') != 'supports' or len(family_ids) != 1:
+            issues.append(f'Evidence {identifier} must directly support the claim and identify one study family.')
         else:
-            families.update(family.strip() for family in check['study_family_ids'] if family.strip())
+            family = next(iter(family_ids))
+            if family in families:
+                issues.append(f'Evidence {families[family]} and {identifier} identify the same study family {family}.')
+            families[family] = identifier
     if not issues and len(families) < 2:
-        issues.append(f'Evidence {", ".join(required)} does not establish distinct study families.')
+        issues.append(f'Evidence {", ".join(required)} establishes only one study family.')
     return issues
 
 
@@ -190,13 +200,14 @@ def bind(payload, raw, *, passages=()):
             errors.append(item['id'] + ': No unique valid evidence-independence check')
         independence.append(check)
     family_checks = {c['evidence_id']: c for c in independence}
+    evidence_by_id = {e['id']: e for e in evidence}
     linked_evidence = {c['id']: set(c.get('evidence_ids', [])) for c in claims}
     for check in bound:
         required = check.get('independence_evidence_ids')
         if check['assessment'] == 'supported' and required:
-            issues = _independence_issues(required, linked_evidence[check['claim_id']], family_checks)
+            issues = _independence_issues(required, linked_evidence[check['claim_id']], evidence_by_id, family_checks)
             if issues:
-                check.update(assessment='correction_needed', issue_types=['unsupported_independence'],
+                check.update(assessment='correction_needed', issue_types=[*check['issue_types'], 'unsupported_independence'],
                              reviewer_reason=check['reason'], reason='Independent study support is required. ' + ' '.join(issues))
     findings = []
     for index, finding in enumerate(rows(audit.get('findings')), 1):

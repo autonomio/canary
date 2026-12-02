@@ -96,12 +96,16 @@ def test_independence_requires_explicit_inspected_source_and_family_basis(tmp_pa
 
 @pytest.mark.parametrize('case, reason', [
     ('missing_basis', 'Evidence E2 · Independence lacks inspected source/family basis'),
-    ('same_family', 'Evidence E1, E2 does not establish distinct study families'),
+    ('same_family', 'Evidence E1 and E2 identify the same study family fixture-family'),
+    ('three_with_duplicate', 'Evidence E2 and E3 identify the same study family second-family'),
+    ('premise', 'Evidence E2 relies on premise claims C1'),
+    ('other_claim_same_family', None),
     ('verified', None),
 ])
 def test_claim_of_independent_replication_requires_verified_families(tmp_path, case, reason):
     payload, raw = seed(tmp_path), review()
     payload['mechanical_audit'] = {'pass': True}
+    payload['evidence'][0]['relation'] = 'supports'
     claim = payload['claims'][0]
     claim['kind'] = 'source_record'
     payload['claims'].extend([
@@ -116,7 +120,7 @@ def test_claim_of_independent_replication_requires_verified_families(tmp_path, c
                                     passage_ids=[passage['id']], verbatims=[passage]))
     check = raw['claim_checks'][0]
     raw['claim_checks'].extend([
-        dict(check, claim_id='C2', independence_evidence_ids=['E1', 'E2'],
+        dict(check, claim_id='C2', independence_evidence_ids=['E1', 'E2'], issue_types=['presentation_terminology'],
              passage_ids=['W1-p0001', 'W2-p0001'], reference_ids=['W1', 'W2']),
         dict(check, claim_id='C3'),
     ])
@@ -127,6 +131,18 @@ def test_claim_of_independent_replication_requires_verified_families(tmp_path, c
     raw['evidence_checks'].append(dict(raw['evidence_checks'][0], evidence_id='E2', reference_ids=['W2'],
         passage_ids=['W2-p0001'], study_family_ids=[family],
         family_basis='' if case == 'missing_basis' else 'Synthetic study identity in the inspected second record.'))
+    if case == 'three_with_duplicate':
+        payload['evidence'].append(dict(payload['evidence'][1], id='E3'))
+        raw['evidence_checks'].append(dict(raw['evidence_checks'][1], evidence_id='E3'))
+        payload['claims'][1].update(text='Three independent studies replicated the finding.', evidence_ids=['E1', 'E2', 'E3'])
+        raw['claim_checks'][1]['independence_evidence_ids'].append('E3')
+    elif case == 'premise':
+        payload['evidence'][1]['premise_claim_ids'] = ['C1']
+    elif case == 'other_claim_same_family':
+        payload['evidence'].append(dict(payload['evidence'][0], id='E3'))
+        raw['evidence_checks'][0].update(assessment='same_study_family', family_basis='Evidence E1 and E3 report the same study.')
+        raw['evidence_checks'].append(dict(raw['evidence_checks'][0], evidence_id='E3'))
+        claim['evidence_ids'] = ['E3']
     bound = audit.bind(payload, raw)
     assert corrections.targets(payload, bound) == (['C2', 'C3'] if reason else ['C3'])
     final = corrections.finalize(payload, bound, [])
@@ -135,7 +151,9 @@ def test_claim_of_independent_replication_requires_verified_families(tmp_path, c
     assert 'The source does not report that result.' in withheld['C3']['reason']
     if reason:
         assert reason in withheld['C2']['reason']
-        assert withheld['C2']['final_check']['issue_types'] == ['unsupported_independence']
+        assert withheld['C2']['final_check']['issue_types'] == ['presentation_terminology', 'unsupported_independence']
+    else:
+        assert bound['claim_checks'][1]['issue_types'] == ['presentation_terminology']
 
 
 def test_export_and_dashboard_show_verdict_binding_defects_and_independence(tmp_path):

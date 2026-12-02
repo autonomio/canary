@@ -359,13 +359,15 @@ def render_markdown(graph: dict):
                         lines.extend([f"Provenance failure: missing {kind} {issue.get(kind + '_id')} in {key} record {row.get('id', record_index)}.", ""])
                     elif issue.get("kind") == "missing_linked_record":
                         lines.extend([f"Provenance failure: missing {issue.get('target_section')} record {issue.get('target_id')} in {key} record {row.get('id', record_index)}.", ""])
-    independence_issues = [row for row in _rows(graph.get("evidence_independence")) if row.get("validation_issue")]
-    if independence_issues:
+    unverified_independence = [row for row in _rows(graph.get("evidence_independence"))
+                               if row.get("assessment") == "unknown" or row.get("validation_issue")]
+    if unverified_independence:
         lines.extend(["## Evidence independence", ""])
-        for row in independence_issues:
+        for row in unverified_independence:
             identifier = row.get("evidence_id", "unknown")
             assessment = row.get("assessment", "unknown")
-            lines.extend([f"Evidence {identifier} · {assessment}. {row['validation_issue']}", ""])
+            reason = row.get("validation_issue") or row.get("reason") or "No reason recorded."
+            lines.extend([f"Evidence {identifier} · {assessment}. {reason}", ""])
     if graph.get("withheld_claims"):
         lines.extend(["## Withheld claims", "", "Retained for inspection; excluded from active output.", ""])
         for record in graph["withheld_claims"]:
