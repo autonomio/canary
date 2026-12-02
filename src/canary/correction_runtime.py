@@ -216,7 +216,7 @@ def verify(workspace, payload, manifest, command, executable):
             phase, before, checked = ('correction', next_round), protected(workspace), False
             attempt, receipt, restored_records = None, {}, []
             response, receipt = engine.scientific_session(workspace, 'correction', protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT,
-                protocol.correction_prompt(manifest['question'], command, next_round), corrections.schema(),
+                protocol.correction_prompt(manifest['question'], command, next_round), corrections.schema(len(flagged)),
                 executable=executable, round_index=next_round)
             attempt = response
             engine.check_cancelled()

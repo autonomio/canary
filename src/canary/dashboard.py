@@ -477,8 +477,10 @@ class Supervisor:
             if row.get('execution_closed') or phase in row.get('executions_started', []) or (directory / (role + '-receipt.json')).is_file():
                 raise ValueError('This scientific phase has already started; create a new run to repeat it')
             if role == 'correction':
-                if round_index < 1 or not (directory / 'correction-input.json').is_file():
-                    raise ValueError('Correction requires its saved review input')
+                correction_input = _load_json_file(directory / 'correction-input.json', {})
+                flagged = correction_input.get('claim_ids') if isinstance(correction_input, dict) else None
+                if round_index < 1 or not isinstance(flagged, list) or not flagged:
+                    raise ValueError('Correction requires its saved review input with flagged claims')
                 source = (workspace/'research-receipt.json' if round_index == 1 else
                     workspace/'rounds'/f'{round_index-1:03d}'/'correction-receipt.json')
                 resume = _load_json_file(source, {})
@@ -494,7 +496,7 @@ class Supervisor:
             from .corrections import schema
             model, effort = protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT
             prompt = protocol.correction_prompt(question, command, round_index)
-            shape = schema()
+            shape = schema(len(flagged))
         elif role == 'research':
             model, effort = protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT
             prompt = protocol.research_prompt(
