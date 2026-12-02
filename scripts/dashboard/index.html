@@ -2036,6 +2036,51 @@
           <footer class="hint">Checklist adapted from <a href="https://www.prisma-statement.org/prisma-2020-checklist">PRISMA 2020</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>`;
       }
 
+      const METHODS_STAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
+      const METHODS_FIELD = /^([A-Z][^:]{1,40}): (.+)$/;
+
+      function methodsStampHtml(text) {
+        return esc(text).replace(METHODS_STAMP, stamp => {
+          const date = new Date(stamp);
+          return isNaN(date) ? stamp
+            : `<time datetime="${stamp}" title="${stamp}">${date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}</time>`;
+        });
+      }
+
+      function methodsValueHtml(value) {
+        let address;
+        try {
+          address = /^https:\/\//i.test(value) ? new URL(value) : null;
+        } catch {
+          address = null;
+        }
+        if (!address) return methodsStampHtml(value);
+        return `<details class="methods-url"><summary>${esc(address.host + address.pathname)}</summary><code>${esc(value)}</code></details>`;
+      }
+
+      function methodsTextHtml(text) {
+        const lines = String(text ?? "").split("\n").filter(line => line.trim());
+        if (lines.filter(line => METHODS_FIELD.test(line)).length < 2)
+          return lines.map(line => `<p class="review-prose">${methodsStampHtml(line)}</p>`).join("");
+        const html = [];
+        let fields = [];
+        const flush = () => {
+          if (fields.length) html.push(`<dl class="study-fields methods-fields">${fields.join("")}</dl>`);
+          fields = [];
+        };
+        for (const line of lines) {
+          const field = line.match(METHODS_FIELD);
+          if (field) {
+            fields.push(`<dt>${esc(field[1])}</dt><dd>${methodsValueHtml(field[2])}</dd>`);
+            continue;
+          }
+          flush();
+          html.push(`<p class="review-prose">${methodsStampHtml(line)}</p>`);
+        }
+        flush();
+        return html.join("");
+      }
+
       function methodsSectionHtml(section, key) {
         const groups = new Map();
         for (const row of section.entries || []) {
@@ -2046,7 +2091,7 @@
             ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">Read the evaluation</a>` : "";
           const passages = (row.passages || []).map(p =>
             `<blockquote>${esc(p.text)}<footer>${esc(p.source)}${p.warning ? ` · ${esc(p.warning)}` : ""}</footer></blockquote>`).join("");
-          groups.get(row.label).push(`<p class="review-prose">${esc(row.text)}</p>${evaluation}${passages}`);
+          groups.get(row.label).push(`${methodsTextHtml(row.text)}${evaluation}${passages}`);
         }
         const labels = [...groups.keys()];
         const fullPaper = labels.indexOf("Full-paper check"), screening = labels.indexOf("Screening instruction");
