@@ -384,7 +384,7 @@ def test_missing_passage_retires_evidence_on_dropped_coupling_and_shows_verdict(
     legacy['evidence'].append(payload['evidence'][2])
     legacy['withheld_evidence'] = [payload['evidence'][1]]
     legacy['claim_links'], legacy['verification']['claim_graph'] = corrections.project_claim_graph(
-        payload, {'C1', 'C3'}, {'E1', 'E3'})
+        payload, {'C1', 'C3'}, {'E1', 'E3'}, rule=3)
     corrections.verify_final(legacy)
 
     engine.write(tmp_path / 'payload.json', final)
@@ -526,7 +526,7 @@ assert.match(withheldClaimsHtml(graph), /C2/);
 """)
 
 
-@pytest.mark.parametrize('case', ['retained', 'withheld', 'unrecorded'])
+@pytest.mark.parametrize('case', ['retained', 'withheld', 'withheld_duplicate', 'unrecorded', 'unknown'])
 def test_final_claim_graph_survives_export_and_explains_empty_relationships(api, tmp_path, capsys, case):
     from canary import bundle_encoding, cli, runs
 
@@ -539,16 +539,20 @@ def test_final_claim_graph_survives_export_and_explains_empty_relationships(api,
         dict(deepcopy(raw['claims'][0]), id='C2', text='Synthetic dependent claim.', evidence_ids=['E2']),
         dict(deepcopy(raw['claims'][0]), id='C3', text='Synthetic unrelated claim.'),
     ])
-    raw['evidence'].append(dict(deepcopy(raw['evidence'][0]), id='E2',
-                                premise_claim_ids=[] if case == 'unrecorded' else ['C1']))
+    premises = [] if case in ('unrecorded', 'unknown') else ['C1']
+    raw['evidence'].append(dict(deepcopy(raw['evidence'][0]), id='E2', premise_claim_ids=premises))
     if case == 'withheld':
         raw['claim_links'] = [link('C2', 'C3', 'coupling')]
+    elif case == 'withheld_duplicate':
+        raw['claim_links'] = [dict(link('C1', 'C2'), evidence_ids=['E2'])]
+    elif case == 'unknown':
+        raw['claim_links'] = [dict(link('UnknownClaim', 'C2'), evidence_ids=['E2', 'UnknownEvidence'])]
     engine.write(workspace / 'investigation.json', raw)
     payload = engine.bind_payload(workspace)
-    assert payload['mechanical_audit']['pass']
+    assert payload['mechanical_audit']['pass'] is (case != 'unknown')
     review = audit_for(payload)
     review['evidence_checks'].append(dict(review['evidence_checks'][0], evidence_id='E2'))
-    if case == 'withheld':
+    if case in ('withheld', 'withheld_duplicate'):
         review['claim_checks'][1]['assessment'] = 'unresolved'
     audit = audit_validation.bind(payload, review)
     final = corrections.finalize(payload, audit, [])
@@ -598,6 +602,21 @@ assert.match(evidenceInspector(graph,item.navigation_id || item.id), /Premise cl
         final['claim_links'].clear()
         with pytest.raises(ValueError, match='empty without a recorded reason'):
             corrections.verify_final(final)
+    elif case == 'unknown':
+        assert not final['claim_links'] and not exported['connectors']
+        dropped, = summary['dropped_links']
+        assert dropped['withheld_claim_ids'] == ['C2']
+        assert dropped['withheld_evidence_ids'] == ['E2']
+        assert dropped['unknown_claim_ids'] == ['UnknownClaim']
+        assert dropped['unknown_evidence_ids'] == ['UnknownEvidence']
+        report = coverage_export.render_markdown(graph)
+        assert 'unknown claims UnknownClaim' in report and 'unknown evidence UnknownEvidence' in report
+        run_dashboard(tmp_path, graph, '''
+const links = claimLinksHtml(graph);
+assert.match(links, /Unknown claims · UnknownClaim/);
+assert.match(links, /Unknown evidence · UnknownEvidence/);
+assert.match(links, /Withheld claims · C2/);
+''')
     else:
         assert not final['claim_links'] and not exported['connectors']
         reason = summary['empty_reason']
@@ -611,6 +630,16 @@ assert.match(evidenceInspector(graph,item.navigation_id || item.id), /Premise cl
                     for r in summary['dropped_links']] == [
                         ('L1', 'C2', 'C3', ['C2']), (None, 'C1', 'C2', ['C2'])]
             run_dashboard(tmp_path, graph, "assert.match(claimLinksHtml(graph), /Withheld claims · C2/);")
+        elif case == 'withheld_duplicate':
+            dropped, = summary['dropped_links']
+            assert dropped['link_id'] == 'L1'
+            assert dropped['withheld_claim_ids'] == ['C2']
+            assert dropped['withheld_evidence_ids'] == ['E2']
+            run_dashboard(tmp_path, graph, "assert.match(claimLinksHtml(graph), / · 1 excluded/);")
+            legacy = deepcopy(final)
+            legacy['verification']['projection_version'] = 4
+            legacy['verification']['claim_graph']['dropped_links'].append(dict(dropped, link_id=None))
+            corrections.verify_final(legacy)
         else:
             assert 'recorded no relationships' in reason and summary['dropped_links'] == []
         del final['verification']['claim_graph']

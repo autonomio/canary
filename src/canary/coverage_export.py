@@ -231,11 +231,10 @@ def render_markdown(graph: dict):
         if claim_graph.get("empty_reason"):
             lines.extend([claim_graph["empty_reason"], ""])
         for link in claim_graph.get("dropped_links", []):
-            details = []
-            if link["withheld_claim_ids"]:
-                details.append("withheld claims " + ", ".join(link["withheld_claim_ids"]))
-            if link["withheld_evidence_ids"]:
-                details.append("withheld evidence " + ", ".join(link["withheld_evidence_ids"]))
+            details = [label + " " + ", ".join(link[field]) for field, label in (
+                ("withheld_claim_ids", "withheld claims"), ("withheld_evidence_ids", "withheld evidence"),
+                ("unknown_claim_ids", "unknown claims"), ("unknown_evidence_ids", "unknown evidence"),
+            ) if link.get(field)]
             lines.extend([f"Excluded {link['kind']} {link['from_claim_id']} → {link['to_claim_id']} ({', '.join(details)}).", ""])
         for finding in _rows(verification.get("run_findings")):
             lines.extend(["Run-level audit finding (material; names no current claim): " + str(finding.get("description", "")), ""])
