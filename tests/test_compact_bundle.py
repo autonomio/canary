@@ -1,4 +1,5 @@
 """Source-free output must retain provenance and remain usable through the API."""
+import copy
 import hashlib
 import io
 import json
@@ -414,7 +415,7 @@ def test_methods_and_receipts_survive_release_and_import(tmp_path):
     archive = io.BytesIO()
     research_bundle.archive(workspace, archive, review_store=store)
     with zipfile.ZipFile(archive) as saved:
-        assert json.loads(saved.read('methods-appendix.json')) == original
+        assert json.loads(saved.read('methods-appendix.json')) == methods.with_history(copy.deepcopy(original), [])
 
 
 def test_compaction_accepts_non_string_full_paper_notes(tmp_path):

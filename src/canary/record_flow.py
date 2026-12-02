@@ -40,6 +40,7 @@ class Final(TypedDict):
     software_suggested: bool
     pending: str | None
     disagreeing: list[str]
+    decider: str | None
 
 
 class _Settled(TypedDict, total=False):
@@ -138,7 +139,7 @@ def citation(work: dict) -> str:
     return f'{authors} ({year}). {title}.' + (f' {doi}' if doi else '')
 
 
-def _index(workspace: Path, wanted: set[str]) -> tuple[list[str], dict[str, dict]]:
+def _index(workspace: Path) -> tuple[list[str], dict[str, dict]]:
     path = working_file(workspace, '.candidate-index.sqlite')
     if path is None:
         return [], {}
@@ -146,8 +147,7 @@ def _index(workspace: Path, wanted: set[str]) -> tuple[list[str], dict[str, dict
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         for identifier, record in db.execute('SELECT id, record FROM works ORDER BY position'):
             identifiers.append(identifier)
-            if identifier in wanted:
-                works[identifier] = json.loads(record)
+            works[identifier] = json.loads(record)
     return identifiers, works
 
 
@@ -177,13 +177,14 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
     reviews = {r['work_id']: r for r in _dicts(reviewed) if isinstance(r.get('work_id'), str)}
     touched = set(decisions) | set(receipts) | set(reviews)
     try:
-        identifiers, works = _index(workspace, touched)
+        identifiers, works = _index(workspace)
     except (sqlite3.Error, ValueError):
         identifiers, works = [], {}
     from .methods_search import routes
-    found = routes(workspace, sorted(touched))
+    order = [*identifiers, *sorted(touched - set(identifiers))]
+    found = routes(workspace, order)
     records = []
-    for identifier in [*(i for i in identifiers if i in touched), *sorted(touched - set(identifiers))]:
+    for identifier in order:
         decision = decisions.get(identifier)
         history = [{k: line.get(k) for k in (*FIELDS, 'recorded_at')} for line in log if line['work_id'] == identifier]
         screening = None
@@ -226,3 +227,117 @@ def studies(records: list[Record]) -> Studies:
     core_reports = sum(1 for _, keys in included if core.intersection(keys))
     return Studies(core=len(core), core_reports=core_reports, background=len(background),
                    background_reports=len(included) - core_reports)
+
+
+class Identification(TypedDict):
+    matched: int | None
+    matched_partial: bool
+    retrieved: int | None
+    retrieved_partial: bool
+    not_fetched: int | None
+    not_fetched_bound: str
+    duplicates: int | None
+    unique: int | None
+
+
+class Screened(TypedDict):
+    screened: int
+    excluded: int
+    excluded_by: dict[str, int]
+    awaiting: int
+
+
+class Sought(TypedDict):
+    sought: int
+    not_retrieved: int
+    awaiting: int
+
+
+class Assessed(TypedDict):
+    assessed: int
+    excluded: int
+    undecided: int
+    included: int
+
+
+class Cutoff(TypedDict):
+    query_id: str
+    source: str
+    search: str
+    round: int | None
+    last_search: str | None
+    page_limit: int | None
+    ended: str
+
+
+class Flow(TypedDict):
+    identification: Identification
+    screening: Screened
+    retrieval: Sought
+    eligibility: Assessed
+    studies: Studies
+    cutoffs: list[Cutoff]
+
+
+def _decision(record: Record) -> str | None:
+    final = record.get('final')
+    if final is not None:
+        return final['decision']
+    return (record['screening'] or {}).get('decision')
+
+
+def _decider(record: Record) -> str:
+    final = record.get('final')
+    if final is not None and final['decider']:
+        return final['decider']
+    return 'software' if (record['screening'] or {}).get('decided_by') == 'software_only' else 'session'
+
+
+def flow(searches: list[dict], accounted: Ledger) -> Flow:
+    """Count records at each stage from saved searches and decisions, without contacting any source."""
+    attempted = [row for row in searches if row.get('attempted')]
+    matches: dict[tuple, list[int]] = {}
+    for row in attempted:
+        matches.setdefault((row['query_id'], row['source']), []).extend([row['matched']] if type(row.get('matched')) is int else [])
+    known = [max(values) for values in matches.values() if values]
+    matched = sum(known) if known else None
+    retrieved, unique = accounted['retrieved'], accounted['unique']
+    screened = excluded = awaiting = sought = assessed = not_retrieved = 0
+    by: dict[str, int] = {}
+    assessed_excluded = included = undecided = 0
+    for record in accounted['records']:
+        decision, full_text = _decision(record), record['full_text']
+        if full_text is not None:
+            screened += 1
+            sought += 1
+            assessed += 1
+            eligibility = full_text['eligibility']
+            assessed_excluded += eligibility == 'irrelevant'
+            included += eligibility in ('core', 'supporting')
+            undecided += eligibility not in ('irrelevant', 'core', 'supporting')
+        elif decision == 'exclude':
+            screened += 1
+            excluded += 1
+            by[_decider(record)] = by.get(_decider(record), 0) + 1
+        elif decision == 'include' or (record['retrieval'] and decision not in ('defer', None)):
+            screened += 1
+            sought += 1
+            not_retrieved += bool(record['retrieval']) and record['retrieval']['status'] not in RETRIEVED
+        else:
+            awaiting += 1
+    lower, upper = len(known) < len(matches), accounted['retrieved_partial']
+    bound = ('unknown' if matched is None or retrieved is None or (lower and upper)
+             else 'lower' if lower else 'upper' if upper else 'exact')
+    return Flow(
+        identification=Identification(
+            matched=matched, matched_partial=lower, retrieved=retrieved,
+            retrieved_partial=accounted['retrieved_partial'],
+            not_fetched=None if bound == 'unknown' else max(matched - retrieved, 0), not_fetched_bound=bound,
+            duplicates=max(retrieved - unique, 0) if retrieved is not None and unique is not None else None, unique=unique),
+        screening=Screened(screened=screened, excluded=excluded, excluded_by=by, awaiting=awaiting),
+        retrieval=Sought(sought=sought, not_retrieved=not_retrieved, awaiting=sought - assessed - not_retrieved),
+        eligibility=Assessed(assessed=assessed, excluded=assessed_excluded, undecided=undecided, included=included),
+        studies=studies(accounted['records']),
+        cutoffs=[Cutoff(query_id=row['query_id'], source=row['source'], search=row['search'], round=row.get('round'),
+                        last_search=row.get('last_search'), page_limit=row.get('page_limit'),
+                        ended=row.get('ended') or 'No stopping reason was recorded.') for row in attempted])

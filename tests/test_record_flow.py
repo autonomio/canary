@@ -1,6 +1,8 @@
+import copy
 import json
+import shutil
 
-from canary import methods
+from canary import methods, record_flow
 from canary.candidate_index import CandidateIndex
 from canary.record_flow import LOG, citation, ledger, stamp
 from test_coverage_runtime import work
@@ -71,7 +73,7 @@ def test_the_final_exclusion_names_who_made_it_and_any_software_suggestion(tmp_p
     records = {record['id']: record for record in appendix['records']['records']}
     assert records['W3']['final'] == dict(decision='exclude', decided_by='A. Lee, screener (self-declared)',
                                           recorded_at='2026-12-02T09:00:00+00:00', software_suggested=True, pending=None,
-                                          disagreeing=[])
+                                          disagreeing=[], decider='person')
     assert records['W4']['final']['decided_by'] == 'the research session' and records['W4']['final']['pending'] == 'exclude'
     assert records['W1']['final']['decision'] == 'include'
     texts = {e['label']: e['text'] for e in appendix['sections'][0]['entries']}
@@ -149,3 +151,65 @@ def test_a_background_report_does_not_demote_a_core_study(tmp_path):
     reviewed = [dict(work_id='W3', eligibility='supporting', related_study_ids=['S1']),
                 dict(work_id='W4', eligibility='core', related_study_ids=['S1'])]
     assert ledger(tmp_path, selection, reviewed, 8)['studies'] == dict(core=1, core_reports=2, background=0, background_reports=0)
+
+
+def person_decision(identifier, subject, judgement):
+    person = {'kind': 'person', 'name': 'A. Lee', 'role': 'screener', 'identity': 'self_declared'}
+    return dict(id=identifier, replaces=None, recorded_at='2026-12-02T09:00:00+00:00', decision=dict(
+        subject=subject, subject_id='screening:' + subject, judgement=judgement, status='accepted', reason='Read the abstract.',
+        evidence=['Abstract'], proposed_by=None, decided_by=person, checked_by=None))
+
+
+def test_the_flow_is_rebuilt_from_saved_decisions_and_one_new_decision_moves_only_its_counts(tmp_path):
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    with CandidateIndex(workspace) as index:
+        index.add_page([work(f'W{n}') for n in range(1, 11)], 'q1', 1)
+        index.add_page([work('W1'), work('W2')], 'q2', 1)
+    (workspace / 'openalex-requests.json').write_text(json.dumps([
+        dict(query_id='q1', round=1, status=200, matched=15, retrieved=10, requested_at='2026-12-01T09:00:00+00:00'),
+        dict(query_id='q2', round=1, status=200, matched=5, retrieved=2, page_limit=1,
+             ended='More results remained when fetching stopped.', requested_at='2026-12-01T09:05:00+00:00')]))
+    decisions = [decision(f'W{n}', 'exclude', decided_by='software_only') for n in (4, 5)]
+    decisions += [decision(f'W{n}', 'include') for n in (7, 8, 9, 10)]
+    receipts = workspace / 'download-receipts'
+    receipts.mkdir()
+    for identifier, status in [('W7', 'unavailable'), ('W8', 'source_retrieved'), ('W9', 'source_retrieved'), ('W10', 'source_retrieved')]:
+        (receipts / f'{identifier}.json').write_text(json.dumps(dict(work_id=identifier, status=status)))
+    reviewed = [dict(work_id='W8', eligibility='irrelevant', reason='Reports no outcome data.'),
+                dict(work_id='W9', eligibility='core', related_study_ids=['S1']),
+                dict(work_id='W10', eligibility='supporting', related_study_ids=['S2'])]
+    saved = json.loads(json.dumps(methods.report(dict(paper_selection=dict(
+        selection=dict(decisions=decisions), reviewed_papers=reviewed)), workspace)))
+    shutil.rmtree(workspace)
+    people = [person_decision(f'e{n}', f'W{n}', 'exclude') for n in (1, 2, 3)]
+
+    before = methods.with_history(copy.deepcopy(saved), people)['flow']
+    assert before['identification'] == dict(matched=20, matched_partial=False, retrieved=12, retrieved_partial=False,
+                                            not_fetched=8, not_fetched_bound='exact', duplicates=2, unique=10)
+    assert before['screening'] == dict(screened=9, excluded=5, excluded_by={'person': 3, 'software': 2}, awaiting=1)
+    assert before['retrieval'] == dict(sought=4, not_retrieved=1, awaiting=0)
+    assert before['eligibility'] == dict(assessed=3, excluded=1, undecided=0, included=2)
+    assert [(c['source'], c['page_limit'], c['ended']) for c in before['cutoffs']][-1] == (
+        'openalex', 1, 'More results remained when fetching stopped.')
+
+    after = methods.with_history(copy.deepcopy(saved), people + [person_decision('e6', 'W6', 'include')])
+    changed = {(stage, key) for stage in ('identification', 'screening', 'retrieval', 'eligibility')
+               for key in before[stage] if before[stage][key] != after['flow'][stage][key]}
+    assert changed == {('screening', 'screened'), ('screening', 'awaiting'), ('retrieval', 'sought'), ('retrieval', 'awaiting')}
+    texts = {e['label']: e['text'] for s in after['sections'] if s['title'] == 'Record flow' for e in s['entries']}
+    assert 'Matches never fetched: 8' in texts['Identification']
+    assert 'Excluded at screening: 5 (3 by people; 2 by software alone)' in texts['Screening']
+    assert texts['Search cut-off · openalex round 1'].endswith('Planned page limit: 1\nMore results remained when fetching stopped.')
+
+
+def test_never_fetched_is_bounded_by_whichever_count_is_incomplete():
+    accounted = dict(retrieved=12, retrieved_partial=False, unique=10, records=[], unscreened=[], not_retrieved=[])
+    rows = [dict(attempted=True, query_id='q1', source='openalex', search='lake', matched=20),
+            dict(attempted=True, query_id='q2', source='openalex', search='pond', matched=None)]
+    found = record_flow.flow(rows[:1], dict(accounted, retrieved_partial=True))['identification']
+    assert (found['not_fetched'], found['not_fetched_bound'], found['duplicates']) == (8, 'upper', 2)
+    assert 'Matches never fetched: at most 8' in methods.flow_entries(record_flow.flow(rows[:1], dict(accounted, retrieved_partial=True)))[0]['text']
+    assert record_flow.flow(rows, accounted)['identification']['not_fetched_bound'] == 'lower'
+    both = record_flow.flow(rows, dict(accounted, retrieved_partial=True))['identification']
+    assert (both['not_fetched'], both['not_fetched_bound']) == (None, 'unknown')

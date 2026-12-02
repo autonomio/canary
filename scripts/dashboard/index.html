@@ -2084,6 +2084,33 @@
         return html.join("");
       }
 
+      function flowHtml(flow) {
+        if (!flow) return "";
+        const count = (value, partial) => value == null ? "not recorded" : (partial ? "at least " : "") + value;
+        const found = flow.identification, screened = flow.screening, sought = flow.retrieval, read = flow.eligibility;
+        const deciders = { person: "people", software: "software alone", session: "the research session" };
+        const by = Object.entries(screened.excluded_by || {}).map(([who, n]) => `${n} by ${deciders[who] || who}`).join(", ");
+        const box = lines => `<div>${lines.filter(Boolean).map(([label, value]) =>
+          `<p><span>${esc(label)}</span> <strong>${esc(String(value))}</strong></p>`).join("")}</div>`;
+        const stage = (name, main, side) => `<li><h4>${esc(name)}</h4>${box(main)}${box(side)}</li>`;
+        const studies = flow.studies;
+        return `<section class="record-flow" aria-label="Record flow"><h3>Record flow</h3><ol>${[
+          stage("Identification", [["Matches reported by the sources", count(found.matched, found.matched_partial)],
+            ["Records fetched", count(found.retrieved, found.retrieved_partial)]],
+            [["Never fetched", found.not_fetched == null ? "not known"
+              : ({ lower: "at least ", upper: "at most " }[found.not_fetched_bound] || "") + found.not_fetched],
+             ["Duplicates removed", count(found.duplicates, found.retrieved_partial)]]),
+          stage("Screening", [["Unique records", count(found.unique)], ["Screened", screened.screened]],
+            [["Excluded", screened.excluded + (by ? ` (${by})` : "")], ["Awaiting screening", screened.awaiting]]),
+          stage("Retrieval", [["Reports sought", sought.sought]],
+            [["Not retrieved", sought.not_retrieved], ["Awaiting retrieval or review", sought.awaiting]]),
+          stage("Eligibility", [["Reports assessed", read.assessed]],
+            [["Excluded after full-text review", read.excluded], read.undecided ? ["Assessed without a decision", read.undecided] : null]),
+          stage("Included", [["Reports", read.included]],
+            [["Core evidence studies", studies.core], ["Background studies", studies.background]]),
+        ].join("")}</ol></section>`;
+      }
+
       function methodsSectionHtml(section, key) {
         const groups = new Map();
         for (const row of section.entries || []) {
@@ -2228,7 +2255,7 @@
           if (request !== checklistRequest || S.tab !== tab || S.selected !== key) return;
           if (tab === "methods") {
             const download = report.protocol_versions?.length ? protocolDownload(key) : "";
-            content.innerHTML = download + report.sections.map(section => methodsSectionHtml(section, key)).join("");
+            content.innerHTML = download + flowHtml(report.flow) + report.sections.map(section => methodsSectionHtml(section, key)).join("");
             return;
           }
           content.innerHTML = checklistHtml(report, key);

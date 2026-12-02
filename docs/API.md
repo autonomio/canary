@@ -307,8 +307,8 @@ search lists its anchors, its date, the records it examined and the leads it fou
 record it listed says which anchors it cites.
 
 The appendix's `records` field accounts for every retrieved record. It gives the rows the
-searches returned, the unique records left after duplicates were merged and, for each record
-Canary screened, fetched or read, its citation, the searches that returned it, how many of
+searches returned, the unique records left after duplicates were merged and, for each unique
+record, its citation, the searches that returned it, how many of
 those returns were duplicates, its screening decision with the time Canary first recorded it,
 its retrieval attempts and its full-text decision. Records never screened are listed by ID,
 and deferred records keep their decision. Each record's `final` decision names who made it:
@@ -324,6 +324,21 @@ and reason. `not_retrieved` lists reports that were sought but never retrieved, 
 retrieval status and the number of attempts. `studies` counts included studies and their
 reports separately for core evidence and background; a study is core evidence when any of its
 reports is. The **Full-text outcomes** section of the appendix shows the same lists and counts.
+
+The appendix's `flow` field counts records at each stage, rebuilt from the saved searches and
+decisions each time the appendix is read, so a decision recorded later moves only the counts
+it affects. `identification` gives the matches the sources reported, the records fetched,
+the matches never fetched, the duplicates removed and the unique records; a count marked
+partial is a lower bound. `not_fetched_bound` says whether the never-fetched count is exact,
+a `lower` bound (some match counts are missing), an `upper` bound (the fetched count is a
+lower bound) or `unknown` when both are incomplete. `screening` gives the records screened, those excluded with who
+excluded them (`person`, `software` alone or the research `session`) and those awaiting
+screening. `retrieval` gives the reports sought, those not retrieved and those awaiting
+retrieval or full-text review. `eligibility` gives the reports assessed, excluded, left
+without a decision and included, and `studies` the included studies by evidence role.
+`cutoffs` lists each search round's last search, planned page limit and how it ended. The
+dashboard draws the flow above the appendix, and the **Record flow** section states the same
+counts and each search cut-off.
 
 **Reviewer roles** names who or what screened the records, checked the full reports,
 extracted data and assessed bias, and whether anyone tried to confirm missing data with

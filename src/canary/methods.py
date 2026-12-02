@@ -8,7 +8,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
-from .record_flow import Final, Ledger, ledger
+from .record_flow import Final, Flow, Ledger, flow, ledger
 
 
 class _PassageWarning(TypedDict, total=False):
@@ -36,6 +36,7 @@ class Section(TypedDict):
 class _ProtocolRecord(TypedDict, total=False):
     protocol_versions: list[dict]
     records: Ledger
+    flow: Flow
 
 
 class Appendix(_ProtocolRecord):
@@ -241,6 +242,47 @@ def outcome_entries(accounted: Ledger) -> list[Entry]:
                         f"{row['citation']}\nRetrieval: {row['status'] or 'status not recorded'} after "
                         f"{_count(row['attempts'], 'attempt', 'attempts')}." + (f" {row['reason']}" if row['reason'] else ''))
                   for row in accounted['not_retrieved'])
+    return result
+
+
+DECIDERS = {'person': 'people', 'software': 'software alone', 'session': 'the research session'}
+
+
+BOUNDS = {'exact': '{}', 'lower': 'at least {}', 'upper': 'at most {}', 'unknown': 'not known'}
+
+
+def _bound(value: int | None, partial: bool) -> str:
+    return 'not recorded' if value is None else f'at least {value}' if partial else str(value)
+
+
+def flow_entries(counts: Flow) -> list[Entry]:
+    """Describe each stage of the record flow and each search's cut-off."""
+    found, screened, sought, assessed = counts['identification'], counts['screening'], counts['retrieval'], counts['eligibility']
+    excluded_by = '; '.join(f"{number} by {DECIDERS.get(key, key)}" for key, number in screened['excluded_by'].items())
+    result = [
+        entry('Identification', '\n'.join([
+            f"Matches reported by the sources: {_bound(found['matched'], found['matched_partial'])}",
+            f"Records fetched: {_bound(found['retrieved'], found['retrieved_partial'])}",
+            f"Matches never fetched: {BOUNDS[found['not_fetched_bound']].format(found['not_fetched'])}",
+            f"Duplicates removed: {_bound(found['duplicates'], found['retrieved_partial'])}",
+            f"Unique records: {_bound(found['unique'], False)}"])),
+        entry('Screening', '\n'.join([
+            f"Records screened: {screened['screened']}",
+            f"Excluded at screening: {screened['excluded']}" + (f" ({excluded_by})" if excluded_by else ''),
+            f"Awaiting screening: {screened['awaiting']}"])),
+        entry('Retrieval', '\n'.join([
+            f"Reports sought: {sought['sought']}", f"Not retrieved: {sought['not_retrieved']}",
+            f"Awaiting retrieval or full-text review: {sought['awaiting']}"])),
+        entry('Eligibility', '\n'.join([
+            f"Reports assessed: {assessed['assessed']}", f"Excluded after full-text review: {assessed['excluded']}",
+            f"Assessed without a decision: {assessed['undecided']}", f"Reports included: {assessed['included']}"]))]
+    for cut in counts['cutoffs']:
+        lines = [cut['search'], f"Last search: {cut['last_search'] or 'not recorded'}"]
+        if cut['page_limit'] is not None:
+            lines.append(f"Planned page limit: {cut['page_limit']}")
+        lines.append(cut['ended'])
+        result.append(entry(f"Search cut-off · {cut['source']}" + (f" round {cut['round']}" if cut['round'] is not None else ''),
+                            '\n'.join(lines)))
     return result
 
 
@@ -566,7 +608,7 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
                       else None)
         judgements = {row['decision']['judgement'] for row in current}
         if len(judgements) > 1:
-            final = Final(decision=None, decided_by=None, recorded_at=None, pending=suggestion, software_suggested=False,
+            final = Final(decision=None, decided_by=None, recorded_at=None, pending=suggestion, software_suggested=False, decider=None,
                           disagreeing=[f"{row['decision']['judgement']} by {_actor(row['decision'].get('decided_by')) or 'Unknown'}"
                                        for row in current])
         elif current:
@@ -574,12 +616,14 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
             decision = row['decision']
             final = Final(decision=decision['judgement'], decided_by=_actor(decision.get('decided_by')) or 'Unknown',
                           recorded_at=row['recorded_at'], pending=suggestion, disagreeing=[],
+                          decider='person' if (decision.get('decided_by') or {}).get('kind') == 'person' else 'software',
                           software_suggested=(decision.get('proposed_by') or {}).get('kind') == 'software')
         elif record['screening']:
             screening = record['screening']
             final = Final(decision=screening['decision'], recorded_at=screening['recorded_at'], pending=suggestion,
                           decided_by='software alone' if screening['decided_by'] == 'software_only' else 'the research session',
-                          software_suggested=False, disagreeing=[])
+                          software_suggested=False, disagreeing=[],
+                          decider='software' if screening['decided_by'] == 'software_only' else 'session')
         else:
             continue
         record['final'] = final
@@ -616,6 +660,9 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
                                             f"{actor.get('name', 'Unknown')} · {record['recorded_at']} · {decision['reason']}"))
         appendix['sections'].append(dict(title='Protocol approval', entries=details))
     settle(appendix, entries)
+    if appendix.get('records'):
+        appendix['flow'] = flow(appendix.get('searches') or [], appendix['records'])
+        appendix['sections'].append(dict(title='Record flow', entries=flow_entries(appendix['flow'])))
     roles = recorded_roles(entries)
     if not roles:
         return appendix
