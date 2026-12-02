@@ -18,7 +18,7 @@ from .export_parts import MANIFEST_FORMAT, PART_FORMAT
 from .paper_metadata import PaperMetadata
 from .source_adapters import NAMES as ADDITIONAL_SOURCES, SourceStatus
 from .codex_execution import (
-    DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_SECONDS, CapacityPause, CorrectionStatus,
+    DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_SECONDS, CapacityHold, CapacityPause, CorrectionStatus,
     ExecutionFinish, ExecutionFinished, ExecutionReceipt, ExecutionRequest, NativeError,
 )
 
@@ -135,7 +135,8 @@ def schemas():
         'claim_review_checks':arr(ref('ClaimReviewCheck')),
         'source_checks':arr(ref('RecordedSourceCheck')), 'evidence_independence':arr(ref('EvidenceIndependence'))},closed=False)
     research = obj({'kind':S,'answer':ref('Findings'),'run':O,'peer_review':O,'query_net':ref('QueryNet'),
-        'access':O,'profile':obj({'progress':obj({'updated_at':S,'findings_updated_at':nullable(S),
+        'access':dict(O,description='Source access receipts. Coverage-guided runs include excluded acquisition '
+                      'receipts with their status, reason and any retry deadline.'),'profile':obj({'progress':obj({'updated_at':S,'findings_updated_at':nullable(S),
             'findings_refreshed':B,'final_refresh':B},closed=False)},closed=False),
         'coverage':obj({'candidate_metadata':ref('CandidateMetadata'), 'additional_sources':arr(ref('AdditionalSourceStatus')),
             'citation_leads':nullable(ref('CitationLeads')), 'unscreened_citation_leads':arr(S),
@@ -144,12 +145,12 @@ def schemas():
         'paper_selection':O,'usage':O,'synthesis_md':nullable(S),
         'seed':S,'stopped':S,'model':nullable(S),'papers':arr(O),'iterations':arr(O),
         'startup_error':nullable(S),'retention':typed(BundleRetention)},closed=False)
-    run = obj({'key':S,'name':S,'brief':S,'kind':S,'status':nullable(S),'live':B,'can_cancel':B,
+    run = obj({'key':S,'name':S,'brief':S,'kind':S,'status':nullable(S),'live':B,'can_cancel':B,'can_resume':B,
         'recorded_status':nullable(S),'bundle_missing':B,
         'started_at':nullable(S),'ended_at':nullable(S),'duration_seconds':nullable({'type':'number'}),
         'answered':nullable(B),'papers_covered':nullable(I),'input_tokens':nullable(I),
         'output_tokens':nullable(I),'cached_tokens':nullable(I),'usage':O,'research_summary':O,
-        'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),
+        'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),'capacity_hold':nullable(ref('CapacityHold')),
         'correction':nullable(ref('CorrectionStatus')),
         'failure':nullable(S),'clarification':nullable(ref('Clarification')),
         'retention':typed(BundleRetention)},['key'],closed=False)
@@ -158,6 +159,7 @@ def schemas():
     run['properties']['status']['description'] = ('Run status. needs_clarification is terminal: the researcher stopped because the question '
         'cannot be researched as asked, and clarification holds its question for a person; nothing was audited. '
         'finalizing means Canary is processing a completed audit or correction or saving the bundle. '
+        'capacity_paused retains the native phase and committed work until the user resumes it. '
         'finalization_timed_out is terminal and committed evidence remains accessible. '
         'failed means the run could not complete; failure holds the recorded reason.')
     run['properties']['failure']['description'] = 'Recorded reason the run stopped before completing (an error or a cancellation), verbatim. Null when none was recorded.'
@@ -178,6 +180,8 @@ def schemas():
         'Terminal native stream interruptions in this correction round. Canary resumes the same native thread, model '
         'and account within the original round deadline. resumed records whether a new turn started.')
     sha256 = dict(S, pattern='^[a-f0-9]{64}$')
+    audit_issue_types = dict(arr(S), description='Typed audit issue codes. A supported verdict can carry open '
+        'presentation issues: ' + ', '.join(protocol.PRESENTATION_ISSUE_TYPES) + '.')
     named_findings = {name:generated['properties'][field]['items'] for name,field in (
         ('GeneratedClaim','claims'),('GeneratedEvidence','evidence'),('Gap','gaps'),('Residue','residue'),
         ('Study','studies'),('StudyResult','study_results'),('Synthesis','syntheses'),('Contradiction','contradictions'),('NextQuestion','next_questions'))}
@@ -204,6 +208,8 @@ def schemas():
         'FootprintRefreshRequest':obj({}),
         'OpenAlexRecheckRequest':obj({}),
         'RunStarted':obj({'key':S,'bundle':S,'spec_sha256':S,'bundle_url':S},['key'],closed=False),
+        'CapacityResumeRequest':obj({}),
+        'CapacityHold':typed(CapacityHold),
         'RunControl':obj({'key':S,'status':nullable(S)},['key','status'],closed=False),
         'InterruptCorrection':obj({'round':dict(I,minimum=1)},['round']),
         'CorrectionStatus':typed(CorrectionStatus),
@@ -278,12 +284,13 @@ def schemas():
             ['round','kind'],closed=False),
         'ClaimReviewCheck':obj({'kind':{'enum':['missing_study_result','context_wording','possible_duplicate']},
             'claim_ids':arr(S),'blocking':B,'message':S}, ['kind','claim_ids','blocking','message']),
-        'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'issue_types':arr(S),
+        'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'issue_types':audit_issue_types,
             'statement_sha256':S,'claim_snapshot_sha256':S,'validation_issues':arr(S),
             'uncertainty_review':ref('RecordedUncertaintyReview')}, ['claim_id'], closed=False),
         'EvidenceIndependence':dict(protocol.audit_schema()['properties']['evidence_checks']['items'], additionalProperties=True),
         'UncertaintyReview':protocol.uncertainty_review_schema(),
         'RecordedSourceCheck':obj({'claim_id':S,'assessment':S,'reason':S,'paragraph_ids':arr(S),
+            'issue_types':audit_issue_types,
             'uncertainty_review':ref('RecordedUncertaintyReview')},['claim_id'],closed=False),
         'RecordedUncertaintyReview':obj({**protocol.uncertainty_review_schema()['properties'],
             'status':{'type':'string','enum':['assessed','not_assessed']},
@@ -299,7 +306,7 @@ def schemas():
         'NativeError':{**typed(NativeError),
             'description':'Terminal native Codex error of a scientific role (task_complete.error in its native session); a run reports its research role. code is codex_error_info verbatim. bio_policy is biological_safety, with a fixed message and the recorded scientific phase when available. The specific trigger is unknown. Other messages are bounded and redacted. server_overloaded is transient_provider_capacity. Terminal response stream disconnections are response_stream_interruption. Unrecognized errors stay unclassified. same_run_retryable covers transient_provider_capacity (CapacityPause) and response_stream_interruption during a correction (ExecutionReceipt.stream_resumes).'},
         'CapacityPause':{**typed(CapacityPause),
-            'description':'A bounded pause of a scientific role (role names its profile role) after native_error reported transient model capacity. The same native session resumes at resume_at on the same model and account; committed work is kept. seconds is the scheduled pause; pauses double and stop at bound_seconds in total per role, and paused_seconds includes this pause. ended_at and resumed are null while waiting. resumed is true once the resumed turn has started, and false when the run stopped first or the session could not resume; such a pause lasted until ended_at. When the bound is exhausted the role fails with that native_error.'},
+            'description':'A bounded pause of a scientific role (role names its profile role) after native_error reported transient model capacity. The same native session resumes at resume_at on the same model and account; committed work is kept. seconds is the scheduled pause; pauses double and stop at bound_seconds in total per role, and paused_seconds includes this pause. ended_at and resumed are null while waiting. resumed is true once the resumed turn has started, and false when the run stopped first or the session could not resume; such a pause lasted until ended_at. When the bound is exhausted, a CapacityHold preserves the saved phase for manual resumption.'},
         'Clarification':{**protocol.clarification_schema(),
             'description':'The one question a person must answer before this question can be researched, and why. Answer it, then submit a revised question as a new run.'},
         'ExecutionFinish':typed(ExecutionFinish),'ExecutionFinished':typed(ExecutionFinished),
@@ -325,8 +332,12 @@ def schemas():
         'AcquireRequest':obj({'ids':arr(S),'workers':dict(I,minimum=1,maximum=32,default=12),'retry_failed':B},['ids']),
         'AcquireResult':obj({'attempted':I,'sources_available':I,'receipts':arr(obj({
             'work_id':S,'title':nullable(S),
-            'status':dict(S,description='publication_identity_unverified means no acquired copy satisfied the bibliographic check.'),
-            'reason':S,'public_timeout_seen':B,'reference':ref('AgentReference')},['work_id','status'],closed=False))},
+            'status':dict(S,description='public_download_retryable means a public copy attempt failed temporarily. '
+                          'publication_identity_unverified means no acquired copy satisfied the bibliographic check.'),
+            'reason':S,'public_timeout_seen':B,'publication_identity_reason':S,
+            'retry_not_before':dict(S,format='date-time',description='Ordinary acquisition can retry from this UTC time.'),
+            'retry_delay_seconds':dict(I,description='Local backoff in seconds. A server retry deadline can defer acquisition further.'),
+            'reference':ref('AgentReference')},['work_id','status'],closed=False))},
             ['attempted','sources_available','receipts']),
         'StudyTable':obj({'key':S,'studies':arr(O),'summary':obj({'studies':I,'reports':I,'subjects':arr(obj({
             'subject':S,'studies':I,'total':nullable(I),'reasons':arr(S)},['subject','studies','total','reasons']))},
@@ -414,6 +425,8 @@ def document():
     op('runs','get','/api/runs','List registered runs and honest live state','Runs',mcp=True)
     op('run','get','/api/runs/{key}','Inspect one run and its available controls','Run',params=[key],mcp=True)
     op('cancel','post','/api/runs/{key}/cancel','Stop native worker/tools; preserve committed evidence','RunControl',params=[key],body='Object',status=202,mcp=True)
+    op('resume_run','post','/api/runs/{key}/resume','Resume the paused phase on the original native thread',
+        'RunControl',params=[key],body='CapacityResumeRequest',status=202,mcp=True)
     op('interrupt_correction','post','/api/runs/{key}/interrupt-correction',
         'Stop this correction round and finalize using the last valid audit','CorrectionStatus',
         params=[key],body='InterruptCorrection',status=202,mcp=True)

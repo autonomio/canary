@@ -35,7 +35,22 @@ def claim_hash(payload, claim):
     return digest({'snapshot_sha256': snapshot(payload), 'claim': claim})
 
 
-def current(payload, claim, check):
+def projected_claim(claim, check):
+    """Hide a flagged source date while retaining the exact audited claim in the audit basis."""
+    freshness = claim.get('freshness') or {}
+    if (check.get('assessment') == 'supported' and
+            'presentation_citation_metadata' in check.get('issue_types', []) and
+            freshness.get('as_of') is not None):
+        return dict(claim, freshness=dict(freshness, as_of=None,
+            rationale='The audit flagged the recorded source date. See the claim’s source check.'))
+    return claim
+
+
+def current(payload, claim, check, *, original=None):
+    if original is not None:
+        if claim != projected_claim(original, check):
+            return False
+        claim = original
     return (check.get('statement_sha256') == statement_hash(claim) and
             check.get('claim_snapshot_sha256') == claim_hash(payload, claim))
 
@@ -65,8 +80,7 @@ def matches_investigation(payload, investigation):
 def bind(payload, raw, *, passages=()):
     """No fabricated checks; missing, ambiguous or invalid judgments stay explicit."""
     from .claim_uncertainty import unassessed
-    from .coverage_protocol import AUDIT_ISSUE_TYPES
-    from .coverage_protocol import audit_schema
+    from .coverage_protocol import AUDIT_ISSUE_TYPES, PRESENTATION_ISSUE_TYPES, audit_schema
     audit = deepcopy(raw) if isinstance(raw, dict) else {}
     check_schema = audit_schema()['properties']['claim_checks']['items']
     evidence_schema = audit_schema()['properties']['evidence_checks']['items']
@@ -109,7 +123,7 @@ def bind(payload, raw, *, passages=()):
         if any(p not in passages for p in ids) or any(r not in references for r in refs):
             problems.append('Audit cites an unknown passage or reference')
         if check.get('assessment') == 'supported':
-            if issues:
+            if set(check['issue_types']).difference(PRESENTATION_ISSUE_TYPES):
                 check['assessment'] = 'correction_needed'
             if not ids or not refs or not check.get('context_checked') or not check.get('reason', '').strip():
                 problems.append('Support lacks inspected source context or rationale')
