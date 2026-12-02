@@ -220,7 +220,9 @@ def screening_entries(view: dict, selection: dict, coverage: dict, workspace: Pa
         details = [str(value) for value in (eligibility, row.get('reason'), row.get('substantive_review_note')) if value]
         screening.append(entry(f"{row.get('work_id', 'Report')} · full-paper review", '\n'.join(dict.fromkeys(details))))
     found, assessed = coverage.get('discovered_candidates'), coverage.get('assessed_candidates')
-    if type(found) is int and type(assessed) is int and found >= assessed >= 0:
+    if accounted and accounted['unique'] is not None:
+        screening.append(entry('Records left unscreened', str(len(accounted['unscreened']))))
+    elif type(found) is int and type(assessed) is int and found >= assessed >= 0:
         screening.append(entry('Records left unscreened', str(found - assessed)))
     screening.append(entry('Why screening ended', selection.get('stopping_reason') or
                            coverage.get('stopping_reason') or 'No reason was recorded.'))

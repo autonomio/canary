@@ -94,6 +94,7 @@ def test_the_appendix_saves_the_ledger_and_dates_each_screening_entry(tmp_path):
     stamp(tmp_path)
     appendix = methods.report(dict(paper_selection=dict(selection=selection, reviewed_papers=[])), tmp_path)
     assert appendix['records']['unique'] == 6 and appendix['records']['unscreened'] == ['W5', 'W6']
+    assert next(e['text'] for s in appendix['sections'] for e in s['entries'] if e['label'] == 'Records left unscreened') == '2'
     texts = {e['label']: e['text'] for s in appendix['sections'] if s['title'] == 'Screening and access' for e in s['entries']}
     assert 'Decision first recorded: 20' in texts['W3 · exclude']
     assert 'Retrieval: unavailable, last attempted 2026-12-01T10:06:00+00:00 after 2 attempts' in texts['W2 · include']
