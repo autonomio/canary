@@ -10,7 +10,7 @@ import stat
 from tempfile import TemporaryDirectory
 import uuid
 
-from . import audit_validation, corrections, coverage_protocol as protocol
+from . import audit_validation, corrections, coverage_protocol as protocol, finalization
 
 # The research's coverage bookkeeping. No claim, evidence record, source or count reads it, and a correction has no
 # typed field for it. A session that changes it, as the research thread a correction continues was told to keep it,
@@ -344,6 +344,8 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
                 raise ValueError('Protected scientific inputs changed while the phase was paused')
         else:
             restored_records = []
+            if role == 'correction':
+                finalization.freeze_sources(workspace, before)
         def session():
             return engine.scientific_session(workspace, role, model, effort, prompt, shape,
                 executable=executable, round_index=number)
@@ -408,6 +410,7 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
                 restored_records.extend(restored)
                 if changed:
                     raise ValueError('Protected scientific inputs changed during audit')
+                finalization.cursor('audit_binding', round_index)
                 passages = source_passages(workspace)
                 audit = audit_validation.bind(payload, raw, passages=passages)
                 audited_withdrawals = len(withdrawn)
@@ -421,6 +424,7 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
                     'context_passages': [p for p in passages if p['id'] in used], 'receipt': receipt,
                     **({'restored_inputs': restored_records} if restored_records else {})})
                 engine.immutable_bytes(directory/'audit-bound.json', (json.dumps(audit, ensure_ascii=False, indent=2)+'\n').encode())
+                finalization.commit_audit(round_index, payload, audit, history, withdrawn, manifest)
                 flagged = corrections.targets(payload, audit)
                 if not flagged or round_index == manifest['max_correction_rounds']:
                     break
@@ -441,6 +445,7 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
                 protocol.correction_prompt(manifest['question'], command, next_round), corrections.schema(len(flagged)))
             if changed:
                 raise ValueError('Protected scientific inputs changed during correction')
+            finalization.cursor('correction_binding', next_round)
             proposed, removed = corrections.apply(dict(payload, canonical_passage_ids=[p['id'] for p in passages]), audit, response)
             corrected = engine.bind_payload(workspace, investigation=proposed, record_edition=True)
             history.append({'round': next_round, 'kind': 'correction', 'responses': response['responses'],
@@ -501,6 +506,8 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
             final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped)
             engine.write(workspace/'payload.json', final)
             raise
+    if not failure:
+        finalization.cursor('claim_projection', phase[1])
     final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped)
     engine.write(workspace/'payload.json', final)
     engine.write(workspace/'claim-revisions.json', history)
