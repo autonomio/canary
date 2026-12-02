@@ -1440,7 +1440,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         thread_id, timed_out, last_refresh, exit_code = None, False, 0.0, None
         turn_usage = list(prior.get("turn_usage", []))
         pauses, exhausted, retry = [], None, prior.get("response_retry")
-        completion_retry = prior.get("completion_retry")
+        completion_retry = (prior.get("completion") or {}).get("retry")  # one receipt retry per session, across resumes
         mode = "a" if prior else "w"
         with (directory / (role + "-events.jsonl")).open(mode) as events, (directory / (role + "-stderr.log")).open(mode) as stderr:
             session.stderr = stderr
