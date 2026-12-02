@@ -464,6 +464,45 @@ assert.doesNotMatch(html,/every claim was withheld/);
 """)
 
 
+@pytest.mark.parametrize('during_pause', [True, False])
+def test_capacity_pause_and_correction_rollback_preserve_the_last_audit(tmp_path, monkeypatch, during_pause):
+    payload, manifest, audit = two_claims(tmp_path)
+    references = tmp_path/'references.json'
+    engine.write(references, payload['references'])
+    original = references.read_bytes()
+    checkpoint = tmp_path/'verification-checkpoint.json'
+    working_note = tmp_path/'rounds/001/session-note.txt'
+
+    def scientific(workspace, role, *args, **kwargs):
+        if role == 'audit':
+            return audit, {}
+        if checkpoint.is_file():
+            assert working_note.read_text() == 'Saved during the pause.'
+            working_note.write_text('The resumed session updated its working note.')
+            references.write_text('Invalid references.')
+            return response(payload), {}
+        working_note.write_text('Saved during the pause.')
+        if during_pause:
+            references.write_text('Invalid references.')
+        raise engine.CapacityExhausted({'capacity_hold': {'role': role, 'round': 1}})
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    if during_pause:
+        final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic', capacity_checkpoint=checkpoint)
+        assert not checkpoint.is_file()
+    else:
+        with pytest.raises(engine.CapacityExhausted):
+            correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic', capacity_checkpoint=checkpoint)
+        assert engine.read(tmp_path/'payload.json')['claims'] == [payload['claims'][1]]
+        final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic',
+                                          capacity_checkpoint=checkpoint, resume_capacity=True)
+    assert final['claims'] == [payload['claims'][1]]
+    assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
+    assert final['verification']['stopped']['changed_inputs'] == ['references.json']
+    assert final['verification']['stopped']['inputs_restored'] is True
+    assert references.read_bytes() == original
+
+
 @pytest.mark.parametrize('change', ['rewrote', 'added', 'removed', 'linked', 'rewrote_then_failed', 'audit_rewrote',
                                     'audit_linked_unreadable'])
 def test_a_session_that_changes_the_research_coverage_map_gets_it_back(tmp_path, monkeypatch, change):
