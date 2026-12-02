@@ -13,7 +13,7 @@ from test_coverage_evidence_ui import run_dashboard
 
 def review():
     return {'claim_checks': [{'claim_id': 'C1', 'assessment': 'supported', 'reason': 'Synthetic inspected scope.',
-        'passage_ids': ['W1-p0001'], 'reference_ids': ['W1'], 'context_checked': ['Synthetic methods/results.'], 'issue_types': [], 'independence_evidence_ids': [], 'uncertainty_review': unassessed()}],
+        'passage_ids': ['W1-p0001'], 'reference_ids': ['W1'], 'context_checked': ['Synthetic methods/results.'], 'issue_types': [], 'independence_evidence_ids': [], 'relationship_repairs': [], 'uncertainty_review': unassessed()}],
         'evidence_checks': [{'evidence_id': 'E1', 'assessment': 'independent', 'reason': 'Synthetic family review.',
             'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'], 'study_family_ids': ['fixture-family'],
             'family_basis': 'Synthetic study identity in the inspected record.'}],
@@ -36,7 +36,7 @@ def test_generation_protocol_and_recorded_api_contract(tmp_path):
         jsonschema.validate(value, {'$ref': '#/components/schemas/'+name, 'components': {'schemas': contract}})
 
 
-@pytest.mark.parametrize('edit', ['text', 'evidence', 'result', 'source', 'shared', 'coverage_map'])
+@pytest.mark.parametrize('edit', ['text', 'evidence', 'result', 'source', 'shared', 'coverage_map', 'summary'])
 def test_any_scientific_input_edit_invalidates_verdict(tmp_path, edit):
     payload = seed(tmp_path)
     check = audit.bind(payload, review())['claim_checks'][0]
@@ -45,6 +45,7 @@ def test_any_scientific_input_edit_invalidates_verdict(tmp_path, edit):
     elif edit == 'result': payload['study_results'].append({'id': 'S1', 'fields': {}})
     elif edit == 'source': payload['references'][0]['body_sha256'] = '0'*64
     elif edit == 'coverage_map': payload['coverage_map'] = {'changed': True}
+    elif edit == 'summary': payload['executive_summary'][0]['text'] += ' New conclusion.'
     else: payload['contradictions'].append({'id': 'X1', 'description': 'Shared change.'})
     assert not audit.current(payload, payload['claims'][0], check)
 
@@ -62,6 +63,41 @@ def test_bad_or_absent_checks_never_count_as_complete(tmp_path, defect):
     assert not bound['audit_complete']
     assert len(bound['claim_checks']) == 1
     assert bound['claim_checks'][0]['assessment'] == 'not_checked'
+
+
+def test_legacy_audit_hash_and_final_payload_still_verify(tmp_path):
+    payload = seed(tmp_path)
+    payload['mechanical_audit'] = {'pass': True}
+    payload['claims'][0]['kind'] = 'source_record'
+    bound = audit.bind(payload, review())
+    bound['standard_version'] = 1
+    bound['snapshot_sha256'] = audit.snapshot(payload, audit=bound)
+    claim, = payload['claims']
+    bound['claim_checks'][0]['claim_snapshot_sha256'] = audit.claim_hash(payload, claim, audit=bound)
+    final = corrections.finalize(payload, bound, [])
+    del final['verification']['audit_basis']['executive_summary']
+    assert final['executive_summary'] == payload['executive_summary']
+    corrections.verify_final(final)
+
+
+def test_export_restores_audited_paragraphs_when_the_saved_summary_changes(tmp_path):
+    payload = seed(tmp_path)
+    payload['mechanical_audit'] = {'pass': True}
+    payload['claims'][0]['kind'] = 'source_record'
+    bound = audit.bind(payload, review())
+    final = corrections.finalize(payload, bound, [])
+    audited_summary = deepcopy(final['executive_summary'])
+    assert audited_summary
+    final['executive_summary'][0]['text'] += ' Unaudited conclusion.'
+    with pytest.raises(ValueError, match='summary differs from its audited projection'):
+        corrections.verify_final(final)
+    (tmp_path/'payload.json').write_text(json.dumps(final))
+    (tmp_path/'audit.json').write_text(json.dumps(bound))
+    coverage_export.export_bundle(tmp_path)
+    graph = json.loads((tmp_path/'answer.json').read_text())
+    assert graph['executive_summary'] == audited_summary
+    assert graph['source_checks'][0]['assessment'] == 'supported'
+    assert any('The answer uses the audited paragraphs' in note for note in graph['caveats'])
 
 
 def test_scope_defects_require_correction_even_if_reviewer_says_supported(tmp_path):

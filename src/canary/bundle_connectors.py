@@ -3,11 +3,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
+import os
+from contextlib import suppress
+from dataclasses import dataclass, replace
 from functools import lru_cache
+from mmap import ACCESS_READ, mmap
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
 from urllib.parse import urlparse
+from weakref import WeakValueDictionary
 
-from . import bundle_encoding, export_parts, research_bundle
+from . import bundle_encoding, compact_bundle, export_parts, research_bundle, review_history
 from .claim_freshness import unknown as unknown_freshness
 from .claim_uncertainty import review as uncertainty_review
 from .source_adapters import record_metadata
@@ -59,20 +66,31 @@ def compact(value, expanded=None):
     return bundle_encoding.encode(expanded)
 
 
-def resolvent(workspace):
+def _verified_export_artifact(workspace, record):
+    if record['path'] == 'payload.json' and not (workspace / 'payload.json').is_file():
+        raise ValueError('Recorded research payload is missing: payload.json')
+    return research_bundle.verified_artifact(workspace, record)
+
+
+def resolvent(workspace, *, verified_artifacts=None):
     workspace = Path(workspace)
-    from . import compact_bundle
     if compact_bundle.exists(workspace):
         return compact_bundle.read(workspace)
     bundle = research_bundle.read(workspace)
     if bundle['state'] != 'finished':
         raise ValueError('Resolvent export requires a finished versioned bundle')
     inventory = {a['path']: a for a in bundle['artifacts']}
+
+    def checked_artifact(name):
+        record = inventory[name]
+        path = _verified_export_artifact(workspace, record)
+        if verified_artifacts is not None:
+            verified_artifacts[name] = record
+        return path
+
     payload_path = workspace / 'payload.json'
     if 'payload.json' in inventory:
-        if not payload_path.is_file():
-            raise ValueError('Recorded research payload is missing: payload.json')
-        payload = json.loads(research_bundle.verified_artifact(workspace, inventory['payload.json']).read_text(encoding='utf-8'))
+        payload = json.loads(checked_artifact('payload.json').read_text(encoding='utf-8'))
     elif payload_path.exists():
         raise ValueError('Research payload is not included in the sealed inventory')
     else:
@@ -94,7 +112,7 @@ def resolvent(workspace):
     id_map = {'claims': {}, 'evidence': {}, 'passages': {}}
     @lru_cache(maxsize=8)
     def source_text(name):
-        return research_bundle.verified_artifact(workspace, inventory[name]).read_text(encoding='utf-8')
+        return checked_artifact(name).read_text(encoding='utf-8')
     for index, item in enumerate(payload.get('evidence', []), 1):
         identifier = item['id']
         if identifier in evidence_map:
@@ -249,7 +267,7 @@ def verified_export(result, payload):
     metadata = result['method_metadata']
     mapping = metadata['id_map']
     audit = payload['independent_audit']
-    current = audit_validation.snapshot(audit_basis(payload)) == audit.get('snapshot_sha256')
+    current = audit_validation.snapshot(audit_basis(payload), audit=audit) == audit.get('snapshot_sha256')
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
     for source in result['sources']:
         if isinstance(source.get('uri'), str) and source['uri'].startswith('10.'):
@@ -338,7 +356,100 @@ def verified_export(result, payload):
 EXPORTERS = {'resolvent': resolvent}
 
 
-def export(workspace, connector, *, representation='compact', part=None):
+@dataclass(frozen=True)
+class _MultipartExport:
+    body: bytes | Path
+    manifest: dict
+    artifacts: tuple[dict, ...]
+
+    def response(self, part):
+        if part is None:
+            return dict(self.manifest)
+        count = self.manifest['part_count']
+        if part > count:
+            raise InvalidExportPart(f'This export has {count} numbered parts')
+        limit = self.manifest['limit_bytes']
+        if isinstance(self.body, Path):
+            with self.body.open('rb') as stream, mmap(stream.fileno(), 0, access=ACCESS_READ) as body:
+                return export_parts.part(body, limit, part)
+        return export_parts.part(self.body, limit, part)
+
+
+class ExportCache:
+    """Share one multipart build per sealed revision for the lifetime of the service."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._workspace_locks = WeakValueDictionary()
+        self._entries = {}
+        self._directory = None
+
+    def close(self):
+        with self._lock:
+            if self._directory is not None:
+                self._directory.cleanup()
+
+    def compact(self, workspace, connector, exporter, part):
+        workspace = Path(workspace).resolve()
+        if not workspace.is_dir():
+            return _compact_response(_build_compact(exporter(workspace), part), part)
+        with self._lock:
+            lock = self._workspace_locks.setdefault(workspace, Lock())
+        with lock, review_history.locked(workspace, shared=True):
+            retained = compact_bundle.exists(workspace)
+            path = workspace / (compact_bundle.NAME if retained else 'bundle.json')
+            if not path.is_file():
+                return _compact_response(_build_compact(exporter(workspace), part), part)
+            sha256 = research_bundle.file_hash(path)
+            run = workspace / 'run.json'
+            run_sha256 = None
+            if retained:
+                compact_bundle.verify_checksum(workspace, sha256)
+            elif run.is_file():
+                run_sha256 = research_bundle.file_hash(run)
+            revision = (retained, sha256, run_sha256, CONTRIBUTION_LIMIT_BYTES)
+            key = (workspace, connector)
+            with self._lock:
+                current = self._entries.get(key)
+            if current is not None:
+                stored_revision, stored = current
+                if stored_revision == revision and stored.body.is_file():
+                    if not retained:
+                        # Recheck the compiled inputs and the artifacts used to build this export.
+                        research_bundle.read(workspace)
+                        for record in stored.artifacts:
+                            _verified_export_artifact(workspace, record)
+                    return stored.response(part)
+                with self._lock:
+                    del self._entries[key]
+                with suppress(OSError):
+                    stored.body.unlink()
+            artifacts = {}
+            result = _build_compact(exporter(workspace, verified_artifacts=artifacts), part, artifacts.values())
+            if isinstance(result, _MultipartExport):
+                # If temporary storage is unavailable, the request can still use the verified bytes.
+                with suppress(OSError):
+                    self._save(key, revision, result)
+            return _compact_response(result, part)
+
+    def _save(self, key, revision, result):
+        workspace, connector = key
+        name = hashlib.sha256(os.fsencode(workspace) + b'\0' + connector.encode()).hexdigest()
+        with self._lock:
+            if self._directory is None:
+                self._directory = TemporaryDirectory(prefix='canary-multipart-')
+            path = Path(self._directory.name) / name
+        try:
+            path.write_bytes(result.body)
+        except OSError:
+            with suppress(OSError):
+                path.unlink()
+            raise
+        with self._lock:
+            self._entries[key] = (revision, replace(result, body=path))
+
+
+def export(workspace, connector, *, representation='compact', part=None, cache=None):
     """Return one compact file, a parts manifest, a numbered part, or the expanded reading copy."""
     if connector not in EXPORTERS:
         raise ValueError('Unsupported connector: ' + connector)
@@ -346,19 +457,26 @@ def export(workspace, connector, *, representation='compact', part=None):
         raise ValueError('Unsupported bundle representation')
     if part is not None and (representation != 'compact' or type(part) is not int or part < 1):
         raise InvalidExportPart('Export part must be a positive integer in the compact representation')
-    result = EXPORTERS[connector](workspace)
+    exporter = EXPORTERS[connector]
     if representation == 'expanded':
-        return bundle_encoding.expand(result)
+        return bundle_encoding.expand(exporter(workspace))
+    if cache is not None:
+        return cache.compact(workspace, connector, exporter, part)
+    return _compact_response(_build_compact(exporter(workspace), part), part)
+
+
+def _compact_response(result, part):
+    return result.response(part) if isinstance(result, _MultipartExport) else result
+
+
+def _build_compact(result, part, artifacts=()):
     result = compact(result)
     body = export_parts.file_bytes(result)
     size = contribution(result, size=len(body))
-    count = size.get('part_count', 0)
+    if 'part_count' in size:
+        return _MultipartExport(body, export_parts.manifest(body, size), tuple(artifacts))
     if part is not None:
-        if part > count:
-            raise InvalidExportPart(f'This export has {count} numbered parts')
-        return export_parts.part(body, size['limit_bytes'], part)
-    if count:
-        return export_parts.manifest(body, size)
+        raise InvalidExportPart('This export has 0 numbered parts')
     if not size['within_limit']:
         raise ContributionTooLarge(size['bytes'])
     return result
