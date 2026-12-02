@@ -1217,8 +1217,9 @@ assert.match(statusInfo(graph.row)[2], /Saved evidence remains available/);
         thread.join(5)
 
 
+@pytest.mark.parametrize('receipts', [False, True], ids=['full_replies', 'receipts'])
 @pytest.mark.parametrize('retry_result', ['accepted', 'invalid_passage', 'empty_decisions'])
-def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, retry_result):
+def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, retry_result, receipts):
     # Issue #187: a correction session acquired a paper with canary.tools_cli and cited W…-r001-table5 passage IDs.
     import hashlib,shlex
     from copy import deepcopy
@@ -1248,9 +1249,14 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, 
              +shlex.quote(sys.executable)+' -m canary.tools_cli --run "$RUN_KEY" acquire --ids W2')
     names=['question-plan.json','selection.json','reviewed-papers.json','papers/W1.txt','texts/W1.txt',
         'passages/W1.jsonl','download-receipts/W1.json']
-    engine.write(home/'scripted.json',{'research':[{'files':{n:(fixture/n).read_text() for n in names},'response':raw}],
+    scripted={'research':[{'files':{n:(fixture/n).read_text() for n in names},'response':raw}],
         'audit':[{'response':first},{'response':audit_for(revised)}],
-        'correction':[{'commands':[acquire],'response':invalid},{'response':corrected if retry_result == 'accepted' else still}]})
+        'correction':[{'commands':[acquire],'response':invalid},{'response':corrected if retry_result == 'accepted' else still}]}
+    if receipts:  # each session saves its result and replies only with the receipt
+        for turns in scripted.values():
+            for scripted_turn in turns:
+                scripted_turn['receipt']='valid'
+    engine.write(home/'scripted.json',scripted)
     server=dashboard.make_server(0,registry=root/'registry.json',root=root/'data')
     supervisor=server.RequestHandlerClass.supervisor
     supervisor.auth.close();supervisor.auth=pool.auth;supervisor.execution=pool;pool.can_start=supervisor._can_execute
@@ -1278,6 +1284,7 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, 
     recorded=calls(home)
     turns=[c['params'] for c in recorded if correction_turn(c)]
     assert len(turns)==2 and turns[0]['threadId']==turns[1]['threadId']
+    assert all(turn['outputSchema']==engine.protocol.completion_schema('rounds/001/correction.json') for turn in turns)
     retry_prompt = turns[1]['input'][0]['text']
     if retry_result == 'empty_decisions':
         for turn in turns:
@@ -1681,6 +1688,9 @@ def test_final_response_is_a_receipt_for_the_saved_result(native, backend):
     reply=engine.read(workspace/'audit-completion.json')
     assert result==saved and engine.read(workspace/'audit-response.json')==saved
     assert reply=={'file':'audit.json','sha256':receipt['completion']['sha256']}
+    # The retained result keeps the exact bytes its receipt names.
+    assert hashlib.sha256((workspace/'audit.json').read_bytes()).hexdigest()==receipt['completion']['sha256']
+    assert (workspace/'audit.json').read_bytes()==(workspace/'audit-response.json').read_bytes()
     assert receipt['completion']['kind']=='receipt' and receipt['completion']['problem'] is None
     assert receipt['backend']==(codex_execution.LEGACY if backend=='exec' else codex_execution.SHARED)
     jsonschema.validate(receipt,api_contract.schemas()['ExecutionReceipt'])
@@ -1721,13 +1731,14 @@ def test_unverifiable_receipt_returns_once_to_the_same_session(native, backend):
     assert 'audit_completion_rejected' in events and 'audit_capacity_resumed' not in events
 
 
-def test_receipt_that_stays_unverifiable_fails_the_audit_without_accepting_a_verdict(native):
+@pytest.mark.parametrize('backend', ['shared', 'exec'])
+def test_receipt_that_stays_unverifiable_fails_the_audit_without_accepting_a_verdict(native, backend):
     pool,home,root=native
-    scripted_session(home,'shared','audit',[{'receipt':{'sha256':'0'*64},'response':{'marker':'draft','value':1}},
-                                            {'receipt':{'sha256':'1'*64}}])
+    scripted_session(home,backend,'audit',[{'receipt':{'sha256':'0'*64},'response':{'marker':'draft','value':1}},
+                                           {'receipt':{'sha256':'1'*64}}])
     with pytest.raises(RuntimeError, match='completion receipt not verified: The receipt.s SHA-256 1{64}'):
-        execute(pool,root,'unverified',role='audit')
-    workspace=root/'unverified'
+        execute(pool,root,'unverified-'+backend,role='audit')
+    workspace=root/('unverified-'+backend)
     receipt=engine.read(workspace/'audit-receipt.json')
     assert receipt['completion']['kind'] is None and 'does not match audit.json' in receipt['completion']['problem']
     assert not (workspace/'audit-response.json').exists()

@@ -82,6 +82,15 @@ def session_outputs(directory, role):
     return {directory/(role+suffix) for suffix in suffixes}
 
 
+def is_completion_receipt(path):
+    """A final reply that only names its saved file and hash, as opposed to a full result."""
+    try:
+        reply = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    return isinstance(reply, dict) and bool({'file', 'sha256'} & set(reply))
+
+
 def source_passages(workspace):
     return [json.loads(line) for p in (Path(workspace)/'passages').glob('*.jsonl') for line in p.read_text().splitlines()]
 
@@ -476,9 +485,10 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
         if not any(r['kind'] == kind and r['round'] == number for r in history):
             directory = workspace/'rounds'/f'{number:03d}'
             try:
-                # The accepted response, else the session's own final reply (its receipt), else its saved result.
+                # The accepted response, else a full-result final reply, else the saved result; a bare
+                # completion receipt stays in the role receipt instead of replacing the saved work.
                 response_path = next((path for path in (directory/(kind+'-response.json'), directory/(kind+'-completion.json'))
-                                      if path.is_file()), directory/(kind+'.json'))
+                                      if path.is_file() and not is_completion_receipt(path)), directory/(kind+'.json'))
                 response_text = None if response_path.is_symlink() else response_path.read_text(encoding='utf-8')
             except (OSError, UnicodeError):
                 response_text = None

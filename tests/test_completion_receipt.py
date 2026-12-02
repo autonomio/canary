@@ -21,13 +21,13 @@ def round_dir(tmp_path):
     return tmp_path, directory
 
 
-def accept(directory, reply, saved=None):
+def accept(directory, reply, saved=None, **options):
     if saved is not None:
         (directory / 'audit.json').write_bytes(saved)
     if reply is not None:
         (directory / 'audit-completion.json').write_bytes(reply if isinstance(reply, bytes) else json.dumps(reply).encode())
     return _accept_completion(directory / 'audit-completion.json', directory / 'audit.json',
-                              directory / 'audit-response.json', 'rounds/002/audit.json', SHAPE)
+                              directory / 'audit-response.json', 'rounds/002/audit.json', SHAPE, **options)
 
 
 def test_matching_receipt_accepts_the_exact_saved_bytes(round_dir):
@@ -53,12 +53,42 @@ def test_receipt_hash_may_carry_sha256sum_output_and_capitals(round_dir):
     ({'file': 'rounds/002/audit.json', 'sha256': '0' * 64}, b'{"claim_checks": []}', 'does not match rounds/002/audit.json'),
     ({'file': 'rounds/002/audit.json', 'sha256': '0' * 64}, None, 'rounds/002/audit.json does not exist'),
     (b'not json', b'{"claim_checks": []}', 'not a JSON completion receipt'),
+    (b'["rounds/002/audit.json"]', b'{"claim_checks": []}', 'not a JSON completion receipt'),
+    ({'file': 'rounds/002/audit.json'}, b'{"claim_checks": []}', 'exactly two fields'),
+    ({'file': 'rounds/002/audit.json', 'sha256': '0' * 64, 'note': 'done'}, b'{"claim_checks": []}', 'exactly two fields'),
+    ({'sha256': '0' * 64}, b'{"claim_checks": []}', 'exactly two fields'),
 ])
 def test_unverifiable_receipt_names_its_problem_and_accepts_nothing(round_dir, reply, saved, problem):
     _, directory = round_dir
     state = accept(directory, reply, saved)
     assert state['kind'] is None and problem in state['problem']
     assert not (directory / 'audit-response.json').exists()
+
+
+def test_digest_is_bare_or_sha256sum_output_never_trailing_punctuation(round_dir):
+    _, directory = round_dir
+    saved = b'{"claim_checks": []}'
+    digest = hashlib.sha256(saved).hexdigest()
+    assert accept(directory, {'file': 'rounds/002/audit.json', 'sha256': f'{digest} *rounds/002/audit.json'}, saved)['kind'] == 'receipt'
+    for malformed in (digest + '!!!', digest + ',', digest + '0', 'sha256:' + digest):
+        (directory / 'audit-response.json').unlink(missing_ok=True)
+        state = accept(directory, {'file': 'rounds/002/audit.json', 'sha256': malformed}, saved)
+        assert 'not a 64-character' in state['problem'], malformed
+        assert not (directory / 'audit-response.json').exists()
+
+
+def test_result_path_that_is_not_a_readable_file_is_named_as_such(round_dir):
+    _, directory = round_dir
+    (directory / 'audit.json').mkdir()
+    state = accept(directory, {'file': 'rounds/002/audit.json', 'sha256': '0' * 64})
+    assert state['problem'] == 'rounds/002/audit.json does not exist or is not a file'
+
+
+def test_role_review_can_own_the_schema_check(round_dir):
+    _, directory = round_dir
+    wrong = b'{"claim_checks": {}}'
+    state = accept(directory, receipt_for('rounds/002/audit.json', wrong), wrong, validate=False)
+    assert state['kind'] == 'receipt' and (directory / 'audit-response.json').read_bytes() == wrong
 
 
 def test_saved_result_must_be_json_that_matches_the_role_schema(round_dir):
@@ -123,10 +153,15 @@ def test_dashboard_discloses_receipt_retries_and_unverified_results(tmp_path):
             'file': 'rounds/002/correction.json', 'kind': None, 'sha256': None,
             'problem': 'rounds/002/correction.json does not exist'}}},
         {'kind': 'audit', 'round': 2, 'receipt': {'completion': {
-            'file': 'rounds/002/audit.json', 'kind': 'receipt', 'sha256': 'ef' * 32, 'problem': None}}}]}
+            'file': 'rounds/002/audit.json', 'kind': 'receipt', 'sha256': 'ef' * 32, 'problem': None}}},
+        {'kind': 'audit', 'round': 3, 'receipt': {'completion': {
+            'file': 'rounds/003/audit.json', 'kind': 'response', 'sha256': '12' * 32, 'problem': None,
+            'retry': dict(retry, role='audit_003')}}}]}
     run_dashboard(tmp_path, graph, r'''
 const html=completionRetryHtml(graph);
 assert.ok(html.includes("Audit round 1 · Canary could not verify the session's first receipt for rounds/001/audit.json. The receipt SHA-256 does not match rounds/001/audit.json. The same session was asked once to fix it; the saved result was then accepted (SHA-256 abababababab…)."));
 assert.ok(html.includes('<p role="alert">Correction round 2 · Canary could not verify the session\'s receipt for rounds/002/correction.json; no result from this session was accepted: rounds/002/correction.json does not exist.</p>'));
 assert.ok(!html.includes('Audit round 2'));
+assert.ok(html.includes("Audit round 3 · Canary could not verify the session's first receipt for rounds/003/audit.json. The receipt SHA-256 does not match rounds/001/audit.json. The same session was asked once to fix it; its final reply was the full result itself, which Canary kept without a receipt."));
+assert.ok(!html.includes('121212121212'));
 ''')

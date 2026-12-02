@@ -1317,13 +1317,19 @@ def _complete_research(result_path, output_path, shape):
     return response, note
 
 
-def _accept_completion(completion_path, result_path, output_path, relative, shape):
+# A bare digest, or sha256sum output: the digest, whitespace, an optional binary-mode marker and the file name.
+DIGEST = re.compile(r"\s*([0-9A-Fa-f]{64})(?:[ \t]+\*?[^\s].*)?\s*", re.S)
+
+
+def _accept_completion(completion_path, result_path, output_path, relative, shape, *, validate=True):
     """Accept a session's final response into output_path, or say why it cannot be accepted.
 
-    The final response is a receipt naming the saved result file and the SHA-256 of its bytes. Canary accepts
-    those exact bytes only when the receipt names this result, the hash matches and the JSON matches the role's
-    schema; output_path then holds them, as it held a full response before. A reply that is itself the full
-    response, from a backend without the receipt schema, is kept unchanged. No reply leaves output_path absent.
+    The final response is a receipt with exactly two fields: the saved result file and the SHA-256 of its bytes.
+    Canary accepts those exact bytes only when the receipt names this result, the hash matches and the JSON
+    matches the role's schema; output_path then holds them, as it held a full response before. validate=False
+    leaves the schema check to a role's own response review, which already checks it and retries once with its
+    own guidance. A reply that is itself the full response (an object without receipt fields, from a backend
+    without the receipt schema) is kept unchanged. No reply leaves output_path absent.
     """
     state = {"kind": None, "sha256": None, "problem": None}
     if not completion_path.is_file():
@@ -1332,19 +1338,25 @@ def _accept_completion(completion_path, result_path, output_path, relative, shap
     try:
         reply = json.loads(raw.decode("utf-8"))
     except ValueError:
+        reply = None
+    if not isinstance(reply, dict):
         return dict(state, problem="The final response is not a JSON completion receipt")
-    if not (isinstance(reply, dict) and set(reply) == {"file", "sha256"}):
+    if not {"file", "sha256"} & set(reply):
         output_path.write_bytes(raw)
         return dict(state, kind="response", sha256=hashlib.sha256(raw).hexdigest())
+    if set(reply) != {"file", "sha256"}:
+        return dict(state, problem="The completion receipt must have exactly two fields, file and sha256")
     if reply["file"] != relative:
         return dict(state, problem=f"The receipt names {reply['file']!r}, but this session's result is {relative}")
-    claimed = re.match(r"\s*([0-9A-Fa-f]{64})(?![0-9A-Fa-f])", reply["sha256"]) if isinstance(reply["sha256"], str) else None
+    claimed = DIGEST.fullmatch(reply["sha256"]) if isinstance(reply["sha256"], str) else None
     if not claimed:
         return dict(state, problem="The receipt's sha256 is not a 64-character hexadecimal SHA-256")
+    if not result_path.is_file():
+        return dict(state, problem=f"{relative} does not exist or is not a file")
     try:
         data = result_path.read_bytes()
-    except OSError:
-        return dict(state, problem=f"{relative} does not exist")
+    except OSError as error:
+        return dict(state, problem=f"{relative} could not be read ({error.strerror or type(error).__name__})")
     actual, claimed = hashlib.sha256(data).hexdigest(), claimed.group(1).lower()
     if actual != claimed:
         return dict(state, problem=(f"The receipt's SHA-256 {claimed} does not match {relative} ({actual}); "
@@ -1353,7 +1365,8 @@ def _accept_completion(completion_path, result_path, output_path, relative, shap
         saved = json.loads(data.decode("utf-8"))
     except ValueError:
         return dict(state, problem=f"{relative} is not valid JSON")
-    errors = sorted(Draft202012Validator(shape).iter_errors(saved), key=lambda error: list(error.absolute_path))
+    errors = sorted(Draft202012Validator(shape).iter_errors(saved),
+                    key=lambda error: list(error.absolute_path)) if validate else []
     if errors:
         where = "/".join(str(part) for part in errors[0].absolute_path) or "the top level"
         more = f" ({len(errors)} schema errors)" if len(errors) > 1 else ""
@@ -1504,7 +1517,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     thread_id = thread_id or session.thread_id
                     completion_state = {"kind": None, "sha256": None, "problem": None}
                     if not exit_code and not session.cancelled.is_set():
-                        completion_state = _accept_completion(completion_path, result_path, output_path, relative, shape)
+                        completion_state = _accept_completion(completion_path, result_path, output_path, relative, shape,
+                                                              validate=review is None)
                     if completion_state["problem"] and completion_retry is None and thread_id:
                         # One receipt retry in the same session, naming the problem; the unverified reply is kept.
                         cleanup = session.archive()
@@ -1640,14 +1654,21 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         candidate = output_path if output_path.exists() else result_path
         if role == "audit" and candidate.exists():
             try:
-                read(candidate)
+                usable = isinstance(read(candidate), dict)
             except (ValueError, OSError):
+                usable = False
+            if not usable:
                 immutable_bytes(directory / "audit-incomplete-output.json", candidate.read_bytes())
                 candidate.unlink()
         if role == "research":
             if exit_code:
                 raise RuntimeError("Research session failed to produce accepted final research. Available outputs and receipts were preserved" + detail)
             result, note = _complete_research(result_path, output_path, shape)
+            if result is not None and completion_state["problem"]:
+                # As for a missing final response: the saved investigation is used when it matches its schema,
+                # and the independent audit still checks every claim.
+                note = ("Canary used the saved investigation, which matches its schema, although its completion receipt "
+                        "could not be verified: " + completion_state["problem"])
             if note:
                 receipt["research_output_note"] = note
                 write(directory / (role + "-receipt.json"), receipt)
@@ -1656,7 +1677,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                 raise RuntimeError(note)
         elif output_path.exists():
             result = read(output_path)
-            write(result_path, result)
+            if completion_state["kind"] != "receipt":
+                write(result_path, result)
         elif role == "audit" and (result_path).exists():
             result = read(result_path)
             result["audit_complete"] = False
