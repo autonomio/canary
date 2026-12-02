@@ -2687,6 +2687,9 @@
               `<p class="error-banner">${esc(e.message)}</p><button class="btn" data-action="retry-operations">Try again</button>`;
         }
       }
+      const DEFAULT_CORRECTION_SECONDS = 7200;
+      const MAX_CORRECTION_SECONDS = 10800;
+
       const fields = [
         "mode",
         "study-brief",
@@ -2774,10 +2777,8 @@
         if (!override && v.mode !== "cycle") {
           const target = launchInteger(v.target ?? 50, 1, "Paper target");
           const corrections = launchInteger(v.corrections ?? 3, 0, "Maximum correction rounds");
-          const correctionLimit = document.getElementById("f-correction-seconds");
-          const defaultSeconds = Number(correctionLimit.defaultValue);
-          const correctionSeconds = launchInteger(v["correction-seconds"] ?? defaultSeconds, 1, "Seconds per correction round");
-          if (correctionSeconds > Number(correctionLimit.max)) throw new Error(`Seconds per correction round must be at most ${correctionLimit.max}.`);
+          const correctionSeconds = launchInteger(v["correction-seconds"] ?? DEFAULT_CORRECTION_SECONDS, 1, "Seconds per correction round");
+          if (correctionSeconds > MAX_CORRECTION_SECONDS) throw new Error(`Seconds per correction round must be at most ${MAX_CORRECTION_SECONDS}.`);
           const retrieval = {};
           if (citationGraph) retrieval.selection = "citation_graph";
           if (target !== 50) retrieval.target_papers = target;
@@ -2792,7 +2793,7 @@
           const brief = (v.brief || "").trim();
           if (Object.keys(retrieval).length) spec.retrieval = retrieval;
           if (corrections !== 3) spec.audit = { max_correction_rounds: corrections };
-          if (correctionSeconds !== defaultSeconds) spec.audit = { ...spec.audit, correction_seconds: correctionSeconds };
+          if (correctionSeconds !== DEFAULT_CORRECTION_SECONDS) spec.audit = { ...spec.audit, correction_seconds: correctionSeconds };
           return Object.keys(spec).length > 1 ? { name, brief, spec } : { kind: "question", question: q, name, brief };
         }
         let args;
@@ -2901,7 +2902,7 @@
         const values = {q: question, mode: "question", argv: "", "protocol-author": spec?.protocol_author || "",
           registration: spec?.registration ? JSON.stringify(spec.registration) : "", "study-brief": spec?.study_brief || "",
           target: retrieval?.target_papers ?? 50, corrections: spec?.audit?.max_correction_rounds ?? 3,
-          "correction-seconds": spec?.audit?.correction_seconds ?? document.getElementById("f-correction-seconds").defaultValue,
+          "correction-seconds": spec?.audit?.correction_seconds ?? DEFAULT_CORRECTION_SECONDS,
           corpus: retrieval?.corpus || "fresh", selection: retrieval?.selection || "coverage",
           directory: retrieval?.local_text?.directory || "", metadata: retrieval?.local_text?.metadata || "",
           "research-state": spec?.research_state ? JSON.stringify(spec.research_state, null, 2) : ""};

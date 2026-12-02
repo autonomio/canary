@@ -256,6 +256,7 @@ test("the launch dialog validates exact limits and context before submitting the
   elements.get("f-q").value = "What changes in lake water?";
   elements.get("f-target").value = "32";
   elements.get("f-corrections").value = "2";
+  assert.equal(elements.get("f-correction-seconds").max, "10800");
   elements.get("f-correction-seconds").value = "10800";
   elements.get("f-selection").value = "citation_graph";
   elements.get("f-research-state").value = '{"reviewed_papers":[]}';
