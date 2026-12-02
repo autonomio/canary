@@ -197,7 +197,7 @@ def relationship_omissions(payload, proposed, responses, audit):
             evidence_claims[identifier].add(claim['id'])
     for row in old_links:
         source, target = endpoints(row)
-        for identifier in row['evidence_ids']:
+        for identifier in row.get('evidence_ids', []):
             evidence_claims[identifier].update((source, target))
         replacement = links.get(row['id'])
         if (replacement and replacement['kind'] == row['kind']

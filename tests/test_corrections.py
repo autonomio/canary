@@ -308,6 +308,31 @@ def test_correction_keeps_recorded_relationships_during_an_unrelated_revision(tm
     run_dashboard(tmp_path, graph, f"assert.ok(claimHistoryHtml(graph,'C1').includes({json.dumps(label)}));")
 
 
+def test_correction_can_complete_a_stored_link_without_evidence_ids(tmp_path):
+    _, _, audit = two_claims(tmp_path)
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C2', 'to_claim_id': 'C1',
+        'kind': 'coupling', 'spec': 'structural:moderate:balanced', 'reason': 'Synthetic dependency.',
+        'uncertainty': raw['claims'][0]['uncertainty']}]
+    payload = engine.bind_payload(tmp_path, investigation=raw)
+    assert 'Claim link lacks evidence or reason: L1' in corrections.blocking_issues(payload)
+    revised = response(payload)
+    revised['responses'].append(dict(revised['responses'][0], claim_id='C2', action='dispute',
+                                     replacement_claim_ids=[]))
+    revised['investigation']['claim_links'][0]['evidence_ids'] = ['E1']
+
+    proposed, _ = corrections.apply(payload, audit, revised)
+    assert engine.bind_payload(tmp_path, investigation=proposed)['mechanical_audit']['pass']
+
+
+def test_missing_premise_ids_in_a_proposal_reports_a_schema_error(tmp_path):
+    payload, _, audit = two_claims(tmp_path)
+    revised = response(payload)
+    del revised['investigation']['evidence'][0]['premise_claim_ids']
+    with pytest.raises(ValueError, match=r'investigation/evidence/0.*premise_claim_ids'):
+        corrections.apply(payload, audit, revised)
+
+
 @pytest.mark.parametrize('case', ['unrelated_repair', 'shared_pair', 'coupling_evidence', 'duplicate_pair'])
 def test_correction_preserves_each_relationship_record(tmp_path, case):
     _, _, audit = two_claims(tmp_path)
