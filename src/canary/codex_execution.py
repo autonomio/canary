@@ -64,7 +64,7 @@ class ExecutionFinished(ExecutionFinish):
 class NativeErrorFields(TypedDict):
     code: str | None
     message: str | None
-    category: Literal['transient_provider_capacity', 'biological_safety', 'unclassified']
+    category: Literal['transient_provider_capacity', 'response_stream_interruption', 'biological_safety', 'unclassified']
     same_run_retryable: bool
 
 
@@ -82,6 +82,12 @@ class CapacityPause(TypedDict):
     paused_seconds: float
     bound_seconds: float
     native_error: NativeError
+
+
+class StreamResume(TypedDict):
+    interrupted_at: str
+    native_error: NativeError
+    resumed: bool
 
 
 class ResponseRetry(TypedDict):
@@ -146,6 +152,7 @@ class ExecutionReceipt(TypedDict, total=False):
     capacity_pauses: list[CapacityPause]
     capacity_hold: CapacityHold | None
     capacity_exhaustions: list[CapacityHold]
+    stream_resumes: list[StreamResume]
     response_retry: ResponseRetry | None
     correction: CorrectionStatus
     research_output_note: str

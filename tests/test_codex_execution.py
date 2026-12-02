@@ -93,8 +93,12 @@ def turn(tid):
     with (home/'commands.jsonl').open('a') as f:f.write(json.dumps({'command':command,'exit_code':done.returncode,'stderr':done.stderr})+'\n')
   for name,value in t.get('scripted',{}).get('files',{}).items():
    path=cwd/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(value)
+  if 'terminal_error' in script:
+   t['error']=script['terminal_error']
+   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'commandExecution','command':'canary source','status':'completed'}}})
+   send({'method':'turn/completed','params':{'threadId':tid,'turn':{'id':'turn-'+tid,'status':'failed'}}});return
   if not script.get('omit_response'):
-   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'agentMessage','text':json.dumps(t.get('scripted',{}).get('response',default_response(cwd,t['shape'])))}}})
+   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'agentMessage','text':json.dumps(script.get('response',default_response(cwd,t['shape'])))}}})
  send({'method':'turn/completed','params':{'threadId':tid,'turn':{'id':'turn-'+tid,'status':'interrupted' if t['cancelled'] else 'completed'}}})
 
 if sys.argv[1]=='exec':
@@ -1296,6 +1300,156 @@ if(graph.verification.failure){
  assert.match(withheldClaimsHtml(graph),/C1 · withheld/);
 } else assert.match(html,/its corrected response was accepted\./);
 ''')
+
+
+@pytest.mark.parametrize('outcome', ['recovered', 'no_response', 'content_filter', 'capacity_resume'])
+def test_terminal_native_stream_interruption_resumes_correction_with_staged_work(native, outcome, capsys, monkeypatch):
+    import shlex
+    from canary import audit_validation, corrections, mcp_server
+    from test_corrections import two_claims, response, audit_for
+
+    pool, home, root = native
+    fixture = root / 'fixture'
+    fixture.mkdir()
+    payload, _, first_audit = two_claims(fixture)
+    raw = engine.read(fixture / 'investigation.json')
+    corrected = response(payload)
+    proposed, _ = corrections.apply(payload, audit_validation.bind(payload, first_audit), corrected)
+    revised = engine.bind_payload(fixture, investigation=proposed)
+    source = shlex.quote(sys.executable) + ' -m canary.tools_cli --run "$RUN_KEY" source W1 --match Synthetic'
+    round_path = 'rounds/001/'
+    staged_path = engine.protocol.verification_output('correction', 1).as_posix()
+    staged = json.dumps(corrected)
+    interrupted = {'codex_error_info': 'other',
+        'message': 'stream disconnected before completion: idle timeout waiting for websocket'}
+    if outcome == 'content_filter':
+        interrupted['message'] = 'stream disconnected before completion: Incomplete response returned, reason: content_filter'
+    correction = [{'commands': [source], 'terminal_error': interrupted,
+        'files': {staged_path: staged,
+                  round_path + 'correction-response.json': staged}}]
+    capacity_resume = outcome == 'capacity_resume'
+    if capacity_resume:
+        monkeypatch.setattr(engine, 'CAPACITY_PAUSE_SECONDS', .01)
+        monkeypatch.setattr(engine, 'CAPACITY_PAUSE_BOUND_SECONDS', .01)
+        correction.extend([{'capacity': {staged_path: staged}}] * 2)
+        second_stage = json.dumps(corrected, indent=2)
+        correction.append({'terminal_error': interrupted,
+            'files': {staged_path: second_stage,
+                      round_path + 'correction-response.json': second_stage}})
+    if outcome != 'content_filter':
+        # The resumed turn checks the staged response and original input in the same workspace.
+        last_snapshot = '002' if capacity_resume else '001'
+        correction.append({'commands': [
+            f'test -s {round_path}correction-input.json && '
+            f'test -s {round_path}correction-interrupted-001-response.json && '
+            f'cmp {staged_path} {round_path}correction-interrupted-{last_snapshot}-response.json'],
+            'response': corrected, 'omit_response': outcome != 'recovered'})
+    names = ['question-plan.json', 'selection.json', 'reviewed-papers.json', 'papers/W1.txt', 'texts/W1.txt',
+             'passages/W1.jsonl', 'download-receipts/W1.json']
+    engine.write(home / 'scripted.json', {
+        'research': [{'files': {name: (fixture / name).read_text() for name in names}, 'response': raw}],
+        'audit': [{'response': first_audit}, {'response': audit_for(revised)}],
+        'correction': correction,
+    })
+    server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth.close()
+    supervisor.auth, supervisor.execution = pool.auth, pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f'http://127.0.0.1:{server.server_port}'
+        with httpx.Client(base_url=base, timeout=20, trust_env=False) as client:
+            start = client.post('/api/runs', json={'spec': {'question': 'Synthetic stream interruption?',
+                'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': 1}}}).raise_for_status().json()
+            path = '/api/runs/' + start['key']
+
+            def settled():
+                row = client.get(path).raise_for_status().json()
+                return row if not row['live'] and row['status'] not in runs._ACTIVE_STATUS else None
+
+            if capacity_resume:
+                paused = eventually(settled, timeout=25)
+                assert paused['status'] == 'capacity_paused' and paused['can_resume']
+                view = client.get(path + '/research').raise_for_status().json()['research']
+                assert [claim['id'] for claim in view['answer']['claims']] == ['C2']
+                paused_receipt = view['profile']['roles']['correction_001']
+                [first_recovery] = paused_receipt['stream_resumes']
+                assert first_recovery['resumed'] is True
+                client.post(path + '/resume', json={}).raise_for_status()
+            eventually(settled, timeout=25)
+            bundle = client.get(path + '/bundle').raise_for_status().json()
+            revision = client.get(path + '/revisions/1/correction')
+            assert revision.status_code == 200, (revision.text, bundle['research'].get('run'))
+            revision = revision.json()
+            contract = client.get('/openapi.json').raise_for_status().json()
+        capsys.readouterr()  # The in-process service also emits progress events.
+        assert cli.main(['bundle', start['key'], '--round', '1', '--phase', 'correction',
+                         '--port', str(server.server_port)]) == 0
+        assert json.loads(capsys.readouterr().out) == revision
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+    data = bundle['research']
+    graph = data['answer']
+    schema = mcp_server.tool_catalog(contract)['canary_bundle']['tool'].outputSchema
+    jsonschema.validate(bundle, schema)
+    receipt = json.loads(revision['content'])['receipt']
+    jsonschema.validate(receipt, api_contract.schemas()['ExecutionReceipt'])
+    [first] = [row for row in graph['claim_revisions'] if row['kind'] == 'audit' and row['round'] == 0]
+    assert first['raw_audit'] == first_audit
+    turns = [r['params'] for r in calls(home) if r['method'] == 'turn/start'
+             and 'responses' in r['params']['outputSchema']['properties']]
+    commands = [json.loads(line) for line in (home / 'commands.jsonl').read_text().splitlines()]
+    assert all(c['exit_code'] == 0 for c in commands), commands
+    if outcome == 'content_filter':
+        assert len(turns) == len(commands) == 1
+        assert 'stream_resumes' not in receipt
+        assert receipt['native_error']['category'] == 'unclassified'
+    else:
+        assert len(commands) == 2
+        assert len(turns) == (5 if capacity_resume else 2)
+        assert all(turn['threadId'] == receipt['thread_id'] for turn in turns)
+        assert all(turn['effort'] == receipt['reasoning_effort'] for turn in turns)
+        original_prompt = turns[0]['input'][0]['text']
+        assert original_prompt in turns[1]['input'][0]['text']
+        recoveries = receipt['stream_resumes']
+        if capacity_resume:
+            assert len(recoveries) == 2 and recoveries[0] == first_recovery
+            assert turns[-2]['input'][0]['text'] == engine.protocol.CAPACITY_RESUME_PROMPT
+            assert original_prompt in turns[-1]['input'][0]['text']
+            assert receipt['capacity_hold'] is None
+            [hold] = receipt['capacity_exhaustions']
+            assert hold['native_error']['code'] == 'server_overloaded'
+        else:
+            assert len(recoveries) == 1
+        for recovery in recoveries:
+            assert recovery['resumed'] is True
+            assert recovery['native_error'] == {'code': 'other', 'message': interrupted['message'],
+                'category': 'response_stream_interruption', 'same_run_retryable': True}
+        run_dashboard(root, data, """
+const html=answerHtml(graph.run,graph);
+assert.match(html, /Response stream interruptions · correction round 1/);
+assert.match(html, /Resumed the same native session on the same model and account/);
+assert.match(html, /idle timeout waiting for websocket/);
+""")
+    if outcome == 'recovered':
+        assert graph['verification']['failure'] is None
+        assert [row['round'] for row in graph['claim_revisions'] if row['kind'] == 'audit'] == [0, 1]
+        assert [claim['id'] for claim in graph['claims']] == ['C1', 'C2']
+        assert graph['claims'][0]['text'] == proposed['claims'][0]['text']
+    else:
+        assert [claim['id'] for claim in graph['claims']] == ['C2']
+        [withheld] = graph['withheld_claims']
+        assert withheld['claim']['id'] == 'C1' and withheld['final_check']['assessment'] == 'correction_needed'
+        assert graph['verification']['stopped']['audit_round'] == 0
+        report = data['synthesis_md']
+        assert corrections.stopped_text(graph['verification']) in report
+        reason = 'content_filter' if outcome == 'content_filter' else 'no final response'
+        assert reason in withheld['reason'] and reason in report
 
 
 @pytest.mark.parametrize('scenario,stop,reason', [
