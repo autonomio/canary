@@ -240,6 +240,7 @@ CHECKED = 'No separate check of this step was recorded.'
 AUDITED = 'The audit session checked its claims. Reviewer roles lists any person who checked its decisions.'
 PARTLY_AUDITED = 'The audit session checked some of its claims. Reviewer roles lists any person who checked its decisions.'
 UNAUDITED = 'An audit session ran but no accepted check of its claims was recorded.'
+EARLIER_AUDITED = 'An earlier audit round checked its claims. The last audit round recorded no accepted check.'
 PARTS = {'research': 'Software made the screening, full-report and extraction decisions in this session.',
          'audit': "Software checked the research session's claims against their sources. It made no screening decisions.",
          'correction': 'Software revised the claims the audit disputed.'}
@@ -314,10 +315,15 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
     recorded = sessions(workspace) if workspace is not None else []
     template = configuration_from({}, compile_report(workspace))['prompt_template_sha256']
     attempted = any(session['configuration']['role'] == 'audit' for session in recorded)
-    audit = (view.get('answer') or {}).get('audit') or {}
+    answer = view.get('answer') or {}
+    audit = answer.get('audit') or {}
     accepted = audit.get('status') in ('complete', 'partial') and type(audit.get('checked_claims')) is int \
         and audit['checked_claims'] > 0
-    audited = (AUDITED if audit['status'] == 'complete' else PARTLY_AUDITED) if accepted else UNAUDITED if attempted else CHECKED
+    outcomes = {(r['kind'], r['round']): r.get('status') is None for r in rows(answer.get('claim_revisions'))
+                if r.get('kind') in ('audit', 'correction') and type(r.get('round')) is int}
+    earlier = any(done for (kind, _), done in outcomes.items() if kind == 'audit')
+    audited = ((AUDITED if audit['status'] == 'complete' else PARTLY_AUDITED) if accepted
+               else EARLIER_AUDITED if earlier else UNAUDITED if attempted else CHECKED)
     research_evaluation = None
     run = view.get('run') or {}
     for role in ('research', 'audit'):
@@ -336,7 +342,10 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
         details.append(f"Prompt template SHA-256: {template or 'not recorded'}")
         if session['exit_code'] is not None:
             details.append('Session completed.' if session['exit_code'] == 0 else 'Session stopped with an error.')
-        finished = session['exit_code'] in (0, None) and (config['role'] != 'audit' or accepted)
+        number = int(session['round']) if session['round'] is not None else None
+        finished = outcomes.get((config['role'], number))
+        if finished is None:
+            finished = session['exit_code'] in (0, None) and (config['role'] != 'audit' or accepted)
         details.append(PARTS[config['role']] if finished else ATTEMPTS[config['role']])
         details.append(audited if config['role'] == 'research' else CHECKED)
         if session['follow_up']:
@@ -703,7 +712,7 @@ def recited(appendix: Appendix, kept: dict | None) -> Appendix:
             if record['label'] != ROLES['research'] or not isinstance(record['text'], str):
                 continue
             lines = record['text'].split('\n')
-            checked = next((i for i, line in enumerate(lines) if line in (CHECKED, AUDITED, PARTLY_AUDITED, UNAUDITED)), None)
+            checked = next((i for i, line in enumerate(lines) if line in (CHECKED, AUDITED, PARTLY_AUDITED, UNAUDITED, EARLIER_AUDITED)), None)
             if checked is None or RETRIED in lines:
                 continue
             line, cited = cite(kept['configuration'] if kept else {})

@@ -327,7 +327,9 @@ unknown, because the record does not say whether either saw the other's decision
 Under **Automation and checks**, each session gives its tool, version, model, reasoning
 effort, prompt SHA-256 and the SHA-256 of the prompt template in `coverage_protocol.py`.
 It says whether the session made decisions, checked claims or revised them, or, when it
-stopped with an error or its audit produced no accepted check, what it was asked to do.
-The research session states whether the audit checked all, some or none of its claims. A recorded
+stopped with an error or its round produced no accepted result, what it was asked to do.
+Each audit and correction session is judged by its own round. The research session states
+whether the audit checked all or some of its claims, whether only an earlier round did,
+or whether none did. A recorded
 translation method states that no published Canary evaluation has tested translation,
 and names the evaluation cited for the research session.
