@@ -8,7 +8,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
-from .record_flow import Final, Flow, Ledger, flow, ledger
+from .record_flow import Final, Flow, Ledger, flow, ledger, unscreened_record
 
 
 class _PassageWarning(TypedDict, total=False):
@@ -609,20 +609,26 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
 def settle(appendix: Appendix, entries: list[dict]) -> None:
     """Give each screened record its final decision, naming who made it and any software suggestion behind it."""
     from .review_history import subject_id
-    ledger_records = (appendix.get('records') or {}).get('records', [])
-    if not ledger_records:
+    accounted = appendix.get('records')
+    if not accounted:
         return
     subjects: dict[str, str] = {}
     replaced: dict[str, str] = {}
+    by_subject: dict[str, list[dict]] = {}
     for row in entries:
         subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces'), row['id']))
+        by_subject.setdefault(subjects[row['id']], []).append(row)
         if row.get('replaces'):
             replaced[row['replaces']] = row['id']
+    decided = {i for i in accounted['unscreened'] if 'screening:' + i in by_subject}
+    accounted['records'].extend(unscreened_record(i) for i in accounted['unscreened'] if i in decided)
+    accounted['unscreened'] = [i for i in accounted['unscreened'] if i not in decided]
+    ledger_records = accounted['records']
     proposals = {row['id'] for row in entries if row['decision']['status'] == 'proposed'}
     texts = {e['label'].partition(' · ')[0]: e for s in appendix['sections'] if s['title'] == 'Screening and access'
              for e in s['entries'] if ' · ' in e['label'] and not e['label'].endswith(('access', 'full-paper review'))}
     for record in ledger_records:
-        history = [row for row in entries if subjects[row['id']] == 'screening:' + record['id']]
+        history = by_subject.get('screening:' + record['id'], [])
         current = [row for row in history if row['id'] not in proposals and not _superseded(row['id'], replaced, proposals)]
         pending = next((row for row in reversed(history) if row['id'] in proposals
                         and not _superseded(row['id'], replaced, proposals)), None)

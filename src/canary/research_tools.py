@@ -182,7 +182,8 @@ def execute(row, action: str, body: ToolRequest, root: Path):
         validate_record(reference)
     if engine.read(workspace/'run.json', {}).get('selection_method') == 'screen-all':
         left = unscreened(workspace, 0)['remaining']
-        ended = engine.read(workspace/'selection.json', {}).get('ended_by')
+        selection = engine.read(workspace/'selection.json', {})
+        ended = selection.get('ended_by') if isinstance(selection, dict) else None
         if left and ended not in STOPS:
             raise ValueError(f'Screen-all selection has {left} records without a screening decision. Run unscreened and screen '
                              'them, or set ended_by in selection.json to access, time or budget and say why in stopping_reason.')

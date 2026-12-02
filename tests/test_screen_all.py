@@ -1,4 +1,3 @@
-import copy
 import json
 
 import pytest
@@ -59,9 +58,8 @@ def test_screening_continues_past_the_paper_target_until_every_record_has_a_deci
         research_tools.execute(row, 'finalize', {}, tmp_path)
     coverage_runtime.write(tmp_path / 'run.json', {'status': 'researching', 'kind': 'question',
                                                    'selection_method': 'coverage-guided', 'minimum_papers': 2})
-    with pytest.raises(Exception) as other:
+    with pytest.raises(ValueError, match='investigation.json is not available'):
         research_tools.execute(row, 'finalize', {}, tmp_path)
-    assert 'screening decision' not in str(other.value)
 
 
 def test_a_budget_stop_mid_screening_resumes_from_the_first_record_without_a_decision(tmp_path):
@@ -96,9 +94,8 @@ def test_a_budget_stop_lets_screen_all_finalize_with_records_left(tmp_path):
     coverage_runtime.write(tmp_path / 'selection.json', {'decisions': [dict(work_id='W1', decision='include')],
                                                          'ended_by': 'budget', 'stopping_reason': 'Usage ran out.'})
     row = {'bundle': str(tmp_path), 'status': 'researching'}
-    with pytest.raises(Exception) as stopped:
+    with pytest.raises(ValueError, match='investigation.json is not available'):
         research_tools.execute(row, 'finalize', {}, tmp_path)
-    assert 'screening decision' not in str(stopped.value)
 
 
 def test_dashboard_launches_screen_all_and_names_it(tmp_path):
@@ -108,3 +105,10 @@ assert.deepEqual(launch.spec,{question:"Which protocol?",retrieval:{selection:"s
 assert.throws(()=>buildLaunch({mode:"cycle",q:"Which protocol?",selection:"screen_all"}),/question research/);
 assert.match(compiledLaunchHtml({resolved:{retrieval:{selection:"screen_all",target_papers:50},research:{},audit:{}}}),/Screen every record/);
 ''')
+
+
+def test_a_malformed_selection_file_does_not_bypass_the_screen_all_check(tmp_path):
+    frozen(tmp_path, [])
+    coverage_runtime.write(tmp_path / 'selection.json', ['not a selection'])
+    with pytest.raises(ValueError, match='6 records without a screening decision'):
+        research_tools.execute({'bundle': str(tmp_path), 'status': 'researching'}, 'finalize', {}, tmp_path)

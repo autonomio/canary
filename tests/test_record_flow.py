@@ -213,3 +213,14 @@ def test_never_fetched_is_bounded_by_whichever_count_is_incomplete():
     assert record_flow.flow(rows, accounted)['identification']['not_fetched_bound'] == 'lower'
     both = record_flow.flow(rows, dict(accounted, retrieved_partial=True))['identification']
     assert (both['not_fetched'], both['not_fetched_bound']) == (None, 'unknown')
+
+
+def test_untouched_records_are_saved_by_id_and_a_later_decision_promotes_one(tmp_path):
+    selection = workspace_with_records(tmp_path)
+    appendix = dict(searches=[], records=ledger(tmp_path, selection, [], 8), sections=[])
+    assert 'W5' not in {r['id'] for r in appendix['records']['records']} and appendix['records']['unscreened'] == ['W5', 'W6']
+    methods.settle(appendix, [person_decision('e5', 'W5', 'exclude')])
+    promoted = next(r for r in appendix['records']['records'] if r['id'] == 'W5')
+    assert promoted['final']['decision'] == 'exclude' and promoted['citation'].startswith('Citation not saved')
+    assert appendix['records']['unscreened'] == ['W6']
+    assert record_flow.flow([], appendix['records'])['screening']['awaiting'] == 2

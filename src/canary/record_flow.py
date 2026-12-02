@@ -149,15 +149,20 @@ def citation(work: dict) -> str:
     return f'{authors} ({year}). {title}.' + (f' {doi}' if doi else '')
 
 
-def _index(workspace: Path) -> tuple[list[str], dict[str, dict]]:
+def _index(workspace: Path, wanted: set[str]) -> tuple[list[str], dict[str, dict]]:
     path = working_file(workspace, '.candidate-index.sqlite')
     if path is None:
         return [], {}
     identifiers, works = [], {}
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
-        for identifier, record in db.execute('SELECT id, record FROM works ORDER BY position'):
+        for identifier, record in db.execute(
+                "SELECT id, json_object('authorships', json_extract(record, '$.authorships'), "
+                "'publication_year', json_extract(record, '$.publication_year'), "
+                "'display_name', json_extract(record, '$.display_name'), 'title', json_extract(record, '$.title'), "
+                "'doi', json_extract(record, '$.doi')) FROM works ORDER BY position"):
             identifiers.append(identifier)
-            works[identifier] = json.loads(record)
+            if identifier in wanted:
+                works[identifier] = json.loads(record)
     return identifiers, works
 
 
@@ -181,22 +186,24 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
     if workspace is None:
         return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=None, records=[], unscreened=[],
                       method=method(None, selection), excluded_after_reading=[], not_retrieved=[], studies=studies([]))
-    log = _lines(working_file(workspace, LOG))
+    log: dict[str, list[dict]] = {}
+    for line in _lines(working_file(workspace, LOG)):
+        log.setdefault(line['work_id'], []).append({k: line.get(k) for k in (*FIELDS, 'recorded_at')})
     decisions = {d['work_id']: d for d in _decisions(selection)}
     receipts = _receipts(workspace)
     reviews = {r['work_id']: r for r in _dicts(reviewed) if isinstance(r.get('work_id'), str)}
     touched = set(decisions) | set(receipts) | set(reviews)
     try:
-        identifiers, works = _index(workspace)
+        identifiers, works = _index(workspace, touched)
     except (sqlite3.Error, ValueError):
         identifiers, works = [], {}
     from .methods_search import routes
-    order = [*identifiers, *sorted(touched - set(identifiers))]
+    order = [*(i for i in identifiers if i in touched), *sorted(touched - set(identifiers))]
     found = routes(workspace, order)
     records = []
     for identifier in order:
         decision = decisions.get(identifier)
-        history = [{k: line.get(k) for k in (*FIELDS, 'recorded_at')} for line in log if line['work_id'] == identifier]
+        history = log.get(identifier, [])
         screening = None
         if decision is not None:
             current = {k: decision.get(k) for k in FIELDS}
@@ -226,6 +233,12 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
                                  for r in records if r['retrieval'] and r['retrieval']['status'] not in RETRIEVED
                                  and not r['full_text']],
                   studies=studies(records))
+
+
+def unscreened_record(identifier: str) -> Record:
+    """A record that was retrieved but untouched when the appendix was saved; only its ID was kept."""
+    return Record(id=identifier, citation='Citation not saved; the record was unscreened when the appendix was saved.',
+                  found_in=[], duplicate_retrievals=0, screening=None, retrieval=None, full_text=None)
 
 
 def method(workspace: Path | None, selection: dict) -> Method:
@@ -357,6 +370,7 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
         else:
             awaiting += 1
             deferred += decision == 'defer'
+    awaiting += len(accounted['unscreened'])
     lower, upper = len(known) < len(matches), accounted['retrieved_partial']
     bound = ('unknown' if matched is None or retrieved is None or (lower and upper)
              else 'lower' if lower else 'upper' if upper else 'exact')
@@ -366,7 +380,7 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
             retrieved_partial=accounted['retrieved_partial'],
             not_fetched=None if bound == 'unknown' else max(matched - retrieved, 0), not_fetched_bound=bound,
             duplicates=max(retrieved - unique, 0) if retrieved is not None and unique is not None else None, unique=unique),
-        screening=Screened(screened=screened, excluded=excluded, excluded_by=by, awaiting=awaiting, deferred=deferred),
+        screening=Screened(screened=screened, excluded=excluded, excluded_by={k: by[k] for k in ('person', 'software', 'session') if k in by}, awaiting=awaiting, deferred=deferred),
         retrieval=Sought(sought=sought, not_retrieved=not_retrieved, awaiting=sought - assessed - not_retrieved),
         eligibility=Assessed(assessed=assessed, excluded=assessed_excluded, undecided=undecided, included=included),
         studies=studies(accounted['records']),
