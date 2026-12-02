@@ -105,7 +105,8 @@ class Supervisor:
     # -- spawning --
 
     def start(self, name: str, brief: str, argv: list[str],
-              env: dict | None = None, *, compiled: dict | None = None, action: dict | None = None) -> dict:
+              env: dict | None = None, *, compiled: dict | None = None, action: dict | None = None,
+              continuation: dict | None = None) -> dict:
         argv = validate_launch(argv) if action is None else []
         extra = runs.sanitize_launch_env(env)
         if not name.strip() or len(name) > 120:
@@ -134,6 +135,8 @@ class Supervisor:
                 compiled = verify_compiled(compiled or compile_mapping({'question': argv[3]}))
                 if compiled['resolved']['question'] != argv[3]:
                     raise ValueError("Question disagrees with compiled specification")
+                if continuation is not None:
+                    compiled = dict(compiled, correction_checkpoint=continuation)
             inputs = self.root / "run-inputs"
             inputs.mkdir(parents=True, exist_ok=True)
             # Exclusive input creation reserves the key even before the worker starts.
@@ -233,6 +236,27 @@ class Supervisor:
         started = self.start(name or question[:120], brief or question[:2000],
             ["bash", str(QUESTION_ENGINE_ROOT / "scripts/coverage_run.sh"), "ask", question], compiled=packet)
         return dict(started, spec_sha256=packet['spec_sha256'], bundle_url=f"/api/runs/{started['key']}/bundle")
+
+    def continue_corrections(self, key: str) -> dict:
+        row = runs.get(key, self.registry)
+        if row is None:
+            raise KeyError(key)
+        if row.get('status') in runs._ACTIVE_STATUS or not row.get('run_spec_path') or row.get('adopted'):
+            raise ValueError('Continuation requires a stopped Canary-owned research run')
+        source = Path(row['bundle']).resolve()
+        try:
+            bundle = bundle_store.read(source)
+            final, _ = bundle_store.correction_checkpoint(source, bundle)
+            checkpoint = {'key': key, 'workspace': str(source), 'bundle_sha256': bundle_store.file_hash(source/'bundle.json'),
+                          'audit_round': final['verification']['pending_correction']['audit_round']}
+        except (OSError, KeyError) as error:
+            raise ValueError('The sealed correction checkpoint could not be read') from error
+        packet = bundle['specification']
+        suffix = ' (continued corrections)'
+        started = self.start(str(row.get('name') or key)[:120 - len(suffix)] + suffix, row.get('brief', ''),
+            ["bash", str(QUESTION_ENGINE_ROOT / "scripts/coverage_run.sh"), "ask", packet['resolved']['question']],
+            compiled=packet, continuation=checkpoint)
+        return dict(started, **{'from': key})
 
     def _wait(self, key: str, proc: subprocess.Popen, logfh) -> None:
         try:
@@ -530,13 +554,15 @@ class Supervisor:
                 raise ValueError('This run is not active in the requested scientific phase')
             if role == 'research' and round_index is not None:
                 raise ValueError('Initial research has no correction round')
-            frozen = _load_json_file(Path(row['run_spec_path']), {}).get('resolved', {}) if row.get('run_spec_path') else {}
-            audit_settings = frozen.get('audit', {})
-            max_rounds = audit_settings.get('max_correction_rounds', manifest.get('max_correction_rounds', 3))
+            staged = _load_json_file(Path(row['run_spec_path']), {}) if row.get('run_spec_path') else {}
+            audit_settings = staged.get('resolved', {}).get('audit', {})
+            continuation = staged.get('correction_checkpoint')
+            first_audit = continuation['audit_round'] if continuation else 0
+            max_rounds = first_audit + audit_settings.get('max_correction_rounds', manifest.get('max_correction_rounds', 3))
             if role == 'correction' or round_index is not None:
                 field = 'correction_round' if role == 'correction' else 'audit_round'
                 if (round_index is None or manifest.get(field) != round_index or
-                        round_index > max_rounds):
+                        round_index > max_rounds or continuation and round_index <= first_audit):
                     raise ValueError('This scientific round has not been authorized by the run')
             directory = workspace if round_index is None else workspace / 'rounds' / f'{round_index:03d}'
             phase = role if round_index is None else f'{role}:{round_index}'
@@ -552,9 +578,10 @@ class Supervisor:
                 flagged = correction_input.get('claim_ids') if isinstance(correction_input, dict) else None
                 if round_index < 1 or not isinstance(flagged, list) or not flagged:
                     raise ValueError('Correction requires its saved review input with flagged claims')
+            fresh_correction = role == 'correction' and continuation and round_index == first_audit + 1
             if capacity_resume:
                 resume = capacity_resume
-            elif role == 'correction':
+            elif role == 'correction' and not fresh_correction:
                 source = (workspace/'research-receipt.json' if round_index == 1 else
                     workspace/'rounds'/f'{round_index-1:03d}'/'correction-receipt.json')
                 resume = _load_json_file(source, {})
@@ -570,7 +597,8 @@ class Supervisor:
             from .corrections import schema
             model, effort = protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT
             correction_question = correction_input.get('question', question) if capacity_resume else question
-            prompt = protocol.correction_prompt(correction_question, command, round_index)
+            prompt = protocol.correction_prompt(correction_question, command, round_index,
+                                               from_checkpoint=bool(fresh_correction))
             shape = schema(len(flagged))
         elif role == 'research':
             model, effort = protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT
@@ -2036,6 +2064,10 @@ class Handler(BaseHTTPRequestHandler):
                 key = parsed.path[len("/api/runs/"):-len("/rerun")]
                 self._send(201, self.supervisor.rerun(
                     key, str(body.get("name", "")), str(body.get("brief", ""))))
+            elif re.fullmatch(r'/api/runs/[^/]+/continue-corrections', parsed.path):
+                if body:
+                    raise ValueError('Continuation uses the saved settings and takes no options')
+                self._send(201, self.supervisor.continue_corrections(unquote(parsed.path.split('/')[3])))
             elif re.fullmatch(r'/api/runs/[^/]+/resume-finalization', parsed.path):
                 if body:
                     raise ValueError('Expected an empty object to resume finalization')

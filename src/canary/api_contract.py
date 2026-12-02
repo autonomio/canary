@@ -220,6 +220,8 @@ def schemas():
         'CapacityResumeRequest':obj({}),
         'CapacityHold':typed(CapacityHold),
         'RunControl':obj({'key':S,'status':nullable(S)},['key','status'],closed=False),
+        'ContinueCorrections':obj({}),
+        'CorrectionContinuationStarted':obj({'key':S,'bundle':S,'from':S},['key','bundle','from']),
         'InterruptCorrection':obj({'round':dict(I,minimum=1)},['round']),
         'CorrectionStatus':typed(CorrectionStatus),
         'FinalizationProgress':obj({'phase':protocol.enum('audit_inputs','audit_binding','correction_inputs',
@@ -275,6 +277,11 @@ def schemas():
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
+            'pending_correction':dict(obj({'round_limit':I,'audit_round':I,'claim_ids':arr(S)},
+                ['round_limit','audit_round','claim_ids']),
+                description='Correction targets still outstanding when this pass used its saved round allowance. '
+                    'These IDs describe pending work. The indicated audit and withheld claims retain their individual findings.'),
+            'continued_from':obj({'key':S,'audit_round':I},['key','audit_round']),
             'stopped':dict(obj({'kind':{'enum':['audit','correction']},'round':I,'status':{'enum':['failed','cancelled']},
                 'audit_round':nullable(I),'changed_inputs':arr(S),'inputs_restored':B},
                 ['kind','round','status','audit_round','changed_inputs']),
@@ -450,6 +457,9 @@ def document():
     op('interrupt_correction','post','/api/runs/{key}/interrupt-correction',
         'Stop this correction round and finalize using the last valid audit','CorrectionStatus',
         params=[key],body='InterruptCorrection',status=202,mcp=True)
+    op('continue_corrections','post','/api/runs/{key}/continue-corrections',
+        'Start a new correction pass from the frozen source and last bound audit','CorrectionContinuationStarted',
+        params=[key],body='ContinueCorrections',status=201,mcp=True)
     op('resume_finalization','post','/api/runs/{key}/resume-finalization',
         'Finish the same question run from its validated audit checkpoint','RunControl',
         params=[key],body='ResumeFinalizationRequest',status=202,mcp=True)

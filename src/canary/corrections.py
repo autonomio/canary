@@ -272,6 +272,13 @@ def listed(paths, shown=5):
     return ', '.join(paths[:shown]) + (f' and {len(paths) - shown} more' if len(paths) > shown else '')
 
 
+def pending_correction_text(pending):
+    ids = ', '.join(pending['claim_ids'])
+    return (f"Correction round limit reached ({pending['round_limit']}). "
+            f"Pending claim IDs from audit round {pending['audit_round']}: {ids}. "
+            "They remain withheld with their last findings until cleared by an independent audit.")
+
+
 def stopped_text(verification):
     """How a stopped verification left the claims, as reports and exports state it."""
     stopped = verification.get('stopped')

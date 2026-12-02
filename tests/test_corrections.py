@@ -195,6 +195,30 @@ def two_claims(path, rounds=1):
     return payload, manifest, audit
 
 
+def test_failed_continuation_audit_keeps_the_last_bound_subset(tmp_path, monkeypatch):
+    subject, manifest, flagged = two_claims(tmp_path)
+    def reach_checkpoint(workspace, role, *args, **kwargs):
+        return (flagged if role == 'audit' else response(subject, 'dispute')), {}
+    monkeypatch.setattr(engine, 'scientific_session', reach_checkpoint)
+    checkpoint = correction_runtime.verify(tmp_path, subject, manifest, 'tools', 'synthetic')
+    assert checkpoint['verification']['pending_correction']['claim_ids'] == ['C1']
+    manifest['continued_from'] = {'key': 'synthetic-original', 'audit_round': 1}
+
+    def failed_audit(workspace, role, *args, **kwargs):
+        if role == 'audit':
+            raise RuntimeError('Synthetic audit exited before binding')
+        return response(subject), {}
+    monkeypatch.setattr(engine, 'scientific_session', failed_audit)
+    audited_subject = engine.read(tmp_path/'rounds/001/subject.json')
+    result = correction_runtime.verify(tmp_path, audited_subject, manifest, 'tools', 'synthetic', checkpoint=checkpoint)
+    assert [c['id'] for c in result['claims']] == ['C2']
+    [withheld] = result['withheld_claims']
+    assert withheld['claim'] == subject['claims'][0]
+    assert 'Synthetic audit exited before binding' in withheld['reason']
+    assert result['verification']['stopped']['audit_round'] == 1
+    assert result['claim_revisions'][-2]['payload']['claims'][0]['text'] != withheld['claim']['text']
+
+
 def test_audit_routes_an_unrecorded_premise_to_correction(tmp_path, monkeypatch):
     payload, manifest, audit = two_claims(tmp_path)
     protocol = engine.protocol
