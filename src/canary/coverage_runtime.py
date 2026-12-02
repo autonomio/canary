@@ -1741,6 +1741,12 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
             manifest.update(status="needs_clarification", clarification=clarification, research_finished_at=now())
             return {"clarification": clarification}
         resuming_verification = resumed_phase in ("audit", "correction")
+        from .record_flow import screening_gap
+        unscreened_left = screening_gap(workspace)
+        if unscreened_left:
+            manifest["screen_all_incomplete"] = {"unscreened": unscreened_left, "recorded_at": now()}
+            event(workspace, "screen_all_incomplete", unscreened=unscreened_left,
+                  text=f"Research ended with {unscreened_left} retrieved records unscreened and no access, time or budget stop recorded.")
         payload = None if resuming_verification else bind_payload(workspace, record_edition=True)
         from .correction_runtime import verify
         options = {"capacity_checkpoint": capacity_checkpoint, "resume_capacity": resuming_verification} if capacity_checkpoint else {}
@@ -1751,7 +1757,7 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         target = "met" if payload["accounting"]["minimum_met"] else (
             "scarcity_reported_not_certified" if payload["accounting"]["scarcity_statement"] else "unmet")
         # A material run-level audit finding keeps supported claims but leaves the run partial.
-        manifest.update(status="partial" if target == "unmet" or payload["verification"].get("failure")
+        manifest.update(status="partial" if target == "unmet" or manifest.get("screen_all_incomplete") or payload["verification"].get("failure")
                         or payload["verification"].get("run_findings") else "complete", minimum_target_status=target,
                         audit_complete=audit.get("audit_complete", False), answered=bool(payload.get("claims")),
                         scientific_acceptance="See individual independent claim checks and audit limitations")

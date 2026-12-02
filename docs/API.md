@@ -41,7 +41,9 @@ or set `retrieval.selection: screen_all`, for public searches or a local text li
 paper target then does not end screening. The research session lists the records still
 without a decision with `POST /api/runs/{key}/tools/unscreened` (`{"limit":50}`), which
 also counts screened and deferred records, and `finalize` refuses while records remain
-unless `selection.json` records that access, time or budget ended the work. A session
+unless `selection.json` records that access, time or budget ended the work. A research session
+that ends without finalize faces the same check: the run is marked partial and `run.json`
+records `screen_all_incomplete` with the number of records left unscreened. A session
 stopped when model usage ran out resumes from its saved decisions, so screening continues
 from the first record without one. Coverage-guided and citation-guided selection remain
 the default and the alternative. Screening every record takes longer.
@@ -348,7 +350,8 @@ screening. `retrieval` gives the reports sought, those not retrieved and those a
 retrieval or full-text review. `eligibility` gives the reports assessed, excluded, left
 without a decision and included, and `studies` the included studies by evidence role.
 `cutoffs` lists each search round's last search, planned page limit and how it ended.
-`screening.deferred` counts deferred records among those awaiting screening. `method` gives
+`screening.deferred` and `screening.disagreeing` count deferred records and records whose
+current decisions disagree among those awaiting screening. `method` gives
 the selection method requested and the one the research session recorded, `ended_by` as the
 session recorded it (`complete`, `access`, `time`, `budget` or `paper_target`), any stop the
 runtime recorded (`interrupted`: `budget` or `time`) and how many usage stops the session

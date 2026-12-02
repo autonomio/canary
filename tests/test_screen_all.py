@@ -112,3 +112,13 @@ def test_a_malformed_selection_file_does_not_bypass_the_screen_all_check(tmp_pat
     coverage_runtime.write(tmp_path / 'selection.json', ['not a selection'])
     with pytest.raises(ValueError, match='6 records without a screening decision'):
         research_tools.execute({'bundle': str(tmp_path), 'status': 'researching'}, 'finalize', {}, tmp_path)
+
+
+def test_run_completion_and_finalize_share_one_screen_all_check(tmp_path):
+    from canary.record_flow import screening_gap
+    frozen(tmp_path, [dict(work_id='W1', decision='include'), dict(work_id='W2', decision='defer')])
+    assert screening_gap(tmp_path) == 4
+    coverage_runtime.write(tmp_path / 'selection.json', {'decisions': [], 'ended_by': 'time'})
+    assert screening_gap(tmp_path) == 0
+    frozen(tmp_path, [], method='coverage-guided')
+    assert screening_gap(tmp_path) == 0

@@ -588,7 +588,7 @@ test("methods appendix draws the record flow from the saved counts", async () =>
   route();
   await respond(200, {question:"Lake water", sections:[], flow:{
     identification:{matched:20, matched_partial:false, retrieved:12, retrieved_partial:true, not_fetched:8, not_fetched_bound:"upper", duplicates:2, unique:10},
-    screening:{screened:9, excluded:5, excluded_by:{person:3, software:2}, awaiting:1},
+    screening:{screened:9, excluded:5, excluded_by:{person:3, software:2}, awaiting:1, deferred:0, disagreeing:1},
     retrieval:{sought:4, not_retrieved:1, awaiting:0},
     eligibility:{assessed:3, excluded:1, undecided:0, included:2},
     studies:{core:1, core_reports:1, background:1, background_reports:1}, cutoffs:[]}}, "/api/runs/lake/prisma/methods");
@@ -599,6 +599,7 @@ test("methods appendix draws the record flow from the saved counts", async () =>
   assert.match(html, /Duplicates removed<\/span> <strong>at least 2<\/strong>/);
   assert.match(html, /Excluded<\/span> <strong>5 \(3 by people, 2 by software alone\)<\/strong>/);
   assert.match(html, /Awaiting screening<\/span> <strong>1<\/strong>/);
+  assert.match(html, /With disagreeing decisions<\/span> <strong>1<\/strong>/);
   assert.doesNotMatch(html, /Assessed without a decision/);
 });
 

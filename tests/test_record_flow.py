@@ -115,6 +115,10 @@ def test_disagreeing_current_decisions_leave_the_record_without_a_final_decision
     final = next(r for r in appendix['records']['records'] if r['id'] == 'W3')['final']
     assert (final['decision'], final['decided_by']) == (None, None)
     assert final['disagreeing'] == ['exclude by A. Lee, screener (self-declared)', 'include by B. Ortiz, screener (self-declared)']
+    counts = record_flow.flow([], appendix['records'])['screening']
+    assert (counts['awaiting'], counts['disagreeing']) == (4, 1)
+    assert 'Awaiting screening: 4 (1 deferred and 1 with disagreeing decisions)' in methods.flow_entries(
+        record_flow.flow([], appendix['records']))[1]['text']
     text = appendix['sections'][0]['entries'][0]['text']
     assert 'Final decision:' not in text and text.endswith('No final decision: the current decisions disagree '
                                                           '(exclude by A. Lee, screener (self-declared); include by B. Ortiz, screener (self-declared)).')
@@ -188,7 +192,8 @@ def test_the_flow_is_rebuilt_from_saved_decisions_and_one_new_decision_moves_onl
     before = methods.with_history(copy.deepcopy(saved), people)['flow']
     assert before['identification'] == dict(matched=20, matched_partial=False, retrieved=12, retrieved_partial=False,
                                             not_fetched=8, not_fetched_bound='exact', duplicates=2, unique=10)
-    assert before['screening'] == dict(screened=9, excluded=5, excluded_by={'person': 3, 'software': 2}, awaiting=1, deferred=0)
+    assert before['screening'] == dict(screened=9, excluded=5, excluded_by={'person': 3, 'software': 2}, awaiting=1, deferred=0,
+                                       disagreeing=0)
     assert before['retrieval'] == dict(sought=4, not_retrieved=1, awaiting=0)
     assert before['eligibility'] == dict(assessed=3, excluded=1, undecided=0, included=2)
     assert [(c['source'], c['page_limit'], c['ended']) for c in before['cutoffs']][-1] == (
@@ -200,6 +205,9 @@ def test_the_flow_is_rebuilt_from_saved_decisions_and_one_new_decision_moves_onl
     assert changed == {('screening', 'screened'), ('screening', 'awaiting'), ('retrieval', 'sought'), ('retrieval', 'awaiting')}
     texts = {e['label']: e['text'] for s in after['sections'] if s['title'] == 'Record flow' for e in s['entries']}
     assert 'Matches never fetched: 8' in texts['Identification']
+    unscreened = [e['text'] for s in after['sections'] for e in s['entries'] if e['label'] == 'Records left unscreened']
+    assert [e['text'] for s in saved['sections'] for e in s['entries'] if e['label'] == 'Records left unscreened'] == ['4']
+    assert unscreened == ['0']
     assert 'Excluded at screening: 5 (3 by people; 2 by software alone)' in texts['Screening']
     assert texts['Search cut-off · openalex round 1'].endswith('Planned page limit: 1\nMore results remained when fetching stopped.')
 

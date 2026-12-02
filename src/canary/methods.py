@@ -268,6 +268,8 @@ def _bound(value: int | None, partial: bool) -> str:
 def flow_entries(counts: Flow) -> list[Entry]:
     """Describe each stage of the record flow and each search's cut-off."""
     found, screened, sought, assessed = counts['identification'], counts['screening'], counts['retrieval'], counts['eligibility']
+    waiting = [text for number, text in ((screened['deferred'], f"{screened['deferred']} deferred"),
+                                         (screened['disagreeing'], f"{screened['disagreeing']} with disagreeing decisions")) if number]
     excluded_by = '; '.join(f"{number} by {DECIDERS.get(key, key)}" for key, number in screened['excluded_by'].items())
     result = [
         entry('Identification', '\n'.join([
@@ -279,7 +281,7 @@ def flow_entries(counts: Flow) -> list[Entry]:
         entry('Screening', '\n'.join([
             f"Records screened: {screened['screened']}",
             f"Excluded at screening: {screened['excluded']}" + (f" ({excluded_by})" if excluded_by else ''),
-            f"Awaiting screening: {screened['awaiting']}"])),
+            f"Awaiting screening: {screened['awaiting']}" + (f" ({_listed(waiting)})" if waiting else '')])),
         entry('Retrieval', '\n'.join([
             f"Reports sought: {sought['sought']}", f"Not retrieved: {sought['not_retrieved']}",
             f"Awaiting retrieval or full-text review: {sought['awaiting']}"])),
@@ -297,7 +299,7 @@ def flow_entries(counts: Flow) -> list[Entry]:
         ENDINGS.get(stop, f'Recorded as {stop}.' if stop else 'No ending was recorded.'),
         chosen['stopping_reason'],
         f"Remaining: {screened['awaiting']} retrieved records awaiting screening"
-        + (f" ({screened['deferred']} deferred)" if screened['deferred'] else '')
+        + (f" ({_listed(waiting)})" if waiting else '')
         + f", {sought['awaiting']} reports awaiting retrieval or full-text review"
         + f", {BOUNDS[found['not_fetched_bound']].format(found['not_fetched'])} matches never fetched."]))))
     for cut in counts['cutoffs']:
@@ -625,6 +627,10 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
     decided = {i for i in accounted['unscreened'] if 'screening:' + i in by_subject}
     accounted['records'].extend(unscreened_record(i) for i in accounted['unscreened'] if i in decided)
     accounted['unscreened'] = [i for i in accounted['unscreened'] if i not in decided]
+    for section in appendix['sections']:
+        for row in section['entries']:
+            if section['title'] == 'Screening and access' and row['label'] == 'Records left unscreened' and accounted['unique'] is not None:
+                row['text'] = str(len(accounted['unscreened']))
     ledger_records = accounted['records']
     proposals = {row['id'] for row in entries if row['decision']['status'] == 'proposed'}
     texts = {e['label'].partition(' · ')[0]: e for s in appendix['sections'] if s['title'] == 'Screening and access'

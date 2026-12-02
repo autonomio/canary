@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import TypedDict
 
+from .candidate_index import CandidateIndex, Unscreened
 from .methods_search import working_file
 
 LOG = 'screening-log.jsonl'
@@ -288,6 +289,7 @@ class Screened(TypedDict):
     excluded_by: dict[str, int]
     awaiting: int
     deferred: int
+    disagreeing: int
 
 
 class Sought(TypedDict):
@@ -346,7 +348,7 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
     known = [max(values) for values in matches.values() if values]
     matched = sum(known) if known else None
     retrieved, unique = accounted['retrieved'], accounted['unique']
-    screened = excluded = awaiting = deferred = sought = assessed = not_retrieved = 0
+    screened = excluded = awaiting = deferred = disagreeing = sought = assessed = not_retrieved = 0
     by: dict[str, int] = {}
     assessed_excluded = included = undecided = 0
     for record in accounted['records']:
@@ -370,6 +372,7 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
         else:
             awaiting += 1
             deferred += decision == 'defer'
+            disagreeing += bool((record.get('final') or {}).get('disagreeing'))
     awaiting += len(accounted['unscreened'])
     lower, upper = len(known) < len(matches), accounted['retrieved_partial']
     bound = ('unknown' if matched is None or retrieved is None or (lower and upper)
@@ -380,7 +383,8 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
             retrieved_partial=accounted['retrieved_partial'],
             not_fetched=None if bound == 'unknown' else max(matched - retrieved, 0), not_fetched_bound=bound,
             duplicates=max(retrieved - unique, 0) if retrieved is not None and unique is not None else None, unique=unique),
-        screening=Screened(screened=screened, excluded=excluded, excluded_by={k: by[k] for k in ('person', 'software', 'session') if k in by}, awaiting=awaiting, deferred=deferred),
+        screening=Screened(screened=screened, excluded=excluded, excluded_by={k: by[k] for k in ('person', 'software', 'session') if k in by}, awaiting=awaiting, deferred=deferred,
+                           disagreeing=disagreeing),
         retrieval=Sought(sought=sought, not_retrieved=not_retrieved, awaiting=sought - assessed - not_retrieved),
         eligibility=Assessed(assessed=assessed, excluded=assessed_excluded, undecided=undecided, included=included),
         studies=studies(accounted['records']),
@@ -388,3 +392,46 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
                         last_search=row.get('last_search'), page_limit=row.get('page_limit'),
                         ended=row.get('ended') or 'No stopping reason was recorded.') for row in attempted],
         method=accounted.get('method') or method(None, {}))
+
+
+STOPS = ('access', 'time', 'budget')
+
+
+def _decided(workspace) -> dict[str, str]:
+    from .coverage_runtime import read
+    selection = read(workspace/'selection.json', {})
+    rows = selection.get('decisions') if isinstance(selection, dict) else None
+    return {d['work_id']: d.get('decision') for d in rows if isinstance(d, dict) and isinstance(d.get('work_id'), str)} \
+        if isinstance(rows, list) else {}
+
+
+def unscreened(workspace, limit: int = 50) -> Unscreened:
+    """List retrieved, deduplicated records that have no screening decision yet, in index order."""
+    decided = _decided(workspace)
+    screened = deferred = remaining = 0
+    records = []
+    if not (workspace/'.candidate-index.sqlite').is_file():
+        return Unscreened(screened=0, deferred=0, remaining=0, records=[])
+    with CandidateIndex(workspace) as index:
+        for identifier, candidate in index.candidates():
+            decision = decided.get(identifier)
+            if decision in ('include', 'exclude'):
+                screened += 1
+            elif decision == 'defer':
+                deferred += 1
+            else:
+                remaining += 1
+                if len(records) < limit:
+                    records.append(json.loads(candidate))
+    return Unscreened(screened=screened, deferred=deferred, remaining=remaining, records=records)
+
+
+def screening_gap(workspace) -> int:
+    """Count records a screen-all run left without a decision when no access, time or budget stop explains it."""
+    from .coverage_runtime import read
+    workspace = Path(workspace)
+    if read(workspace/'run.json', {}).get('selection_method') != 'screen-all':
+        return 0
+    selection = read(workspace/'selection.json', {})
+    ended = selection.get('ended_by') if isinstance(selection, dict) else None
+    return 0 if ended in STOPS else unscreened(workspace, 0)['remaining']
