@@ -203,13 +203,11 @@ def apply(payload, audit, response):
 
     A rejection names every problem with its claim and passage IDs, so one retry can fix them all.
     """
-    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema()).iter_errors(response))
+    # Report missing decisions alongside other defects once the records are safe to inspect.
+    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema(minimum_responses=0)).iter_errors(response))
     if error is not None:
-        detail = error.message[:300]
-        if error.validator == 'minItems' and list(error.absolute_path) == ['responses']:
-            detail = 'expected at least one claim decision'
         raise ValueError('Correction response does not match its schema at '
-                         + ('/'.join(map(str, error.absolute_path)) or 'the top level') + ': ' + detail)
+                         + ('/'.join(map(str, error.absolute_path)) or 'the top level') + ': ' + error.message[:300])
     old = {c['id']: c for c in payload['claims']}
     proposed = deepcopy(response['investigation'])
     new = {c['id']: c for c in proposed['claims']}
@@ -227,7 +225,10 @@ def apply(payload, audit, response):
     counts = Counter(r['claim_id'] for r in response['responses'])
     named('more than one response for', sorted(i for i, n in counts.items() if n > 1))
     named('responses name claims that do not exist', sorted(counts.keys() - old.keys()))
-    named('flagged claims without a response', [i for i in targets(payload, audit) if i not in counts])
+    unanswered = [i for i in targets(payload, audit) if i not in counts]
+    if not counts and not unanswered:
+        problems.append('at least one claim decision is required')
+    named('flagged claims without a response', unanswered)
     responses = {r['claim_id']: r for r in response['responses'] if r['claim_id'] in old}
     passages = {p['id'] for e in payload.get('evidence', []) for p in e.get('verbatims', [])}
     # The caller supplies all canonical IDs for source-based disputes/revisions.

@@ -626,6 +626,10 @@ def test_a_rejected_correction_names_every_problem_with_its_ids(tmp_path):
     assert corrections.problem(payload, check, {'responses': []}) == (
         "Correction response does not match its schema at the top level: 'investigation' is a required property")
     assert corrections.problem(payload, check, response(payload)) is None
+    empty = dict(response(payload, 'dispute'), responses=[])
+    unflagged = audit_validation.bind(payload, audit_for(payload))
+    assert corrections.problem(payload, unflagged, empty) == (
+        'Correction response rejected: at least one claim decision is required')
 
 
 def test_a_sessions_working_files_are_removed_and_do_not_fail_the_run(tmp_path, monkeypatch):
