@@ -93,7 +93,8 @@ def turn(tid):
     with (home/'commands.jsonl').open('a') as f:f.write(json.dumps({'command':command,'exit_code':done.returncode,'stderr':done.stderr})+'\n')
   for name,value in t.get('scripted',{}).get('files',{}).items():
    path=cwd/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(value)
-  send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'agentMessage','text':json.dumps(t.get('scripted',{}).get('response',default_response(cwd,t['shape'])))}}})
+  if not script.get('omit_response'):
+   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'agentMessage','text':json.dumps(t.get('scripted',{}).get('response',default_response(cwd,t['shape'])))}}})
  send({'method':'turn/completed','params':{'threadId':tid,'turn':{'id':'turn-'+tid,'status':'interrupted' if t['cancelled'] else 'completed'}}})
 
 if sys.argv[1]=='exec':
@@ -394,7 +395,8 @@ assert.match(html,/The model capacity wait ended during research/);
 ''')
 
 
-def test_capacity_exhaustion_resumes_the_compiled_run_and_keeps_verified_claims(native, monkeypatch):
+@pytest.mark.parametrize('usable_retry', [True, False])
+def test_capacity_exhaustion_resumes_the_compiled_run_and_keeps_verified_claims(native, monkeypatch, usable_retry):
     from canary import audit_validation, compact_bundle, corrections, mcp_server
     from test_corrections import audit_for, response, two_claims
 
@@ -415,7 +417,8 @@ def test_capacity_exhaustion_resumes_the_compiled_run_and_keeps_verified_claims(
     partial = json.dumps({'audit_complete': False, 'claim_checks': []})
     engine.write(home / 'scripted.json', {
         'research': [{'capacity': files}] * 3 + [{'response': raw}],
-        'audit': [{'response': first}] + [{'capacity': {'rounds/001/audit.json': partial}}] * 3 + [{'response': last}],
+        'audit': [{'response': first}] + [{'capacity': {'rounds/001/audit.json': partial}}] * 3
+                 + ([{'response': last}] if usable_retry else [{'omit_response': True}]),
         'correction': [{'capacity': {'rounds/001/correction.json': '{}'}}] * 3 + [{'response': correction}],
     })
     server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
@@ -474,15 +477,23 @@ assert.match(statusInfo(graph)[1], /Paused for model capacity/);
                 assert client.post(path + '/resume', json={}).status_code == 400
 
             row = eventually(settled, timeout=20)
-            assert row['status'] == 'answered' and not row['can_resume'], row
+            assert row['status'] == ('answered' if usable_retry else 'partial') and not row['can_resume'], row
             research = client.get(path + '/research').raise_for_status().json()['research']
             assert [claim['id'] for claim in research['answer']['claims']] == ['C2']
             [withheld] = research['answer']['withheld_claims']
-            assert withheld['claim']['id'] == 'C1' and 'does not establish this scope' in withheld['reason']
+            assert withheld['claim']['id'] == 'C1'
+            if usable_retry:
+                assert 'does not establish this scope' in withheld['reason']
+            else:
+                stopped = research['answer']['verification']['stopped']
+                assert (stopped['kind'], stopped['round'], stopped['audit_round']) == ('audit', 1, 0)
+                assert 'ended without a final structured response' in withheld['reason']
+                assert 'Synthetic inspected scope' in withheld['reason']
             assert research['answer']['claim_revisions'][0]['investigation'] == raw
             for role, thread_id in hold_threads.items():
                 profile = research['profile']['roles'][role if role == 'research' else role + '_001']
-                assert profile['thread_id'] == thread_id and profile['exit_code'] == 0
+                assert profile['thread_id'] == thread_id
+                assert profile['exit_code'] == 0
                 assert profile['capacity_hold'] is None and len(profile['capacity_exhaustions']) == 1
             assert len([c for c in calls(home) if c['method'] == 'thread/start']) == 3
     finally:

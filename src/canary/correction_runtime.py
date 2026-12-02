@@ -168,6 +168,15 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
     attempt, receipt = None, {}
     resume_phase = phase if checkpoint else None
 
+    def audited_state():
+        completed = next((entry for entry in reversed(history)
+            if entry['kind'] == 'audit' and 'audit' in entry), None)
+        if completed is None:
+            return payload, audit, []
+        subject = next(entry['payload'] for entry in reversed(history)
+            if entry['kind'] != 'audit' and entry['round'] == completed['round'])
+        return subject, completed['audit'], withdrawn[:audited_withdrawals]
+
     def execute(role, number, model, effort, prompt, shape):
         nonlocal phase, before, checked, attempt, receipt, restored_records, resume_phase
         resumed = resume_phase == (role, number)
@@ -190,10 +199,8 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
                 raise ValueError('Paused session changed protected scientific inputs') from error
             # Expose only completed, current audit verdicts. The unfiltered
             # subject and the verification loop's state stay in the checkpoint.
-            audited_round = next((entry['round'] for entry in reversed(history) if entry['kind'] == 'audit'), None)
-            subject = next((entry['payload'] for entry in reversed(history)
-                if entry['kind'] != 'audit' and entry['round'] == audited_round), payload)
-            final = corrections.finalize(subject, audit, history, withdrawn[:audited_withdrawals])
+            subject, admitted_audit, prior_withdrawals = audited_state()
+            final = corrections.finalize(subject, admitted_audit, history, prior_withdrawals)
             final['verification_progress'] = {'phase': role, 'round': number}
             engine.write(workspace/'payload.json', final)
             before[workspace/'payload.json'] = hashlib.sha256((workspace/'payload.json').read_bytes()).hexdigest()
@@ -324,6 +331,9 @@ def verify(workspace, payload, manifest, command, executable, *, capacity_checkp
                 'receipt': engine.read(directory/(kind+'-receipt.json'), receipt), 'response_text': response_text,
                 'raw_audit' if kind == 'audit' else 'response': attempt,
                 **({'restored_inputs': restored_records} if restored_records else {})})
+        if checkpoint and phase == tuple(checkpoint['phase']) and not stopped['changed_inputs']:
+            # A resumed phase that fails still leaves its prior audited answer intact.
+            payload, audit, withdrawn = audited_state()
         if isinstance(error, engine.RunCancelled) or engine.cancellation_requested():
             final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped)
             engine.write(workspace/'payload.json', final)
