@@ -1003,9 +1003,10 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
 
 
 
-def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_sources(native, monkeypatch):
+@pytest.mark.parametrize('reworded', [False, True], ids=['unchanged-claim', 'reworded-claim'])
+def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_sources(native, monkeypatch, reworded):
     from copy import deepcopy
-    from canary import mcp_server
+    from canary import bundle_connectors, bundle_encoding, mcp_server
     from test_corrections import audit_for, response, two_claims
 
     pool, home, root = native
@@ -1013,11 +1014,24 @@ def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_so
     monkeypatch.setattr(engine, 'CAPACITY_PAUSE_BOUND_SECONDS', .03)
     fixture = root/'fixture'
     fixture.mkdir()
-    payload, _, flagged = two_claims(fixture, rounds=3)
+    two_claims(fixture, rounds=3)
+    raw = engine.read(fixture/'investigation.json')
+    raw['claims'].append(dict(raw['claims'][1], id='C3', text='A dependent synthetic finding.'))
+    raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C1', 'to_claim_id': 'C3',
+        'kind': 'dependency', 'spec': 'structural:moderate:outward', 'reason': 'C3 uses C1 as a premise.',
+        'uncertainty': raw['claims'][0]['uncertainty'], 'evidence_ids': ['E1']}]
+    kept = {'text': 'A summary of the independent finding.', 'claim_ids': ['C2']}
+    omitted = {'text': 'A summary of the premise and dependent finding.', 'claim_ids': ['C1', 'C3']}
+    raw['executive_summary'] = [kept, omitted]
+    engine.write(fixture/'investigation.json', raw)
+    payload = engine.bind_payload(fixture)
+    flagged = audit_for(payload)
+    flagged['claim_checks'][0].update(assessment='correction_needed', issue_types=['missing_scope'])
     fourth_audit = deepcopy(flagged)
     fourth_audit['claim_checks'][0]['reason'] = 'Synthetic C1 leaves out the study population.'
-    raw = engine.read(fixture/'investigation.json')
-    dispute, repair = response(payload, 'dispute'), response(payload)
+    dispute = response(payload, 'dispute')
+    repair = response(payload, 'revise' if reworded else 'dispute')
+    repair['investigation']['executive_summary'] = [kept]
     names = ('investigation.json', 'question-plan.json', 'selection.json', 'reviewed-papers.json',
              'papers/W1.txt', 'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
     engine.write(home/'scripted.json', {
@@ -1052,8 +1066,11 @@ def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_so
             assert result['bundle']['execution']['status'] == 'partial'
             assert 'retention' not in result['bundle']
             assert [c['id'] for c in graph['claims']] == ['C2']
-            [withheld] = graph['withheld_claims']
+            assert graph['executive_summary'] == [kept]
+            assert not graph['claim_links']
+            withheld, dependent = graph['withheld_claims']
             assert withheld['claim']['id'] == 'C1'
+            assert dependent['claim']['id'] == 'C3'
             assert withheld['final_check']['assessment'] == 'correction_needed'
             assert 'leaves out the study population' in withheld['reason']
             markdown = client.get(run+'/bundle/artifacts/answer.md').raise_for_status().text
@@ -1082,21 +1099,42 @@ assert.match(withheldClaimsHtml(graph), /leaves out the study population/);
             assert (paused['capacity_hold']['role'], paused['capacity_hold']['round']) == ('correction', 4)
             paused_answer = client.get(child+'/research').raise_for_status().json()['research']['answer']
             assert [c['id'] for c in paused_answer['claims']] == ['C2']
-            assert [r['claim']['id'] for r in paused_answer['withheld_claims']] == ['C1']
+            assert [r['claim']['id'] for r in paused_answer['withheld_claims']] == ['C1', 'C3']
+            assert paused_answer['executive_summary'] == [kept]
             paused_receipt = client.get(child+'/bundle/artifacts/rounds/004/correction-receipt.json').raise_for_status().json()
             client.post(child+'/resume', json={}).raise_for_status()
             finished(child)
-            updated = client.get(child+'/research').raise_for_status().json()['research']['answer']
+            research = client.get(child+'/research').raise_for_status().json()
+            jsonschema.validate(research, tools['canary_research']['tool'].outputSchema)
+            updated = research['research']['answer']
             assert updated['verification']['failure'] is None, updated['verification']
             assert updated['verification']['continued_from'] == {'key': key, 'audit_round': 3}
             assert 'pending_correction' not in updated['verification']
-            assert [c['id'] for c in updated['claims']] == ['C1', 'C2']
+            assert [c['id'] for c in updated['claims']] == ['C1', 'C2', 'C3']
             assert updated['claims'][0]['text'] == repair['investigation']['claims'][0]['text']
             assert not updated['withheld_claims']
+            assert updated['claim_links'] == raw['claim_links']
+            expected = [kept] if reworded else [kept, omitted]
+            assert updated['executive_summary'] == expected
+            notes = updated['verification']['summary_notes']
+            assert any('Checkpoint summary paragraph 2 (audit round 3)' in note
+                       and ('C1' if reworded else 'restored after audit round 4') in note for note in notes)
+            connector = next(iter(bundle_connectors.EXPORTERS))
+            exported = bundle_encoding.expand(client.get(f'{child}/exports/{connector}').raise_for_status().json())
+            assert exported['result']['summary'] == '\n\n'.join(row['text'] for row in expected)
+            assert all(note in exported['result']['limitations'] for note in notes)
+            run_dashboard(root, updated, """
+const html=answerHtml({status:'complete'}, {answer:graph});
+assert.match(html, /aria-label="Summary audit notes"/);
+for (const note of graph.verification.summary_notes) assert.ok(html.includes(note));
+for (const paragraph of graph.executive_summary) assert.ok(html.includes(paragraph.text));
+""")
             rounds = updated['claim_revisions']
             assert [(r['kind'], r['round']) for r in rounds[-2:]] == [('correction', 4), ('audit', 4)]
+            assert rounds[-2]['investigation']['executive_summary'] == [kept]
+            assert rounds[-2]['payload']['executive_summary'] == expected
             checks = rounds[-1]['audit']['claim_checks']
-            assert checks[0]['statement_sha256'] != withheld['final_check']['statement_sha256']
+            assert (checks[0]['statement_sha256'] != withheld['final_check']['statement_sha256']) == reworded
             assert rounds[-1]['receipt']['thread_id'] != rounds[-2]['receipt']['thread_id']
             assert rounds[-2]['receipt']['thread_id'] == paused_receipt['thread_id']
             assert client.get(run+'/research').raise_for_status().json()['research']['answer'] == graph
