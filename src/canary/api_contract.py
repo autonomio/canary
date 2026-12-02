@@ -177,6 +177,9 @@ def schemas():
         'accepted as returned. Otherwise the response failed the checks verification applies; problem names every failure, the '
         'rejected response is kept as correction-rejected-response.json with this SHA-256, and the same session got one retry '
         '(resumed is true once that turn started). A response still invalid after it fails the correction round.')
+    receipt['properties']['stream_resumes']['description'] = (
+        'Terminal native stream interruptions in this correction round. Canary resumes the same native thread, model '
+        'and account within the original round deadline. resumed records whether a new turn started.')
     sha256 = dict(S, pattern='^[a-f0-9]{64}$')
     audit_issue_types = dict(arr(S), description='Typed audit issue codes. A supported verdict can carry open '
         'presentation issues: ' + ', '.join(protocol.PRESENTATION_ISSUE_TYPES) + '.')
@@ -281,7 +284,8 @@ def schemas():
                     'leave its status partial and withhold no claim; each claim keeps its own source check.')}),
         'WithheldClaim':obj({'evidence':arr(O),'claim':ref('RecordedClaim'),'status':S,'reason':S,'final_check':O}, ['claim','status','reason'],closed=False),
         'ClaimRevision':obj({'round':I,'kind':{'enum':['research','audit','correction']},
-            'investigation':O,'payload':O,'audit':O,'responses':arr(O),'receipt':O,
+            'investigation':O,'payload':O,'audit':O,'responses':arr(O),
+            'receipt':obj({'stream_resumes':receipt['properties']['stream_resumes']},closed=False),
             'status':S,'failure':S,'claim_ids':arr(S),'response_text':nullable(S),
             'restored_inputs':dict(arr(obj({'path':S,'session_version':nullable(S)},['path','session_version'])),
                 description='Research records this session rewrote, removed or added that Canary put back before anything '
@@ -313,9 +317,9 @@ def schemas():
         'LoginRequest':obj({'method':{'type':'string','enum':['browser','device'],'default':'browser'}}),
         'ExecutionRequest':typed(ExecutionRequest),'ExecutionReceipt':receipt,
         'NativeError':{**typed(NativeError),
-            'description':'Terminal native Codex error of a scientific role (task_complete.error in its native session); a run reports its research role. code is codex_error_info verbatim. bio_policy is biological_safety, with a fixed message and the recorded scientific phase when available. The specific trigger is unknown. Other messages are bounded and redacted. server_overloaded is transient_provider_capacity; remaining codes stay unclassified. same_run_retryable is true only for transient_provider_capacity: the role pauses within its run and resumes the same native session, model and account, up to a bound (CapacityPause). Otherwise a role runs once per run, and rerun starts a new run with the saved settings.'},
+            'description':'Terminal native Codex error of a scientific role (task_complete.error in its native session); a run reports its research role. code is codex_error_info verbatim. bio_policy is biological_safety, with a fixed message and the recorded scientific phase when available. The specific trigger is unknown. Other messages are bounded and redacted. server_overloaded is transient_provider_capacity. Terminal response stream disconnections are response_stream_interruption. Unrecognized errors stay unclassified. same_run_retryable covers transient_provider_capacity (CapacityPause) and response_stream_interruption during a correction (ExecutionReceipt.stream_resumes).'},
         'CapacityPause':{**typed(CapacityPause),
-            'description':'A bounded pause of a scientific role (role names its profile role) after native_error reported transient model capacity. The same native session resumes at resume_at on the same model and account; committed work is kept. seconds is the scheduled pause; pauses double and stop at bound_seconds in total per role, and paused_seconds includes this pause. ended_at and resumed are null while waiting. resumed is true once the resumed turn has started, and false when the run stopped first or the session could not resume; such a pause lasted until ended_at. When the bound is exhausted the role fails with that native_error.'},
+            'description':'A bounded pause of a scientific role (role names its profile role) after native_error reported transient model capacity. The same native session resumes at resume_at on the same model and account; committed work is kept. seconds is the scheduled pause; pauses double and stop at bound_seconds in total per role, and paused_seconds includes this pause. ended_at and resumed are null while waiting. resumed is true once the resumed turn has started, and false when the run stopped first or the session could not resume; such a pause lasted until ended_at. When the bound is exhausted, a CapacityHold preserves the saved phase for manual resumption.'},
         'Clarification':{**protocol.clarification_schema(),
             'description':'The one question a person must answer before this question can be researched, and why. Answer it, then submit a revised question as a new run.'},
         'ExecutionFinish':typed(ExecutionFinish),'ExecutionFinished':typed(ExecutionFinished),
