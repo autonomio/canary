@@ -80,13 +80,14 @@ def test_legacy_audit_hash_and_final_payload_still_verify(tmp_path):
     corrections.verify_final(final)
 
 
-def test_changed_final_summary_is_excluded_from_the_read_model(tmp_path):
+def test_export_restores_audited_paragraphs_when_the_saved_summary_changes(tmp_path):
     payload = seed(tmp_path)
     payload['mechanical_audit'] = {'pass': True}
     payload['claims'][0]['kind'] = 'source_record'
     bound = audit.bind(payload, review())
     final = corrections.finalize(payload, bound, [])
-    assert final['executive_summary']
+    audited_summary = deepcopy(final['executive_summary'])
+    assert audited_summary
     final['executive_summary'][0]['text'] += ' Unaudited conclusion.'
     with pytest.raises(ValueError, match='summary differs from its audited projection'):
         corrections.verify_final(final)
@@ -94,9 +95,9 @@ def test_changed_final_summary_is_excluded_from_the_read_model(tmp_path):
     (tmp_path/'audit.json').write_text(json.dumps(bound))
     coverage_export.export_bundle(tmp_path)
     graph = json.loads((tmp_path/'answer.json').read_text())
-    assert graph['executive_summary'] == []
-    assert graph['source_checks'][0]['assessment'] == 'not_checked'
-    assert any('differs from its audited projection' in note for note in graph['caveats'])
+    assert graph['executive_summary'] == audited_summary
+    assert graph['source_checks'][0]['assessment'] == 'supported'
+    assert any('The answer uses the audited paragraphs' in note for note in graph['caveats'])
 
 
 def test_scope_defects_require_correction_even_if_reviewer_says_supported(tmp_path):

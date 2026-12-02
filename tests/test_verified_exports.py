@@ -44,6 +44,28 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None, ev
     return final,original
 
 
+def test_export_preserves_normal_engine_v2_summary(tmp_path, monkeypatch):
+    _, manifest = prepared(tmp_path, rounds=0)
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['executive_summary'].append({'text': 'A second audited paragraph.', 'claim_ids': ['C1']})
+    engine.write(tmp_path/'investigation.json', raw)
+    subject = engine.bind_payload(tmp_path)
+    monkeypatch.setattr(engine, 'scientific_session', lambda *args, **kwargs: (audit_for(subject), {}))
+
+    final = correction_runtime.verify(tmp_path, subject, manifest, 'tools', 'synthetic')
+    assert final['independent_audit']['standard_version'] == 2
+    assert engine.read(tmp_path/'payload.json')['executive_summary'] == raw['executive_summary']
+
+    engine.record_verified_result(tmp_path, final, manifest)
+    engine.write(tmp_path/'run.json', manifest)
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path/'answer.json')
+    assert graph['executive_summary'] == raw['executive_summary']
+    assert graph['audit']['status'] == 'complete'
+    markdown = (tmp_path/'answer.md').read_text(encoding='utf-8')
+    assert all(paragraph['text'] in markdown for paragraph in raw['executive_summary'])
+
+
 @pytest.mark.parametrize('ending', [
     'deadline', 'structured-result-failure', 'rejected-response', 'all-paragraphs-supported',
     'stopped-without-summary', 'all-paragraphs-withheld', 'corrected-summary', 'audited-fallback',

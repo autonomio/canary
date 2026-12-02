@@ -766,6 +766,10 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         used_passages.update(pid for pid in result_passage_ids(raw_study_results) if pid in spans)
     audit = _load(bundle / "audit" / "audit.json", _load(bundle / "audit.json", {}))
     audit = audit if isinstance(audit, dict) else {}
+    recorded_audit = payload.get("independent_audit")
+    if (payload.get("verification") and isinstance(recorded_audit, dict)
+            and isinstance(recorded_audit.get("standard_version"), int) and recorded_audit["standard_version"] >= 2):
+        audit = recorded_audit  # A newer sidecar can survive an interrupted verification round.
     audit_case = _audit_record(audit)
     if audit_case.get("standard_version"):
         from .audit_validation import current, snapshot, matches_investigation
@@ -777,9 +781,9 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         if payload.get("verification") and audit_case["standard_version"] >= 2:
             summary, _ = project_summary(checked_payload, audit_case, payload.get("claim_revisions", []), current_claims)
             if graph["executive_summary"] != summary:
-                inputs_changed = True
-                graph["executive_summary"] = []
-                graph["caveats"] = [*graph["caveats"], "Saved executive summary differs from its audited projection."]
+                graph["executive_summary"] = summary
+                graph["caveats"] = [*graph["caveats"],
+                    "Saved executive summary differs from its audited projection. The answer uses the audited paragraphs."]
         checked_ids = {c.get("claim_id") for c in _rows(audit_case.get("claim_checks"))}
         stale = inputs_changed or bool(current_claims.keys() - checked_ids)
         verified_checks = []
