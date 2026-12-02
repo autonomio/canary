@@ -100,6 +100,13 @@ def _save(db, work, position):
                (_identifier(work), position, _json(work), json.dumps(candidate(work), ensure_ascii=False)))
 
 
+class Unscreened(TypedDict):
+    screened: int
+    deferred: int
+    remaining: int
+    records: list[dict]
+
+
 class CandidateIndex:
     def __init__(self, workspace):
         self.workspace = Path(workspace)
@@ -179,6 +186,10 @@ class CandidateIndex:
     def records(self):
         for (value,) in self.db.execute('SELECT record FROM works ORDER BY position'):
             yield json.loads(value)
+
+    def candidates(self):
+        for identifier, value in self.db.execute('SELECT id, candidate FROM works ORDER BY position'):
+            yield identifier, value
 
     def citation_records(self):
         rows = self.db.execute(

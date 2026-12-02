@@ -22,6 +22,7 @@ def main(argv=None):
     p = commands.add_parser('acquire');p.add_argument('--ids', nargs='+', required=True)
     p.add_argument('--workers', type=int, default=12);p.add_argument('--retry-failed', action='store_true')
     commands.add_parser('catalog')
+    p = commands.add_parser('unscreened');p.add_argument('--limit', type=int, default=50)
     p = commands.add_parser('source');p.add_argument('reference_id');p.add_argument('--match');p.add_argument('--page', type=int)
     p.add_argument('--context', type=int, default=2);p.add_argument('--limit', type=int, default=8)
     p = commands.add_parser('finalize');p.add_argument('--investigation', default='investigation.json')

@@ -566,7 +566,8 @@ class Supervisor:
                 additional_sources=additional, research_state=bool(manifest.get("research_state")),
                 continue_research=manifest.get("research_state", {}).get("continue_research", False),
                 study_brief=bool(manifest.get("study_brief_supplied")),
-                citation_graph=bool(manifest.get("citation_graph_requested")))
+                citation_graph=bool(manifest.get("citation_graph_requested")),
+                screen_all=manifest.get("selection_method") == "screen-all")
             shape = protocol.investigation_schema()
         else:
             model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT

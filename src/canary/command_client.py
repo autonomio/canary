@@ -53,6 +53,8 @@ def run(args, port):
                     retrieval['additional_sources'] = list(dict.fromkeys(args.add_source))
                 if args.citation_graph:
                     retrieval['selection'] = 'citation_graph'
+                if args.screen_all:
+                    retrieval['selection'] = 'screen_all'
                 spec = {'question': args.question, 'retrieval': retrieval}
                 if args.protocol_author is not None:
                     spec['protocol_author'] = args.protocol_author

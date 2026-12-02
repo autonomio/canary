@@ -187,7 +187,7 @@ def test_the_flow_is_rebuilt_from_saved_decisions_and_one_new_decision_moves_onl
     before = methods.with_history(copy.deepcopy(saved), people)['flow']
     assert before['identification'] == dict(matched=20, matched_partial=False, retrieved=12, retrieved_partial=False,
                                             not_fetched=8, not_fetched_bound='exact', duplicates=2, unique=10)
-    assert before['screening'] == dict(screened=9, excluded=5, excluded_by={'person': 3, 'software': 2}, awaiting=1)
+    assert before['screening'] == dict(screened=9, excluded=5, excluded_by={'person': 3, 'software': 2}, awaiting=1, deferred=0)
     assert before['retrieval'] == dict(sought=4, not_retrieved=1, awaiting=0)
     assert before['eligibility'] == dict(assessed=3, excluded=1, undecided=0, included=2)
     assert [(c['source'], c['page_limit'], c['ended']) for c in before['cutoffs']][-1] == (

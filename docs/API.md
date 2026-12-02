@@ -36,6 +36,16 @@ and shared keyword searches. Acquisition requires a recorded decision for each
 lead. The dashboard and `research.coverage.citation_leads` show the citation
 paths and pending decisions. Supply `--study-brief` on `canary ask` to add context.
 
+To screen every retrieved, deduplicated record, use `canary ask "Your question" --screen-all`
+or set `retrieval.selection: screen_all`, for public searches or a local text library. The
+paper target then does not end screening. The research session lists the records still
+without a decision with `POST /api/runs/{key}/tools/unscreened` (`{"limit":50}`), which
+also counts screened and deferred records, and `finalize` refuses while records remain
+unless `selection.json` records that access, time or budget ended the work. A session
+stopped when model usage ran out resumes from its saved decisions, so screening continues
+from the first record without one. Coverage-guided and citation-guided selection remain
+the default and the alternative. Screening every record takes longer.
+
 Use `POST /api/sources/openalex/search` with `{"query":"lake water quality","limit":15}`
 for one page of candidate metadata without starting research. It honors the service's
 recorded OpenAlex hold and returns the match count, upstream status and any retry
@@ -336,7 +346,12 @@ excluded them (`person`, `software` alone or the research `session`) and those a
 screening. `retrieval` gives the reports sought, those not retrieved and those awaiting
 retrieval or full-text review. `eligibility` gives the reports assessed, excluded, left
 without a decision and included, and `studies` the included studies by evidence role.
-`cutoffs` lists each search round's last search, planned page limit and how it ended. The
+`cutoffs` lists each search round's last search, planned page limit and how it ended.
+`screening.deferred` counts deferred records among those awaiting screening. `method` gives
+the selection method requested and the one the research session recorded, `ended_by` as the
+session recorded it (`complete`, `access`, `time`, `budget` or `paper_target`), any stop the
+runtime recorded (`interrupted`: `budget` or `time`) and how many usage stops the session
+resumed after (`budget_stops`). The **Record flow** section says what remained at that point. The
 dashboard draws the flow above the appendix, and the **Record flow** section states the same
 counts and each search cut-off.
 

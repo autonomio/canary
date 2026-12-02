@@ -248,6 +248,14 @@ def outcome_entries(accounted: Ledger) -> list[Entry]:
 DECIDERS = {'person': 'people', 'software': 'software alone', 'session': 'the research session'}
 
 
+METHODS = {'coverage-guided': 'coverage-guided selection', 'citation-guided': 'coverage-guided selection with citation leads',
+           'screen-all': 'screen every retrieved record', 'coverage': 'coverage-guided selection',
+           'citation_graph': 'citation-guided selection', 'screen_all': 'screen every retrieved record'}
+ENDINGS = {'complete': 'Every record that could be screened was screened.',
+           'access': 'Work ended when sources could not be obtained.',
+           'time': 'Work ended at its time limit.',
+           'budget': 'Work stopped when model usage ran out. The session can be resumed from its saved position.',
+           'paper_target': 'Work ended when the paper target was reached.'}
 BOUNDS = {'exact': '{}', 'lower': 'at least {}', 'upper': 'at most {}', 'unknown': 'not known'}
 
 
@@ -276,6 +284,20 @@ def flow_entries(counts: Flow) -> list[Entry]:
         entry('Eligibility', '\n'.join([
             f"Reports assessed: {assessed['assessed']}", f"Excluded after full-text review: {assessed['excluded']}",
             f"Assessed without a decision: {assessed['undecided']}", f"Reports included: {assessed['included']}"]))]
+    chosen = counts['method']
+    stop = chosen['interrupted'] or chosen['ended_by']
+    result.append(entry('Selection method', '\n'.join(filter(None, [
+        f"Requested: {METHODS.get(chosen['requested'], chosen['requested'] or 'not recorded')}",
+        f"Recorded by the research session: {METHODS.get(chosen['recorded'], chosen['recorded'] or 'not recorded')}",
+        f"Resumed after {_count(chosen['budget_stops'], 'stop', 'stops')} for model usage."
+        if chosen['budget_stops'] and not chosen['interrupted'] else None]))))
+    result.append(entry('What ended the work', '\n'.join(filter(None, [
+        ENDINGS.get(stop, f'Recorded as {stop}.' if stop else 'No ending was recorded.'),
+        chosen['stopping_reason'],
+        f"Remaining: {screened['awaiting']} retrieved records awaiting screening"
+        + (f" ({screened['deferred']} deferred)" if screened['deferred'] else '')
+        + f", {sought['awaiting']} reports awaiting retrieval or full-text review"
+        + f", {BOUNDS[found['not_fetched_bound']].format(found['not_fetched'])} matches never fetched."]))))
     for cut in counts['cutoffs']:
         lines = [cut['search'], f"Last search: {cut['last_search'] or 'not recorded'}"]
         if cut['page_limit'] is not None:

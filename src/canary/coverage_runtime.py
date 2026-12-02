@@ -1689,10 +1689,11 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         spec = read(workspace / "run-spec.json", {})
         study_brief = bool(spec.get("study_brief"))
         citation_graph = spec.get("retrieval", {}).get("selection") == "citation_graph"
+        screen_all = spec.get("retrieval", {}).get("selection") == "screen_all"
         started, before = now(), time.monotonic()
         manifest = {"question": question, "kind": "question", "execution_mode": "coverage-guided full-paper research",
             "status": "researching", "started_at": started, "generated_at": started,
-            "selection_method": "coverage-guided", "minimum_papers": minimum_papers, "research_model": protocol.RESEARCH_MODEL,
+            "selection_method": "screen-all" if screen_all else "coverage-guided", "minimum_papers": minimum_papers, "research_model": protocol.RESEARCH_MODEL,
             "research_effort": protocol.RESEARCH_EFFORT, "audit_model": protocol.AUDIT_MODEL, "audit_effort": protocol.AUDIT_EFFORT,
             "max_correction_rounds": max_correction_rounds, "verification_version": 1, "protocol_version": 1,
             "study_table_version": 1, "synthesis_version": 1,
@@ -1729,7 +1730,8 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
                 protocol.research_prompt(question, command, minimum_papers, local_text=bool(local_text),
                                          additional_sources=additional_sources, research_state=research_state is not None,
                                          continue_research=continue_research, study_brief=bool(manifest.get("study_brief_supplied")),
-                                         citation_graph=bool(manifest.get("citation_graph_requested"))),
+                                         citation_graph=bool(manifest.get("citation_graph_requested")),
+                                         screen_all=manifest.get("selection_method") == "screen-all"),
                 protocol.investigation_schema(), executable=executable)
         check_cancelled()
         wait_for_tools(run_key)

@@ -1025,8 +1025,8 @@
           </div>
           <div class="field" id="citation-selection-controls">
             <label for="f-selection">Source selection</label>
-            <select id="f-selection"><option value="coverage">Coverage-guided</option><option value="citation_graph">Citation-guided</option></select>
-            <p class="hint">Citation-guided selection follows references in selected OpenAlex papers. Canary screens those candidates before acquiring them.</p>
+            <select id="f-selection"><option value="coverage">Coverage-guided</option><option value="citation_graph">Citation-guided</option><option value="screen_all">Screen every record</option></select>
+            <p class="hint">Citation-guided selection follows references in selected OpenAlex papers. Canary screens those candidates before acquiring them. Screen every record screens all retrieved records and keeps going past the paper target, so it takes longer.</p>
           </div>
           <fieldset id="additional-source-controls" class="field">
             <legend>Additional sources (optional)</legend>
@@ -2343,8 +2343,8 @@
           ["Saved bundle", r.bundle],
           ["Notes", r.brief],
           ["Launch command", r.launch],
-          ["Selection", d.run?.citation_graph_requested ? "Coverage-guided with citation leads" : d.run?.selection_method],
-          ["Reviewed / core / supporting", d.run?.selection_method==='coverage-guided' ? `${d.run.papers_reviewed ?? '—'} / ${d.run.papers_core ?? '—'} / ${d.run.papers_supporting ?? '—'}` : null],
+          ["Selection", d.run?.citation_graph_requested ? "Coverage-guided with citation leads" : d.run?.selection_method === "screen-all" ? "Every retrieved record screened" : d.run?.selection_method],
+          ["Reviewed / core / supporting", ['coverage-guided','screen-all'].includes(d.run?.selection_method) ? `${d.run.papers_reviewed ?? '—'} / ${d.run.papers_core ?? '—'} / ${d.run.papers_supporting ?? '—'}` : null],
           ["Audit", typeof d.run?.audit_status === "string" ? d.run.audit_status.replaceAll("_", " ") : d.run?.audit_status],
         ]
           .filter(([,v])=>v!=null)
@@ -2831,7 +2831,9 @@
         const studyBrief = String(v["study-brief"] || "").trim();
         if (studyBrief && (override || v.mode === "cycle"))
           throw new Error("Study briefs are available for question research.");
-        const citationGraph = v.selection === "citation_graph";
+        const citationGraph = v.selection === "citation_graph", screenAll = v.selection === "screen_all";
+        if (screenAll && (override || v.mode === "cycle"))
+          throw new Error("Screening every record is available for question research.");
         if (citationGraph && (override || v.mode === "cycle" || v.corpus === "local_text"))
           throw new Error("Citation-guided selection requires public literature search.");
         const spec = studyBrief ? {question:q,study_brief:studyBrief} : {question:q};
@@ -2856,6 +2858,7 @@
           if (correctionSeconds > MAX_CORRECTION_SECONDS) throw new Error(`Seconds per correction round must be at most ${MAX_CORRECTION_SECONDS}.`);
           const retrieval = {};
           if (citationGraph) retrieval.selection = "citation_graph";
+          if (screenAll) retrieval.selection = "screen_all";
           if (target !== 50) retrieval.target_papers = target;
           if (additional.length) retrieval.additional_sources = additional;
           if (v.corpus === "local_text") {
@@ -2956,8 +2959,8 @@
         count.textContent = `${v.q.length.toLocaleString()} characters`;
         count.hidden = !v.q.length;
         const summary = document.getElementById("launch-summary");
-        if (questionResearch) summary.textContent = v.corpus === "local_text" ? "Local text library"
-          : `${v.selection === "citation_graph" ? "Citation-guided" : "Coverage-guided"} literature search`;
+        if (questionResearch) summary.textContent = (v.corpus === "local_text" ? "Local text library"
+          : `${SELECTIONS[v.selection] || SELECTIONS.coverage} literature search`) + (v.selection === "screen_all" && v.corpus === "local_text" ? " · every record screened" : "");
         else summary.textContent = v.argv.trim() ? "Using custom launcher arguments"
           : `Up to ${fmt(v.papers)} papers per step · ${v.iters} ${Number(v.iters) === 1 ? "step" : "steps"} · ${v.wall} min limit`;
         document.querySelectorAll(".cycle-controls").forEach(el => el.hidden=v.mode !== "cycle");
@@ -3131,10 +3134,12 @@
           retry.hidden = false;
         }
       }
+      const SELECTIONS = { coverage: "Coverage-guided", citation_graph: "Citation-guided", screen_all: "Screen every record" };
+
       function compiledLaunchHtml(compiled) {
         const { retrieval, research, audit, research_state, continue_research } = compiled.resolved;
         const rows = [["Literature", retrieval.corpus === "local_text" ? "Local text library" : "OpenAlex"],
-          ["Selection", retrieval.selection === "citation_graph" ? "Citation-guided" : "Coverage-guided"],
+          ["Selection", SELECTIONS[retrieval.selection] || SELECTIONS.coverage],
           ["Full-paper target", retrieval.target_papers], ["Research model", `${research.model} · ${research.effort}`],
           ["Independent audit", `${audit.model} · ${audit.effort}`], ["Correction rounds", audit.max_correction_rounds],
           ["Correction time limit", `${audit.correction_seconds} seconds per round`],

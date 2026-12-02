@@ -6,7 +6,7 @@ from typing import TypedDict
 
 from . import coverage_runtime as engine
 from . import runs
-from .candidate_index import CandidateIndex, WORK_ID
+from .candidate_index import CandidateIndex, Unscreened, WORK_ID
 from .citation_selection import rank
 from .coverage_protocol import agent_reference
 
@@ -28,7 +28,8 @@ class ToolRequest(TypedDict, total=False):
 
 FIELDS = {'discover': {'plan', 'pages'}, 'acquire': {'ids', 'workers', 'retry_failed'},
           'catalog': set(), 'source': {'reference_id', 'match', 'page', 'context', 'limit'},
-          'finalize': {'investigation'}, 'citation-leads': {'anchors'}}
+          'finalize': {'investigation'}, 'citation-leads': {'anchors'}, 'unscreened': {'limit'}}
+STOPS = ('access', 'time', 'budget')
 
 
 def inline_source_read(action, body):
@@ -72,6 +73,34 @@ def _citation_pass(workspace, anchors=None):
         result['ranked_at'] = engine.now()
         engine.write(path, result)
         return result, screened
+
+
+def _decided(workspace) -> dict[str, str]:
+    selection = engine.read(workspace/'selection.json', {})
+    rows = selection.get('decisions') if isinstance(selection, dict) else None
+    return {d['work_id']: d.get('decision') for d in rows if isinstance(d, dict) and isinstance(d.get('work_id'), str)} \
+        if isinstance(rows, list) else {}
+
+
+def unscreened(workspace, limit: int = 50) -> Unscreened:
+    """List retrieved, deduplicated records that have no screening decision yet, in index order."""
+    decided = _decided(workspace)
+    screened = deferred = remaining = 0
+    records = []
+    if not (workspace/'.candidate-index.sqlite').is_file():
+        return Unscreened(screened=0, deferred=0, remaining=0, records=[])
+    with CandidateIndex(workspace) as index:
+        for identifier, candidate in index.candidates():
+            decision = decided.get(identifier)
+            if decision in ('include', 'exclude'):
+                screened += 1
+            elif decision == 'defer':
+                deferred += 1
+            else:
+                remaining += 1
+                if len(records) < limit:
+                    records.append(json.loads(candidate))
+    return Unscreened(screened=screened, deferred=deferred, remaining=remaining, records=records)
 
 
 def execute(row, action: str, body: ToolRequest, root: Path):
@@ -138,6 +167,8 @@ def execute(row, action: str, body: ToolRequest, root: Path):
         return {'attempted': len(receipts), 'sources_available': len(engine.catalog(workspace)), 'receipts': receipts}
     if action == 'catalog':
         return [agent_reference(r) for r in engine.catalog(workspace)]
+    if action == 'unscreened':
+        return unscreened(workspace, body.get('limit', 50))
     if action == 'source':
         if not isinstance(body.get('reference_id'), str):
             raise ValueError('reference_id is required')
@@ -149,6 +180,12 @@ def execute(row, action: str, body: ToolRequest, root: Path):
     from .source_adapters import validate_record
     for reference in engine.catalog(workspace):
         validate_record(reference)
+    if engine.read(workspace/'run.json', {}).get('selection_method') == 'screen-all':
+        left = unscreened(workspace, 0)['remaining']
+        ended = engine.read(workspace/'selection.json', {}).get('ended_by')
+        if left and ended not in STOPS:
+            raise ValueError(f'Screen-all selection has {left} records without a screening decision. Run unscreened and screen '
+                             'them, or set ended_by in selection.json to access, time or budget and say why in stopping_reason.')
     if 'investigation' in body: engine.write(workspace/'investigation.json', body['investigation'])
     payload = engine.bind_payload(workspace)
     return {'accounting': payload['accounting'], 'mechanical_audit': payload['mechanical_audit']}

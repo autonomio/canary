@@ -78,12 +78,22 @@ class Studies(TypedDict):
     background_reports: int
 
 
+class Method(TypedDict):
+    requested: str | None
+    recorded: str | None
+    ended_by: str | None
+    stopping_reason: str | None
+    interrupted: str | None
+    budget_stops: int
+
+
 class Ledger(TypedDict):
     retrieved: int | None
     retrieved_partial: bool
     unique: int | None
     records: list[Record]
     unscreened: list[str]
+    method: Method
     excluded_after_reading: list[Excluded]
     not_retrieved: list[Unread]
     studies: Studies
@@ -170,7 +180,7 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
     """Account for every retrieved record: where it was found, how it was screened, fetched and read."""
     if workspace is None:
         return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=None, records=[], unscreened=[],
-                      excluded_after_reading=[], not_retrieved=[], studies=studies([]))
+                      method=method(None, selection), excluded_after_reading=[], not_retrieved=[], studies=studies([]))
     log = _lines(working_file(workspace, LOG))
     decisions = {d['work_id']: d for d in _decisions(selection)}
     receipts = _receipts(workspace)
@@ -208,7 +218,7 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
                               retrieval=retrieval, full_text=full_text))
     unscreened = [i for i in identifiers if i not in touched]
     return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=len(identifiers) if identifiers else None,
-                  records=records, unscreened=unscreened,
+                  records=records, unscreened=unscreened, method=method(workspace, selection),
                   excluded_after_reading=[Excluded(id=r['id'], citation=r['citation'], reason=r['full_text']['reason'])
                                           for r in records if r['full_text'] and r['full_text']['eligibility'] == 'irrelevant'],
                   not_retrieved=[Unread(id=r['id'], citation=r['citation'], status=r['retrieval']['status'],
@@ -216,6 +226,25 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
                                  for r in records if r['retrieval'] and r['retrieval']['status'] not in RETRIEVED
                                  and not r['full_text']],
                   studies=studies(records))
+
+
+def method(workspace: Path | None, selection: dict) -> Method:
+    """Name the selection method requested and recorded, and what ended the work."""
+    def saved(name: str) -> dict:
+        path = working_file(workspace, name) if workspace is not None else None
+        try:
+            value = json.loads(path.read_bytes()) if path is not None else {}
+        except (OSError, ValueError):
+            value = {}
+        return value if isinstance(value, dict) else {}
+    run, receipt = saved('run.json'), saved('research-receipt.json')
+    selection = selection if isinstance(selection, dict) else {}
+    requested = 'citation-guided' if run.get('citation_graph_requested') else run.get('selection_method')
+    interrupted = 'budget' if receipt.get('capacity_hold') else 'time' if receipt.get('timed_out') else None
+    return Method(requested=requested, recorded=selection.get('method') if isinstance(selection.get('method'), str) else None,
+                  ended_by=selection.get('ended_by') if isinstance(selection.get('ended_by'), str) else None,
+                  stopping_reason=selection.get('stopping_reason') if isinstance(selection.get('stopping_reason'), str) else None,
+                  interrupted=interrupted, budget_stops=len([h for h in receipt.get('capacity_exhaustions') or [] if h]))
 
 
 def studies(records: list[Record]) -> Studies:
@@ -245,6 +274,7 @@ class Screened(TypedDict):
     excluded: int
     excluded_by: dict[str, int]
     awaiting: int
+    deferred: int
 
 
 class Sought(TypedDict):
@@ -277,6 +307,7 @@ class Flow(TypedDict):
     eligibility: Assessed
     studies: Studies
     cutoffs: list[Cutoff]
+    method: Method
 
 
 def _decision(record: Record) -> str | None:
@@ -302,7 +333,7 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
     known = [max(values) for values in matches.values() if values]
     matched = sum(known) if known else None
     retrieved, unique = accounted['retrieved'], accounted['unique']
-    screened = excluded = awaiting = sought = assessed = not_retrieved = 0
+    screened = excluded = awaiting = deferred = sought = assessed = not_retrieved = 0
     by: dict[str, int] = {}
     assessed_excluded = included = undecided = 0
     for record in accounted['records']:
@@ -325,6 +356,7 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
             not_retrieved += bool(record['retrieval']) and record['retrieval']['status'] not in RETRIEVED
         else:
             awaiting += 1
+            deferred += decision == 'defer'
     lower, upper = len(known) < len(matches), accounted['retrieved_partial']
     bound = ('unknown' if matched is None or retrieved is None or (lower and upper)
              else 'lower' if lower else 'upper' if upper else 'exact')
@@ -334,10 +366,11 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
             retrieved_partial=accounted['retrieved_partial'],
             not_fetched=None if bound == 'unknown' else max(matched - retrieved, 0), not_fetched_bound=bound,
             duplicates=max(retrieved - unique, 0) if retrieved is not None and unique is not None else None, unique=unique),
-        screening=Screened(screened=screened, excluded=excluded, excluded_by=by, awaiting=awaiting),
+        screening=Screened(screened=screened, excluded=excluded, excluded_by=by, awaiting=awaiting, deferred=deferred),
         retrieval=Sought(sought=sought, not_retrieved=not_retrieved, awaiting=sought - assessed - not_retrieved),
         eligibility=Assessed(assessed=assessed, excluded=assessed_excluded, undecided=undecided, included=included),
         studies=studies(accounted['records']),
         cutoffs=[Cutoff(query_id=row['query_id'], source=row['source'], search=row['search'], round=row.get('round'),
                         last_search=row.get('last_search'), page_limit=row.get('page_limit'),
-                        ended=row.get('ended') or 'No stopping reason was recorded.') for row in attempted])
+                        ended=row.get('ended') or 'No stopping reason was recorded.') for row in attempted],
+        method=accounted.get('method') or method(None, {}))

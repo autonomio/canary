@@ -32,6 +32,8 @@ class CompiledResearch(TypedDict):
 class DeclarationLoader(yaml.SafeLoader):
     pass
 
+SELECTIONS = ('coverage', 'citation_graph', 'screen_all')
+
 
 def _mapping(loader, node):
     result = {}
@@ -106,8 +108,8 @@ def compile_mapping(draft, *, source: str | None = None,
         if value != expected:
             raise CompileError(path, f'This engine supports {expected}; no fallback is applied.')
     selection = retrieval.get('selection', 'coverage')
-    if selection not in ('coverage', 'citation_graph'):
-        raise CompileError('retrieval.selection', 'Supported selection methods are coverage and citation_graph.')
+    if selection not in SELECTIONS:
+        raise CompileError('retrieval.selection', 'Supported selection methods are coverage, citation_graph and screen_all.')
     corpus = retrieval.get('corpus', 'fresh')
     if corpus not in ('fresh', 'local_text'):
         raise CompileError('retrieval.corpus', 'Supported corpora: fresh, local_text.')
