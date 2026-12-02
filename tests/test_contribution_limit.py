@@ -1,5 +1,6 @@
 """Verified contributions are delivered intact at and above the file limit."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 import hashlib
 import io
@@ -190,6 +191,71 @@ def test_retained_contribution_refused_before_is_packed_again_within_the_limit(t
     assert (workspace / compact_bundle.NAME).read_bytes() == body  # The retained file is not rewritten.
 
 
+@pytest.mark.parametrize('retained', [False, True])
+def test_multipart_requests_share_one_verified_build_per_revision(contract_api, tmp_path, monkeypatch, retained):
+    server, client, _ = contract_api
+    workspace = tmp_path / 'multipart-cache'
+    workspace.mkdir()
+    final, _ = finish(workspace)
+    if retained:
+        (workspace / '.run-reservation').touch()
+        compact_bundle.retain(workspace)
+    connector, exporter = next(iter(bundle_connectors.EXPORTERS.items()))
+    packed = bundle_connectors.compact(exporter(workspace))
+    expected = export_parts.file_bytes(packed)
+    limit = len(expected) - 1
+    monkeypatch.setattr(bundle_connectors, 'CONTRIBUTION_LIMIT_BYTES', limit)
+    runs.register_start('multipart-cache', 'Fixture', '', kind='question', bundle=str(workspace), status='done',
+                        path=server.RequestHandlerClass.supervisor.registry)
+    url = f'/api/runs/multipart-cache/exports/{connector}'
+
+    builds = []
+    compact = bundle_connectors.compact
+
+    def counted_compact(value):
+        builds.append(value['id'])
+        return compact(value)
+
+    monkeypatch.setattr(bundle_connectors, 'compact', counted_compact)
+    numbers = range(1, export_parts.count(len(expected), limit) + 1)
+
+    def request(query):
+        return client.get(url + query).raise_for_status().json()
+
+    with ThreadPoolExecutor() as pool:
+        manifest, *parts = pool.map(request, ['', *(f'?part={n}' for n in numbers)])
+    assert request('') == manifest
+    assert manifest['sha256'] == hashlib.sha256(expected).hexdigest()
+    assert export_parts.assemble(manifest, parts) == expected
+    assert builds == [packed['id']]
+
+    if retained:
+        checked_files = [workspace / compact_bundle.NAME]
+    else:
+        checked_files = [workspace / 'research.yaml', workspace / 'payload.json',
+                         workspace / final['references'][0]['text_file']]
+    for path in checked_files:
+        original = path.read_bytes()
+        path.write_bytes(original + b' ')
+        assert client.get(url + '?part=1').status_code == 400
+        path.write_bytes(original)
+    assert request('') == manifest
+
+    if retained:
+        revised = dict(packed, scope=packed['scope'] + ' Revised.')
+        body = export_parts.file_bytes(revised)
+        (workspace / compact_bundle.NAME).write_bytes(body)
+        (workspace / compact_bundle.CHECKSUM).write_text(hashlib.sha256(body).hexdigest() + '\n')
+    else:
+        revised = research_bundle.read(workspace)
+        revised['limitations'].append('Revised bundle notes.')
+        research_bundle.write_json(workspace / 'bundle.json', revised)
+    revised_manifest = request('')
+    assert revised_manifest['sha256'] != manifest['sha256']
+    assert request('?part=1') != parts[0]
+    assert builds == [packed['id'], packed['id']]
+
+
 def test_verified_run_reexports_in_parts_at_the_single_file_boundary(contract_api, tmp_path, monkeypatch, capsys):
     server, client, _ = contract_api
     workspace = tmp_path / 'retained-over-limit'
@@ -267,7 +333,8 @@ S.selected='retained-over-limit';
 const html=bundleHtml(""" + json.dumps(view) + """);
 assert.ok(html.includes('data-qa="export-parts"'));
 assert.ok(html.includes('2 parts, each within'));
-assert.ok(html.includes('The reassembled file keeps its original size.'));
+assert.ok(html.includes('Verify the reassembled file against the SHA-256 in the manifest.'));
+assert.ok(html.includes('If verification fails, download a fresh manifest and all parts.'));
 assert.ok(html.includes('download="export-manifest.json">Download export manifest'));
 assert.ok(html.includes('/exports/resolvent?part=1" download="export-part-1.json"'));
 assert.ok(html.includes('/exports/resolvent?part=2" download="export-part-2.json"'));

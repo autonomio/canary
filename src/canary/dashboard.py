@@ -96,6 +96,7 @@ class Supervisor:
         self.lock = threading.Lock()
         self._inspect_cache: dict[str, tuple[float, dict]] = {}
         self.findings_cache: dict = {"at": 0.0, "data": None}
+        self.export_cache = bundle_connectors.ExportCache()
 
     def footprint(self, *, refresh=False):
         from . import footprint
@@ -1880,7 +1881,8 @@ class Handler(BaseHTTPRequestHandler):
                         except ValueError as error:
                             raise bundle_connectors.InvalidExportPart('Specify one positive integer export part') from error
                     contribution = bundle_connectors.export(row['bundle'], unquote(parts[5]),
-                        representation=query.get('representation', ['compact'])[0], part=part)
+                        representation=query.get('representation', ['compact'])[0], part=part,
+                        cache=self.supervisor.export_cache)
                 except bundle_connectors.InvalidExportPart as error:
                     self._send(400, {'error': str(error), 'code': 'invalid_export_part'})
                 except bundle_connectors.ContributionTooLarge as error:
@@ -2249,6 +2251,7 @@ def make_server(port: int = DEFAULT_PORT, registry: str | Path = runs.REGISTRY,
         def server_close(self):
             handler.supervisor.execution.close()
             super().server_close()
+            handler.supervisor.export_cache.close()
 
     server = AuthServer((host, port), handler)
     handler.supervisor.port = server.server_port
