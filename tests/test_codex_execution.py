@@ -460,6 +460,10 @@ def test_capacity_exhaustion_resumes_the_compiled_run_and_keeps_verified_claims(
                 hold_threads[role] = receipt['thread_id']
                 assert sum(p['seconds'] for p in receipt['capacity_pauses']) == .03
                 assert not compact_bundle.exists(workspace)
+                if role != 'research':
+                    staged = Path(row['run_spec_path'])
+                    saved_audit = engine.read(staged.with_suffix('.audit-checkpoint-0.json'))
+                    assert saved_audit['audit'] == engine.read(workspace/'rounds/000/audit-bound.json')
                 assert client.post(path + '/resume', json={'thread_id': 'other'}).status_code == 400
                 if role == 'correction':
                     run_dashboard(root, row, r'''

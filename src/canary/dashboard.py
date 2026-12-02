@@ -264,10 +264,11 @@ class Supervisor:
                 status = 'cancelled' if row and row.get('cancel_requested_at') else 'done' if rc == 0 else 'failed'
                 if status == 'failed' and timed_out:
                     status = runs.FINALIZATION_TIMED_OUT
-                runs.register_finish(key, status, bundle, path=self.registry)
+                finished = runs.register_finish(key, status, bundle, path=self.registry)
             finally:
                 self.owned.pop(key, None)
-        if staged and not timed_out and not (rc and row and row.get('resuming_finalization')):
+        paused = finished and finished.get('status') == 'capacity_paused'
+        if staged and not paused and not timed_out and not (rc and row and row.get('resuming_finalization')):
             from . import finalization
             finalization.clear(staged)
         from . import compact_bundle
