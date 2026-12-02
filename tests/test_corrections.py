@@ -314,7 +314,7 @@ def test_withdrawal_preserves_premises_only_for_surviving_bindings(tmp_path, dir
     assert engine.bind_payload(tmp_path, investigation=proposed)['mechanical_audit']['pass']
 
 
-@pytest.mark.parametrize('failure', ['session_error', 'invalid_response', 'cancelled', 'restored_investigation'])
+@pytest.mark.parametrize('failure', ['session_error', 'invalid_response', 'cancelled'])
 def test_a_failed_correction_keeps_the_claims_the_audit_passed(tmp_path, monkeypatch, failure):
     # Issue #187: a failed correction round withheld every claim, including those the audit passed.
     payload, manifest, flagged = two_claims(tmp_path)
@@ -323,8 +323,7 @@ def test_a_failed_correction_keeps_the_claims_the_audit_passed(tmp_path, monkeyp
         if failure == 'cancelled': raise engine.RunCancelled('Synthetic cancellation')
         if failure == 'session_error': raise RuntimeError('Synthetic correction failure')
         returned = response(payload)
-        if failure == 'restored_investigation': (workspace/'investigation.json').write_text('{}')
-        else: returned['responses'][0]['passage_ids'] = ['W1-r001-table5']
+        returned['responses'][0]['passage_ids'] = ['W1-r001-table5']
         return returned, {}
     monkeypatch.setattr(engine, 'scientific_session', scientific)
     if failure == 'cancelled':
@@ -393,25 +392,124 @@ assert.match(html,/href="\/api\/runs\/synthetic\/revisions\/1\/correction"[^>]*>
 """)
 
 
-@pytest.mark.parametrize('change', ['rewrote_cited_passages', 'added_source', 'rewrote_then_failed'])
-def test_a_correction_that_changes_protected_inputs_leaves_no_claim_active(tmp_path, monkeypatch, change):
-    # An audit-passed claim stays active only while the sources and records its audit read are intact.
+@pytest.mark.parametrize('change', ['rewrote_payload_and_references', 'rewrote_cited_passages', 'added_source',
+                                    'added_text_and_copy', 'removed_investigation', 'removed_original_source',
+                                    'linked_passages', 'changed_linked_source', 'failed_stat', 'rewrote_then_failed'])
+def test_a_rejected_correction_restores_protected_inputs_and_keeps_audited_claims(tmp_path, monkeypatch, change):
     payload, manifest, flagged = two_claims(tmp_path)
-    path = {'rewrote_cited_passages': 'passages/W1.jsonl', 'added_source': 'papers/W2.pdf',
-            'rewrote_then_failed': 'download-receipts/W1.json'}[change]
+    engine.write(tmp_path/'references.json', payload['references'])
+    paths = {'rewrote_payload_and_references': ['payload.json', 'references.json'],
+             'rewrote_cited_passages': ['passages/W1.jsonl'], 'added_source': ['papers/W2.pdf'],
+             'added_text_and_copy': ['papers/W2.txt', 'texts/W2.txt'], 'removed_investigation': ['investigation.json'],
+             'removed_original_source': ['papers/W1.txt'], 'linked_passages': ['passages/W1.jsonl'],
+             'changed_linked_source': ['papers/W1.txt'], 'failed_stat': ['references.json', 'selection.json'],
+             'rewrote_then_failed': ['download-receipts/W1.json']}[change]
+    outside = tmp_path.parent/(tmp_path.name + '-outside')
+    outside.write_bytes(b'Outside the correction workspace.')
+    if change == 'changed_linked_source':
+        source = tmp_path/'papers/W1.txt'
+        source.replace(outside)
+        source.symlink_to(outside)
+    original = {}
     def scientific(workspace, role, *args, **kwargs):
-        if role == 'audit': return flagged, {}
-        (workspace/path).write_text('Synthetic changed source.')
-        if change == 'rewrote_then_failed': raise RuntimeError('Synthetic correction failure')
+        if role == 'audit':
+            return flagged, {}
+        for name in paths:
+            path = workspace/name
+            original[name] = path.read_bytes() if path.exists() else None
+            if change in ('removed_investigation', 'removed_original_source', 'linked_passages'):
+                path.unlink()
+                if change == 'linked_passages':
+                    path.symlink_to(outside)
+            else:
+                path.write_text('Synthetic changed input.')
+        if change == 'failed_stat':
+            lstat = Path.lstat
+            def unavailable(path):
+                if path == workspace/'references.json':
+                    monkeypatch.setattr(Path, 'lstat', lstat)
+                    raise PermissionError('Synthetic input inspection failure')
+                return lstat(path)
+            monkeypatch.setattr(Path, 'lstat', unavailable)
+        if change == 'rewrote_then_failed':
+            (workspace/'rounds/001/correction-response.json').write_bytes(bytes([255]))
+            (workspace/'rounds/001/correction-receipt.json').write_text('Invalid JSON.')
+            raise RuntimeError('Synthetic correction failure')
         return response(payload), {}
+
     monkeypatch.setattr(engine, 'scientific_session', scientific)
     final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
-    assert not final['claims'] and [r['claim']['id'] for r in final['withheld_claims']] == ['C1', 'C2']
-    assert final['verification']['stopped']['changed_inputs'] == [path]
-    assert final['withheld_claims'][1]['reason'] == ('Verification stopped (' + final['verification']['failure'] + '). '
-                                                     'Protected inputs changed after the last completed audit: ' + path)
-    assert corrections.stopped_text(final['verification']).endswith(
-        f'. Correction round 1 did not finish. It changed protected inputs ({path}), so every claim was withheld. Working sources are kept.')
+    assert final['claims'] == [payload['claims'][1]]
+    [withheld] = final['withheld_claims']
+    assert withheld['claim'] == payload['claims'][0]
+    assert withheld['final_check']['assessment'] == 'correction_needed'
+    assert withheld['final_check']['reason'] in withheld['reason']
+    assert final['verification']['stopped'] == {'kind': 'correction', 'round': 1, 'status': 'failed', 'audit_round': 0,
+                                                'changed_inputs': paths, 'inputs_restored': True}
+    assert final['claim_revisions'][-1]['status'] == 'failed' and final['claim_revisions'][-1]['kind'] == 'correction'
+    assert audit_validation.snapshot(corrections.audit_basis(final)) == final['independent_audit']['snapshot_sha256']
+    for name in paths:
+        path = tmp_path/name
+        if original[name] is None:
+            assert not path.exists()
+        elif name != 'payload.json':  # verify() publishes the final projection at this path.
+            assert not path.is_symlink() and path.read_bytes() == original[name]
+    expected_outside = b'Synthetic changed input.' if change == 'changed_linked_source' else b'Outside the correction workspace.'
+    assert outside.read_bytes() == expected_outside
+
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path/'answer.json')
+    assert [claim['id'] for claim in graph['claims']] == ['C2']
+    assert graph['withheld_claims'][0]['reason'] == withheld['reason']
+    jsonschema.validate(graph['verification'], api_contract.schemas()['VerificationSummary'])
+    message = corrections.stopped_text(graph['verification'])
+    assert f"It changed protected inputs ({', '.join(paths)}). Canary restored them and rejected the round." in message
+    assert message in (tmp_path/'answer.md').read_text()
+    run_dashboard(tmp_path, graph, """
+const html=verificationHtml(graph);
+assert.match(html,/Canary restored them and rejected the round/);
+assert.match(html,/Only claims audit round 0 passed/);
+assert.doesNotMatch(html,/every claim was withheld/);
+""")
+
+
+@pytest.mark.parametrize('during_pause', [True, False])
+def test_capacity_pause_and_correction_rollback_preserve_the_last_audit(tmp_path, monkeypatch, during_pause):
+    payload, manifest, audit = two_claims(tmp_path)
+    references = tmp_path/'references.json'
+    engine.write(references, payload['references'])
+    original = references.read_bytes()
+    checkpoint = tmp_path/'verification-checkpoint.json'
+    working_note = tmp_path/'rounds/001/session-note.txt'
+
+    def scientific(workspace, role, *args, **kwargs):
+        if role == 'audit':
+            return audit, {}
+        if checkpoint.is_file():
+            assert working_note.read_text() == 'Saved during the pause.'
+            working_note.write_text('The resumed session updated its working note.')
+            references.write_text('Invalid references.')
+            return response(payload), {}
+        working_note.write_text('Saved during the pause.')
+        if during_pause:
+            references.write_text('Invalid references.')
+        raise engine.CapacityExhausted({'capacity_hold': {'role': role, 'round': 1}})
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    if during_pause:
+        final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic', capacity_checkpoint=checkpoint)
+        assert not checkpoint.is_file()
+    else:
+        with pytest.raises(engine.CapacityExhausted):
+            correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic', capacity_checkpoint=checkpoint)
+        assert engine.read(tmp_path/'payload.json')['claims'] == [payload['claims'][1]]
+        final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic',
+                                          capacity_checkpoint=checkpoint, resume_capacity=True)
+    assert final['claims'] == [payload['claims'][1]]
+    assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
+    assert final['verification']['stopped']['changed_inputs'] == ['references.json']
+    assert final['verification']['stopped']['inputs_restored'] is True
+    assert references.read_bytes() == original
 
 
 @pytest.mark.parametrize('change', ['rewrote', 'added', 'removed', 'linked', 'rewrote_then_failed', 'audit_rewrote',
