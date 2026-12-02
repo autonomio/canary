@@ -138,6 +138,9 @@ def _retain(workspace):
     if not (workspace / '.run-reservation').is_file():
         raise ValueError('Only a newly reserved research workspace can be released')
     contribution = bundle_connectors.resolvent(workspace)
+    pending = contribution['method_metadata'].get('verification', {}).get('pending_correction', {})
+    if pending.get('round_limit'):
+        raise ValueError('Corrections remain pending; frozen sources must remain available')
     inventory = _sealed_inventory(workspace)
     run = json.loads((workspace / 'run.json').read_text())
     view = dashboard.question_research_bundle(workspace, run)

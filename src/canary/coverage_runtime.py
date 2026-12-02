@@ -1940,12 +1940,13 @@ def record_verified_result(workspace, payload, manifest):
     write(workspace / "payload.json", payload)
     target = "met" if payload["accounting"]["minimum_met"] else (
         "scarcity_reported_not_certified" if payload["accounting"]["scarcity_statement"] else "unmet")
-    # A material run-level audit finding keeps supported claims but leaves the run partial.
-    manifest.update(status="partial" if target == "unmet" or payload["verification"].get("failure")
-                    or payload["verification"].get("run_findings") else "complete", minimum_target_status=target,
+    verification = payload["verification"]
+    partial = (target == "unmet" or verification.get("failure") or verification.get("run_findings")
+               or verification.get("pending_correction"))
+    manifest.update(status="partial" if partial else "complete", minimum_target_status=target,
                     audit_complete=audit.get("audit_complete", False), answered=bool(payload.get("claims")),
                     scientific_acceptance="See individual independent claim checks and audit limitations")
-    manifest["verification"] = {k: v for k, v in payload["verification"].items() if k != "audit_basis"}
+    manifest["verification"] = {k: v for k, v in verification.items() if k != "audit_basis"}
 
 
 def sys_executable():
