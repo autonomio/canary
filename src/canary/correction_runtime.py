@@ -32,9 +32,10 @@ def protected(workspace):
 
 
 def session_outputs(directory, role):
-    return {directory/(role+suffix) for suffix in ('.json', '-schema.json', '-response.json',
-        '-prompt.txt', '-events.jsonl', '-stderr.log', '-invocation.json', '-receipt.json',
-        '-active.json', '-incomplete-output.json', '-rejected-response.json')}
+    suffixes = ('.json', '-schema.json', '-response.json', '-prompt.txt', '-events.jsonl',
+        '-stderr.log', '-invocation.json', '-receipt.json', '-active.json', '-incomplete-output.json',
+        '-rejected-response.json', '-capacity-outputs.json', *('-' + name for name in RESTORED))
+    return {directory/(role+suffix) for suffix in suffixes}
 
 
 def source_passages(workspace):
@@ -131,96 +132,157 @@ def agent_payload(payload):
     return dict(payload, references=[protocol.agent_reference(r) for r in payload.get('references', [])])
 
 
-def verify(workspace, payload, manifest, command, executable):
+def verify(workspace, payload, manifest, command, executable, *, capacity_checkpoint=None, resume_capacity=False):
     from . import coverage_runtime as engine
     workspace = Path(workspace)
-    history, withdrawn = [], []
-    audit = {'claim_checks': [], 'findings': [], 'audit_complete': False}
-    original = (workspace / 'investigation.json').read_bytes()
     records = research_records(workspace)
-    directory = workspace / 'rounds' / '000'
-    engine.immutable_bytes(directory / 'investigation.json', original)
-    engine.immutable_bytes(directory / 'subject.json', (json.dumps(payload, ensure_ascii=False, indent=2)+'\n').encode())
-    history.append({'round': 0, 'kind': 'research', 'investigation': json.loads(original), 'source_json': original.decode('utf-8'), 'payload': payload})
+    checkpoint = engine.read(capacity_checkpoint) if resume_capacity else None
+    if resume_capacity and not checkpoint:
+        raise ValueError('The saved verification checkpoint is unavailable')
+    if checkpoint:
+        phase = tuple(checkpoint['phase'])
+        payload, audit, history, withdrawn = (checkpoint[k] for k in ('payload', 'audit', 'history', 'withdrawn'))
+        original = history[0]['source_json'].encode('utf-8')
+        saved_inputs = {workspace/name: digest for name, digest in checkpoint['inputs'].items()}
+        restored_records = checkpoint['restored_inputs']
+        audited_withdrawals = checkpoint['audited_withdrawals']
+    else:
+        phase, saved_inputs, restored_records = ('audit', 0), None, []
+        history, withdrawn = [], []
+        audited_withdrawals = 0
+        audit = {'claim_checks': [], 'findings': [], 'audit_complete': False}
+        original = (workspace / 'investigation.json').read_bytes()
+        directory = workspace / 'rounds' / '000'
+        engine.immutable_bytes(directory / 'investigation.json', original)
+        engine.immutable_bytes(directory / 'subject.json', (json.dumps(payload, ensure_ascii=False, indent=2)+'\n').encode())
+        history.append({'round': 0, 'kind': 'research', 'investigation': json.loads(original),
+                        'source_json': original.decode('utf-8'), 'payload': payload})
     def publish(phase, round_index):
         from .revision_artifacts import inventory
         engine.write(workspace/'payload.json', dict(payload, claim_revisions=history,
             history_manifest=inventory(history), verification_progress={'phase': phase, 'round': round_index},
             research_status='candidate_research_pending_audit'))
-    manifest['research_finished_at'] = engine.now()
+    manifest.setdefault('research_finished_at', engine.now())
     failure = stopped = before = None
     changed, checked = [], True  # protected inputs the current session changed; checked once it has ended
-    restored_records = []  # research records the current session changed and Canary put back
-    phase = ('audit', 0)
     attempt, receipt = None, {}
-    try:
-        for round_index in range(manifest['max_correction_rounds'] + 1):
-            engine.check_cancelled()
-            directory = workspace / 'rounds' / f'{round_index:03d}'
-            manifest.update(status='auditing', audit_round=round_index)
-            engine.write(workspace / 'run.json', manifest)
-            publish('audit', round_index)
-            engine.write(workspace / 'audit-input.json', agent_payload(payload))
-            # The audit sees findings and source facts, never correction responses/reasoning.
-            feedback = {'claim_checks': audit.get('claim_checks', []), 'findings': audit.get('findings', [])}
-            engine.write(directory / 'audit-feedback.json', feedback if round_index else {})
-            prompt = protocol.audit_prompt(manifest['question'], command, round_index=round_index)
-            prompt += (f'\nFor this round, prior source findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
-                'Recheck every current claim and shared scientific record against original sources. '
-                'Do not inspect correction-input.json, correction responses, researcher transcripts or other round files.\n')
-            if manifest.get('local_text'):
-                prompt += protocol.LOCAL_TEXT_SCOPE
-            if manifest.get('study_brief_supplied'):
-                prompt += protocol.STUDY_BRIEF_SCOPE
-            if manifest.get('citation_graph_requested'):
-                prompt += protocol.CITATION_AUDIT_SCOPE
-            if (workspace/'research-state.json').is_file():
-                prompt += '\nRead research-state.json as supplied, unverified background. Do not count inherited material as fresh evidence; assess same-scope uncertainty changes against inspected sources.\n'
-            if manifest.get('additional_sources'):
-                from .source_adapters import GUIDANCE
-                prompt += GUIDANCE.format(sources=', '.join(manifest['additional_sources']))
-            phase, before, checked = ('audit', round_index), protected(workspace), False
-            attempt, receipt, restored_records = None, {}, []
-            raw, receipt = engine.scientific_session(workspace, 'audit', protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT,
-                prompt, protocol.audit_schema(), executable=executable, round_index=round_index)
-            attempt = raw
+    resume_phase = phase if checkpoint else None
+
+    def audited_state():
+        completed = next((entry for entry in reversed(history)
+            if entry['kind'] == 'audit' and 'audit' in entry), None)
+        if completed is None:
+            return payload, audit, []
+        subject = next(entry['payload'] for entry in reversed(history)
+            if entry['kind'] != 'audit' and entry['round'] == completed['round'])
+        return subject, completed['audit'], withdrawn[:audited_withdrawals]
+
+    def execute(role, number, model, effort, prompt, shape):
+        nonlocal phase, before, checked, attempt, receipt, restored_records, resume_phase
+        resumed = resume_phase == (role, number)
+        phase, checked, attempt, receipt = (role, number), False, None, {}
+        before = saved_inputs if resumed else protected(workspace)
+        if resumed:
+            resume_phase = None
+            if input_changes(workspace, before, number):
+                raise ValueError('Protected scientific inputs changed while the phase was paused')
+        else:
+            restored_records = []
+        try:
+            return engine.scientific_session(workspace, role, model, effort, prompt, shape,
+                executable=executable, round_index=number)
+        except engine.CapacityExhausted as error:
             engine.check_cancelled()
             engine.wait_for_tools(os.environ.get('RUN_KEY'))
-            (changed, restored_records), checked = changed_inputs(workspace, before, 'audit', round_index, records), True
-            if changed:
-                raise ValueError('Protected scientific inputs changed during audit')
-            passages = source_passages(workspace)
-            audit = audit_validation.bind(payload, raw, passages=passages)
-            engine.write(workspace/'audit.json', audit)
-            engine.write(workspace/'audit-receipt.json', receipt)  # Current projection; immutable original lives in its round.
-            used = {p for c in audit.get('claim_checks', []) for p in c.get('passage_ids', [])}
-            used.update(p for e in audit.get('evidence_checks', []) for p in e.get('passage_ids', []))
-            used.update(p for f in audit.get('findings', []) for p in f.get('passage_ids', []))
-            used.update(p for r in payload.get('study_results', []) for f in r.get('fields', {}).values() if f for p in f.get('passage_ids', []))
-            history.append({'round': round_index, 'kind': 'audit', 'raw_audit': raw, 'audit': audit,
-                'context_passages': [p for p in passages if p['id'] in used], 'receipt': receipt,
-                **({'restored_inputs': restored_records} if restored_records else {})})
-            engine.immutable_bytes(directory/'audit-bound.json', (json.dumps(audit, ensure_ascii=False, indent=2)+'\n').encode())
-            flagged = corrections.targets(payload, audit)
-            if not flagged or round_index == manifest['max_correction_rounds']:
-                break
+            restored_records.extend(restore_records(workspace, records, role, number))
+            if input_changes(workspace, before, number):
+                raise ValueError('Paused session changed protected scientific inputs') from error
+            # Expose only completed, current audit verdicts. The unfiltered
+            # subject and the verification loop's state stay in the checkpoint.
+            subject, admitted_audit, prior_withdrawals = audited_state()
+            final = corrections.finalize(subject, admitted_audit, history, prior_withdrawals)
+            final['verification_progress'] = {'phase': role, 'round': number}
+            engine.write(workspace/'payload.json', final)
+            before[workspace/'payload.json'] = hashlib.sha256((workspace/'payload.json').read_bytes()).hexdigest()
+            engine.write(capacity_checkpoint, {'phase': phase, 'payload': payload, 'audit': audit, 'history': history,
+                'withdrawn': withdrawn, 'inputs': {str(p.relative_to(workspace)): sha for p, sha in before.items()},
+                'restored_inputs': restored_records, 'audited_withdrawals': audited_withdrawals})
+            raise
+
+    start_round = phase[1] - (phase[0] == 'correction')
+    try:
+        for round_index in range(start_round, manifest['max_correction_rounds'] + 1):
+            engine.check_cancelled()
+            directory = workspace / 'rounds' / f'{round_index:03d}'
+            if resume_phase != ('correction', round_index + 1):
+                if resume_phase != ('audit', round_index):
+                    manifest.update(status='auditing', audit_round=round_index)
+                    engine.write(workspace / 'run.json', manifest)
+                    publish('audit', round_index)
+                    engine.write(workspace / 'audit-input.json', agent_payload(payload))
+                    # The audit sees findings and source facts, never correction responses/reasoning.
+                    feedback = {'claim_checks': audit.get('claim_checks', []), 'findings': audit.get('findings', [])}
+                    engine.write(directory / 'audit-feedback.json', feedback if round_index else {})
+                prompt = protocol.audit_prompt(manifest['question'], command, round_index=round_index)
+                prompt += (f'\nFor this round, prior source findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
+                    'Recheck every current claim and shared scientific record against original sources. '
+                    'Do not inspect correction-input.json, correction responses, researcher transcripts or other round files.\n')
+                if manifest.get('local_text'):
+                    prompt += protocol.LOCAL_TEXT_SCOPE
+                if manifest.get('study_brief_supplied'):
+                    prompt += protocol.STUDY_BRIEF_SCOPE
+                if manifest.get('citation_graph_requested'):
+                    prompt += protocol.CITATION_AUDIT_SCOPE
+                if (workspace/'research-state.json').is_file():
+                    prompt += '\nRead research-state.json as supplied, unverified background. Do not count inherited material as fresh evidence; assess same-scope uncertainty changes against inspected sources.\n'
+                if manifest.get('additional_sources'):
+                    from .source_adapters import GUIDANCE
+                    prompt += GUIDANCE.format(sources=', '.join(manifest['additional_sources']))
+                raw, receipt = execute('audit', round_index, protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT,
+                    prompt, protocol.audit_schema())
+                attempt = raw
+                engine.check_cancelled()
+                engine.wait_for_tools(os.environ.get('RUN_KEY'))
+                (changed, restored), checked = changed_inputs(workspace, before, 'audit', round_index, records), True
+                restored_records.extend(restored)
+                if changed:
+                    raise ValueError('Protected scientific inputs changed during audit')
+                passages = source_passages(workspace)
+                audit = audit_validation.bind(payload, raw, passages=passages)
+                audited_withdrawals = len(withdrawn)
+                engine.write(workspace/'audit.json', audit)
+                engine.write(workspace/'audit-receipt.json', receipt)  # Current projection; immutable original lives in its round.
+                used = {p for c in audit.get('claim_checks', []) for p in c.get('passage_ids', [])}
+                used.update(p for e in audit.get('evidence_checks', []) for p in e.get('passage_ids', []))
+                used.update(p for f in audit.get('findings', []) for p in f.get('passage_ids', []))
+                used.update(p for r in payload.get('study_results', []) for f in r.get('fields', {}).values() if f for p in f.get('passage_ids', []))
+                history.append({'round': round_index, 'kind': 'audit', 'raw_audit': raw, 'audit': audit,
+                    'context_passages': [p for p in passages if p['id'] in used], 'receipt': receipt,
+                    **({'restored_inputs': restored_records} if restored_records else {})})
+                engine.immutable_bytes(directory/'audit-bound.json', (json.dumps(audit, ensure_ascii=False, indent=2)+'\n').encode())
+                flagged = corrections.targets(payload, audit)
+                if not flagged or round_index == manifest['max_correction_rounds']:
+                    break
             next_round = round_index + 1
-            manifest.update(status='correcting', correction_round=next_round)
-            engine.write(workspace/'run.json', manifest)
-            publish('correction', next_round)
-            correction_input = {'question': manifest['question'], 'claim_ids': flagged, 'payload': agent_payload(payload),
-                'claim_checks': audit['claim_checks'], 'findings': audit.get('findings', []),
-                'claim_review_checks': payload.get('claim_review_checks', [])}
-            engine.write(workspace/'rounds'/f'{next_round:03d}'/'correction-input.json', correction_input)
-            phase, before, checked = ('correction', next_round), protected(workspace), False
-            attempt, receipt, restored_records = None, {}, []
-            response, receipt = engine.scientific_session(workspace, 'correction', protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT,
-                protocol.correction_prompt(manifest['question'], command, next_round), corrections.schema(),
-                executable=executable, round_index=next_round)
+            correction_input_path = workspace/'rounds'/f'{next_round:03d}'/'correction-input.json'
+            if resume_phase != ('correction', next_round):
+                manifest.update(status='correcting', correction_round=next_round)
+                engine.write(workspace/'run.json', manifest)
+                publish('correction', next_round)
+                correction_input = {'question': manifest['question'], 'claim_ids': flagged, 'payload': agent_payload(payload),
+                    'claim_checks': audit['claim_checks'], 'findings': audit.get('findings', []),
+                    'claim_review_checks': payload.get('claim_review_checks', [])}
+                engine.write(correction_input_path, correction_input)
+            else:
+                flagged = engine.read(correction_input_path)['claim_ids']
+                passages = source_passages(workspace)
+            response, receipt = execute('correction', next_round, protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT,
+                protocol.correction_prompt(manifest['question'], command, next_round), corrections.schema(len(flagged)))
             attempt = response
             engine.check_cancelled()
             engine.wait_for_tools(os.environ.get('RUN_KEY'))
-            (changed, restored_records), checked = changed_inputs(workspace, before, 'correction', next_round, records), True
+            (changed, restored), checked = changed_inputs(workspace, before, 'correction', next_round, records), True
+            restored_records.extend(restored)
             if changed:
                 raise ValueError('Protected scientific inputs changed during correction')
             proposed, removed = corrections.apply(dict(payload, canonical_passage_ids=[p['id'] for p in passages]), audit, response)
@@ -233,6 +295,8 @@ def verify(workspace, payload, manifest, command, executable):
             # Until a correction is wholly applied, payload stays the one the last audit checked.
             payload = corrected
             withdrawn.extend(removed)
+    except engine.CapacityExhausted:
+        raise
     except Exception as error:
         failure = type(error).__name__ + ': ' + str(error)
         manifest['verification_failure'] = failure
@@ -268,6 +332,9 @@ def verify(workspace, payload, manifest, command, executable):
                 'receipt': engine.read(directory/(kind+'-receipt.json'), receipt), 'response_text': response_text,
                 'raw_audit' if kind == 'audit' else 'response': attempt,
                 **({'restored_inputs': restored_records} if restored_records else {})})
+        if checkpoint and phase == tuple(checkpoint['phase']) and not stopped['changed_inputs']:
+            # A resumed phase that fails still leaves its prior audited answer intact.
+            payload, audit, withdrawn = audited_state()
         if isinstance(error, engine.RunCancelled) or engine.cancellation_requested():
             final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped)
             engine.write(workspace/'payload.json', final)

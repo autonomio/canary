@@ -70,6 +70,17 @@ def test_scope_defects_require_correction_even_if_reviewer_says_supported(tmp_pa
     assert audit.bind(payload, raw)['claim_checks'][0]['assessment'] == 'correction_needed'
 
 
+@pytest.mark.parametrize(('fields', 'expected'), [
+    ({'assessment': 'correction_needed'}, 'correction_needed'),
+    ({'context_checked': []}, 'not_checked'),
+    ({'reference_ids': []}, 'not_checked'),
+])
+def test_presentation_tag_does_not_override_verdict_or_source_validation(tmp_path, fields, expected):
+    payload, raw = seed(tmp_path), review()
+    raw['claim_checks'][0].update(issue_types=['presentation_terminology'], **fields)
+    assert audit.bind(payload, raw)['claim_checks'][0]['assessment'] == expected
+
+
 @pytest.mark.parametrize('defect', ['no_review', 'no_family', 'no_basis', 'no_address', 'unrelated', 'duplicate'])
 def test_independence_requires_explicit_inspected_source_and_family_basis(tmp_path, defect):
     payload, raw = seed(tmp_path), review()

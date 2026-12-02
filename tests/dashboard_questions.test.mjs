@@ -191,6 +191,25 @@ test("the dashboard interrupts only the displayed correction round", async () =>
   assert.doesNotMatch(elements.get("detail").innerHTML, /data-action="interrupt-correction"/);
 });
 
+test("the dashboard resumes the saved phase of the selected question", async () => {
+  const { elements, respond, click, route, requests } = openQuestions();
+  const hold = { role:"audit", round:1, paused_at:"2026-06-02T12:15:00Z",
+    native_error:{ code:"server_overloaded", category:"transient_provider_capacity", same_run_retryable:true } };
+  const paused = { ...runs[0], status:"capacity_paused", live:false, can_resume:true, capacity_hold:hold };
+  await respond(200, { runs:[paused] });
+  click({ open:"lake" });
+  route();
+  while (requests.length) {
+    await respond(200, { bundle:{state:"finished"}, research:{kind:"question"} }, requests[0].path);
+  }
+  assert.match(elements.get("detail").innerHTML, /data-action="resume">Resume research/);
+  click({ action:"resume" });
+  const body = await respond(202, { key:"lake", status:"starting" }, "/api/runs/lake/resume", "POST");
+  assert.deepEqual(body, {});
+  await respond(200, { runs:[{...paused, status:"starting", live:true, can_resume:false, capacity_hold:null}] });
+  assert.doesNotMatch(elements.get("detail").innerHTML, /data-action="resume"/);
+});
+
 test("a fresh workspace URL can reopen the last question once its list is available", async () => {
   const storage = new Map([["canary-open-question", "soil"]]);
   const { respond, location } = openQuestions({ storage });

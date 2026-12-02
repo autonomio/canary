@@ -17,6 +17,7 @@ from pathlib import Path
 from .runs import answers_question, has_native_findings
 from .claim_freshness import unknown as unknown_freshness
 from .claim_uncertainty import review as uncertainty_review
+from .coverage_protocol import PRESENTATION_ISSUE_TYPES
 from .source_adapters import record_metadata
 
 EXECUTION_MODE = "coverage-guided full-paper research"
@@ -253,7 +254,13 @@ def render_markdown(graph: dict):
         lines.extend(["## " + label, "", *(["Record kind: " + claim["kind"].replace("_", " "), ""] if claim.get("kind") else []), str(claim.get("text", "")), "",
                       f'Uncertainty: {claim.get("uncertainty_class", "unknown")} ({claim.get("uncertainty_score", "unknown")}/3; ordinal).',
                       str(claim.get("uncertainty_rationale", "")), "Audit: " + str(checks.get(claim["id"], {}).get("assessment", "not_checked")), ""])
-        review = checks.get(claim['id'], {}).get('uncertainty_review', {})
+        check = checks.get(claim['id'], {})
+        presentation = [issue.replace('_', ' ') for issue in _unique(check.get('issue_types') or [])
+                        if issue in PRESENTATION_ISSUE_TYPES]
+        if check.get('assessment') == 'supported' and presentation:
+            lines.extend(['Open presentation findings — ' + ', '.join(presentation),
+                          str(check.get('reason', '')), ''])
+        review = check.get('uncertainty_review', {})
         lines.extend([f"Auditor uncertainty recommendation: {review.get('recommended_class') or 'not assessed'}; change from supplied prior: {review.get('change', 'not_comparable')}.",
                       str(review.get('reason', 'No uncertainty review was recorded.')),
                       f"Proposed prior match: {review.get('prior_claim_id') or 'none'}; auditor-reported prior uncertainty: {review.get('prior_class') or 'unknown'}.",
@@ -407,6 +414,13 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     plan = plan if isinstance(plan, dict) else {}
     run = _load(bundle / "run.json", {})
     run = run if isinstance(run, dict) else {}
+    capacity_hold = run.get("capacity_hold") or {}
+    if run.get("status") == "capacity_paused" and capacity_hold.get("role") == "research":
+        # The research turn has not completed and no claim has been audited.
+        payload = dict(payload, withheld_claims=[
+            {"claim": claim, "status": "withheld", "reason": "Research paused before independent audit."}
+            for claim in _rows(investigation.get("claims")) if isinstance(claim.get("text"), str)])
+        investigation = {}
     context = _load(bundle / "run-context.json", {})
     question = plan.get("question") or run.get("question") or context.get("question") or "?"
     refs = {r["id"]: r for r in _rows(_load(source / "references.json", payload.get("references", []))) if r.get("id")}
@@ -745,13 +759,15 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         from .corrections import audit_basis
         checked_payload = audit_basis(payload)
         current_claims = {c["id"]: c for c in investigation.get("claims", [])}
+        originals = {c["id"]: c for c in checked_payload.get("claims", [])} if payload.get("verification") else {}
         inputs_changed = not matches_investigation(payload, investigation)
         checked_ids = {c.get("claim_id") for c in _rows(audit_case.get("claim_checks"))}
         stale = inputs_changed or bool(current_claims.keys() - checked_ids)
         verified_checks = []
         for check in _rows(audit_case.get("claim_checks")):
             claim = current_claims.get(check.get("claim_id"))
-            if inputs_changed or claim is not None and not current(checked_payload, claim, check):
+            if inputs_changed or claim is not None and not current(
+                    checked_payload, claim, check, original=originals.get(claim["id"])):
                 check = dict(check, assessment="not_checked",
                     reason="Scientific inputs changed since this verdict; a fresh audit is required.")
                 stale = True
@@ -781,7 +797,9 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     lifecycle = run_phase(run)
     # A stopped run without a recorded audit will not receive one.
     active = lifecycle in ("planning", "researching", "reading", "acquiring", "auditing", "correcting", "in_progress", "indexing_local_text")
-    unaudited, unaudited_reason = ("pending", "Audit pending.") if active else ("not_run", "No independent audit was run.")
+    paused = lifecycle == "capacity_paused"
+    unaudited, unaudited_reason = (("pending", "The model capacity wait ended before audit completed.") if paused else
+        ("pending", "Audit pending.") if active else ("not_run", "No independent audit was run."))
     for claim in graph["claims"]:
         ambiguous = claim["id"] in duplicate_claim_ids
         check = {} if ambiguous else checks.get(claim["id"], {})
@@ -901,8 +919,11 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         ]
     if review_record_issues:
         coverage["review_record_issues"] = review_record_issues
-    identity_exclusions = [{key: receipt.get(key) for key in ("work_id", "title", "reason")}
-                           for receipt in receipts if receipt.get("status") == "publication_identity_unverified"]
+    identity_exclusions = []
+    for receipt in receipts:
+        reason = receipt.get("reason") if receipt.get("status") == "publication_identity_unverified" else receipt.get("publication_identity_reason")
+        if reason:
+            identity_exclusions.append({"work_id": receipt.get("work_id"), "title": receipt.get("title"), "reason": reason})
     if identity_exclusions:
         coverage["publication_identity_exclusions"] = identity_exclusions
     search_progress = _load(source / "search-progress.json", _load(bundle / "search-progress.json", None))
@@ -969,6 +990,14 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     graph["verification"] = {k: v for k, v in payload.get("verification", {}).items() if k != "audit_basis"}
     graph["withheld_claims"] = payload.get("withheld_claims", [])
     graph["withheld_evidence"] = payload.get("withheld_evidence", [])
+    if paused:
+        phase = capacity_hold.get("role", "research")
+        round_index = capacity_hold.get("round")
+        label = f"{phase} round {round_index}" if round_index is not None else phase
+        note = f"The model capacity wait ended during {label}. That phase is saved for resumption."
+        if phase == "audit" and round_index:
+            note += " The active answer uses the last completed audit. Proposed revisions await their own audit."
+        graph["caveats"].append(note)
     graph["claim_revisions"] = payload.get("claim_revisions", [])
     graph["claim_review_checks"] = payload.get("claim_review_checks", [])
     graph["evidence_independence"] = audit_case.get("evidence_checks", [])
