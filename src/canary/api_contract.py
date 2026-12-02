@@ -174,9 +174,9 @@ def schemas():
         'accepted as returned. Otherwise the response failed the checks verification applies; problem names every failure, the '
         'rejected response is kept as correction-rejected-response.json with this SHA-256, and the same session got one retry '
         '(resumed is true once that turn started). A response still invalid after it fails the correction round.')
-    receipt['properties']['writable_output_directory']['description'] = (
+    receipt['properties']['writable_output_directory'] = dict(S, description=(
         'Configured verification output directory relative to the run. The native session can read frozen inputs '
-        'and write within this directory. Absent for research and historical receipts.')
+        'and write within this directory. Absent for research and historical receipts.'))
     sha256 = dict(S, pattern='^[a-f0-9]{64}$')
     named_findings = {name:generated['properties'][field]['items'] for name,field in (
         ('GeneratedClaim','claims'),('GeneratedEvidence','evidence'),('Gap','gaps'),('Residue','residue'),
