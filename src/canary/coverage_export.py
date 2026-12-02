@@ -23,6 +23,17 @@ from .source_adapters import record_metadata
 EXECUTION_MODE = "coverage-guided full-paper research"
 
 
+
+def _distinct_studies(investigation, reviewed):
+    from .study_table import distinct
+    studies = [s for s in investigation.get("studies") or [] if isinstance(s, dict)] if isinstance(investigation, dict) else []
+    if not studies:
+        return None
+    memberships = {s.get("id"): [(r.get("reference_id"), r.get("status")) for r in s.get("reports") or [] if isinstance(r, dict)]
+                   for s in studies}
+    included = {row.get("work_id") for row in reviewed if isinstance(row, dict) and row.get("eligibility") in ("core", "supporting")}
+    return distinct(memberships, included)["count"]
+
 def _load(path: Path, default):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -917,7 +928,7 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
                 "preview_suspected_sources": preview_count, "discovered_candidates": candidate_count,
                 "assessed_candidates": len(set(selection.get("assessed_candidate_ids", []))),
                 "decision_records": len(_rows(selection.get("decisions"))), "related_report_groups": groups,
-                "independent_study_count": None,
+                "independent_study_count": _distinct_studies(investigation, reviewed),
                 "duplicate_version_groups": [[r["work_id"] for r in group] for group in publications.values() if len(group) > 1],
                 "stopping_reason": selection.get("stopping_reason"),
                 "scarcity_statement": accounting.get("scarcity_statement"),

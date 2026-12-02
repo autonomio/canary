@@ -78,7 +78,7 @@ def test_the_appendix_saves_the_report_links_and_lists_them(tmp_path):
     appendix = methods.report(dict(answer=graph()), tmp_path)
     assert set(appendix['reports']) == {'W1', 'W2', 'NCT01234567'}
     section = next(s for s in appendix['sections'] if s['title'] == 'Reports and studies')
-    assert [e['label'] for e in section['entries']][:2] == ['Ongoing registry studies', 'W1 · report read']
+    assert [e['label'] for e in section['entries']][:3] == ['Distinct studies', 'Ongoing registry studies', 'W1 · report read']
 
 
 def decision(identifier, report, judgement, reason, name='A. Lee', status='accepted'):
@@ -140,3 +140,31 @@ def test_a_join_retires_shares_with_the_emptied_study_and_a_dispute_lands_on_an_
                                                           decision('e2', 'W7', 'separate', 'Different years.', name='B. Ortiz')])
     assert disputed['studies']['W7']['reports'][0]['match'] == 'disputed'
     assert 'Recorded decisions on W7 disagree' in entries_of(disputed)['W7 · study']['text']
+
+
+def trial(status):
+    return dict(references=[reference('W1', 'https://doi.org/10.1/x', [PUBLISHER]), reference('W2', 'https://doi.org/10.1/y')],
+                studies=[dict(id='S1', citation='Lee trial', reports=[
+                    dict(reference_id='W1', kind='primary', status='confirmed', basis='Registration NCT01234567.'),
+                    dict(reference_id='W2', kind='follow_up', status=status, basis='Same registration and riders.')])],
+                passages=[], evidence=[], claims=[])
+
+
+def test_two_reports_of_one_trial_count_as_one_study_only_once_the_match_is_settled(tmp_path):
+    from canary.coverage_export import _distinct_studies
+    disputed = methods.report(dict(answer=trial('disputed')), tmp_path)
+    assert disputed['study_count'] == dict(count=None, included_reports=2, reasons=[
+        'The match of report W2 to study S1 is disputed and has no recorded resolution.'])
+    assert entries_of(disputed)['Distinct studies']['text'] == (
+        'Unknown for 2 included reports.\nThe match of report W2 to study S1 is disputed and has no recorded resolution.')
+    resolved = methods.with_history(copy.deepcopy(disputed), [decision('e1', 'W2', 'S1', 'Same registration and riders.')])
+    assert resolved['study_count'] == dict(count=1, included_reports=2, reasons=[])
+    assert entries_of(resolved)['Distinct studies']['text'] == '1 study from 2 included reports.'
+    assert 'Report W2 (follow-up): match confirmed. Same registration and riders.' in entries_of(resolved)['S1 · study']['text']
+    investigation = dict(studies=trial('confirmed')['studies'])
+    reviewed = [dict(work_id='W1', eligibility='core'), dict(work_id='W2', eligibility='supporting'),
+                dict(work_id='W3', eligibility='irrelevant')]
+    assert _distinct_studies(investigation, reviewed) == 1
+    assert _distinct_studies(dict(studies=trial('disputed')['studies']), reviewed) is None
+    assert _distinct_studies(investigation, [*reviewed, dict(work_id='W4', eligibility='core')]) is None
+    assert _distinct_studies({}, reviewed) is None

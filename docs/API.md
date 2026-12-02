@@ -386,6 +386,15 @@ and its reason is kept. The current resolution is applied when the appendix is r
 match becomes confirmed, and the study notes who resolved it, when, why and what the match was
 before. Disagreeing current resolutions mark the match disputed.
 
+`study_count` gives the number of distinct studies behind the included reports (those whose
+full-text decision is core or supporting), or `null` with the reasons when any included report is
+not linked to a study, is linked to more than one, or has a disputed match without a recorded
+resolution. It is recomputed whenever the appendix is read, so a recorded resolution updates it,
+and **Distinct studies** heads **Reports and studies**. The bundle's
+`research.coverage.independent_study_count` uses the same rule on the saved studies and every
+core or supporting full-text decision, admitted or not: a number when every match is settled,
+otherwise `null`, as before.
+
 **Reviewer roles** names who or what screened the records, checked the full reports,
 extracted data and assessed bias, and whether anyone tried to confirm missing data with
 study authors. To record a person's part in one of these steps, submit a review decision

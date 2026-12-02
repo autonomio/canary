@@ -370,6 +370,27 @@ def summary(studies):
     return {'studies': len(studies), 'reports': len(reports), 'subjects': subjects}
 
 
+def distinct(memberships, included):
+    """Count the distinct studies behind the included reports, or give the reasons the count is unknown.
+
+    memberships maps each study ID to its (report ID, match status) pairs."""
+    homes = {}
+    for study, reports in memberships.items():
+        for reference, status in reports:
+            homes.setdefault(reference, []).append((study, status))
+    reasons = []
+    for reference in sorted(included, key=str):
+        places = homes.get(reference, [])
+        if not places:
+            reasons.append(f"Report {reference} is not linked to a study.")
+        elif len({study for study, _ in places}) > 1:
+            reasons.append(f"Report {reference} is linked to more than one study: {', '.join(sorted({str(s) for s, _ in places}))}.")
+        reasons.extend(f"The match of report {reference} to study {study} is disputed and has no recorded resolution."
+                       for study, status in places if status == 'disputed')
+    counted = {study for reference in included for study, _ in homes.get(reference, [])}
+    return {'count': None if reasons else len(counted), 'included_reports': len(included), 'reasons': reasons}
+
+
 def document_versions(reference_ids, references):
     """The copy of each report the values were read from."""
     versions = []

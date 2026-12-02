@@ -41,6 +41,7 @@ class _ProtocolRecord(TypedDict, total=False):
     flow: Flow
     reports: dict[str, Report]
     studies: dict[str, Study]
+    study_count: 'StudyCount'
 
 
 class Appendix(_ProtocolRecord):
@@ -320,6 +321,43 @@ def flow_entries(counts: Flow) -> list[Entry]:
 
 KINDS = {'registration': 'registration', 'protocol': 'protocol', 'interim': 'interim report', 'primary': 'primary report',
          'follow_up': 'follow-up', 'secondary_analysis': 'secondary analysis', 'other': 'other report'}
+
+
+class StudyCount(TypedDict):
+    count: int | None
+    included_reports: int
+    reasons: list[str]
+
+
+def study_count(appendix: Appendix) -> StudyCount:
+    """Count the distinct studies behind the included reports, from the current matches and full-text decisions."""
+    from .study_table import distinct
+    studies = appendix.get('studies') or {}
+    memberships = {study['id']: [(m['reference_id'], m['match']) for m in study['reports']] for study in studies.values()}
+    records = (appendix.get('records') or {}).get('records') or []
+    included = {r['id'] for r in records if (r['full_text'] or {}).get('eligibility') in ('core', 'supporting')} if records \
+        else {reference for pairs in memberships.values() for reference, _ in pairs}
+    return StudyCount(**distinct(memberships, included))
+
+
+def count_entry(counted: StudyCount) -> Entry:
+    """State the distinct-study count, or why it is not yet known."""
+    if counted['count'] is None:
+        return entry('Distinct studies', '\n'.join([f"Unknown for {_count(counted['included_reports'], 'included report', 'included reports')}.",
+                                                    *counted['reasons']]))
+    return entry('Distinct studies', f"{_count(counted['count'], 'study', 'studies')} from "
+                                     f"{_count(counted['included_reports'], 'included report', 'included reports')}.")
+
+
+def recount(appendix: Appendix) -> None:
+    """Refresh the distinct-study count after decisions recorded since the appendix was saved."""
+    if 'studies' not in appendix:
+        return
+    appendix['study_count'] = study_count(appendix)
+    for section in appendix['sections']:
+        if section['title'] == 'Reports and studies':
+            section['entries'] = [count_entry(appendix['study_count']),
+                                  *(e for e in section['entries'] if e['label'] != 'Distinct studies')]
 
 
 def study_entries(studies: dict[str, Study]) -> list[Entry]:
@@ -896,6 +934,7 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
         appendix['sections'].append(dict(title='Protocol approval', entries=details))
     settle(appendix, entries)
     match(appendix, entries)
+    recount(appendix)
     if appendix.get('records'):
         appendix['flow'] = flow(appendix.get('searches') or [], appendix['records'])
         appendix['sections'].append(dict(title='Record flow', entries=flow_entries(appendix['flow'])))
@@ -1077,9 +1116,10 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                        sum(row['retrieved'] for row in attempted if type(row['retrieved']) is int) if attempted else None,
                        any(row['retrieved_partial'] or type(row['retrieved']) is not int for row in attempted))
     linked, grouped = linked_reports(graph), linked_studies(graph)
+    counted = study_count(dict(studies=grouped, records=accounted))
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows,
-                records=accounted, reports=linked, studies=grouped,
+                records=accounted, reports=linked, studies=grouped, study_count=counted,
                 sections=([dict(title='Limits of the saved record', entries=missing)] if missing else []) +
                          protocol_sections +
                          [dict(title='Current eligibility' if len(versions) > 1 else 'Eligibility',
@@ -1089,7 +1129,7 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                           dict(title='Full-text outcomes', entries=outcome_entries(accounted)),
                           dict(title='Reviewer roles', entries=role_entries(view, selection)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
-                          dict(title='Reports and studies', entries=report_entries(linked, grouped)),
+                          dict(title='Reports and studies', entries=[count_entry(counted), *report_entries(linked, grouped)]),
                           dict(title='Claims and supporting passages', entries=claim_entries(graph, linked))])
 
 
