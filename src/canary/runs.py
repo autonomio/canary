@@ -341,7 +341,10 @@ def parse_bundle(bundle: str | Path) -> dict:
                       source_usage_before=run.get("usage_before", {}),
                       source_usage_after=run.get("usage_after", {}))
         research = _load_json(bundle / "research-receipt.json", {})
-        record["native_error"] = research.get("native_error") if isinstance(research, dict) else None
+        record["capacity_hold"] = run.get("capacity_hold") if status == "capacity_paused" else None
+        record["native_error"] = (record["capacity_hold"] or {}).get("native_error")
+        if record["native_error"] is None and isinstance(research, dict):
+            record["native_error"] = research.get("native_error")
         # The recorded reason a run stopped; failure for errors, clarification for a researcher's question.
         record["failure"] = run.get("failure") if isinstance(run.get("failure"), str) else None
         record["clarification"] = run.get("clarification") if isinstance(run.get("clarification"), dict) else None
@@ -486,7 +489,7 @@ def answers_question(answer, status) -> bool:
 
 def settled_audit_status(status, audit_status):
     """A stopped run that recorded no audit will not receive one: not_run, never pending."""
-    if audit_status == "pending" and status not in _ACTIVE_STATUS and status != "activity_unverified":
+    if audit_status == "pending" and status not in _ACTIVE_STATUS and status not in ("activity_unverified", "capacity_paused"):
         return "not_run"
     return audit_status
 

@@ -245,7 +245,9 @@ def run_compiled(staged, workspace):
     packet = verify_compiled(json.loads(Path(staged).read_text(encoding='utf-8')))
     spec = packet['resolved']
     workspace = Path(workspace)
-    reserved = False
+    resuming = os.environ.get("CANARY_RESUME_CAPACITY") == "1"
+    reserved = resuming
+    checkpoint = Path(staged).with_suffix(".verification-capacity.json")
     def begin():
         nonlocal reserved
         initialize(workspace, packet)
@@ -253,7 +255,7 @@ def run_compiled(staged, workspace):
     try:
         return coverage_runtime.run(spec['question'], workspace,
             minimum_papers=spec['retrieval']['target_papers'], max_correction_rounds=spec['audit']['max_correction_rounds'],
-            on_reserved=begin, **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
+            on_reserved=begin, capacity_checkpoint=checkpoint, resume_capacity=resuming, **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
             **({'local_text': spec['retrieval']['local_text']}
                                 if spec['retrieval']['corpus'] == 'local_text' else {}))
     finally:
@@ -271,8 +273,12 @@ def run_compiled(staged, workspace):
                 coverage_export.export_bundle(workspace)
             finally:
                 seal(workspace)
-            if (os.environ.get('CANARY_COMPACT_OUTPUT') == '1' and
-                    not coverage_runtime.read(workspace/'run.json', {}).get('verification_failure')):
+            manifest = coverage_runtime.read(workspace/'run.json', {})
+            paused = manifest.get('status') == coverage_runtime.CAPACITY_PAUSED
+            if not paused:
+                checkpoint.unlink(missing_ok=True)
+            if (os.environ.get('CANARY_COMPACT_OUTPUT') == '1' and not paused
+                    and not manifest.get('verification_failure')):
                 from .compact_bundle import retain
                 retain(workspace)
 
