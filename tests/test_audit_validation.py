@@ -81,6 +81,57 @@ def test_presentation_tag_does_not_override_verdict_or_source_validation(tmp_pat
     assert audit.bind(payload, raw)['claim_checks'][0]['assessment'] == expected
 
 
+@pytest.mark.parametrize('issue', ['presentation_citation_metadata', 'presentation_citation_label'])
+@pytest.mark.parametrize('edition_match', ['different', 'evidence', 'study_result'])
+def test_citation_presentation_requires_a_passage_from_a_linked_edition(tmp_path, issue, edition_match):
+    payload, raw = seed(tmp_path), review()
+    payload['mechanical_audit'] = {'pass': True}
+    claim = payload['claims'][0]
+    claim.update(kind='source_record', text='The second edition reports 4 units.')
+    payload['claims'].append(dict(claim, id='C2', text='The first edition reports 2 units.', evidence_ids=['E2']))
+    payload['references'][0].update(title='Synthetic manual, second edition')
+    payload['references'].append(dict(payload['references'][0], id='W2', title='Synthetic manual, first edition'))
+    passage = dict(payload['evidence'][0]['verbatims'][0], id='W2-p0001', reference_id='W2')
+    payload['evidence'].append(dict(payload['evidence'][0], id='E2', reference_ids=['W2'],
+                                    passage_ids=[passage['id']], verbatims=[passage]))
+    raw['source_reviewed_ids'].append('W2')
+    raw['evidence_checks'].append(dict(raw['evidence_checks'][0], evidence_id='E2',
+                                       reference_ids=['W2'], passage_ids=[passage['id']]))
+    check = raw['claim_checks'][0]
+    raw['claim_checks'].append(dict(check, claim_id='C2', reference_ids=['W2'], passage_ids=[passage['id']]))
+    extra = dict(payload['evidence'][0]['verbatims'][0], id='W1-p0002')
+    if edition_match == 'study_result':
+        claim.update(kind='reported_finding', evidence_ids=['E2'], study_result_ids=['S1'])
+        payload['study_results'] = [{'id': 'S1', 'reference_ids': ['W1'], 'fields': {}}]
+        passage_ids = [extra['id']]
+    elif edition_match == 'evidence':
+        passage_ids = [extra['id'], passage['id']]
+    else:
+        passage_ids = [passage['id']]
+    check.update(issue_types=[issue], reference_ids=['W1', 'W2'], passage_ids=passage_ids)
+
+    bound = audit.bind(payload, raw, passages=[extra])
+    final = corrections.finalize(payload, bound, [])
+    assert [c['id'] for c in final['claims']] == (['C2'] if edition_match == 'different' else ['C1', 'C2'])
+    if edition_match != 'different':
+        assert bound['claim_checks'][0]['issue_types'] == [issue]
+        return
+
+    withheld, = final['withheld_claims']
+    final_check = withheld['final_check']
+    assert withheld['claim']['id'] == 'C1'
+    assert final_check['assessment'] == 'correction_needed'
+    assert final_check['issue_types'] == [issue, 'source_version_mismatch']
+    assert 'Linked source IDs: W1. Inspected passage source IDs: W2.' in withheld['reason']
+    assert final_check['reviewer_reason'] == check['reason']
+    run_dashboard(tmp_path, final, r"""
+const panel = withheldClaimsHtml(graph);
+assert.match(panel, /Linked source IDs: W1\. Inspected passage source IDs: W2\./);
+assert.match(panel, /Original auditor rationale/);
+assert.match(panel, /Synthetic inspected scope/);
+""")
+
+
 @pytest.mark.parametrize('defect', ['no_review', 'no_family', 'no_basis', 'no_address', 'unrelated', 'duplicate'])
 def test_independence_requires_explicit_inspected_source_and_family_basis(tmp_path, defect):
     payload, raw = seed(tmp_path), review()
