@@ -317,7 +317,7 @@ def _continue_corrections(workspace, continuation, reserve, capacity_checkpoint)
     try:
         result = correction_runtime.verify(workspace, subject, manifest, command, None, checkpoint=final,
                                            capacity_checkpoint=capacity_checkpoint)
-        engine.finish_verification(workspace, result, manifest)
+        engine.record_verified_result(workspace, result, manifest)
         return result
     except engine.CapacityExhausted as error:
         manifest.update(status=engine.CAPACITY_PAUSED, capacity_hold=error.hold)
@@ -332,7 +332,7 @@ def _continue_corrections(workspace, continuation, reserve, capacity_checkpoint)
 
 
 def run_compiled(staged, workspace):
-    from . import coverage_runtime, coverage_export
+    from . import coverage_runtime
     staged_packet = json.loads(Path(staged).read_text(encoding='utf-8'))
     packet = verify_compiled(staged_packet)
     spec = packet['resolved']
@@ -357,27 +357,94 @@ def run_compiled(staged, workspace):
         if reserved:
             global _finalizing
             _finalizing = True
+            from . import finalization
             from .processes import RunCancelled
+            if finalization.state(staged):
+                finalization.cursor('quiescing')
             cancelled = isinstance(sys.exc_info()[1], RunCancelled) or coverage_runtime.cancellation_requested()
             cancelled = coverage_runtime.finish_execution(cancelled)
             if cancelled:
                 manifest = coverage_runtime.read(workspace/'run.json', {})
                 manifest.update(status='cancelled')
                 coverage_runtime.write(workspace/'run.json', manifest)
-            try:
-                coverage_export.export_bundle(workspace)
-            finally:
-                seal(workspace)
-            manifest = coverage_runtime.read(workspace/'run.json', {})
-            paused = manifest.get('status') == coverage_runtime.CAPACITY_PAUSED
-            if not paused:
-                checkpoint.unlink(missing_ok=True)
-            pending = manifest.get('verification', {}).get('pending_correction', {})
-            if (os.environ.get('CANARY_COMPACT_OUTPUT') == '1' and not paused
-                    and not manifest.get('verification_failure') and not pending.get('round_limit')
-                    and (not staged_packet.get('correction_checkpoint') or manifest.get('verification'))):
-                from .compact_bundle import retain
-                retain(workspace)
+            finish_bundle(staged, workspace, continuation=bool(staged_packet.get('correction_checkpoint')))
+
+
+def finish_bundle(staged, workspace, *, continuation=False):
+    from . import coverage_runtime, coverage_export, finalization
+    tracking = finalization.state(staged) is not None
+    if tracking:
+        finalization.cursor('exporting')
+    try:
+        coverage_export.export_bundle(workspace)
+    finally:
+        if tracking:
+            finalization.cursor('sealing')
+        seal(workspace)
+    manifest = coverage_runtime.read(workspace/'run.json', {})
+    paused = manifest.get('status') == coverage_runtime.CAPACITY_PAUSED
+    if not paused:
+        Path(staged).with_suffix('.verification-capacity.json').unlink(missing_ok=True)
+    pending = manifest.get('verification', {}).get('pending_correction', {})
+    if (os.environ.get('CANARY_COMPACT_OUTPUT') == '1' and not paused
+            and not manifest.get('verification_failure') and not pending.get('round_limit')
+            and (not continuation or manifest.get('verification'))):
+        from .compact_bundle import retain
+        if tracking:
+            finalization.cursor('retaining')
+        retain(workspace)
+
+
+def resume_finalization(staged, workspace):
+    from . import compact_bundle, correction_runtime, corrections, coverage_runtime as engine, finalization
+    workspace = Path(workspace)
+    progress = finalization.resume_origin(staged)
+    finalization.cursor('recovering', progress['round'])
+    if compact_bundle.exists(workspace):
+        compact_bundle.retain(workspace)  # Its verified commit precedes source release.
+        return
+    saved = finalization.load(staged)
+    phase = progress['phase']
+    payload = engine.read(workspace/'payload.json', {}) if phase in finalization.BUNDLE_PHASES else {}
+    if payload.get('verification', {}).get('version') and payload.get('independent_audit') == saved['audit']:
+        manifest = engine.read(workspace/'run.json')
+    else:
+        restored, excluded = finalization.restore_sources(staged, workspace, progress)
+        manifest = saved['manifest']
+        failure = None
+        stopped = None
+        if phase.startswith('correction_') or (phase.startswith('audit_') and progress['round'] != progress['audit_round']):
+            kind = phase.split('_', 1)[0]
+            failure = f"Finalization stopped during {phase.replace('_', ' ')}. Unfinished {kind} output was excluded"
+            if restored:
+                failure += '. Restored audited versions of ' + ', '.join(restored)
+            if excluded:
+                failure += '. Excluded unaudited source paths: ' + ', '.join(excluded)
+            stopped = {'kind': kind, 'round': progress['round'], 'status': 'failed',
+                       'audit_round': progress['audit_round'], 'changed_inputs': []}
+            manifest['verification_failure'] = failure
+        payload = corrections.finalize(saved['payload'], saved['audit'], saved['history'], saved['withdrawn'],
+                                       failure=failure, stopped=stopped)
+        if not failure:
+            pending = correction_runtime.pending_correction_at_limit(
+                manifest, progress['audit_round'], corrections.targets(saved['payload'], saved['audit']))
+            if pending:
+                payload['verification']['pending_correction'] = pending
+        if manifest.get('continued_from'):
+            payload['verification']['continued_from'] = manifest['continued_from']
+        engine.write(workspace/'audit.json', saved['audit'])
+        engine.write(workspace/'audit-receipt.json', saved['history'][-1]['receipt'])
+        engine.write(workspace/'claim-revisions.json', saved['history'])
+    note = (f"Finalization resumed from validated audit round {progress['audit_round']} "
+            f"after stopping during {phase.replace('_', ' ')}.")
+    payload['caveats'] = list(dict.fromkeys([*payload.get('caveats', []), note]))
+    corrections.verify_final(payload)
+    engine.record_verified_result(workspace, payload, manifest)
+    ended_at = engine.now()
+    started = datetime.datetime.fromisoformat(manifest['started_at'])
+    manifest.update(ended_at=ended_at, seconds=(datetime.datetime.fromisoformat(ended_at)-started).total_seconds())
+    engine.write(workspace/'run.json', manifest)
+    finish_bundle(staged, workspace)
 
 
 if __name__ == '__main__':
@@ -390,14 +457,19 @@ if __name__ == '__main__':
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         raise RunCancelled('Research cancelled by the service')
     signal.signal(signal.SIGTERM, cancel)
-    if len(sys.argv) != 3:
-        raise SystemExit('Usage: python -m canary.research_bundle STAGED_SPEC WORKSPACE')
+    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != '--resume-finalization'):
+        raise SystemExit('Usage: python -m canary.research_bundle STAGED_SPEC WORKSPACE [--resume-finalization]')
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
-    try:
-        run_compiled(sys.argv[1], sys.argv[2])
-    finally:
-        finalization_marker(sys.argv[1]).unlink(missing_ok=True)
-        signal.alarm(0)
+    if len(sys.argv) == 4:
+        from .processes import FINALIZATION_TIMEOUT_SECONDS
+        signal.alarm(FINALIZATION_TIMEOUT_SECONDS)
+        resume_finalization(sys.argv[1], sys.argv[2])
+    else:
+        try:
+            run_compiled(sys.argv[1], sys.argv[2])
+        finally:
+            finalization_marker(sys.argv[1]).unlink(missing_ok=True)
+            signal.alarm(0)
 
 
 

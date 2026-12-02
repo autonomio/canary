@@ -152,9 +152,25 @@ def register_finish(key: str, status: str = "done", bundle: str = "",
         if status != "done" or current.get("status") in _ACTIVE_STATUS:
             current["status"] = status  # failed/interrupted win; done defers to bundle
         current["ended_at"] = recorded_end or utcnow()
+        staged = current.get('run_spec_path')
+        if staged and (status in (FINALIZATION_TIMED_OUT, 'interrupted') or
+                       status == 'failed' and current.get('resuming_finalization')):
+            from . import finalization
+            progress = finalization.state(staged)
+            current['finalization'] = progress
+            current['can_resume_finalization'] = bool(progress and progress['audit_round'] is not None)
+            if status == 'failed' and current['can_resume_finalization']:
+                current['failure'] = 'Finalization resume failed. The validated audit checkpoint remains available.'
+        else:
+            current.pop('finalization', None)
+            current.pop('can_resume_finalization', None)
+        if status == 'done':
+            current.pop('resuming_finalization', None)
         if status == FINALIZATION_TIMED_OUT:
+            progress = current.get('finalization')
+            detail = f" during {progress['phase'].replace('_', ' ')}" if progress else ''
             current.update(ended_at=utcnow(), duration_seconds=None, timing_source='registry',
-                           failure=f'Processing after an audit or correction exceeded {FINALIZATION_TIMEOUT_SECONDS} seconds. '
+                           failure=f'Processing after an audit or correction exceeded {FINALIZATION_TIMEOUT_SECONDS} seconds{detail}. '
                                    'Saved evidence remains available.')
             start = _timestamp(current.get('started_at'))
             if start:

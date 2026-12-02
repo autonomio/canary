@@ -153,6 +153,7 @@ def schemas():
         'output_tokens':nullable(I),'cached_tokens':nullable(I),'usage':O,'research_summary':O,
         'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),'capacity_hold':nullable(ref('CapacityHold')),
         'correction':nullable(ref('CorrectionStatus')),
+        'finalization':nullable(ref('FinalizationProgress')), 'can_resume_finalization':B,
         'failure':nullable(S),'clarification':nullable(ref('Clarification')),
         'retention':typed(BundleRetention)},['key'],closed=False)
     run['properties']['capacity_pause']['description'] = ('Present only while a scientific role of this run waits for transient '
@@ -161,7 +162,7 @@ def schemas():
         'cannot be researched as asked, and clarification holds its question for a person; nothing was audited. '
         'finalizing means Canary is processing a completed audit or correction or saving the bundle. '
         'capacity_paused retains the native phase and committed work until the user resumes it. '
-        'finalization_timed_out is terminal and committed evidence remains accessible. '
+        'finalization_timed_out records the stopped substage. A saved audit allows finalization to resume on this run. '
         'failed means the run could not complete; failure holds the recorded reason.')
     run['properties']['failure']['description'] = 'Recorded reason the run stopped before completing (an error or a cancellation), verbatim. Null when none was recorded.'
     run['properties']['input_tokens']['description'] = 'Total input, including cached input. Null means unavailable.'
@@ -217,6 +218,11 @@ def schemas():
         'CorrectionContinuationStarted':obj({'key':S,'bundle':S,'from':S},['key','bundle','from']),
         'InterruptCorrection':obj({'round':dict(I,minimum=1)},['round']),
         'CorrectionStatus':typed(CorrectionStatus),
+        'FinalizationProgress':obj({'phase':protocol.enum('audit_inputs','audit_binding','correction_inputs',
+            'correction_binding','claim_projection','quiescing','exporting','sealing','retaining','recovering'),
+            'round':nullable(I),'audit_round':dict(nullable(I),description='Latest validated audit checkpoint.')},
+            ['phase','round','audit_round']),
+        'ResumeFinalizationRequest':obj({}),
         'Research':research,'ResearchResponse':obj({'key':S,'live':B,'research':ref('Research')},['key','live','research']),
         'ReferenceEncoding':typed(ReferenceEncoding),
         'PaperMetadata':typed(PaperMetadata),
@@ -448,6 +454,9 @@ def document():
     op('continue_corrections','post','/api/runs/{key}/continue-corrections',
         'Start a new correction pass from the frozen source and last bound audit','CorrectionContinuationStarted',
         params=[key],body='ContinueCorrections',status=201,mcp=True)
+    op('resume_finalization','post','/api/runs/{key}/resume-finalization',
+        'Finish the same question run from its validated audit checkpoint','RunControl',
+        params=[key],body='ResumeFinalizationRequest',status=202,mcp=True)
     op('rerun','post','/api/runs/{key}/rerun','Repeat saved settings in a new workspace','RunStarted',params=[key],body='Object',status=201,mcp=True)
     for verb in ('pause','unpause'):
         op(verb,'post','/api/runs/{key}/'+verb,'Retained container control; native workers use cancel','RunControl',params=[key],body='Object')

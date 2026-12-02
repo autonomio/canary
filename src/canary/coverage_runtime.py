@@ -1244,7 +1244,8 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
                 # Bound the detached worker's processing through the next session or exit.
                 # A hard process deadline also stops a worker stuck in native code.
                 signal.alarm(FINALIZATION_TIMEOUT_SECONDS)
-                marker.touch()
+                from .finalization import cursor
+                cursor(role + '_inputs', round_index)
         body = response.json()
         if response.is_error:
             raise RuntimeError(body.get('error', 'Scientific execution failed'))
@@ -1776,7 +1777,7 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         from .correction_runtime import verify
         options = {"capacity_checkpoint": capacity_checkpoint, "resume_capacity": resuming_verification} if capacity_checkpoint else {}
         payload = verify(workspace, payload, manifest, command, executable, **options)
-        finish_verification(workspace, payload, manifest)
+        record_verified_result(workspace, payload, manifest)
     except CapacityExhausted as error:
         manifest.update(status=CAPACITY_PAUSED, capacity_hold=error.hold)
         return {"capacity_hold": error.hold}
@@ -1792,7 +1793,8 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
     return payload
 
 
-def finish_verification(workspace, payload, manifest):
+def record_verified_result(workspace, payload, manifest):
+    audit = payload["independent_audit"]
     payload["profile"] = read(workspace / "profile.json", {})
     write(workspace / "payload.json", payload)
     target = "met" if payload["accounting"]["minimum_met"] else (
@@ -1801,8 +1803,9 @@ def finish_verification(workspace, payload, manifest):
     partial = (target == "unmet" or verification.get("failure") or verification.get("run_findings")
                or verification.get("pending_correction"))
     manifest.update(status="partial" if partial else "complete", minimum_target_status=target,
-                    audit_complete=verification["audit_complete"], answered=bool(payload.get("claims")),
+                    audit_complete=audit.get("audit_complete", False), answered=bool(payload.get("claims")),
                     scientific_acceptance="See individual independent claim checks and audit limitations")
+    manifest["verification"] = {k: v for k, v in verification.items() if k != "audit_basis"}
 
 
 def sys_executable():

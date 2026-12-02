@@ -271,17 +271,32 @@ class Supervisor:
         # unowned running row, so the two must never be observed apart.
         row = runs.get(key, self.registry)
         bundle = row.get("bundle", "") if row else ""
+        staged = row.get('run_spec_path') if row else None
+        alarm = getattr(signal, 'SIGALRM', None)
+        timed_out = bool(staged and alarm is not None and rc == -alarm)
+        if timed_out:
+            # Close admission before stopping tools that may still hold the workspace.
+            with self.lock:
+                row = runs.get(key, self.registry)
+                row['execution_closed'] = True
+                runs.upsert(row, self.registry)
+            for tool in processes.tool_receipts(self.root, key):
+                processes.stop_tree(tool)
         with self.lock:
             try:
                 row = runs.get(key, self.registry)
                 status = 'cancelled' if row and row.get('cancel_requested_at') else 'done' if rc == 0 else 'failed'
-                if status == 'failed' and rc == -signal.SIGALRM and row and row.get('run_spec_path'):
+                if status == 'failed' and timed_out:
                     status = runs.FINALIZATION_TIMED_OUT
-                runs.register_finish(key, status, bundle, path=self.registry)
+                finished = runs.register_finish(key, status, bundle, path=self.registry)
             finally:
                 self.owned.pop(key, None)
+        paused = finished and finished.get('status') == 'capacity_paused'
+        if staged and not paused and not timed_out and not (rc and row and row.get('resuming_finalization')):
+            from . import finalization
+            finalization.clear(staged)
         from . import compact_bundle
-        if bundle and compact_bundle.exists(bundle):
+        if rc == 0 and bundle and compact_bundle.exists(bundle):
             # Service-owned tool/staging receipts are working data too. Native
             # account/session storage belongs to Codex and is never removed here.
             shutil.rmtree(self.root/'run-tools'/key, ignore_errors=True)
@@ -320,7 +335,7 @@ class Supervisor:
             if row.get('bundle'):
                 location = Path(row['bundle'])
                 row['bundle_missing'] = not (location if location.is_absolute() else self.root/location).is_dir()
-            if row.get('retention', {}).get('mode') == 'bundle_only':
+            if row.get('retention', {}).get('mode') == 'bundle_only' and not row.get('resuming_finalization'):
                 row.update(live=False, can_cancel=False)
                 continue
             if isinstance(row.get('worker'), dict):
@@ -350,8 +365,10 @@ class Supervisor:
                         for field in ('started_at','ended_at','duration_seconds','timing_source','ended_at_estimated'):
                             row[field] = parsed.get(field)
                 status = row.get('status')
-                if alive and finalizing and status != 'cancelling':
-                    row.update(status='finalizing', recorded_status=status)
+                if alive and (finalizing or row.get('resuming_finalization')) and status != 'cancelling':
+                    from . import finalization
+                    row.update(status='finalizing', recorded_status=status,
+                               finalization=finalization.state(staged), can_resume_finalization=False)
                 row.update(live=alive, can_cancel=alive and not row.get('execution_closed') and
                            status in runs._ACTIVE_STATUS and status != 'cancelling')
                 continue
@@ -722,6 +739,36 @@ class Supervisor:
         row["status"] = "running"
         runs.upsert(row, self.registry)
         return {"key": key, "status": "running"}
+
+    def resume_finalization(self, key: str) -> dict:
+        from . import finalization
+        with self.lock:
+            row = runs.get(key, self.registry)
+            if row is None:
+                raise KeyError(key)
+            if not row.get('can_resume_finalization') or key in self.owned or processes.live(row.get('worker')):
+                raise ValueError('Run has no stopped finalization available to resume')
+            staged = row['run_spec_path']
+            finalization.remember_resume(staged, row['finalization'])
+            if not row.get('execution_closed'):
+                row['execution_closed'] = True
+                runs.upsert(row, self.registry)
+                for tool in processes.tool_receipts(self.root, key):
+                    processes.stop_tree(tool)
+            log = self.root / 'container-out' / f'{key}.launcher.log'
+            with log.open('a', encoding='utf-8') as stream:
+                proc = subprocess.Popen([sys.executable, '-m', 'canary.research_bundle', staged,
+                    row['bundle'], '--resume-finalization'], cwd=QUESTION_ENGINE_ROOT,
+                    env=dict(os.environ, CANARY_RUN_SPEC=staged, CANARY_COMPACT_OUTPUT='1',
+                             CANARY_DATA_DIR=str(self.root.resolve())),
+                    stdout=stream, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+            row.update(status='finalizing', ended_at=None, failure=None, duration_seconds=None,
+                       worker={'pid': proc.pid, 'identity': processes.identity(proc.pid)},
+                       execution_closed=True, resuming_finalization=True, can_resume_finalization=False)
+            runs.upsert(row, self.registry)
+            self.owned[key] = proc
+            threading.Thread(target=self._wait, args=(key, proc, stream), daemon=True).start()
+            return {'key': key, 'status': 'finalizing'}
 
     def rerun(self, key: str, name: str = "", brief: str = "") -> dict:
         row = runs.get(key, self.registry)
@@ -2021,6 +2068,10 @@ class Handler(BaseHTTPRequestHandler):
                 if body:
                     raise ValueError('Continuation uses the saved settings and takes no options')
                 self._send(201, self.supervisor.continue_corrections(unquote(parsed.path.split('/')[3])))
+            elif re.fullmatch(r'/api/runs/[^/]+/resume-finalization', parsed.path):
+                if body:
+                    raise ValueError('Expected an empty object to resume finalization')
+                self._send(202, self.supervisor.resume_finalization(unquote(parsed.path.split('/')[3])))
             elif re.fullmatch(r'/api/runs/[^/]+/interrupt-correction', parsed.path):
                 self._send(202, self.supervisor.interrupt_correction(unquote(parsed.path.split('/')[3]), body))
             elif re.fullmatch(r'/api/runs/[^/]+/resume', parsed.path):
