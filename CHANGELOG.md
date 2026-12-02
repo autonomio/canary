@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.0 on 2nd of December, 2026
+
+- Add a record of each retrieved record's path through the review. The methods appendix records where each record was found, how many times it was returned, its dated screening decision, its retrieval attempts and its full-text decision, and names who made the final decision and whether software suggested it. A Full-text outcomes section lists reports excluded after full-text review with citations and reasons, reports sought but not retrieved, and included studies counted as core evidence or background. A Record flow section and a dashboard diagram count records at each stage from the saved searches and decisions, separating matches never fetched, duplicates, exclusions by people and by software, and records still awaiting a decision, and state each search's cut-off. A decision recorded later moves only the counts it affects.
+- Add an opt-in mode that screens every retrieved record, with `canary ask --screen-all`, `retrieval.selection: screen_all` or the dashboard's Screen every record option. Screening continues past the paper target, resumes from the first record without a decision after a usage stop, and the appendix states the method requested and recorded, what ended the work and what remained.
+
 ## v0.8.0 on 2nd of December, 2026
 
 - Add search execution and reviewer roles to the methods appendix. Each search round shows its source, the request as submitted, filters, page limit, totals, dates and how it ended, and whether the search was proposed in the original protocol or an amendment, continued an earlier round, repeated earlier terms or was added after results were seen. Registry, local and citation searches are included, and each screened record names the searches and rounds that found it. Readers can see who or what screened, checked, extracted and assessed each record, how many screening sessions ran, where recorded decisions disagree or were resolved, and where reviewer independence is unknown. Each automated step gives its tool version, model, reasoning effort and prompt template hash, and says whether software made, suggested or checked a decision.
