@@ -264,7 +264,7 @@ def stopped_text(verification):
     stopped = verification.get('stopped')
     if not stopped:  # Finalized before verification.stopped was recorded, when a stop withheld every claim.
         return 'Verification stopped: ' + str(verification['failure']) + '. Every claim was withheld; working sources are kept.'
-    kept = ('It changed protected inputs (' + listed(stopped['changed_inputs']) + '), so every claim was withheld.'
+    kept = ('Protected inputs changed (' + listed(stopped['changed_inputs']) + '). The writer is unverified. Every claim was withheld.'
             if stopped.get('changed_inputs') else 'No audit completed, so every claim was withheld.'
             if stopped['audit_round'] is None else
             f"Only claims audit round {stopped['audit_round']} passed, unchanged since, stay active; every other claim was withheld.")

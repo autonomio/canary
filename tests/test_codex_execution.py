@@ -153,6 +153,11 @@ for line in sys.stdin:
   if (home/'fail-archive').exists():
    send({'id':m['id'],'error':{'code':-32600,'message':'PRIVATE-TOKEN'}});continue
   persist(params['threadId'])
+ if method in ('thread/start','thread/resume') and params['config'].get('default_permissions') and not (home/'ignore-verification-policy').exists():
+  fs=params['config']['permissions'][params['config']['default_permissions']]['filesystem']
+  result.update(approvalPolicy=params['approvalPolicy'],sandbox={'type':'workspaceWrite',
+      'writableRoots':[path for path,mode in fs.items() if mode=='write'],
+      'excludeTmpdirEnvVar':True,'excludeSlashTmp':True,'networkAccess':True})
  if 'id' in m:send({'id':m['id'],'result':result})
 '''
 
@@ -217,6 +222,22 @@ def test_concurrent_sessions_use_one_process_with_independent_models_contexts_an
     assert len(starts)==4 and all(s['config']['agents.enabled'] is False for s in starts)
     assert {s['config']['shell_environment_policy.set']['RUN_KEY'] for s in starts}=={'case-'+str(i) for i in range(4)}
     assert all(s['approvalsReviewer']=='auto_review' for s in starts)
+    for start in starts:
+        cwd = Path(start['cwd'])
+        if int(cwd.name[-1]) % 2:
+            assert start['approvalPolicy'] == 'never' and 'sandbox' not in start
+            profile = start['config']['permissions'][start['config']['default_permissions']]
+            assert profile['filesystem'] == {':root': 'read', str(cwd/'audit-work'): 'write'}
+        else:
+            assert start['approvalPolicy'] == 'on-request' and start['sandbox'] == 'workspace-write'
+
+
+def test_verification_stops_before_turn_if_native_policy_is_missing(native):
+    pool,home,root = native
+    (home/'ignore-verification-policy').touch()
+    with pytest.raises(RuntimeError, match='did not preserve the verification output sandbox'):
+        execute(pool, root, 'unrestricted-audit', role='audit')
+    assert all(c['method'] != 'turn/start' for c in calls(home))
 
 
 def test_one_cancellation_leaves_other_turn_and_backend_alive(native):
@@ -739,7 +760,11 @@ def test_continuation_preserves_research_thread_and_counts_only_new_responses(na
         assert methods.count('thread/start')==2 and methods.count('thread/resume')==1
     else:
         command=next(c['params']['argv'] for c in calls(home) if c['method']=='exec' and 'resume' in c['params']['argv'])
-        assert command.index('--approve-for-me') < command.index('resume') < command.index('--output-schema')
+        assert command.index('resume') < command.index('--output-schema')
+        assert '--approve-for-me' not in command and 'approval_policy="never"' in command
+        assert 'default_permissions="canary-verification"' in command
+    assert second['writable_output_directory'] == 'rounds/001/correction-work'
+    assert audit['writable_output_directory'] == 'rounds/001/audit-work'
 
 
 def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thread(native):
@@ -862,6 +887,12 @@ assert.match(html,/Synthetic missing comparator/);
 assert.match(html,/Revised synthetic attributed source record/);
 ''')
             assert sum(r['tokens']['input_tokens'] for r in roles.values())==400
+            assert roles['audit_000']['writable_output_directory'] == 'rounds/000/audit-work'
+            assert receipt['writable_output_directory'] == 'rounds/001/correction-work'
+            run_dashboard(root, result['research'], '''
+assert.match(coverageTokenHtml(graph),/Frozen inputs are read-only to the session/);
+assert.ok(coverageTokenHtml(graph).includes('rounds/001/correction-work'));
+''')
             recorded=calls(home)
             assert len([c for c in recorded if c['method']=='thread/start'])==3
             assert len([c for c in recorded if c['method']=='thread/resume'])==1

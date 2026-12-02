@@ -510,7 +510,7 @@ class Supervisor:
             shape = protocol.investigation_schema()
         else:
             model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT
-            prompt = protocol.audit_prompt(question, command) + (protocol.LOCAL_TEXT_SCOPE if local else '')
+            prompt = protocol.audit_prompt(question, command, round_index=round_index) + (protocol.LOCAL_TEXT_SCOPE if local else '')
             if additional:
                 from .source_adapters import GUIDANCE
                 prompt += GUIDANCE.format(sources=', '.join(additional))
@@ -521,7 +521,6 @@ class Supervisor:
             if manifest.get("research_state"):
                 prompt += "\nRead research-state.json as supplied, unverified background. Check that inherited findings and reviews were not counted as fresh work; assess the stated continuation contribution.\n"
             if round_index is not None:
-                prompt = prompt.replace('Persist audit.json as you go', f'Persist rounds/{round_index:03d}/audit.json as you go').replace('Return audit-schema.json JSON', f'Return rounds/{round_index:03d}/audit-schema.json JSON')
                 prompt += (f'\nPrior findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
                     'Recheck every current claim and shared scientific record against original sources. '
                     'Never inspect correction-input.json, correction responses/reasoning or other round files.\n')

@@ -384,12 +384,14 @@ assert.match(html,/href="\/api\/runs\/synthetic\/revisions\/1\/correction"[^>]*>
 """)
 
 
-@pytest.mark.parametrize('change', ['rewrote_cited_passages', 'added_source', 'rewrote_then_failed'])
+@pytest.mark.parametrize('change', ['rewrote_cited_passages', 'added_source', 'rewrote_then_failed',
+                                    'rewrote_references', 'rewrote_payload'])
 def test_a_correction_that_changes_protected_inputs_leaves_no_claim_active(tmp_path, monkeypatch, change):
     # An audit-passed claim stays active only while the sources and records its audit read are intact.
     payload, manifest, flagged = two_claims(tmp_path)
     path = {'rewrote_cited_passages': 'passages/W1.jsonl', 'added_source': 'papers/W2.pdf',
-            'rewrote_then_failed': 'download-receipts/W1.json'}[change]
+            'rewrote_then_failed': 'download-receipts/W1.json', 'rewrote_references': 'references.json',
+            'rewrote_payload': 'payload.json'}[change]
     def scientific(workspace, role, *args, **kwargs):
         if role == 'audit': return flagged, {}
         (workspace/path).write_text('Synthetic changed source.')
@@ -402,7 +404,29 @@ def test_a_correction_that_changes_protected_inputs_leaves_no_claim_active(tmp_p
     assert final['withheld_claims'][1]['reason'] == ('Verification stopped (' + final['verification']['failure'] + '). '
                                                      'Protected inputs changed after the last completed audit: ' + path)
     assert corrections.stopped_text(final['verification']).endswith(
-        f'. Correction round 1 did not finish. It changed protected inputs ({path}), so every claim was withheld. Working sources are kept.')
+        f'. Correction round 1 did not finish. Protected inputs changed ({path}). '
+        'The writer is unverified. Every claim was withheld. Working sources are kept.')
+
+
+def test_a_valid_audit_is_withheld_if_selection_bytes_change(tmp_path, monkeypatch):
+    payload, manifest = prepared(tmp_path, rounds=0)
+
+    def scientific(workspace, role, *args, **kwargs):
+        selection = workspace/'selection.json'
+        selection.write_text(json.dumps(engine.read(selection)))
+        return audit_for(payload), {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
+    assert final['claims'] == []
+    assert final['verification']['stopped']['changed_inputs'] == ['selection.json']
+    assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
+    assert not (tmp_path/'rounds/000/audit-bound.json').exists()
+    coverage_export.export_bundle(tmp_path)
+    run_dashboard(tmp_path, engine.read(tmp_path/'answer.json'), '''
+const html = verificationHtml(graph);
+assert.ok(html.includes('Protected inputs changed (selection.json). The writer is unverified.'));
+''')
 
 
 @pytest.mark.parametrize('change', ['rewrote', 'added', 'removed', 'linked', 'rewrote_then_failed', 'audit_rewrote',
@@ -729,7 +753,7 @@ class ScriptedAudit:
     def start(self, prompt):
         # Supported verdicts for every claim; none may become active after a dead session.
         verdicts = audit_for(engine.read(self.output.parents[2]/'audit-input.json'))
-        if 'partial' in self.writes: engine.write(self.output.parent/'audit.json', dict(verdicts, audit_complete=False))
+        if 'partial' in self.writes: engine.write(self.output.parent/'audit-work'/'audit.json', dict(verdicts, audit_complete=False))
         if 'final' in self.writes: engine.write(self.output, verdicts)
 
     def __iter__(self):

@@ -76,6 +76,46 @@ with tempfile.TemporaryDirectory() as directory:
                        "assert json.load(urllib.request.urlopen('http://127.0.0.1:8789/api/status'))['service']=='available'; "
                        "Path('/data/native-sandbox-proof').write_text('executed')")
                 docker('exec', name, 'python', '-c', """
+import subprocess, tempfile
+from pathlib import Path
+from canary.codex_execution import verification_cli_options
+from canary.coverage_protocol import verification_output
+
+with tempfile.TemporaryDirectory(dir='/data', prefix='verification-proof-') as name:
+    run = Path(name)
+    frozen = ('selection.json', 'references.json', 'payload.json',
+              'rounds/000/subject.json', 'rounds/001/correction-input.json')
+    for relative in frozen:
+        path = run / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('frozen')
+    for role, index in [('correction', 1), ('audit', 1)]:
+        relative = verification_output(role, index)
+        output = run / relative
+        output.parent.mkdir()
+        subprocess.run(['codex', 'sandbox', *verification_cli_options(output.parent),
+            '--', 'python', '-c', '''
+import errno, json, sys, urllib.request
+from pathlib import Path
+output, *frozen = map(Path, sys.argv[1:])
+assert json.load(urllib.request.urlopen('http://127.0.0.1:8789/api/status'))['service'] == 'available'
+for path in frozen:
+    assert path.read_text() == 'frozen'
+    try:
+        path.write_text('mutated')
+    except OSError as error:
+        assert error.errno in (errno.EROFS, errno.EACCES, errno.EPERM), error
+    else:
+        raise AssertionError(f'Native verification modified {path}')
+temporary = output.with_suffix('.tmp')
+temporary.write_text('saved')
+temporary.replace(output)
+''',
+            str(relative), *frozen], cwd=run, check=True, timeout=20)
+        assert output.read_text() == 'saved'
+        assert all((run / relative).read_text() == 'frozen' for relative in frozen)
+""")
+                docker('exec', name, 'python', '-c', """
 import subprocess
 from canary.processes import identity, stop_tree, live
 command = ['codex','sandbox','-c','sandbox_mode="workspace-write"',
@@ -109,6 +149,7 @@ finally:
                           'native_invocation_parser': True,
                           'native_sandbox_execution_and_api': True,
                           'native_sandbox_cancellation': True,
+                          'native_verification_inputs_read_only': True,
                           'provider_inference': False}))
     finally:
         subprocess.run(['docker', 'rm', '-f', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

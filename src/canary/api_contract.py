@@ -174,6 +174,9 @@ def schemas():
         'accepted as returned. Otherwise the response failed the checks verification applies; problem names every failure, the '
         'rejected response is kept as correction-rejected-response.json with this SHA-256, and the same session got one retry '
         '(resumed is true once that turn started). A response still invalid after it fails the correction round.')
+    receipt['properties']['writable_output_directory']['description'] = (
+        'Configured verification output directory relative to the run. The native session can read frozen inputs '
+        'and write within this directory. Absent for research and historical receipts.')
     sha256 = dict(S, pattern='^[a-f0-9]{64}$')
     named_findings = {name:generated['properties'][field]['items'] for name,field in (
         ('GeneratedClaim','claims'),('GeneratedEvidence','evidence'),('Gap','gaps'),('Residue','residue'),
@@ -257,7 +260,7 @@ def schemas():
                 description='Present when verification stopped (failure is set): the phase and round that stopped, and the '
                     'round of the last completed audit. Active claims are only those that audit passed, unchanged since; '
                     'audit_round null means no audit completed, so every claim is withheld. changed_inputs lists protected '
-                    'inputs the stopped session rewrote, removed or added (workspace paths); any withholds every claim.'),
+                    'inputs rewritten, removed or added (workspace paths). The list does not identify a writer. Any change withholds every claim.'),
             'run_findings':dict(arr(obj({'id':S,'severity':S,'description':S,'claim_ids':arr(S),
                 'reference_ids':arr(S),'passage_ids':arr(S)},['severity','description'],closed=False)),
                 description='Material audit findings that name no current claim. They are disclosed for the run, '

@@ -32,7 +32,7 @@ from jsonschema import Draft202012Validator
 
 from .methods_search import paper_address, request_address
 from .api_client import endpoint
-from .codex_execution import DEFAULT_CORRECTION_SECONDS
+from .codex_execution import DEFAULT_CORRECTION_SECONDS, verification_cli_options
 
 from .claim_uncertainty import unassessed as unassessed_uncertainty
 from . import coverage_protocol as protocol
@@ -1112,7 +1112,7 @@ def native_error(thread_id, codex_home, *, phase=None):
             "same_run_retryable": capacity}
 
 
-def command_line(executable, model, effort, workspace, shape, output, *, store=None, resume_thread_id=None):
+def command_line(executable, model, effort, workspace, shape, output, *, store=None, resume_thread_id=None, writable_output_directory=None):
     from .codex_auth import credential_store
     store = credential_store(store or os.environ.get('CANARY_CODEX_CREDENTIALS_STORE', 'file'))
     command = [executable, "exec", "--ignore-user-config",
@@ -1120,14 +1120,16 @@ def command_line(executable, model, effort, workspace, shape, output, *, store=N
         "-m", model, "-c", f'model_reasoning_effort="{effort}"', "-c", "agents.enabled=false",
         "-c", "features.memories=false", "-c", "features.plugins=false", "-c", "features.apps=false",
         "-c", 'web_search="disabled"', "--skip-git-repo-check", "--json",
-        "-c", 'sandbox_workspace_write.network_access=true',
-        "--approve-for-me", "--output-schema", str(shape), "-o", str(output)]
-    # Exec options precede its resume subcommand; retain the same isolation policy.
+        "--output-schema", str(shape), "-o", str(output)]
+    approvals = []
+    if writable_output_directory is None:
+        command.extend(["-c", 'sandbox_workspace_write.network_access=true'])
+        approvals = ["--approve-for-me"]
+    else:
+        command.extend(verification_cli_options(writable_output_directory))
     if resume_thread_id:
-        # Resume has its own schema/output arguments; approval mode belongs to exec.
-        command.remove("--approve-for-me")
-        return [executable, "exec", "--approve-for-me", "resume", *command[2:], resume_thread_id, "-"]
-    return command + ["-"]
+        return [executable, "exec", *approvals, "resume", *command[2:], resume_thread_id, "-"]
+    return command + approvals + ["-"]
 
 
 def refresh_committed_progress(workspace, role, model, effort, thread_id, started, elapsed, *, finished=False, codex_home=None, execution=None, progress_state=None, previous_usage=None):
@@ -1304,8 +1306,15 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
                         review=None, correction=None):
     session = None
+    workspace = workspace.resolve()
     directory = workspace if round_index is None else workspace / "rounds" / f"{round_index:03d}"
+    saved_path = None if role == "research" else workspace / protocol.verification_output(role, round_index)
+    writable = saved_path.parent if saved_path is not None else None
+    if writable is not None and directory.resolve() != directory:
+        raise ValueError("Verification round must be inside the run directory")
     directory.mkdir(parents=True, exist_ok=True)
+    if writable is not None:
+        writable.mkdir()
     result_name = "investigation.json" if role == "research" else role + ".json"
     result_path = directory / result_name
     profile_role = role if round_index is None else f"{role}_{round_index:03d}"
@@ -1317,9 +1326,11 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             context = execution.context(stop=correction.stopped) if correction is not None else execution.context()
             executable = context['CANARY_CODEX_EXECUTABLE']
             command = command_line(executable, model, effort, workspace, schema_path, output_path,
-                                   store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id)
+                                   store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id,
+                                   writable_output_directory=writable)
             session = execution.open(run_key, role, workspace, model, effort, shape, output_path, None, command, environment,
-                resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived)
+                resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived,
+                writable_output_directory=writable)
         except Exception:
             status = execution.seal_correction(correction) if correction is not None else None
             if status and status['stop_reason']:
@@ -1406,10 +1417,12 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         event(workspace, role + "_response_rejected", role=profile_role, text=(
                             "Canary could not accept the response and returns it once to the same session. " + problem)[:1600])
                         command = command_line(executable, model, effort, workspace, schema_path, output_path,
-                                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
+                                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
+                                               writable_output_directory=writable)
                         rejected_session, session = session, execution.open(run_key, role, workspace, model, effort, shape,
                             output_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
-                            resume_archived=cleanup.get("archived", True), replacing=session)
+                            resume_archived=cleanup.get("archived", True), replacing=session,
+                            writable_output_directory=writable)
                         rejected_session.close()
                         resuming, resume_thread_id, prompt = retry, thread_id, protocol.correction_retry_prompt(round_index, problem)
                         continue
@@ -1442,10 +1455,12 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     if stopped:
                         break
                     command = command_line(executable, model, effort, workspace, schema_path, output_path,
-                                           store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
+                                           store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
+                                           writable_output_directory=writable)
                     paused_session, session = session, execution.open(run_key, role, workspace, model, effort, shape,
                         output_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
-                        resume_archived=cleanup.get("archived", True), replacing=session)
+                        resume_archived=cleanup.get("archived", True), replacing=session,
+                        writable_output_directory=writable)
                     paused_session.close()
                     resuming, resume_thread_id, prompt = pause, thread_id, protocol.CAPACITY_RESUME_PROMPT
             finally:
@@ -1461,6 +1476,9 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     timed_out = stop == 'deadline'
                 thread_id = thread_id or session.thread_id
                 cleanup = session.archive()
+                # Move only the role's own saved output into the existing artifact location.
+                if saved_path is not None and not saved_path.is_symlink() and saved_path.is_file():
+                    saved_path.replace(result_path)
                 usage = native_usage(thread_id, session.home) if thread_id else {"available": False, "reason": "No scientific thread ID"}
                 receipt = {"started_at": started, "ended_at": now(), "seconds": round(time.monotonic() - before, 3),
                     "exit_code": exit_code, "thread_id": thread_id, "model": model, "reasoning_effort": effort,
