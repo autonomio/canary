@@ -711,7 +711,7 @@ def test_added_scientific_files_are_rejected_and_failed_attempts_are_retained(tm
     monkeypatch.setattr(engine, 'scientific_session', scientific)
     final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
     assert not final['claims']
-    assert 'protected' in final['verification']['failure']
+    assert final['verification']['failure'] == f'ValueError: Protected scientific inputs changed during {role}'
     number = 0 if role == 'audit' else 1
     from canary import revision_artifacts
     artifact = revision_artifacts.read(final, number, role)

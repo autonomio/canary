@@ -1043,7 +1043,7 @@ def test_production_audit_prompt_has_no_duration_limit():
     prompt=protocol.audit_prompt('Q?', 'canary tools')
     assert 'No audit time limit' in prompt
     assert 'Budget ' not in prompt and '600 seconds' not in prompt
-    assert 'Persist audit.json as you go' in prompt
+    assert 'Persist audit-work/audit.json as you go' in prompt
 
 
 def test_production_research_refuses_a_finite_audit_limit(tmp_path):
