@@ -17,6 +17,7 @@ from pathlib import Path
 from .runs import answers_question, has_native_findings
 from .claim_freshness import unknown as unknown_freshness
 from .claim_uncertainty import review as uncertainty_review
+from .coverage_protocol import PRESENTATION_ISSUE_TYPES
 from .source_adapters import record_metadata
 
 EXECUTION_MODE = "coverage-guided full-paper research"
@@ -253,7 +254,13 @@ def render_markdown(graph: dict):
         lines.extend(["## " + label, "", *(["Record kind: " + claim["kind"].replace("_", " "), ""] if claim.get("kind") else []), str(claim.get("text", "")), "",
                       f'Uncertainty: {claim.get("uncertainty_class", "unknown")} ({claim.get("uncertainty_score", "unknown")}/3; ordinal).',
                       str(claim.get("uncertainty_rationale", "")), "Audit: " + str(checks.get(claim["id"], {}).get("assessment", "not_checked")), ""])
-        review = checks.get(claim['id'], {}).get('uncertainty_review', {})
+        check = checks.get(claim['id'], {})
+        presentation = [issue.replace('_', ' ') for issue in _unique(check.get('issue_types') or [])
+                        if issue in PRESENTATION_ISSUE_TYPES]
+        if check.get('assessment') == 'supported' and presentation:
+            lines.extend(['Open presentation findings — ' + ', '.join(presentation),
+                          str(check.get('reason', '')), ''])
+        review = check.get('uncertainty_review', {})
         lines.extend([f"Auditor uncertainty recommendation: {review.get('recommended_class') or 'not assessed'}; change from supplied prior: {review.get('change', 'not_comparable')}.",
                       str(review.get('reason', 'No uncertainty review was recorded.')),
                       f"Proposed prior match: {review.get('prior_claim_id') or 'none'}; auditor-reported prior uncertainty: {review.get('prior_class') or 'unknown'}.",
@@ -745,13 +752,15 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         from .corrections import audit_basis
         checked_payload = audit_basis(payload)
         current_claims = {c["id"]: c for c in investigation.get("claims", [])}
+        originals = {c["id"]: c for c in checked_payload.get("claims", [])} if payload.get("verification") else {}
         inputs_changed = not matches_investigation(payload, investigation)
         checked_ids = {c.get("claim_id") for c in _rows(audit_case.get("claim_checks"))}
         stale = inputs_changed or bool(current_claims.keys() - checked_ids)
         verified_checks = []
         for check in _rows(audit_case.get("claim_checks")):
             claim = current_claims.get(check.get("claim_id"))
-            if inputs_changed or claim is not None and not current(checked_payload, claim, check):
+            if inputs_changed or claim is not None and not current(
+                    checked_payload, claim, check, original=originals.get(claim["id"])):
                 check = dict(check, assessment="not_checked",
                     reason="Scientific inputs changed since this verdict; a fresh audit is required.")
                 stale = True
