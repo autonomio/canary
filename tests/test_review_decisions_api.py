@@ -624,8 +624,8 @@ def test_methods_lists_each_reviewer_and_how_a_disagreement_was_resolved(tmp_pat
     unknown = "Independence unknown: the record does not say whether these reviewers saw each other's decisions."
     assert disputed.endswith(unknown) and settled.endswith(unknown)
     assert roles['Screening sessions'] == 'No screening session was recorded.'
-    assert roles['Screening sessions in the decision history'] == (
-        "3 more, beyond the sessions in the run's own records: A. Lee, screener (self-declared); B. Ortiz, screener (self-declared); C. Diaz, screener (self-declared).")
+    assert roles['Recorded screening decision-makers'] == (
+        "3: A. Lee, screener (self-declared); B. Ortiz, screener (self-declared); C. Diaz, screener (self-declared).")
     assert 'proposes a replacement.' in disputed and 'Replaced by' not in disputed
     assert f'Replaced by entry {resolved}.' in settled and f'Replaces entry {fourth}.' in settled
     assert 'disagree' not in settled and 'decided by C. Diaz' in settled

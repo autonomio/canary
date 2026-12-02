@@ -435,9 +435,8 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
                                    if subject.startswith('screening:') for row in history
                                    if row['decision'].get('decided_by')))
     if screeners:
-        result.insert(0, entry('Screening sessions in the decision history',
-                               f"{len(screeners)} more, beyond the sessions in the run's own records: "
-                               + '; '.join(str(name) for name in screeners) + '.'))
+        result.insert(0, entry('Recorded screening decision-makers',
+                               f"{len(screeners)}: " + '; '.join(str(name) for name in screeners) + '.'))
     return result
 
 

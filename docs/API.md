@@ -314,9 +314,9 @@ someone decides it. Each decision says whether software made it, software sugges
 and a person decided, and whether a person or software checked it.
 
 The appendix counts screening sessions. A run screened by its research session alone has
-one, and its claim audit is not counted as a second. Every person or tool that decided a
-`screening:` subject in the decision history is named as a further session, counted
-separately from the sessions in the run's own records. Where two
+one, and its claim audit is not counted as a second. The decision history records who
+decided, not in which session, so **Recorded screening decision-makers** separately counts
+and names each person or tool that decided a `screening:` subject. Where two
 reviewers decided the same subject separately, the appendix marks their independence
 unknown, because the record does not say whether either saw the other's decision.
 
