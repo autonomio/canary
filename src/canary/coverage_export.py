@@ -407,6 +407,13 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     plan = plan if isinstance(plan, dict) else {}
     run = _load(bundle / "run.json", {})
     run = run if isinstance(run, dict) else {}
+    capacity_hold = run.get("capacity_hold") or {}
+    if run.get("status") == "capacity_paused" and capacity_hold.get("role") == "research":
+        # The research turn has not completed and no claim has been audited.
+        payload = dict(payload, withheld_claims=[
+            {"claim": claim, "status": "withheld", "reason": "Research paused before independent audit."}
+            for claim in _rows(investigation.get("claims")) if isinstance(claim.get("text"), str)])
+        investigation = {}
     context = _load(bundle / "run-context.json", {})
     question = plan.get("question") or run.get("question") or context.get("question") or "?"
     refs = {r["id"]: r for r in _rows(_load(source / "references.json", payload.get("references", []))) if r.get("id")}
@@ -781,7 +788,9 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     lifecycle = run_phase(run)
     # A stopped run without a recorded audit will not receive one.
     active = lifecycle in ("planning", "researching", "reading", "acquiring", "auditing", "correcting", "in_progress", "indexing_local_text")
-    unaudited, unaudited_reason = ("pending", "Audit pending.") if active else ("not_run", "No independent audit was run.")
+    paused = lifecycle == "capacity_paused"
+    unaudited, unaudited_reason = (("pending", "The model capacity wait ended before audit completed.") if paused else
+        ("pending", "Audit pending.") if active else ("not_run", "No independent audit was run."))
     for claim in graph["claims"]:
         ambiguous = claim["id"] in duplicate_claim_ids
         check = {} if ambiguous else checks.get(claim["id"], {})
@@ -969,6 +978,14 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     graph["verification"] = {k: v for k, v in payload.get("verification", {}).items() if k != "audit_basis"}
     graph["withheld_claims"] = payload.get("withheld_claims", [])
     graph["withheld_evidence"] = payload.get("withheld_evidence", [])
+    if paused:
+        phase = capacity_hold.get("role", "research")
+        round_index = capacity_hold.get("round")
+        label = f"{phase} round {round_index}" if round_index is not None else phase
+        note = f"The model capacity wait ended during {label}. That phase is saved for resumption."
+        if phase == "audit" and round_index:
+            note += " The active answer uses the last completed audit. Proposed revisions await their own audit."
+        graph["caveats"].append(note)
     graph["claim_revisions"] = payload.get("claim_revisions", [])
     graph["claim_review_checks"] = payload.get("claim_review_checks", [])
     graph["evidence_independence"] = audit_case.get("evidence_checks", [])
