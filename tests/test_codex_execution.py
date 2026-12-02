@@ -1,5 +1,6 @@
 """Exercise actual stdio/HTTP routing and failure isolation without model calls."""
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 import json
 import os
 from pathlib import Path
@@ -73,7 +74,7 @@ def turn(tid):
    retry=index%5+1
    send({'method':'error','params':{'threadId':tid,'turnId':'turn-'+tid,'willRetry':True,
     'error':{'message':f'Reconnecting... {retry}/5','codexErrorInfo':{'responseStreamDisconnected':{'httpStatusCode':None}}}}})
-  while not t['cancelled']:time.sleep(.01)
+  while script.get('hold_after_reconnects') and not t['cancelled']:time.sleep(.01)
  while (cwd/'hold').exists() and not t['cancelled']: time.sleep(.01)
  if not t['cancelled'] and terminal_error(tid):
   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'commandExecution','command':'canary catalog','status':'completed'}}})
@@ -97,11 +98,9 @@ if sys.argv[1]=='exec':
  log('exec',{'argv':sys.argv,'cwd':str(cwd),'api_url':os.environ.get('CANARY_API_URL'),'prompt':sys.stdin.read()})
  print(json.dumps({'type':'thread.started','thread_id':tid}),flush=True)
  if (home/'reconnect').exists() and pathlib.Path(sys.argv[sys.argv.index('-o')+1]).name=='correction-response.json':
-  retry=0
-  while True:
-   retry=retry%5+1
+  for index in range(int((home/'reconnect').read_text())):
+   retry=index%5+1
    print(json.dumps({'type':'error','message':f'Reconnecting... {retry}/5 (stream disconnected before completion)'}),flush=True)
-   time.sleep(.01)
  if terminal_error(tid):
   print(json.dumps({'type':'item.completed','item':{'id':'item_0','type':'command_execution','command':'canary catalog','exit_code':0,'status':'completed'}}),flush=True)
   persist(tid)
@@ -1136,7 +1135,6 @@ if(graph.verification.failure){
     ('config_interrupt', 'interrupted', 'was interrupted by request'),
     ('turn_start_deadline', 'deadline', 'reached its deadline'),
     ('unresponsive', 'interrupted', 'was interrupted by request'),
-    ('reconnect_limit', 'reconnect_limit', 'exhausted its limit of 10 stream reconnects'),
     ('interrupt', 'interrupted', 'was interrupted by request'),
 ])
 def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, monkeypatch, scenario, stop, reason):
@@ -1178,7 +1176,7 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
                       'response': engine.read(fixture / 'investigation.json')}],
         'audit': [{'response': audit}],
         'correction': [{
-            'stream_reconnects': 11 if scenario == 'reconnect_limit' else 1,
+            'stream_reconnects': 1, 'hold_after_reconnects': True,
             'hold_turn_start': scenario == 'turn_start_deadline',
             'unresponsive': scenario in ('unresponsive', 'turn_start_deadline'),
         }],
@@ -1218,7 +1216,7 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
                 eventually((home / 'correction-config-pending').is_file)
             elif scenario == 'turn_start_deadline':
                 eventually((home / 'correction-turn-start-pending').is_file)
-            elif scenario != 'reconnect_limit':
+            else:
                 def running_correction():
                     correction = client.get(path).raise_for_status().json()['correction']
                     return correction if correction and correction['stream_reconnects'] == 1 else None
@@ -1274,8 +1272,6 @@ assert.doesNotMatch(correctionControlHtml({correction:{...graph,stop_reason:'int
             assert receipt['correction']['stop_reason'] == stop
             if scenario in ('config_deadline', 'config_interrupt', 'turn_start_deadline'):
                 assert receipt['correction']['stream_reconnects'] == 0
-            elif scenario == 'reconnect_limit':
-                assert receipt['correction']['stream_reconnects'] == 11
             else:
                 assert receipt['correction']['stream_reconnects'] == 1
             forced_stop = scenario in ('unresponsive', 'turn_start_deadline')
@@ -1364,21 +1360,42 @@ def test_stop_before_turn_dispatch_keeps_unrelated_research_running(native, monk
         assert unrelated.result(timeout=10)[0]['marker'] == 'unrelated'
 
 
-def test_correction_reconnect_limit_stops_isolated_exec(native):
+@pytest.mark.parametrize('backend', [codex_execution.SHARED, codex_execution.LEGACY])
+def test_long_correction_completes_after_many_stream_reconnects(native, monkeypatch, backend):
     pool, home, root = native
-    (home / 'personal').touch()
-    (home / 'reconnect').touch()
-    _, first = execute(pool, root, 'isolated-reconnect')
-    workspace = root / 'isolated-reconnect'
-    with pytest.raises(RuntimeError, match='Correction exhausted its limit of 10 stream reconnects'):
-        engine.scientific_session(workspace, 'correction', first['model'], first['reasoning_effort'],
-            'Synthetic correction fixture', {'type': 'object'}, executable=str(root / 'codex'),
-            execution=pool, run_key='isolated-reconnect', round_index=1,
-            resume_thread_id=first['thread_id'], expected_backend=first['backend'], correction_seconds=5)
-    receipt = engine.read(workspace / 'rounds/001/correction-receipt.json')
-    assert receipt['backend'] == codex_execution.LEGACY and not receipt['timed_out']
-    assert receipt['correction']['stop_reason'] == 'reconnect_limit'
-    assert pool.status()['active_exec_sessions'] == 0
+    key, reconnects = 'slow-correction', 12
+    if backend == codex_execution.LEGACY:
+        (home / 'personal').touch()
+        (home / 'reconnect').write_text(str(reconnects))
+    _, first = execute(pool, root, key)
+    if backend == codex_execution.SHARED:
+        engine.write(home / 'scripted.json', {'correction': [{'stream_reconnects': reconnects}]})
+
+    elapsed = 0
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + elapsed)
+    native_events = codex_execution.Session.__iter__
+
+    def delayed_events(session):
+        nonlocal elapsed
+        for line in native_events(session):
+            if json.loads(line).get('type') == 'error':
+                elapsed += 20 * 60
+            yield line
+
+    monkeypatch.setattr(codex_execution, 'time', clock)
+    monkeypatch.setattr(engine, 'time', clock)
+    monkeypatch.setattr(codex_execution.Session, '__iter__', delayed_events)
+    result, receipt = engine.scientific_session(root / key, 'correction', first['model'], first['reasoning_effort'],
+        'Synthetic correction fixture', {'type': 'object', 'properties': {'responses': {}}},
+        execution=pool, run_key=key, round_index=1,
+        resume_thread_id=first['thread_id'], expected_backend=backend)
+    assert result == {'marker': key, 'value': 17}
+    assert receipt['backend'] == backend and not receipt['timed_out'] and receipt['exit_code'] == 0
+    assert receipt['seconds'] >= 4 * 60 * 60
+    assert receipt['correction']['stop_reason'] is None
+    assert receipt['correction']['stream_reconnects'] == reconnects
+    jsonschema.validate(receipt, api_contract.schemas()['ExecutionReceipt'])
+    assert pool.status()['active_shared_sessions'] == pool.status()['active_exec_sessions'] == 0
 
 
 @pytest.mark.parametrize('session_updates_map',[True,False],ids=['session_updates_map','canary_writers_only'])

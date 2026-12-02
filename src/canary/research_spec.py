@@ -194,8 +194,9 @@ def verify_compiled(packet: dict) -> CompiledResearch:
         raise CompileError('compiler_version', 'Unsupported compiled specification.')
     source = packet.get('source_yaml')
     resolved = compile_mapping(packet.get('resolved'))
-    # Older frozen declarations can omit the deadline and still record the former default.
-    default_seconds = 900 if resolved['resolved']['audit']['correction_seconds'] == 900 else DEFAULT_CORRECTION_SECONDS
+    # Frozen declarations that omit a deadline may still record a former default.
+    recorded_seconds = resolved['resolved']['audit']['correction_seconds']
+    default_seconds = recorded_seconds if recorded_seconds in (900, 7200) else DEFAULT_CORRECTION_SECONDS
     original = compile_mapping(_declaration(source), source=source, default_correction_seconds=default_seconds)
     if original['resolved'] != resolved['resolved'] or digest(packet.get('resolved')) != packet.get('spec_sha256'):
         raise CompileError('spec_sha256', 'Declaration, resolved settings and digest disagree.')
