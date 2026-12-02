@@ -265,11 +265,11 @@ class Supervisor:
                 if status == 'failed' and timed_out:
                     status = runs.FINALIZATION_TIMED_OUT
                 runs.register_finish(key, status, bundle, path=self.registry)
-                if staged and not timed_out and not (rc and row and row.get('resuming_finalization')):
-                    from . import finalization
-                    finalization.clear(staged)
             finally:
                 self.owned.pop(key, None)
+        if staged and not timed_out and not (rc and row and row.get('resuming_finalization')):
+            from . import finalization
+            finalization.clear(staged)
         from . import compact_bundle
         if rc == 0 and bundle and compact_bundle.exists(bundle):
             # Service-owned tool/staging receipts are working data too. Native

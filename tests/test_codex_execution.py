@@ -1100,6 +1100,7 @@ elif stall == 'correction-inputs':
     def changed_inputs(path, before, role, number, records):
         if role == 'correction':
             (workspace / 'papers/W1.txt').write_text('Synthetic unaudited replacement.')
+            (workspace / 'passages/not-audited.jsonl').write_text('Synthetic malformed record.')
             stop_here()
         return checked(path, before, role, number, records)
     correction_runtime.changed_inputs = changed_inputs
@@ -1222,10 +1223,12 @@ assert.match(statusInfo(graph.row)[2], /Validated audit round 0/);
                 with zipfile.ZipFile(io.BytesIO(archive.content)) as bundle:
                     final = json.loads(bundle.read('payload.json'))
                     assert bundle.read('papers/W1.txt') == (fixture/'papers/W1.txt').read_bytes()
+                    assert 'passages/not-audited.jsonl' not in bundle.namelist()
                 assert [claim['id'] for claim in final['claims']] == ['C2']
                 assert final['independent_audit'] == saved_audit
                 assert 'Unfinished correction output was excluded' in final['verification']['failure']
                 assert 'papers/W1.txt' in final['verification']['failure']
+                assert 'Excluded unaudited source paths: passages/not-audited.jsonl' in final['verification']['failure']
                 withheld, = final['withheld_claims']
             else:
                 assert archive.content.startswith(b'PK')

@@ -311,15 +311,17 @@ def resume_finalization(staged, workspace):
     if payload.get('verification', {}).get('version') and payload.get('independent_audit') == saved['audit']:
         manifest = engine.read(workspace/'run.json')
     else:
-        inputs = finalization.restore_sources(staged, workspace, progress)
+        restored, excluded = finalization.restore_sources(staged, workspace, progress)
         manifest = saved['manifest']
         failure = None
         stopped = None
         if phase.startswith('correction_') or (phase.startswith('audit_') and progress['round'] != progress['audit_round']):
             kind = phase.split('_', 1)[0]
-            failure = f"Finalization timed out during {phase.replace('_', ' ')}. Unfinished {kind} output was excluded"
-            if inputs:
-                failure += '. Restored audited versions of ' + ', '.join(inputs)
+            failure = f"Finalization stopped during {phase.replace('_', ' ')}. Unfinished {kind} output was excluded"
+            if restored:
+                failure += '. Restored audited versions of ' + ', '.join(restored)
+            if excluded:
+                failure += '. Excluded unaudited source paths: ' + ', '.join(excluded)
             stopped = {'kind': kind, 'round': progress['round'], 'status': 'failed',
                        'audit_round': progress['audit_round'], 'changed_inputs': []}
             manifest['verification_failure'] = failure
@@ -329,7 +331,7 @@ def resume_finalization(staged, workspace):
         engine.write(workspace/'audit-receipt.json', saved['history'][-1]['receipt'])
         engine.write(workspace/'claim-revisions.json', saved['history'])
     note = (f"Finalization resumed from validated audit round {progress['audit_round']} "
-            f"after the process deadline during {phase.replace('_', ' ')}.")
+            f"after stopping during {phase.replace('_', ' ')}.")
     payload['caveats'] = list(dict.fromkeys([*payload.get('caveats', []), note]))
     corrections.verify_final(payload)
     engine.record_verified_result(workspace, payload, manifest)

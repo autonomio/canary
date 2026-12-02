@@ -9,6 +9,7 @@ import shutil
 from .processes import finalization_marker
 
 BUNDLE_PHASES = ('quiescing', 'exporting', 'sealing', 'retaining')
+SOURCE_DIRECTORIES = ('papers', 'texts', 'passages', 'download-receipts')
 
 
 def cursor(phase, round_index=None):
@@ -74,27 +75,53 @@ def restore_sources(staged, workspace, progress):
     from .coverage_runtime import write
     from .research_bundle import file_hash
     saved = _sources(staged)
-    replacements = {}
-    for path in sorted(saved.rglob('*')):
-        if not path.is_file():
-            continue
-        relative = path.relative_to(saved)
-        target = workspace / relative
-        if not target.parent.resolve().is_relative_to(workspace.resolve()):
-            raise ValueError(f'Cannot restore audited source outside the workspace: {relative}')
-        if target.is_file() and not target.is_symlink() and file_hash(target) == file_hash(path):
-            continue
-        replacements[relative.as_posix()] = (path, target)
-    restored = sorted(set(progress.get('restored_inputs', [])) | replacements.keys())
-    if replacements:
+    frozen = {path.relative_to(saved): path for path in saved.rglob('*')}
+    replacements, unexpected = {}, set()
+    if frozen:
+        # A stopped session may have added a record that was never audited. Keep
+        # it out of the replay, including malformed files the exporter would read.
+        for name in SOURCE_DIRECTORIES:
+            directory = workspace / name
+            paths = [directory] if directory.is_symlink() or directory.is_file() else directory.rglob('*')
+            for path in paths:
+                if path.name.endswith('.finalization.tmp'):
+                    continue  # An earlier replay may have stopped while copying it.
+                relative = path.relative_to(workspace)
+                original = frozen.get(relative)
+                if original is None or path.is_symlink() or original.is_dir() != path.is_dir():
+                    unexpected.add(relative)
+        for relative, source in frozen.items():
+            if not source.is_file():
+                continue
+            target = workspace / relative
+            if target.is_dir() or target.is_symlink():
+                unexpected.add(relative)
+            parent_changed = any(parent in unexpected for parent in relative.parents)
+            if (not parent_changed and relative not in unexpected and target.is_file()
+                    and file_hash(target) == file_hash(source)):
+                continue
+            replacements[relative] = (source, target)
+    removed = sorted({path.as_posix() for path in unexpected} | set(progress.get('excluded_inputs', [])))
+    restored = sorted({path.as_posix() for path in replacements} | set(progress.get('restored_inputs', [])))
+    if unexpected or replacements:
         # Keep the exclusion record even if another deadline interrupts restoration.
-        write(_resume_path(staged), dict(progress, restored_inputs=restored))
+        write(_resume_path(staged), dict(progress, excluded_inputs=removed, restored_inputs=restored))
+        quarantine = Path(staged).with_suffix('.finalization-excluded')
+        for relative in sorted(unexpected):
+            if any(parent in unexpected for parent in relative.parents):
+                continue
+            target = quarantine / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            (workspace / relative).replace(target)
         for source, target in replacements.values():
             target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.parent.resolve().is_relative_to(workspace.resolve()):
+                raise ValueError(f'Cannot restore audited source outside the workspace: {target.name}')
             temporary = target.with_name(target.name + '.finalization.tmp')
+            temporary.unlink(missing_ok=True)
             shutil.copyfile(source, temporary)
             temporary.replace(target)
-    return restored
+    return restored, removed
 
 
 def load(staged):
@@ -121,6 +148,7 @@ def clear(staged):
     _resume_path(staged).unlink(missing_ok=True)
     for path in _checkpoints(staged):
         path.unlink(missing_ok=True)
-    for path in (_sources(staged), _sources(staged).with_suffix('.finalization-sources.tmp')):
+    for path in (_sources(staged), _sources(staged).with_suffix('.finalization-sources.tmp'),
+                 Path(staged).with_suffix('.finalization-excluded')):
         if path.is_dir():
             shutil.rmtree(path)
