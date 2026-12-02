@@ -7,7 +7,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from canary import (audit_validation, bundle_connectors, compact_bundle, corrections, coverage_export,
+from canary import (audit_validation, bundle_connectors, compact_bundle, correction_runtime, corrections, coverage_export,
     coverage_runtime as engine, research_bundle, revision_artifacts, mcp_server)
 from test_corrections import prepared, audit_for
 from test_research_bundle import api
@@ -105,6 +105,100 @@ def test_dependency_and_premise_closure_withholds_supported_dependents(tmp_path)
     # E1 serves only withheld claims and their dropped link; E2 also has a withheld premise.
     assert not final['evidence'] and [e['id'] for e in final['withheld_evidence']]==['E1','E2']
     assert 'Depends on withheld' in final['withheld_claims'][1]['reason']
+
+
+@pytest.mark.parametrize(('kind', 'statement', 'presentation_reason'), [
+    ('citation_metadata', 'The synthetic manual reports 4 units under condition A.',
+     'The inspected second edition supports the value. The recorded date belongs to the first edition.'),
+    ('citation_label', 'The synthetic manual reports 4 units under condition A.',
+     'The inspected edition supports the value. Add its edition label to the citation.'),
+    ('terminology', 'In the synthetic trial, XR-2 outperformed control by 4 units under condition A.',
+     'The comparison and scope are supported. Expand the unambiguously identified XR-2 name.'),
+    ('split', 'The synthetic manual reports 4 units under A and 6 units under B.',
+     'Each scoped result is independently supported. Split the sentence.'),
+])
+def test_open_presentation_findings_survive_final_export(api, tmp_path, monkeypatch, capsys, kind, statement, presentation_reason):
+    from canary import bundle_encoding, cli, runs
+
+    server, client, _ = api
+    workspace = tmp_path / 'presentation'
+    workspace.mkdir()
+    _, manifest = prepared(workspace, rounds=0)
+    raw = engine.read(workspace/'investigation.json')
+    claim = raw['claims'][0]
+    claim['text'] = statement
+    if kind == 'citation_metadata':
+        claim['freshness'].update(policy='historical', as_of='2010-01-01', rationale='Date of first edition.')
+    if kind == 'citation_label':
+        claim['freshness'].update(policy='historical', as_of='2026-01-01', rationale='Date of inspected edition.')
+    raw['claims'].extend([
+        dict(deepcopy(claim), id='C2', text='The result was already published in the first edition in 2010.'),
+        dict(deepcopy(claim), id='C3', text='The synthetic manual describes measuring units.'),
+    ])
+    raw['claim_links'] = [link('C1', 'C3', 'coupling')]
+    engine.write(workspace/'investigation.json', raw)
+    payload = engine.bind_payload(workspace)
+    review = audit_for(payload)
+    issue = 'presentation_' + kind
+    mixed_issue = 'source_version_mismatch' if kind == 'citation_metadata' else 'missing_scope'
+    review['claim_checks'][0].update(issue_types=[issue], reason=presentation_reason)
+    review['claim_checks'][1].update(issue_types=[issue, mixed_issue],
+        reason='The inspected source does not establish that edition or broader scope.')
+    monkeypatch.setattr(engine, 'scientific_session', lambda *args, **kwargs: (review, {}))
+    final = correction_runtime.verify(workspace, payload, manifest, 'tools', 'synthetic')
+    assert [c['id'] for c in final['claims']] == ['C1', 'C3']
+    assert final['claim_links'] == raw['claim_links']
+    withheld, = final['withheld_claims']
+    assert withheld['claim']['id'] == 'C2'
+    assert withheld['final_check']['assessment'] == 'correction_needed'
+    assert withheld['reason'] == review['claim_checks'][1]['reason']
+    assert final['independent_audit']['claim_checks'][0]['reason'] == presentation_reason
+    assert final['claims'][0]['text'] == statement
+
+    if kind == 'citation_metadata':
+        assert final['claims'][0]['freshness']['as_of'] is None
+        assert final['verification']['audit_basis']['claims'][0]['freshness']['as_of'] == '2010-01-01'
+        corrected = deepcopy(final)
+        corrected['claims'][0]['freshness']['as_of'] = '2026-01-01'
+        with pytest.raises(ValueError, match='current supported audit'):
+            corrections.verify_final(corrected)
+        amended = deepcopy(payload)
+        amended['claims'][0]['freshness']['as_of'] = '2026-01-01'
+        assert 'C1' not in {c['id'] for c in corrections.finalize(amended, final['independent_audit'], [])['claims']}
+        rechecked = corrections.finalize(amended, audit_validation.bind(amended, audit_for(amended)), [])
+        assert rechecked['claims'][0]['freshness']['as_of'] == '2026-01-01'
+    else:
+        assert final['claims'][0]['freshness'] == claim['freshness']
+
+    engine.write(workspace/'run.json', dict(manifest, status='complete', answered=True))
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    runs.register_start('presentation', 'Synthetic presentation', '', kind='question', bundle=str(workspace),
+                        status='done', path=server.RequestHandlerClass.supervisor.registry)
+
+    contract = client.get('/openapi.json').raise_for_status().json()
+    response = client.get('/api/runs/presentation/research').raise_for_status().json()
+    jsonschema.validate(response, mcp_server.tool_catalog(contract)['canary_research']['tool'].outputSchema)
+    graph = response['research']['answer']
+    check = graph['source_checks'][0]
+    assert (check['assessment'], check['issue_types'], check['reason']) == ('supported', [issue], presentation_reason)
+    assert graph['claims'][0]['freshness'] == final['claims'][0]['freshness']
+    assert check['passage_ids'] == ['W1-p0001']
+    markdown = (workspace/'answer.md').read_text(encoding='utf-8')
+    assert 'Open presentation findings' in markdown and presentation_reason in markdown
+    assert cli.main(['bundle', 'presentation', '--port', str(server.server_port)]) == 0
+    assert json.loads(capsys.readouterr().out)['research']['answer']['source_checks'][0] == check
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    exported = bundle_encoding.expand(client.get(f'/api/runs/presentation/exports/{connector}').raise_for_status().json())
+    metadata = exported['method_metadata']['claim_metadata']['c1']
+    assert metadata['final_check']['issue_types'] == [issue]
+    assert metadata['freshness'] == graph['claims'][0]['freshness']
+    run_dashboard(tmp_path, graph, """
+const panel = sourceCheckHtml(graph, graph.claims[0]);
+assert.match(panel, /Supported · presentation findings open/);
+assert.ok(panel.includes(graph.source_checks[0].reason));
+assert.match(withheldClaimsHtml(graph), /C2/);
+""")
 
 
 @pytest.mark.parametrize('case', ['retained', 'withheld', 'unrecorded'])
