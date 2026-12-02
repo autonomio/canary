@@ -783,10 +783,25 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
     ('unbound_summary', 'executive summary paragraph without claim IDs'),
     ('gap', 'the final response omitted gap G1'),
 ])
-def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_history(native, omission, expected_note):
+def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_history(native, monkeypatch, omission, expected_note):
+    import io
+    from types import SimpleNamespace
+    import zipfile
     from test_corrections import prepared, response, audit_for
-    from canary import corrections, compact_bundle
+    from canary import bundle_encoding, compact_bundle, corrections
+
     pool,home,root=native
+    offset = 0
+    seal = pool.seal_correction
+
+    def seal_after_seventy_minutes(correction):
+        nonlocal offset
+        offset = 4200
+        return seal(correction)
+
+    # Advance only the execution clock when the synthetic correction finishes.
+    monkeypatch.setattr(codex_execution, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + offset))
+    monkeypatch.setattr(pool, 'seal_correction', seal_after_seventy_minutes)
     fixture=root/'fixture';fixture.mkdir();payload,_=prepared(fixture,rounds=1)
     raw=json.loads((fixture/'investigation.json').read_text())
     corrected=response(payload)
@@ -823,6 +838,15 @@ def test_actual_api_worker_runs_research_correction_fresh_audit_and_retains_hist
             graph=result['research']['answer']
             assert graph['verification']['failure'] is None,(row,result)
             assert graph['verification']['correction_rounds']==1
+            contents = client.get(f'/api/runs/{key}/bundle/archive').raise_for_status().content
+            with zipfile.ZipFile(io.BytesIO(contents)) as archive:
+                saved = bundle_encoding.expand(json.loads(archive.read(compact_bundle.NAME)))
+            exported = saved['method_metadata']['canary_view']['answer']
+            assert exported['verification'].get('stopped') is None
+            [correction] = [r for r in exported['claim_revisions'] if r['kind'] == 'correction']
+            receipt = correction['receipt']
+            assert receipt['exit_code'] == 0 and not receipt['timed_out']
+            assert receipt['correction']['stop_reason'] is None
             assert graph['claims'][0]['text'].startswith('Revised')
             assert graph['source_checks'][0]['assessment']=='supported'
             assert graph['claim_revisions'][0]['investigation']==raw
@@ -1269,6 +1293,7 @@ assert.match(coverageTokenHtml(graph),/Canary stopped the shared native server/)
                 exported = json.loads(archive.read('answer.json'))
             assert [c['id'] for c in exported['claims']] == ['C2']
             assert exported['verification']['stopped'] == graph['verification']['stopped']
+            assert exported['verification']['failure'] == graph['verification']['failure']
             run_dashboard(root, graph, """
 assert.match(verificationHtml(graph),/Only claims audit round 0 passed/);
 assert.ok(verificationHtml(graph).includes(graph.verification.failure));

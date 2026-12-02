@@ -64,7 +64,8 @@ def compile_research(source: str) -> CompiledResearch:
     return compile_mapping(_declaration(source), source=source)
 
 
-def compile_mapping(draft, *, source: str | None = None) -> CompiledResearch:
+def compile_mapping(draft, *, source: str | None = None,
+                    default_correction_seconds: int = DEFAULT_CORRECTION_SECONDS) -> CompiledResearch:
     def block(value, allowed, path):
         if not isinstance(value, dict):
             raise CompileError(path, 'Expected an object.')
@@ -134,7 +135,7 @@ def compile_mapping(draft, *, source: str | None = None) -> CompiledResearch:
     rounds = audit.get('max_correction_rounds', 3)
     if type(rounds) is not int or rounds < 0:
         raise CompileError('audit.max_correction_rounds', 'Expected a nonnegative integer.')
-    correction_seconds = audit.get('correction_seconds', DEFAULT_CORRECTION_SECONDS)
+    correction_seconds = audit.get('correction_seconds', default_correction_seconds)
     if type(correction_seconds) is not int or not 1 <= correction_seconds <= MAX_CORRECTION_SECONDS:
         raise CompileError('audit.correction_seconds', f'Expected an integer from 1 to {MAX_CORRECTION_SECONDS} seconds.')
     resolved = {'version': 1, 'question': question.strip(),
@@ -191,8 +192,11 @@ def verify_compiled(packet: dict) -> CompiledResearch:
     """Verify a frozen specification rather than replacing it with today's defaults."""
     if not isinstance(packet, dict) or packet.get('compiler_version') != 1:
         raise CompileError('compiler_version', 'Unsupported compiled specification.')
-    original = compile_research(packet.get('source_yaml'))
+    source = packet.get('source_yaml')
     resolved = compile_mapping(packet.get('resolved'))
+    # Older frozen declarations can omit the deadline and still record the former default.
+    default_seconds = 900 if resolved['resolved']['audit']['correction_seconds'] == 900 else DEFAULT_CORRECTION_SECONDS
+    original = compile_mapping(_declaration(source), source=source, default_correction_seconds=default_seconds)
     if original['resolved'] != resolved['resolved'] or digest(packet.get('resolved')) != packet.get('spec_sha256'):
         raise CompileError('spec_sha256', 'Declaration, resolved settings and digest disagree.')
     return original

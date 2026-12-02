@@ -39,7 +39,8 @@ function openQuestions({ mobile = false, storage = new Map(), href = "http://loc
   form.reset = () => { question.value = ""; };
   elements.get("f-target").value = "50";
   elements.get("f-corrections").value = "3";
-  elements.get("f-correction-seconds").value = "900";
+  const [, max, defaultValue] = markup.match(/id="f-correction-seconds"[^>]+max="(\d+)"[^>]+value="(\d+)"/);
+  Object.assign(elements.get("f-correction-seconds"), { max, defaultValue, value: defaultValue });
   const dialog = elements.get("launch-dialog");
   dialog.showModal = () => { dialog.open = true; };
   dialog.close = () => { dialog.open = false; dialog.listeners.get("close")(); };
@@ -104,7 +105,7 @@ const service = { source_configuration: { local_text: true, epo: true }, pdf_ext
 const compiled = {
   source_yaml: 'question: What changes in lake water?\n',
   resolved: { research: { model: "research-model", effort: "xhigh" },
-    audit: { model: "audit-model", effort: "xhigh", max_correction_rounds: 3 },
+    audit: { model: "audit-model", effort: "xhigh", max_correction_rounds: 3, correction_seconds: 7200 },
     retrieval: { corpus: "fresh", selection: "coverage", target_papers: 50 } },
 };
 
@@ -233,7 +234,10 @@ test("editing the next draft during post-submit history refresh keeps the compos
   form.listeners.get("input")({ target: question });
   form.listeners.get("submit")({ preventDefault() {} });
   await respond(200, service, "/api/status");
-  await respond(200, compiled, "/api/runs/compile", "POST");
+  assert.equal(elements.get("f-correction-seconds").value, "7200");
+  const preview = await respond(200, compiled, "/api/runs/compile", "POST");
+  assert.deepEqual(preview.spec, { question: question.value });
+  assert.match(elements.get("launch-plan").innerHTML, /7200 seconds per round/);
   const submit = elements.get("launch-next").listeners.get("click")();
   await respond(201, { key: "lake" }, "/api/runs", "POST");
   assert.equal(question.value, "");
@@ -252,7 +256,8 @@ test("the launch dialog validates exact limits and context before submitting the
   elements.get("f-q").value = "What changes in lake water?";
   elements.get("f-target").value = "32";
   elements.get("f-corrections").value = "2";
-  elements.get("f-correction-seconds").value = "120";
+  assert.equal(elements.get("f-correction-seconds").max, "10800");
+  elements.get("f-correction-seconds").value = "10800";
   elements.get("f-selection").value = "citation_graph";
   elements.get("f-research-state").value = '{"reviewed_papers":[]}';
   elements.get("f-continue-research").checked = true;
@@ -261,15 +266,15 @@ test("the launch dialog validates exact limits and context before submitting the
   assert.equal(start.disabled, true);
   await respond(200, service, "/api/status");
   const resolved = { ...compiled.resolved, retrieval: { ...compiled.resolved.retrieval,
-    selection: "citation_graph", target_papers: 32 }, audit: { ...compiled.resolved.audit, max_correction_rounds: 2, correction_seconds: 120 } };
+    selection: "citation_graph", target_papers: 32 }, audit: { ...compiled.resolved.audit, max_correction_rounds: 2, correction_seconds: 10800 } };
   const preview = await respond(200, { ...compiled, resolved }, "/api/runs/compile", "POST");
   assert.deepEqual(preview.spec, {
     question: "What changes in lake water?",
     retrieval: { selection: "citation_graph", target_papers: 32 },
-    audit: { max_correction_rounds: 2, correction_seconds: 120 }, research_state: { reviewed_papers: [] }, continue_research: true,
+    audit: { max_correction_rounds: 2, correction_seconds: 10800 }, research_state: { reviewed_papers: [] }, continue_research: true,
   });
   assert.match(elements.get("launch-plan").innerHTML, /Citation-guided/);
-  assert.match(elements.get("launch-plan").innerHTML, /120 seconds per round/);
+  assert.match(elements.get("launch-plan").innerHTML, /10800 seconds per round/);
   assert.equal(requests.length, 0);
   assert.equal(start.disabled, false);
   const submission = start.listeners.get("click")();
