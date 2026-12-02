@@ -1317,6 +1317,7 @@ def _raise_correction_stop(workspace, role, status):
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
                         review=None, correction=None, prior=None):
+    prior = prior or {}
     session = None
     directory = workspace if round_index is None else workspace / "rounds" / f"{round_index:03d}"
     directory.mkdir(parents=True, exist_ok=True)
