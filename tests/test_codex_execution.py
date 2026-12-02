@@ -1022,9 +1022,10 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
 
 
 
-def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_sources(native, monkeypatch):
+@pytest.mark.parametrize('reworded', [False, True], ids=['unchanged-claim', 'reworded-claim'])
+def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_sources(native, monkeypatch, reworded):
     from copy import deepcopy
-    from canary import mcp_server
+    from canary import bundle_connectors, bundle_encoding, mcp_server
     from test_corrections import audit_for, response, two_claims
 
     pool, home, root = native
@@ -1032,11 +1033,24 @@ def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_so
     monkeypatch.setattr(engine, 'CAPACITY_PAUSE_BOUND_SECONDS', .03)
     fixture = root/'fixture'
     fixture.mkdir()
-    payload, _, flagged = two_claims(fixture, rounds=3)
+    two_claims(fixture, rounds=3)
+    raw = engine.read(fixture/'investigation.json')
+    raw['claims'].append(dict(raw['claims'][1], id='C3', text='A dependent synthetic finding.'))
+    raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C1', 'to_claim_id': 'C3',
+        'kind': 'dependency', 'spec': 'structural:moderate:outward', 'reason': 'C3 uses C1 as a premise.',
+        'uncertainty': raw['claims'][0]['uncertainty'], 'evidence_ids': ['E1']}]
+    kept = {'text': 'A summary of the independent finding.', 'claim_ids': ['C2']}
+    omitted = {'text': 'A summary of the premise and dependent finding.', 'claim_ids': ['C1', 'C3']}
+    raw['executive_summary'] = [kept, omitted]
+    engine.write(fixture/'investigation.json', raw)
+    payload = engine.bind_payload(fixture)
+    flagged = audit_for(payload)
+    flagged['claim_checks'][0].update(assessment='correction_needed', issue_types=['missing_scope'])
     fourth_audit = deepcopy(flagged)
     fourth_audit['claim_checks'][0]['reason'] = 'Synthetic C1 leaves out the study population.'
-    raw = engine.read(fixture/'investigation.json')
-    dispute, repair = response(payload, 'dispute'), response(payload)
+    dispute = response(payload, 'dispute')
+    repair = response(payload, 'revise' if reworded else 'dispute')
+    repair['investigation']['executive_summary'] = [kept]
     names = ('investigation.json', 'question-plan.json', 'selection.json', 'reviewed-papers.json',
              'papers/W1.txt', 'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
     engine.write(home/'scripted.json', {
@@ -1071,8 +1085,11 @@ def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_so
             assert result['bundle']['execution']['status'] == 'partial'
             assert 'retention' not in result['bundle']
             assert [c['id'] for c in graph['claims']] == ['C2']
-            [withheld] = graph['withheld_claims']
+            assert graph['executive_summary'] == [kept]
+            assert not graph['claim_links']
+            withheld, dependent = graph['withheld_claims']
             assert withheld['claim']['id'] == 'C1'
+            assert dependent['claim']['id'] == 'C3'
             assert withheld['final_check']['assessment'] == 'correction_needed'
             assert 'leaves out the study population' in withheld['reason']
             markdown = client.get(run+'/bundle/artifacts/answer.md').raise_for_status().text
@@ -1101,21 +1118,42 @@ assert.match(withheldClaimsHtml(graph), /leaves out the study population/);
             assert (paused['capacity_hold']['role'], paused['capacity_hold']['round']) == ('correction', 4)
             paused_answer = client.get(child+'/research').raise_for_status().json()['research']['answer']
             assert [c['id'] for c in paused_answer['claims']] == ['C2']
-            assert [r['claim']['id'] for r in paused_answer['withheld_claims']] == ['C1']
+            assert [r['claim']['id'] for r in paused_answer['withheld_claims']] == ['C1', 'C3']
+            assert paused_answer['executive_summary'] == [kept]
             paused_receipt = client.get(child+'/bundle/artifacts/rounds/004/correction-receipt.json').raise_for_status().json()
             client.post(child+'/resume', json={}).raise_for_status()
             finished(child)
-            updated = client.get(child+'/research').raise_for_status().json()['research']['answer']
+            research = client.get(child+'/research').raise_for_status().json()
+            jsonschema.validate(research, tools['canary_research']['tool'].outputSchema)
+            updated = research['research']['answer']
             assert updated['verification']['failure'] is None, updated['verification']
             assert updated['verification']['continued_from'] == {'key': key, 'audit_round': 3}
             assert 'pending_correction' not in updated['verification']
-            assert [c['id'] for c in updated['claims']] == ['C1', 'C2']
+            assert [c['id'] for c in updated['claims']] == ['C1', 'C2', 'C3']
             assert updated['claims'][0]['text'] == repair['investigation']['claims'][0]['text']
             assert not updated['withheld_claims']
+            assert updated['claim_links'] == raw['claim_links']
+            expected = [kept] if reworded else [kept, omitted]
+            assert updated['executive_summary'] == expected
+            notes = updated['verification']['summary_notes']
+            assert any('Checkpoint summary paragraph 2 (audit round 3)' in note
+                       and ('C1' if reworded else 'restored after audit round 4') in note for note in notes)
+            connector = next(iter(bundle_connectors.EXPORTERS))
+            exported = bundle_encoding.expand(client.get(f'{child}/exports/{connector}').raise_for_status().json())
+            assert exported['result']['summary'] == '\n\n'.join(row['text'] for row in expected)
+            assert all(note in exported['result']['limitations'] for note in notes)
+            run_dashboard(root, updated, """
+const html=answerHtml({status:'complete'}, {answer:graph});
+assert.match(html, /aria-label="Summary audit notes"/);
+for (const note of graph.verification.summary_notes) assert.ok(html.includes(note));
+for (const paragraph of graph.executive_summary) assert.ok(html.includes(paragraph.text));
+""")
             rounds = updated['claim_revisions']
             assert [(r['kind'], r['round']) for r in rounds[-2:]] == [('correction', 4), ('audit', 4)]
+            assert rounds[-2]['investigation']['executive_summary'] == [kept]
+            assert rounds[-2]['payload']['executive_summary'] == expected
             checks = rounds[-1]['audit']['claim_checks']
-            assert checks[0]['statement_sha256'] != withheld['final_check']['statement_sha256']
+            assert (checks[0]['statement_sha256'] != withheld['final_check']['statement_sha256']) == reworded
             assert rounds[-1]['receipt']['thread_id'] != rounds[-2]['receipt']['thread_id']
             assert rounds[-2]['receipt']['thread_id'] == paused_receipt['thread_id']
             assert client.get(run+'/research').raise_for_status().json()['research']['answer'] == graph
@@ -1224,8 +1262,17 @@ assert.ok(coverageTokenHtml(graph).includes('rounds/001/correction-work'));
         server.shutdown();server.server_close();thread.join(5)
 
 
-@pytest.mark.parametrize('completion', ['clarification', 'unused_evidence', 'referenced_evidence'])
-def test_actual_api_worker_accepts_final_clarification_and_repaired_evidence(native, completion):
+@pytest.mark.parametrize('completion, omission', [
+    ('clarification', None),
+    ('unused_evidence', None),
+    ('referenced_evidence', None),
+    ('repaired_summary', None),
+    ('dropped_claim', 'claim C2'),
+    ('dropped_result_reference', 'reference links on study result SR1'),
+    ('dropped_result_passage', 'passage links on study result SR1 field value'),
+    ('dropped_result_field', 'passage links on study result SR1 field value'),
+])
+def test_actual_api_worker_selects_complete_research_for_audit(native, completion, omission):
     from copy import deepcopy
     from test_corrections import prepared, audit_for
 
@@ -1238,10 +1285,31 @@ def test_actual_api_worker_accepts_final_clarification_and_repaired_evidence(nat
     if completion == 'clarification':
         final.update(executive_summary=[], claims=[], evidence=[], gaps=[], residue=[],
                      clarification={'question': 'Which measure?', 'reason': 'The measure is unspecified.'})
-    else:
+    elif completion in ('unused_evidence', 'referenced_evidence'):
         draft['evidence'].append(dict(draft['evidence'][0], id='E2', passage_ids=[]))
         if completion == 'referenced_evidence':
             draft['claims'][0]['evidence_ids'].append('E2')
+    elif completion in ('repaired_summary', 'dropped_claim'):
+        draft['executive_summary'][0]['claim_ids'] = []
+        if omission:
+            draft['claims'].append(dict(draft['claims'][0], id='C2', text='A second synthetic source record.'))
+    else:
+        result_schema = engine.protocol.investigation_schema()['properties']['study_results']['items']
+        fields = dict.fromkeys(result_schema['properties']['fields']['properties'])
+        fields['value'] = {'text': 'Synthetic result.', 'passage_ids': ['W1-p0001']}
+        draft['study_results'] = [{'id': 'SR1', 'reference_ids': ['W1'], 'result_type': 'qualitative',
+                                  'fields': fields, 'version_or_cohort_note': '', 'study_id': None,
+                                  'outcome': None, 'outcome_result': None}]
+        draft['claims'][0]['study_result_ids'] = ['SR1']
+        final = deepcopy(draft)
+        if completion == 'dropped_result_reference':
+            final['study_results'][0]['reference_ids'] = []
+        elif completion == 'dropped_result_passage':
+            final['study_results'][0]['fields']['value']['passage_ids'] = []
+        else:
+            final['study_results'][0]['fields']['value'] = None
+    if omission:
+        payload = engine.bind_payload(fixture, investigation=draft)
     for record in (draft, final):
         jsonschema.validate(record, engine.protocol.investigation_schema())
     names = ('question-plan.json', 'selection.json', 'reviewed-papers.json', 'papers/W1.txt',
@@ -1267,9 +1335,15 @@ def test_actual_api_worker_accepts_final_clarification_and_repaired_evidence(nat
             eventually(lambda: not client.get('/api/runs/' + key).json().get('live', True), timeout=25)
             result = client.get('/api/runs/' + key + '/bundle').raise_for_status().json()
             graph = result['research']['answer']
-            for name, expected in [('investigation.json', final), ('research-saved-investigation.json', draft)]:
+            saved_name = 'investigation.json' if omission else 'research-saved-investigation.json'
+            final_name = 'research-response.json' if omission else 'investigation.json'
+            for name, expected in [(saved_name, draft), (final_name, final)]:
                 assert client.get(f'/api/runs/{key}/bundle/artifacts/{name}').raise_for_status().json() == expected
-            assert 'used the final research response' in result['research']['profile']['roles']['research']['research_output_note']
+            note = result['research']['profile']['roles']['research']['research_output_note']
+            if omission:
+                assert f'used the saved investigation because the final response omitted {omission}' in note
+            else:
+                assert 'used the final research response' in note
             if completion == 'clarification':
                 assert result['research']['run']['status'] == 'needs_clarification'
                 assert graph['audit']['status'] == 'not_run' and not graph['claims']
@@ -1277,14 +1351,27 @@ def test_actual_api_worker_accepts_final_clarification_and_repaired_evidence(nat
                 expected_text = 'Clarification needed'
             else:
                 assert graph['verification']['failure'] is None
-                assert graph['claims'][0]['id'] == 'C1' and not graph['withheld_claims']
+                subject = draft if omission else final
+                assert [claim['id'] for claim in graph['claims']] == [claim['id'] for claim in subject['claims']]
+                assert not graph['withheld_claims']
                 assert graph['source_checks'][0]['assessment'] == 'supported'
-                assert not graph['claim_revisions'][0]['payload']['mechanical_audit']['claim_blocking_issues']
-                expected_text = 'contained evidence without passage IDs E2'
-            run_dashboard(root, result['research'], """
-const html=answerHtml(graph.run,graph);
-assert.ok(html.includes(""" + json.dumps(expected_text) + """));
-assert.match(html,/Canary used the final research response/);
+                research = graph['claim_revisions'][0]
+                assert research['investigation'] == subject
+                assert not research['payload']['mechanical_audit']['claim_blocking_issues']
+                if completion == 'dropped_claim':
+                    assert not graph['executive_summary']
+                    assert 'lacks valid claim IDs' in graph['verification']['summary_notes'][0]
+                if completion in ('repaired_summary', 'dropped_claim'):
+                    expected_text = 'executive summary paragraph without claim IDs'
+                else:
+                    expected_text = omission or 'contained evidence without passage IDs E2'
+            run_dashboard(root, dict(result['research'], compiled_bundle=result['bundle'], key=key,
+                                     expected_text=expected_text, saved_name=saved_name), r"""
+const html=answerHtml({...graph.run,key:graph.key},graph);
+assert.ok(html.includes(graph.expected_text), graph.expected_text);
+const artifacts=`/api/runs/${encodeURIComponent(graph.key)}/bundle/artifacts/`;
+assert.ok(html.includes(artifacts+graph.saved_name));
+assert.ok(html.includes(artifacts+'research-response.json'));
 """)
     finally:
         server.shutdown()

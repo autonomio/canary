@@ -286,8 +286,8 @@ def schemas():
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
             'summary_notes':dict(arr(S),
-                description='Summary paragraph omissions by recorded position and audit round, fallback provenance, '
-                    'or the reason the answer is pending.'),
+                description='Summary paragraph omissions by recorded position and audit round, the provenance of '
+                    'restored paragraphs, or the reason the answer is pending.'),
             'pending_correction':dict(obj({'round_limit':I,'audit_round':I,'claim_ids':arr(S)},
                 ['round_limit','audit_round','claim_ids']),
                 description='Correction targets still outstanding when this pass used its saved round allowance. '
@@ -309,6 +309,8 @@ def schemas():
         'WithheldClaim':obj({'evidence':arr(O),'claim':ref('RecordedClaim'),'status':S,'reason':S,'final_check':O}, ['claim','status','reason'],closed=False),
         'ClaimRevision':obj({'round':I,'kind':{'enum':['research','audit','correction']},
             'investigation':O,'payload':O,'audit':O,'responses':arr(O),
+            'summary_carryover':obj({'audit_round':I,'added':arr(obj({'checkpoint_paragraph':I,'audit_paragraph':I},
+                ['checkpoint_paragraph','audit_paragraph'])),'omitted':arr(S)}, ['audit_round','added','omitted']),
             'receipt':obj({field:receipt['properties'][field]
                 for field in ('startup_error', 'resume_error', 'stream_resumes')},closed=False),
             'status':S,'failure':S,'claim_ids':arr(S),'response_text':nullable(S),
