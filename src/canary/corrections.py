@@ -272,6 +272,13 @@ def listed(paths, shown=5):
     return ', '.join(paths[:shown]) + (f' and {len(paths) - shown} more' if len(paths) > shown else '')
 
 
+def pending_correction_text(pending):
+    ids = ', '.join(pending['claim_ids'])
+    return (f"Correction round limit reached ({pending['round_limit']}). "
+            f"Pending claim IDs from audit round {pending['audit_round']}: {ids}. "
+            "They remain withheld with their last findings until cleared by an independent audit.")
+
+
 def stopped_text(verification):
     """How a stopped verification left the claims, as reports and exports state it."""
     stopped = verification.get('stopped')
@@ -282,9 +289,10 @@ def stopped_text(verification):
             f"Only claims audit round {stopped['audit_round']} passed, unchanged since, stay active; every other claim was withheld.")
     if changed:
         if stopped.get('inputs_restored'):
-            kept = f"It changed protected inputs ({', '.join(changed)}). Canary restored them and rejected the round. " + kept
+            kept = (f"Protected inputs changed ({', '.join(changed)}). The writer is unverified. "
+                    'Canary restored them and rejected the round. ' + kept)
         else:
-            kept = "It changed protected inputs (" + listed(changed) + "), so every claim was withheld."
+            kept = f"Protected inputs changed ({listed(changed)}). The writer is unverified. Every claim was withheld."
     return (f"Verification stopped: {verification['failure']}. {stopped['kind'].capitalize()} round {stopped['round']} "
             f"did not finish. {kept} Working sources are kept.")
 
@@ -296,6 +304,64 @@ def problem(payload, audit, response):
     except ValueError as error:
         return str(error)
     return None
+
+
+def supported_summary(subject, supported, round_index):
+    """Project paragraphs individually and record their positions in the original summary."""
+    kept, notes = [], []
+    rows = subject.get('executive_summary')
+    for index, row in enumerate(rows if isinstance(rows, list) else [], 1):
+        text = row.get('text') if isinstance(row, dict) else None
+        ids = row.get('claim_ids') if isinstance(row, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            reason = 'No paragraph text was recorded.'
+        elif not isinstance(ids, list) or not ids or any(not isinstance(i, str) for i in ids):
+            reason = 'The paragraph lacks valid claim IDs.'
+        elif missing := list(dict.fromkeys(i for i in ids if i not in supported)):
+            reason = f"Claims {', '.join(missing)} lack unchanged support for this paragraph."
+        else:
+            kept.append(row)
+            continue
+        location = f' (audit round {round_index})' if round_index is not None else ''
+        notes.append(f'Summary paragraph {index}{location} omitted. {reason}')
+    return kept, notes
+
+
+def project_summary(payload, audit, history, active):
+    """Prefer the final completed audit's subject, then eligible prose from an earlier audit."""
+    subjects = {r['round']: r['payload'] for r in history
+                if r['kind'] in ('research', 'correction') and isinstance(r.get('payload'), dict)}
+    audits = [(r['round'], r['audit']) for r in reversed(history)
+              if r['kind'] == 'audit' and isinstance(r.get('audit'), dict)]
+    final_round = next((number for number, reviewed in audits if reviewed == audit), None)
+    current = {c['id']: c for c in payload.get('claims', []) if c['id'] in active}
+
+    def unchanged(subject):
+        return {c['id']: c for c in subject.get('claims', []) if current.get(c['id']) == c}
+
+    subject = subjects.get(final_round, payload)
+    paragraphs, notes = supported_summary(subject, unchanged(subject), final_round)
+    if paragraphs:
+        return paragraphs, notes
+    if current and final_round is not None:
+        for number, earlier in audits:
+            if number >= final_round or number not in subjects:
+                continue
+            subject = subjects[number]
+            candidates = unchanged(subject)
+            if earlier.get('snapshot_sha256') != audit_validation.snapshot(subject):
+                continue
+            flagged = set(targets(subject, earlier))
+            supported = {check['claim_id'] for check in earlier['claim_checks']
+                         if check['claim_id'] in candidates and check['claim_id'] not in flagged
+                         and audit_validation.current(subject, candidates[check['claim_id']], check)}
+            paragraphs, omitted = supported_summary(subject, supported, number)
+            notes.extend(omitted)
+            if paragraphs:
+                notes.append(f'Using summary paragraphs from audit round {number} whose linked claims remain supported.')
+                return paragraphs, notes
+    notes.append('Answer pending. No summary paragraph rests only on supported claims.')
+    return [], notes
 
 
 def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=None):
@@ -372,8 +438,10 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     final['study_results'] = projected_results(payload, active, withdrawn)
     final['withheld_study_results'] = [r for r in payload.get('study_results', []) if r not in final['study_results']]
     active_evidence = {e['id'] for e in final['evidence']}
-    final['executive_summary'] = [s for s in final.get('executive_summary', [])
-        if s.get('claim_ids') and set(s['claim_ids']) <= active]
+    summary, notes = project_summary(payload, audit, history, active)
+    final['executive_summary'] = deepcopy(summary)
+    if notes:
+        final['verification']['summary_notes'] = notes
     for name in ('contradictions', 'gaps', 'residue'):
         for record in final.get(name, []):
             removed = [i for i in record.get('claim_ids', []) if i not in active]

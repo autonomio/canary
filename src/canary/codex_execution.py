@@ -22,9 +22,22 @@ CORRECTION_STOP_GRACE_SECONDS = 5
 
 SHARED = 'shared_codex_app_server'
 LEGACY = 'codex_exec'
+NativeBackend = Literal['shared_codex_app_server', 'codex_exec']
 FALLBACK = ('Personal Codex configuration requires --ignore-user-config, which app-server '
             'does not support. This session uses isolated codex exec.')
+VERIFICATION_PROFILE = 'canary-verification'
 
+
+def verification_filesystem(output_directory):
+    return {':root': 'read', str(output_directory): 'write'}
+
+
+def verification_cli_options(output_directory):
+    filesystem = ', '.join(f'{json.dumps(path, ensure_ascii=False)} = "{mode}"'
+                           for path, mode in verification_filesystem(output_directory).items())
+    return ['-c', f'default_permissions="{VERIFICATION_PROFILE}"',
+            '-c', f'permissions.{VERIFICATION_PROFILE}={{filesystem={{{filesystem}}}, network={{enabled=true}}}}',
+            '-c', 'approval_policy="never"']
 
 class ScientificRole(TypedDict):
     role: Literal['research', 'audit', 'correction']
@@ -86,6 +99,22 @@ class ResponseRetry(TypedDict):
     resumed: bool
 
 
+class CompletionRetry(TypedDict):
+    role: str
+    problem: str
+    rejected_at: str
+    rejected_completion_sha256: str
+    resumed: bool
+
+
+class CompletionCheck(TypedDict, total=False):
+    file: str
+    kind: Literal['receipt', 'response'] | None
+    sha256: str | None
+    problem: str | None
+    retry: CompletionRetry
+
+
 # Keep reconnect_limit readable in historical correction receipts.
 CorrectionStop = Literal['deadline', 'interrupted', 'reconnect_limit']
 
@@ -124,8 +153,32 @@ class ExecutionCleanup(TypedDict, total=False):
     shared_server_stopped: bool
 
 
+ContinuationFailure = Literal['continuation_backend_unrecorded', 'continuation_isolation_conflict',
+                              'continuation_profile_mismatch', 'continuation_unavailable']
+
+
+class CorrectionStartupDiagnostic(TypedDict):
+    code: ContinuationFailure
+    backend: NativeBackend | None
+    message: str
+
+
+class ContinuationError(AuthError):
+    def __init__(self, code: ContinuationFailure, backend):
+        messages = {
+            'continuation_backend_unrecorded': 'The original research receipt does not identify a supported native backend.',
+            'continuation_isolation_conflict': 'The original shared Codex backend no longer satisfies the active isolation policy.',
+            'continuation_profile_mismatch': 'Research continuation must preserve the original model, effort and workspace.',
+            'continuation_unavailable': 'Canary could not reopen the original native research session.',
+        }
+        super().__init__(messages[code], code, 503 if code == 'continuation_unavailable' else 409)
+        self.diagnostic: CorrectionStartupDiagnostic = {
+            'code': code, 'backend': backend if backend in (SHARED, LEGACY) else None, 'message': messages[code],
+        }
+
+
 class ExecutionReceipt(TypedDict, total=False):
-    backend: Literal['shared_codex_app_server', 'codex_exec']
+    backend: NativeBackend
     fallback_reason: str | None
     cli_version: str
     thread_id: str | None
@@ -142,6 +195,7 @@ class ExecutionReceipt(TypedDict, total=False):
     capacity_exhaustions: list[CapacityHold]
     stream_resumes: list[StreamResume]
     response_retry: ResponseRetry | None
+    completion: CompletionCheck
     correction: CorrectionStatus
     research_output_note: str
     turn_usage: list[dict]
@@ -150,6 +204,8 @@ class ExecutionReceipt(TypedDict, total=False):
     cleanup: ExecutionCleanup
     subagents_enabled: bool
     configuration_policy: str
+    writable_output_directory: str
+    startup_error: CorrectionStartupDiagnostic
 
 
 class CodexExecution:
@@ -174,7 +230,7 @@ class CodexExecution:
                     'active_shared_sessions': sum(s.backend == SHARED for s in self.sessions.values()),
                     'active_exec_sessions': sum(s.backend == LEGACY for s in self.sessions.values())}
 
-    def open(self, key, role, workspace, model, effort, shape, output, stderr, command, environment=None, *, resume_thread_id=None, expected_backend=None, resume_archived=True, replacing=None):
+    def open(self, key, role, workspace, model, effort, shape, output, stderr, command, environment=None, *, resume_thread_id=None, expected_backend=None, resume_archived=True, replacing=None, writable_output_directory=None):
         with self.lock:
             correction = self.corrections.get(key) if role == 'correction' else None
         stop = correction.stopped if correction is not None else None
@@ -182,16 +238,22 @@ class CodexExecution:
         generation = self.auth.proc
         executable = context['CANARY_CODEX_EXECUTABLE']
         store = context['CANARY_CODEX_CREDENTIALS_STORE']
-        config = self.auth._rpc('config/read', {'includeLayers': True, 'cwd': str(workspace)},
-                                generation=generation, stop=stop)
-        # Native exec can omit the entire personal config layer. App-server 0.162
-        # cannot: overriding selected keys would leave other scientific inputs live.
-        layers = config.get('layers')
-        shared = isinstance(layers, list) and all(
-            layer.get('disabledReason') or (isinstance(layer.get('config'), dict) and
-            (layer.get('name', {}).get('type') != 'user' or
-             not (set(layer['config']) - {'cli_auth_credentials_store'})))
-            for layer in layers)
+        if (resume_thread_id or expected_backend is not None) and expected_backend not in (SHARED, LEGACY):
+            raise ContinuationError('continuation_backend_unrecorded', expected_backend)
+        # A recorded exec continuation already isolates itself from the personal layer.
+        shared = False
+        if expected_backend != LEGACY:
+            config = self.auth._rpc('config/read', {'includeLayers': True, 'cwd': str(workspace)},
+                                    generation=generation, stop=stop)
+            # Only exec can omit the entire personal configuration layer.
+            layers = config.get('layers')
+            shared = isinstance(layers, list) and all(
+                layer.get('disabledReason') or (isinstance(layer.get('config'), dict) and
+                (layer.get('name', {}).get('type') != 'user' or
+                 not (set(layer['config']) - {'cli_auth_credentials_store'})))
+                for layer in layers)
+            if expected_backend == SHARED and not shared:
+                raise ContinuationError('continuation_isolation_conflict', expected_backend)
         with self.lock:
             if self.closing:
                 raise RuntimeError('The API-owned execution runtime is stopping')
@@ -207,9 +269,7 @@ class CodexExecution:
                 self.version = subprocess.run([executable, '--version'], capture_output=True,
                     text=True, check=True, timeout=5).stdout.strip()
             session = Session(self, key, role, workspace, model, effort, shape, output,
-                              stderr, command, shared, generation, store, environment or {})
-            if expected_backend is not None and session.backend != expected_backend:
-                raise RuntimeError('Research continuation cannot change its native execution backend')
+                              stderr, command, shared, generation, store, environment or {}, writable_output_directory)
             session.correction = correction
             session.resume_thread_id = resume_thread_id
             session.resume_archived = resume_archived
@@ -315,13 +375,14 @@ class CodexExecution:
 
 class Session:
     def __init__(self, owner, key, role, workspace, model, effort, shape, output, stderr,
-                 command, shared, generation, store, environment):
+                 command, shared, generation, store, environment, writable_output_directory=None):
         self.owner, self.auth, self.key = owner, owner.auth, key
         self.role, self.workspace, self.model, self.effort = role, Path(workspace), model, effort
         self.shape, self.output, self.stderr, self.command = shape, Path(output), stderr, command
         self.backend = SHARED if shared else LEGACY
         self.generation, self.store, self.environment = generation, store, environment
         self.home = self.auth.home
+        self.writable_output_directory = writable_output_directory
         self.messages = queue.Queue()
         self.cancelled, self.finished = threading.Event(), threading.Event()
         self.thread_id, self.turn_id, self.process = None, None, None
@@ -336,9 +397,14 @@ class Session:
         self.turn_may_write = False
 
     def invocation(self):
-        return {'backend': self.backend, 'fallback_reason': None if self.backend == SHARED else FALLBACK,
+        reason = None
+        if self.backend == LEGACY:
+            reason = 'Continuation kept the original isolated backend.' if self.resume_thread_id else FALLBACK
+        return {'backend': self.backend, 'fallback_reason': reason,
                 'cli_version': self.owner.version, 'subagents_enabled': False,
-                'configuration_policy': 'native_clean_or_credentials_only' if self.backend == SHARED else 'ignore_user_config'}
+                'configuration_policy': 'native_clean_or_credentials_only' if self.backend == SHARED else 'ignore_user_config',
+                **({'writable_output_directory': self.writable_output_directory.relative_to(self.workspace).as_posix()}
+                   if self.writable_output_directory is not None else {})}
 
     def _receive(self, message):
         # Token/reasoning deltas are not operational progress and can be very
@@ -387,17 +453,33 @@ class Session:
             params = {'cwd': str(self.workspace), 'model': self.model,
                 'approvalPolicy': 'on-request', 'approvalsReviewer': 'auto_review',
                 'sandbox': 'workspace-write', 'config': config}
+            if self.writable_output_directory is not None:
+                # An explicit legacy sandbox mode overrides the named profile.
+                params.pop('sandbox')
+                params.update(approvalPolicy='never')
+                config.update(default_permissions=VERIFICATION_PROFILE, permissions={VERIFICATION_PROFILE: {
+                    'filesystem': verification_filesystem(self.writable_output_directory), 'network': {'enabled': True}}})
             if self.resume_thread_id:
                 if self.resume_archived:
                     self._rpc('thread/unarchive', {'threadId': self.resume_thread_id}, startup=True)
                 params.update(threadId=self.resume_thread_id, excludeTurns=True)
             result = self._rpc('thread/resume' if self.resume_thread_id else 'thread/start', params, startup=True)
-            self.thread_id = result['thread']['id']
-            if self.resume_thread_id and self.thread_id != self.resume_thread_id:
-                raise RuntimeError('Research continuation returned a different native thread')
+            thread_id = result['thread']['id']
+            if self.resume_thread_id and thread_id != self.resume_thread_id:
+                raise ContinuationError('continuation_unavailable', self.backend)
+            self.thread_id = thread_id
             if (result.get('model') != self.model or result.get('reasoningEffort') != self.effort or
                     result.get('cwd') != str(self.workspace)):
+                if self.resume_thread_id:
+                    raise ContinuationError('continuation_profile_mismatch', self.backend)
                 raise RuntimeError('Codex did not preserve the scientific model, effort or workspace')
+            if self.writable_output_directory is not None:
+                sandbox = result.get('sandbox', {})
+                if (result.get('approvalPolicy') != 'never' or sandbox.get('type') != 'workspaceWrite'
+                        or sandbox.get('writableRoots') != [str(self.writable_output_directory)]
+                        or not sandbox.get('excludeTmpdirEnvVar') or not sandbox.get('excludeSlashTmp')
+                        or sandbox.get('networkAccess') is not True):
+                    raise RuntimeError('Codex did not preserve the verification output sandbox')
             with self.auth.rpc_lock:
                 self.auth.listeners[self.thread_id] = self._receive
             if self.cancelled.is_set():

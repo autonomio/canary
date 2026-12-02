@@ -122,3 +122,15 @@ def test_run_completion_and_finalize_share_one_screen_all_check(tmp_path):
     assert screening_gap(tmp_path) == 0
     frozen(tmp_path, [], method='coverage-guided')
     assert screening_gap(tmp_path) == 0
+
+
+def test_an_incomplete_screen_all_run_stays_partial_through_finalization(tmp_path):
+    frozen(tmp_path, [dict(work_id='W1', decision='include')])
+    verified = dict(independent_audit={}, accounting=dict(minimum_met=True, scarcity_statement=None), verification={}, claims=[])
+    manifest = coverage_runtime.read(tmp_path / 'run.json')
+    coverage_runtime.record_verified_result(tmp_path, dict(verified), manifest)
+    assert manifest['status'] == 'partial' and manifest['screen_all_incomplete']['unscreened'] == 5
+    continued = tmp_path / 'continued'
+    continued.mkdir()
+    coverage_runtime.record_verified_result(continued, dict(verified), manifest)
+    assert manifest['status'] == 'partial' and manifest['screen_all_incomplete']['unscreened'] == 5

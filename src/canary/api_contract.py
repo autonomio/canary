@@ -154,6 +154,7 @@ def schemas():
         'output_tokens':nullable(I),'cached_tokens':nullable(I),'usage':O,'research_summary':O,
         'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),'capacity_hold':nullable(ref('CapacityHold')),
         'correction':nullable(ref('CorrectionStatus')),
+        'finalization':nullable(ref('FinalizationProgress')), 'can_resume_finalization':B,
         'failure':nullable(S),'clarification':nullable(ref('Clarification')),
         'retention':typed(BundleRetention)},['key'],closed=False)
     run['properties']['capacity_pause']['description'] = ('Present only while a scientific role of this run waits for transient '
@@ -162,7 +163,7 @@ def schemas():
         'cannot be researched as asked, and clarification holds its question for a person; nothing was audited. '
         'finalizing means Canary is processing a completed audit or correction or saving the bundle. '
         'capacity_paused retains the native phase and committed work until the user resumes it. '
-        'finalization_timed_out is terminal and committed evidence remains accessible. '
+        'finalization_timed_out records the stopped substage. A saved audit allows finalization to resume on this run. '
         'failed means the run could not complete; failure holds the recorded reason.')
     run['properties']['failure']['description'] = 'Recorded reason the run stopped before completing (an error or a cancellation), verbatim. Null when none was recorded.'
     run['properties']['input_tokens']['description'] = 'Total input, including cached input. Null means unavailable.'
@@ -178,6 +179,16 @@ def schemas():
         'accepted as returned. Otherwise the response failed the checks verification applies; problem names every failure, the '
         'rejected response is kept as correction-rejected-response.json with this SHA-256, and the same session got one retry '
         '(resumed is true once that turn started). A response still invalid after it fails the correction round.')
+    receipt['properties']['writable_output_directory'] = dict(S, description=(
+        'Configured verification output directory relative to the run. The native session can read frozen inputs '
+        'and write within this directory. Absent for research and historical receipts.'))
+    receipt['properties']['completion']['description'] = ('How the final response was accepted. The session saves its '
+        'result at file and returns only a receipt naming that file and its SHA-256. kind receipt: Canary accepted the saved '
+        'bytes because the hash matched and the JSON matched the role schema; sha256 is their hash. kind response: the '
+        'final response was the full result itself and was kept unchanged. kind null: no final response was accepted, and '
+        'problem says why when a receipt could not be verified. retry is present when an unverifiable receipt went back to '
+        'the same session once; the rejected reply is kept as {role}-rejected-completion.json with this SHA-256.')
+    receipt['properties']['startup_error']['description'] = 'Why the original research session could not be continued.'
     receipt['properties']['stream_resumes']['description'] = (
         'Terminal native stream interruptions in this correction round. Canary resumes the same native thread, model '
         'and account within the original round deadline. resumed records whether a new turn started.')
@@ -213,8 +224,15 @@ def schemas():
         'CapacityResumeRequest':obj({}),
         'CapacityHold':typed(CapacityHold),
         'RunControl':obj({'key':S,'status':nullable(S)},['key','status'],closed=False),
+        'ContinueCorrections':obj({}),
+        'CorrectionContinuationStarted':obj({'key':S,'bundle':S,'from':S},['key','bundle','from']),
         'InterruptCorrection':obj({'round':dict(I,minimum=1)},['round']),
         'CorrectionStatus':typed(CorrectionStatus),
+        'FinalizationProgress':obj({'phase':protocol.enum('audit_inputs','audit_binding','correction_inputs',
+            'correction_binding','claim_projection','quiescing','exporting','sealing','retaining','recovering'),
+            'round':nullable(I),'audit_round':dict(nullable(I),description='Latest validated audit checkpoint.')},
+            ['phase','round','audit_round']),
+        'ResumeFinalizationRequest':obj({}),
         'Research':research,'ResearchResponse':obj({'key':S,'live':B,'research':ref('Research')},['key','live','research']),
         'ReferenceEncoding':typed(ReferenceEncoding),
         'PaperMetadata':typed(PaperMetadata),
@@ -263,13 +281,21 @@ def schemas():
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
+            'summary_notes':dict(arr(S),
+                description='Summary paragraph omissions by recorded position and audit round, fallback provenance, '
+                    'or the reason the answer is pending.'),
+            'pending_correction':dict(obj({'round_limit':I,'audit_round':I,'claim_ids':arr(S)},
+                ['round_limit','audit_round','claim_ids']),
+                description='Correction targets still outstanding when this pass used its saved round allowance. '
+                    'These IDs describe pending work. The indicated audit and withheld claims retain their individual findings.'),
+            'continued_from':obj({'key':S,'audit_round':I},['key','audit_round']),
             'stopped':dict(obj({'kind':{'enum':['audit','correction']},'round':I,'status':{'enum':['failed','cancelled']},
                 'audit_round':nullable(I),'changed_inputs':arr(S),'inputs_restored':B},
                 ['kind','round','status','audit_round','changed_inputs']),
                 description='Present when verification stopped (failure is set): the phase and round that stopped, and the '
                     'round of the last completed audit. Active claims are only those that audit passed, unchanged since; '
                     'audit_round null means no audit completed, so every claim is withheld. changed_inputs lists protected '
-                    'inputs the stopped session rewrote, removed or added (workspace paths). inputs_restored is true '
+                    'inputs rewritten, removed or added (workspace paths). The list does not identify a writer. inputs_restored is true '
                     'when the correction was rejected and Canary verified restoration of those inputs. Changes '
                     'without verified restoration withhold every claim.'),
             'run_findings':dict(arr(obj({'id':S,'severity':S,'description':S,'claim_ids':arr(S),
@@ -279,7 +305,8 @@ def schemas():
         'WithheldClaim':obj({'evidence':arr(O),'claim':ref('RecordedClaim'),'status':S,'reason':S,'final_check':O}, ['claim','status','reason'],closed=False),
         'ClaimRevision':obj({'round':I,'kind':{'enum':['research','audit','correction']},
             'investigation':O,'payload':O,'audit':O,'responses':arr(O),
-            'receipt':obj({'stream_resumes':receipt['properties']['stream_resumes']},closed=False),
+            'receipt':obj({field:receipt['properties'][field]
+                for field in ('startup_error', 'stream_resumes')},closed=False),
             'status':S,'failure':S,'claim_ids':arr(S),'response_text':nullable(S),
             'restored_inputs':dict(arr(obj({'path':S,'session_version':nullable(S)},['path','session_version'])),
                 description='Research records this session rewrote, removed or added that Canary put back before anything '
@@ -439,6 +466,12 @@ def document():
     op('interrupt_correction','post','/api/runs/{key}/interrupt-correction',
         'Stop this correction round and finalize using the last valid audit','CorrectionStatus',
         params=[key],body='InterruptCorrection',status=202,mcp=True)
+    op('continue_corrections','post','/api/runs/{key}/continue-corrections',
+        'Start a new correction pass from the frozen source and last bound audit','CorrectionContinuationStarted',
+        params=[key],body='ContinueCorrections',status=201,mcp=True)
+    op('resume_finalization','post','/api/runs/{key}/resume-finalization',
+        'Finish the same question run from its validated audit checkpoint','RunControl',
+        params=[key],body='ResumeFinalizationRequest',status=202,mcp=True)
     op('rerun','post','/api/runs/{key}/rerun','Repeat saved settings in a new workspace','RunStarted',params=[key],body='Object',status=201,mcp=True)
     for verb in ('pause','unpause'):
         op(verb,'post','/api/runs/{key}/'+verb,'Retained container control; native workers use cancel','RunControl',params=[key],body='Object')

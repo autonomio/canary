@@ -2,6 +2,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import threading
 from pathlib import Path
 
 import jsonschema
@@ -192,6 +193,30 @@ def two_claims(path, rounds=1):
     audit = audit_for(payload)
     audit['claim_checks'][0].update(assessment='correction_needed', issue_types=['missing_scope'])
     return payload, manifest, audit
+
+
+def test_failed_continuation_audit_keeps_the_last_bound_subset(tmp_path, monkeypatch):
+    subject, manifest, flagged = two_claims(tmp_path)
+    def reach_checkpoint(workspace, role, *args, **kwargs):
+        return (flagged if role == 'audit' else response(subject, 'dispute')), {}
+    monkeypatch.setattr(engine, 'scientific_session', reach_checkpoint)
+    checkpoint = correction_runtime.verify(tmp_path, subject, manifest, 'tools', 'synthetic')
+    assert checkpoint['verification']['pending_correction']['claim_ids'] == ['C1']
+    manifest['continued_from'] = {'key': 'synthetic-original', 'audit_round': 1}
+
+    def failed_audit(workspace, role, *args, **kwargs):
+        if role == 'audit':
+            raise RuntimeError('Synthetic audit exited before binding')
+        return response(subject), {}
+    monkeypatch.setattr(engine, 'scientific_session', failed_audit)
+    audited_subject = engine.read(tmp_path/'rounds/001/subject.json')
+    result = correction_runtime.verify(tmp_path, audited_subject, manifest, 'tools', 'synthetic', checkpoint=checkpoint)
+    assert [c['id'] for c in result['claims']] == ['C2']
+    [withheld] = result['withheld_claims']
+    assert withheld['claim'] == subject['claims'][0]
+    assert 'Synthetic audit exited before binding' in withheld['reason']
+    assert result['verification']['stopped']['audit_round'] == 1
+    assert result['claim_revisions'][-2]['payload']['claims'][0]['text'] != withheld['claim']['text']
 
 
 def test_audit_routes_an_unrecorded_premise_to_correction(tmp_path, monkeypatch):
@@ -463,10 +488,12 @@ def test_a_rejected_correction_restores_protected_inputs_and_keeps_audited_claim
     assert graph['withheld_claims'][0]['reason'] == withheld['reason']
     jsonschema.validate(graph['verification'], api_contract.schemas()['VerificationSummary'])
     message = corrections.stopped_text(graph['verification'])
-    assert f"It changed protected inputs ({', '.join(paths)}). Canary restored them and rejected the round." in message
+    assert (f"Protected inputs changed ({', '.join(paths)}). The writer is unverified. "
+            'Canary restored them and rejected the round.') in message
     assert message in (tmp_path/'answer.md').read_text()
     run_dashboard(tmp_path, graph, """
 const html=verificationHtml(graph);
+assert.match(html,/The writer is unverified/);
 assert.match(html,/Canary restored them and rejected the round/);
 assert.match(html,/Only claims audit round 0 passed/);
 assert.doesNotMatch(html,/every claim was withheld/);
@@ -510,6 +537,27 @@ def test_capacity_pause_and_correction_rollback_preserve_the_last_audit(tmp_path
     assert final['verification']['stopped']['changed_inputs'] == ['references.json']
     assert final['verification']['stopped']['inputs_restored'] is True
     assert references.read_bytes() == original
+
+
+def test_a_valid_audit_is_withheld_if_selection_bytes_change(tmp_path, monkeypatch):
+    payload, manifest = prepared(tmp_path, rounds=0)
+
+    def scientific(workspace, role, *args, **kwargs):
+        selection = workspace/'selection.json'
+        selection.write_text(json.dumps(engine.read(selection)))
+        return audit_for(payload), {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
+    assert final['claims'] == []
+    assert final['verification']['stopped']['changed_inputs'] == ['selection.json']
+    assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
+    assert not (tmp_path/'rounds/000/audit-bound.json').exists()
+    coverage_export.export_bundle(tmp_path)
+    run_dashboard(tmp_path, engine.read(tmp_path/'answer.json'), '''
+const html = verificationHtml(graph);
+assert.ok(html.includes('Protected inputs changed (selection.json). The writer is unverified.'));
+''')
 
 
 @pytest.mark.parametrize('change', ['rewrote', 'added', 'removed', 'linked', 'rewrote_then_failed', 'audit_rewrote',
@@ -794,7 +842,7 @@ def test_added_scientific_files_are_rejected_and_failed_attempts_are_retained(tm
     monkeypatch.setattr(engine, 'scientific_session', scientific)
     final = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
     assert not final['claims']
-    assert 'protected' in final['verification']['failure']
+    assert final['verification']['failure'] == f'ValueError: Protected scientific inputs changed during {role}'
     number = 0 if role == 'audit' else 1
     from canary import revision_artifacts
     artifact = revision_artifacts.read(final, number, role)
@@ -829,6 +877,7 @@ class ScriptedAudit:
     def __init__(self, output, exit_code, writes):
         self.output, self.code, self.writes = output, exit_code, writes
         self.home, self.thread_id, self.exit_code, self.stderr = str(output.parent), 'scripted-audit', None, None
+        self.cancelled = threading.Event()
 
     def invocation(self):
         return {'backend': self.backend}
@@ -836,7 +885,7 @@ class ScriptedAudit:
     def start(self, prompt):
         # Supported verdicts for every claim; none may become active after a dead session.
         verdicts = audit_for(engine.read(self.output.parents[2]/'audit-input.json'))
-        if 'partial' in self.writes: engine.write(self.output.parent/'audit.json', dict(verdicts, audit_complete=False))
+        if 'partial' in self.writes: engine.write(self.output.parent/'audit-work'/'audit.json', dict(verdicts, audit_complete=False))
         if 'final' in self.writes: engine.write(self.output, verdicts)
 
     def __iter__(self):
@@ -999,7 +1048,7 @@ def test_dead_audit_session_fails_verification_and_keeps_working_sources(tmp_pat
     assert [h['kind'] for h in final['claim_revisions']] == ['research', 'audit']
     failed = json.loads(revision_artifacts.read(final, 0, 'audit')['content'])
     assert failed['status'] == 'failed' and failed['receipt']['exit_code'] == exit_code
-    saved = engine.read(workspace/'rounds/000'/('audit-response.json' if 'final' in writes else 'audit.json'))
+    saved = engine.read(workspace/'rounds/000'/('audit-completion.json' if 'final' in writes else 'audit.json'))
     assert json.loads(failed['response_text']) == saved
     if writes == ('partial',): assert saved['audit_complete'] is False and saved['limitations']
     (workspace/'.run-reservation').touch()

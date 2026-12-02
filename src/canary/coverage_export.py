@@ -224,6 +224,9 @@ def render_markdown(graph: dict):
         if verification.get("failure"):
             from .corrections import stopped_text
             lines.extend([stopped_text(verification), ""])
+        if pending := verification.get("pending_correction"):
+            from .corrections import pending_correction_text
+            lines.extend([pending_correction_text(pending), ""])
         claim_graph = verification.get("claim_graph", {})
         if claim_graph.get("empty_reason"):
             lines.extend([claim_graph["empty_reason"], ""])
@@ -236,6 +239,8 @@ def render_markdown(graph: dict):
             lines.extend([f"Excluded {link['kind']} {link['from_claim_id']} → {link['to_claim_id']} ({', '.join(details)}).", ""])
         for finding in _rows(verification.get("run_findings")):
             lines.extend(["Run-level audit finding (material; names no current claim): " + str(finding.get("description", "")), ""])
+    for note in verification.get("summary_notes", []):
+        lines.extend([note, ""])
     for summary_index, summary in enumerate(graph.get("executive_summary", []), 1):
         if isinstance(summary, str):
             lines.extend([summary, ""])

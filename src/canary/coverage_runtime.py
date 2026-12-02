@@ -32,7 +32,8 @@ from jsonschema import Draft202012Validator
 
 from .methods_search import paper_address, request_address
 from .api_client import endpoint
-from .codex_execution import DEFAULT_CORRECTION_SECONDS
+from .codex_auth import AuthError
+from .codex_execution import DEFAULT_CORRECTION_SECONDS, ContinuationError, verification_cli_options
 
 from .claim_uncertainty import unassessed as unassessed_uncertainty
 from . import coverage_protocol as protocol
@@ -869,9 +870,14 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
         scoped.update(range(start, len(issues)))
         claim_issues.setdefault(claim["id"], []).extend(issues[start:])
     for summary in raw.get("executive_summary", []):
-        require(summary.get("claim_ids", []), claims, "claim", "executive_summary")
-        if not summary.get("claim_ids"):
+        start = len(issues)
+        ids = summary.get("claim_ids") if isinstance(summary, dict) else None
+        if isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids):
+            require(ids, claims, "claim", "executive_summary")
+        else:
             issues.append("Executive assertion lacks claim binding")
+        # A summary binding defect excludes its paragraph, independently of claim checks.
+        scoped.update(range(start, len(issues)))
     evidence_issues = {}
     for item in payload.get("evidence", []):
         require(item.get("premise_claim_ids", []), claims, "premise claim", item["id"])
@@ -1146,7 +1152,7 @@ def native_error(thread_id, codex_home, *, phase=None):
                                   (category == "response_stream_interruption" and phase == "correction")}
 
 
-def command_line(executable, model, effort, workspace, shape, output, *, store=None, resume_thread_id=None):
+def command_line(executable, model, effort, workspace, shape, output, *, store=None, resume_thread_id=None, writable_output_directory=None):
     from .codex_auth import credential_store
     store = credential_store(store or os.environ.get('CANARY_CODEX_CREDENTIALS_STORE', 'file'))
     command = [executable, "exec", "--ignore-user-config",
@@ -1154,14 +1160,16 @@ def command_line(executable, model, effort, workspace, shape, output, *, store=N
         "-m", model, "-c", f'model_reasoning_effort="{effort}"', "-c", "agents.enabled=false",
         "-c", "features.memories=false", "-c", "features.plugins=false", "-c", "features.apps=false",
         "-c", 'web_search="disabled"', "--skip-git-repo-check", "--json",
-        "-c", 'sandbox_workspace_write.network_access=true',
-        "--approve-for-me", "--output-schema", str(shape), "-o", str(output)]
-    # Exec options precede its resume subcommand; retain the same isolation policy.
+        "--output-schema", str(shape), "-o", str(output)]
+    approvals = []
+    if writable_output_directory is None:
+        command.extend(["-c", 'sandbox_workspace_write.network_access=true'])
+        approvals = ["--approve-for-me"]
+    else:
+        command.extend(verification_cli_options(writable_output_directory))
     if resume_thread_id:
-        # Resume has its own schema/output arguments; approval mode belongs to exec.
-        command.remove("--approve-for-me")
-        return [executable, "exec", "--approve-for-me", "resume", *command[2:], resume_thread_id, "-"]
-    return command + ["-"]
+        return [executable, "exec", *approvals, "resume", *command[2:], resume_thread_id, "-"]
+    return command + approvals + ["-"]
 
 
 def refresh_committed_progress(workspace, role, model, effort, thread_id, started, elapsed, *, finished=False, codex_home=None, execution=None, progress_state=None, previous_usage=None):
@@ -1222,7 +1230,7 @@ class CapacityExhausted(RuntimeError):
 def scientific_session(workspace, role, model, effort, prompt, shape, *, executable=None, audit_timeout=None,
                        execution=None, run_key=None, execution_environment=None, round_index=None,
                        resume_thread_id=None, expected_backend=None, resume_archived=True, review=None,
-                       correction_seconds=DEFAULT_CORRECTION_SECONDS, capacity_resume=None):
+                       correction_seconds=DEFAULT_CORRECTION_SECONDS, capacity_resume=None, continuation_receipt=None):
     """review(response) names why a typed final response cannot be accepted, or returns None.
     A named problem returns the response to the same session once (response_retry)."""
     if execution is None:
@@ -1245,7 +1253,8 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
                 # Bound the detached worker's processing through the next session or exit.
                 # A hard process deadline also stops a worker stuck in native code.
                 signal.alarm(FINALIZATION_TIMEOUT_SECONDS)
-                marker.touch()
+                from .finalization import cursor
+                cursor(role + '_inputs', round_index)
         body = response.json()
         if response.is_error:
             raise RuntimeError(body.get('error', 'Scientific execution failed'))
@@ -1260,7 +1269,8 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
         return _scientific_session(workspace, role, model, effort, prompt, shape,
             executable=executable, audit_timeout=audit_timeout, execution=execution, run_key=run_key, environment=execution_environment,
             round_index=round_index, resume_thread_id=resume_thread_id, expected_backend=expected_backend,
-            resume_archived=resume_archived, review=review, correction=correction, prior=prior)
+            resume_archived=resume_archived, review=review, correction=correction, prior=prior,
+            continuation_receipt=continuation_receipt)
 
 
 def _read_research_output(path, validator):
@@ -1333,6 +1343,64 @@ def _complete_research(result_path, output_path, shape):
     return response, note
 
 
+# A bare digest, or sha256sum output: the digest, whitespace, an optional binary-mode marker and the file name.
+DIGEST = re.compile(r"\s*([0-9A-Fa-f]{64})(?:[ \t]+\*?[^\s].*)?\s*", re.S)
+
+
+def _accept_completion(completion_path, result_path, output_path, relative, shape, *, validate=True):
+    """Accept a session's final response into output_path, or say why it cannot be accepted.
+
+    The final response is a receipt with exactly two fields: the saved result file and the SHA-256 of its bytes.
+    Canary accepts those exact bytes only when the receipt names this result, the hash matches and the JSON
+    matches the role's schema; output_path then holds them, as it held a full response before. validate=False
+    leaves the schema check to a role's own response review, which already checks it and retries once with its
+    own guidance. A reply that is itself the full response (an object without receipt fields, from a backend
+    without the receipt schema) is kept unchanged. No reply leaves output_path absent.
+    """
+    state = {"kind": None, "sha256": None, "problem": None}
+    if not completion_path.is_file():
+        return state
+    raw = completion_path.read_bytes()
+    try:
+        reply = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        reply = None
+    if not isinstance(reply, dict):
+        return dict(state, problem="The final response is not a JSON completion receipt")
+    if not {"file", "sha256"} & set(reply):
+        output_path.write_bytes(raw)
+        return dict(state, kind="response", sha256=hashlib.sha256(raw).hexdigest())
+    if set(reply) != {"file", "sha256"}:
+        return dict(state, problem="The completion receipt must have exactly two fields, file and sha256")
+    if reply["file"] != relative:
+        return dict(state, problem=f"The receipt names {reply['file']!r}, but this session's result is {relative}")
+    claimed = DIGEST.fullmatch(reply["sha256"]) if isinstance(reply["sha256"], str) else None
+    if not claimed:
+        return dict(state, problem="The receipt's sha256 is not a 64-character hexadecimal SHA-256")
+    if not result_path.is_file():
+        return dict(state, problem=f"{relative} does not exist or is not a file")
+    try:
+        data = result_path.read_bytes()
+    except OSError as error:
+        return dict(state, problem=f"{relative} could not be read ({error.strerror or type(error).__name__})")
+    actual, claimed = hashlib.sha256(data).hexdigest(), claimed.group(1).lower()
+    if actual != claimed:
+        return dict(state, problem=(f"The receipt's SHA-256 {claimed} does not match {relative} ({actual}); "
+                                    "compute it after the file's last write"))
+    try:
+        saved = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return dict(state, problem=f"{relative} is not valid JSON")
+    errors = sorted(Draft202012Validator(shape).iter_errors(saved),
+                    key=lambda error: list(error.absolute_path)) if validate else []
+    if errors:
+        where = "/".join(str(part) for part in errors[0].absolute_path) or "the top level"
+        more = f" ({len(errors)} schema errors)" if len(errors) > 1 else ""
+        return dict(state, problem=f"{relative} does not match its schema at {where}: {errors[0].message[:300]}{more}")
+    output_path.write_bytes(data)
+    return dict(state, kind="receipt", sha256=actual)
+
+
 def _stream_reconnecting(record):
     if record.get('type') != 'error':
         return False
@@ -1350,48 +1418,90 @@ def _raise_correction_stop(workspace, role, status):
 
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
-                        review=None, correction=None, prior=None):
+                        review=None, correction=None, prior=None, continuation_receipt=None):
     prior = prior or {}
     session = None
+    workspace = workspace.resolve()
     directory = workspace if round_index is None else workspace / "rounds" / f"{round_index:03d}"
+    saved_path = None if role == "research" else workspace / protocol.verification_output(role, round_index)
+    writable = saved_path.parent if saved_path is not None else None
+    if writable is not None and directory.resolve() != directory:
+        raise ValueError("Verification round must be inside the run directory")
     directory.mkdir(parents=True, exist_ok=True)
+    if writable is not None:
+        if writable.is_symlink():
+            raise ValueError("Verification output directory must be inside the round directory")
+        writable.mkdir(exist_ok=bool(prior))
     result_name = "investigation.json" if role == "research" else role + ".json"
     result_path = directory / result_name
+    # The native role saves to its writable directory and returns a receipt for those bytes.
+    native_result_path = saved_path if saved_path is not None else result_path
+    relative = native_result_path.relative_to(workspace).as_posix()
+    completion_path = directory / (role + "-completion.json")
+    completion_schema_path = directory / (role + "-completion-schema.json")
+    completion_shape = protocol.completion_schema(relative)
+    completion_state = {"kind": None, "sha256": None, "problem": None}
+    instruction = protocol.completion_instruction(relative)
+    prompt = prompt + instruction
     profile_role = role if round_index is None else f"{role}_{round_index:03d}"
     progress_state = {}
     try:
         started, before = now(), time.monotonic()
         schema_path, output_path = directory / (role + "-schema.json"), directory / (role + "-response.json")
         try:
+            if continuation_receipt is not None:
+                expected_backend = continuation_receipt.get('backend')
+                resume_thread_id = continuation_receipt.get('thread_id')
+                if not resume_thread_id or continuation_receipt.get('exit_code') != 0:
+                    raise ContinuationError('continuation_unavailable', expected_backend)
+                if (continuation_receipt.get('model'), continuation_receipt.get('reasoning_effort')) != (model, effort):
+                    raise ContinuationError('continuation_profile_mismatch', expected_backend)
+                resume_archived = continuation_receipt.get('cleanup', {}).get('archived', True)
             context = execution.context(stop=correction.stopped) if correction is not None else execution.context()
             executable = context['CANARY_CODEX_EXECUTABLE']
-            command = command_line(executable, model, effort, workspace, schema_path, output_path,
-                                   store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id)
-            session = execution.open(run_key, role, workspace, model, effort, shape, output_path, None, command, environment,
-                resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived)
-        except Exception:
+            command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
+                                   store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id,
+                                   writable_output_directory=writable)
+            session = execution.open(run_key, role, workspace, model, effort, completion_shape, completion_path, None, command, environment,
+                resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived,
+                writable_output_directory=writable)
+        except Exception as error:
             status = execution.seal_correction(correction) if correction is not None else None
-            if status and status['stop_reason']:
-                write(directory / (role + "-receipt.json"), {
+            stop = status['stop_reason'] if status else None
+            startup_error = None
+            if status and not stop and (resume_thread_id or continuation_receipt is not None):
+                if isinstance(error, ContinuationError):
+                    startup_error = error
+                elif isinstance(error, (AuthError, OSError, subprocess.SubprocessError)):
+                    startup_error = ContinuationError('continuation_unavailable', expected_backend)
+            if stop or startup_error:
+                receipt = {
                     'started_at': started, 'ended_at': now(), 'seconds': round(time.monotonic() - before, 3),
-                    'model': model, 'reasoning_effort': effort, 'exit_code': 130, 'thread_id': None,
-                    'timed_out': status['stop_reason'] == 'deadline', 'correction': status,
+                    'model': model, 'reasoning_effort': effort, 'exit_code': 130 if stop else 1, 'thread_id': None,
+                    'timed_out': stop == 'deadline', 'correction': status,
                     **({'stream_resumes': prior['stream_resumes']} if prior.get('stream_resumes') else {}),
-                })
-                _raise_correction_stop(workspace, profile_role, status)
+                }
+                if startup_error:
+                    receipt['startup_error'] = startup_error.diagnostic
+                write(directory / (role + "-receipt.json"), receipt)
+                if stop:
+                    _raise_correction_stop(workspace, profile_role, status)
+                raise startup_error from None
             raise
         if prior:
             # Keep the original instructions, logs and any partial response. A
             # resumed turn has to produce its own response before it can pass.
             snapshot = {path.name: path.read_text(encoding="utf-8", errors="replace")
-                        for path in (result_path, output_path) if path.is_file()}
+                        for path in (result_path, output_path, completion_path) if path.is_file()}
             if snapshot:
                 history_path = directory / (role + "-capacity-outputs.json")
                 write(history_path, [*read(history_path, []), snapshot])
             output_path.unlink(missing_ok=True)
+            completion_path.unlink(missing_ok=True)
         else:
             (directory / (role + "-prompt.txt")).write_text(prompt)
         write(schema_path, shape)
+        write(completion_schema_path, completion_shape)
         event(workspace, role + "_started", model=model, reasoning_effort=effort)
         previous_usage = native_usage(resume_thread_id, session.home) if resume_thread_id and not prior else None
         if prior and role == "correction":
@@ -1402,10 +1512,12 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         thread_id, timed_out, last_refresh, exit_code = None, False, 0.0, None
         turn_usage = list(prior.get("turn_usage", []))
         pauses, exhausted, retry = [], None, prior.get("response_retry")
+        startup_error = None
         stream_resumes = list(prior.get("stream_resumes", []))
-        task_prompt = protocol.correction_retry_prompt(round_index, retry["problem"]) if retry else prompt
+        completion_retry = (prior.get("completion") or {}).get("retry")
+        task_prompt = protocol.correction_retry_prompt(round_index, retry["problem"]) + instruction if retry else prompt
         if prior:
-            prompt = protocol.CAPACITY_RESUME_PROMPT
+            prompt = protocol.CAPACITY_RESUME_PROMPT + instruction
         mode = "a" if prior else "w"
         with (directory / (role + "-events.jsonl")).open(mode) as events, (directory / (role + "-stderr.log")).open(mode) as stderr:
             session.stderr = stderr
@@ -1428,14 +1540,20 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             try:
                 resuming = None  # a pause counts as resumed only once the resumed turn has started
                 while True:
-                    session.start(prompt)
+                    try:
+                        session.start(prompt)
+                    except (AuthError, OSError) as error:
+                        if correction is not None and resume_thread_id:
+                            startup_error = error if isinstance(error, ContinuationError) else ContinuationError(
+                                'continuation_unavailable', session.backend)
+                        raise
                     if prior and not pauses and resuming is None and session.exit_code is None:
                         event(workspace, role + "_capacity_resumed", role=profile_role,
                               text="Resumed the saved native session after the capacity wait ended.")
                     stream_resume = resuming if resuming is not None and "interrupted_at" in resuming else None
                     if resuming is not None and stream_resume is None and session.exit_code is None:
                         resuming["resumed"] = True
-                        if resuming is not retry:
+                        if resuming is not retry and resuming is not completion_retry:
                             event(workspace, role + "_capacity_resumed", role=profile_role,
                                   text="Resumed the same native session after a model capacity pause.")
                     resuming, failed_turn, attempt_thread_id = None, False, None
@@ -1477,6 +1595,36 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     thread_id = attempt_thread_id or thread_id
                     if resume_thread_id and attempt_thread_id and attempt_thread_id != resume_thread_id:
                         raise RuntimeError("Research continuation did not preserve its native thread")
+                    completion_state = {"kind": None, "sha256": None, "problem": None}
+                    if not exit_code and not session.cancelled.is_set():
+                        if saved_path is not None and saved_path.is_symlink() and completion_path.is_file():
+                            completion_state["problem"] = f"{relative} must be a regular file"
+                        else:
+                            completion_state = _accept_completion(completion_path, native_result_path, output_path,
+                                                                  relative, shape, validate=review is None)
+                    if completion_state["problem"] and completion_retry is None and thread_id:
+                        # One receipt retry in the same session, naming the problem; the unverified reply is kept.
+                        cleanup = session.archive()
+                        rejected = completion_path.read_bytes()
+                        immutable_bytes(directory / (role + "-rejected-completion.json"), rejected)
+                        completion_path.unlink(missing_ok=True)
+                        output_path.unlink(missing_ok=True)
+                        completion_retry = {"role": profile_role, "problem": completion_state["problem"], "rejected_at": now(),
+                                            "rejected_completion_sha256": hashlib.sha256(rejected).hexdigest(), "resumed": False}
+                        event(workspace, role + "_completion_rejected", role=profile_role, text=(
+                            "Canary could not verify the completion receipt and returns it once to the same session. "
+                            + completion_state["problem"])[:1600])
+                        command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
+                                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
+                                               writable_output_directory=writable)
+                        rejected_session, session = session, execution.open(run_key, role, workspace, model, effort,
+                            completion_shape, completion_path, stderr, command, environment, resume_thread_id=thread_id,
+                            expected_backend=session.backend, resume_archived=cleanup.get("archived", True), replacing=session,
+                            writable_output_directory=writable)
+                        rejected_session.close()
+                        resuming, resume_thread_id = completion_retry, thread_id
+                        prompt = protocol.completion_retry_prompt(relative, completion_state["problem"]) + instruction
+                        continue
                     problem = None
                     if (review and retry is None and not exit_code and thread_id and not session.cancelled.is_set()
                             and output_path.exists()):
@@ -1490,17 +1638,20 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         rejected = output_path.read_bytes()
                         immutable_bytes(directory / (role + "-rejected-response.json"), rejected)
                         output_path.unlink()
+                        completion_path.unlink(missing_ok=True)
                         retry = {"role": profile_role, "problem": problem, "rejected_at": now(),
                                  "rejected_response_sha256": hashlib.sha256(rejected).hexdigest(), "resumed": False}
                         event(workspace, role + "_response_rejected", role=profile_role, text=(
                             "Canary could not accept the response and returns it once to the same session. " + problem)[:1600])
-                        command = command_line(executable, model, effort, workspace, schema_path, output_path,
-                                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
-                        rejected_session, session = session, execution.open(run_key, role, workspace, model, effort, shape,
-                            output_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
-                            resume_archived=cleanup.get("archived", True), replacing=session)
+                        command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
+                                               store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
+                                               writable_output_directory=writable)
+                        rejected_session, session = session, execution.open(run_key, role, workspace, model, effort, completion_shape,
+                            completion_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
+                            resume_archived=cleanup.get("archived", True), replacing=session,
+                            writable_output_directory=writable)
                         rejected_session.close()
-                        task_prompt = protocol.correction_retry_prompt(round_index, problem)
+                        task_prompt = protocol.correction_retry_prompt(round_index, problem) + instruction
                         resuming, resume_thread_id, prompt = retry, thread_id, task_prompt
                         continue
                     # Only a turn that failed by itself is classified; a lost connection or a stop never resumes.
@@ -1514,6 +1665,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         # The round's existing deadline spans every resumed turn.
                         if output_path.exists():
                             output_path.replace(directory / f"correction-interrupted-{len(stream_resumes) + 1:03d}-response.json")
+                        if completion_path.exists():
+                            completion_path.replace(directory / f"correction-interrupted-{len(stream_resumes) + 1:03d}-completion.json")
                         resuming = {"interrupted_at": now(), "native_error": failure, "resumed": False}
                         stream_resumes.append(resuming)
                         event(workspace, role + "_stream_interrupted", role=profile_role, text=(
@@ -1541,12 +1694,15 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                         pause.update(ended_at=now(), resumed=False)
                         if stopped:
                             break
-                        resuming, prompt = pause, protocol.CAPACITY_RESUME_PROMPT
-                    command = command_line(executable, model, effort, workspace, schema_path, output_path,
-                                           store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id)
-                    previous_session, session = session, execution.open(run_key, role, workspace, model, effort, shape,
-                        output_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
-                        resume_archived=cleanup.get("archived", True), replacing=session)
+                        resuming, prompt = pause, protocol.CAPACITY_RESUME_PROMPT + instruction
+                    completion_path.unlink(missing_ok=True)
+                    command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
+                                           store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
+                                           writable_output_directory=writable)
+                    previous_session, session = session, execution.open(run_key, role, workspace, model, effort, completion_shape,
+                        completion_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
+                        resume_archived=cleanup.get("archived", True), replacing=session,
+                        writable_output_directory=writable)
                     previous_session.close()
                     resume_thread_id = thread_id
             finally:
@@ -1562,6 +1718,14 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     timed_out = stop == 'deadline'
                 thread_id = thread_id or session.thread_id
                 cleanup = session.archive()
+                if saved_path is not None and completion_state["kind"] == "receipt" and output_path.is_file():
+                    # Publish exactly the verified bytes, independent of the writable working file.
+                    temporary = result_path.with_name(result_path.name + "." + uuid.uuid4().hex + ".tmp")
+                    shutil.copyfile(output_path, temporary)
+                    temporary.replace(result_path)
+                    saved_path.unlink(missing_ok=True)
+                elif saved_path is not None and not saved_path.is_symlink() and saved_path.is_file():
+                    saved_path.replace(result_path)
                 usage = native_usage(thread_id, session.home) if thread_id else {"available": False, "reason": "No scientific thread ID"}
                 native_failure = native_error(thread_id, session.home, phase=role) if exit_code and thread_id and not stop else None
                 hold = None
@@ -1573,7 +1737,9 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     "timed_out": timed_out, "turn_usage": turn_usage,
                     "usage": usage_delta(usage, previous_usage), "thread_usage": usage,
                     "native_error": native_failure,
-                    "capacity_pauses": [*prior.get("capacity_pauses", []), *pauses], **({"response_retry": retry} if review else {}), **invocation, 'cleanup': cleanup}
+                    "capacity_pauses": [*prior.get("capacity_pauses", []), *pauses], **({"response_retry": retry} if review else {}),
+                    "completion": {"file": relative, **completion_state, **({"retry": completion_retry} if completion_retry else {})},
+                    **invocation, 'cleanup': cleanup}
                 if hold or prior:
                     receipt['capacity_hold'] = hold
                     receipt['capacity_exhaustions'] = [*prior.get('capacity_exhaustions', []), *([hold] if hold else [])]
@@ -1581,14 +1747,22 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     receipt["stream_resumes"] = stream_resumes
                 if correction_status:
                     receipt['correction'] = correction_status
+                    if not stop and resume_thread_id and thread_id != resume_thread_id and startup_error is None:
+                        startup_error = ContinuationError('continuation_unavailable', session.backend)
+                    if not stop and startup_error:
+                        receipt.update(startup_error=startup_error.diagnostic, exit_code=exit_code or 1)
                 write(directory / (role + "-receipt.json"), receipt)
                 if stop:
                     _raise_correction_stop(workspace, profile_role, correction_status)
+                if startup_error:
+                    raise startup_error from None
                 if resume_thread_id and thread_id != resume_thread_id:
                     raise RuntimeError("Research continuation did not preserve its native thread")
         event(workspace, role + "_finished", seconds=receipt["seconds"], exit_code=exit_code, timed_out=timed_out)
         failure = receipt["native_error"]
         detail = "; native Codex error " + ": ".join(filter(None, (failure["code"], failure["message"]))) if failure else ""
+        if completion_state["problem"]:
+            detail += "; completion receipt not verified: " + completion_state["problem"]
         if hold:
             event(workspace, role + "_capacity_exhausted", role=profile_role, detail=hold,
                   text="The model capacity wait ended. The native session can be resumed on request.")
@@ -1596,14 +1770,21 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         candidate = output_path if output_path.exists() else result_path
         if role == "audit" and candidate.exists():
             try:
-                read(candidate)
+                usable = isinstance(read(candidate), dict)
             except (ValueError, OSError):
+                usable = False
+            if not usable:
                 immutable_bytes(directory / "audit-incomplete-output.json", candidate.read_bytes())
                 candidate.unlink()
         if role == "research":
             if exit_code:
                 raise RuntimeError("Research session failed to produce accepted final research. Available outputs and receipts were preserved" + detail)
             result, note = _complete_research(result_path, output_path, shape)
+            if result is not None and completion_state["problem"]:
+                # As for a missing final response: the saved investigation is used when it matches its schema,
+                # and the independent audit still checks every claim.
+                note = ("Canary used the saved investigation, which matches its schema, although its completion receipt "
+                        "could not be verified: " + completion_state["problem"])
             if note:
                 receipt["research_output_note"] = note
                 write(directory / (role + "-receipt.json"), receipt)
@@ -1614,7 +1795,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             raise RuntimeError("Correction session failed; staged files and receipts are preserved" + detail)
         elif output_path.exists():
             result = read(output_path)
-            write(result_path, result)
+            if completion_state["kind"] != "receipt":
+                write(result_path, result)
         elif role == "audit" and (result_path).exists():
             result = read(result_path)
             result["audit_complete"] = False
@@ -1741,26 +1923,11 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
             manifest.update(status="needs_clarification", clarification=clarification, research_finished_at=now())
             return {"clarification": clarification}
         resuming_verification = resumed_phase in ("audit", "correction")
-        from .record_flow import screening_gap
-        unscreened_left = screening_gap(workspace)
-        if unscreened_left:
-            manifest["screen_all_incomplete"] = {"unscreened": unscreened_left, "recorded_at": now()}
-            event(workspace, "screen_all_incomplete", unscreened=unscreened_left,
-                  text=f"Research ended with {unscreened_left} retrieved records unscreened and no access, time or budget stop recorded.")
         payload = None if resuming_verification else bind_payload(workspace, record_edition=True)
         from .correction_runtime import verify
         options = {"capacity_checkpoint": capacity_checkpoint, "resume_capacity": resuming_verification} if capacity_checkpoint else {}
         payload = verify(workspace, payload, manifest, command, executable, **options)
-        audit = payload["independent_audit"]
-        payload["profile"] = read(workspace / "profile.json", {})
-        write(workspace / "payload.json", payload)
-        target = "met" if payload["accounting"]["minimum_met"] else (
-            "scarcity_reported_not_certified" if payload["accounting"]["scarcity_statement"] else "unmet")
-        # A material run-level audit finding keeps supported claims but leaves the run partial.
-        manifest.update(status="partial" if target == "unmet" or manifest.get("screen_all_incomplete") or payload["verification"].get("failure")
-                        or payload["verification"].get("run_findings") else "complete", minimum_target_status=target,
-                        audit_complete=audit.get("audit_complete", False), answered=bool(payload.get("claims")),
-                        scientific_acceptance="See individual independent claim checks and audit limitations")
+        record_verified_result(workspace, payload, manifest)
     except CapacityExhausted as error:
         manifest.update(status=CAPACITY_PAUSED, capacity_hold=error.hold)
         return {"capacity_hold": error.hold}
@@ -1774,6 +1941,27 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         manifest.update(ended_at=now(), seconds=round(prior_seconds + time.monotonic() - before, 3))
         write(workspace / "run.json", manifest)
     return payload
+
+
+def record_verified_result(workspace, payload, manifest):
+    audit = payload["independent_audit"]
+    payload["profile"] = read(workspace / "profile.json", {})
+    write(workspace / "payload.json", payload)
+    target = "met" if payload["accounting"]["minimum_met"] else (
+        "scarcity_reported_not_certified" if payload["accounting"]["scarcity_statement"] else "unmet")
+    verification = payload["verification"]
+    from .record_flow import screening_gap
+    unscreened_left = screening_gap(workspace)
+    if unscreened_left:
+        manifest["screen_all_incomplete"] = {"unscreened": unscreened_left, "recorded_at": now()}
+        event(workspace, "screen_all_incomplete", unscreened=unscreened_left,
+              text=f"Research ended with {unscreened_left} retrieved records unscreened and no access, time or budget stop recorded.")
+    partial = (target == "unmet" or manifest.get("screen_all_incomplete") or verification.get("failure") or verification.get("run_findings")
+               or verification.get("pending_correction"))
+    manifest.update(status="partial" if partial else "complete", minimum_target_status=target,
+                    audit_complete=audit.get("audit_complete", False), answered=bool(payload.get("claims")),
+                    scientific_acceptance="See individual independent claim checks and audit limitations")
+    manifest["verification"] = {k: v for k, v in verification.items() if k != "audit_basis"}
 
 
 def sys_executable():
