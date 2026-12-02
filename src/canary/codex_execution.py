@@ -107,6 +107,12 @@ class Correction:
                 'stop_reason': self.stop_reason, 'stream_reconnects': self.stream_reconnects}
 
 
+class CapacityHold(ScientificRole):
+    round: int | None
+    paused_at: str
+    native_error: NativeError
+
+
 class ExecutionCleanup(TypedDict, total=False):
     archived: bool
     error: str
@@ -151,6 +157,8 @@ class ExecutionReceipt(TypedDict, total=False):
     timed_out: bool
     native_error: NativeError | None
     capacity_pauses: list[CapacityPause]
+    capacity_hold: CapacityHold | None
+    capacity_exhaustions: list[CapacityHold]
     response_retry: ResponseRetry | None
     correction: CorrectionStatus
     research_output_note: str
@@ -234,9 +242,10 @@ class CodexExecution:
         return session
 
     @contextmanager
-    def correction(self, key, round_index, seconds):
+    def correction(self, key, round_index, seconds, *, reconnects=0):
         correction = Correction(round_index, time.monotonic() + seconds,
-                                (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat())
+                                (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat(),
+                                stream_reconnects=reconnects)
         with self.lock:
             if key in self.corrections:
                 raise ValueError('A correction is already active for this run')

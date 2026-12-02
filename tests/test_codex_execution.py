@@ -76,6 +76,11 @@ def turn(tid):
     'error':{'message':f'Reconnecting... {retry}/5','codexErrorInfo':{'responseStreamDisconnected':{'httpStatusCode':None}}}}})
   while script.get('hold_after_reconnects') and not t['cancelled']:time.sleep(.01)
  while (cwd/'hold').exists() and not t['cancelled']: time.sleep(.01)
+ if not t['cancelled'] and script.get('capacity'):
+  for name,value in script['capacity'].items():
+   path=cwd/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(value)
+  t['error']={'message':CAPACITY,'codex_error_info':'server_overloaded'}
+  send({'method':'turn/completed','params':{'threadId':tid,'turn':{'id':'turn-'+tid,'status':'failed'}}});return
  if not t['cancelled'] and terminal_error(tid):
   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'commandExecution','command':'canary catalog','status':'completed'}}})
   send({'method':'turn/completed','params':{'threadId':tid,'turn':{'id':'turn-'+tid,'status':'failed'}}});return
@@ -88,7 +93,8 @@ def turn(tid):
     with (home/'commands.jsonl').open('a') as f:f.write(json.dumps({'command':command,'exit_code':done.returncode,'stderr':done.stderr})+'\n')
   for name,value in t.get('scripted',{}).get('files',{}).items():
    path=cwd/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(value)
-  send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'agentMessage','text':json.dumps(t.get('scripted',{}).get('response',default_response(cwd,t['shape'])))}}})
+  if not script.get('omit_response'):
+   send({'method':'item/completed','params':{'threadId':tid,'item':{'type':'agentMessage','text':json.dumps(t.get('scripted',{}).get('response',default_response(cwd,t['shape'])))}}})
  send({'method':'turn/completed','params':{'threadId':tid,'turn':{'id':'turn-'+tid,'status':'interrupted' if t['cancelled'] else 'completed'}}})
 
 if sys.argv[1]=='exec':
@@ -325,7 +331,7 @@ assert.match(html,/thread-1/);
         server.shutdown();server.server_close();thread.join(5)
 
 
-def test_native_capacity_failure_reaches_run_research_and_frontend(native,monkeypatch):
+def test_native_capacity_exhaustion_reaches_run_research_and_frontend(native,monkeypatch):
     # Issues #148 and #158: terminal server_overloaded after research activity, codex exec exit 1,
     # on every resumption until the pause bound (0.125 s, then 0.25 s) is exhausted.
     pool,home,root=native
@@ -342,29 +348,31 @@ def test_native_capacity_failure_reaches_run_research_and_frontend(native,monkey
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     try:
         with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}',timeout=20,trust_env=False) as client:
-            failed=client.post('/api/runs/capacity/execution',json={'role':'research'})
-            assert failed.status_code==400 and ('model capacity pause bound of 0.375 s exhausted after 2 resumptions; '
-                'native Codex error server_overloaded: '+capacity) in failed.json()['error']
+            paused=client.post('/api/runs/capacity/execution',json={'role':'research'})
+            assert paused.status_code==200,paused.text
+            hold=paused.json()['capacity_hold']
+            assert hold['role']=='research' and hold['round'] is None
+            assert hold['native_error']==expected
             receipt=json.loads((workspace/'research-receipt.json').read_text())
             assert receipt['backend']==codex_execution.LEGACY and receipt['exit_code']==1 and receipt['timed_out'] is False
             assert receipt['native_error']==expected and (workspace/'committed-before-capacity.txt').exists()
             assert [(p['seconds'],p['paused_seconds'],p['resumed']) for p in receipt['capacity_pauses']]==[(.125,.125,True),(.25,.375,True)]
             assert all(p['native_error']==expected and p['bound_seconds']==.375 and p['role']=='research' for p in receipt['capacity_pauses'])
             jsonschema.validate(receipt,api_contract.schemas()['ExecutionReceipt'])
-            # The worker records its failure and finalizes as run_compiled does.
-            engine.write(workspace/'run.json',dict(engine.read(workspace/'run.json'),status='failed',failure='RuntimeError: '+failed.json()['error']))
+            engine.write(workspace/'run.json',dict(engine.read(workspace/'run.json'),status='capacity_paused',capacity_hold=hold))
             coverage_export.export_bundle(workspace)
-            runs.register_finish('capacity','failed',str(workspace),path=supervisor.registry)
+            runs.register_finish('capacity','done',str(workspace),path=supervisor.registry)
             row=client.get('/api/runs/capacity').json()
             research=client.get('/api/runs/capacity/research').json()
             contract=client.get('/openapi.json').json()
     finally:
         server.shutdown();server.server_close();thread.join(5)
-    assert row['status']=='failed' and row['native_error']==expected and row['capacity_pause'] is None
+    assert row['status']=='capacity_paused' and row['native_error']==expected and row['capacity_pause'] is None
+    assert row['capacity_hold']==hold and not row['can_resume']
     role=research['research']['profile']['roles']['research']
     assert role['exit_code']==1 and role['timed_out'] is False and role['native_error']==expected
     assert role['capacity_pauses']==receipt['capacity_pauses']
-    assert 'server_overloaded: '+capacity in research['research']['run']['failure']
+    assert research['research']['run']['capacity_hold'] == hold
     for path,value in (('/api/runs/{key}',row),('/api/runs/{key}/research',research)):
         schema=contract['paths'][path]['get']['responses']['200']['content']['application/json']['schema']
         jsonschema.Draft202012Validator(dict(schema,components=contract['components'])).validate(value)
@@ -384,9 +392,116 @@ assert.match(html,/Model capacity pauses · research · 2 · 0\.375 s/);
 assert.doesNotMatch(html,/does not retry a scientific role within this run/);
 assert.equal(issue.title,'Model capacity was unavailable');
 assert.equal(issue.text,'server_overloaded: Selected model is at capacity. Please try a different model.');
-assert.match(issue.next,/paused and resumed the same native session within this run/);
-assert.match(issue.next,/new run with the same saved model and settings/);
+assert.match(issue.next,/reuse the same native thread/);
+assert.match(html,/The model capacity wait ended during research/);
 ''')
+
+
+@pytest.mark.parametrize('usable_retry', [True, False])
+def test_capacity_exhaustion_resumes_the_compiled_run_and_keeps_verified_claims(native, monkeypatch, usable_retry):
+    from canary import audit_validation, compact_bundle, corrections, mcp_server
+    from test_corrections import audit_for, response, two_claims
+
+    pool, home, root = native
+    monkeypatch.setattr(engine, 'CAPACITY_PAUSE_SECONDS', .01)
+    monkeypatch.setattr(engine, 'CAPACITY_PAUSE_BOUND_SECONDS', .03)
+    fixture = root / 'fixture'
+    fixture.mkdir()
+    subject, _, first = two_claims(fixture)
+    raw = engine.read(fixture / 'investigation.json')
+    correction = response(subject)
+    proposed, _ = corrections.apply(subject, audit_validation.bind(subject, first), correction)
+    last = audit_for(engine.bind_payload(fixture, investigation=proposed))
+    last['claim_checks'][0] = dict(first['claim_checks'][0], reason='The source does not establish this scope.')
+    names = ('investigation.json', 'question-plan.json', 'selection.json', 'reviewed-papers.json',
+             'papers/W1.txt', 'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
+    files = {name: (fixture / name).read_text() for name in names}
+    partial = json.dumps({'audit_complete': False, 'claim_checks': []})
+    engine.write(home / 'scripted.json', {
+        'research': [{'capacity': files}] * 3 + [{'response': raw}],
+        'audit': [{'response': first}] + [{'capacity': {'rounds/001/audit.json': partial}}] * 3
+                 + ([{'response': last}] if usable_retry else [{'omit_response': True}]),
+        'correction': [{'capacity': {'rounds/001/correction.json': '{}'}}] * 3 + [{'response': correction}],
+    })
+    server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth.close()
+    supervisor.auth, supervisor.execution = pool.auth, pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    try:
+        with httpx.Client(base_url=base, timeout=15, trust_env=False) as client:
+            start = client.post('/api/runs', json={'spec': {'question': 'Synthetic capacity example?',
+                'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': 1}}}).raise_for_status().json()
+            key = start['key']
+            workspace = Path(start['bundle'])
+            path = '/api/runs/' + key
+            contract = client.get('/openapi.json').raise_for_status().json()
+            tool = mcp_server.tool_catalog(contract)['canary_resume_run']['tool']
+
+            def settled():
+                row = client.get(path).raise_for_status().json()
+                return row if row['status'] not in runs._ACTIVE_STATUS and not row['live'] else None
+
+            hold_threads = {}
+            for role, round_index, active in [('research', None, []), ('correction', 1, ['C2']), ('audit', 1, ['C2'])]:
+                row = eventually(settled, timeout=20)
+                assert row['status'] == 'capacity_paused', row
+                assert not row['can_cancel'] and row['can_resume']
+                hold = row['capacity_hold']
+                assert (hold['role'], hold['round'], hold['native_error']['code']) == (role, round_index, 'server_overloaded')
+                graph = client.get(path + '/research').raise_for_status().json()['research']['answer']
+                assert [claim['id'] for claim in graph['claims']] == active
+                assert 'C1' in [item['claim']['id'] for item in graph['withheld_claims']]
+                assert graph['withheld_claims'][0]['reason']
+                assert (workspace / 'passages/W1.jsonl').read_text() == files['passages/W1.jsonl']
+                directory = workspace if round_index is None else workspace / 'rounds/001'
+                receipt = engine.read(directory / (role + '-receipt.json'))
+                hold_threads[role] = receipt['thread_id']
+                assert sum(p['seconds'] for p in receipt['capacity_pauses']) == .03
+                assert not compact_bundle.exists(workspace)
+                assert client.post(path + '/resume', json={'thread_id': 'other'}).status_code == 400
+                if role == 'correction':
+                    run_dashboard(root, row, r'''
+assert.match(capacityResumeControlHtml(graph), /data-action="resume">Resume research/);
+assert.match(statusInfo(graph)[1], /Paused for model capacity/);
+''')
+                    cli = subprocess.run([sys.executable, '-m', 'canary', 'runs', 'resume', key,
+                        '--port', str(server.server_port)], capture_output=True, text=True, timeout=10)
+                    assert cli.returncode == 0, cli.stderr
+                    resumed = json.loads(cli.stdout)
+                else:
+                    resumed = client.post(path + '/resume', json={}).raise_for_status().json()
+                jsonschema.validate({'key': key}, tool.inputSchema)
+                jsonschema.validate(resumed, tool.outputSchema)
+                assert client.post(path + '/resume', json={}).status_code == 400
+
+            row = eventually(settled, timeout=20)
+            assert row['status'] == ('answered' if usable_retry else 'partial') and not row['can_resume'], row
+            research = client.get(path + '/research').raise_for_status().json()['research']
+            assert [claim['id'] for claim in research['answer']['claims']] == ['C2']
+            [withheld] = research['answer']['withheld_claims']
+            assert withheld['claim']['id'] == 'C1'
+            if usable_retry:
+                assert 'does not establish this scope' in withheld['reason']
+            else:
+                stopped = research['answer']['verification']['stopped']
+                assert (stopped['kind'], stopped['round'], stopped['audit_round']) == ('audit', 1, 0)
+                assert 'ended without a final structured response' in withheld['reason']
+                assert 'Synthetic inspected scope' in withheld['reason']
+            assert research['answer']['claim_revisions'][0]['investigation'] == raw
+            for role, thread_id in hold_threads.items():
+                profile = research['profile']['roles'][role if role == 'research' else role + '_001']
+                assert profile['thread_id'] == thread_id
+                assert profile['exit_code'] == 0
+                assert profile['capacity_hold'] is None and len(profile['capacity_exhaustions']) == 1
+            assert len([c for c in calls(home) if c['method'] == 'thread/start']) == 3
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
 
 
 CAPACITY_ERROR={'code':'server_overloaded','message':'Selected model is at capacity. Please try a different model.',
