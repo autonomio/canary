@@ -552,7 +552,8 @@ class Supervisor:
         if role == 'correction':
             from .corrections import schema
             model, effort = protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT
-            prompt = protocol.correction_prompt(question, command, round_index)
+            correction_question = correction_input.get('question', question) if capacity_resume else question
+            prompt = protocol.correction_prompt(correction_question, command, round_index)
             shape = schema(len(flagged))
         elif role == 'research':
             model, effort = protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT
@@ -587,7 +588,6 @@ class Supervisor:
         if capacity_resume:
             if (model, effort) != (resume['model'], resume['reasoning_effort']):
                 raise ValueError('Capacity resume cannot change the saved model or effort')
-            prompt = protocol.CAPACITY_RESUME_PROMPT
         try:
             _, receipt = engine.scientific_session(workspace, role, model, effort, prompt, shape,
                 audit_timeout=None, review=review, capacity_resume=capacity_resume,
