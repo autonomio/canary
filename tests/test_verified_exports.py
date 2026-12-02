@@ -179,6 +179,55 @@ assert.doesNotMatch(verificationHtml(graph), /Evidence lacks verbatim: E2/);
 """)
 
 
+def test_missing_passage_retires_evidence_on_dropped_coupling_and_shows_verdict(tmp_path):
+    prepared(tmp_path)
+    raw = engine.read(tmp_path / 'investigation.json')
+    first = raw['claims'][0]
+    raw['claims'].extend([
+        dict(first, id='C2', text='Claim with defective evidence.', evidence_ids=['E2', 'E3']),
+        dict(first, id='C3', text='Another supported synthetic claim.'),
+    ])
+    raw['evidence'].extend([
+        dict(raw['evidence'][0], id='E2', passage_ids=[]),
+        dict(raw['evidence'][0], id='E3'),
+    ])
+    raw['claim_links'] = [dict(link('C1', 'C3', 'coupling'), evidence_ids=['E2', 'E3'])]
+    engine.write(tmp_path / 'investigation.json', raw)
+    payload = engine.bind_payload(tmp_path)
+    review = audit_for(payload)
+    review['claim_checks'][1].update(assessment='correction_needed', issue_types=['missing_scope'])
+    review['evidence_checks'].extend([
+        dict(review['evidence_checks'][0], evidence_id='E2', assessment='unknown', passage_ids=[], reference_ids=[]),
+        dict(review['evidence_checks'][0], evidence_id='E3'),
+    ])
+    audit = audit_validation.bind(payload, review)
+    final = corrections.finalize(payload, audit, [])
+    assert [claim['id'] for claim in final['claims']] == ['C1', 'C3']
+    assert [item['id'] for item in final['evidence']] == ['E1']
+    assert [item['id'] for item in final['withheld_evidence']] == ['E2', 'E3']
+    assert not final['claim_links']
+    dropped, = final['verification']['claim_graph']['dropped_links']
+    assert dropped['withheld_evidence_ids'] == ['E2', 'E3']
+
+    legacy = deepcopy(final)
+    legacy['verification']['projection_version'] = 3
+    legacy['evidence'].append(payload['evidence'][2])
+    legacy['withheld_evidence'] = [payload['evidence'][1]]
+    legacy['claim_links'], legacy['verification']['claim_graph'] = corrections.project_claim_graph(
+        payload, {'C1', 'C3'}, {'E1', 'E3'})
+    corrections.verify_final(legacy)
+
+    engine.write(tmp_path / 'payload.json', final)
+    engine.write(tmp_path / 'audit.json', audit)
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path / 'answer.json')
+    run_dashboard(tmp_path, graph, """
+const html = withheldClaimsHtml(graph);
+assert.match(html, /Evidence lacks verbatim: E2/);
+assert.match(html, /Recorded audit verdict · correction needed/);
+""")
+
+
 def test_missing_passage_does_not_mask_shared_source_hash_failure(tmp_path):
     prepared(tmp_path)
     raw = engine.read(tmp_path / 'investigation.json')
