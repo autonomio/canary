@@ -135,7 +135,8 @@ def schemas():
         'claim_review_checks':arr(ref('ClaimReviewCheck')),
         'source_checks':arr(ref('RecordedSourceCheck')), 'evidence_independence':arr(ref('EvidenceIndependence'))},closed=False)
     research = obj({'kind':S,'answer':ref('Findings'),'run':O,'peer_review':O,'query_net':ref('QueryNet'),
-        'access':O,'profile':obj({'progress':obj({'updated_at':S,'findings_updated_at':nullable(S),
+        'access':dict(O,description='Source access receipts. Coverage-guided runs include excluded acquisition '
+                      'receipts with their status, reason and any retry deadline.'),'profile':obj({'progress':obj({'updated_at':S,'findings_updated_at':nullable(S),
             'findings_refreshed':B,'final_refresh':B},closed=False)},closed=False),
         'coverage':obj({'candidate_metadata':ref('CandidateMetadata'), 'additional_sources':arr(ref('AdditionalSourceStatus')),
             'citation_leads':nullable(ref('CitationLeads')), 'unscreened_citation_leads':arr(S),
@@ -321,8 +322,12 @@ def schemas():
         'AcquireRequest':obj({'ids':arr(S),'workers':dict(I,minimum=1,maximum=32,default=12),'retry_failed':B},['ids']),
         'AcquireResult':obj({'attempted':I,'sources_available':I,'receipts':arr(obj({
             'work_id':S,'title':nullable(S),
-            'status':dict(S,description='publication_identity_unverified means no acquired copy satisfied the bibliographic check.'),
-            'reason':S,'public_timeout_seen':B,'reference':ref('AgentReference')},['work_id','status'],closed=False))},
+            'status':dict(S,description='public_download_retryable means a public copy attempt failed temporarily. '
+                          'publication_identity_unverified means no acquired copy satisfied the bibliographic check.'),
+            'reason':S,'public_timeout_seen':B,'publication_identity_reason':S,
+            'retry_not_before':dict(S,format='date-time',description='Ordinary acquisition can retry from this UTC time.'),
+            'retry_delay_seconds':dict(I,description='Local backoff in seconds. A server retry deadline can defer acquisition further.'),
+            'reference':ref('AgentReference')},['work_id','status'],closed=False))},
             ['attempted','sources_available','receipts']),
         'StudyTable':obj({'key':S,'studies':arr(O),'summary':obj({'studies':I,'reports':I,'subjects':arr(obj({
             'subject':S,'studies':I,'total':nullable(I),'reasons':arr(S)},['subject','studies','total','reasons']))},
