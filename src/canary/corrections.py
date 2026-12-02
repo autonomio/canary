@@ -377,9 +377,65 @@ def supported_summary(subject, supported, round_index):
     return kept, notes
 
 
+def claim_projection(payload, checks, flagged, *, audit, blocked=False):
+    """Return supported claim IDs and the premises used to close their dependency graph."""
+    eligible_ids = {c['id'] for c in payload.get('claims', []) if not blocked
+        and c['id'] not in flagged and checks.get(c['id'], {}).get('assessment') == 'supported'
+        and audit_validation.current(payload, c, checks[c['id']], audit=audit)}
+    dependencies = {c['id']: set() for c in payload.get('claims', [])}
+    for premise, dependent in evidence_premises(payload):
+        if dependent in dependencies:
+            dependencies[dependent].add(premise)
+    for link in payload.get('claim_links', []):
+        if link.get('kind') == 'dependency' and link.get('to_claim_id') in dependencies:
+            dependencies[link['to_claim_id']].add(link.get('from_claim_id'))
+    while True:
+        closed = {identifier for identifier in eligible_ids if dependencies[identifier] <= eligible_ids}
+        if closed == eligible_ids:
+            break
+        eligible_ids = closed
+    return eligible_ids, dependencies
+
+
+def carry_checkpoint_summary(proposed, history, audit_round):
+    """Return omitted checkpoint prose to the new audit if its cited claims have not changed."""
+    checkpoint = next((r['payload'] for r in reversed(history) if r['round'] == audit_round
+                       and r['kind'] in ('research', 'correction') and isinstance(r.get('payload'), dict)), None)
+    audit = next((r['audit'] for r in reversed(history) if r['round'] == audit_round
+                  and r['kind'] == 'audit' and isinstance(r.get('audit'), dict)), {})
+    if checkpoint is None or audit.get('snapshot_sha256') != audit_validation.snapshot(checkpoint, audit=audit):
+        return proposed, {}
+    original_claims = {c['id']: c for c in checkpoint['claims']}
+    current_claims = {c['id']: c for c in proposed['claims']}
+    checks = {c['claim_id']: c for c in audit['claim_checks']}
+    prior_support, _ = claim_projection(checkpoint, checks, set(targets(checkpoint, audit)), audit=audit)
+    valid, _ = supported_summary(checkpoint, original_claims, audit_round)
+    summary = list(proposed['executive_summary'])
+    seen = {(row['text'], frozenset(row['claim_ids'])) for row in summary}
+    added, omitted = [], []
+    for index, row in enumerate(checkpoint.get('executive_summary') or [], 1):
+        if row not in valid:
+            continue
+        ids = frozenset(row['claim_ids'])
+        key = (row['text'], ids)
+        if ids <= prior_support or key in seen:
+            continue
+        changed = sorted(i for i in ids if current_claims.get(i) != original_claims[i])
+        if changed:
+            omitted.append(f"Checkpoint summary paragraph {index} (audit round {audit_round}) omitted. "
+                           f"Linked claims changed or were removed ({', '.join(changed)}).")
+            continue
+        summary.append(row)
+        seen.add(key)
+        added.append({'checkpoint_paragraph': index, 'audit_paragraph': len(summary)})
+    if not added and not omitted:
+        return proposed, {}
+    return dict(proposed, executive_summary=summary), {'audit_round': audit_round, 'added': added, 'omitted': omitted}
+
+
 def project_summary(payload, audit, history, active):
     """Prefer the final completed audit's subject, then eligible prose from an earlier audit."""
-    subjects = {r['round']: r['payload'] for r in history
+    subjects = {r['round']: r for r in history
                 if r['kind'] in ('research', 'correction') and isinstance(r.get('payload'), dict)}
     audits = [(r['round'], r['audit']) for r in reversed(history)
               if r['kind'] == 'audit' and isinstance(r.get('audit'), dict)]
@@ -389,16 +445,32 @@ def project_summary(payload, audit, history, active):
     def unchanged(subject):
         return {c['id']: c for c in subject.get('claims', []) if current.get(c['id']) == c}
 
-    subject = subjects.get(final_round, payload)
+    record = subjects.get(final_round, {})
+    subject = record.get('payload', payload)
     paragraphs, notes = (supported_summary(subject, unchanged(subject), final_round)
         if audit_validation.snapshot(subject, audit=audit) == audit.get('snapshot_sha256') else ([], []))
+    carryover = record.get('summary_carryover')
+    if isinstance(carryover, dict):
+        omitted, added = carryover.get('omitted'), carryover.get('added')
+        if isinstance(omitted, list):
+            notes.extend(note for note in omitted if isinstance(note, str))
+        if paragraphs and isinstance(added, list):
+            rows = subject['executive_summary']
+            for entry in added:
+                if not isinstance(entry, dict):
+                    continue
+                index, prior_index = entry.get('audit_paragraph'), entry.get('checkpoint_paragraph')
+                if (type(index) is int and type(prior_index) is int and type(carryover.get('audit_round')) is int
+                        and 1 <= index <= len(rows) and rows[index - 1] in paragraphs):
+                    notes.append(f"Checkpoint summary paragraph {prior_index} "
+                                 f"(audit round {carryover['audit_round']}) restored after audit round {final_round}.")
     if paragraphs:
         return paragraphs, notes
     if current and final_round is not None:
         for number, earlier in audits:
             if number >= final_round or number not in subjects:
                 continue
-            subject = subjects[number]
+            subject = subjects[number]['payload']
             candidates = unchanged(subject)
             if (audit.get('standard_version', 1) >= 2 > earlier.get('standard_version', 1)
                     or earlier.get('snapshot_sha256') != audit_validation.snapshot(subject, audit=earlier)):
@@ -430,21 +502,8 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     mechanical_issues = blocking_issues(payload)
     scoped_issues = claim_issues(payload)
     changed = stopped.get('changed_inputs') if failure and stopped and not stopped.get('inputs_restored') else None
-    eligible_ids = {c['id'] for c in payload.get('claims', []) if not mechanical_issues and not changed
-        and c['id'] not in flagged and checks.get(c['id'], {}).get('assessment') == 'supported'
-        and audit_validation.current(payload, c, checks[c['id']], audit=audit)}
-    dependencies = {c['id']: set() for c in payload.get('claims', [])}
-    for premise, dependent in evidence_premises(payload):
-        if dependent in dependencies:
-            dependencies[dependent].add(premise)
-    for link in payload.get('claim_links', []):
-        if link.get('kind') == 'dependency' and link.get('to_claim_id') in dependencies:
-            dependencies[link['to_claim_id']].add(link.get('from_claim_id'))
-    while True:
-        closed = {identifier for identifier in eligible_ids if dependencies[identifier] <= eligible_ids}
-        if closed == eligible_ids:
-            break
-        eligible_ids = closed
+    eligible_ids, dependencies = claim_projection(
+        payload, checks, flagged, audit=audit, blocked=bool(mechanical_issues or changed))
     for claim in payload.get('claims', []):
         check = checks.get(claim['id'], {})
         eligible = claim['id'] in eligible_ids
