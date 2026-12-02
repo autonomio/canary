@@ -174,6 +174,8 @@ for line in sys.stdin:
   count+=1;tid='thread-'+str(count);c=params['config'];threads[tid]={'cwd':params['cwd'],'model':params['model'],'effort':c['model_reasoning_effort'],'cancelled':False,'env':c.get('shell_environment_policy.set',{})}
   result={'thread':{'id':tid},'model':params['model'],'reasoningEffort':c['model_reasoning_effort'],'cwd':params['cwd']}
  elif method=='thread/resume':
+  if (home/'reject-resume').exists():
+   send({'id':m['id'],'error':{'code':-32600,'message':'PRIVATE-TOKEN'}});continue
   tid=params['threadId'];t=threads[tid];t['cancelled']=False;t['env']=params.get('config',{}).get('shell_environment_policy.set',{})
   result={'thread':{'id':tid},'model':t['model'],'reasoningEffort':t['effort'],'cwd':t['cwd']}
  elif method=='turn/start':
@@ -880,17 +882,20 @@ def test_http_execution_receives_recorded_research_state(native, role):
         server.shutdown();server.server_close();thread.join(5)
 
 
-@pytest.mark.parametrize('backend', ['shared', 'exec'])
+@pytest.mark.parametrize('backend', ['shared', 'exec', 'exec_after_config_change'])
 def test_continuation_preserves_research_thread_and_counts_only_new_responses(native, backend):
     pool,home,root = native
-    if backend == 'exec': (home/'personal').touch()
+    if backend != 'shared': (home/'personal').touch()
     workspace=root/'resume';workspace.mkdir()
     _, first=execute(pool,root,'resume')
     original=(workspace/'research-receipt.json').read_bytes()
+    if backend == 'exec_after_config_change':
+        (home/'personal').unlink()
     _, second=engine.scientific_session(workspace,'correction','gpt-6.1-sol','xhigh','Synthetic continuation',{},
         executable=str(root/'codex'),execution=pool,run_key='resume',round_index=1,
         resume_thread_id=first['thread_id'],expected_backend=first['backend'])
     assert first['thread_id'] == second['thread_id']
+    assert first['backend'] == second['backend']
     assert second['usage']['totals']['input_tokens'] == 100
     assert second['thread_usage']['totals']['input_tokens'] == 200
     assert (workspace/'research-receipt.json').read_bytes() == original
@@ -898,6 +903,12 @@ def test_continuation_preserves_research_thread_and_counts_only_new_responses(na
     _, audit=engine.scientific_session(workspace,'audit','gpt-6.1-sol','xhigh','Fresh synthetic audit',{},
         executable=str(root/'codex'),execution=pool,run_key='resume',round_index=1)
     assert audit['thread_id'] != first['thread_id']
+    if backend == 'exec_after_config_change':
+        assert audit['backend'] == codex_execution.SHARED
+        run_dashboard(root, {'run': {'selection_method': 'coverage-guided'}, 'profile': {'roles': {'correction_001': second}}}, '''
+assert.match(coverageTokenHtml(graph), /Isolated Codex process · resumed research conversation/);
+assert.match(coverageTokenHtml(graph), /Continuation kept the original isolated backend/);
+''')
     if backend == 'shared':
         methods=[c['method'] for c in calls(home)]
         assert methods.count('thread/start')==2 and methods.count('thread/resume')==1
@@ -906,7 +917,8 @@ def test_continuation_preserves_research_thread_and_counts_only_new_responses(na
         assert command.index('--approve-for-me') < command.index('resume') < command.index('--output-schema')
 
 
-def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thread(native):
+@pytest.mark.parametrize('config_changes', [False, True])
+def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thread(native, config_changes):
     pool,home,root=native
     server=dashboard.make_server(0,registry=root/'registry.json',root=root)
     supervisor=server.RequestHandlerClass.supervisor
@@ -918,7 +930,11 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     try:
         with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}',timeout=20,trust_env=False) as client:
-            first=client.post('/api/runs/round-http/execution',json={'role':'research'}).json()
+            if config_changes:
+                (home/'personal').touch()
+            first=client.post('/api/runs/round-http/execution',json={'role':'research'}).raise_for_status().json()
+            if config_changes:
+                (home/'personal').unlink()
             manifest.update(status='correcting',correction_round=1)
             engine.write(workspace/'run.json',manifest)
             engine.write(workspace/'rounds/001/correction-input.json',{'claim_ids':['C1','C2']})
@@ -929,7 +945,13 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
             assert second.status_code==200,second.text
             jsonschema.validate(second.json(),api_contract.schemas()['ExecutionReceipt'])
             assert second.json()['thread_id']==first['thread_id']
-            [shape] = [c['params']['outputSchema'] for c in calls(home) if correction_turn(c)]
+            assert second.json()['backend']==first['backend']==(codex_execution.LEGACY if config_changes else codex_execution.SHARED)
+            if config_changes:
+                [argv] = [c['params']['argv'] for c in calls(home)
+                          if c['method'] == 'exec' and 'resume' in c['params']['argv']]
+                shape = engine.read(Path(argv[argv.index('--output-schema') + 1]))
+            else:
+                [shape] = [c['params']['outputSchema'] for c in calls(home) if correction_turn(c)]
             assert shape == engine.protocol.completion_schema('rounds/001/correction.json')
             assert engine.read(workspace/'rounds/001/correction-schema.json')['properties']['responses']['minItems'] == 2
             assert client.post('/api/runs/round-http/execution',json={'role':'correction','round':1}).status_code==400
@@ -1477,6 +1499,8 @@ assert.match(html, /idle timeout waiting for websocket/);
     ('deadline', 'deadline', 'reached its deadline'),
     ('config_deadline', 'deadline', 'reached its deadline'),
     ('config_interrupt', 'interrupted', 'was interrupted by request'),
+    ('isolation_conflict', None, 'The original shared Codex backend no longer satisfies the active isolation policy.'),
+    ('unavailable_backend', None, 'Canary could not reopen the original native research session.'),
     ('turn_start_deadline', 'deadline', 'reached its deadline'),
     ('unresponsive', 'interrupted', 'was interrupted by request'),
     ('interrupt', 'interrupted', 'was interrupted by request'),
@@ -1534,6 +1558,11 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
     execute_scientific = supervisor.execute_scientific
 
     def observe_execution(key, body):
+        if body['role'] == 'correction':
+            if scenario == 'isolation_conflict':
+                (home / 'personal').touch()
+            if scenario == 'unavailable_backend':
+                (home / 'reject-resume').touch()
         try:
             return execute_scientific(key, body)
         finally:
@@ -1560,7 +1589,7 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
                 eventually((home / 'correction-config-pending').is_file)
             elif scenario == 'turn_start_deadline':
                 eventually((home / 'correction-turn-start-pending').is_file)
-            else:
+            elif stop:
                 def running_correction():
                     correction = client.get(path).raise_for_status().json()['correction']
                     return correction if correction and correction['stream_reconnects'] == 1 else None
@@ -1603,7 +1632,8 @@ assert.doesNotMatch(correctionControlHtml({correction:{...graph,stop_reason:'int
             bundle = client.get(path + '/bundle').raise_for_status().json()
             assert bundle['bundle']['execution']['status'] == 'partial'
             graph = bundle['research']['answer']
-            assert graph['verification']['failure'] == 'RuntimeError: Correction ' + reason + '.'
+            expected_failure = f'Correction {reason}.' if stop else reason
+            assert graph['verification']['failure'] == f'RuntimeError: {expected_failure}'
             assert graph['verification']['stopped'] == {
                 'kind': 'correction', 'round': 1, 'status': 'failed', 'audit_round': 0, 'changed_inputs': [],
             }
@@ -1614,7 +1644,18 @@ assert.doesNotMatch(correctionControlHtml({correction:{...graph,stop_reason:'int
             jsonschema.validate(receipt, schemas['ExecutionReceipt'])
             assert receipt['exit_code'] != 0 and receipt['timed_out'] == (stop == 'deadline')
             assert receipt['correction']['stop_reason'] == stop
-            if scenario in ('config_deadline', 'config_interrupt', 'turn_start_deadline'):
+            if stop is None:
+                code = 'continuation_isolation_conflict' if scenario == 'isolation_conflict' else 'continuation_unavailable'
+                assert receipt['startup_error'] == {'code': code, 'backend': codex_execution.SHARED, 'message': reason}
+                research_response = client.get(path + '/research').raise_for_status().json()
+                tool = mcp_server.tool_catalog(contract)['canary_research']['tool']
+                jsonschema.validate(research_response, tool.outputSchema)
+                cli_result = subprocess.run([sys.executable, '-m', 'canary', 'bundle', key,
+                    '--round', '1', '--phase', 'correction', '--port', str(server.server_port)],
+                    capture_output=True, text=True, timeout=10)
+                assert cli_result.returncode == 0, cli_result.stderr
+                assert json.loads(json.loads(cli_result.stdout)['content'])['receipt']['startup_error'] == receipt['startup_error']
+            if stop is None or scenario in ('config_deadline', 'config_interrupt', 'turn_start_deadline'):
                 assert receipt['correction']['stream_reconnects'] == 0
             else:
                 assert receipt['correction']['stream_reconnects'] == 1
@@ -1636,14 +1677,24 @@ assert.match(coverageTokenHtml(graph),/Canary stopped the shared native server/)
             assert exported['verification']['failure'] == graph['verification']['failure']
             run_dashboard(root, graph, """
 assert.match(verificationHtml(graph),/Only claims audit round 0 passed/);
-assert.ok(verificationHtml(graph).includes(graph.verification.failure));
+const startup=graph.claim_revisions.find(r=>r.kind==='correction').receipt.startup_error;
+if(startup) {
+    assert.match(verificationHtml(graph), /Correction could not start/);
+    assert.ok(verificationHtml(graph).includes(startup.message));
+} else {
+    assert.ok(verificationHtml(graph).includes(graph.verification.failure));
+}
 """)
             recorded = calls(home)
             correction_turns = [c for c in recorded if correction_turn(c)]
             interrupts = [c['params']['threadId'] for c in recorded if c['method'] == 'turn/interrupt']
-            if scenario.startswith('config_'):
+            if scenario.startswith('config_') or stop is None:
                 assert correction_turns == interrupts == []
                 assert receipt['thread_id'] is None
+                if stop is None:
+                    assert not any(c['method'] == 'exec' for c in recorded)
+                    resumes = [c for c in recorded if c['method'] == 'thread/resume']
+                    assert len(resumes) == (scenario == 'unavailable_backend')
             else:
                 [turn] = correction_turns
                 if scenario == 'turn_start_deadline':
