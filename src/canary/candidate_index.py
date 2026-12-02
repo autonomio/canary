@@ -10,6 +10,8 @@ import sqlite3
 from typing import Literal, TypedDict
 import uuid
 
+from . import jsonl
+
 NAME = '.candidate-index.sqlite'
 OPENALEX_ID = r'W[1-9][0-9]{0,19}'
 WORK_ID = re.compile(rf'{OPENALEX_ID}\Z')
@@ -217,7 +219,7 @@ class CandidateIndex:
         temporary = [path.with_name(path.name + '.tmp') for path in paths]
         with temporary[0].open('w', encoding='utf-8') as candidates, temporary[1].open('w', encoding='utf-8') as titles:
             for (value,) in self.db.execute('SELECT candidate FROM works ORDER BY position'):
-                candidates.write(value + '\n')
+                candidates.write(jsonl.escape_separators(value) + '\n')
                 row = json.loads(value)
                 titles.write(f'{row["id"]}\t{row["year"]}\t{row["title"]}\n')
         for source, target in zip(temporary, paths):

@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import jsonl
 from .redact import redact_text
 
 JOURNAL_VERSION = 1
@@ -113,7 +114,7 @@ class Journal:
         corrupt: list[int] = []
         legacy = False
         try:
-            lines = Path(path).read_text(encoding="utf-8").splitlines()
+            lines = list(jsonl.lines(Path(path)))
         except FileNotFoundError:
             return j, {"status": "missing", "notes": 0, "corrupt_lines": [],
                        "legacy": False, "truncated": False}

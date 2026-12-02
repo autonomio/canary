@@ -32,7 +32,7 @@ from xml.etree import ElementTree
 
 from . import runs
 from .codex_auth import AuthError, CodexAuth
-from . import bundle_connectors, methods, prisma, review_history
+from . import bundle_connectors, jsonl, methods, prisma, review_history
 from . import research_bundle as bundle_store
 from .research_spec import CompileError, compile_research, compile_mapping, verify_compiled, verify_recorded
 from .runtime_paths import resource_root
@@ -964,7 +964,7 @@ def research_summary(row: dict) -> dict:
                 summary["supported_claims_count"] += claim.get("support") == "supported"
 
     papers = set()
-    for line in read("retrieval.jsonl", remaining).splitlines():
+    for line in read("retrieval.jsonl", remaining).split("\n"):
         try:
             entry = json.loads(line)
         except ValueError:
@@ -1050,8 +1050,7 @@ def research_bundle(bundle: str | Path) -> dict:
     papers_total = 0
     seen_refs: set[str] = set()
     try:
-        retrieval_lines = (b / "retrieval.jsonl").read_text(
-            encoding="utf-8", errors="replace").splitlines()
+        retrieval_lines = list(jsonl.lines(b / "retrieval.jsonl", errors="replace"))
     except OSError:
         retrieval_lines = []
     for line in retrieval_lines:
@@ -1496,7 +1495,7 @@ def merged_timeline(bundle: str | Path, tail: int = 0) -> list[dict]:
         items.append({"t": ev.get("at", ""), "seq": 0, "source": "ops",
                       "phase": kind or "ops", "event": event, "detail": text})
     try:
-        lines = (Path(bundle) / 'runtime-progress.jsonl').read_text(encoding='utf-8').splitlines()
+        lines = list(jsonl.lines(Path(bundle) / 'runtime-progress.jsonl'))
     except OSError:
         lines = []
     for line in lines:

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import httpx
 
-from . import analysis, data as datamod, fulltext, modeling, rank, report, retrieval, synthesize
+from . import analysis, data as datamod, fulltext, jsonl, modeling, rank, report, retrieval, synthesize
 from .journal import Journal, JournalError, emit
 from .muse_client import MuseClient, RequestBlocked
 from .schedule import (ScheduleError, Scheduler, SchedulerConfig, Scope, decide)
@@ -131,10 +131,10 @@ class OpLog:
         finished: list[str] = []
         starts: dict[str, str] = {}
         try:
-            text = Path(path).read_text(encoding="utf-8")
+            lines = list(jsonl.lines(Path(path)))
         except OSError:
             return finished, []
-        for line in text.splitlines():
+        for line in lines:
             try:
                 event = json.loads(line)
             except ValueError:

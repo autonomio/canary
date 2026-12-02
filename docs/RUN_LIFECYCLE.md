@@ -55,6 +55,13 @@ scientific sessions use the [API-owned shared Codex runtime](SHARED_CODEX.md); a
 shared turn ends if its owning service stops, with partial work preserved and no
 automatic scientific retry. API tools also require the service to be available.
 
+If the run shows **Resume finalization**, use it to finish publishing from its
+saved audit checkpoint without repeating research. When the run reports
+`can_resume_finalization: true`, API clients can send an empty JSON object to
+`POST /api/runs/{key}/resume-finalization`. Older failures that cleared their checkpoints,
+including a Unicode separator error during initial finalization, cannot use this
+action.
+
 Transient model capacity (`server_overloaded`) is the one native error a role waits out:
 the service pauses it with a bounded backoff, then resumes the same native session on the
 same model and account. While a role waits, the run keeps its status and
