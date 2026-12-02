@@ -584,3 +584,56 @@ def test_methods_route_serves_the_same_appendix_to_cli_and_agent(tmp_path, monke
     monkeypatch.setattr(httpx, 'Client', lambda **kwargs: original(**kwargs, transport=httpx.MockTransport(dispatch)))
     assert cli.main(['methods', 'review']) == 0
     assert json.loads(capsys.readouterr().out) == report
+
+
+def test_methods_lists_each_reviewer_and_how_a_disagreement_was_resolved(tmp_path, review_client):
+    from canary import compact_bundle
+    client, registry, _, _ = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    prepared(workspace)
+    runs.adopt_bundle(workspace, path=registry)
+
+    def person(name):
+        return {'kind': 'person', 'name': name, 'role': 'screener', 'identity': 'self_declared'}
+
+    def decide(subject, judgement, name, request, last, replaces=None, status=None):
+        decision = {'subject': subject.split(':', 1)[1], 'subject_id': subject, 'judgement': judgement,
+                    'status': status or ('modified' if replaces else 'accepted'), 'reason': judgement + ' after reading.',
+                    'evidence': ['Abstract'], 'proposed_by': None, 'decided_by': person(name), 'checked_by': None}
+        if status == 'proposed':
+            decision.update(proposed_by=decision['decided_by'], decided_by=None)
+        return review_history.append(workspace, decision, request_id=request, expected_last_entry=last,
+                                     replaces=replaces)
+
+    first = decide('screening:W1', 'include', 'A. Lee', 'a', 'initial')
+    second = decide('screening:W1', 'exclude', 'B. Ortiz', 'b', first)
+    third = decide('screening:W2', 'include', 'A. Lee', 'c', second)
+    fourth = decide('screening:W2', 'exclude', 'B. Ortiz', 'd', third)
+    resolved = decide('screening:W2', 'include', 'C. Diaz', 'e', fourth, replaces=fourth)
+    contact = decide('author-contact:S1', 'no reply', 'A. Lee', 'f', resolved)
+    proposal = decide('screening:W1', 'include', 'C. Diaz', 'g', contact, replaces=second, status='proposed')
+    kept = decide('screening:W3', 'include', 'A. Lee', 'h', proposal)
+    suggested = decide('screening:W3', 'exclude', 'C. Diaz', 'i', kept, replaces=kept, status='proposed')
+    decide('screening:W3', 'exclude', 'C. Diaz', 'j', suggested, replaces=suggested)
+    compact_bundle.retain(workspace)
+    report = client.get('/api/runs/review/prisma/methods').json()
+    with zipfile.ZipFile(io.BytesIO(client.get('/api/runs/review/bundle/archive').content)) as archive:
+        assert json.loads(archive.read('methods-appendix.json')) == report
+    roles = {e['label']: e['text'] for s in report['sections'] if s['title'] == 'Reviewer roles' for e in s['entries']}
+    assert roles['Screening'] == 'The decision history records 3 items, listed below.'
+    assert roles['Contact with study authors'] == 'The decision history records 1 item, listed below.'
+    assert roles['Risk of bias'] == 'No risk-of-bias assessment was recorded.'
+    assert 'disagree' not in roles['Screening · W3'] and 'Replaced by entry' in roles['Screening · W3']
+    disputed, settled = roles['Screening · W1'], roles['Screening · W2']
+    assert 'decided by A. Lee, screener (self-declared)' in disputed and 'decided by B. Ortiz' in disputed
+    assert 'The current decisions disagree. No resolution was recorded.' in disputed
+    unknown = "Independence unknown: the record does not say whether these reviewers saw each other's decisions."
+    assert disputed.endswith(unknown) and settled.endswith(unknown)
+    assert roles['Screening sessions'] == 'No screening session was recorded.'
+    assert roles['Recorded screening decision-makers'] == (
+        "3: A. Lee, screener (self-declared); B. Ortiz, screener (self-declared); C. Diaz, screener (self-declared).")
+    assert 'proposes a replacement.' in disputed and 'Replaced by' not in disputed
+    assert f'Replaced by entry {resolved}.' in settled and f'Replaces entry {fourth}.' in settled
+    assert 'disagree' not in settled and 'decided by C. Diaz' in settled
+    assert 'no reply (accepted)' in roles['Contact with study authors · S1']

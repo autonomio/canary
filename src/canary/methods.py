@@ -1,11 +1,13 @@
 """Methods appendix assembled from the saved review."""
 import json
 from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
+from urllib.parse import parse_qsl, urlsplit
 
 from .methods_automation import ROLES, sessions
-from .methods_search import searches, working_file
+from .methods_search import routes, searches, working_file
 
 
 class _PassageWarning(TypedDict, total=False):
@@ -68,36 +70,125 @@ def criteria_entries(plan: dict) -> list[Entry]:
     return criteria
 
 
-def search_entries(query_rows: list[dict], selection: dict) -> list[Entry]:
-    """Describe each search round and its recorded limits."""
+def _filters(submitted: str) -> str:
+    query = urlsplit(submitted).query if submitted.startswith('https://') else ''
+    named = [f'{key} = {value}' for key, value in parse_qsl(query) if 'filter' in key.lower()]
+    return '; '.join(named) or 'none in the request'
+
+
+def _proposals(versions: list[dict]) -> dict[str, str]:
+    proposed: dict[str, str] = {}
+    for index, version in enumerate(versions):
+        name = (f"protocol amendment {version['number'] - 1}" if index else
+                'the original protocol' if version['original'] else 'the earliest retained protocol')
+        for query in rows(version['plan'].get('queries')):
+            if isinstance(query.get('id'), str):
+                proposed.setdefault(query['id'], f"Proposed in {name}, recorded {version['recorded_at']}.")
+    return proposed
+
+
+def _moment(value: object) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    return moment if moment is not None and moment.tzinfo is not None else None
+
+
+def supplements(query_rows: list[dict], versions: list[dict]) -> list[dict]:
+    """Mark the first round of each search an amendment added after earlier results were seen."""
+    introduced: dict[str, tuple[int, datetime | None]] = {}
+    for index, version in enumerate(versions):
+        for query in rows(version['plan'].get('queries')):
+            if isinstance(query.get('id'), str):
+                introduced.setdefault(query['id'], (index, _moment(version.get('recorded_at'))))
+    seen = [(moment, row['round']) for row in query_rows if type(row['round']) is int for request in row['requests']
+            if request.get('status') == 200 and (moment := _moment(request.get('requested_at'))) is not None]
+    for row in query_rows:
+        index, recorded = introduced.get(row['query_id'], (0, None))
+        first = min((r['round'] for r in query_rows if r['query_id'] == row['query_id'] and type(r['round']) is int),
+                    default=None)
+        earlier = [number for moment, number in seen if recorded is not None and moment < recorded]
+        row['added_after'] = max(earlier) if index and earlier and row['round'] == first else None
+    return query_rows
+
+
+def search_entries(query_rows: list[dict], selection: dict, versions: list[dict] | None = None) -> list[Entry]:
+    """Describe each search round as proposed and as run, with its recorded limits."""
     search = []
+    proposed = _proposals(versions or [])
     for row in query_rows:
         source = row['source'] if row['attempted'] else 'Planned query'
         number = row['round']
         label = f"{row['query_id']} · {source} · " + (f"Round {number}" if number else 'Round unknown')
         details = [row['search']]
+        if row['query_id'] in proposed:
+            details.append(proposed[row['query_id']])
+        if row['submitted']:
+            details.extend([f"Submitted as: {row['submitted']}", f"Filters: {_filters(row['submitted'])}"])
+        if row['page_limit'] is not None:
+            details.append(f"Page limit for this round: {row['page_limit']}")
         for key, name in [('matched', 'Matches reported by the source'), ('retrieved', 'Records retrieved'),
-                          ('last_search', 'Last search')]:
+                          ('first_search', 'First search'), ('last_search', 'Last search')]:
             value = row[key]
             if key == 'retrieved' and row['retrieved_partial'] and value is not None:
                 value = f'at least {value}'
             details.append(f"{name}: {value if value is not None else 'not recorded'}")
         details.append(row['ended'] or 'No stopping reason was recorded.')
+        if row['continues']:
+            details.append(f"Continues this search from round {row['continues']}.")
+        if row['repeats']:
+            details.append(f"Repeats the terms of {row['repeats']}.")
+        if row['added_after']:
+            details.append(f"Added after the results of round {row['added_after']} were seen.")
         search.append(entry(label, '\n'.join(details)))
     for limit in strings(selection.get('selection_limitations')):
         search.append(entry('Recorded limitation', limit))
     return search
 
 
-def screening_entries(view: dict, selection: dict, coverage: dict) -> list[Entry]:
-    """Summarise recorded decisions and account for unscreened records."""
+def citation_entry(leads: dict) -> Entry:
+    """Describe a citation search among the retrieved records."""
+    details = [f"Anchors: {', '.join(strings(leads.get('anchors'))) or 'not recorded'}",
+               f"Ranked: {leads.get('ranked_at') or 'not recorded'}",
+               f"OpenAlex records examined: {leads.get('openalex_works', 'not recorded')}",
+               f"Records with reference lists: {leads.get('works_with_references', 'not recorded')}",
+               f"Leads listed: {', '.join(str(lead.get('work_id')) for lead in rows(leads.get('leads'))) or 'none'}"]
+    return entry('Citation search', '\n'.join(details))
+
+
+def route_text(found: list[dict], sources: dict[str, str], leads: dict, work_id: object) -> list[str]:
+    """Say which searches returned a record and whether a citation search listed it."""
+    lines = []
+    if found:
+        lines.append('Found by: ' + '; '.join(
+            ' · '.join([str(f.get('query_id')), sources.get(str(f.get('query_id')), 'Source unknown'),
+                        f"round {f['round']}" if f.get('round') else 'round not recorded']) for f in found))
+    lead = next((l for l in rows(leads.get('leads')) if l.get('work_id') == work_id), None)
+    if lead is not None:
+        lines.append(f"Citation lead: cites {', '.join(strings(lead.get('cites_anchors')))} "
+                     f"(citation search ranked {leads.get('ranked_at') or 'on an unrecorded date'}).")
+    if work_id in strings(leads.get('anchors')):
+        lines.append('Anchor for the citation search.')
+    return lines
+
+
+def screening_entries(view: dict, selection: dict, coverage: dict, workspace: Path | None = None,
+                      sources: dict[str, str] | None = None, leads: dict | None = None) -> list[Entry]:
+    """Summarise recorded decisions, how each record was found, and account for unscreened records."""
     screening = []
-    for decision in rows(selection.get('decisions')):
+    decisions = rows(selection.get('decisions'))
+    warnings: list[str] = []
+    found = routes(workspace, [d['work_id'] for d in decisions if isinstance(d.get('work_id'), str)], warnings=warnings)
+    screening.extend(entry('Incomplete search index', warning) for warning in warnings)
+    for decision in decisions:
         quote = decision.get('supporting_abstract_text')
         disposition = decision.get('decision') or 'Decision unknown'
         reason = str(decision.get('reason') or '')
         if disposition == 'exclude' and decision.get('decided_by') == 'software_only':
             reason = (reason + ' Software made this decision alone.').strip()
+        reason = '\n'.join([reason, *route_text(found.get(decision.get('work_id'), []), sources or {}, leads or {},
+                                                  decision.get('work_id'))]).strip()
         screening.append(entry(f"{decision.get('work_id', 'Record')} · {disposition}", reason,
                                [dict(source='Abstract', text=quote)] if quote else []))
     for row in rows((view.get('access') or {}).get('excluded')):
@@ -146,18 +237,33 @@ def _listed(names: list[str]) -> str:
 
 UNEVALUATED = 'This configuration has not been evaluated.'
 CHECKED = 'No separate check of this step was recorded.'
+AUDITED = 'The audit session checked its claims. Reviewer roles lists any person who checked its decisions.'
+PARTLY_AUDITED = 'The audit session checked some of its claims. Reviewer roles lists any person who checked its decisions.'
+UNAUDITED = 'An audit session ran but no accepted check of its claims was recorded.'
+EARLIER_AUDITED = 'An earlier audit round checked its claims. The last audit round recorded no accepted check.'
+PARTS = {'research': 'Software made the screening, full-report and extraction decisions in this session.',
+         'audit': "Software checked the research session's claims against their sources. It made no screening decisions.",
+         'correction': 'Software revised the claims the audit disputed.'}
+ATTEMPTS = {'research': 'Software was asked to make the screening, full-report and extraction decisions. No accepted result was recorded.',
+            'audit': "Software was asked to check the research session's claims. No accepted check was recorded.",
+            'correction': 'Software was asked to revise the claims the audit disputed. No accepted revision was recorded.'}
 RETRIED = 'The receipt records a retry or capacity pause. The saved prompt covers only the initial instructions.'
 
 
-def evaluation_line(config: dict, workspace: Path | None) -> tuple[str, dict | None]:
-    """State whether a reported evaluation tested this research session's configuration, and the newest result that did."""
-    from . import evaluation_results
+def compile_report(workspace: Path | None) -> dict:
+    """Read the run's compile report, which names the engine and prompt template it ran."""
     path = working_file(workspace, 'compile-report.json') if workspace is not None else None
     try:
         report = json.loads(path.read_bytes()) if path is not None else {}
     except (OSError, ValueError):
         report = {}
-    return cite(evaluation_results.configuration_from(config, report))
+    return report if isinstance(report, dict) else {}
+
+
+def evaluation_line(config: dict, workspace: Path | None) -> tuple[str, dict | None]:
+    """State whether a reported evaluation tested this research session's configuration, and the newest result that did."""
+    from . import evaluation_results
+    return cite(evaluation_results.configuration_from(config, compile_report(workspace)))
 
 
 def cite(configuration: dict) -> tuple[str, dict | None]:
@@ -193,10 +299,42 @@ def translation_text(method: object) -> str:
     return method if isinstance(method, str) else json.dumps(method, ensure_ascii=False)
 
 
+UNTRANSLATED = 'No published Canary evaluation tested translation.'
+
+
+def translation_validation(evaluation: str | None) -> str:
+    """Say that no evaluation tested translation, naming the one cited for the research session."""
+    return UNTRANSLATED + (f' The evaluation cited for the research session, {evaluation}, did not test it.'
+                           if evaluation else '')
+
+
+def _delivered(revision: dict) -> bool:
+    if revision.get('status') is not None:
+        return False
+    if revision['kind'] == 'audit':
+        return any(isinstance(check, dict) and check.get('assessment') not in (None, 'not_checked')
+                   for check in rows((revision.get('audit') or {}).get('claim_checks')))
+    return bool(rows(revision.get('responses')))
+
+
 def automation_entries(view: dict, selection: dict, workspace: Path | None) -> list[Entry]:
-    """Describe the software and checks recorded for each review step."""
+    """Describe the software, its prompt template and its part in each review step."""
+    from .evaluation_results import configuration_from
     automation = []
     recorded = sessions(workspace) if workspace is not None else []
+    template = configuration_from({}, compile_report(workspace))['prompt_template_sha256']
+    attempted = any(session['configuration']['role'] == 'audit' for session in recorded)
+    answer = view.get('answer') or {}
+    audit = answer.get('audit') or {}
+    accepted = audit.get('status') in ('complete', 'partial') and type(audit.get('checked_claims')) is int \
+        and audit['checked_claims'] > 0
+    outcomes = {(r['kind'], r['round']): _delivered(r) for r in rows(answer.get('claim_revisions'))
+                if r.get('kind') in ('audit', 'correction') and type(r.get('round')) is int}
+    last_audit = max((number for kind, number in outcomes if kind == 'audit'), default=None)
+    earlier = any(done for (kind, number), done in outcomes.items() if kind == 'audit' and number != last_audit)
+    audited = ((AUDITED if audit['status'] == 'complete' else PARTLY_AUDITED) if accepted
+               else EARLIER_AUDITED if earlier else UNAUDITED if attempted else CHECKED)
+    research_evaluation = None
     run = view.get('run') or {}
     for role in ('research', 'audit'):
         if run.get(role + '_model'):
@@ -211,9 +349,15 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
         details = [f"{label}: {config[key] or 'not recorded'}" for key, label in
                    [('tool', 'Tool'), ('version', 'Version'), ('model', 'Model'), ('effort', 'Reasoning effort'),
                     ('prompt_sha256', 'Prompt SHA-256')]]
+        details.append(f"Prompt template SHA-256: {template or 'not recorded'}")
         if session['exit_code'] is not None:
             details.append('Session completed.' if session['exit_code'] == 0 else 'Session stopped with an error.')
-        details.append(CHECKED)
+        number = int(session['round']) if session['round'] is not None else None
+        finished = outcomes.get((config['role'], number))
+        if finished is None:
+            finished = session['exit_code'] in (0, None) and (config['role'] != 'audit' or accepted)
+        details.append(PARTS[config['role']] if finished else ATTEMPTS[config['role']])
+        details.append(audited if config['role'] == 'research' else CHECKED)
         if session['follow_up']:
             details.append(RETRIED)
         url, cited = session['evaluation'], None
@@ -227,8 +371,9 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
         record = entry(name, '\n'.join(details))
         record['url'] = cited['url'] if cited else url
         record['evaluation'] = cited['id'] if cited else None
+        if config['role'] == 'research' and session['round'] is None:
+            research_evaluation = record['evaluation']
         automation.append(record)
-    audit = (view.get('answer') or {}).get('audit') or {}
     if audit:
         status = audit.get('status') or 'unknown'
         detail = f"Audit status: {status}."
@@ -238,8 +383,162 @@ def automation_entries(view: dict, selection: dict, workspace: Path | None) -> l
     if not recorded:
         automation.append(entry('Software used', 'No session receipt was saved.'))
     translation = selection.get('translation_method')
-    automation.append(entry('Translation', translation_text(translation) if translation else 'No translation method was recorded.'))
+    if translation:
+        automation.append(entry('Translation', translation_text(translation) + '\n' + translation_validation(research_evaluation)))
+    else:
+        automation.append(entry('Translation', 'No translation method was recorded.'))
     return automation
+
+
+STEPS = {'screening': 'Screening', 'full-report': 'Full-report check', 'extraction': 'Data extraction',
+         'bias': 'Risk of bias', 'author-contact': 'Contact with study authors'}
+
+
+def _count(number: int, one: str, many: str) -> str:
+    return f'{number} {one if number == 1 else many}'
+
+
+def role_entries(view: dict, selection: dict) -> list[Entry]:
+    """Name who or what carried out each review step in the saved records."""
+    run = view.get('run') or {}
+    model = run.get('research_model')
+    actor = 'the research session' + (f" ({model}, reasoning effort {run.get('research_effort') or 'not recorded'})"
+                                      if model else '')
+    graph = view.get('answer') or {}
+    screened = len(rows(selection.get('decisions')))
+    reviewed = len(rows((view.get('paper_selection') or {}).get('reviewed_papers')))
+    results, studies = rows(graph.get('study_results')), rows(graph.get('studies'))
+    audit = (graph.get('audit') or {}).get('status')
+    sessions = '1: the research session.' if screened else 'No screening session was recorded.'
+    if audit in ('complete', 'partial'):
+        sessions += ' The claim audit checked findings and is not a screening session.'
+    elif audit not in (None, 'not_run'):
+        sessions += f' The claim audit ({audit}) is not a screening session.'
+
+    return [entry(STEPS['screening'], f"Screened by {actor}: {_count(screened, 'record', 'records')}." if screened
+                  else 'No screening decision was recorded.'),
+            entry('Screening sessions', sessions),
+            entry(STEPS['full-report'], f"Checked by {actor}: {_count(reviewed, 'report', 'reports')}." if reviewed
+                  else 'No full-report check was recorded.'),
+            entry(STEPS['extraction'], f"Extracted by {actor}: {_count(len(results), 'result', 'results')} from {_count(len(studies), 'study', 'studies')}."
+                  if results else 'No data extraction was recorded.'),
+            entry(STEPS['bias'], 'No risk-of-bias assessment was recorded.'),
+            entry(STEPS['author-contact'], 'No attempt to confirm missing data with study authors was recorded.')]
+
+
+def _actor(value: object) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    if value.get('kind') == 'software':
+        return f"software {value.get('name')} ({value.get('model_version')}, prompt {value.get('prompt_reference')})"
+    return f"{value.get('name')}, {value.get('role')} (self-declared)"
+
+
+def _origin(decision: dict) -> str:
+    proposer, decider, checker = (decision.get(key) or {} for key in ('proposed_by', 'decided_by', 'checked_by'))
+    checked = {'person': ' A person checked it.', 'software': ' Software checked it.'}.get(checker.get('kind'), '')
+    if decider.get('kind') == 'software':
+        return 'Software made this decision.' + (checked or ' No one checked it.')
+    if decider.get('kind') == 'person':
+        return ('A person decided after a software suggestion.' if proposer.get('kind') == 'software'
+                else 'A person made this decision.') + checked
+    return ('Software suggested this decision.' if proposer.get('kind') == 'software'
+            else 'A person proposed this decision.') + ' No one has decided it yet.'
+
+
+def _superseded(identifier: str, replaced: dict[str, str], proposals: set[str]) -> bool:
+    successor = replaced.get(identifier)
+    while successor is not None:
+        if successor not in proposals:
+            return True
+        successor = replaced.get(successor)
+    return False
+
+
+def recorded_roles(entries: list[dict]) -> list[Entry]:
+    """List the decision history for each review step, keeping replaced and competing decisions."""
+    from .review_history import subject_id
+    subjects: dict[str, str] = {}
+    replaced: dict[str, str] = {}
+    grouped: dict[str, list[dict]] = {}
+    proposals = {row['id'] for row in entries if row['decision']['status'] == 'proposed'}
+    for row in entries:
+        subject = subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces'), row['id']))
+        if row.get('replaces'):
+            replaced[row['replaces']] = row['id']
+        if subject.partition(':')[0] in STEPS:
+            grouped.setdefault(subject, []).append(row)
+    result = []
+    for subject, history in grouped.items():
+        step, _, item = subject.partition(':')
+        lines = []
+        for row in history:
+            decision = row['decision']
+            parts = [f"Entry {row['id']}: {decision['judgement']} ({decision['status']}), recorded {row['recorded_at']}"]
+            parts.extend(f'{label} {_actor(decision.get(key))}' for key, label in
+                         [('proposed_by', 'proposed by'), ('decided_by', 'decided by'), ('checked_by', 'checked by')]
+                         if _actor(decision.get(key)))
+            line = '; '.join(parts) + '. ' + _origin(decision) + ' ' + decision['reason']
+            if row.get('replaces'):
+                line += f" Replaces entry {row['replaces']}."
+            if row['id'] in replaced:
+                successor = replaced[row['id']]
+                line += (f" Entry {successor} proposes a replacement." if successor in proposals
+                         else f" Replaced by entry {successor}.")
+            lines.append(line)
+        current = {row['decision']['judgement'] for row in history if row['decision']['status'] != 'proposed'
+                   and not _superseded(row['id'], replaced, proposals)}
+        if len(current) > 1:
+            lines.append('The current decisions disagree. No resolution was recorded.')
+        separate = {_actor(row['decision']['decided_by']) for row in history
+                    if not row.get('replaces') and row['decision'].get('decided_by')}
+        if len(separate) > 1:
+            lines.append('Independence unknown: the record does not say whether these reviewers saw each other\'s decisions.')
+        result.append(entry(f'{STEPS[step]} · {item}', '\n'.join(lines)))
+    screeners = list(dict.fromkeys(_actor(row['decision']['decided_by']) for subject, history in grouped.items()
+                                   if subject.startswith('screening:') for row in history
+                                   if row['decision'].get('decided_by')))
+    if screeners:
+        result.insert(0, entry('Recorded screening decision-makers',
+                               f"{len(screeners)}: " + '; '.join(str(name) for name in screeners) + '.'))
+    return result
+
+
+def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
+    """Add protocol approvals and the review decision history, including decisions recorded after compaction."""
+    from .review_protocol import approval_records
+    versions = appendix.get('protocol_versions', [])
+    if versions:
+        decisions = approval_records(versions, entries)
+        details = []
+        for version in versions:
+            records = [r for r in decisions if r['version'] == version['sha256']]
+            label = f"Protocol version {version['number']}"
+            if not any(r['decision']['status'] == 'accepted' for r in records):
+                details.append(entry(label, 'No approval recorded.'))
+            details.append(entry('Decision subject for ' + label.lower(), 'protocol:' + version['sha256']))
+            for record in records:
+                decision = record['decision']
+                actor = decision.get('decided_by') or decision.get('proposed_by') or {}
+                details.append(entry(label, f"{decision['status'].capitalize()} · "
+                                            f"{actor.get('name', 'Unknown')} · {record['recorded_at']} · {decision['reason']}"))
+        appendix['sections'].append(dict(title='Protocol approval', entries=details))
+    roles = recorded_roles(entries)
+    if not roles:
+        return appendix
+    section = next((s for s in appendix['sections'] if s['title'] == 'Reviewer roles'), None)
+    if section is None:
+        section = dict(title='Reviewer roles', entries=[])
+        appendix['sections'].append(section)
+    for step, name in STEPS.items():
+        items = sum(1 for role in roles if role['label'].startswith(name + ' · '))
+        summary = next((e for e in section['entries'] if e['label'] == name), None)
+        if not items or summary is None:
+            continue
+        recorded = f"The decision history records {_count(items, 'item', 'items')}, listed below."
+        summary['text'] = recorded if summary['text'].startswith('No ') else summary['text'] + ' ' + recorded
+    section['entries'].extend(roles)
+    return appendix
 
 
 def _protocol_text(value: object) -> str:
@@ -383,8 +682,19 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                              else 'Registration status was not recorded.')]
         protocol_sections.append(dict(title='Protocol registration', entries=details))
     warnings = []
-    query_rows = searches(workspace, progress, plan.get('queries') or [], warnings=warnings)
-    search = search_entries(query_rows, selection)
+    query_rows = supplements(searches(workspace, progress, plan.get('queries') or [], warnings=warnings), versions)
+    search = search_entries(query_rows, selection, versions)
+    leads = coverage.get('citation_leads')
+    if not isinstance(leads, dict):
+        path = working_file(workspace, 'citation-leads.json')
+        try:
+            leads = json.loads(path.read_bytes()) if path is not None else None
+        except (OSError, ValueError):
+            leads = None
+    leads = leads if isinstance(leads, dict) else {}
+    if leads:
+        search.append(citation_entry(leads))
+    sources = {row['query_id']: row['source'] for row in query_rows if row['attempted']}
     search.extend(entry('Incomplete request log', warning) for warning in warnings)
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows,
@@ -393,14 +703,16 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                          [dict(title='Current eligibility' if len(versions) > 1 else 'Eligibility',
                                entries=criteria_entries(plan)),
                           dict(title='Searches', entries=search),
-                          dict(title='Screening and access', entries=screening_entries(view, selection, coverage)),
+                          dict(title='Screening and access', entries=screening_entries(view, selection, coverage, workspace, sources, leads)),
+                          dict(title='Reviewer roles', entries=role_entries(view, selection)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
                           dict(title='Claims and supporting passages', entries=claim_entries(graph))])
 
 
 def recited(appendix: Appendix, kept: dict | None) -> Appendix:
     """A saved appendix without session prompts, whose research session states the evaluations published since,
-    from the settings the run kept."""
+    from the settings the run kept, and whose translation entry names the same evaluation."""
+    research = next((r for s in appendix['sections'] for r in s['entries'] if r['label'] == ROLES['research']), None)
     for section in appendix['sections']:
         for record in section['entries']:
             record['passages'] = [p for p in record['passages'] if p.get('source') != 'Saved prompt']
@@ -410,12 +722,22 @@ def recited(appendix: Appendix, kept: dict | None) -> Appendix:
             if record['label'] != ROLES['research'] or not isinstance(record['text'], str):
                 continue
             lines = record['text'].split('\n')
-            if CHECKED not in lines or RETRIED in lines:
+            checked = next((i for i, line in enumerate(lines) if line in (CHECKED, AUDITED, PARTLY_AUDITED, UNAUDITED, EARLIER_AUDITED)), None)
+            if checked is None or RETRIED in lines:
                 continue
             line, cited = cite(kept['configuration'] if kept else {})
-            record['text'] = '\n'.join([*lines[:lines.index(CHECKED) + 1], line])
+            record['text'] = '\n'.join([*lines[:checked + 1], line])
             record['url'] = cited['url'] if cited else None
             record['evaluation'] = cited['id'] if cited else None
+    for section in appendix['sections']:
+        for record in section['entries']:
+            if record['label'] != 'Translation' or not isinstance(record['text'], str):
+                continue
+            lines = record['text'].split('\n')
+            stated = next((i for i, line in enumerate(lines) if line.startswith(UNTRANSLATED)), None)
+            if stated is not None:
+                lines[stated] = translation_validation(research['evaluation'] if research else None)
+                record['text'] = '\n'.join(lines)
     return appendix
 
 
