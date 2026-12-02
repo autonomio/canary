@@ -15,7 +15,7 @@ import httpx
 import jsonschema
 import pytest
 
-from canary import api_contract, cli, codex_auth, codex_execution, coverage_export, coverage_runtime as engine, dashboard, runs
+from canary import api_contract, cli, codex_auth, codex_execution, coverage_export, coverage_runtime as engine, dashboard, processes, runs
 from test_coverage_evidence_ui import run_dashboard
 
 
@@ -179,7 +179,13 @@ for line in sys.stdin:
  elif method=='thread/start':
   count+=1;tid='thread-'+str(count);c=params['config'];threads[tid]={'cwd':params['cwd'],'model':params['model'],'effort':c['model_reasoning_effort'],'cancelled':False,'env':c.get('shell_environment_policy.set',{})}
   result={'thread':{'id':tid},'model':params['model'],'reasoningEffort':c['model_reasoning_effort'],'cwd':params['cwd']}
+ elif method=='fixture/hold-reply':
+  held_reply=m['id'];continue
+ elif method=='fixture/flush-reply':
+  send({'id':held_reply,'result':{}})
  elif method=='thread/resume':
+  if (home/'hold-correction-resume').exists():
+   (home/'correction-resume-pending').touch();continue
   if (home/'reject-resume').exists():
    send({'id':m['id'],'error':{'code':-32600,'message':'PRIVATE-TOKEN'}});continue
   tid=params['threadId'];t=threads[tid];t['cancelled']=False;t['env']=params.get('config',{}).get('shell_environment_policy.set',{})
@@ -199,6 +205,7 @@ for line in sys.stdin:
   continue
  elif method=='turn/interrupt':
   t=threads[params['threadId']]
+  if t.get('scripted',{}).get('exit_on_interrupt'):raise SystemExit(1)
   if t.get('scripted',{}).get('unresponsive'):continue
   t['cancelled']=True
  elif method=='thread/archive':
@@ -1749,6 +1756,9 @@ assert.match(html, /idle timeout waiting for websocket/);
     ('unavailable_backend', None, 'Canary could not reopen the original native research session.'),
     ('turn_start_deadline', 'deadline', 'reached its deadline'),
     ('unresponsive', 'interrupted', 'was interrupted by request'),
+    ('enumeration_timeout', 'interrupted', 'was interrupted by request'),
+    ('native_exit', 'interrupted', 'was interrupted by request'),
+    ('resume_interrupt', 'interrupted', 'was interrupted by request'),
     ('interrupt', 'interrupted', 'was interrupted by request'),
 ])
 def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, monkeypatch, scenario, stop, reason):
@@ -1775,9 +1785,21 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
             self.callback(*self.args)
 
     monkeypatch.setattr(codex_execution, 'Timer', ManualDeadline)
-    if scenario in ('unresponsive', 'turn_start_deadline'):
+    forced_stop = scenario in ('unresponsive', 'turn_start_deadline', 'enumeration_timeout')
+    if forced_stop:
         monkeypatch.setattr(codex_execution, 'CORRECTION_STOP_GRACE_SECONDS', .5)
     pool.auth.timeout = 90
+    if scenario == 'enumeration_timeout':
+        native_run = subprocess.run
+
+        def enumeration_timeout(argv, *args, **kwargs):
+            if argv == ['ps', '-axo', 'pid=,ppid=']:
+                raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
+            return native_run(argv, *args, **kwargs)
+
+        monkeypatch.setattr(processes.subprocess, 'run', enumeration_timeout)
+    if scenario == 'resume_interrupt':
+        (home / 'hold-correction-resume').touch()
     if scenario.startswith('config_'):
         (home / 'hold-correction-config').touch()
     fixture = root / 'fixture'
@@ -1792,7 +1814,8 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
         'correction': [{
             'stream_reconnects': 1, 'hold_after_reconnects': True,
             'hold_turn_start': scenario == 'turn_start_deadline',
-            'unresponsive': scenario in ('unresponsive', 'turn_start_deadline'),
+            'unresponsive': forced_stop,
+            'exit_on_interrupt': scenario == 'native_exit',
         }],
     })
     server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
@@ -1833,6 +1856,8 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
             generation = pool.auth.proc
             if scenario.startswith('config_'):
                 eventually((home / 'correction-config-pending').is_file)
+            elif scenario == 'resume_interrupt':
+                eventually((home / 'correction-resume-pending').is_file)
             elif scenario == 'turn_start_deadline':
                 eventually((home / 'correction-turn-start-pending').is_file)
             elif stop:
@@ -1843,7 +1868,7 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
 
             if stop == 'deadline':
                 timer.expire()
-            elif scenario in ('config_interrupt', 'unresponsive'):
+            elif scenario in ('config_interrupt', 'resume_interrupt', 'unresponsive', 'enumeration_timeout', 'native_exit'):
                 response = client.post(path + '/interrupt-correction', json={'round': 1}).raise_for_status().json()
                 assert response['stop_reason'] == 'interrupted'
             elif scenario == 'interrupt':
@@ -1901,17 +1926,23 @@ assert.doesNotMatch(correctionControlHtml({correction:{...graph,stop_reason:'int
                     capture_output=True, text=True, timeout=10)
                 assert cli_result.returncode == 0, cli_result.stderr
                 assert json.loads(json.loads(cli_result.stdout)['content'])['receipt']['startup_error'] == receipt['startup_error']
-            if stop is None or scenario in ('config_deadline', 'config_interrupt', 'turn_start_deadline'):
+            if stop is None or scenario in ('config_deadline', 'config_interrupt', 'turn_start_deadline', 'resume_interrupt'):
                 assert receipt['correction']['stream_reconnects'] == 0
             else:
                 assert receipt['correction']['stream_reconnects'] == 1
-            forced_stop = scenario in ('unresponsive', 'turn_start_deadline')
-            assert quiesced_before_reply.get_nowait() is forced_stop
+            assert quiesced_before_reply.get_nowait() is (forced_stop or scenario == 'native_exit')
             if forced_stop:
                 assert receipt['cleanup']['shared_server_stopped'] is True
                 assert generation.poll() is not None
                 run_dashboard(root, bundle['research'], '''
 assert.match(coverageTokenHtml(graph),/Canary stopped the shared native server/);
+''')
+            elif scenario == 'native_exit':
+                assert receipt['cleanup']['shared_server_exited'] is True
+                assert 'shared_server_stopped' not in receipt['cleanup']
+                run_dashboard(root, bundle['research'], '''
+assert.match(coverageTokenHtml(graph),/The shared native server exited/);
+assert.doesNotMatch(coverageTokenHtml(graph),/Canary stopped the shared native server/);
 ''')
             else:
                 assert generation.poll() is None
@@ -1934,9 +1965,14 @@ if(startup) {
             recorded = calls(home)
             correction_turns = [c for c in recorded if correction_turn(c)]
             interrupts = [c['params']['threadId'] for c in recorded if c['method'] == 'turn/interrupt']
-            if scenario.startswith('config_') or stop is None:
+            if scenario.startswith('config_') or stop is None or scenario == 'resume_interrupt':
                 assert correction_turns == interrupts == []
                 assert receipt['thread_id'] is None
+                if scenario == 'resume_interrupt':
+                    [resume] = [c for c in recorded if c['method'] == 'thread/resume']
+                    archives = [c for c in recorded if c['method'] == 'thread/archive' and
+                                c['params']['threadId'] == resume['params']['threadId']]
+                    assert len(archives) == 2  # Research archival, then cleanup of the interrupted resume.
                 if stop is None:
                     assert not any(c['method'] == 'exec' for c in recorded)
                     resumes = [c for c in recorded if c['method'] == 'thread/resume']
@@ -1947,13 +1983,81 @@ if(startup) {
                     assert interrupts == []
                 else:
                     assert interrupts == [turn['params']['threadId']]
-            if scenario in ('unresponsive', 'turn_start_deadline'):
+            if forced_stop:
                 assert any(c['method'] == 'thread/archive' and c['params']['threadId'] == turn['params']['threadId']
                            for c in recorded)
     finally:
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+def test_shutdown_blocks_startup_after_execution_admission(native, monkeypatch):
+    pool, home, _ = native
+    connection = pool.auth.worker_connection
+    admitted, release = threading.Event(), threading.Event()
+
+    def held_connection(**kwargs):
+        admitted.set()
+        assert release.wait(timeout=5)
+        return connection(**kwargs)
+
+    monkeypatch.setattr(pool.auth, 'worker_connection', held_connection)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        future = workers.submit(pool.context)
+        try:
+            assert admitted.wait(timeout=5)
+            pool.close()
+        finally:
+            release.set()
+        with pytest.raises(RuntimeError, match='stopping'):
+            future.result(timeout=5)
+    assert pool.auth.proc is None
+    assert not (home / 'calls.jsonl').exists()
+
+
+def test_session_configuration_is_pinned_across_native_restart(native, monkeypatch):
+    pool, home, root = native
+    connection = pool.auth.worker_connection
+    _, original = connection()
+
+    def restart_after_snapshot(**kwargs):
+        snapshot = connection(**kwargs)
+        pool.auth.close()
+        _, replacement = connection()
+        assert replacement is not original
+        return snapshot
+
+    monkeypatch.setattr(pool.auth, 'worker_connection', restart_after_snapshot)
+    with pytest.raises(codex_auth.AuthError, match='connection was replaced'):
+        pool.open('restart', 'correction', root, 'model', 'xhigh', {},
+                  root / 'response.json', None, [])
+    assert original.poll() is not None and pool.auth.proc.poll() is None
+    assert not any(c['method'] == 'config/read' and c['params']['includeLayers'] for c in calls(home))
+
+
+def test_late_scientific_reply_does_not_enter_auth_queue(native):
+    pool, home, _ = native
+    _, generation = pool.auth.worker_connection()
+    stop = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        pending = workers.submit(pool.auth._rpc, 'fixture/hold-reply', generation=generation, stop=stop)
+        try:
+            eventually(lambda: any(c['method'] == 'fixture/hold-reply' for c in calls(home)))
+        finally:
+            stop.set()
+        with pytest.raises(codex_auth.AuthError) as error:
+            pending.result(timeout=5)
+    assert error.value.code == 'codex_request_stopped'
+    pool.auth._rpc('fixture/flush-reply', generation=generation)
+    assert pool.auth.messages.empty()
+
+
+def test_sealing_an_expired_correction_arms_bounded_cleanup(native):
+    pool, _, _ = native
+    correction = codex_execution.Correction(1, time.monotonic() - 1, 'recorded deadline')
+    assert pool.seal_correction(correction)['stop_reason'] == 'deadline'
+    assert correction.stopped.is_set()
 
 
 def test_stop_before_turn_dispatch_keeps_unrelated_research_running(native, monkeypatch):
