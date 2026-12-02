@@ -18,7 +18,7 @@ from .export_parts import MANIFEST_FORMAT, PART_FORMAT
 from .paper_metadata import PaperMetadata
 from .source_adapters import NAMES as ADDITIONAL_SOURCES, SourceStatus
 from .codex_execution import (
-    DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_SECONDS, CapacityPause, CorrectionStatus,
+    DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_SECONDS, CapacityHold, CapacityPause, CorrectionStatus,
     ExecutionFinish, ExecutionFinished, ExecutionReceipt, ExecutionRequest, NativeError,
 )
 
@@ -145,12 +145,12 @@ def schemas():
         'paper_selection':O,'usage':O,'synthesis_md':nullable(S),
         'seed':S,'stopped':S,'model':nullable(S),'papers':arr(O),'iterations':arr(O),
         'startup_error':nullable(S),'retention':typed(BundleRetention)},closed=False)
-    run = obj({'key':S,'name':S,'brief':S,'kind':S,'status':nullable(S),'live':B,'can_cancel':B,
+    run = obj({'key':S,'name':S,'brief':S,'kind':S,'status':nullable(S),'live':B,'can_cancel':B,'can_resume':B,
         'recorded_status':nullable(S),'bundle_missing':B,
         'started_at':nullable(S),'ended_at':nullable(S),'duration_seconds':nullable({'type':'number'}),
         'answered':nullable(B),'papers_covered':nullable(I),'input_tokens':nullable(I),
         'output_tokens':nullable(I),'cached_tokens':nullable(I),'usage':O,'research_summary':O,
-        'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),
+        'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),'capacity_hold':nullable(ref('CapacityHold')),
         'correction':nullable(ref('CorrectionStatus')),
         'failure':nullable(S),'clarification':nullable(ref('Clarification')),
         'retention':typed(BundleRetention)},['key'],closed=False)
@@ -159,6 +159,7 @@ def schemas():
     run['properties']['status']['description'] = ('Run status. needs_clarification is terminal: the researcher stopped because the question '
         'cannot be researched as asked, and clarification holds its question for a person; nothing was audited. '
         'finalizing means Canary is processing a completed audit or correction or saving the bundle. '
+        'capacity_paused retains the native phase and committed work until the user resumes it. '
         'finalization_timed_out is terminal and committed evidence remains accessible. '
         'failed means the run could not complete; failure holds the recorded reason.')
     run['properties']['failure']['description'] = 'Recorded reason the run stopped before completing (an error or a cancellation), verbatim. Null when none was recorded.'
@@ -204,6 +205,8 @@ def schemas():
         'FootprintRefreshRequest':obj({}),
         'OpenAlexRecheckRequest':obj({}),
         'RunStarted':obj({'key':S,'bundle':S,'spec_sha256':S,'bundle_url':S},['key'],closed=False),
+        'CapacityResumeRequest':obj({}),
+        'CapacityHold':typed(CapacityHold),
         'RunControl':obj({'key':S,'status':nullable(S)},['key','status'],closed=False),
         'ContinueCorrections':obj({}),
         'CorrectionContinuationStarted':obj({'key':S,'bundle':S,'from':S},['key','bundle','from']),
@@ -425,6 +428,8 @@ def document():
     op('runs','get','/api/runs','List registered runs and honest live state','Runs',mcp=True)
     op('run','get','/api/runs/{key}','Inspect one run and its available controls','Run',params=[key],mcp=True)
     op('cancel','post','/api/runs/{key}/cancel','Stop native worker/tools; preserve committed evidence','RunControl',params=[key],body='Object',status=202,mcp=True)
+    op('resume_run','post','/api/runs/{key}/resume','Resume the paused phase on the original native thread',
+        'RunControl',params=[key],body='CapacityResumeRequest',status=202,mcp=True)
     op('interrupt_correction','post','/api/runs/{key}/interrupt-correction',
         'Stop this correction round and finalize using the last valid audit','CorrectionStatus',
         params=[key],body='InterruptCorrection',status=202,mcp=True)

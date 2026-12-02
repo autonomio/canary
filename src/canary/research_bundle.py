@@ -270,7 +270,7 @@ def correction_checkpoint(workspace, bundle):
     return final, subject
 
 
-def _continue_corrections(workspace, continuation, reserve):
+def _continue_corrections(workspace, continuation, reserve, capacity_checkpoint):
     from . import correction_runtime, coverage_runtime as engine
     source = Path(continuation['workspace'])
     if file_hash(source/'bundle.json') != continuation['bundle_sha256']:
@@ -314,9 +314,13 @@ def _continue_corrections(workspace, continuation, reserve):
     command = shlex.join([sys.executable, '-m', 'canary.tools_cli', '--run', os.environ['RUN_KEY'],
                           '--port', os.environ['CANARY_RUNS_PORT']])
     try:
-        result = correction_runtime.verify(workspace, subject, manifest, command, None, checkpoint=final)
+        result = correction_runtime.verify(workspace, subject, manifest, command, None, checkpoint=final,
+                                           capacity_checkpoint=capacity_checkpoint)
         engine.finish_verification(workspace, result, manifest)
         return result
+    except engine.CapacityExhausted as error:
+        manifest.update(status=engine.CAPACITY_PAUSED, capacity_hold=error.hold)
+        return {'capacity_hold': error.hold}
     except Exception as error:
         manifest.update(status='cancelled' if engine.cancellation_requested() else 'failed',
                         failure=type(error).__name__ + ': ' + str(error))
@@ -332,17 +336,20 @@ def run_compiled(staged, workspace):
     packet = verify_compiled(staged_packet)
     spec = packet['resolved']
     workspace = Path(workspace)
-    reserved = False
+    resuming = os.environ.get("CANARY_RESUME_CAPACITY") == "1"
+    reserved = resuming
+    checkpoint = Path(staged).with_suffix(".verification-capacity.json")
     def begin():
         nonlocal reserved
         initialize(workspace, packet)
         reserved = True
     try:
-        if continuation := staged_packet.get('correction_checkpoint'):
-            return _continue_corrections(workspace, continuation, begin)
+        continuation = staged_packet.get('correction_checkpoint')
+        if continuation and not resuming:
+            return _continue_corrections(workspace, continuation, begin, checkpoint)
         return coverage_runtime.run(spec['question'], workspace,
             minimum_papers=spec['retrieval']['target_papers'], max_correction_rounds=spec['audit']['max_correction_rounds'],
-            on_reserved=begin, **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
+            on_reserved=begin, capacity_checkpoint=checkpoint, resume_capacity=resuming, **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
             **({'local_text': spec['retrieval']['local_text']}
                                 if spec['retrieval']['corpus'] == 'local_text' else {}))
     finally:
@@ -360,11 +367,14 @@ def run_compiled(staged, workspace):
                 coverage_export.export_bundle(workspace)
             finally:
                 seal(workspace)
-            run = coverage_runtime.read(workspace/'run.json', {})
-            pending = run.get('verification', {}).get('pending_correction', {})
-            if (os.environ.get('CANARY_COMPACT_OUTPUT') == '1' and not run.get('verification_failure')
-                    and not pending.get('round_limit')
-                    and (not staged_packet.get('correction_checkpoint') or run.get('verification'))):
+            manifest = coverage_runtime.read(workspace/'run.json', {})
+            paused = manifest.get('status') == coverage_runtime.CAPACITY_PAUSED
+            if not paused:
+                checkpoint.unlink(missing_ok=True)
+            pending = manifest.get('verification', {}).get('pending_correction', {})
+            if (os.environ.get('CANARY_COMPACT_OUTPUT') == '1' and not paused
+                    and not manifest.get('verification_failure') and not pending.get('round_limit')
+                    and (not staged_packet.get('correction_checkpoint') or manifest.get('verification'))):
                 from .compact_bundle import retain
                 retain(workspace)
 
