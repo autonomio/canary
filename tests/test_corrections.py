@@ -340,15 +340,24 @@ def test_a_failed_correction_keeps_the_claims_the_audit_passed(tmp_path, monkeyp
         'every other claim was withheld. Working sources are kept.')
 
 
-def test_correction_rejects_an_unbound_summary_and_keeps_the_supported_claim(tmp_path, monkeypatch):
+@pytest.mark.parametrize('claim_ids, expected_problem', [
+    pytest.param([], 'executive summary paragraphs without claim IDs: 3', id='unbound'),
+    pytest.param(['C1'], 'executive summary paragraph 2 references missing claims: C1', id='withdrawn'),
+    pytest.param(['C2', 'C1'], 'executive summary paragraph 2 references missing claims: C1', id='mixed'),
+])
+def test_correction_rejects_an_invalid_summary_and_keeps_the_supported_claim(tmp_path, monkeypatch, claim_ids, expected_problem):
     _, manifest, audit = two_claims(tmp_path, rounds=2)
     summary = {'text': 'Supported synthetic summary.', 'claim_ids': ['C2']}
     raw = engine.read(tmp_path/'investigation.json')
     raw['executive_summary'].append(summary)
     engine.write(tmp_path/'investigation.json', raw)
     payload = engine.bind_payload(tmp_path)
-    invalid = response(payload)
-    invalid['investigation']['executive_summary'].append({'text': 'Unbound synthetic paragraph.', 'claim_ids': []})
+    if claim_ids:
+        invalid = response(payload, 'withdraw')
+        invalid['investigation'].update(claims=[payload['claims'][1]], executive_summary=[summary])
+    else:
+        invalid = response(payload)
+    invalid['investigation']['executive_summary'].append({'text': 'Invalid synthetic paragraph.', 'claim_ids': claim_ids})
 
     def scientific(workspace, role, *args, round_index, **kwargs):
         if role == 'audit':
@@ -366,20 +375,20 @@ def test_correction_rejects_an_unbound_summary_and_keeps_the_supported_claim(tmp
     assert check['assessment'] == 'supported'
     assert audit_validation.current(corrections.audit_basis(final), final['claims'][0], check)
     assert final['evidence'] == payload['evidence']
-    problem = 'Correction response rejected: executive summary paragraphs without claim IDs: 3'
+    problem = 'Correction response rejected: ' + expected_problem
     assert correction_runtime.reviewer(tmp_path, 1)(invalid) == problem
     assert final['verification']['failure'] == 'ValueError: ' + problem
     assert final['claim_revisions'][-1]['response'] == invalid
 
     coverage_export.export_bundle(tmp_path)
     graph = engine.read(tmp_path/'answer.json')
-    run_dashboard(tmp_path, graph, r"""
+    run_dashboard(tmp_path, dict(graph, expected_problem=expected_problem), r"""
 S.selected='synthetic';
 const html=answerHtml({status:'partial'},{answer:graph});
 assert.match(html,/Supported synthetic summary/);
 assert.match(html,/1 supported claims · 1 withheld/);
-assert.doesNotMatch(html,/Unbound synthetic paragraph/);
-assert.match(html,/executive summary paragraphs without claim IDs: 3/);
+assert.doesNotMatch(html,/Invalid synthetic paragraph/);
+assert.ok(html.includes(graph.expected_problem));
 assert.match(html,/href="\/api\/runs\/synthetic\/revisions\/1\/correction"[^>]*>Inspect correction record/);
 """)
 
