@@ -11,6 +11,14 @@ The frontend must evolve with the changes in every PR, never as an afterthought.
 
 Every change must ask: "How can this increase researcher confidence through radical transparency?"
 
+## Gates and dropped results
+
+Adding time gates and other arbitrary gates is very risky for research completion. Apply extreme caution whenever a time limit or any other gate is considered.
+
+One malformed entry must never drop the whole record. The same holds for every case of that kind.
+
+Approach every kind of gating, dropping of results and disregarding results entirely with extreme caution, and avoid it to the furthest extent. Use one only when there is a very strong case for it and a very low likelihood that it prevents research from passing through when it should.
+
 ## API-first architecture
 
 Canary is API-first. The HTTP API is the canonical boundary for application actions and state.
