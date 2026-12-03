@@ -291,7 +291,8 @@ def compatible_schema(current, started):
     if current == started:
         return current
     if isinstance(current, dict) and isinstance(started, dict):
-        types = {current.get("type"), started.get("type")}
+        # A type may be a list, such as ["number", "null"]; only a single named type merges structurally.
+        types = {kind if isinstance(kind, str) else None for kind in (current.get("type"), started.get("type"))}
         if (types == {"object"} and "properties" in current and "properties" in started
                 and set(current) <= _OBJECT_KEYWORDS and set(started) <= _OBJECT_KEYWORDS):
             new, old = current["properties"], started["properties"]
@@ -307,7 +308,7 @@ def compatible_schema(current, started):
         if (types == {"array"} and "items" in current and "items" in started
                 and _without_items(current) == _without_items(started)):
             return dict(current, items=compatible_schema(current["items"], started["items"]))
-        if set(current) == set(started) == {"type", "enum"} and len(types) == 1:
+        if set(current) == set(started) == {"type", "enum"} and current["type"] == started["type"]:
             return {"type": current["type"], "enum": list(dict.fromkeys([*current["enum"], *started["enum"]]))}
         if set(current) == set(started) == {"anyOf"} and len(current["anyOf"]) == len(started["anyOf"]):
             return {"anyOf": [compatible_schema(new, old) for new, old in zip(current["anyOf"], started["anyOf"])]}

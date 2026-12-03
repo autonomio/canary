@@ -127,3 +127,14 @@ def test_compatible_schema_merges_field_by_field():
     assert not shape.is_valid({'kind': 'a', 'value': 'v', 'rows': []})
     assert not shape.is_valid({'id': '1', 'kind': 'a', 'value': 1, 'rows': []})
     assert protocol.compatible_schema(new, new) is new
+
+
+def test_compatible_schema_keeps_list_types_and_differently_typed_enums_whole():
+    shape = Draft202012Validator(protocol.compatible_schema({'type': ['number', 'null']},
+                                                            {'type': ['number', 'string', 'null']}))
+    assert shape.is_valid(1.5) and shape.is_valid(None) and shape.is_valid('text')
+    assert not shape.is_valid(True)
+    scores = Draft202012Validator(protocol.compatible_schema({'type': 'integer', 'enum': [1, 2]},
+                                                             {'type': 'string', 'enum': ['low']}))
+    assert scores.is_valid(2) and scores.is_valid('low')
+    assert not scores.is_valid('2') and not scores.is_valid(3)
