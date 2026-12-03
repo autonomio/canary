@@ -281,6 +281,7 @@ def test_premise_audit_keeps_only_dependents_supported_without_missing_premises(
 assert.match(claimLinksHtml(graph,'D1'), /judged the claim to stand without premise claims C1/);
 assert.match(claimLinksHtml(graph,'D1'), /Premise removed from evidence · E2/);
 assert.match(withheldClaimsHtml(graph), /The comparison needs the premise/);
+assert.match(evidenceIndependenceHtml(graph), /Original evidence premises excluded · C1[.] Export independence requires a separate premise-free basis/);
 """)
     connector = next(iter(bundle_connectors.EXPORTERS))
     exported = client.get(f'{route}/exports/{connector}', params={'representation': 'expanded'}).raise_for_status().json()
@@ -291,6 +292,7 @@ assert.match(withheldClaimsHtml(graph), /The comparison needs the premise/);
     evidence = {e['id']: e for e in exported['evidence']}
     assert evidence[mapping['evidence']['E2']]['premise_claim_ids'] == []
     assert evidence[mapping['evidence']['E2']]['independent'] is False
+    assert any('Original evidence premises excluded: C1' in note for note in evidence[mapping['evidence']['E2']]['limitations'])
     assert exported['method_metadata']['verification']['claim_graph']['dropped_links'] == dropped
 
 

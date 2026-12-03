@@ -286,14 +286,18 @@ def verified_export(result, payload):
             source = source_by_id[source_id]
             address = urlparse(source.get('uri') or '')
             return source.get('access') == 'inspected' and address.scheme in ('http', 'https') and bool(address.netloc)
+        original_premises = set(audited_evidence.get(item['id'], item).get('premise_claim_ids', []))
+        removed = original_premises - set(item.get('premise_claim_ids', []))
         independent = bool(current and check.get('assessment') == 'independent' and not check.get('validation_issue')
             and check.get('reason', '').strip() and check.get('family_basis', '').strip() and check.get('study_family_ids')
-            and not audited_evidence.get(item['id'], item).get('premise_claim_ids')
-            and all(inspected_addressable(s) for s in native['source_ids']))
+            and not original_premises and all(inspected_addressable(s) for s in native['source_ids']))
         native.update(independent=independent,
             premise_claim_ids=[mapping['claims'][i] for i in item.get('premise_claim_ids', [])],
             limitations=['Recorded evidence relation: ' + item.get('relation', 'unknown'),
                 'Audited study-family assessment: ' + check.get('assessment', 'unknown') + '. ' + check.get('reason', '')])
+        if removed:
+            native['limitations'].append('Original evidence premises excluded: ' + ', '.join(sorted(removed))
+                                         + '. Export independence requires a separate premise-free basis.')
         independence[native['id']] = dict(check, canary_evidence_id=item['id'])
     def uncertainty(value, evidence_ids):
         level = value.get('class')

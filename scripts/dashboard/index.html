@@ -3598,7 +3598,11 @@
   }
   function evidenceIndependenceHtml(g) {
     const rows=g?.evidence_independence || [];
-    return rows.length ? `<details data-detail="evidence-independence"><summary>Evidence independence (${rows.length})</summary><p class="hint">Source-based study-family judgments. A separate auditor or different URLs do not establish independent evidence. Claims of independent replication require verified study families.</p>${rows.map(r=>`<article><h4>${esc(r.evidence_id)} · ${esc(r.assessment.replaceAll('_',' '))}</h4><p>${esc(r.reason)}</p><p>${esc(r.family_basis || 'Study-family basis not established.')}</p>${r.study_family_ids?.length ? `<p>Recorded study families · ${esc(r.study_family_ids.join(', '))}</p>` : ''}${r.validation_issue ? `<p role="alert">${esc(r.validation_issue)}</p>` : ''}</article>`).join('')}</details>` : '';
+    const exclusions=g?.verification?.claim_graph?.dropped_links || [];
+    return rows.length ? `<details data-detail="evidence-independence"><summary>Evidence independence (${rows.length})</summary><p class="hint">Source-based study-family judgments. A separate auditor or different URLs do not establish independent evidence. Claims of independent replication require verified study families.</p>${rows.map(r=>{
+      const removed=[...new Set(exclusions.filter(link=>link.excluded_premise_evidence_ids?.includes(r.evidence_id)).map(link=>link.from_claim_id))];
+      return `<article><h4>${esc(r.evidence_id)} · ${esc(r.assessment.replaceAll('_',' '))}</h4><p>${esc(r.reason)}</p><p>${esc(r.family_basis || 'Study-family basis not established.')}</p>${r.study_family_ids?.length ? `<p>Recorded study families · ${esc(r.study_family_ids.join(', '))}</p>` : ''}${removed.length ? `<p>Original evidence premises excluded · ${esc(removed.join(', '))}. Export independence requires a separate premise-free basis.</p>` : ''}${r.validation_issue ? `<p role="alert">${esc(r.validation_issue)}</p>` : ''}</article>`;
+    }).join('')}</details>` : '';
   }
   function sourceEfficiencyHtml(d) {
     const x=d.source_efficiency || d.answer?.source_efficiency;

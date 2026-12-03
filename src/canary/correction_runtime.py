@@ -618,7 +618,8 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
             manifest.update(verification_failure=failure)
             pending = None
         else:
-            verdicts = audit_validation.bind_premise_checks(payload, audit, questions, raw, failure=problem)
+            verdicts = audit_validation.bind_premise_checks(payload, audit, questions, raw,
+                                                           passages=source_passages(workspace), failure=problem)
             premise_audits.append({'round': number, 'checks': verdicts, 'receipt': receipt})
             audited_round = next((r['round'] for r in reversed(history) if 'audit' in r), None)
             if not failure and audited_round is not None:

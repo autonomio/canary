@@ -817,6 +817,8 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     used_passages.update(p["id"] for e in _rows(payload.get("withheld_evidence")) for p in e.get("verbatims", []))
     used_passages.update(p for c in audit_case.get("evidence_checks", []) for p in c.get("passage_ids", []))
     used_passages.update(p for f in audit_case.get("findings", []) for p in f.get("passage_ids", []))
+    used_passages.update(p for batch in payload.get("verification", {}).get("premise_audits", [])
+                         for check in batch["checks"] for p in check["passage_ids"])
     check_rows = _rows(audit_case.get("claim_checks"))
     check_counts = Counter(c.get("claim_id") for c in check_rows)
     checks = {c.get("claim_id"): c for c in check_rows if check_counts[c.get("claim_id")] == 1}
