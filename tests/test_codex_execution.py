@@ -1506,6 +1506,112 @@ assert.ok(html.includes(artifacts+'research-response.json'));
         thread.join(5)
 
 
+@pytest.mark.parametrize('scenario', ['new-run', 'final-response-adds-claim', 'resumed-run'])
+def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys, scenario):
+    from canary import mcp_server, research_bundle, research_spec
+    from test_corrections import audit_for, two_claims
+
+    pool, home, root = native
+    workspace = root / 'fixture'
+    workspace.mkdir()
+    payload, manifest, _ = two_claims(workspace, rounds=0)
+    raw = engine.read(workspace / 'investigation.json')
+    kept = raw['executive_summary'][0]
+    raw['executive_summary'].append({'text': 'Uncited synthetic paragraph.', 'claim_ids': []})
+    engine.write(workspace / 'investigation.json', raw)
+    files = ('investigation.json', 'question-plan.json', 'selection.json', 'reviewed-papers.json',
+             'papers/W1.txt', 'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
+    saved = {name: (workspace / name).read_text() for name in files}
+    if scenario == 'final-response-adds-claim':
+        saved['investigation.json'] = json.dumps(dict(raw, claims=raw['claims'][:1], executive_summary=[kept]))
+    legacy_failure = scenario == 'resumed-run'
+    engine.write(home / 'scripted.json', {
+        'research': [] if legacy_failure else [{'files': saved, 'response': raw}],
+        'audit': [{'response': audit_for(payload)}],
+    })
+    spec = {'question': manifest['question'], 'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': 0}}
+    registry = root / 'registry.json'
+    if legacy_failure:
+        key = 'preserved'
+        staged = root / 'data' / 'run-inputs' / (key + '.json')
+        engine.write(staged, research_spec.compile_mapping(spec))
+        started = dashboard.runs.register_start(key, spec['question'], '', 'question', str(workspace),
+            path=registry, run_spec_path=str(staged), worker={'pid': -1})
+        failure = ('RuntimeError: Research output failed validation. investigation.json had an executive summary '
+                   'paragraph without claim IDs. research-response.json had an executive summary paragraph without '
+                   'claim IDs. Available outputs were preserved.')
+        ended = engine.now()
+        engine.write(workspace / 'run.json', dict(manifest, status='failed', failure=failure,
+            started_at=started['started_at'], ended_at=ended, seconds=15))
+        engine.write(workspace / 'research-response.json', raw)
+        engine.write(workspace / 'research-receipt.json', {'exit_code': 0, 'ended_at': ended})
+        (workspace / 'payload.json').unlink()
+        (workspace / '.run-reservation').touch()
+        research_bundle.seal(workspace)
+        dashboard.runs.register_finish(key, 'failed', str(workspace), path=registry)
+    server = dashboard.make_server(0, registry=registry, root=root / 'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth.close()
+    supervisor.auth = pool.auth
+    supervisor.execution = pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    try:
+        with httpx.Client(base_url=base, timeout=20, trust_env=False) as client:
+            if legacy_failure:
+                row = client.get(f'/api/runs/{key}').raise_for_status().json()
+                assert row['status'] == 'failed' and row['can_resume_finalization']
+                assert row['finalization'] == {'phase': 'research_output', 'round': None, 'audit_round': None}
+                tools = mcp_server.tool_catalog(client.get('/openapi.json').raise_for_status().json())
+                jsonschema.validate(row, tools['canary_run']['tool'].outputSchema)
+                run_dashboard(root, row, r'''
+assert.match(statusInfo(graph)[2], /audit the preserved findings/);
+assert.match(resumeFinalizationControlHtml(graph), /Resume from saved research/);
+''')
+                capsys.readouterr()
+                monkeypatch.setenv('CANARY_API_URL', base)
+                assert cli.main(['runs', 'resume-finalization', key]) == 0
+                resumed = json.loads(capsys.readouterr().out)
+                assert resumed == {'key': key, 'status': 'starting'}
+                jsonschema.validate(resumed, tools['canary_resume_finalization']['tool'].outputSchema)
+            else:
+                key = client.post('/api/runs', json={'spec': spec}).raise_for_status().json()['key']
+            path = f'/api/runs/{key}'
+
+            def finished():
+                row = client.get(path).raise_for_status().json()
+                return row if not row['live'] and key not in supervisor.owned else None
+
+            completed = eventually(finished, timeout=25)
+            assert completed['status'] == 'answered', completed
+            assert not completed.get('failure') and not completed.get('can_resume_finalization')
+            research = client.get(path + '/bundle').raise_for_status().json()['research']
+            graph = research['answer']
+            assert graph['executive_summary'] == [kept]
+            assert [claim['id'] for claim in graph['claims']] == ['C1', 'C2']
+            assert [item['id'] for item in graph['evidence']] == ['E1']
+            assert {check['claim_id'] for check in graph['source_checks']} == {'C1', 'C2'}
+            assert not graph['withheld_claims']
+            assert graph['verification']['summary_notes'] == [
+                'Summary paragraph 2 (audit round 0) omitted. The paragraph lacks valid claim IDs.']
+            assert client.get(path + '/bundle/artifacts/research-response.json').raise_for_status().json() == raw
+            if legacy_failure:
+                assert 'resumed from the preserved research' in research['profile']['roles']['research']['research_output_note']
+            run_dashboard(root, research, r'''
+const html=answerHtml(graph.run,graph);
+assert.match(html,/Synthetic summary/);
+assert.match(html,/paragraph lacks valid claim IDs/);
+assert.doesNotMatch(html,/Uncited synthetic paragraph/);
+''')
+            assert len([call for call in calls(home) if call['method'] == 'thread/start']) == (1 if legacy_failure else 2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 @pytest.mark.parametrize('stall', ['audit-binding', 'after-export', 'sealing', 'correction-inputs'])
 def test_worker_times_out_after_audit_and_keeps_saved_evidence(native, monkeypatch, capsys, stall):
     import io

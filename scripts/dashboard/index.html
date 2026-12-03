@@ -1593,6 +1593,8 @@
         const reason = r.status || "unknown";
         if(reason==='capacity_paused' && r.capacity_hold?.reason==='premise_audit_interrupted')
           return ['attention','Premise audit interrupted','The verified answer remains available. Resume to start a fresh premise audit.'];
+        if(reason==='failed' && r.can_resume_finalization && r.finalization?.phase==='research_output')
+          return ['attention','Saved research ready for audit','The run stopped at an uncited summary paragraph. Resume to audit the preserved findings.'];
         if (r.kind === "question" && ["started", "in_progress", "planning", "researching", "reading", "acquiring", "auditing", "correcting"].includes(reason))
           return ["active", "Researching", "The research is in progress. Findings will appear as they become available."];
         const map = {
@@ -4173,6 +4175,11 @@
         ${r.stream_resumes.map(x=>`<p>${x.resumed ? 'Resumed the same native session on the same model and account.' : 'The correction could not resume.'} ${esc(x.native_error.message || x.native_error.code || '')}</p>`).join('')}</details>`;
     }).join('');
   }
+  function resumeFinalizationControlHtml(row) {
+    if (!row.can_resume_finalization) return "";
+    const label=row.finalization?.phase==="research_output" ? "Resume from saved research" : "Resume finalization";
+    return `<button class="text-action" data-action="resume-finalization">${label}</button>`;
+  }
   function answerHtml(row,d) {
     let outputNotice="";
     const outputNote=d.profile?.roles?.research?.research_output_note;
@@ -4243,7 +4250,7 @@
     if(S.tab==="claims") S.tab="overview";
     if(!tabs.some(x=>x[0]===S.tab)) S.tab="overview";
     const body=S.tab==="issue" ? issueHtml(row) : S.tab==="sources" ? modernPapersHtml(d) : S.tab==="trail" ? queryNetHtml(d) : bundleHtml(d)+answerHtml(row,d);
-    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">${row.status === "declined" ? "Revise question" : "Ask again"}</button>${capacityResumeControlHtml(row)}${correctionControlHtml(row)}${row.can_resume_finalization ? '<button class="text-action" data-action="resume-finalization">Resume finalization</button>' : ""}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div></div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
+    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">${row.status === "declined" ? "Revise question" : "Ask again"}</button>${capacityResumeControlHtml(row)}${correctionControlHtml(row)}${resumeFinalizationControlHtml(row)}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div></div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
     if(S.inspector) paintInspector(false,scrolls);
     if(S.logs[row.key]) paintLogs();
   }

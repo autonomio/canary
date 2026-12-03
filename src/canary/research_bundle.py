@@ -338,7 +338,8 @@ def run_compiled(staged, workspace):
     spec = packet['resolved']
     workspace = Path(workspace)
     resuming = os.environ.get("CANARY_RESUME_CAPACITY") == "1"
-    reserved = resuming
+    resuming_research = os.environ.get("CANARY_RESUME_RESEARCH_OUTPUT") == "1"
+    reserved = resuming or resuming_research
     checkpoint = Path(staged).with_suffix(".verification-capacity.json")
     def begin():
         nonlocal reserved
@@ -346,11 +347,12 @@ def run_compiled(staged, workspace):
         reserved = True
     try:
         continuation = staged_packet.get('correction_checkpoint')
-        if continuation and not resuming:
+        if continuation and not reserved:
             return _continue_corrections(workspace, continuation, begin, checkpoint)
         return coverage_runtime.run(spec['question'], workspace,
             minimum_papers=spec['retrieval']['target_papers'], max_correction_rounds=spec['audit']['max_correction_rounds'],
-            on_reserved=begin, capacity_checkpoint=checkpoint, resume_capacity=resuming, **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
+            on_reserved=begin, capacity_checkpoint=checkpoint, resume_capacity=resuming, resume_research_output=resuming_research,
+            **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
             **({'local_text': spec['retrieval']['local_text']}
                                 if spec['retrieval']['corpus'] == 'local_text' else {}))
     finally:

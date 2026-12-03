@@ -1286,6 +1286,9 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
             continuation_receipt=continuation_receipt)
 
 
+UNCITED_SUMMARY = "had an executive summary paragraph without claim IDs"
+
+
 def _read_research_output(path, validator):
     try:
         output = json.loads(path.read_bytes())
@@ -1301,12 +1304,12 @@ def _read_research_output(path, validator):
     missing = {claim_id for summary in summaries for claim_id in summary["claim_ids"] if claim_id not in claims}
     summary_problem = None
     if any(not summary["claim_ids"] for summary in summaries):
-        summary_problem = "had an executive summary paragraph without claim IDs"
+        summary_problem = UNCITED_SUMMARY
     elif missing:
         summary_problem = "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
     unbound = [row["id"] for row in output.get("evidence", []) if not row["passage_ids"]]
     if unbound:
-        return None, summary_problem or ("contained evidence without passage IDs " + ", ".join(unbound))
+        return None, "contained evidence without passage IDs " + ", ".join(unbound)
     # Summary binding defects are scoped to their paragraphs. Keep the saved records
     # available for omission checks even when the summary fails completion validation.
     return output, summary_problem
@@ -1347,23 +1350,46 @@ def _complete_research(result_path, output_path, shape):
     validator = Draft202012Validator(protocol.saved_schema(shape))
     saved, saved_problem = _read_research_output(result_path, validator)
     response, response_problem = _read_research_output(output_path, validator)
-    if response_problem:
-        if saved_problem:
+    # Prefer the cited draft if it covers the final records. When only the
+    # final response has those records, audit them and let summary projection
+    # handle the uncited paragraph.
+    if response_problem and (response_problem != UNCITED_SUMMARY
+                             or not saved_problem and not _research_omission(response, saved)):
+        if saved_problem and saved_problem != UNCITED_SUMMARY:
             return None, (f"Research output failed validation. {result_path.name} {saved_problem}. "
                           f"{output_path.name} {response_problem}. Available outputs were preserved.")
-        return saved, f"Canary used the saved investigation because {output_path.name} {response_problem}."
+        reason = f" The saved investigation {saved_problem}." if saved_problem else ""
+        return saved, f"Canary used the saved investigation because {output_path.name} {response_problem}.{reason}"
+    summary_note = (f"The final research response {UNCITED_SUMMARY}." if response_problem else "")
     if saved == response:
-        return saved, None
+        return saved, summary_note or None
     omission = _research_omission(saved, response) if saved is not None else None
     saved_detail = f" The saved investigation {saved_problem}." if saved_problem else ""
     if omission:
         return saved, f"Canary used the saved investigation because the final response omitted {omission}.{saved_detail}"
-    note = None
+    note = summary_note or None
     if result_path.exists():
         immutable_bytes(result_path.with_name("research-saved-investigation.json"), result_path.read_bytes())
         note = f"Canary used the final research response and preserved the differing saved investigation.{saved_detail}"
+        if summary_note:
+            note += " " + summary_note
     write(result_path, response)
     return response, note
+
+
+def can_resume_research_output(workspace, failure):
+    """Recognize pre-audit failures with recoverable research from earlier versions."""
+    if not (isinstance(failure, str) and failure.startswith("RuntimeError: Research output failed validation. ")
+            and UNCITED_SUMMARY in failure):
+        return False
+    validator = Draft202012Validator(protocol.saved_schema(protocol.run_investigation_schema(workspace)))
+    try:
+        receipt = read(workspace / "research-receipt.json")
+        return (isinstance(receipt, dict) and receipt.get("exit_code") == 0 and bool(receipt.get("ended_at"))
+                and any(_read_research_output(workspace / name, validator)[1] == UNCITED_SUMMARY
+                        for name in ("investigation.json", "research-response.json")))
+    except (OSError, ValueError):
+        return False
 
 
 # A bare digest, or sha256sum output: the digest, whitespace, an optional binary-mode marker and the file name.
@@ -1814,8 +1840,9 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             if result is not None and completion_state["problem"]:
                 # As for a missing final response: the saved investigation is used when it matches its schema,
                 # and the independent audit still checks every claim.
-                note = ("Canary used the saved investigation, which matches its schema, although its completion receipt "
-                        "could not be verified: " + completion_state["problem"])
+                completion_note = ("Canary used the saved investigation, which matches its schema, although its completion receipt "
+                                   "could not be verified: " + completion_state["problem"])
+                note = f"{note} {completion_note}" if note else completion_note
             if note:
                 receipt["research_output_note"] = note
                 write(directory / (role + "-receipt.json"), receipt)
@@ -1855,7 +1882,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             session.close()
 
 
-def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executable=None, on_reserved=None, local_text=None, additional_sources=(), research_state=None, continue_research=False, max_correction_rounds=3, capacity_checkpoint=None, resume_capacity=False):
+def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executable=None, on_reserved=None, local_text=None, additional_sources=(), research_state=None, continue_research=False, max_correction_rounds=3, capacity_checkpoint=None, resume_capacity=False, resume_research_output=False):
     from .research_state import validate as validate_state, describe as describe_state
     research_state = validate_state(research_state, continue_research)
     workspace = Path(workspace).resolve()
@@ -1874,14 +1901,29 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         [sys_executable(), '-m', 'canary.coverage_runtime'])
     resumed_phase = None
     prior_seconds = 0
-    if resume_capacity:
+    if resume_capacity or resume_research_output:
         before = time.monotonic()
         manifest = read(workspace / "run.json")
-        if manifest.get("status") != CAPACITY_PAUSED:
-            raise ValueError("No suspended scientific phase was recorded")
-        hold = manifest.pop("capacity_hold")
-        resumed_phase = hold["role"]
-        manifest["status"] = {"research": "researching", "audit": "auditing", "correction": "correcting"}[resumed_phase]
+        if resume_research_output:
+            if manifest.get("status") != "failed" or not can_resume_research_output(workspace, manifest.get("failure")):
+                raise ValueError("The preserved research output is unavailable")
+            result, note = _complete_research(workspace / "investigation.json", workspace / "research-response.json",
+                                              protocol.run_investigation_schema(workspace))
+            if result is None:
+                raise ValueError(note)
+            receipt_path = workspace / "research-receipt.json"
+            receipt = read(receipt_path)
+            receipt["research_output_note"] = "Canary resumed from the preserved research." + (f" {note}" if note else "")
+            write(receipt_path, receipt)
+            resumed_phase = "research_output"
+            manifest.update(status="auditing", research_finished_at=receipt["ended_at"])
+            manifest.pop("failure", None)
+        else:
+            if manifest.get("status") != CAPACITY_PAUSED:
+                raise ValueError("No suspended scientific phase was recorded")
+            hold = manifest.pop("capacity_hold")
+            resumed_phase = hold["role"]
+            manifest["status"] = {"research": "researching", "audit": "auditing", "correction": "correcting"}[resumed_phase]
         prior_seconds = manifest.pop("seconds", 0)
         manifest.pop("ended_at", None)
         write(workspace / "run.json", manifest)
