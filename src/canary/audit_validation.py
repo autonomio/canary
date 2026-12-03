@@ -9,18 +9,20 @@ import jsonschema
 
 from .research_spec import digest
 
-STANDARD_VERSION = 1
+STANDARD_VERSION = 2
 # Deliberately broad: a shared record edit invalidates every dependent judgment.
 SNAPSHOT_FIELDS = ('claims', 'evidence', 'study_results', 'references', 'contradictions',
                    'gaps', 'residue', 'claim_links', 'question_plan', 'selection', 'reviewed_papers',
-                   'coverage', 'coverage_map', 'accounting', 'mechanical_audit', 'claim_review_checks')
+                   'coverage', 'coverage_map', 'accounting', 'mechanical_audit', 'claim_review_checks', 'executive_summary')
 
 
 RECORDED_FIELDS = ('studies', 'syntheses')
 
 
-def snapshot(payload):
+def snapshot(payload, *, audit=None):
     value = {field: payload.get(field) for field in SNAPSHOT_FIELDS}
+    if audit is not None and audit.get('standard_version', 1) < 2:
+        value.pop('executive_summary')
     value.update({field: payload[field] for field in RECORDED_FIELDS if field in payload})
     if isinstance(value.get('mechanical_audit'), dict):
         value['mechanical_audit'] = {k: v for k, v in value['mechanical_audit'].items() if k != 'at'}
@@ -31,8 +33,8 @@ def statement_hash(claim):
     return hashlib.sha256(claim['text'].encode('utf-8')).hexdigest()
 
 
-def claim_hash(payload, claim):
-    return digest({'snapshot_sha256': snapshot(payload), 'claim': claim})
+def claim_hash(payload, claim, *, audit=None):
+    return digest({'snapshot_sha256': snapshot(payload, audit=audit), 'claim': claim})
 
 
 def projected_claim(claim, check):
@@ -46,13 +48,13 @@ def projected_claim(claim, check):
     return claim
 
 
-def current(payload, claim, check, *, original=None):
+def current(payload, claim, check, *, original=None, audit=None):
     if original is not None:
         if claim != projected_claim(original, check):
             return False
         claim = original
     return (check.get('statement_sha256') == statement_hash(claim) and
-            check.get('claim_snapshot_sha256') == claim_hash(payload, claim))
+            check.get('claim_snapshot_sha256') == claim_hash(payload, claim, audit=audit))
 
 
 
@@ -109,7 +111,8 @@ def _independence_issues(required, linked, evidence, checks):
 def bind(payload, raw, *, passages=()):
     """No fabricated checks; missing, ambiguous or invalid judgments stay explicit."""
     from .claim_uncertainty import unassessed
-    from .coverage_protocol import AUDIT_ISSUE_TYPES, PRESENTATION_ISSUE_TYPES, audit_schema
+    from .coverage_protocol import (AUDIT_ISSUE_TYPES, CITATION_PRESENTATION_ISSUE_TYPES,
+                                    PRESENTATION_ISSUE_TYPES, audit_schema)
     audit = deepcopy(raw) if isinstance(raw, dict) else {}
     check_schema = audit_schema()['properties']['claim_checks']['items']
     evidence_schema = audit_schema()['properties']['evidence_checks']['items']
@@ -120,11 +123,15 @@ def bind(payload, raw, *, passages=()):
 
     claims = payload.get('claims', [])
     evidence = payload.get('evidence', [])
+    results = payload.get('study_results', [])
+    evidence_by_id = {e['id']: e for e in evidence}
+    results_by_id = {r['id']: r for r in results}
     references = {r['id']: r for r in payload.get('references', [])}
     passages = {p['id']: p for p in [*passages, *(p for e in evidence for p in e.get('verbatims', [])),
-        *(p for r in payload.get('study_results', []) for f in r.get('fields', {}).values() if f for p in f.get('verbatims', []))]}
+        *(p for r in results for f in r.get('fields', {}).values() if f for p in f.get('verbatims', []))]}
     checks = [dict(c, uncertainty_review=c.get('uncertainty_review', unassessed()),
-        independence_evidence_ids=c.get('independence_evidence_ids', []))
+        independence_evidence_ids=c.get('independence_evidence_ids', []),
+        relationship_repairs=c.get('relationship_repairs', []))
         for c in rows(audit.get('claim_checks')) if isinstance(c, dict) and isinstance(c.get('claim_id'), str)]
     counts = Counter(c.get('claim_id') for c in checks)
     claim_counts = Counter(c['id'] for c in claims)
@@ -153,14 +160,30 @@ def bind(payload, raw, *, passages=()):
         if any(p not in passages for p in ids) or any(r not in references for r in refs):
             problems.append('Audit cites an unknown passage or reference')
         if check.get('assessment') == 'supported':
-            if set(check['issue_types']).difference(PRESENTATION_ISSUE_TYPES):
+            issue_types = set(check['issue_types'])
+            if issue_types.difference(PRESENTATION_ISSUE_TYPES):
                 check['assessment'] = 'correction_needed'
             if not ids or not refs or not check.get('context_checked') or not check.get('reason', '').strip():
                 problems.append('Support lacks inspected source context or rationale')
             if any(r not in reviewed for r in refs):
                 problems.append('Supporting reference not recorded as inspected')
-            if any(passages.get(p, {}).get('reference_id') not in refs for p in ids):
+            inspected_sources = {passages.get(p, {}).get('reference_id') for p in ids}
+            if not inspected_sources.issubset(refs):
                 problems.append('Inspected passage and reference disagree')
+            if (not problems and check['assessment'] == 'supported' and
+                    issue_types.intersection(CITATION_PRESENTATION_ISSUE_TYPES)):
+                linked_sources = {ref for key, records in (('evidence_ids', evidence_by_id),
+                                                            ('study_result_ids', results_by_id))
+                                  for record_id in claim.get(key, [])
+                                  for ref in records.get(record_id, {}).get('reference_ids', [])}
+                if linked_sources.isdisjoint(inspected_sources):
+                    linked = ', '.join(sorted(linked_sources)) or 'none'
+                    inspected = ', '.join(sorted(inspected_sources))
+                    check.update(assessment='correction_needed',
+                                 issue_types=[*check['issue_types'], 'source_version_mismatch'],
+                                 reviewer_reason=check['reason'],
+                                 reason='Citation audit requires an inspected passage from a linked source edition. '
+                                        f'Linked source IDs: {linked}. Inspected passage source IDs: {inspected}.')
         blockers = [r['message'] for r in payload.get('claim_review_checks', [])
                     if r.get('blocking') and identifier in r.get('claim_ids', [])]
         if blockers and check.get('assessment') == 'supported':
@@ -200,7 +223,6 @@ def bind(payload, raw, *, passages=()):
             errors.append(item['id'] + ': No unique valid evidence-independence check')
         independence.append(check)
     family_checks = {c['evidence_id']: c for c in independence}
-    evidence_by_id = {e['id']: e for e in evidence}
     linked_evidence = {c['id']: set(c.get('evidence_ids', [])) for c in claims}
     for check in bound:
         required = check.get('independence_evidence_ids')

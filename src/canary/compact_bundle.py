@@ -25,14 +25,18 @@ def exists(workspace):
 def read(workspace, *, expanded=False):
     workspace = Path(workspace)
     body = (workspace / NAME).read_bytes()
-    if hashlib.sha256(body).hexdigest() != (workspace / CHECKSUM).read_text().strip():
-        raise ValueError('Retained research bundle changed since completion')
+    verify_checksum(workspace, hashlib.sha256(body).hexdigest())
     result = json.loads(body)
     metadata = result['method_metadata']
     if metadata.get('retention', {}).get('mode') != 'bundle_only':
         raise ValueError('Unsupported retained research bundle')
     bundle_encoding.header(result)
     return bundle_encoding.expand(result) if expanded else result
+
+
+def verify_checksum(workspace, sha256):
+    if sha256 != (workspace / CHECKSUM).read_text().strip():
+        raise ValueError('Retained research bundle changed since completion')
 
 
 def payload(contribution):

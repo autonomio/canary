@@ -92,7 +92,7 @@ def initialize(workspace, packet):
         name: file_hash(Path(__file__).parent / name) for name in
         ('revision_artifacts.py', 'correction_runtime.py', 'corrections.py', 'audit_validation.py', 'claim_checks.py', 'claim_uncertainty.py', 'coverage_protocol.py', 'coverage_runtime.py', 'coverage_export.py', 'paper_metadata.py', 'source_adapters.py', 'candidate_index.py', 'citation_selection.py', 'codex_execution.py', 'codex_auth.py', 'claim_freshness.py',
          'research_spec.py', 'research_state.py', 'research_bundle.py', 'bundle_connectors.py', 'compact_bundle.py', 'bundle_encoding.py', 'export_parts.py', 'local_text.py',
-         'processes.py', 'pdf_capacity.py', 'research_tools.py', 'tools_cli.py', 'runtime_paths.py', 'api_client.py', 'redact.py')}}
+         'processes.py', 'pdf_capacity.py', 'research_tools.py', 'tools_cli.py', 'runtime_paths.py', 'api_client.py', 'redact.py', 'jsonl.py')}}
     lock = resource_root() / 'uv.lock'
     report['engine']['dependency_lock_sha256'] = file_hash(lock) if lock.is_file() else None
     write_json(workspace / 'compile-report.json', report)
@@ -263,7 +263,7 @@ def correction_checkpoint(workspace, bundle):
     audit_round = pending['audit_round']
     subject = saved(f'rounds/{audit_round:03d}/subject.json')
     audit = saved(f'rounds/{audit_round:03d}/audit-bound.json')
-    if (audit != final['independent_audit'] or audit.get('snapshot_sha256') != audit_validation.snapshot(subject)
+    if (audit != final['independent_audit'] or audit.get('snapshot_sha256') != audit_validation.snapshot(subject, audit=audit)
             or pending['claim_ids'] != list(dict.fromkeys(corrections.targets(subject, audit)))
             or pending['round_limit'] != bundle['specification']['resolved']['audit']['max_correction_rounds']):
         raise ValueError('Correction checkpoint disagrees with its saved subject, audit or settings')

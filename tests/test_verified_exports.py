@@ -44,6 +44,115 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None, ev
     return final,original
 
 
+def test_export_preserves_normal_engine_v2_summary(tmp_path, monkeypatch):
+    _, manifest = prepared(tmp_path, rounds=0)
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['executive_summary'].append({'text': 'A second audited paragraph.', 'claim_ids': ['C1']})
+    engine.write(tmp_path/'investigation.json', raw)
+    subject = engine.bind_payload(tmp_path)
+    monkeypatch.setattr(engine, 'scientific_session', lambda *args, **kwargs: (audit_for(subject), {}))
+
+    final = correction_runtime.verify(tmp_path, subject, manifest, 'tools', 'synthetic')
+    assert final['independent_audit']['standard_version'] == 2
+    assert engine.read(tmp_path/'payload.json')['executive_summary'] == raw['executive_summary']
+
+    engine.record_verified_result(tmp_path, final, manifest)
+    engine.write(tmp_path/'run.json', manifest)
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path/'answer.json')
+    assert graph['executive_summary'] == raw['executive_summary']
+    assert graph['audit']['status'] == 'complete'
+    markdown = (tmp_path/'answer.md').read_text(encoding='utf-8')
+    assert all(paragraph['text'] in markdown for paragraph in raw['executive_summary'])
+
+
+@pytest.mark.parametrize(('checkpoint_version', 'interrupted'), [(2, False), (1, False), (2, True)],
+                         ids=['v2-checkpoint', 'legacy-checkpoint', 'interrupted-after-audit-write'])
+def test_export_preserves_checkpoint_summary_after_continuation(tmp_path, monkeypatch, checkpoint_version, interrupted):
+    _, manifest, flagged = two_claims(tmp_path, rounds=1)
+    raw = engine.read(tmp_path/'investigation.json')
+    kept = {'text': 'A paragraph supported at the checkpoint.', 'claim_ids': ['C2']}
+    restored = {'text': 'A paragraph to be restored after a new audit.', 'claim_ids': ['C1']}
+    raw['executive_summary'] = [kept, restored]
+    engine.write(tmp_path/'investigation.json', raw)
+    subject = engine.bind_payload(tmp_path)
+    dispute = response(subject, 'dispute')
+    bind = audit_validation.bind
+
+    def bind_legacy(payload, review, **kwargs):
+        bound = bind(payload, review, **kwargs)
+        bound['standard_version'] = 1
+        bound['snapshot_sha256'] = audit_validation.snapshot(payload, audit=bound)
+        for claim, check in zip(payload['claims'], bound['claim_checks'], strict=True):
+            check['claim_snapshot_sha256'] = audit_validation.claim_hash(payload, claim, audit=bound)
+        return bound
+
+    def checkpoint_session(workspace, role, *args, **kwargs):
+        return (flagged if role == 'audit' else dispute), {}
+
+    with monkeypatch.context() as saved:
+        saved.setattr(engine, 'scientific_session', checkpoint_session)
+        if checkpoint_version == 1:
+            saved.setattr(audit_validation, 'bind', bind_legacy)
+        checkpoint = correction_runtime.verify(tmp_path, subject, manifest, 'tools', 'synthetic')
+    assert checkpoint['executive_summary'] == [kept]
+    assert checkpoint['independent_audit']['standard_version'] == checkpoint_version
+    audit_round = checkpoint['verification']['pending_correction']['audit_round']
+    manifest['continued_from'] = {'key': 'synthetic-checkpoint', 'audit_round': audit_round}
+    proposal = response(subject, 'dispute')
+    proposed_summary = [kept]
+    if interrupted:
+        proposed_summary.append({'text': 'New prose in the interrupted round.', 'claim_ids': ['C2']})
+    proposal['investigation']['executive_summary'] = proposed_summary
+
+    def continuation_session(workspace, role, *args, **kwargs):
+        if role == 'audit':
+            audited_subject = engine.read(workspace/'audit-input.json')
+            assert audited_subject['executive_summary'] == [*proposed_summary, restored]
+            return audit_for(audited_subject), {}
+        return proposal, {}
+
+    write = engine.write
+
+    def interrupt_audit_receipt(path, data):
+        if path == tmp_path/'audit-receipt.json':
+            raise OSError('Synthetic interruption after saving the next audit')
+        return write(path, data)
+
+    audited_subject = engine.read(tmp_path/'rounds'/f'{audit_round:03d}'/'subject.json')
+    with monkeypatch.context() as continuation:
+        continuation.setattr(engine, 'scientific_session', continuation_session)
+        if interrupted:
+            continuation.setattr(engine, 'write', interrupt_audit_receipt)
+        final = correction_runtime.verify(tmp_path, audited_subject, manifest, 'tools', 'synthetic',
+                                          checkpoint=checkpoint)
+
+    expected = [kept] if interrupted else [kept, restored]
+    assert final['independent_audit']['standard_version'] == 2
+    assert engine.read(tmp_path/'payload.json')['executive_summary'] == expected
+    if interrupted:
+        assert 'interruption' in final['verification']['failure']
+        assert final['independent_audit']['snapshot_sha256'] != engine.read(tmp_path/'audit.json')['snapshot_sha256']
+    else:
+        assert final['verification']['failure'] is None
+        correction = final['claim_revisions'][-2]
+        assert correction['summary_carryover']['added'] == [{'checkpoint_paragraph': 2, 'audit_paragraph': 2}]
+        history = deepcopy(final['claim_revisions'])
+        history[-2]['summary_carryover']['added'].append({'checkpoint_paragraph': 2, 'audit_paragraph': 99})
+        projected, _ = corrections.project_summary(corrections.audit_basis(final), final['independent_audit'],
+                                                   history, {'C1', 'C2'})
+        assert projected == expected
+
+    engine.record_verified_result(tmp_path, final, manifest)
+    engine.write(tmp_path/'run.json', manifest)
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path/'answer.json')
+    assert graph['executive_summary'] == expected
+    assert all('differs from its audited projection' not in note for note in graph['caveats'])
+    markdown = (tmp_path/'answer.md').read_text(encoding='utf-8')
+    assert all(paragraph['text'] in markdown for paragraph in expected)
+
+
 @pytest.mark.parametrize('ending', [
     'deadline', 'structured-result-failure', 'rejected-response', 'all-paragraphs-supported',
     'stopped-without-summary', 'all-paragraphs-withheld', 'corrected-summary', 'audited-fallback',
@@ -384,7 +493,7 @@ def test_missing_passage_retires_evidence_on_dropped_coupling_and_shows_verdict(
     legacy['evidence'].append(payload['evidence'][2])
     legacy['withheld_evidence'] = [payload['evidence'][1]]
     legacy['claim_links'], legacy['verification']['claim_graph'] = corrections.project_claim_graph(
-        payload, {'C1', 'C3'}, {'E1', 'E3'})
+        payload, {'C1', 'C3'}, {'E1', 'E3'}, rule=3)
     corrections.verify_final(legacy)
 
     engine.write(tmp_path / 'payload.json', final)
@@ -526,7 +635,7 @@ assert.match(withheldClaimsHtml(graph), /C2/);
 """)
 
 
-@pytest.mark.parametrize('case', ['retained', 'withheld', 'unrecorded'])
+@pytest.mark.parametrize('case', ['retained', 'withheld', 'withheld_duplicate', 'unrecorded', 'unknown'])
 def test_final_claim_graph_survives_export_and_explains_empty_relationships(api, tmp_path, capsys, case):
     from canary import bundle_encoding, cli, runs
 
@@ -539,16 +648,20 @@ def test_final_claim_graph_survives_export_and_explains_empty_relationships(api,
         dict(deepcopy(raw['claims'][0]), id='C2', text='Synthetic dependent claim.', evidence_ids=['E2']),
         dict(deepcopy(raw['claims'][0]), id='C3', text='Synthetic unrelated claim.'),
     ])
-    raw['evidence'].append(dict(deepcopy(raw['evidence'][0]), id='E2',
-                                premise_claim_ids=[] if case == 'unrecorded' else ['C1']))
+    premises = [] if case in ('unrecorded', 'unknown') else ['C1']
+    raw['evidence'].append(dict(deepcopy(raw['evidence'][0]), id='E2', premise_claim_ids=premises))
     if case == 'withheld':
         raw['claim_links'] = [link('C2', 'C3', 'coupling')]
+    elif case == 'withheld_duplicate':
+        raw['claim_links'] = [dict(link('C1', 'C2'), evidence_ids=['E2'])]
+    elif case == 'unknown':
+        raw['claim_links'] = [dict(link('UnknownClaim', 'C2'), evidence_ids=['E2', 'UnknownEvidence'])]
     engine.write(workspace / 'investigation.json', raw)
     payload = engine.bind_payload(workspace)
-    assert payload['mechanical_audit']['pass']
+    assert payload['mechanical_audit']['pass'] is (case != 'unknown')
     review = audit_for(payload)
     review['evidence_checks'].append(dict(review['evidence_checks'][0], evidence_id='E2'))
-    if case == 'withheld':
+    if case in ('withheld', 'withheld_duplicate'):
         review['claim_checks'][1]['assessment'] = 'unresolved'
     audit = audit_validation.bind(payload, review)
     final = corrections.finalize(payload, audit, [])
@@ -598,6 +711,21 @@ assert.match(evidenceInspector(graph,item.navigation_id || item.id), /Premise cl
         final['claim_links'].clear()
         with pytest.raises(ValueError, match='empty without a recorded reason'):
             corrections.verify_final(final)
+    elif case == 'unknown':
+        assert not final['claim_links'] and not exported['connectors']
+        dropped, = summary['dropped_links']
+        assert dropped['withheld_claim_ids'] == ['C2']
+        assert dropped['withheld_evidence_ids'] == ['E2']
+        assert dropped['unknown_claim_ids'] == ['UnknownClaim']
+        assert dropped['unknown_evidence_ids'] == ['UnknownEvidence']
+        report = coverage_export.render_markdown(graph)
+        assert 'unknown claims UnknownClaim' in report and 'unknown evidence UnknownEvidence' in report
+        run_dashboard(tmp_path, graph, '''
+const links = claimLinksHtml(graph);
+assert.match(links, /Unknown claims · UnknownClaim/);
+assert.match(links, /Unknown evidence · UnknownEvidence/);
+assert.match(links, /Withheld claims · C2/);
+''')
     else:
         assert not final['claim_links'] and not exported['connectors']
         reason = summary['empty_reason']
@@ -611,6 +739,16 @@ assert.match(evidenceInspector(graph,item.navigation_id || item.id), /Premise cl
                     for r in summary['dropped_links']] == [
                         ('L1', 'C2', 'C3', ['C2']), (None, 'C1', 'C2', ['C2'])]
             run_dashboard(tmp_path, graph, "assert.match(claimLinksHtml(graph), /Withheld claims · C2/);")
+        elif case == 'withheld_duplicate':
+            dropped, = summary['dropped_links']
+            assert dropped['link_id'] == 'L1'
+            assert dropped['withheld_claim_ids'] == ['C2']
+            assert dropped['withheld_evidence_ids'] == ['E2']
+            run_dashboard(tmp_path, graph, "assert.match(claimLinksHtml(graph), / · 1 excluded/);")
+            legacy = deepcopy(final)
+            legacy['verification']['projection_version'] = 4
+            legacy['verification']['claim_graph']['dropped_links'].append(dict(dropped, link_id=None))
+            corrections.verify_final(legacy)
         else:
             assert 'recorded no relationships' in reason and summary['dropped_links'] == []
         del final['verification']['claim_graph']

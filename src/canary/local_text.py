@@ -58,7 +58,7 @@ def _metadata(config):
         return {}, None
     raw = _bytes(_allowed(config['metadata']))
     records = {}
-    for number, line in enumerate(raw.decode('utf-8').splitlines(), 1):
+    for number, line in enumerate(raw.decode('utf-8').split('\n'), 1):
         if not line.strip():
             continue
         try:

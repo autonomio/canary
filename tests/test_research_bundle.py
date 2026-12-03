@@ -25,13 +25,14 @@ audit: {budget_seconds: null}
 '''
 
 
-def seed(workspace):
+def seed(workspace, text='Synthetic fixture observation. This is not research evidence.'):
     workspace = Path(workspace)
-    text='Synthetic fixture observation. This is not research evidence.'
     for folder in ('papers','texts','passages'):(workspace/folder).mkdir(exist_ok=True)
-    for path in ('papers/W1.txt','texts/W1.txt'):(workspace/path).write_text(text)
-    passage={'id':'W1-p0001','reference_id':'W1','page':None,'start':0,'end':len(text),'text':text}
-    (workspace/'passages/W1.jsonl').write_text(json.dumps(passage)+'\n')
+    for path in ('papers/W1.txt','texts/W1.txt'):(workspace/path).write_bytes(text.encode())
+    passages = coverage_runtime.canonical_passages(text, 'W1')
+    passage = passages[0]
+    (workspace/'passages/W1.jsonl').write_text(
+        ''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in passages), encoding='utf-8')
     sha=hashlib.sha256(text.encode()).hexdigest()
     reference={'id':'W1','title':'Synthetic source','year':2026,'authors':[], 'url':'https://example.org/synthetic',
                'file':'papers/W1.txt','text_file':'texts/W1.txt','body_sha256':sha,'text_sha256':sha}
@@ -178,6 +179,49 @@ def test_compiled_worker_commits_inputs_before_native_execution_and_keeps_failur
     assert research_bundle.read(workspace)['state']=='finished'
     assert json.loads((workspace/'run.json').read_text())['status']=='failed'
     assert research_bundle.read(workspace)['specification']['resolved']['audit']['budget_seconds'] is None
+
+
+def test_native_finalization_preserves_unicode_separators_in_saved_passages(tmp_path):
+    from canary import correction_runtime
+    from test_coverage_evidence_ui import run_dashboard
+
+    staged = tmp_path / 'staged.json'
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    packet = research_spec.compile_research(DECLARATION)
+    research_bundle.write_json(staged, packet)
+    research_bundle.initialize(workspace, packet)
+    text = 'Synthetic result café\u2028next line\u2029next paragraph\u0085next observation.'
+    sibling = 'A second record from the same source.'
+    payload = seed(workspace, text + '\n\n' + sibling)
+    source = workspace / 'passages/W1.jsonl'
+    before = source.read_bytes()
+    assert text.encode() in before
+    coverage_runtime.write(workspace/'download-receipts/W1.json', {
+        'work_id': 'W1', 'status': 'source_retrieved', 'reference': payload['references'][0]})
+    research_bundle.write_json(workspace/'selection.json', {'selected_for_review_ids': ['W1']})
+    research_bundle.write_json(workspace/'reviewed-papers.json', [{
+        'work_id': 'W1', 'eligibility': 'core', 'passage_ids_read': ['W1-p0001', 'W1-p0002'],
+        'substantive_review_note': 'Synthetic review of the saved results.', 'investigated_sections': ['results']}])
+
+    bound = coverage_runtime.bind_payload(workspace)
+    assert bound['evidence'][0]['verbatims'][0]['text'].encode() == text.encode()
+    research_bundle.finish_bundle(staged, workspace)
+
+    assert [row['text'] for row in coverage_runtime.source(workspace, 'W1', record_read=False)] == [text, sibling]
+    assert [row['text'] for row in correction_runtime.source_passages(workspace)] == [text, sibling]
+    assert research_bundle.read(workspace)['state'] == 'finished'
+    assert source.read_bytes() == before
+    view = dashboard.research_bundle(workspace)
+    assert view['coverage']['reviewed_papers'] == 1
+    evidence, = view['answer']['evidence']
+    assert evidence['anchored'] and evidence['quote'].encode() == text.encode()
+    assert view['answer']['claims'][0]['id'] == 'C1'
+    run_dashboard(tmp_path, view['answer'], r'''
+const html=evidenceInspector(graph,graph.evidence[0].id);
+assert.ok(html.includes('Synthetic result caf\u00e9\u2028next line\u2029next paragraph\u0085next observation.'));
+assert.match(html,/Exact passage from the saved full paper/);
+''')
 
 
 @pytest.fixture

@@ -50,8 +50,9 @@ def test_native_operational_progress_is_visible_without_private_events(server):
     bundle = server['root'] / 'native'
     bundle.mkdir()
     progress = {'at': '2026-10-25T12:00:00Z', 'event': 'research_message',
-                'text': 'Reading selected source methods.'}
-    (bundle/'runtime-progress.jsonl').write_text(json.dumps(progress)+'\n{partial')
+                'text': 'Reading methods\u2028and findings\u2029with context\u0085intact.'}
+    (bundle/'runtime-progress.jsonl').write_text(json.dumps(progress, ensure_ascii=False)+'\n{partial',
+                                                encoding='utf-8')
     # Raw native events can contain reasoning; they are never a log source.
     (bundle/'research-events.jsonl').write_text('PRIVATE-NATIVE-EVENT')
     runs.register_start('native', 'Native', '', bundle=str(bundle),

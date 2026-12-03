@@ -15,7 +15,7 @@ import httpx
 import jsonschema
 import pytest
 
-from canary import api_contract, cli, codex_auth, codex_execution, coverage_export, coverage_runtime as engine, dashboard, runs
+from canary import api_contract, cli, codex_auth, codex_execution, coverage_export, coverage_runtime as engine, dashboard, processes, runs
 from test_coverage_evidence_ui import run_dashboard
 
 
@@ -64,7 +64,7 @@ def default_response(cwd, shape):
  props=shape.get('properties',{})
  if 'executive_summary' not in props:
   return {'marker':cwd.name,'value':17}
- return dict.fromkeys(props,[]) | {'scope_note':'Synthetic run with no findings.','clarification':None}
+ return dict.fromkeys(shape['required'],[]) | {'scope_note':'Synthetic run with no findings.','clarification':None}
 
 def receipt_file(shape):
  props=shape.get('properties',{})
@@ -179,7 +179,13 @@ for line in sys.stdin:
  elif method=='thread/start':
   count+=1;tid='thread-'+str(count);c=params['config'];threads[tid]={'cwd':params['cwd'],'model':params['model'],'effort':c['model_reasoning_effort'],'cancelled':False,'env':c.get('shell_environment_policy.set',{})}
   result={'thread':{'id':tid},'model':params['model'],'reasoningEffort':c['model_reasoning_effort'],'cwd':params['cwd']}
+ elif method=='fixture/hold-reply':
+  held_reply=m['id'];continue
+ elif method=='fixture/flush-reply':
+  send({'id':held_reply,'result':{}})
  elif method=='thread/resume':
+  if (home/'hold-correction-resume').exists():
+   (home/'correction-resume-pending').touch();continue
   if (home/'reject-resume').exists():
    send({'id':m['id'],'error':{'code':-32600,'message':'PRIVATE-TOKEN'}});continue
   tid=params['threadId'];t=threads[tid];t['cancelled']=False;t['env']=params.get('config',{}).get('shell_environment_policy.set',{})
@@ -192,13 +198,16 @@ for line in sys.stdin:
    data=json.loads(fixture.read_text());role=role_of(params.get('outputSchema') or {})
    threads[tid]['scripted']=data[role].pop(0);fixture.write_text(json.dumps(data))
   result={'turn':{'id':'turn-'+tid}}
-  if not threads[tid].get('scripted',{}).get('hold_turn_start'):
+  if threads[tid].get('scripted',{}).get('reject_turn_start'):
+   send({'id':m['id'],'error':{'code':-32600,'message':'Synthetic turn start reply failure'}})
+  elif not threads[tid].get('scripted',{}).get('hold_turn_start'):
    send({'id':m['id'],'result':result})
   threading.Thread(target=turn,args=(tid,),daemon=True).start()
   if threads[tid].get('scripted',{}).get('hold_turn_start'):(home/'correction-turn-start-pending').touch()
   continue
  elif method=='turn/interrupt':
   t=threads[params['threadId']]
+  if t.get('scripted',{}).get('exit_on_interrupt'):raise SystemExit(1)
   if t.get('scripted',{}).get('unresponsive'):continue
   t['cancelled']=True
  elif method=='thread/archive':
@@ -954,8 +963,8 @@ assert.match(coverageTokenHtml(graph), /Continuation kept the original isolated 
     assert audit['writable_output_directory'] == 'rounds/001/audit-work'
 
 
-@pytest.mark.parametrize('config_changes', [False, True])
-def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thread(native, config_changes):
+@pytest.mark.parametrize('config_changes, damaged_receipt', [(False, None), (True, None), (False, 'null'), (False, '[]')])
+def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thread(native, config_changes, damaged_receipt):
     pool,home,root=native
     server=dashboard.make_server(0,registry=root/'registry.json',root=root)
     supervisor=server.RequestHandlerClass.supervisor
@@ -975,10 +984,20 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
             manifest.update(status='correcting',correction_round=1)
             engine.write(workspace/'run.json',manifest)
             engine.write(workspace/'rounds/001/correction-input.json',{'claim_ids':['C1','C2']})
+            if damaged_receipt:
+                (workspace/'research-receipt.json').write_text(damaged_receipt, encoding='utf-8')
             for body in ({'role':'correction'}, {'role':'correction','round':2}, {'role':'correction','round':True},
                          {'role':'correction','round':1,'thread_id':'another-thread'}):
                 assert client.post('/api/runs/round-http/execution',json=body).status_code==400
             second=client.post('/api/runs/round-http/execution',json={'role':'correction','round':1})
+            if damaged_receipt:
+                assert second.status_code == 503 and second.json()['code'] == 'continuation_unavailable'
+                receipt = engine.read(workspace/'rounds/001/correction-receipt.json')
+                assert receipt['startup_error']['code'] == 'continuation_unavailable'
+                assert receipt['thread_id'] is None
+                assert [c['method'] for c in calls(home)].count('thread/start') == 1
+                assert not any(correction_turn(c) for c in calls(home))
+                return
             assert second.status_code==200,second.text
             jsonschema.validate(second.json(),api_contract.schemas()['ExecutionReceipt'])
             assert second.json()['thread_id']==first['thread_id']
@@ -1003,9 +1022,10 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
 
 
 
-def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_sources(native, monkeypatch):
+@pytest.mark.parametrize('reworded', [False, True], ids=['unchanged-claim', 'reworded-claim'])
+def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_sources(native, monkeypatch, reworded):
     from copy import deepcopy
-    from canary import mcp_server
+    from canary import bundle_connectors, bundle_encoding, mcp_server
     from test_corrections import audit_for, response, two_claims
 
     pool, home, root = native
@@ -1013,11 +1033,24 @@ def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_so
     monkeypatch.setattr(engine, 'CAPACITY_PAUSE_BOUND_SECONDS', .03)
     fixture = root/'fixture'
     fixture.mkdir()
-    payload, _, flagged = two_claims(fixture, rounds=3)
+    two_claims(fixture, rounds=3)
+    raw = engine.read(fixture/'investigation.json')
+    raw['claims'].append(dict(raw['claims'][1], id='C3', text='A dependent synthetic finding.'))
+    raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C1', 'to_claim_id': 'C3',
+        'kind': 'dependency', 'spec': 'structural:moderate:outward', 'reason': 'C3 uses C1 as a premise.',
+        'uncertainty': raw['claims'][0]['uncertainty'], 'evidence_ids': ['E1']}]
+    kept = {'text': 'A summary of the independent finding.', 'claim_ids': ['C2']}
+    omitted = {'text': 'A summary of the premise and dependent finding.', 'claim_ids': ['C1', 'C3']}
+    raw['executive_summary'] = [kept, omitted]
+    engine.write(fixture/'investigation.json', raw)
+    payload = engine.bind_payload(fixture)
+    flagged = audit_for(payload)
+    flagged['claim_checks'][0].update(assessment='correction_needed', issue_types=['missing_scope'])
     fourth_audit = deepcopy(flagged)
     fourth_audit['claim_checks'][0]['reason'] = 'Synthetic C1 leaves out the study population.'
-    raw = engine.read(fixture/'investigation.json')
-    dispute, repair = response(payload, 'dispute'), response(payload)
+    dispute = response(payload, 'dispute')
+    repair = response(payload, 'revise' if reworded else 'dispute')
+    repair['investigation']['executive_summary'] = [kept]
     names = ('investigation.json', 'question-plan.json', 'selection.json', 'reviewed-papers.json',
              'papers/W1.txt', 'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
     engine.write(home/'scripted.json', {
@@ -1052,8 +1085,11 @@ def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_so
             assert result['bundle']['execution']['status'] == 'partial'
             assert 'retention' not in result['bundle']
             assert [c['id'] for c in graph['claims']] == ['C2']
-            [withheld] = graph['withheld_claims']
+            assert graph['executive_summary'] == [kept]
+            assert not graph['claim_links']
+            withheld, dependent = graph['withheld_claims']
             assert withheld['claim']['id'] == 'C1'
+            assert dependent['claim']['id'] == 'C3'
             assert withheld['final_check']['assessment'] == 'correction_needed'
             assert 'leaves out the study population' in withheld['reason']
             markdown = client.get(run+'/bundle/artifacts/answer.md').raise_for_status().text
@@ -1082,21 +1118,42 @@ assert.match(withheldClaimsHtml(graph), /leaves out the study population/);
             assert (paused['capacity_hold']['role'], paused['capacity_hold']['round']) == ('correction', 4)
             paused_answer = client.get(child+'/research').raise_for_status().json()['research']['answer']
             assert [c['id'] for c in paused_answer['claims']] == ['C2']
-            assert [r['claim']['id'] for r in paused_answer['withheld_claims']] == ['C1']
+            assert [r['claim']['id'] for r in paused_answer['withheld_claims']] == ['C1', 'C3']
+            assert paused_answer['executive_summary'] == [kept]
             paused_receipt = client.get(child+'/bundle/artifacts/rounds/004/correction-receipt.json').raise_for_status().json()
             client.post(child+'/resume', json={}).raise_for_status()
             finished(child)
-            updated = client.get(child+'/research').raise_for_status().json()['research']['answer']
+            research = client.get(child+'/research').raise_for_status().json()
+            jsonschema.validate(research, tools['canary_research']['tool'].outputSchema)
+            updated = research['research']['answer']
             assert updated['verification']['failure'] is None, updated['verification']
             assert updated['verification']['continued_from'] == {'key': key, 'audit_round': 3}
             assert 'pending_correction' not in updated['verification']
-            assert [c['id'] for c in updated['claims']] == ['C1', 'C2']
+            assert [c['id'] for c in updated['claims']] == ['C1', 'C2', 'C3']
             assert updated['claims'][0]['text'] == repair['investigation']['claims'][0]['text']
             assert not updated['withheld_claims']
+            assert updated['claim_links'] == raw['claim_links']
+            expected = [kept] if reworded else [kept, omitted]
+            assert updated['executive_summary'] == expected
+            notes = updated['verification']['summary_notes']
+            assert any('Checkpoint summary paragraph 2 (audit round 3)' in note
+                       and ('C1' if reworded else 'restored after audit round 4') in note for note in notes)
+            connector = next(iter(bundle_connectors.EXPORTERS))
+            exported = bundle_encoding.expand(client.get(f'{child}/exports/{connector}').raise_for_status().json())
+            assert exported['result']['summary'] == '\n\n'.join(row['text'] for row in expected)
+            assert all(note in exported['result']['limitations'] for note in notes)
+            run_dashboard(root, updated, """
+const html=answerHtml({status:'complete'}, {answer:graph});
+assert.match(html, /aria-label="Summary audit notes"/);
+for (const note of graph.verification.summary_notes) assert.ok(html.includes(note));
+for (const paragraph of graph.executive_summary) assert.ok(html.includes(paragraph.text));
+""")
             rounds = updated['claim_revisions']
             assert [(r['kind'], r['round']) for r in rounds[-2:]] == [('correction', 4), ('audit', 4)]
+            assert rounds[-2]['investigation']['executive_summary'] == [kept]
+            assert rounds[-2]['payload']['executive_summary'] == expected
             checks = rounds[-1]['audit']['claim_checks']
-            assert checks[0]['statement_sha256'] != withheld['final_check']['statement_sha256']
+            assert (checks[0]['statement_sha256'] != withheld['final_check']['statement_sha256']) == reworded
             assert rounds[-1]['receipt']['thread_id'] != rounds[-2]['receipt']['thread_id']
             assert rounds[-2]['receipt']['thread_id'] == paused_receipt['thread_id']
             assert client.get(run+'/research').raise_for_status().json()['research']['answer'] == graph
@@ -1205,8 +1262,19 @@ assert.ok(coverageTokenHtml(graph).includes('rounds/001/correction-work'));
         server.shutdown();server.server_close();thread.join(5)
 
 
-@pytest.mark.parametrize('completion', ['clarification', 'unused_evidence', 'referenced_evidence'])
-def test_actual_api_worker_accepts_final_clarification_and_repaired_evidence(native, completion):
+@pytest.mark.parametrize('completion, omission', [
+    ('clarification', None),
+    ('decline', None),
+    ('caveat_only', None),
+    ('unused_evidence', None),
+    ('referenced_evidence', None),
+    ('repaired_summary', None),
+    ('dropped_claim', 'claim C2'),
+    ('dropped_result_reference', 'reference links on study result SR1'),
+    ('dropped_result_passage', 'passage links on study result SR1 field value'),
+    ('dropped_result_field', 'passage links on study result SR1 field value'),
+])
+def test_actual_api_worker_selects_complete_research_for_audit(native, completion, omission):
     from copy import deepcopy
     from test_corrections import prepared, audit_for
 
@@ -1219,10 +1287,40 @@ def test_actual_api_worker_accepts_final_clarification_and_repaired_evidence(nat
     if completion == 'clarification':
         final.update(executive_summary=[], claims=[], evidence=[], gaps=[], residue=[],
                      clarification={'question': 'Which measure?', 'reason': 'The measure is unspecified.'})
-    else:
+    elif completion == 'decline':
+        final.update(executive_summary=[], claims=[], evidence=[], studies=[], study_results=[],
+                     gaps=[], residue=[], decline={'reason': 'model_safety'})
+    elif completion == 'caveat_only':
+        final.update(executive_summary=[], claims=[], evidence=[], studies=[], study_results=[],
+                     gaps=[], residue=[])
+        draft = deepcopy(final)
+        final['caveats'] = ['The requested review was declined for safety reasons.']
+        payload = dict(payload, claims=[])
+    elif completion in ('unused_evidence', 'referenced_evidence'):
         draft['evidence'].append(dict(draft['evidence'][0], id='E2', passage_ids=[]))
         if completion == 'referenced_evidence':
             draft['claims'][0]['evidence_ids'].append('E2')
+    elif completion in ('repaired_summary', 'dropped_claim'):
+        draft['executive_summary'][0]['claim_ids'] = []
+        if omission:
+            draft['claims'].append(dict(draft['claims'][0], id='C2', text='A second synthetic source record.'))
+    else:
+        result_schema = engine.protocol.investigation_schema()['properties']['study_results']['items']
+        fields = dict.fromkeys(result_schema['properties']['fields']['properties'])
+        fields['value'] = {'text': 'Synthetic result.', 'passage_ids': ['W1-p0001']}
+        draft['study_results'] = [{'id': 'SR1', 'reference_ids': ['W1'], 'result_type': 'qualitative',
+                                  'fields': fields, 'version_or_cohort_note': '', 'study_id': None,
+                                  'outcome': None, 'outcome_result': None}]
+        draft['claims'][0]['study_result_ids'] = ['SR1']
+        final = deepcopy(draft)
+        if completion == 'dropped_result_reference':
+            final['study_results'][0]['reference_ids'] = []
+        elif completion == 'dropped_result_passage':
+            final['study_results'][0]['fields']['value']['passage_ids'] = []
+        else:
+            final['study_results'][0]['fields']['value'] = None
+    if omission:
+        payload = engine.bind_payload(fixture, investigation=draft)
     for record in (draft, final):
         jsonschema.validate(record, engine.protocol.investigation_schema())
     names = ('question-plan.json', 'selection.json', 'reviewed-papers.json', 'papers/W1.txt',
@@ -1248,24 +1346,50 @@ def test_actual_api_worker_accepts_final_clarification_and_repaired_evidence(nat
             eventually(lambda: not client.get('/api/runs/' + key).json().get('live', True), timeout=25)
             result = client.get('/api/runs/' + key + '/bundle').raise_for_status().json()
             graph = result['research']['answer']
-            for name, expected in [('investigation.json', final), ('research-saved-investigation.json', draft)]:
+            saved_name = 'investigation.json' if omission else 'research-saved-investigation.json'
+            final_name = 'research-response.json' if omission else 'investigation.json'
+            for name, expected in [(saved_name, draft), (final_name, final)]:
                 assert client.get(f'/api/runs/{key}/bundle/artifacts/{name}').raise_for_status().json() == expected
-            assert 'used the final research response' in result['research']['profile']['roles']['research']['research_output_note']
-            if completion == 'clarification':
-                assert result['research']['run']['status'] == 'needs_clarification'
+            note = result['research']['profile']['roles']['research']['research_output_note']
+            if omission:
+                assert f'used the saved investigation because the final response omitted {omission}' in note
+            else:
+                assert 'used the final research response' in note
+            if completion in ('clarification', 'decline'):
+                assert result['research']['run']['status'] == ('declined' if completion == 'decline' else 'needs_clarification')
                 assert graph['audit']['status'] == 'not_run' and not graph['claims']
                 assert len([call for call in calls(home) if call['method'] == 'thread/start']) == 1
-                expected_text = 'Clarification needed'
+                expected_text = 'Declined for safety' if completion == 'decline' else 'Clarification needed'
+            elif completion == 'caveat_only':
+                run = result['research']['run']
+                assert run['status'] in ('complete', 'partial') and run.get('decline') is None
+                assert run['answered'] is False
+                assert not graph['claims'] and final['caveats'][0] in graph['caveats']
+                assert len([call for call in calls(home) if call['method'] == 'thread/start']) == 2
+                expected_text = 'No grounded answer is available yet.'
             else:
                 assert graph['verification']['failure'] is None
-                assert graph['claims'][0]['id'] == 'C1' and not graph['withheld_claims']
+                subject = draft if omission else final
+                assert [claim['id'] for claim in graph['claims']] == [claim['id'] for claim in subject['claims']]
+                assert not graph['withheld_claims']
                 assert graph['source_checks'][0]['assessment'] == 'supported'
-                assert not graph['claim_revisions'][0]['payload']['mechanical_audit']['claim_blocking_issues']
-                expected_text = 'contained evidence without passage IDs E2'
-            run_dashboard(root, result['research'], """
-const html=answerHtml(graph.run,graph);
-assert.ok(html.includes(""" + json.dumps(expected_text) + """));
-assert.match(html,/Canary used the final research response/);
+                research = graph['claim_revisions'][0]
+                assert research['investigation'] == subject
+                assert not research['payload']['mechanical_audit']['claim_blocking_issues']
+                if completion == 'dropped_claim':
+                    assert not graph['executive_summary']
+                    assert 'lacks valid claim IDs' in graph['verification']['summary_notes'][0]
+                if completion in ('repaired_summary', 'dropped_claim'):
+                    expected_text = 'executive summary paragraph without claim IDs'
+                else:
+                    expected_text = omission or 'contained evidence without passage IDs E2'
+            run_dashboard(root, dict(result['research'], compiled_bundle=result['bundle'], key=key,
+                                     expected_text=expected_text, saved_name=saved_name), r"""
+const html=answerHtml({...graph.run,key:graph.key},graph);
+assert.ok(html.includes(graph.expected_text), graph.expected_text);
+const artifacts=`/api/runs/${encodeURIComponent(graph.key)}/bundle/artifacts/`;
+assert.ok(html.includes(artifacts+graph.saved_name));
+assert.ok(html.includes(artifacts+'research-response.json'));
 """)
     finally:
         server.shutdown()
@@ -1475,8 +1599,8 @@ assert.match(statusInfo(graph.row)[2], /Validated audit round 0/);
 
 
 @pytest.mark.parametrize('receipts', [False, True], ids=['full_replies', 'receipts'])
-@pytest.mark.parametrize('retry_result', ['accepted', 'invalid_passage', 'empty_decisions', 'restore_relationship'])
-def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, retry_result, receipts):
+@pytest.mark.parametrize('retry_result', ['accepted', 'invalid_passage', 'empty_decisions', 'restore_relationship', 'resume_rejected'])
+def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, monkeypatch, retry_result, receipts):
     # Issue #187: a correction session acquired a paper with canary.tools_cli and cited W…-r001-table5 passage IDs.
     import hashlib,shlex
     from copy import deepcopy
@@ -1486,6 +1610,16 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, 
     fixture=root/'fixture';fixture.mkdir();payload,_,first=two_claims(fixture)
     raw=json.loads((fixture/'investigation.json').read_text())
     retry_accepted = retry_result in ('accepted', 'restore_relationship')
+    retry_resumed = retry_result != 'resume_rejected'
+    if not retry_resumed:
+        open_session = pool.open
+
+        def reject_resume(*args, **kwargs):
+            if kwargs.get('replacing'):
+                (home/'reject-resume').touch()
+            return open_session(*args, **kwargs)
+
+        monkeypatch.setattr(pool, 'open', reject_resume)
     if retry_result == 'restore_relationship':
         raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C2', 'to_claim_id': 'C1', 'kind': 'coupling',
             'spec': 'structural:moderate:balanced', 'reason': 'Synthetic source relationship.',
@@ -1546,11 +1680,23 @@ def test_actual_api_worker_correction_cannot_acquire_and_gets_one_retry(native, 
     # The invalid response goes back to the same session once, naming the problems.
     [correction]=[r for r in graph['claim_revisions'] if r['kind']=='correction']
     retry=correction['receipt']['response_retry']
-    assert (retry['problem'],retry['resumed'],retry['role'])==(initial_problem,True,'correction_001')
+    assert (retry['problem'],retry['resumed'],retry['role'])==(initial_problem,retry_resumed,'correction_001')
     assert retry['rejected_response_sha256']==hashlib.sha256(json.dumps(invalid).encode()).hexdigest()
     jsonschema.validate(correction['receipt'],api_contract.schemas()['ExecutionReceipt'])
     recorded=calls(home)
     turns=[c['params'] for c in recorded if correction_turn(c)]
+    if not retry_resumed:
+        [first_turn] = turns
+        receipt = correction['receipt']
+        assert receipt['thread_id'] == first_turn['threadId']
+        assert receipt['resume_error']['code'] == 'continuation_unavailable'
+        assert 'startup_error' not in receipt
+        assert [c['id'] for c in graph['claims']] == ['C2']
+        run_dashboard(root, graph, """
+assert.match(verificationHtml(graph), /Correction could not resume/);
+assert.doesNotMatch(verificationHtml(graph), /Correction could not start/);
+""")
+        return
     assert len(turns)==2 and turns[0]['threadId']==turns[1]['threadId']
     assert all(turn['outputSchema']==engine.protocol.completion_schema('rounds/001/correction-work/correction.json') for turn in turns)
     retry_prompt = turns[1]['input'][0]['text']
@@ -1591,7 +1737,7 @@ if(graph.verification.failure){
 ''')
 
 
-@pytest.mark.parametrize('outcome', ['recovered', 'no_response', 'content_filter', 'capacity_resume'])
+@pytest.mark.parametrize('outcome', ['recovered', 'no_response', 'content_filter', 'capacity_resume', 'capacity_blocked'])
 def test_terminal_native_stream_interruption_resumes_correction_with_staged_work(native, outcome, capsys, monkeypatch):
     import shlex
     from canary import audit_validation, corrections, mcp_server
@@ -1616,7 +1762,7 @@ def test_terminal_native_stream_interruption_resumes_correction_with_staged_work
     correction = [{'commands': [source], 'terminal_error': interrupted,
         'files': {staged_path: staged,
                   round_path + 'correction-response.json': staged}}]
-    capacity_resume = outcome == 'capacity_resume'
+    capacity_resume = outcome in ('capacity_resume', 'capacity_blocked')
     if capacity_resume:
         monkeypatch.setattr(engine, 'CAPACITY_PAUSE_SECONDS', .01)
         monkeypatch.setattr(engine, 'CAPACITY_PAUSE_BOUND_SECONDS', .01)
@@ -1666,6 +1812,8 @@ def test_terminal_native_stream_interruption_resumes_correction_with_staged_work
                 paused_receipt = view['profile']['roles']['correction_001']
                 [first_recovery] = paused_receipt['stream_resumes']
                 assert first_recovery['resumed'] is True
+                if outcome == 'capacity_blocked':
+                    (home / 'personal').touch()
                 client.post(path + '/resume', json={}).raise_for_status()
             eventually(settled, timeout=25)
             bundle = client.get(path + '/bundle').raise_for_status().json()
@@ -1693,6 +1841,20 @@ def test_terminal_native_stream_interruption_resumes_correction_with_staged_work
     turns = [r['params'] for r in calls(home) if correction_turn(r)]
     commands = [json.loads(line) for line in (home / 'commands.jsonl').read_text().splitlines()]
     assert all(c['exit_code'] == 0 for c in commands), commands
+    if outcome == 'capacity_blocked':
+        assert len(turns) == 3 and all(turn['threadId'] == receipt['thread_id'] for turn in turns)
+        assert [claim['id'] for claim in graph['claims']] == ['C2']
+        assert receipt['exit_code'] == 1 and receipt['capacity_hold'] is None
+        assert 'startup_error' not in receipt
+        assert receipt['resume_error']['code'] == 'continuation_isolation_conflict'
+        for field in ('started_at', 'thread_id', 'usage', 'thread_usage', 'turn_usage',
+                      'capacity_pauses', 'capacity_exhaustions', 'stream_resumes'):
+            assert receipt[field] == paused_receipt[field]
+        run_dashboard(root, data, """
+assert.match(verificationHtml(graph.answer), /Correction could not resume.*isolation policy/);
+assert.match(coverageTokenHtml(graph), /Native session could not resume/);
+""")
+        return
     if outcome == 'content_filter':
         assert len(turns) == len(commands) == 1
         assert 'stream_resumes' not in receipt
@@ -1747,8 +1909,12 @@ assert.match(html, /idle timeout waiting for websocket/);
     ('config_interrupt', 'interrupted', 'was interrupted by request'),
     ('isolation_conflict', None, 'The original shared Codex backend no longer satisfies the active isolation policy.'),
     ('unavailable_backend', None, 'Canary could not reopen the original native research session.'),
+    ('turn_start_rejected', None, 'Canary could not reopen the original native research session.'),
     ('turn_start_deadline', 'deadline', 'reached its deadline'),
     ('unresponsive', 'interrupted', 'was interrupted by request'),
+    ('enumeration_timeout', 'interrupted', 'was interrupted by request'),
+    ('native_exit', 'interrupted', 'was interrupted by request'),
+    ('resume_interrupt', 'interrupted', 'was interrupted by request'),
     ('interrupt', 'interrupted', 'was interrupted by request'),
 ])
 def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, monkeypatch, scenario, stop, reason):
@@ -1775,9 +1941,21 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
             self.callback(*self.args)
 
     monkeypatch.setattr(codex_execution, 'Timer', ManualDeadline)
-    if scenario in ('unresponsive', 'turn_start_deadline'):
+    forced_stop = scenario in ('unresponsive', 'turn_start_deadline', 'enumeration_timeout', 'turn_start_rejected')
+    if forced_stop:
         monkeypatch.setattr(codex_execution, 'CORRECTION_STOP_GRACE_SECONDS', .5)
     pool.auth.timeout = 90
+    if scenario == 'enumeration_timeout':
+        native_run = subprocess.run
+
+        def enumeration_timeout(argv, *args, **kwargs):
+            if argv == ['ps', '-axo', 'pid=,ppid=']:
+                raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
+            return native_run(argv, *args, **kwargs)
+
+        monkeypatch.setattr(processes.subprocess, 'run', enumeration_timeout)
+    if scenario == 'resume_interrupt':
+        (home / 'hold-correction-resume').touch()
     if scenario.startswith('config_'):
         (home / 'hold-correction-config').touch()
     fixture = root / 'fixture'
@@ -1792,7 +1970,9 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
         'correction': [{
             'stream_reconnects': 1, 'hold_after_reconnects': True,
             'hold_turn_start': scenario == 'turn_start_deadline',
-            'unresponsive': scenario in ('unresponsive', 'turn_start_deadline'),
+            'reject_turn_start': scenario == 'turn_start_rejected',
+            'unresponsive': forced_stop,
+            'exit_on_interrupt': scenario == 'native_exit',
         }],
     })
     server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
@@ -1833,6 +2013,8 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
             generation = pool.auth.proc
             if scenario.startswith('config_'):
                 eventually((home / 'correction-config-pending').is_file)
+            elif scenario == 'resume_interrupt':
+                eventually((home / 'correction-resume-pending').is_file)
             elif scenario == 'turn_start_deadline':
                 eventually((home / 'correction-turn-start-pending').is_file)
             elif stop:
@@ -1843,7 +2025,7 @@ def test_correction_stop_delivers_claims_supported_by_the_last_audit(native, mon
 
             if stop == 'deadline':
                 timer.expire()
-            elif scenario in ('config_interrupt', 'unresponsive'):
+            elif scenario in ('config_interrupt', 'resume_interrupt', 'unresponsive', 'enumeration_timeout', 'native_exit'):
                 response = client.post(path + '/interrupt-correction', json={'round': 1}).raise_for_status().json()
                 assert response['stop_reason'] == 'interrupted'
             elif scenario == 'interrupt':
@@ -1901,17 +2083,28 @@ assert.doesNotMatch(correctionControlHtml({correction:{...graph,stop_reason:'int
                     capture_output=True, text=True, timeout=10)
                 assert cli_result.returncode == 0, cli_result.stderr
                 assert json.loads(json.loads(cli_result.stdout)['content'])['receipt']['startup_error'] == receipt['startup_error']
-            if stop is None or scenario in ('config_deadline', 'config_interrupt', 'turn_start_deadline'):
+            if stop is None or scenario in ('config_deadline', 'config_interrupt', 'turn_start_deadline', 'resume_interrupt'):
                 assert receipt['correction']['stream_reconnects'] == 0
             else:
                 assert receipt['correction']['stream_reconnects'] == 1
-            forced_stop = scenario in ('unresponsive', 'turn_start_deadline')
-            assert quiesced_before_reply.get_nowait() is forced_stop
+            assert quiesced_before_reply.get_nowait() is (forced_stop or scenario == 'native_exit')
             if forced_stop:
                 assert receipt['cleanup']['shared_server_stopped'] is True
                 assert generation.poll() is not None
                 run_dashboard(root, bundle['research'], '''
-assert.match(coverageTokenHtml(graph),/Canary stopped the shared native server/);
+const html = coverageTokenHtml(graph);
+assert.match(html, /Canary stopped the shared native server/);
+if (graph.profile.roles.correction_001.startup_error) {
+    assert.match(html, /Native session startup failed/);
+    assert.doesNotMatch(html, /resumed research conversation/);
+}
+''')
+            elif scenario == 'native_exit':
+                assert receipt['cleanup']['shared_server_exited'] is True
+                assert 'shared_server_stopped' not in receipt['cleanup']
+                run_dashboard(root, bundle['research'], '''
+assert.match(coverageTokenHtml(graph),/The shared native server exited/);
+assert.doesNotMatch(coverageTokenHtml(graph),/Canary stopped the shared native server/);
 ''')
             else:
                 assert generation.poll() is None
@@ -1934,26 +2127,99 @@ if(startup) {
             recorded = calls(home)
             correction_turns = [c for c in recorded if correction_turn(c)]
             interrupts = [c['params']['threadId'] for c in recorded if c['method'] == 'turn/interrupt']
-            if scenario.startswith('config_') or stop is None:
+            if scenario.startswith('config_') or (stop is None and scenario != 'turn_start_rejected') or scenario == 'resume_interrupt':
                 assert correction_turns == interrupts == []
                 assert receipt['thread_id'] is None
+                if scenario == 'resume_interrupt':
+                    [resume] = [c for c in recorded if c['method'] == 'thread/resume']
+                    archives = [c for c in recorded if c['method'] == 'thread/archive' and
+                                c['params']['threadId'] == resume['params']['threadId']]
+                    assert len(archives) == 2  # Research archival, then cleanup of the interrupted resume.
                 if stop is None:
                     assert not any(c['method'] == 'exec' for c in recorded)
                     resumes = [c for c in recorded if c['method'] == 'thread/resume']
                     assert len(resumes) == (scenario == 'unavailable_backend')
             else:
                 [turn] = correction_turns
-                if scenario == 'turn_start_deadline':
+                if scenario in ('turn_start_deadline', 'turn_start_rejected'):
                     assert interrupts == []
                 else:
                     assert interrupts == [turn['params']['threadId']]
-            if scenario in ('unresponsive', 'turn_start_deadline'):
+            if forced_stop:
                 assert any(c['method'] == 'thread/archive' and c['params']['threadId'] == turn['params']['threadId']
                            for c in recorded)
     finally:
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+def test_shutdown_blocks_startup_after_execution_admission(native, monkeypatch):
+    pool, home, _ = native
+    connection = pool.auth.worker_connection
+    admitted, release = threading.Event(), threading.Event()
+
+    def held_connection(**kwargs):
+        admitted.set()
+        assert release.wait(timeout=5)
+        return connection(**kwargs)
+
+    monkeypatch.setattr(pool.auth, 'worker_connection', held_connection)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        future = workers.submit(pool.context)
+        try:
+            assert admitted.wait(timeout=5)
+            pool.close()
+        finally:
+            release.set()
+        with pytest.raises(RuntimeError, match='stopping'):
+            future.result(timeout=5)
+    assert pool.auth.proc is None
+    assert not (home / 'calls.jsonl').exists()
+
+
+def test_session_configuration_is_pinned_across_native_restart(native, monkeypatch):
+    pool, home, root = native
+    connection = pool.auth.worker_connection
+    _, original = connection()
+
+    def restart_after_snapshot(**kwargs):
+        snapshot = connection(**kwargs)
+        pool.auth.close()
+        _, replacement = connection()
+        assert replacement is not original
+        return snapshot
+
+    monkeypatch.setattr(pool.auth, 'worker_connection', restart_after_snapshot)
+    with pytest.raises(codex_auth.AuthError, match='connection was replaced'):
+        pool.open('restart', 'correction', root, 'model', 'xhigh', {},
+                  root / 'response.json', None, [])
+    assert original.poll() is not None and pool.auth.proc.poll() is None
+    assert not any(c['method'] == 'config/read' and c['params']['includeLayers'] for c in calls(home))
+
+
+def test_late_scientific_reply_does_not_enter_auth_queue(native):
+    pool, home, _ = native
+    _, generation = pool.auth.worker_connection()
+    stop = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        pending = workers.submit(pool.auth._rpc, 'fixture/hold-reply', generation=generation, stop=stop)
+        try:
+            eventually(lambda: any(c['method'] == 'fixture/hold-reply' for c in calls(home)))
+        finally:
+            stop.set()
+        with pytest.raises(codex_auth.AuthError) as error:
+            pending.result(timeout=5)
+    assert error.value.code == 'codex_request_stopped'
+    pool.auth._rpc('fixture/flush-reply', generation=generation)
+    assert pool.auth.messages.empty()
+
+
+def test_sealing_an_expired_correction_arms_bounded_cleanup(native):
+    pool, _, _ = native
+    correction = codex_execution.Correction(1, time.monotonic() - 1, 'recorded deadline')
+    assert pool.seal_correction(correction)['stop_reason'] == 'deadline'
+    assert correction.stopped.is_set()
 
 
 def test_stop_before_turn_dispatch_keeps_unrelated_research_running(native, monkeypatch):

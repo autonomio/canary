@@ -32,7 +32,7 @@ from xml.etree import ElementTree
 
 from . import runs
 from .codex_auth import AuthError, CodexAuth
-from . import bundle_connectors, methods, prisma, review_history
+from . import bundle_connectors, jsonl, methods, prisma, review_history
 from . import research_bundle as bundle_store
 from .research_spec import CompileError, compile_research, compile_mapping, verify_compiled, verify_recorded
 from .runtime_paths import resource_root
@@ -96,6 +96,7 @@ class Supervisor:
         self.lock = threading.Lock()
         self._inspect_cache: dict[str, tuple[float, dict]] = {}
         self.findings_cache: dict = {"at": 0.0, "data": None}
+        self.export_cache = bundle_connectors.ExportCache()
 
     def footprint(self, *, refresh=False):
         from . import footprint
@@ -584,7 +585,8 @@ class Supervisor:
             elif role == 'correction' and not fresh_correction:
                 source = (workspace/'research-receipt.json' if round_index == 1 else
                     workspace/'rounds'/f'{round_index-1:03d}'/'correction-receipt.json')
-                resume = _load_json_file(source, {})
+                saved = _load_json_file(source, {})
+                resume = saved if isinstance(saved, dict) else {}
             row['executions_started'] = [*row.get('executions_started', []), phase]
             runs.upsert(row, self.registry)
         # Parameters come from the API-owned run, never caller-supplied model,
@@ -639,9 +641,10 @@ class Supervisor:
                 correction_seconds=audit_settings.get('correction_seconds', DEFAULT_CORRECTION_SECONDS),
                 execution=self.execution, run_key=key, round_index=round_index,
                 continuation_receipt=resume if not capacity_resume else None,
-                resume_thread_id=resume.get('thread_id') if resume else None,
-                expected_backend=resume.get('backend') if resume else None,
-                resume_archived=resume.get('cleanup', {}).get('archived', True) if resume else True, execution_environment={
+                resume_thread_id=capacity_resume.get('thread_id') if capacity_resume else None,
+                expected_backend=capacity_resume.get('backend') if capacity_resume else None,
+                resume_archived=capacity_resume.get('cleanup', {}).get('archived', True) if capacity_resume else True,
+                execution_environment={
                     'RUN_KEY': key, 'OUT': str(workspace), 'CANARY_DATA_DIR': str(self.root.resolve()),
                     'CANARY_RUNS_PORT': str(self.port), 'CANARY_API_URL': f'http://127.0.0.1:{self.port}',
                     'CANARY_RUNS_REGISTRY': str(self.registry.resolve())})
@@ -961,7 +964,7 @@ def research_summary(row: dict) -> dict:
                 summary["supported_claims_count"] += claim.get("support") == "supported"
 
     papers = set()
-    for line in read("retrieval.jsonl", remaining).splitlines():
+    for line in read("retrieval.jsonl", remaining).split("\n"):
         try:
             entry = json.loads(line)
         except ValueError:
@@ -1047,8 +1050,7 @@ def research_bundle(bundle: str | Path) -> dict:
     papers_total = 0
     seen_refs: set[str] = set()
     try:
-        retrieval_lines = (b / "retrieval.jsonl").read_text(
-            encoding="utf-8", errors="replace").splitlines()
+        retrieval_lines = list(jsonl.lines(b / "retrieval.jsonl", errors="replace"))
     except OSError:
         retrieval_lines = []
     for line in retrieval_lines:
@@ -1493,7 +1495,7 @@ def merged_timeline(bundle: str | Path, tail: int = 0) -> list[dict]:
         items.append({"t": ev.get("at", ""), "seq": 0, "source": "ops",
                       "phase": kind or "ops", "event": event, "detail": text})
     try:
-        lines = (Path(bundle) / 'runtime-progress.jsonl').read_text(encoding='utf-8').splitlines()
+        lines = list(jsonl.lines(Path(bundle) / 'runtime-progress.jsonl'))
     except OSError:
         lines = []
     for line in lines:
@@ -1880,7 +1882,8 @@ class Handler(BaseHTTPRequestHandler):
                         except ValueError as error:
                             raise bundle_connectors.InvalidExportPart('Specify one positive integer export part') from error
                     contribution = bundle_connectors.export(row['bundle'], unquote(parts[5]),
-                        representation=query.get('representation', ['compact'])[0], part=part)
+                        representation=query.get('representation', ['compact'])[0], part=part,
+                        cache=self.supervisor.export_cache)
                 except bundle_connectors.InvalidExportPart as error:
                     self._send(400, {'error': str(error), 'code': 'invalid_export_part'})
                 except bundle_connectors.ContributionTooLarge as error:
@@ -2249,6 +2252,7 @@ def make_server(port: int = DEFAULT_PORT, registry: str | Path = runs.REGISTRY,
         def server_close(self):
             handler.supervisor.execution.close()
             super().server_close()
+            handler.supervisor.export_cache.close()
 
     server = AuthServer((host, port), handler)
     handler.supervisor.port = server.server_port

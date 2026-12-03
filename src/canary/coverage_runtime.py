@@ -36,7 +36,7 @@ from .codex_auth import AuthError
 from .codex_execution import DEFAULT_CORRECTION_SECONDS, ContinuationError, verification_cli_options
 
 from .claim_uncertainty import unassessed as unassessed_uncertainty
-from . import coverage_protocol as protocol
+from . import coverage_protocol as protocol, jsonl
 from .runtime_paths import data_root
 from .processes import FINALIZATION_TIMEOUT_SECONDS, RunCancelled, finalization_marker, stop_tree, identity, tool_receipts
 from .candidate_index import CandidateIndex, abstract_text, SOURCE_ID, WORK_ID
@@ -61,11 +61,11 @@ def write(path, value):
     temporary.replace(path)
 
 
-def immutable_bytes(path, value):
+def immutable_bytes(path, value, *, legacy_value=None):
     """An interrupted commit may finish, but different source bytes never replace it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        if path.read_bytes() != value:
+        if path.read_bytes() not in (value, legacy_value):
             raise ValueError("Existing canonical source differs: " + path.name)
         return
     temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
@@ -76,7 +76,7 @@ def immutable_bytes(path, value):
 def append(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     with _LOCK, path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(value, ensure_ascii=False) + "\n")
+        stream.write(jsonl.escape_separators(json.dumps(value, ensure_ascii=False)) + "\n")
 
 
 def event(workspace, name, **fields):
@@ -739,7 +739,11 @@ def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extra
                     passage_path = workspace / "passages" / (identifier + ".jsonl")
                     immutable_bytes(original, raw)
                     immutable_bytes(text_path, text.encode("utf-8"))
-                    immutable_bytes(passage_path, "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in canonical_passages(text, identifier)).encode("utf-8"))
+                    passages = "".join(json.dumps(row, ensure_ascii=False) + "\n"
+                                       for row in canonical_passages(text, identifier))
+                    # A retry can encounter passages written before the acquisition receipt.
+                    immutable_bytes(passage_path, jsonl.escape_separators(passages).encode("utf-8"),
+                                    legacy_value=passages.encode("utf-8"))
                     preview = bool(re.search(r"article[- ]preview|section snippets|access through your organization|purchase this article|preview of subscription content", text, re.I))
                     reference = {"id": identifier, "title": work.get("display_name"), "doi": work.get("doi"),
                         "year": work.get("publication_year"), "authors": [a.get("author", {}).get("display_name") for a in work.get("authorships", [])],
@@ -785,7 +789,9 @@ def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extra
             transport.close()
         references = catalog(workspace)
         write(workspace / "references.json", references)
-        (workspace / "catalog.jsonl").write_text("".join(json.dumps(protocol.agent_reference(row), ensure_ascii=False) + "\n" for row in references))
+        catalog_records = "".join(json.dumps(protocol.agent_reference(row), ensure_ascii=False) + "\n"
+                                  for row in references)
+        (workspace / "catalog.jsonl").write_text(jsonl.escape_separators(catalog_records), encoding="utf-8")
         write(workspace / "acquisition-progress.json", {"at": now(), "batch_selected": ids,
             "batch_attempted": len(results), "sources_retrieved": len(references), "scientific_full_paper_verification": "researcher responsibility"})
         additional = read(workspace / 'run.json', {}).get('additional_sources', [])
@@ -801,7 +807,7 @@ def source(workspace, reference_id, *, match=None, page=None, context=2, limit=8
     if context < 0 or limit < 1:
         raise ValueError("Invalid source window")
     path = Path(workspace) / "passages" / (reference_id + ".jsonl")
-    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows = list(jsonl.records(path))
     pattern = re.compile(match, re.I) if match else None
     hits = [i for i, row in enumerate(rows) if (page is None or row["page"] == page) and (pattern is None or pattern.search(row["text"]))]
     selected = sorted({j for i in hits[:limit] for j in range(max(0, i - context), min(len(rows), i + context + 1))})
@@ -829,8 +835,7 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     texts = {identifier: (workspace / reference["text_file"]).read_text(encoding="utf-8")
              for identifier, reference in references.items()}
     for path in (workspace / "passages").glob("*.jsonl"):
-        for line in path.read_text().splitlines():
-            row = json.loads(line)
+        for row in jsonl.records(path):
             reference = references.get(row["reference_id"])
             if reference is None:
                 issues.append("Passage lacks committed source: " + row["id"]); continue
@@ -1040,7 +1045,7 @@ def _native_usage(thread_id, codex_home=None):
         return {"available": False, "reason": "Scientific thread receipt not found"}
     fields = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens")
     receipts, seen, contexts, incomplete = [], set(), {}, 0
-    with Path(row[0]).open() as stream:
+    with Path(row[0]).open(encoding="utf-8", newline="\n") as stream:
         for line in stream:
             try:
                 record = json.loads(line)
@@ -1107,7 +1112,7 @@ def native_error(thread_id, codex_home, *, phase=None):
         database = max(Path(codex_home).glob("state_*.sqlite"), key=lambda p: int(p.stem.split("_")[-1]))
         with sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True) as connection:
             rollout, = connection.execute("SELECT rollout_path FROM threads WHERE id=?", (thread_id,)).fetchone()
-        with Path(rollout).open(encoding="utf-8", errors="replace") as stream:
+        with Path(rollout).open(encoding="utf-8", errors="replace", newline="\n") as stream:
             for line in stream:
                 try:
                     record = json.loads(line)
@@ -1284,38 +1289,49 @@ def _read_research_output(path, validator):
     if error is not None:
         return None, f"failed investigation schema validation at {error.json_path} ({error.validator})"
     summaries = output.get("executive_summary", [])
-    if any(not summary["claim_ids"] for summary in summaries):
-        return None, "had an executive summary paragraph without claim IDs"
     claims = {claim["id"] for claim in output.get("claims", [])}
     missing = {claim_id for summary in summaries for claim_id in summary["claim_ids"] if claim_id not in claims}
-    if missing:
-        return None, "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
+    summary_problem = None
+    if any(not summary["claim_ids"] for summary in summaries):
+        summary_problem = "had an executive summary paragraph without claim IDs"
+    elif missing:
+        summary_problem = "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
     unbound = [row["id"] for row in output.get("evidence", []) if not row["passage_ids"]]
     if unbound:
-        return None, "contained evidence without passage IDs " + ", ".join(unbound)
-    return output, None
+        return None, summary_problem or ("contained evidence without passage IDs " + ", ".join(unbound))
+    # Summary binding defects are scoped to their paragraphs. Keep the saved records
+    # available for omission checks even when the summary fails completion validation.
+    return output, summary_problem
 
 
 def _research_omission(saved, response):
-    if protocol.clarification_request(response):
+    if protocol.clarification_request(response) or protocol.safety_decline(response):
         return None
     for records, label, link_fields in (
         ("claims", "claim", ("evidence_ids", "study_result_ids")),
         ("evidence", "evidence", ("passage_ids", "premise_claim_ids")),
-        ("study_results", "study result", ()),
+        ("study_results", "study result", ("reference_ids",)),
         ("gaps", "gap", ("claim_ids", "evidence_ids")),
     ):
         returned = {row["id"]: row for row in response.get(records, [])}
         for row in saved.get(records, []):
             identifier = row["id"]
-            if identifier not in returned:
+            returned_row = returned.get(identifier)
+            if returned_row is None:
                 return f"{label} {identifier}"
             for field in link_fields:
-                if not set(returned[identifier].get(field, [])).issuperset(row.get(field, [])):
+                if not set(returned_row.get(field, [])).issuperset(row.get(field, [])):
                     links = field.removesuffix("_ids").replace("_", " ")
                     return f"{links} links on {label} {identifier}"
+            if records == "study_results":
+                for name, saved_field in row["fields"].items():
+                    returned_field = returned_row["fields"][name] or {}
+                    if saved_field and not set(returned_field.get("passage_ids", [])).issuperset(saved_field["passage_ids"]):
+                        return f"passage links on study result {identifier} field {name}"
     if protocol.clarification_request(saved) and not response.get("claims"):
         return "the saved clarification request"
+    if protocol.safety_decline(saved) and not response.get("claims"):
+        return "the saved safety decline"
     return None
 
 
@@ -1331,14 +1347,13 @@ def _complete_research(result_path, output_path, shape):
     if saved == response:
         return saved, None
     omission = _research_omission(saved, response) if saved is not None else None
+    saved_detail = f" The saved investigation {saved_problem}." if saved_problem else ""
     if omission:
-        return saved, f"Canary used the saved investigation because the final response omitted {omission}."
+        return saved, f"Canary used the saved investigation because the final response omitted {omission}.{saved_detail}"
     note = None
     if result_path.exists():
         immutable_bytes(result_path.with_name("research-saved-investigation.json"), result_path.read_bytes())
-        note = "Canary used the final research response and preserved the differing saved investigation."
-        if saved_problem:
-            note += f" The saved investigation {saved_problem}."
+        note = f"Canary used the final research response and preserved the differing saved investigation.{saved_detail}"
     write(result_path, response)
     return response, note
 
@@ -1452,11 +1467,12 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             if continuation_receipt is not None:
                 expected_backend = continuation_receipt.get('backend')
                 resume_thread_id = continuation_receipt.get('thread_id')
-                if not resume_thread_id or continuation_receipt.get('exit_code') != 0:
+                if not isinstance(resume_thread_id, str) or not resume_thread_id or continuation_receipt.get('exit_code') != 0:
                     raise ContinuationError('continuation_unavailable', expected_backend)
                 if (continuation_receipt.get('model'), continuation_receipt.get('reasoning_effort')) != (model, effort):
                     raise ContinuationError('continuation_profile_mismatch', expected_backend)
-                resume_archived = continuation_receipt.get('cleanup', {}).get('archived', True)
+                cleanup = continuation_receipt.get('cleanup')
+                resume_archived = cleanup.get('archived', True) if isinstance(cleanup, dict) else True
             context = execution.context(stop=correction.stopped) if correction is not None else execution.context()
             executable = context['CANARY_CODEX_EXECUTABLE']
             command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
@@ -1468,25 +1484,28 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         except Exception as error:
             status = execution.seal_correction(correction) if correction is not None else None
             stop = status['stop_reason'] if status else None
-            startup_error = None
+            continuation_error = None
             if status and not stop and (resume_thread_id or continuation_receipt is not None):
                 if isinstance(error, ContinuationError):
-                    startup_error = error
+                    continuation_error = error
                 elif isinstance(error, (AuthError, OSError, subprocess.SubprocessError)):
-                    startup_error = ContinuationError('continuation_unavailable', expected_backend)
-            if stop or startup_error:
+                    continuation_error = ContinuationError('continuation_unavailable', expected_backend)
+            if stop or continuation_error:
                 receipt = {
-                    'started_at': started, 'ended_at': now(), 'seconds': round(time.monotonic() - before, 3),
-                    'model': model, 'reasoning_effort': effort, 'exit_code': 130 if stop else 1, 'thread_id': None,
-                    'timed_out': stop == 'deadline', 'correction': status,
-                    **({'stream_resumes': prior['stream_resumes']} if prior.get('stream_resumes') else {}),
+                    **prior,
+                    'started_at': prior.get('started_at', started), 'ended_at': now(),
+                    'seconds': round(prior.get('seconds', 0) + time.monotonic() - before, 3),
+                    'model': model, 'reasoning_effort': effort, 'exit_code': 130 if stop else 1,
+                    'thread_id': prior.get('thread_id'), 'timed_out': stop == 'deadline', 'correction': status,
                 }
-                if startup_error:
-                    receipt['startup_error'] = startup_error.diagnostic
+                if prior:
+                    receipt['capacity_hold'] = None
+                if continuation_error:
+                    receipt['resume_error' if prior else 'startup_error'] = continuation_error.diagnostic
                 write(directory / (role + "-receipt.json"), receipt)
                 if stop:
                     _raise_correction_stop(workspace, profile_role, status)
-                raise startup_error from None
+                raise continuation_error from None
             raise
         if prior:
             # Keep the original instructions, logs and any partial response. A
@@ -1512,7 +1531,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         thread_id, timed_out, last_refresh, exit_code = None, False, 0.0, None
         turn_usage = list(prior.get("turn_usage", []))
         pauses, exhausted, retry = [], None, prior.get("response_retry")
-        startup_error = None
+        continuation_error = None
+        diagnostic_field = 'resume_error' if prior else 'startup_error'
         stream_resumes = list(prior.get("stream_resumes", []))
         completion_retry = (prior.get("completion") or {}).get("retry")
         task_prompt = protocol.correction_retry_prompt(round_index, retry["problem"]) + instruction if retry else prompt
@@ -1540,11 +1560,13 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             try:
                 resuming = None  # a pause counts as resumed only once the resumed turn has started
                 while True:
+                    if resuming is not None:
+                        diagnostic_field = 'resume_error'
                     try:
                         session.start(prompt)
                     except (AuthError, OSError) as error:
                         if correction is not None and resume_thread_id:
-                            startup_error = error if isinstance(error, ContinuationError) else ContinuationError(
+                            continuation_error = error if isinstance(error, ContinuationError) else ContinuationError(
                                 'continuation_unavailable', session.backend)
                         raise
                     if prior and not pauses and resuming is None and session.exit_code is None:
@@ -1558,7 +1580,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                                   text="Resumed the same native session after a model capacity pause.")
                     resuming, failed_turn, attempt_thread_id = None, False, None
                     for line in session:
-                        events.write(line); events.flush()
+                        events.write(jsonl.escape_separators(line)); events.flush()
                         try:
                             record = json.loads(line)
                         except ValueError:
@@ -1747,15 +1769,16 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     receipt["stream_resumes"] = stream_resumes
                 if correction_status:
                     receipt['correction'] = correction_status
-                    if not stop and resume_thread_id and thread_id != resume_thread_id and startup_error is None:
-                        startup_error = ContinuationError('continuation_unavailable', session.backend)
-                    if not stop and startup_error:
-                        receipt.update(startup_error=startup_error.diagnostic, exit_code=exit_code or 1)
+                    if not stop and resume_thread_id and thread_id != resume_thread_id and continuation_error is None:
+                        continuation_error = ContinuationError('continuation_unavailable', session.backend)
+                    if not stop and continuation_error:
+                        receipt[diagnostic_field] = continuation_error.diagnostic
+                        receipt['exit_code'] = exit_code or 1
                 write(directory / (role + "-receipt.json"), receipt)
                 if stop:
                     _raise_correction_stop(workspace, profile_role, correction_status)
-                if startup_error:
-                    raise startup_error from None
+                if continuation_error:
+                    raise continuation_error from None
                 if resume_thread_id and thread_id != resume_thread_id:
                     raise RuntimeError("Research continuation did not preserve its native thread")
         event(workspace, role + "_finished", seconds=receipt["seconds"], exit_code=exit_code, timed_out=timed_out)
@@ -1917,11 +1940,16 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
                 protocol.investigation_schema(), executable=executable)
         check_cancelled()
         wait_for_tools(run_key)
-        clarification = protocol.clarification_request(read(workspace / "investigation.json"))
+        investigation = read(workspace / "investigation.json")
+        clarification = protocol.clarification_request(investigation)
         if clarification:
             # A recorded researcher stop, not a failure: nothing is bound or audited.
             manifest.update(status="needs_clarification", clarification=clarification, research_finished_at=now())
             return {"clarification": clarification}
+        decline = protocol.safety_decline(investigation)
+        if decline:
+            manifest.update(status="declined", decline=decline, answered=False, research_finished_at=now())
+            return {"decline": decline}
         resuming_verification = resumed_phase in ("audit", "correction")
         payload = None if resuming_verification else bind_payload(workspace, record_edition=True)
         from .correction_runtime import verify

@@ -14,6 +14,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import jsonl
 from .runs import answers_question, has_native_findings
 from .claim_freshness import unknown as unknown_freshness
 from .claim_uncertainty import review as uncertainty_review
@@ -242,11 +243,10 @@ def render_markdown(graph: dict):
         if claim_graph.get("empty_reason"):
             lines.extend([claim_graph["empty_reason"], ""])
         for link in claim_graph.get("dropped_links", []):
-            details = []
-            if link["withheld_claim_ids"]:
-                details.append("withheld claims " + ", ".join(link["withheld_claim_ids"]))
-            if link["withheld_evidence_ids"]:
-                details.append("withheld evidence " + ", ".join(link["withheld_evidence_ids"]))
+            details = [label + " " + ", ".join(link[field]) for field, label in (
+                ("withheld_claim_ids", "withheld claims"), ("withheld_evidence_ids", "withheld evidence"),
+                ("unknown_claim_ids", "unknown claims"), ("unknown_evidence_ids", "unknown evidence"),
+            ) if link.get(field)]
             lines.extend([f"Excluded {link['kind']} {link['from_claim_id']} → {link['to_claim_id']} ({', '.join(details)}).", ""])
         for finding in _rows(verification.get("run_findings")):
             lines.extend(["Run-level audit finding (material; names no current claim): " + str(finding.get("description", "")), ""])
@@ -469,20 +469,17 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     else:
         seen = set()
         try:
-            with (source / 'candidates.jsonl').open(encoding='utf-8') as stream:
-                for line in stream:
-                    row = json.loads(line)
-                    if isinstance(row, dict) and row.get('id'):
-                        seen.add(row['id'])
-                        if row['id'] in refs:
-                            candidates[row['id']] = row
+            for row in jsonl.records(source / 'candidates.jsonl'):
+                if isinstance(row, dict) and row.get('id'):
+                    seen.add(row['id'])
+                    if row['id'] in refs:
+                        candidates[row['id']] = row
         except (OSError, ValueError):
             pass
         candidate_count = len(seen)
     spans = {}
     for path in sorted((source / "passages").glob("*.jsonl")):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            row = json.loads(line)
+        for row in jsonl.records(path):
             if isinstance(row, dict) and row.get("id"):
                 spans[row["id"]] = row
     # Older acquisition receipts may predate a newly observed preview marker.
@@ -778,28 +775,38 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         used_passages.update(pid for pid in result_passage_ids(raw_study_results) if pid in spans)
     audit = _load(bundle / "audit" / "audit.json", _load(bundle / "audit.json", {}))
     audit = audit if isinstance(audit, dict) else {}
+    recorded_audit = payload.get("independent_audit")
+    if (payload.get("verification") and isinstance(recorded_audit, dict)
+            and isinstance(recorded_audit.get("standard_version"), int) and recorded_audit["standard_version"] >= 2):
+        audit = recorded_audit  # A newer sidecar can survive an interrupted verification round.
     audit_case = _audit_record(audit)
     if audit_case.get("standard_version"):
         from .audit_validation import current, snapshot, matches_investigation
-        from .corrections import audit_basis
+        from .corrections import audit_basis, project_summary
         checked_payload = audit_basis(payload)
         current_claims = {c["id"]: c for c in investigation.get("claims", [])}
         originals = {c["id"]: c for c in checked_payload.get("claims", [])} if payload.get("verification") else {}
         inputs_changed = not matches_investigation(payload, investigation)
+        if payload.get("verification") and audit_case["standard_version"] >= 2:
+            summary, _ = project_summary(checked_payload, audit_case, payload.get("claim_revisions", []), current_claims)
+            if graph["executive_summary"] != summary:
+                graph["executive_summary"] = summary
+                graph["caveats"] = [*graph["caveats"],
+                    "Saved executive summary differs from its audited projection. The answer uses the audited paragraphs."]
         checked_ids = {c.get("claim_id") for c in _rows(audit_case.get("claim_checks"))}
         stale = inputs_changed or bool(current_claims.keys() - checked_ids)
         verified_checks = []
         for check in _rows(audit_case.get("claim_checks")):
             claim = current_claims.get(check.get("claim_id"))
             if inputs_changed or claim is not None and not current(
-                    checked_payload, claim, check, original=originals.get(claim["id"])):
+                    checked_payload, claim, check, original=originals.get(claim["id"]), audit=audit_case):
                 check = dict(check, assessment="not_checked",
                     reason="Scientific inputs changed since this verdict; a fresh audit is required.")
                 stale = True
             verified_checks.append(check)
         audit_case = dict(audit_case, claim_checks=verified_checks,
             audit_complete=audit_case.get("audit_complete", False) and not stale)
-        if inputs_changed or snapshot(checked_payload) != audit_case.get("snapshot_sha256"):
+        if inputs_changed or snapshot(checked_payload, audit=audit_case) != audit_case.get("snapshot_sha256"):
             audit_case["evidence_checks"] = [dict(check, assessment="unknown",
                 validation_issue="Scientific inputs changed since the independence assessment")
                 for check in audit_case.get("evidence_checks", [])]

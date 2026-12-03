@@ -21,6 +21,9 @@ Canary finishes the bundle with claims supported by the last valid audit.
 If the shared native server cannot confirm the correction turn stopped during
 cleanup, Canary stops that server before finalizing. Other turns on the same
 server can lose their connection. The correction receipt records this escalation.
+If the server already exited, the receipt and dashboard report that separately.
+The startup transport observes the correction stop while sending or waiting on a
+native request. A stopped resume attempts to archive the original thread.
 
 Submission is asynchronous and returns a run key. All commands accept `--port`;
 `CANARY_RUNS_PORT` supplies the default. `ask --out` is replaced by service-owned
@@ -52,6 +55,13 @@ scientific sessions use the [API-owned shared Codex runtime](SHARED_CODEX.md); a
 shared turn ends if its owning service stops, with partial work preserved and no
 automatic scientific retry. API tools also require the service to be available.
 
+If the run shows **Resume finalization**, use it to finish publishing from its
+saved audit checkpoint without repeating research. When the run reports
+`can_resume_finalization: true`, API clients can send an empty JSON object to
+`POST /api/runs/{key}/resume-finalization`. Older failures that cleared their checkpoints,
+including a Unicode separator error during initial finalization, cannot use this
+action.
+
 Transient model capacity (`server_overloaded`) is the one native error a role waits out:
 the service pauses it with a bounded backoff, then resumes the same native session on the
 same model and account. While a role waits, the run keeps its status and
@@ -69,6 +79,12 @@ stopped, not only that it stopped:
   as asked. `clarification` holds `{question, reason}` for a person, `answered` is false and
   nothing is bound or audited. Answer the question, then submit a revised question as a new
   run. The dashboard shows the question on the answer page and in the question list.
+- `declined` records a model safety decline in a successfully completed research turn.
+  The accepted investigation explicitly carries `decline: {"reason": "model_safety"}`.
+  The run has `answered: false`, `audit_status: not_run` and no resumable work. The
+  dashboard shows "Declined for safety" in the question list and on the answer page.
+  An ordinary empty result follows the usual lifecycle regardless of its caveat text.
+  A native provider policy stop is reported through `native_error`.
 - `failed`: the run could not complete. `failure` holds the recorded reason verbatim;
   `native_error` adds the native Codex terminal error when one was recorded. The dashboard's
   Run issue view shows the recorded reason before any log inference. `answered` is true only

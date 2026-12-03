@@ -604,6 +604,33 @@ def test_selected_downloads_really_run_concurrently(tmp_path):
     assert all(r["status"] == "source_retrieved" for r in rows)
 
 
+@pytest.mark.parametrize('previous_passages', [False, True])
+def test_acquisition_preserves_unicode_passages_across_serializations(tmp_path, previous_passages):
+    setup_sources(tmp_path, ids=('W1',))
+    title = 'Synthetic title café\u2028continued\u2029subtitle\u0085end'
+    runtime.write(tmp_path / 'works.json', [dict(work('W1'), display_name=title)])
+    text = 'Synthetic line\u2028continued\u2029next paragraph\u0085end. ' * 20
+    passage_path = tmp_path / 'passages/W1.jsonl'
+    expected = runtime.canonical_passages(text, 'W1')
+    if previous_passages:
+        passage_path.parent.mkdir()
+        legacy = ''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in expected).encode()
+        passage_path.write_bytes(legacy)
+
+    receipts = runtime.acquire(tmp_path, ['W1'], transport=Transport(),
+        fetch=lambda *_: ((b'%PDF synthetic', 'application/pdf', 'https://example.org/paper.pdf'), False),
+        extract=lambda *_: (text, 1, 0, 'pdf'))
+
+    assert receipts[0]['status'] == 'source_retrieved', receipts
+    assert runtime.source(tmp_path, 'W1') == expected
+    if previous_passages:
+        assert passage_path.read_bytes() == legacy
+    else:
+        assert [json.loads(line) for line in passage_path.read_text(encoding='utf-8').splitlines()] == expected
+    catalog, = (tmp_path / 'catalog.jsonl').read_text(encoding='utf-8').splitlines()
+    assert json.loads(catalog)['title'] == title
+
+
 @pytest.mark.parametrize('kind', ['application/pdf', 'application/xml', 'text/html'])
 def test_public_acquisition_saves_the_validated_extraction_once(tmp_path, monkeypatch, kind):
     from canary import coverage_sources as sources

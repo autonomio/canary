@@ -136,7 +136,7 @@ def schemas():
         'claim_review_checks':arr(ref('ClaimReviewCheck')),
         'source_checks':arr(ref('RecordedSourceCheck')), 'evidence_independence':arr(ref('EvidenceIndependence'))},closed=False)
     evidence_check = protocol.audit_schema()['properties']['evidence_checks']['items']
-    research = obj({'kind':S,'answer':ref('Findings'),'run':O,'peer_review':O,'query_net':ref('QueryNet'),
+    research = obj({'kind':S,'answer':ref('Findings'),'run':obj({'decline':nullable(ref('Decline'))},closed=False),'peer_review':O,'query_net':ref('QueryNet'),
         'access':dict(O,description='Source access receipts. Coverage-guided runs include excluded acquisition '
                       'receipts with their status, reason and any retry deadline.'),'profile':obj({'progress':obj({'updated_at':S,'findings_updated_at':nullable(S),
             'findings_refreshed':B,'final_refresh':B},closed=False)},closed=False),
@@ -155,12 +155,14 @@ def schemas():
         'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),'capacity_hold':nullable(ref('CapacityHold')),
         'correction':nullable(ref('CorrectionStatus')),
         'finalization':nullable(ref('FinalizationProgress')), 'can_resume_finalization':B,
-        'failure':nullable(S),'clarification':nullable(ref('Clarification')),
+        'failure':nullable(S),'clarification':nullable(ref('Clarification')),'decline':nullable(ref('Decline')),
         'retention':typed(BundleRetention)},['key'],closed=False)
     run['properties']['capacity_pause']['description'] = ('Present only while a scientific role of this run waits for transient '
         'model capacity; the run keeps its status. Null otherwise. The role receipt keeps every pause as capacity_pauses.')
     run['properties']['status']['description'] = ('Run status. needs_clarification is terminal: the researcher stopped because the question '
         'cannot be researched as asked, and clarification holds its question for a person; nothing was audited. '
+        'declined is terminal: the model recorded a safety decline in a successful research turn. '
+        'decline holds the reason code, answered and can_resume are false, and no audit ran. '
         'finalizing means Canary is processing a completed audit or correction or saving the bundle. '
         'capacity_paused retains the native phase and committed work until the user resumes it. '
         'finalization_timed_out records the stopped substage. A saved audit allows finalization to resume on this run. '
@@ -188,7 +190,8 @@ def schemas():
         'final response was the full result itself and was kept unchanged. kind null: no final response was accepted, and '
         'problem says why when a receipt could not be verified. retry is present when an unverifiable receipt went back to '
         'the same session once; the rejected reply is kept as {role}-rejected-completion.json with this SHA-256.')
-    receipt['properties']['startup_error']['description'] = 'Why the original research session could not be continued.'
+    receipt['properties']['startup_error']['description'] = 'Why the correction round could not start.'
+    receipt['properties']['resume_error']['description'] = 'Why a correction round that already started could not resume.'
     receipt['properties']['stream_resumes']['description'] = (
         'Terminal native stream interruptions in this correction round. Canary resumes the same native thread, model '
         'and account within the original round deadline. resumed records whether a new turn started.')
@@ -269,21 +272,24 @@ def schemas():
         'VerificationSummary':obj({'version':I,'projection_version':dict(I,description='Active-graph rule the payload was '
                 'finalized with. 2 also moves evidence and study results used only by withheld or withdrawn claims to '
                 'withheld records. 3 also projects evidence premises into claim links and records claim graph diagnostics. '
-                'An absent version means rule 1.'),
+                '4 also excludes evidence used only by dropped links with missing passages. '
+                '5 deduplicates excluded premise links and identifies unknown IDs. An absent version means rule 1.'),
             'claim_graph':obj({'empty_reason':dict(nullable(S),
                 description='Reason a graph with multiple supported claims has zero links.'),
                 'dropped_links':arr(obj({
                 'link_id':dict(nullable(S),description='Recorded link ID, or null for a dependency recorded in evidence.'),
                 'from_claim_id':S,'to_claim_id':S,'kind':protocol.enum('dependency','coupling'),
-                'withheld_claim_ids':arr(S),'withheld_evidence_ids':arr(S)},
+                'withheld_claim_ids':arr(S),'withheld_evidence_ids':arr(S),
+                'unknown_claim_ids':dict(arr(S),description='Referenced claim IDs absent from the audited input.'),
+                'unknown_evidence_ids':dict(arr(S),description='Referenced evidence IDs absent from the audited input.')},
                 ['link_id','from_claim_id','to_claim_id','kind','withheld_claim_ids','withheld_evidence_ids']))},
                 ['empty_reason','dropped_links']),
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
             'summary_notes':dict(arr(S),
-                description='Summary paragraph omissions by recorded position and audit round, fallback provenance, '
-                    'or the reason the answer is pending.'),
+                description='Summary paragraph omissions by recorded position and audit round, the provenance of '
+                    'restored paragraphs, or the reason the answer is pending.'),
             'pending_correction':dict(obj({'round_limit':I,'audit_round':I,'claim_ids':arr(S)},
                 ['round_limit','audit_round','claim_ids']),
                 description='Correction targets still outstanding when this pass used its saved round allowance. '
@@ -305,8 +311,10 @@ def schemas():
         'WithheldClaim':obj({'evidence':arr(O),'claim':ref('RecordedClaim'),'status':S,'reason':S,'final_check':O}, ['claim','status','reason'],closed=False),
         'ClaimRevision':obj({'round':I,'kind':{'enum':['research','audit','correction']},
             'investigation':O,'payload':O,'audit':O,'responses':arr(O),
+            'summary_carryover':obj({'audit_round':I,'added':arr(obj({'checkpoint_paragraph':I,'audit_paragraph':I},
+                ['checkpoint_paragraph','audit_paragraph'])),'omitted':arr(S)}, ['audit_round','added','omitted']),
             'receipt':obj({field:receipt['properties'][field]
-                for field in ('startup_error', 'stream_resumes')},closed=False),
+                for field in ('startup_error', 'resume_error', 'stream_resumes')},closed=False),
             'status':S,'failure':S,'claim_ids':arr(S),'response_text':nullable(S),
             'restored_inputs':dict(arr(obj({'path':S,'session_version':nullable(S)},['path','session_version'])),
                 description='Research records this session rewrote, removed or added that Canary put back before anything '
@@ -316,15 +324,17 @@ def schemas():
             ['round','kind'],closed=False),
         'ClaimReviewCheck':obj({'kind':{'enum':['missing_study_result','context_wording','possible_duplicate']},
             'claim_ids':arr(S),'blocking':B,'message':S}, ['kind','claim_ids','blocking','message']),
-        'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'issue_types':audit_issue_types,
+        'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'reviewer_reason':S,
+            'issue_types':audit_issue_types,
             'statement_sha256':S,'claim_snapshot_sha256':S,'validation_issues':arr(S),
-            'independence_evidence_ids':arr(S),
+            'independence_evidence_ids':arr(S), 'relationship_repairs':protocol.relationship_repairs_schema(),
             'uncertainty_review':ref('RecordedUncertaintyReview')}, ['claim_id'], closed=False),
         'EvidenceIndependence':dict(evidence_check, additionalProperties=True,
             properties={**evidence_check['properties'], 'validation_issue':S}),
         'UncertaintyReview':protocol.uncertainty_review_schema(),
         'RecordedSourceCheck':obj({'claim_id':S,'assessment':S,'reason':S,'paragraph_ids':arr(S),
             'issue_types':audit_issue_types,'independence_evidence_ids':arr(S),
+            'relationship_repairs':protocol.relationship_repairs_schema(),
             'uncertainty_review':ref('RecordedUncertaintyReview')},['claim_id'],closed=False),
         'RecordedUncertaintyReview':obj({**protocol.uncertainty_review_schema()['properties'],
             'status':{'type':'string','enum':['assessed','not_assessed']},
@@ -343,6 +353,8 @@ def schemas():
             'description':'A bounded pause of a scientific role (role names its profile role) after native_error reported transient model capacity. The same native session resumes at resume_at on the same model and account; committed work is kept. seconds is the scheduled pause; pauses double and stop at bound_seconds in total per role, and paused_seconds includes this pause. ended_at and resumed are null while waiting. resumed is true once the resumed turn has started, and false when the run stopped first or the session could not resume; such a pause lasted until ended_at. When the bound is exhausted, a CapacityHold preserves the saved phase for manual resumption.'},
         'Clarification':{**protocol.clarification_schema(),
             'description':'The one question a person must answer before this question can be researched, and why. Answer it, then submit a revised question as a new run.'},
+        'Decline':{**protocol.decline_schema(),
+            'description':'Safety decline explicitly recorded by the model in a completed research turn.'},
         'ExecutionFinish':typed(ExecutionFinish),'ExecutionFinished':typed(ExecutionFinished),
         'CandidateMetadata':typed(CandidateMetadata),
         'CitationLeads':typed(CitationLeads),

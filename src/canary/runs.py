@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import jsonl
 from .processes import FINALIZATION_TIMEOUT_SECONDS
 from .runtime_paths import data_root
 
@@ -203,7 +204,7 @@ def _load_json(path: Path, default):
 def journal_events(bundle: str | Path) -> list[dict]:
     events = []
     try:
-        lines = (Path(bundle) / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+        lines = list(jsonl.lines(Path(bundle) / "journal.jsonl"))
     except OSError:
         return events
     for line in lines:
@@ -219,7 +220,7 @@ def journal_events(bundle: str | Path) -> list[dict]:
 def ops_events(bundle: str | Path) -> list[dict]:
     events = []
     try:
-        lines = (Path(bundle) / "ops.jsonl").read_text(encoding="utf-8").splitlines()
+        lines = list(jsonl.lines(Path(bundle) / "ops.jsonl"))
     except OSError:
         return events
     for line in lines:
@@ -361,9 +362,11 @@ def parse_bundle(bundle: str | Path) -> dict:
         record["native_error"] = (record["capacity_hold"] or {}).get("native_error")
         if record["native_error"] is None and isinstance(research, dict):
             record["native_error"] = research.get("native_error")
-        # The recorded reason a run stopped; failure for errors, clarification for a researcher's question.
+        # Recorded explanations for terminal outcomes.
         record["failure"] = run.get("failure") if isinstance(run.get("failure"), str) else None
         record["clarification"] = run.get("clarification") if isinstance(run.get("clarification"), dict) else None
+        decline = run.get("decline")
+        record["decline"] = decline if status == "declined" and isinstance(decline, dict) else None
     receipt = _load_json(Path(str(bundle) + ".receipt.json"), {})
     if isinstance(receipt, dict) and receipt:
         record["container"] = receipt.get("NAME")
@@ -390,7 +393,7 @@ FINALIZATION_TIMED_OUT = "finalization_timed_out"
 _FAILURE_STATUS = {"failed", "interrupted", "cancelled", "provider_blocked", "invalid_input", FINALIZATION_TIMED_OUT}
 _LOG_FIELDS = ("started_at", "ended_at", "duration_seconds", "papers_covered", "papers_acquired", "answered",
                "input_tokens", "output_tokens", "cached_tokens", "timing_source",
-               "ended_at_estimated", "papers_core", "papers_supporting", "target_papers", "audit_status", "preview_suspected_sources")
+               "ended_at_estimated", "papers_core", "papers_supporting", "target_papers", "audit_status", "preview_suspected_sources", "decline")
 
 
 def _timestamp(value) -> datetime | None:
@@ -491,10 +494,10 @@ def has_native_findings(answer) -> bool:
 def answers_question(answer, status) -> bool:
     """Recorded findings that answer the question.
 
-    A clarifying question is not an answer. A stopped run's claim-free summary
+    Clarification and safety declines do not answer the question. A stopped run's claim-free summary
     is unbound prose, not a finding; claims it committed remain available.
     """
-    if status == "needs_clarification" or not has_native_findings(answer):
+    if status in ("needs_clarification", "declined") or not has_native_findings(answer):
         return False
     if status in _FAILURE_STATUS or str(status).startswith("failed"):
         claims = answer.get("claims", [])

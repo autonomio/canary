@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import TypedDict
 
+from . import jsonl
 from .candidate_index import CandidateIndex, Unscreened
 from .methods_search import working_file
 
@@ -119,7 +120,7 @@ def _lines(path: Path | None) -> list[dict]:
     if path is None or not path.is_file():
         return []
     result = []
-    for line in path.read_text(encoding='utf-8').splitlines():
+    for line in jsonl.lines(path):
         try:
             value = json.loads(line)
         except ValueError:
@@ -155,7 +156,8 @@ def stamp(workspace: Path) -> int:
                    if {k: d.get(k) for k in FIELDS} != latest.get(d['work_id'])]
         if changed:
             with (workspace / LOG).open('a', encoding='utf-8') as stream:
-                stream.write(''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in changed))
+                records = ''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in changed)
+                stream.write(jsonl.escape_separators(records))
     return len(changed)
 
 
