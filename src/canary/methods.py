@@ -9,7 +9,7 @@ from urllib.parse import parse_qsl, urlsplit
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
 from .record_flow import BOUNDS, Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record, waiting
-from .disclosures import JUDGEMENTS, PREFIX, Disclosure, Statement, collect as collect_disclosures, declared
+from .disclosures import PREFIX, Disclosure, Statement, collect as collect_disclosures, declared, statement_lines
 from .report_links import Member, Report, Shared, Study, StudyLink, describe, reports as linked_reports, studies as linked_studies
 from .study_table import StudyCount
 
@@ -1065,10 +1065,8 @@ def disclosure_entries(disclosed: list[Disclosure], read_declaration: bool) -> l
         if item['status'] == 'disagreeing':
             lines.append('The recorded statements disagree. Each is listed below.')
         for statement in item['statements']:
-            heading = JUDGEMENTS.get(statement['judgement'], statement['judgement'])
-            lines.append(f"{heading}: {statement['text']}" if statement['text'] else heading + '.')
-            lines.extend(f"Public link: {link}" for link in statement['public_links'])
-            lines.extend(f"Location given: {location} (not a public link)" for location in statement['other_locations'])
+            shown = statement_lines(statement)
+            lines.extend(shown[:-1] if statement['warning'] else shown)
             lines.append('Source: research declaration' if statement['source'] == 'declaration' else
                          f"Recorded by: {statement['by'] or 'Unknown'}, {statement['recorded_at'] or 'time not recorded'}")
             if statement['warning']:

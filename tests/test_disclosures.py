@@ -95,7 +95,9 @@ def test_disclosures_reach_the_methods_appendix_and_checklist_through_the_api(tm
     route = '/api/runs/review/review-decisions'
     last = 'initial'
     for n, record in enumerate([disclosure('support', 'stated', 'Funded by the Lake Trust, grant LT-42.', 'Grant LT-42'),
-                                disclosure('materials:extracted_data', 'public', 'Extracted data.', '/Users/lee/extracted.csv')]):
+                                disclosure('materials:extracted_data', 'public', 'Extracted data.', '/Users/lee/extracted.csv'),
+                                disclosure('materials:analysis_data', 'on_request', 'Shared for replication.', 'lee@lake.example'),
+                                disclosure('materials:forms', 'on_request', 'Shared for replication.')]):
         last = client.post(route, json=dict(request_id=f'd{n}', expected_last_entry=last, decision=record)).json()['last_entry']
     rejected = client.post(route, json=dict(request_id='bad', expected_last_entry=last,
                                             decision=disclosure('materials:code', 'stated', 'On GitHub.')))
@@ -110,6 +112,11 @@ def test_disclosures_reach_the_methods_appendix_and_checklist_through_the_api(tm
             'Recorded by: A. Lee, author (self-declared), ' + client.get(route).json()['entries'][0]['recorded_at']]
         assert section['Data extracted from included studies'].splitlines()[:2] == [
             'Publicly available: Extracted data.', 'Location given: /Users/lee/extracted.csv (not a public link)']
+        assert section['Data used for the analyses'].splitlines()[:2] == [
+            'Available on request: Shared for replication.', 'Contact: lee@lake.example']
+        forms = section['Data collection forms'].splitlines()
+        assert forms[0] == 'Available on request: Shared for replication.' and forms[1].startswith('Recorded by: A. Lee')
+        assert forms[2] == 'No contact was given. Name who handles requests and how to reach them.'
         assert section['Registration'].splitlines() == [
             'Registered: PROSPERO, CRD42026000001', 'Public link: https://www.crd.york.ac.uk/prospero/CRD42026000001',
             'Source: research declaration']

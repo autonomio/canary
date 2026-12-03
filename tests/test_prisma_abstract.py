@@ -255,7 +255,7 @@ def test_a_retained_appendix_without_search_progress_reads_the_progress_and_scre
         'Search q1 on OpenAlex is unfinished: it failed (HTTP 401) after 1 page of 21,235 matches.',
         'Screening is unfinished: 20 of the 469 records found after removing duplicates have a decision, so 449 records await one (3 deferred).']
     assert next(i for i in report['items'] if i['id'] == 'abstract-1')['elements'][0]['passages'][0]['evidence'] == [
-        '/methods/planned', '/coverage/assessed_candidates', '/disclosures/description']
+        '/methods/planned', '/paper_selection/selection/decisions', '/disclosures/description']
     view['paper_selection']['selection']['decisions'] = [dict(work_id=f'W{n}', decision='exclude') for n in range(1, 470)]
     progress['queries']['q1'].update(complete=True, failure_status=None)
     appendix = methods.with_history(methods.for_bundle(tmp_path, manifest, None, view), DESCRIPTION)

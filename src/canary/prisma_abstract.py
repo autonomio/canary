@@ -307,7 +307,7 @@ def titles(appendix: dict, view: dict) -> dict[str, Answer]:
     draft = title(appendix, view)
     fields = {d['field']: d for d in appendix.get('disclosures') or []}
     described = _disclosure(fields, 'description', 'No review description was recorded. Record it as disclosure:description.')
-    evidence = ('/methods/planned', '/methods/flow' if isinstance(appendix.get('flow'), dict) else '/coverage/assessed_candidates',
+    evidence = ('/methods/planned', '/methods/flow' if isinstance(appendix.get('flow'), dict) else '/paper_selection/selection/decisions',
                 '/disclosures/description')
     if draft['text'] and draft['systematic']:
         answer = ('complete', [_passage(draft['text'], *evidence)])
