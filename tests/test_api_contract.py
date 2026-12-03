@@ -18,6 +18,7 @@ from canary import (api_client, api_contract, bundle_encoding, cli, compact_bund
                     coverage_protocol, coverage_runtime, dashboard, keyword_search, research_bundle, runs)
 from canary.mcp_server import tool_catalog
 from test_coverage_evidence_ui import run_dashboard
+from test_coverage_export import saved_bundle
 from test_research_bundle import seed
 
 
@@ -134,6 +135,63 @@ def test_live_openapi_cli_and_responses_share_the_contract(api,capsys):
         response=client.get(path.replace('{key}','synthetic'))
         assert response.status_code==200,response.text
         validate_response(contract,path,'get',200,response.json())
+
+
+def test_coverage_export_keeps_provisional_study_count_with_its_reason(api, capsys):
+    server, client, root = api
+    workspace = root / "synthetic"
+    client.post("/api/runs", json={"spec": {"question": "Synthetic study match?"}}).raise_for_status()
+
+    studies = [{"id": study, "reports": [{"reference_id": ref, "status": status}], "shared_with": []}
+               for study, ref, status in [("S1", "R1", "confirmed"), ("S2", "R2", "uncertain")]]
+    saved_bundle(workspace, {"claims": [], "studies": studies})
+    (workspace / "selection.json").write_text(json.dumps({"selected_for_review_ids": ["R1", "R2"]}))
+    reviews = [{"work_id": ref, "eligibility": "core", "passage_ids_read": [pid],
+                "substantive_review_note": "Reviewed the synthetic report.", "investigated_sections": ["methods"]}
+               for ref, pid in [("R1", "p1"), ("R2", "p3")]]
+    (workspace / "reviewed-papers.json").write_text(json.dumps(reviews))
+
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    contract = client.get("/openapi.json").raise_for_status().json()
+    research_path = "/api/runs/{key}/research"
+    response = client.get(research_path.replace("{key}", "synthetic")).raise_for_status().json()
+    validate_response(contract, research_path, "get", 200, response)
+    view = response["research"]
+    coverage = view["coverage"]
+    assert coverage["reviewed_papers"] == coverage["core_papers"] == 2
+    assert coverage["independent_study_count"] is None
+    expected = {"count": 2, "included_reports": 2, "reasons": [],
+                "uncertain": ["The match of report R2 to study S2 is uncertain."]}
+    assert coverage["study_count"] == expected
+    appendix = client.get("/api/runs/synthetic/prisma/methods").raise_for_status().json()
+    assert appendix["study_count"] == expected
+    assert cli.main(["bundle", "synthetic", "--port", str(server.server_port)]) == 0
+    assert json.loads(capsys.readouterr().out)["research"]["coverage"] == coverage
+
+    async def read_mcp():
+        parameters = StdioServerParameters(command=sys.executable,
+            args=["-m", "canary.cli", "mcp", "--port", str(server.server_port)])
+        async with stdio_client(parameters) as (incoming, outgoing):
+            async with ClientSession(incoming, outgoing) as session:
+                await session.initialize()
+                response = await session.call_tool("canary_research", {"key": "synthetic"})
+                assert not response.isError, response.content
+                return response.structuredContent["research"]["coverage"]
+
+    assert asyncio.run(read_mcp()) == coverage
+    run_dashboard(workspace, view, r"""
+const html=coverageSelectionHtml(graph);
+assert.match(html,/Provisional distinct-study count: 2 from 2 included reports/);
+assert.match(html,/The match of report R2 to study S2 is uncertain\./);
+assert.match(html,/Cross-study reuse must be assessed separately/);
+""")
+
+    studies[1]["reports"][0]["status"] = "confirmed"
+    (workspace / "investigation.json").write_text(json.dumps({"claims": [], "studies": studies}))
+    confirmed = coverage_export.export_bundle(workspace)["coverage"]
+    assert confirmed["reviewed_papers"] == confirmed["independent_study_count"] == 2
+    assert confirmed["study_count"] == dict(expected, uncertain=[])
 
 
 @pytest.mark.parametrize('legacy', [True, False], ids=['legacy', 'new'])
