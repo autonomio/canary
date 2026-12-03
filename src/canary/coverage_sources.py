@@ -58,6 +58,7 @@ PREVIEW_MARKER = re.compile(r"article[- ]preview|section snippets|access through
 ACCESS_PROMPT = re.compile(r"\b(access denied|verify you are human|checking your browser|"
                            r"sign in to (?:read|access)|subscribe to (?:read|access)|"
                            r"purchase (?:this|the) article|preview of subscription content|enable javascript to continue)\b", re.I)
+ARTICLE_LOCATOR_FIELD = re.compile(r"<input\b[^>]*\sname\s*=\s*['\"]?redirectURL(?=['\"\s/>])", re.I)
 
 
 @dataclass
@@ -73,7 +74,8 @@ class _ArticleParser(HTMLParser):
         self.root = _Node("document")
         self.stack = [self.root]
         self.metadata = {}
-        self.feed(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
+        self.html = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+        self.feed(self.html)
 
     def handle_starttag(self, tag, attrs):
         if tag in PARAGRAPH_BLOCK_STARTS:
@@ -327,6 +329,18 @@ def _doi(value):
     return match[0].lower().rstrip(".") if match else ""
 
 
+def _doi_conflicts(expected, declared, title_matches):
+    if not expected or not declared or expected in declared:
+        return False
+    # A Zenodo concept DOI can resolve to a page that declares a version DOI.
+    prefix = "10.5281/zenodo."
+    return not (title_matches and expected.startswith(prefix) and all(doi.startswith(prefix) for doi in declared))
+
+
+class HTMLAccessError(ValueError):
+    """The response requires browser interaction or additional access."""
+
+
 class PublicationIdentityError(ValueError):
     def __init__(self, message, *, public_timeout_seen=False):
         super().__init__(message)
@@ -341,13 +355,14 @@ class RetryablePublicDownloadError(RuntimeError):
         self.retry_not_before = retry_not_before
 
 
-_PUBLIC_COPY_FAILURES = (PublicationIdentityError, RetryablePublicDownloadError,
+_PUBLIC_COPY_FAILURES = (PublicationIdentityError, HTMLAccessError, RetryablePublicDownloadError,
                          httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
 
 
 class _PublicCopyFailures:
     def __init__(self):
         self.identity = set()
+        self.access = set()
         self.retryable = set()
         self.timed_out = False
         self.retry_not_before = 0
@@ -355,6 +370,8 @@ class _PublicCopyFailures:
     def record(self, error):
         if isinstance(error, PublicationIdentityError):
             self.identity.add(str(error))
+        elif isinstance(error, HTMLAccessError):
+            self.access.add(str(error))
         elif isinstance(error, RetryablePublicDownloadError):
             self.retryable.add(str(error))
             self.timed_out |= error.public_timeout_seen
@@ -371,8 +388,13 @@ class _PublicCopyFailures:
         identity_reason = " ".join(sorted(self.identity))
         if self.retryable:
             raise RetryablePublicDownloadError(
-                " ".join(sorted(self.retryable)), public_timeout_seen=self.timed_out,
+                " ".join(sorted(self.retryable | self.access)), public_timeout_seen=self.timed_out,
                 publication_identity_reason=identity_reason or None, retry_not_before=self.retry_not_before)
+        if self.access:
+            reason = " ".join(sorted(self.access))
+            if identity_reason:
+                reason += f" Other copy identity checks: {identity_reason}"
+            raise HTMLAccessError(reason)
         if identity_reason:
             raise PublicationIdentityError(identity_reason)
 
@@ -405,7 +427,7 @@ def _check_identity(expected, kind, *, titles=(), dois=(), authors=(), years=(),
     doi, title = _doi(expected.get('doi') or ''), _catalog_title(expected)
     titles = {_normalize(value) for value in titles} - {''}
     dois = {_doi(value) for value in dois} - {''}
-    if doi and dois and doi not in dois:
+    if _doi_conflicts(doi, dois, title in titles):
         raise PublicationIdentityError(f"{kind} DOI does not match the requested publication.")
     if title and titles and title not in titles:
         raise PublicationIdentityError(f"{kind} title does not match the requested publication.")
@@ -416,7 +438,8 @@ def _check_identity(expected, kind, *, titles=(), dois=(), authors=(), years=(),
         raise PublicationIdentityError(f"{kind} authors do not match the requested publication.")
     year = str(expected.get('publication_year') or '')
     declared = {match[0] for value in years if (match := re.match(r'(?:18|19|20)[0-9]{2}\b', value.strip()))}
-    if year and declared and year not in declared:
+    # Online publication and issue assignment can fall in adjacent years.
+    if declared and re.fullmatch(r"[0-9]{4}", year) and all(abs(int(value) - int(year)) > 1 for value in declared):
         observed = ', '.join(sorted(declared))
         raise PublicationIdentityError(f"{kind} publication year {observed} conflicts with the catalog year {year}.")
 
@@ -427,6 +450,16 @@ def _identity(parser, expected, *, required=False):
     dois = [value for name in ('citation_doi', 'prism.doi', 'dc.identifier') for value in meta.get(name, [])]
     if not titles and not any(_doi(value) for value in dois):
         titles = [_plain(node) for node in _walk(parser.root) if node.tag == 'h1']
+        # Access messages in article metadata pages can be site-wide boilerplate.
+        if ARTICLE_LOCATOR_FIELD.search(parser.html) and "article locator" in parser.html.casefold():
+            raise HTMLAccessError("Article Locator requires a JavaScript redirect.")
+        if not meta.get('citation_pdf_url') and ACCESS_PROMPT.search(parser.html):
+            headings = [_plain(node) for node in _walk(parser.root) if node.tag == 'title'] + titles
+            prompt = ACCESS_PROMPT.search(" ".join(headings))
+            if not prompt and not titles:
+                prompt = ACCESS_PROMPT.search(_plain(parser.root))
+            if prompt:
+                raise HTMLAccessError(f"HTML access prompt: {prompt[0]}.")
     _check_identity(expected, 'HTML', titles=titles, dois=dois, authors=meta.get('citation_author', []),
                     years=meta.get('citation_publication_date', []), required=required)
     if meta.get('citation_dissertation_institution') and _dissertation_conflict(expected or {}):
@@ -454,6 +487,7 @@ def article_text(raw, expected=None):
                    for value in (node.attrs.get(name) or "").split()]
         if node.tag == "article" or any(any(marker.endswith(body) for body in BODY_MARKERS) for marker in markers):
             candidates.append(node)
+    prompts = set()
     for node in candidates:
         blocks = list(_blocks(node))
         section = False
@@ -461,11 +495,15 @@ def article_text(raw, expected=None):
         for tag, text in blocks:
             if tag in {"h2", "h3", "h4", "h5", "h6"}:
                 section = bool(SCIENCE.search(text))
-            elif section and text and not ACCESS_PROMPT.search(text):
+            elif section and text:
                 substantive = True
         text = "\n\n".join(value for _, value in blocks)
-        if substantive and text and not ACCESS_PROMPT.search(text):
+        if prompt := ACCESS_PROMPT.search(text):
+            prompts.add(prompt[0])
+        elif substantive and text:
             return text
+    if prompts:
+        raise HTMLAccessError(f"HTML access prompt: {', '.join(sorted(prompts))}.")
     raise ValueError("HTML has no accessible full article sections beyond the abstract")
 
 
@@ -539,7 +577,7 @@ def repository_pdf_urls(raw, expected):
     title = normalize(expected.get("title") or expected.get("display_name") or "")
     titles = {normalize(value) for key in ("citation_title", "dc.title", "dcterms.title", "eprints.title", "prism.title", "og:title")
               for value in parser.metadata.get(key, [])}
-    if (doi and actual_dois and doi not in actual_dois) or (title and titles and title not in titles):
+    if _doi_conflicts(doi, actual_dois, title in titles) or (title and titles and title not in titles):
         return []
     if not ((doi and doi in actual_dois) or (title and title in titles)):
         return []
@@ -574,10 +612,12 @@ def _pdf_identity(text, pages, expected):
             rf'(?im)^[ \t]*(?:{doi_url}|doi[ \t]*:[ \t]*){doi_value}[ \t]*$', first_page)}
         if len(footer_dois) == 1:
             dois = footer_dois
-    if doi and dois and doi not in dois:
-        raise PublicationIdentityError("PDF DOI does not match the requested publication.")
-    if doi not in dois and not (title and any(_pdf_title_matches(title, page) for page in front)):
-        raise PublicationIdentityError("PDF front matter lacks a matching publication title or DOI.")
+    if doi not in dois:
+        title_matches = title and any(_pdf_title_matches(title, page) for page in front)
+        if _doi_conflicts(doi, dois, title_matches):
+            raise PublicationIdentityError("PDF DOI does not match the requested publication.")
+        if not title_matches:
+            raise PublicationIdentityError("PDF front matter lacks a matching publication title or DOI.")
 
     # The reported degree cover shares the conference paper's title and first author.
     cover = _normalize(front[0])
@@ -698,7 +738,7 @@ def public_download(client, url, resolver, expected=None, discover_pdf=True, *, 
                 try:
                     extraction = _validate_paper_copy(raw, "text/html", expected, cancelled=cancelled)
                 except ValueError as exc:
-                    if isinstance(exc, PublicationIdentityError):
+                    if isinstance(exc, (PublicationIdentityError, HTMLAccessError)):
                         failures.record(exc)
                     failures.raise_if_any()
                     raise
