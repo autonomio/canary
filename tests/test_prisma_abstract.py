@@ -159,6 +159,8 @@ def test_the_abstract_agrees_with_the_methods_appendix_through_the_api(tmp_path,
     assert [row['label'] for row in checklist['availability']][-1] == 'Review bundle'
 
 
+UNMATCHED = ('The saved review keeps no record of which retrieved records the decisions belong to, '
+             'so it cannot show that every retrieved record was screened.')
 DESCRIPTION = entries(disclosure('description', 'stated', 'Caffeine and sprint performance in trained adults.'))
 
 
@@ -253,15 +255,19 @@ def test_a_retained_appendix_without_search_progress_reads_the_progress_and_scre
     report = prisma.report(view, EDITION, appendix)
     assert report['title']['unfinished'] == [
         'Search q1 on OpenAlex is unfinished: it failed (HTTP 401) after 1 page of 21,235 matches.',
-        'Screening is unfinished: 20 of the 469 records found after removing duplicates have a decision, so 449 records await one (3 deferred).']
+        'Screening is unfinished: 20 of the 469 records found after removing duplicates have a decision, so 449 records await one (3 deferred).',
+        UNMATCHED]
     assert next(i for i in report['items'] if i['id'] == 'abstract-1')['elements'][0]['passages'][0]['evidence'] == [
         '/methods/planned', '/coverage/discovered_candidates', '/paper_selection/selection/decisions', '/paper_selection/reviewed_papers',
         '/disclosures/description']
     view['paper_selection']['selection']['decisions'] = [dict(work_id=f'W{n}', decision='exclude') for n in range(1, 470)]
     progress['queries']['q1'].update(complete=True, failure_status=None)
     appendix = methods.with_history(methods.for_bundle(tmp_path, manifest, None, view), DESCRIPTION)
-    assert prisma.report(view, EDITION, appendix)['title']['text'] == (
-        'Caffeine and sprint performance in trained adults: a systematic review')
+    final = prisma.report(view, EDITION, appendix)['title']
+    assert (final['systematic'], final['unfinished']) == (False, [UNMATCHED])
+    view['paper_selection']['selection']['decisions'] = [dict(work_id='W1', decision='exclude'), dict(work_id='W2', decision='exclude')]
+    view['coverage']['discovered_candidates'] = 1
+    assert prisma.report(view, EDITION, appendix)['title']['unfinished'] == [UNMATCHED]
 
 
 def test_a_synthesis_does_not_add_participants_that_its_studies_share():
@@ -312,12 +318,12 @@ def test_deferred_records_and_pending_full_text_work_withhold_the_label_with_or_
     flowless = prisma.report(view, EDITION, appendix)['title']
     assert flowless['systematic'] is False and flowless['text'] == 'Caffeine and sprint performance in trained adults'
     assert flowless['unfinished'] == ['Screening is unfinished: 0 of the 4 records found after removing duplicates have a decision, '
-                                      'so 4 records await one (4 deferred).']
+                                      'so 4 records await one (4 deferred).', UNMATCHED]
     choices['decisions'] = [dict(work_id='W1', decision='include'), *(dict(work_id=f'W{n}', decision='exclude') for n in range(2, 5))]
     assert prisma.report(view, EDITION, appendix)['title']['unfinished'] == [
-        'Full-text work is unfinished: 1 included record has no full-text review or retrieval outcome recorded.']
+        'Full-text work is unfinished: 1 included record has no full-text review or retrieval outcome recorded.', UNMATCHED]
     view['paper_selection']['reviewed_papers'] = [dict(work_id='W1', eligibility='core')]
-    assert prisma.report(view, EDITION, appendix)['title']['systematic'] is True
+    assert prisma.report(view, EDITION, appendix)['title']['unfinished'] == [UNMATCHED]
     (path / 'selection.json').write_text(json.dumps(choices))
     included, _ = drafted(view, path)
     assert included['title']['unfinished'] == []
@@ -333,4 +339,12 @@ def test_deferred_records_and_pending_full_text_work_withhold_the_label_with_or_
     view['coverage'] = dict(discovered_candidates=4)
     assert prisma.report(view, EDITION, flowless)['title'] == dict(
         text='Caffeine and sprint performance in trained adults', description='Caffeine and sprint performance in trained adults.',
-        systematic=False, unfinished=preview)
+        systematic=False, unfinished=[*preview, UNMATCHED])
+
+
+def test_an_unstarted_query_keeps_the_source_its_plan_names():
+    plan = dict(queries=[dict(id='q1', search='caffeine'), dict(id='q2', search='caffeine', source='clinicaltrials')])
+    planned = methods.planned_searches(plan, dict(adapter='openalex', queries={'q1': dict(pages=2, complete=True)}))
+    assert [(q['query_id'], q['source']) for q in planned['queries']] == [('q1', 'openalex'), ('q2', 'clinicaltrials')]
+    assert prisma_abstract.unfinished(dict(planned=planned, flow={'identification': {'unique': 1}}))[0] == (
+        'Search q2 on ClinicalTrials.gov is unfinished: it has not started.')

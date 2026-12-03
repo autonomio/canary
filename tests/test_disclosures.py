@@ -159,3 +159,6 @@ def test_material_shared_on_request_names_its_contact_or_is_flagged():
     assert disclosures.statement_lines(named) == ['Available on request: Shared for replication.', 'Contact: lee@lake.example']
     answers = disclosures.checklist_answers(found)
     assert answers['27:3'][0] == 'partial'
+    noted, = collect({}, entries(disclosure('materials:other', 'on_request', 'Shared for replication.', 'Supplement S1')))[-1]['statements']
+    assert noted['warning'].startswith('No contact was given.')
+    assert disclosures.statement_lines(noted)[1] == 'Location given: Supplement S1 (not a public link)'

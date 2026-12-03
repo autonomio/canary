@@ -238,6 +238,8 @@ def _screened(view: dict) -> list[str]:
     found = (view.get('coverage') or {}).get('discovered_candidates')
     selection = view.get('paper_selection') or {}
     decisions = {str(d['work_id']): d.get('decision') for d in _rows((selection.get('selection') or {}).get('decisions')) if d.get('work_id')}
+    unmatched = ('The saved review keeps no record of which retrieved records the decisions belong to, '
+                 'so it cannot show that every retrieved record was screened.')
     if type(found) is not int or (found and not decisions):
         return ['No screening record was saved, so the record cannot show that every retrieved record was screened.']
     decided = sum(1 for d in decisions.values() if d in ('include', 'exclude'))
@@ -253,7 +255,7 @@ def _screened(view: dict) -> list[str]:
     if pending:
         lines.append(f"Full-text work is unfinished: {_plural(len(pending), 'included record has', 'included records have')} "
                      'no full-text review or retrieval outcome recorded.')
-    return lines
+    return lines + [unmatched]
 
 
 def unfinished(appendix: dict, view: dict | None = None) -> list[str]:

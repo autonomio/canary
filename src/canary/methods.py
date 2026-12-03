@@ -1080,12 +1080,13 @@ def disclosure_entries(disclosed: list[Disclosure], read_declaration: bool) -> l
 def planned_searches(plan: dict, progress: dict) -> dict:
     """Each planned search with whether it finished, and each additional source's search status, from the saved progress."""
     states = {key: value for key, value in (progress.get('queries') or {}).items() if isinstance(value, dict)}
-    identifiers = [*(q['id'] for q in rows(plan.get('queries')) if isinstance(q.get('id'), str)), *states]
+    planned = {q['id']: q for q in rows(plan.get('queries')) if isinstance(q.get('id'), str)}
+    identifiers = [*planned, *states]
     queries = []
     for identifier in dict.fromkeys(identifiers):
         state = states.get(identifier, {})
         failure = state.get('failure') or (f"HTTP {state['failure_status']}" if state.get('failure_status') else None)
-        queries.append(dict(query_id=identifier, source=state.get('source') or progress.get('adapter') or 'openalex',
+        queries.append(dict(query_id=identifier, source=state.get('source') or planned.get(identifier, {}).get('source') or progress.get('adapter') or 'openalex',
                             pages=state.get('pages') if type(state.get('pages')) is int else 0,
                             matched=state.get('matched') if type(state.get('matched')) is int else None,
                             complete=state.get('complete') is True, failure=failure if isinstance(failure, str) else None))
