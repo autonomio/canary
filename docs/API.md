@@ -303,7 +303,96 @@ example, a review of polymer specimens has no human participants. A blank
 field leaves the element missing. Correct an earlier declaration with
 `replaces`; competing declarations stay visible until resolved.
 
-Current runs count unique candidate records and reviewed publications. They do not count distinct included reports, studies or participants. Reviewers can supply study and participant totals as attributed answers to abstract item 7. Ordinary coverage summaries show the totals recorded by the run. The checklist keeps all five units visible. A candidate record, a
+#### Disclosures
+
+Authors record what PRISMA items 24 to 27 ask them to disclose as review decisions with a subject ID
+of the form `disclosure:FIELD`. The fields are `description`, `rationale`, `registration`, `protocol`, `amendments`,
+`support`, `sponsor_roles`, `competing_interests`, `interest_management` and, for each kind of
+material, `materials:forms`, `materials:extracted_data`, `materials:analysis_data`,
+`materials:code` and `materials:other`. Put the statement in `reason` and each link or location in
+`evidence`; an entry of `Author statement` attributes the statement and is not a location. The judgement says what kind of answer it is:
+
+| Field | Judgement |
+| --- | --- |
+| `description`, `rationale` | `stated` |
+| `registration` | `registered` or `unregistered` |
+| `protocol` | `available` or `not_prepared` |
+| `amendments`, `support`, `sponsor_roles`, `competing_interests`, `interest_management` | `stated` or `none` |
+| each `materials:` field | `public`, `on_request` or `not_available` |
+
+Canary refuses an unknown field or a judgement the field does not take with HTTP 400. Only an
+HTTPS address on a public host counts as a public link. A local path, a private address or a
+description is kept as a location readers cannot open, and a `public`, `available` or `registered`
+answer without a public link is flagged. An `on_request` answer names its contact as an email address, in the statement or as a location,
+or gives a public link such as a request form; without one it is flagged and item 27 stays partial.
+Only an email address location is shown as the contact. Canary also reads what the review already supplied: the
+declared registration, the protocol's rationale and each recorded protocol amendment with its
+stage and reason. A compacted review saved before disclosures existed still reads the rationale and
+amendments from its saved protocol; its declared registration appears under Protocol registration.
+A saved declaration that cannot be read is named as such, and its registration is not shown as
+unanswered.
+
+The methods appendix lists every field in its **Disclosures** section, with where each statement
+came from, and says how to record one. An unanswered field says so. Statements that disagree
+are all shown. The checklist answers items 24a, 24b, 24c, 25, 26 and 27 from the same
+disclosures; an unanswered field leaves its element missing. In the dashboard, **Review
+decisions** has a form that records a disclosure through the same endpoint.
+
+#### Abstract
+
+The checklist fills the twelve abstract items from the same record as the methods appendix, so
+their figures agree with it:
+
+| Item | Answered from |
+| --- | --- |
+| 1 Title | The `description` disclosure and the recorded search and screening work, as below |
+| 2 Objectives, 3 Eligibility | The review question and the eligibility rules in the plan |
+| 4 Information sources | Each source searched and its last search date, from the search records |
+| 6 Synthesis | Each recorded synthesis, its method and how results are displayed |
+| 7 Included studies | The distinct-study count and subject totals, and the setting of each study result |
+| 8 Results | The review summary; per synthesis, its studies and participants, primary summary estimate with its 95% interval, and the direction of the result |
+| 9 Limitations | The review's caveats and selection limits |
+| 11 Funding | The `support` disclosure |
+| 12 Registration | The `registration` disclosure |
+
+A total the record cannot settle stays open: when the distinct-study count is unknown, the
+included studies and participants stay missing and the answer gives the reviewed paper count,
+which is not a study count. The participant total also stays missing when a counted study, such as
+one a reviewer split into its own study, has no subject total in the review. Studies that count
+specimens, experiments, datasets or other units are listed apart as other units, never as
+participants; a study with no recorded kind of subject leaves the participant total open. A statistical synthesis without a primary analysis says that no
+summary estimate was recorded. When no synthesis combined results statistically, the
+meta-analysis element is inapplicable. An unanswered funding or registration disclosure is
+shown as such. Items 5 and 10 rely on author answers.
+
+The response's `title` is the draft title: `text`, `description`, `systematic` and `unfinished`.
+The draft is the authors' description; `text` is null until one is recorded. Canary adds the
+systematic-review label, `DESCRIPTION: a systematic review`, and sets `systematic`, only when every
+planned search finished, every additional source was searched in full, the number of records
+after duplicates were removed is known and every one of them has an include or exclude decision,
+every included report sought has a recorded outcome (an eligibility decision after full-text
+review, or not retrieved, which the record flow reports as such), and the work
+did not stop at a paper target, a time limit or a usage limit. A deferred record still awaits a
+decision, and a report seen only as a preview has no eligibility decision, as in the record flow,
+until a reviewer records one. Otherwise `unfinished` names
+each step still open, such as a search that stopped after two pages, records awaiting a decision or
+reports awaiting full-text review. The label
+follows only the recorded work, so changing an evaluation score has no effect, and a resumed run
+gains it once its work is complete.
+For a compacted review whose saved appendix predates this record, Canary reads the search
+progress from the saved review. Without a record flow, Canary cannot match decisions to the
+retrieved records, so it never adds the label; it still reports the records found after removing
+duplicates, the include and exclude decisions, deferred records and included records without a
+full-text review. Items 1 and abstract 1 give the same answer. The methods appendix carries the search progress it
+used as `planned`. The dashboard shows the draft above the counts, and the HTML report includes it.
+
+The response's `availability` lists each kind of material from the disclosures, with its public
+links and any other location given, and what the review bundle keeps: its verbatim passages,
+how many sources carry a DOI or public link, and whether full papers were retained. A saved copy
+of a paper is a local file and does not give readers public access. The dashboard shows this
+under **Materials and what the bundle keeps**, and the HTML report includes it.
+
+Current runs count unique candidate records and reviewed publications. The distinct-study count and participant totals come from the methods appendix and stay unknown until the record settles them. Reviewers can supply study and participant totals as attributed answers to abstract item 7. Ordinary coverage summaries show the totals recorded by the run. The checklist keeps all five units visible. A candidate record, a
 report, a reviewed publication, an included study and a participant each
 have a separate total. An absent total appears as unknown. Later author
 statements about studies or participants appear beside the recorded counts

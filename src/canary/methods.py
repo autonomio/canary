@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, urlsplit
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
 from .record_flow import BOUNDS, Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record, waiting
+from .disclosures import PREFIX, Disclosure, Statement, collect as collect_disclosures, declared, statement_lines
 from .report_links import Member, Report, Shared, Study, StudyLink, describe, reports as linked_reports, studies as linked_studies
 from .study_table import StudyCount
 
@@ -43,6 +44,10 @@ class _ProtocolRecord(TypedDict, total=False):
     reports: dict[str, Report]
     studies: dict[str, Study]
     study_count: StudyCount
+    disclosed: dict[str, list[Statement]] | None
+    disclosures: list[Disclosure]
+    declaration: str
+    planned: dict
 
 
 class Appendix(_ProtocolRecord):
@@ -173,7 +178,7 @@ def route_text(found: list[dict], sources: dict[str, str], leads: dict, work_id:
         lines.append('Found by: ' + '; '.join(
             ' · '.join([str(f.get('query_id')), sources.get(str(f.get('query_id')), 'Source unknown'),
                         f"round {f['round']}" if f.get('round') else 'round not recorded']) for f in found))
-    lead = next((l for l in rows(leads.get('leads')) if l.get('work_id') == work_id), None)
+    lead = next((row for row in rows(leads.get('leads')) if row.get('work_id') == work_id), None)
     if lead is not None:
         lines.append(f"Citation lead: cites {', '.join(strings(lead.get('cites_anchors')))} "
                      f"(citation search ranked {leads.get('ranked_at') or 'on an unrecorded date'}).")
@@ -946,6 +951,9 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
         appendix['flow'] = flow(appendix.get('searches') or [], appendix['records'], groups,
                                 (appendix.get('study_count') or {}).get('count'))
         appendix['sections'].append(dict(title='Record flow', entries=flow_entries(appendix['flow'])))
+    appendix['disclosures'] = collect_disclosures(appendix.get('disclosed'), entries)
+    appendix['sections'].append(dict(title='Disclosures', entries=disclosure_entries(
+        appendix['disclosures'], appendix.get('declaration') or ('read' if appendix.get('disclosed') is not None else 'older'))))
     roles = recorded_roles(entries)
     if not roles:
         return appendix
@@ -1037,6 +1045,66 @@ def _amendment(previous: dict, version: dict) -> Section:
     return dict(title=f"Protocol amendment {version['number'] - 1}", entries=entries)
 
 
+def _run_spec(workspace: Path | None) -> tuple[dict | None, str]:
+    """The saved research declaration and whether it was read, is missing or could not be read."""
+    path = working_file(workspace, 'run-spec.json') if workspace is not None else None
+    if path is None:
+        return None, 'missing'
+    try:
+        spec = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None, 'unreadable'
+    return (spec, 'read') if isinstance(spec, dict) else (None, 'unreadable')
+
+
+def disclosure_entries(disclosed: list[Disclosure], declaration: str) -> list[Entry]:
+    """State every disclosure field, what supplied it and whether a reader can open what it points to."""
+    result = [entry('Recording a disclosure', 'Use the disclosure form in Review decisions, or record a decision with '
+                                              f'subject ID {PREFIX}FIELD, where FIELD is the name given in the API guide.')]
+    if declaration == 'unreadable':
+        result.append(entry('Research declaration', 'Canary could not read the saved research declaration, so a declared '
+                                                    'registration is not shown; the rationale and amendments come from the '
+                                                    'saved protocol.'))
+    elif declaration == 'older':
+        result.append(entry('Research declaration', 'This appendix was saved before Canary read disclosures from the '
+                                                    'research declaration. The rationale and amendments come from the saved '
+                                                    'protocol where it was kept; a declared registration appears only under '
+                                                    'Protocol registration.'))
+    for item in disclosed:
+        lines = []
+        if item['status'] == 'disagreeing':
+            lines.append('The recorded statements disagree. Each is listed below.')
+        for statement in item['statements']:
+            shown = statement_lines(statement)
+            lines.extend(shown[:-1] if statement['warning'] else shown)
+            lines.append('Source: research declaration' if statement['source'] == 'declaration' else
+                         f"Recorded by: {statement['by'] or 'Unknown'}, {statement['recorded_at'] or 'time not recorded'}")
+            if statement['warning']:
+                lines.append(statement['warning'])
+        if item['status'] == 'unanswered':
+            lines.append('Not answered.')
+        result.append(entry(item['label'], '\n'.join(lines)))
+    return result
+
+
+def planned_searches(plan: dict, progress: dict) -> dict:
+    """Each planned search with whether it finished, and each additional source's search status, from the saved progress."""
+    states = {key: value for key, value in (progress.get('queries') or {}).items() if isinstance(value, dict)}
+    planned = {q['id']: q for q in rows(plan.get('queries')) if isinstance(q.get('id'), str)}
+    identifiers = [*planned, *states]
+    queries = []
+    for identifier in dict.fromkeys(identifiers):
+        state = states.get(identifier, {})
+        failure = state.get('failure') or (f"HTTP {state['failure_status']}" if state.get('failure_status') else None)
+        queries.append(dict(query_id=identifier, source=state.get('source') or planned.get(identifier, {}).get('source') or progress.get('adapter') or 'openalex',
+                            pages=state.get('pages') if type(state.get('pages')) is int else 0,
+                            matched=state.get('matched') if type(state.get('matched')) is int else None,
+                            complete=state.get('complete') is True, failure=failure if isinstance(failure, str) else None))
+    sources = [dict(source=row.get('source'), label=row.get('label'), status=row.get('status'))
+               for row in rows(progress.get('additional_sources'))]
+    return dict(recorded=bool(states), queries=queries, sources=sources)
+
+
 def report(view: dict, workspace: Path | None, inventory: list[dict] | None = None) -> Appendix:
     """Assemble the appendix from the projection and available working records."""
     graph = view.get('answer') or {}
@@ -1089,12 +1157,14 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
             protocol_entries.append(entry('Outcome', ' · '.join([outcome['name'], *details])))
         protocol_entries.extend(criteria_entries(saved_plan))
         protocol_sections.append(dict(title=title, entries=protocol_entries))
+    spec, declaration = _run_spec(workspace)
     if versions:
-        spec_path = working_file(workspace, 'run-spec.json')
-        spec = json.loads(spec_path.read_bytes()) if spec_path else {}
-        registration = spec.get('registration', {})
+        registration = (spec or {}).get('registration')
+        registration = registration if isinstance(registration, dict) else {}
         status = registration.get('status')
-        if status == 'registered':
+        if declaration == 'unreadable':
+            details = [entry('Registration', 'Canary could not read the saved research declaration, so the registration is not shown.')]
+        elif status == 'registered':
             details = [entry('Registry', registration['registry']), entry('Identifier', registration['identifier'])]
             if registration.get('registered_on'):
                 details.append(entry('Date reported in the registry', registration['registered_on']))
@@ -1126,8 +1196,9 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
     linked, grouped = linked_reports(graph), linked_studies(graph)
     counted = study_count(dict(studies=grouped, records=accounted))
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
-                protocol_versions=versions, searches=query_rows,
+                protocol_versions=versions, searches=query_rows, planned=planned_searches(plan, progress),
                 records=accounted, reports=linked, studies=grouped, study_count=counted,
+                disclosed=declared(spec, versions) if workspace is not None else None, declaration=declaration,
                 sections=([dict(title='Limits of the saved record', entries=missing)] if missing else []) +
                          protocol_sections +
                          [dict(title='Current eligibility' if len(versions) > 1 else 'Eligibility',
@@ -1173,16 +1244,24 @@ def recited(appendix: Appendix, kept: dict | None) -> Appendix:
     return appendix
 
 
-def for_bundle(workspace: Path, manifest: dict, store: Path | None = None) -> Appendix:
-    """Read a finished bundle while the caller holds its read lock."""
+def for_bundle(workspace: Path, manifest: dict, store: Path | None = None, view: dict | None = None) -> Appendix:
+    """Read a finished bundle while the caller holds its read lock, reusing the review view the caller already read."""
     from . import compact_bundle, dashboard, review_history
     if compact_bundle.exists(workspace):
         checksum = (workspace / compact_bundle.CHECKSUM).read_text().strip()
         saved = review_history.retained_methods(workspace, manifest['id'], checksum, store)
         if saved is not None:
-            return recited(saved, compact_bundle.evaluation_input(workspace, 'research'))
+            result = recited(saved, compact_bundle.evaluation_input(workspace, 'research'))
+            if 'disclosed' not in result:
+                spec, declaration = _run_spec(workspace)
+                result.update(disclosed=declared(spec, result.get('protocol_versions')),
+                              declaration=declaration if declaration != 'missing' else 'older')
+            if 'planned' not in result:
+                shown = view if view is not None else compact_bundle.projection(workspace)
+                result['planned'] = planned_searches(shown.get('query_net') or {}, (shown.get('coverage') or {}).get('search_progress') or {})
+            return result
         result = report(compact_bundle.projection(workspace), None)
         result['sections'].insert(0, dict(title='Limits of the saved record', entries=[
             entry('Older bundle', 'Detailed search receipts, access decisions and session prompts were not retained.')]))
         return result
-    return report(dashboard.research_bundle(workspace), workspace, manifest['artifacts'])
+    return report(view if view is not None else dashboard.research_bundle(workspace), workspace, manifest['artifacts'])

@@ -1894,11 +1894,9 @@ class Handler(BaseHTTPRequestHandler):
                 with review_history.reading(workspace):
                     manifest = bundle_store.read(workspace)
                     finished = manifest['state'] == 'finished'
-                    if finished and representation == 'methods':
-                        view = methods.for_bundle(workspace, manifest, store)
-                    else:
-                        view = research_bundle(workspace) if finished else None
-                if view is None:
+                    view = research_bundle(workspace) if finished and representation != 'methods' else None
+                    appendix = methods.for_bundle(workspace, manifest, store, view) if finished else None
+                if appendix is None:
                     self._send(409, unavailable)
                     return
                 if representation == 'methods':
@@ -1908,11 +1906,13 @@ class Handler(BaseHTTPRequestHandler):
                         raise
                     except ValueError:
                         entries = []
-                    view = methods.with_history(view, entries)
-                    self._send(200, view)
+                    self._send(200, methods.with_history(appendix, entries))
+                    return
+                if view is None:
+                    self._send(409, unavailable)
                     return
                 edition = review_history.edition(workspace, store=store)
-                result = prisma.report(view, edition)
+                result = prisma.report(view, edition, methods.with_history(appendix, edition['entries']))
                 if representation == 'report':
                     self._send(200, prisma.html(result, edition['entries']).encode('utf-8'), 'text/html; charset=utf-8')
                 else:

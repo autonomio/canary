@@ -1304,6 +1304,16 @@
         <p id="review-status" role="status"></p>
         <div id="review-entries"></div>
         <div class="field"><label for="review-input">Import a recorded decision (JSON)</label><input type="file" id="review-input" accept=".json,application/json" aria-describedby="review-input-hint" /><p class="hint" id="review-input-hint">The file can hold just the decision. Canary adds a new request ID and the latest edition&rsquo;s last entry when the file leaves them out.</p></div>
+        <fieldset class="disclosure-form"><legend>Record a disclosure</legend>
+          <div class="field"><label for="disclosure-field">Disclosure</label><select id="disclosure-field"><option value="description">Review description</option><option value="rationale">Rationale</option><option value="registration">Registration</option><option value="protocol">Protocol location</option><option value="amendments">Amendments and their reasons</option><option value="support">Financial and other support</option><option value="sponsor_roles">Role of funders and sponsors</option><option value="competing_interests">Competing interests</option><option value="interest_management">How competing interests were managed</option><option value="materials:forms">Data collection forms</option><option value="materials:extracted_data">Data extracted from included studies</option><option value="materials:analysis_data">Data used for the analyses</option><option value="materials:code">Analytic code</option><option value="materials:other">Other materials</option></select></div>
+          <div class="field"><label for="disclosure-judgement">Answer</label><select id="disclosure-judgement"></select></div>
+          <div class="field"><label for="disclosure-statement">Statement</label><textarea id="disclosure-statement" rows="3" aria-describedby="disclosure-statement-hint"></textarea><p class="hint" id="disclosure-statement-hint"></p></div>
+          <div class="field"><label for="disclosure-locations">Links and locations, one per line</label><textarea id="disclosure-locations" rows="2" aria-describedby="disclosure-locations-hint"></textarea><p class="hint" id="disclosure-locations-hint">Only an HTTPS address on a public host counts as a public link. A local path is kept as a location readers cannot open.</p></div>
+          <div class="field"><label for="disclosure-name">Your name</label><input id="disclosure-name" autocomplete="name" /></div>
+          <div class="field"><label for="disclosure-role">Your role</label><input id="disclosure-role" placeholder="author" /></div>
+          <button type="button" class="btn" id="disclosure-submit">Record disclosure</button>
+          <p class="hint" id="disclosure-status" role="status"></p>
+        </fieldset>
       </div>
       <footer class="launch-footer"><a id="review-download" class="btn" download="review-decisions.json" hidden>Download edition</a><button type="button" class="btn" id="review-close">Close</button></footer>
     </dialog>
@@ -1870,6 +1880,8 @@
         window.scrollTo({ top: 0, behavior: "instant" });
       }
       function route() {
+        const review = document.getElementById("review-dialog");
+        if (review.open) review.close();
         const bits = location.hash.slice(1).split("/");
         if (bits[0] === "research" && bits[1]) {
           let key;
@@ -1994,8 +2006,14 @@
           "/paper_selection/selection/approach":"The review’s paper selection method",
           "/paper_selection/selection/selection_limitations":"Notes on which papers the review may have missed",
           "/answer/next_questions":"Follow-up questions in the review", "/coverage/included_study_count":"Count of included studies",
-          "/coverage/participant_count":"Participant count"
+          "/coverage/participant_count":"Participant count", "/methods/searches":"Search records in the methods appendix",
+          "/methods/study_count":"Study count in the methods appendix", "/methods/planned":"Planned searches and their progress",
+          "/methods/flow":"Record flow in the methods appendix", "/paper_selection/selection/decisions":"Screening decisions in the saved review",
+          "/coverage/discovered_candidates":"Records found after removing duplicates", "/paper_selection/reviewed_papers":"Full-text reviews in the saved review", "/answer/studies":"Studies recorded in the review",
+          "/answer/caveats":"Caveats in the review", "/answer/syntheses":"Syntheses recorded in the review"
         };
+        const sourcePrefixes = [["/answer/study_results/", "Results recorded for an individual study"],
+          ["/answer/syntheses/", "A synthesis recorded in the review"], ["/disclosures/", "The authors’ disclosures"]];
         function answersHtml(item, inline = false) {
           const missing = [];
           const mixed = new Set(item.elements.map(element => element.status)).size > 1;
@@ -2007,10 +2025,15 @@
             const answer = element.location?.slice(1);
             const references = element.passages.map(p => {
               const author = p.supplier === "author";
-              const path = p.evidence[0];
-              const label = path?.startsWith("/coverage/search_progress/queries/") ? "Search log" : sourceNames[path] || (path?.startsWith("/answer/study_results/") ? "Results recorded for an individual study" : "The saved review");
+              const name = path => path?.startsWith("/coverage/search_progress/queries/") ? "Search log" : sourceNames[path]
+                || sourcePrefixes.find(([prefix]) => path?.startsWith(prefix))?.[1];
+              const label = [...new Set(p.evidence.map(name).filter(Boolean))].join(" · ") || "The saved review";
               const source = author ? `<a href="${edition + encodeURIComponent(p.evidence[0])}">Reviewer’s decision</a>` : esc(label);
-              return `<p class="checklist-passage">${esc(p.text)}</p><p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
+              const text = p.text.split("\n").map(line => {
+                const link = line.match(/^(Public link: )(https:\/\/\S+)$/);
+                return link ? `${esc(link[1])}<a href="${esc(link[2])}" target="_blank" rel="noopener noreferrer">${esc(link[2])}</a>` : esc(line);
+              }).join("\n");
+              return `<p class="checklist-passage">${text}</p><p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
             }).join("");
             const target = answer && !inline ? ` id="checklist-${esc(answer)}" tabindex="-1"` : "";
             const passage = references ? `<div${target} class="checklist-answer"><span class="checklist-answer-label">Answer</span>${references}</div>` : "";
@@ -2044,7 +2067,10 @@
         }
         const rows = Array.from(groups, ([heading, items]) =>
           `<section data-checklist-group><h2>${esc(heading)}</h2>${items.join("")}</section>`).join("");
-        return `<dl class="checklist-counts">${counts}</dl>
+        const availability = (report.availability || []).map(row => `<div><dt>${esc(row.label)}</dt><dd>${row.text.split("\n").map(line => `<p>${esc(line)}</p>`).join("")}</dd></div>`).join("");
+        const materials = availability ? `<details class="checklist-availability"><summary>Materials and what the bundle keeps</summary><dl>${availability}</dl></details>` : "";
+        const draft = report.title ? `<section class="checklist-title" data-title-offered="${report.title.systematic ? "yes" : "no"}"><h2>Draft title</h2>${report.title.text ? `<p class="checklist-title-text">${esc(report.title.text)}</p>` : '<p class="muted">No review description was recorded. Record one in Review decisions to draft the title.</p>'}${report.title.systematic ? "" : "<p>The systematic-review label is withheld until the recorded work supports it.</p>"}${report.title.unfinished.length ? `<h3>Unfinished work</h3><ul>${report.title.unfinished.map(line => `<li>${esc(line)}</li>`).join("")}</ul>` : ""}</section>` : "";
+        return `${draft}<dl class="checklist-counts">${counts}</dl>${materials}
           <div class="checklist-filters" role="group" aria-label="Filter by reporting status">${filters}</div>
           <p id="checklist-empty" class="muted" hidden>No items have this status.</p>${rows}
           <footer class="hint">Checklist adapted from <a href="https://www.prisma-statement.org/prisma-2020-checklist">PRISMA 2020</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>`;
@@ -2061,7 +2087,7 @@
         });
       }
 
-      function methodsValueHtml(value) {
+      function methodsValueHtml(value, label = "") {
         let address;
         try {
           address = /^https:\/\//i.test(value) ? new URL(value) : null;
@@ -2071,6 +2097,8 @@
         if (/^[0-9a-f]{64}$/.test(value))
           return `<details class="methods-url"><summary>${esc(value.slice(0, 12))}…</summary><code>${esc(value)}</code></details>`;
         if (!address) return methodsStampHtml(value);
+        if (label === "Public link")
+          return `<a href="${esc(address.href)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>`;
         return `<details class="methods-url"><summary>${esc(address.host + address.pathname)}</summary><code>${esc(value)}</code></details>`;
       }
 
@@ -2088,7 +2116,7 @@
         for (const line of lines) {
           const field = line.match(METHODS_FIELD);
           if (field) {
-            fields.push(`<dt>${esc(field[1])}</dt><dd>${methodsValueHtml(field[2])}</dd>`);
+            fields.push(`<dt>${esc(field[1])}</dt><dd>${methodsValueHtml(field[2], field[1])}</dd>`);
             continue;
           }
           flush();
@@ -4390,6 +4418,9 @@
         return actor.name + " · " + actor.model_version + " · prompt " + actor.prompt_reference;
       }
 
+      function judgementText(subject, judgement) {
+        return String(subject || "").startsWith("disclosure:") ? DISCLOSURE_ANSWERS[judgement] || judgement : judgement;
+      }
       function reviewEntries(entries) {
         if (!entries.length) return "<p>No decisions in this edition.</p>";
         const subjects = new Map(), current = new Map(), idsByName = new Map();
@@ -4413,7 +4444,7 @@
           const replacement = replacements.get(id);
           const others = replacement ? [] : current.get(subject).filter(other => other !== id);
           return `<details>
-          <summary>${replacement ? "Replaced · " : ""}${others.length ? "One of " + (others.length + 1) + " current · " : ""}${esc(d.subject)} · ${esc(d.judgement)} (${esc(d.status)})</summary>
+          <summary>${replacement ? "Replaced · " : ""}${others.length ? "One of " + (others.length + 1) + " current · " : ""}${esc(d.subject)} · ${esc(judgementText(subject, d.judgement))} (${esc(d.status)})</summary>
           <p>${esc(d.reason)}</p><ul>${d.evidence.map(item => `<li>${esc(item)}</li>`).join("")}</ul>
           <dl><dt>Proposed by</dt><dd>${esc(reviewActor(d.proposed_by))}</dd>
           <dt>Decided by</dt><dd>${esc(reviewActor(d.decided_by))}</dd><dt>Checked by</dt><dd>${esc(reviewActor(d.checked_by))}</dd>
@@ -4424,6 +4455,12 @@
           ${replaces ? `<dt>Corrects</dt><dd><code>${esc(replaces)}</code></dd>` : ""}</dl></details>`;
         }).join("");
       }
+
+      const DISCLOSURES = {"description": ["Review description", ["stated"]], "rationale": ["Rationale", ["stated"]], "registration": ["Registration", ["registered", "unregistered"]], "protocol": ["Protocol location", ["available", "not_prepared"]], "amendments": ["Amendments and their reasons", ["stated", "none"]], "support": ["Financial and other support", ["stated", "none"]], "sponsor_roles": ["Role of funders and sponsors", ["stated", "none"]], "competing_interests": ["Competing interests", ["stated", "none"]], "interest_management": ["How competing interests were managed", ["stated", "none"]], "materials:forms": ["Data collection forms", ["public", "on_request", "not_available"]], "materials:extracted_data": ["Data extracted from included studies", ["public", "on_request", "not_available"]], "materials:analysis_data": ["Data used for the analyses", ["public", "on_request", "not_available"]], "materials:code": ["Analytic code", ["public", "on_request", "not_available"]], "materials:other": ["Other materials", ["public", "on_request", "not_available"]]};
+      const DISCLOSURE_HINTS = {"description": "Name the population, intervention and outcome, such as \u201cCaffeine and sprint performance in trained adults\u201d. Canary adds \u201c: a systematic review\u201d only once the recorded searches and screening are complete.",
+        "support": "Name each funder with its grant ID, or say that the review had no funding.", "sponsor_roles": "Say what each funder or sponsor did in the review, or that they had no role.",
+        "materials": "Say where readers can find it. For material shared on request, give the contact and the conditions."};
+      const DISCLOSURE_ANSWERS = {"stated": "Stated", "none": "None declared", "registered": "Registered", "unregistered": "Not registered", "available": "Available", "not_prepared": "No protocol was prepared", "public": "Publicly available", "on_request": "Available on request", "not_available": "Not available"};
 
       function reviewRequest(file, latest) {
         if (!file || typeof file !== "object" || Array.isArray(file)) return file;
@@ -4456,7 +4493,7 @@
             if (request !== sequence) return;
             if (!id) {
               latest = edition.last_entry;
-              const options = edition.entries.map((entry, i) => new Option(`${i + 1}. ${entry.decision.subject} · ${entry.decision.judgement}`, entry.id));
+              const options = edition.entries.map((entry, i) => new Option(`${i + 1}. ${entry.decision.subject} · ${judgementText(entry.subject_id || entry.decision.subject_id, entry.decision.judgement)}`, entry.id));
               select.replaceChildren(new Option("Before the first decision", "initial"), ...options);
             }
             select.value = edition.last_entry;
@@ -4482,6 +4519,42 @@
           } catch (error) {
             if (current === path && dialog.open) status.textContent = error.message;
           } finally { input.value = ""; input.disabled = false; }
+        });
+        const field = document.getElementById("disclosure-field"), answer = document.getElementById("disclosure-judgement");
+        const statement = document.getElementById("disclosure-statement"), places = document.getElementById("disclosure-locations");
+        const author = document.getElementById("disclosure-name"), role = document.getElementById("disclosure-role");
+        const submit = document.getElementById("disclosure-submit"), outcome = document.getElementById("disclosure-status");
+        const hint = document.getElementById("disclosure-statement-hint");
+        const answers = () => {
+          const allowed = (DISCLOSURES[field.value] || [null, []])[1];
+          hint.textContent = DISCLOSURE_HINTS[field.value] || DISCLOSURE_HINTS[field.value.split(":")[0]] || "";
+          answer.innerHTML = allowed.map(value => `<option value="${esc(value)}">${esc(DISCLOSURE_ANSWERS[value] || value)}</option>`).join("");
+          answer.value = allowed[0] || "";
+        };
+        field.value = field.value || Object.keys(DISCLOSURES)[0];
+        answers();
+        field.addEventListener("change", answers);
+        submit.addEventListener("click", async () => {
+          const current = path, expected = latest, text = statement.value.trim(), name = author.value.trim();
+          const locations = places.value.split("\n").map(line => line.trim()).filter(Boolean);
+          if (!text || !name) {
+            outcome.textContent = "Give the statement and your name.";
+            return;
+          }
+          const decision = {subject: DISCLOSURES[field.value][0], subject_id: "disclosure:" + field.value, judgement: answer.value,
+            status: "accepted", reason: text, evidence: locations.length ? locations : ["Author statement"], proposed_by: null,
+            decided_by: {kind: "person", name, role: role.value.trim() || "author", identity: "self_declared"}, checked_by: null};
+          submit.disabled = true;
+          outcome.textContent = "";
+          try {
+            await api(current, {method: "POST", headers: {"Content-Type": "application/json"},
+              body: JSON.stringify(reviewRequest({decision}, expected))});
+            statement.value = places.value = "";
+            outcome.textContent = "Disclosure recorded.";
+            if (current === path && dialog.open) await load();
+          } catch (error) {
+            if (current === path && dialog.open) outcome.textContent = error.message;
+          } finally { submit.disabled = false; }
         });
         document.getElementById("review-close").addEventListener("click", () => dialog.close());
         dialog.addEventListener("close", () => { sequence++; });

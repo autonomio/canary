@@ -359,6 +359,57 @@ test("YAML import fills the same draft controls without submitting a run", async
   assert.equal(requests.length, 0);
 });
 
+test("a disclosure is recorded from the review dialog as a decision on its disclosure subject", async () => {
+  const { elements, respond, click, route, requests, location } = openQuestions();
+  await respond(200, { runs });
+  click({ open: "lake" });
+  route();
+  while (requests.length) {
+    const path = requests[0].path;
+    await respond(200, path.endsWith("/bundle") ? {bundle: {state:"running"}, research: {kind:"question"}} : {}, path);
+  }
+  const dialog = elements.get("review-dialog"), select = elements.get("review-edition");
+  dialog.showModal = () => { dialog.open = true; };
+  select.replaceChildren = () => {};
+  elements.get("review-entries").replaceChildren = () => {};
+  click({ action: "review-decisions" });
+  const endpoint = "/api/runs/lake/review-decisions";
+  await respond(200, {last_entry:"initial", entries:[]}, endpoint);
+  const field = elements.get("disclosure-field"), answer = elements.get("disclosure-judgement");
+  assert.equal(dialog.open, true);
+  dialog.close = () => { dialog.open = false; };
+  location.hash = "#research/lake/overview";
+  route();
+  assert.equal(dialog.open, false);
+  while (requests.length) {
+    const path = requests[0].path;
+    await respond(200, path.endsWith("/bundle") ? {bundle: {state:"running"}, research: {kind:"question"}} : {}, path);
+  }
+  dialog.showModal();
+  assert.equal(field.value, "description");
+  assert.match(elements.get("disclosure-statement-hint").textContent, /only once the recorded searches and screening are complete/);
+  field.value = "materials:code";
+  field.listeners.get("change")();
+  assert.match(elements.get("disclosure-statement-hint").textContent, /give the contact and the conditions/);
+  assert.match(answer.innerHTML, /<option value="public">Publicly available<\/option><option value="on_request">Available on request<\/option>/);
+  answer.value = "public";
+  elements.get("disclosure-submit").listeners.get("click")();
+  assert.equal(elements.get("disclosure-status").textContent, "Give the statement and your name.");
+  elements.get("disclosure-statement").value = "Analysis scripts. ";
+  elements.get("disclosure-locations").value = "https://github.com/lab/review-code\n\n/Users/lee/code ";
+  elements.get("disclosure-name").value = "A. Lee";
+  elements.get("disclosure-submit").listeners.get("click")();
+  await new Promise(setImmediate);
+  const sent = await respond(200, {last_entry:"one"}, endpoint, "POST");
+  assert.deepEqual(sent.decision, {subject:"Analytic code", subject_id:"disclosure:materials:code", judgement:"public",
+    status:"accepted", reason:"Analysis scripts.", evidence:["https://github.com/lab/review-code", "/Users/lee/code"],
+    proposed_by:null, decided_by:{kind:"person", name:"A. Lee", role:"author", identity:"self_declared"}, checked_by:null});
+  assert.equal(sent.expected_last_entry, "initial");
+  assert.equal(elements.get("disclosure-statement").value, "");
+  assert.equal(elements.get("disclosure-status").textContent, "Disclosure recorded.");
+  await respond(200, {last_entry:"one", entries:[]}, endpoint);
+});
+
 test("review decisions show their evidence and download the selected edition", async () => {
   const { elements, respond, click, route, requests } = openQuestions();
   await respond(200, { runs });
@@ -378,11 +429,13 @@ test("review decisions show their evidence and download the selected edition", a
     status:"accepted", reason:"Methods meet criteria", evidence:["Methods <2>"],
     proposed_by:null, decided_by:{kind:"person",name:"S. Lee",role:"screener"}, checked_by:null}};
   const correction = {...record, id:"two", replaces:"one", decision:{...record.decision, judgement:"exclude"}};
-  await respond(200, {last_entry:"two", entries:[record, correction]}, endpoint);
+  const shared = {...record, id:"disclosed", decision:{...record.decision, subject:"Analytic code", subject_id:"disclosure:materials:code", judgement:"on_request"}};
+  await respond(200, {last_entry:"two", entries:[record, correction, shared]}, endpoint);
   const entries = elements.get("review-entries").innerHTML;
   assert.match(entries, /<summary>Replaced · Report A · include \(accepted\)<\/summary>/);
   assert.match(entries, /<dt>Replaced by<\/dt><dd><code>two<\/code>/);
   assert.match(entries, /<summary>Report A · exclude \(accepted\)<\/summary>/);
+  assert.match(entries, /<summary>Analytic code · Available on request \(accepted\)<\/summary>/);
   assert.equal(entries.split("<dt>Subject ID</dt><dd><code>one</code>").length - 1, 2);
   assert.equal(elements.get("review-status").textContent, "This copy has no compact bundle file to verify.");
   assert.match(elements.get("review-entries").innerHTML, /Methods &lt;2&gt;/);
@@ -465,6 +518,52 @@ test("checklist route uses the dashboard shell and filters the recorded evidence
   select(all);
   assert.equal(row.hidden, false);
   assert.equal(empty.hidden, true);
+});
+
+test("checklist shows where materials are, what the bundle keeps and where each abstract answer came from", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/prisma";
+  route();
+  const item = {id:"abstract-11", title:"Funding", heading:"Abstract", status:"missing",
+    elements:[{requirement:"Identify the primary funding source for the review.", status:"missing", basis:"saved_run", location:"#answer-abstract-11-1",
+      passages:[{supplier:"run", text:"Funding was not disclosed.", evidence:["/disclosures/support"]},
+        {supplier:"run", text:"Analytic code · Publicly available: Scripts.\nPublic link: https://github.com/lab/code", evidence:["/disclosures/materials:code"]}]},
+      {requirement:"Title", status:"missing", basis:"saved_run", location:"#answer-abstract-11-2",
+      passages:[{supplier:"run", text:"Title withheld.", evidence:["/methods/planned", "/coverage/discovered_candidates", "/paper_selection/selection/decisions", "/disclosures/description"]}]}]};
+  const availability = [{label:"Analytic code", text:"Publicly available: Scripts.\nPublic link: https://github.com/lab/code"},
+    {label:"Review bundle", text:"Full papers: not retained. <kept>"}];
+  await respond(200, {question:"Lake water", citation:"Page et al.", counts:[], availability, items:[item]}, "/api/runs/lake/prisma/checklist");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<summary>Materials and what the bundle keeps<\/summary>/);
+  assert.match(html, /Funding was not disclosed./);
+  assert.match(html, /Analytic code · Publicly available: Scripts.\nPublic link: <a href="https:\/\/github.com\/lab\/code" target="_blank" rel="noopener noreferrer">https:\/\/github.com\/lab\/code<\/a><\/p>/);
+  assert.match(html, /<dt>Analytic code<\/dt><dd><p>Publicly available: Scripts.<\/p><p>Public link: https:\/\/github.com\/lab\/code<\/p>/);
+  assert.match(html, /Full papers: not retained. &lt;kept&gt;/);
+  assert.match(html, /Funding was not disclosed.<\/p><p class="hint" title="\/disclosures\/support">Source · The authors’ disclosures/);
+  assert.match(html, /Title withheld.<\/p><p class="hint" title="[^"]+">Source · Planned searches and their progress · Records found after removing duplicates · Screening decisions in the saved review · The authors’ disclosures/);
+});
+
+test("checklist shows the draft title, whether it carries the systematic-review label and any unfinished work", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/prisma";
+  route();
+  const endpoint = "/api/runs/lake/prisma/checklist";
+  const title = {text:"Caffeine <and> sprint", description:"Caffeine <and> sprint.", systematic:false, unfinished:["Search q1 on OpenAlex is unfinished: it stopped after 2 pages."]};
+  await respond(200, {question:"Lake water", citation:"Page et al.", counts:[], availability:[], items:[], title}, endpoint);
+  let html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /data-title-offered="no"><h2>Draft title<\/h2><p class="checklist-title-text">Caffeine &lt;and&gt; sprint<\/p><p>The systematic-review label is withheld until the recorded work supports it.<\/p>/);
+  assert.match(html, /<h3>Unfinished work<\/h3><ul><li>Search q1 on OpenAlex is unfinished: it stopped after 2 pages.<\/li><\/ul>/);
+  const offered = openQuestions();
+  await offered.respond(200, { runs });
+  offered.location.hash = "#research/lake/prisma";
+  offered.route();
+  await offered.respond(200, {question:"Lake water", citation:"Page et al.", counts:[], availability:[], items:[],
+    title:{text:"Caffeine and sprint: a systematic review", description:"Caffeine and sprint.", systematic:true, unfinished:[]}}, endpoint);
+  html = offered.elements.get("checklist-content").innerHTML;
+  assert.match(html, /data-title-offered="yes"><h2>Draft title<\/h2><p class="checklist-title-text">Caffeine and sprint: a systematic review<\/p>/);
+  assert.doesNotMatch(html, /Unfinished work|label is withheld/);
 });
 
 test("checklist links inherit the dashboard theme and the toggle keeps the checklist open", () => {
@@ -562,6 +661,21 @@ test("methods groups repeated headings within each section and keeps each entry'
   assert.match(html, /Search and screening limits<\/h3><div><ul><li>.*One source.*<\/li><li>.*One language/s);
   assert.equal(html.split("<h3>Round one</h3>").length, 2);
   assert.match(html, /First<\/p><a href="https:\/\/example.org\/evaluation".*?<\/li><li>.*Second<\/p><blockquote>Quote<footer>Paper/s);
+});
+
+test("a disclosure's public link opens from the methods appendix and a local path stays text", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/methods";
+  route();
+  await respond(200, {question:"Lake water", sections:[{title:"Disclosures", entries:[{label:"Protocol location",
+    text:"Available: The protocol is deposited on OSF.\nPublic link: https://osf.io/abc12/\nLocation given: /Users/lee/protocol.docx (not a public link)\nRecorded by: A. Lee"},
+    {label:"Registry", text:"Registry: PROSPERO\nRegistry record supplied by the author: https://localhost/record"}]}]},
+    "/api/runs/lake/prisma/methods");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<dt>Public link<\/dt><dd><a href="https:\/\/osf.io\/abc12\/" target="_blank" rel="noopener noreferrer">https:\/\/osf.io\/abc12\/<\/a><\/dd>/);
+  assert.match(html, /<dt>Location given<\/dt><dd>\/Users\/lee\/protocol.docx \(not a public link\)<\/dd>/);
+  assert.doesNotMatch(html, /<a href="https:\/\/localhost/);
 });
 
 test("methods search entries list their fields and fold the submitted request", async () => {
