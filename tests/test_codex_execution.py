@@ -1382,10 +1382,18 @@ assert.ok(coverageTokenHtml(graph).includes('rounds/001/correction-work'));
     ('dropped_result_reference', 'reference links on study result SR1'),
     ('dropped_result_passage', 'passage links on study result SR1 field value'),
     ('dropped_result_field', 'passage links on study result SR1 field value'),
+    ('short_self_reference', 'executive summary referencing missing claims C1'),
+    ('dropped_study', 'study S1'),
+    ('dropped_study_report', 'report W1 on study S1'),
+    ('dropped_claim_link', 'claim link L1'),
+    ('dropped_synthesis', 'synthesis Y1'),
+    ('unrecoverable_self_reference', None),
 ])
-def test_actual_api_worker_selects_complete_research_for_audit(native, completion, omission):
+def test_actual_api_worker_selects_complete_research_for_audit(native, monkeypatch, completion, omission):
     from copy import deepcopy
     from test_corrections import prepared, audit_for
+    from test_study_table import study
+    from test_synthesis import synthesis_record
 
     pool, home, root = native
     fixture = root / 'fixture'
@@ -1393,6 +1401,12 @@ def test_actual_api_worker_selects_complete_research_for_audit(native, completio
     payload, _ = prepared(fixture, rounds=0)
     final = engine.read(fixture / 'investigation.json')
     draft = deepcopy(final)
+    scientific_records = ('claims', 'evidence', 'studies', 'study_results', 'claim_links', 'syntheses')
+    reconciled_records = {'dropped_study': 'studies', 'dropped_claim_link': 'claim_links',
+                          'dropped_synthesis': 'syntheses'}
+    short_reply = completion in ('short_self_reference', 'unrecoverable_self_reference')
+    incomplete = completion == 'unrecoverable_self_reference'
+    record_omission = short_reply or completion in reconciled_records or completion == 'dropped_study_report'
     if completion == 'clarification':
         final.update(executive_summary=[], claims=[], evidence=[], gaps=[], residue=[],
                      clarification={'question': 'Which measure?', 'reason': 'The measure is unspecified.'})
@@ -1426,9 +1440,30 @@ def test_actual_api_worker_selects_complete_research_for_audit(native, completio
             final['study_results'][0]['reference_ids'] = []
         elif completion == 'dropped_result_passage':
             final['study_results'][0]['fields']['value']['passage_ids'] = []
-        else:
+        elif completion == 'dropped_result_field':
             final['study_results'][0]['fields']['value'] = None
-    if omission:
+        if record_omission:
+            draft['studies'] = [study(citation='Synthetic study', characteristics=dict.fromkeys(study()['characteristics']),
+                groups=[], planned_variables=[], reports=[{'reference_id': 'W1', 'kind': 'primary', 'status': 'confirmed',
+                                                           'basis': 'Synthetic report.', 'passage_ids': ['W1-p0001']}])]
+            draft['study_results'][0]['study_id'] = 'S1'
+            draft['claims'].append(dict(deepcopy(draft['claims'][0]), id='C2', text='A second synthetic finding.'))
+            draft['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C1', 'to_claim_id': 'C2', 'kind': 'coupling',
+                'spec': 'structural:moderate:balanced', 'reason': 'Both claims describe the same report.',
+                'uncertainty': draft['claims'][0]['uncertainty'], 'evidence_ids': ['E1']}]
+            draft['syntheses'] = [synthesis_record(outcome=None, study_result_ids=['SR1'])]
+            final = deepcopy(draft)
+            if short_reply:
+                final.update(dict.fromkeys(scientific_records, []),
+                             scope_note='The linked [investigation.json](investigation.json) contains 2 claims, 1 study and 1 typed result.')
+                if incomplete:
+                    final['executive_summary'].append({'text': 'See the saved investigation.', 'claim_ids': []})
+                    draft = dict(final, scope_note='The complete research is in [investigation.json](investigation.json).')
+            elif completion == 'dropped_study_report':
+                final['studies'][0]['reports'] = []
+            else:
+                final[reconciled_records[completion]] = []
+    if omission and not incomplete:
         payload = engine.bind_payload(fixture, investigation=draft)
     for record in (draft, final):
         jsonschema.validate(record, engine.protocol.investigation_schema())
@@ -1438,6 +1473,15 @@ def test_actual_api_worker_selects_complete_research_for_audit(native, completio
     files['investigation.json'] = json.dumps(draft)
     engine.write(home / 'scripted.json', {'research': [{'files': files, 'response': final}],
                                         'audit': [{'response': audit_for(payload)}]})
+    audit_inputs = []
+    open_session = pool.open
+
+    def observe_audit(key, role, workspace, *args, **kwargs):
+        if role == 'audit':
+            audit_inputs.append(engine.read(workspace / 'audit-input.json'))
+        return open_session(key, role, workspace, *args, **kwargs)
+
+    monkeypatch.setattr(pool, 'open', observe_audit)
     server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
     supervisor = server.RequestHandlerClass.supervisor
     supervisor.auth.close()
@@ -1455,16 +1499,23 @@ def test_actual_api_worker_selects_complete_research_for_audit(native, completio
             eventually(lambda: not client.get('/api/runs/' + key).json().get('live', True), timeout=25)
             result = client.get('/api/runs/' + key + '/bundle').raise_for_status().json()
             graph = result['research']['answer']
-            saved_name = 'investigation.json' if omission else 'research-saved-investigation.json'
-            final_name = 'research-response.json' if omission else 'investigation.json'
+            kept_saved = omission or incomplete
+            saved_name = 'investigation.json' if kept_saved else 'research-saved-investigation.json'
+            final_name = 'research-response.json' if kept_saved else 'investigation.json'
             for name, expected in [(saved_name, draft), (final_name, final)]:
                 assert client.get(f'/api/runs/{key}/bundle/artifacts/{name}').raise_for_status().json() == expected
             note = result['research']['profile']['roles']['research']['research_output_note']
-            if omission:
+            if short_reply:
+                assert 'executive summary referencing missing claims C1' in note
+            elif omission:
                 assert f'used the saved investigation because the final response omitted {omission}' in note
             else:
                 assert 'used the final research response' in note
-            if completion in ('clarification', 'decline'):
+            if incomplete:
+                assert result['research']['run']['status'] == 'failed' and not audit_inputs
+                assert not graph.get('claims')
+                expected_text = 'Available outputs were preserved.'
+            elif completion in ('clarification', 'decline'):
                 assert result['research']['run']['status'] == ('declined' if completion == 'decline' else 'needs_clarification')
                 assert graph['audit']['status'] == 'not_run' and not graph['claims']
                 assert len([call for call in calls(home) if call['method'] == 'thread/start']) == 1
@@ -1485,6 +1536,11 @@ def test_actual_api_worker_selects_complete_research_for_audit(native, completio
                 research = graph['claim_revisions'][0]
                 assert research['investigation'] == subject
                 assert not research['payload']['mechanical_audit']['claim_blocking_issues']
+                if record_omission:
+                    [audit_input] = audit_inputs
+                    for kind in scientific_records:
+                        assert [row['id'] for row in audit_input[kind]] == [row['id'] for row in draft[kind]]
+                    assert audit_input['studies'][0]['reports'][0]['reference_id'] == 'W1'
                 if completion == 'dropped_claim':
                     assert not graph['executive_summary']
                     assert 'lacks valid claim IDs' in graph['verification']['summary_notes'][0]
@@ -1496,6 +1552,9 @@ def test_actual_api_worker_selects_complete_research_for_audit(native, completio
                                      expected_text=expected_text, saved_name=saved_name), r"""
 const html=answerHtml({...graph.run,key:graph.key},graph);
 assert.ok(html.includes(graph.expected_text), graph.expected_text);
+const noticeRole=graph.run.status === 'failed' ? 'alert' : 'status';
+assert.ok(html.includes(`<p class="hint" role="${noticeRole}">Canary used`) ||
+          html.includes(`<p class="hint" role="${noticeRole}">Research output failed validation.`));
 const artifacts=`/api/runs/${encodeURIComponent(graph.key)}/bundle/artifacts/`;
 assert.ok(html.includes(artifacts+graph.saved_name));
 assert.ok(html.includes(artifacts+'research-response.json'));

@@ -4190,7 +4190,7 @@
       const links=[[saved,"Saved investigation"],["research-response.json","Final research response"]]
         .filter(([path])=>row.key && hasArtifact(path))
         .map(([path,label])=>`<a class="text-action" href="/api/runs/${encodeURIComponent(row.key)}/bundle/artifacts/${path}" download>${label}</a>`);
-      outputNotice=`<p class="hint">${esc(outputNote)}${links.length ? ` ${links.join(" · ")}` : ""}</p>`;
+      outputNotice=`<p class="hint" role="${row.status === "failed" ? "alert" : "status"}">${esc(outputNote)}${links.length ? ` ${links.join(" · ")}` : ""}</p>`;
     }
     const declined=row.status==='declined';
     const decline=declined ? `<section class="answer-summary"><h2>Declined for safety</h2><p>${esc(statusInfo(row)[2])}</p></section>` : '';
