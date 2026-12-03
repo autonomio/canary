@@ -57,6 +57,44 @@ def current(payload, claim, check, *, original=None, audit=None):
             check.get('claim_snapshot_sha256') == claim_hash(payload, claim, audit=audit))
 
 
+def bind_premise_checks(payload, audit, pending, raw, *, failure=None):
+    """Keep each valid independent judgment and bind it to its original claim and missing premises."""
+    from .coverage_protocol import premise_audit_schema
+    validator = jsonschema.Draft202012Validator(premise_audit_schema()['properties']['checks']['items'])
+    rows = raw.get('checks') if isinstance(raw, dict) else None
+    candidates = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    evidence = {row['id']: row for row in payload.get('evidence', [])}
+    checks = {row['claim_id']: row for row in audit['claim_checks']}
+    bound = []
+    for claim in payload.get('claims', []):
+        identifier = claim['id']
+        if identifier not in pending:
+            continue
+        missing = pending[identifier]
+        linked_passages = {p for e in claim['evidence_ids'] for p in evidence.get(e, {}).get('passage_ids', [])}
+        matching = [row for row in candidates if row.get('claim_id') == identifier]
+        check = matching[0] if len(matching) == 1 else {}
+        if (failure or not validator.is_valid(check) or sorted(check['excluded_premise_ids']) != missing
+                or not check['reason'].strip() or not set(check['passage_ids']) <= linked_passages
+                or (check['assessment'] == 'supported' and not check['passage_ids'])):
+            check = {'claim_id': identifier, 'assessment': 'not_checked', 'excluded_premise_ids': missing,
+                     'reason': failure or 'No unique judgment matched the requested premises and linked source passages.',
+                     'passage_ids': []}
+        check = dict(check, excluded_premise_ids=missing,
+                     claim_snapshot_sha256=checks[identifier]['claim_snapshot_sha256'],
+                     statement_sha256=checks[identifier]['statement_sha256'])
+        bound.append(dict(check, judgment_sha256=digest(check)))
+    return bound
+
+
+def current_premise_check(check, claim_check, missing):
+    return (check.get('excluded_premise_ids') == missing
+            and check.get('assessment') in ('supported', 'needs_premise', 'unresolved', 'not_checked')
+            and check.get('claim_snapshot_sha256') == claim_check['claim_snapshot_sha256']
+            and check.get('statement_sha256') == claim_check['statement_sha256']
+            and check.get('judgment_sha256') == digest({k: v for k, v in check.items() if k != 'judgment_sha256'}))
+
+
 
 def matches_investigation(payload, investigation):
     from .coverage_protocol import investigation_schema

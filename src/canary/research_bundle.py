@@ -424,7 +424,7 @@ def resume_finalization(staged, workspace):
                        'audit_round': progress['audit_round'], 'changed_inputs': []}
             manifest['verification_failure'] = failure
         payload = corrections.finalize(saved['payload'], saved['audit'], saved['history'], saved['withdrawn'],
-                                       failure=failure, stopped=stopped)
+                                       failure=failure, stopped=stopped, premise_audits=saved.get('premise_audits', []))
         if not failure:
             pending = correction_runtime.pending_correction_at_limit(
                 manifest, progress['audit_round'], corrections.targets(saved['payload'], saved['audit']))

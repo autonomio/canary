@@ -1035,7 +1035,8 @@ def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_so
     fixture.mkdir()
     two_claims(fixture, rounds=3)
     raw = engine.read(fixture/'investigation.json')
-    raw['claims'].append(dict(raw['claims'][1], id='C3', text='A dependent synthetic finding.'))
+    raw['claims'].append(dict(raw['claims'][1], id='C3', text='A dependent synthetic finding.', evidence_ids=['E2']))
+    raw['evidence'].append(dict(raw['evidence'][0], id='E2', premise_claim_ids=['C1']))
     raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C1', 'to_claim_id': 'C3',
         'kind': 'dependency', 'spec': 'structural:moderate:outward', 'reason': 'C3 uses C1 as a premise.',
         'uncertainty': raw['claims'][0]['uncertainty'], 'evidence_ids': ['E1']}]
@@ -1044,18 +1045,24 @@ def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_so
     raw['executive_summary'] = [kept, omitted]
     engine.write(fixture/'investigation.json', raw)
     payload = engine.bind_payload(fixture)
-    flagged = audit_for(payload)
+    supported = audit_for(payload)
+    supported['evidence_checks'].append(dict(supported['evidence_checks'][0], evidence_id='E2'))
+    flagged = deepcopy(supported)
     flagged['claim_checks'][0].update(assessment='correction_needed', issue_types=['missing_scope'])
     fourth_audit = deepcopy(flagged)
     fourth_audit['claim_checks'][0]['reason'] = 'Synthetic C1 leaves out the study population.'
     dispute = response(payload, 'dispute')
     repair = response(payload, 'revise' if reworded else 'dispute')
     repair['investigation']['executive_summary'] = [kept]
+    premise_check = {'claim_id': 'C3', 'excluded_premise_ids': ['C1'], 'assessment': 'supported',
+                     'reason': 'The source supports this finding on its own.', 'passage_ids': ['W1-p0001']}
+    premise_pause = [{'capacity': {'rounds/004/audit-work/audit.json': '{}'}}]*3 if reworded else []
     names = ('investigation.json', 'question-plan.json', 'selection.json', 'reviewed-papers.json',
              'papers/W1.txt', 'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
     engine.write(home/'scripted.json', {
         'research': [{'files': {name: (fixture/name).read_text() for name in names}, 'response': raw}],
-        'audit': [{'response': flagged}]*3 + [{'response': fourth_audit}, {'response': audit_for(payload)}],
+        'audit': [{'response': flagged}]*3 + [{'response': fourth_audit}] + premise_pause
+                 + [{'response': {'checks': [premise_check]}}, {'response': supported}],
         'correction': [{'response': dispute}]*3
                       + [{'capacity': {'rounds/004/correction.json': '{}'}}]*3 + [{'response': repair}],
     })
@@ -1077,6 +1084,11 @@ def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_so
                 return eventually(lambda: not client.get(path).raise_for_status().json()['live'], timeout=25)
 
             finished(run)
+            if reworded:
+                paused = client.get(run).raise_for_status().json()
+                assert paused['status'] == 'capacity_paused' and paused['capacity_hold']['role'] == 'audit'
+                client.post(run+'/resume', json={}).raise_for_status()
+                finished(run)
             result = client.get(run+'/bundle').raise_for_status().json()
             graph = result['research']['answer']
             pending = {'round_limit': 3, 'audit_round': 3, 'claim_ids': ['C1']}
@@ -1084,12 +1096,14 @@ def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_so
             assert graph['verification']['failure'] is None
             assert result['bundle']['execution']['status'] == 'partial'
             assert 'retention' not in result['bundle']
-            assert [c['id'] for c in graph['claims']] == ['C2']
+            assert [c['id'] for c in graph['claims']] == ['C2', 'C3']
             assert graph['executive_summary'] == [kept]
             assert not graph['claim_links']
-            withheld, dependent = graph['withheld_claims']
+            assert next(e for e in graph['evidence'] if e['id'] == 'E2')['premise_claim_ids'] == []
+            withheld, = graph['withheld_claims']
             assert withheld['claim']['id'] == 'C1'
-            assert dependent['claim']['id'] == 'C3'
+            [premise_audit] = graph['verification']['premise_audits']
+            assert premise_audit['checks'][0]['reason'] == premise_check['reason']
             assert withheld['final_check']['assessment'] == 'correction_needed'
             assert 'leaves out the study population' in withheld['reason']
             markdown = client.get(run+'/bundle/artifacts/answer.md').raise_for_status().text
@@ -1117,8 +1131,8 @@ assert.match(withheldClaimsHtml(graph), /leaves out the study population/);
             assert paused['status'] == 'capacity_paused' and paused['can_resume'], paused
             assert (paused['capacity_hold']['role'], paused['capacity_hold']['round']) == ('correction', 4)
             paused_answer = client.get(child+'/research').raise_for_status().json()['research']['answer']
-            assert [c['id'] for c in paused_answer['claims']] == ['C2']
-            assert [r['claim']['id'] for r in paused_answer['withheld_claims']] == ['C1', 'C3']
+            assert [c['id'] for c in paused_answer['claims']] == ['C2', 'C3']
+            assert [r['claim']['id'] for r in paused_answer['withheld_claims']] == ['C1']
             assert paused_answer['executive_summary'] == [kept]
             paused_receipt = client.get(child+'/bundle/artifacts/rounds/004/correction-receipt.json').raise_for_status().json()
             # The continuation keeps the investigation schema its run started with.
@@ -1133,10 +1147,12 @@ assert.match(withheldClaimsHtml(graph), /leaves out the study population/);
             assert updated['verification']['failure'] is None, updated['verification']
             assert updated['verification']['continued_from'] == {'key': key, 'audit_round': 3}
             assert 'pending_correction' not in updated['verification']
+            assert 'premise_audits' not in updated['verification']
             assert [c['id'] for c in updated['claims']] == ['C1', 'C2', 'C3']
             assert updated['claims'][0]['text'] == repair['investigation']['claims'][0]['text']
             assert not updated['withheld_claims']
             assert updated['claim_links'] == raw['claim_links']
+            assert next(e for e in updated['evidence'] if e['id'] == 'E2')['premise_claim_ids'] == ['C1']
             expected = [kept] if reworded else [kept, omitted]
             assert updated['executive_summary'] == expected
             notes = updated['verification']['summary_notes']

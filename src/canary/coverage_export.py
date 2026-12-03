@@ -246,8 +246,11 @@ def render_markdown(graph: dict):
             details = [label + " " + ", ".join(link[field]) for field, label in (
                 ("withheld_claim_ids", "withheld claims"), ("withheld_evidence_ids", "withheld evidence"),
                 ("unknown_claim_ids", "unknown claims"), ("unknown_evidence_ids", "unknown evidence"),
+                ("excluded_premise_evidence_ids", "premise removed from evidence"),
             ) if link.get(field)]
             lines.extend([f"Excluded {link['kind']} {link['from_claim_id']} → {link['to_claim_id']} ({', '.join(details)}).", ""])
+            if link.get("reason"):
+                lines.extend([link["reason"], ""])
         for finding in _rows(verification.get("run_findings")):
             lines.extend(["Run-level audit finding (material; names no current claim): " + str(finding.get("description", "")), ""])
     for note in verification.get("summary_notes", []):

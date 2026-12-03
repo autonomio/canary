@@ -575,7 +575,8 @@ class Supervisor:
             continuation = staged.get('correction_checkpoint')
             first_audit = continuation['audit_round'] if continuation else 0
             max_rounds = first_audit + audit_settings.get('max_correction_rounds', manifest.get('max_correction_rounds', 3))
-            if role == 'correction' or round_index is not None:
+            premise_audit = role == 'audit' and round_index is not None and manifest.get('premise_audit_round') == round_index
+            if not premise_audit and (role == 'correction' or round_index is not None):
                 field = 'correction_round' if role == 'correction' else 'audit_round'
                 if (round_index is None or manifest.get(field) != round_index or
                         round_index > max_rounds or continuation and round_index <= first_audit):
@@ -627,6 +628,10 @@ class Supervisor:
                 citation_graph=bool(manifest.get("citation_graph_requested")),
                 screen_all=manifest.get("selection_method") == "screen-all")
             shape = protocol.run_investigation_schema(workspace)
+        elif premise_audit:
+            model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT
+            prompt = protocol.premise_audit_prompt(question, command, round_index)
+            shape = protocol.premise_audit_schema()
         else:
             model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT
             prompt = protocol.audit_prompt(question, command, round_index=round_index) + (protocol.LOCAL_TEXT_SCOPE if local else '')

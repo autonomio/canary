@@ -195,6 +195,105 @@ def two_claims(path, rounds=1):
     return payload, manifest, audit
 
 
+@pytest.mark.parametrize('withheld_premise', [True, False])
+def test_premise_audit_keeps_only_dependents_supported_without_missing_premises(api, tmp_path, monkeypatch, capsys,
+                                                                               withheld_premise):
+    from canary import bundle_connectors, cli, runs
+    workspace = tmp_path/'premise-claims'
+    workspace.mkdir()
+    _, manifest = prepared(workspace, rounds=0)
+    raw = engine.read(workspace/'investigation.json')
+    premise, = raw['claims']
+    first_evidence, = raw['evidence']
+    for identifier, statement, source, premises in [
+        ('D1', 'A directly supported synthetic claim.', 'E2', ['C1']),
+        ('D2', 'A synthetic claim that needs the premise.', 'E3', ['C1']),
+        ('D3', 'A synthetic claim that rests on D1.', 'E4', ['D1']),
+        ('D4', 'A directly supported claim linked to D2.', 'E5', ['D2']),
+    ]:
+        raw['claims'].append(dict(premise, id=identifier, text=statement, evidence_ids=[source]))
+        raw['evidence'].append(dict(first_evidence, id=source, premise_claim_ids=premises))
+    summary = {'text': 'A summary of the directly supported claim and the claim that relies on it.', 'claim_ids': ['D1', 'D3']}
+    raw['executive_summary'] = [summary, {'text': 'Summary of D2.', 'claim_ids': ['D2']}]
+    raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C1', 'to_claim_id': 'D1', 'kind': 'dependency',
+        'spec': 'structural:moderate:outward', 'reason': 'C1 is the recorded premise of D1.',
+        'uncertainty': premise['uncertainty'], 'evidence_ids': ['E2']}]
+    engine.write(workspace/'investigation.json', raw)
+    subject = engine.bind_payload(workspace)
+    source_audit = audit_for(subject)
+    source_audit['evidence_checks'] = [dict(source_audit['evidence_checks'][0], evidence_id=e['id']) for e in raw['evidence']]
+    if withheld_premise:
+        source_audit['claim_checks'][0].update(assessment='correction_needed', issue_types=['missing_scope'])
+    requests = []
+
+    def scientific(path, role, model, effort, prompt, shape, *, round_index, **kwargs):
+        requests.append(round_index)
+        assert role == 'audit'
+        if round_index == 0:
+            return source_audit, {}
+        request = engine.read(path/'rounds'/f'{round_index:03d}'/'premise-audit-input.json')
+        assert request['excluded_premises'] == ({'D1': ['C1'], 'D2': ['C1']} if round_index == 1 else {'D4': ['D2']})
+        checks = [dict(claim_id=identifier, excluded_premise_ids=missing,
+            assessment='needs_premise' if identifier == 'D2' else 'supported',
+            reason='The comparison needs the premise.' if identifier == 'D2' else 'The source directly establishes the statement.',
+            passage_ids=['W1-p0001']) for identifier, missing in request['excluded_premises'].items()]
+        jsonschema.validate({'checks': checks}, shape)
+        return {'checks': [None, *checks]}, {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(workspace, subject, manifest, 'tools', 'synthetic')
+    if not withheld_premise:
+        assert requests == [0]
+        assert 'premise_audits' not in final['verification']
+        assert final['claims'] == subject['claims']
+        assert final['evidence'] == subject['evidence']
+        return
+    assert requests == [0, 1, 2]
+    assert [c['id'] for c in final['claims']] == ['D1', 'D3', 'D4']
+    assert final['executive_summary'] == [summary]
+    assert [(e['id'], e['premise_claim_ids']) for e in final['evidence']] == [('E2', []), ('E4', ['D1']), ('E5', [])]
+    assert 'judged the claim to need premise claims C1. The comparison needs the premise.' in final['withheld_claims'][1]['reason']
+    dropped = final['verification']['claim_graph']['dropped_links']
+    assert dropped[0]['link_id'] == 'L1' and dropped[0]['excluded_premise_evidence_ids'] == ['E2']
+    assert 'judged the claim to stand without premise claims C1' in dropped[0]['reason']
+    replay = deepcopy(final)
+    replay['verification']['premise_audits'][0]['checks'][0]['excluded_premise_ids'] = ['D2']
+    with pytest.raises(ValueError):
+        corrections.verify_final(replay)
+    engine.record_verified_result(workspace, final, manifest)
+    engine.write(workspace/'run.json', manifest)
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    server, client, _ = api
+    runs.register_start('premise-claims', 'Synthetic premise review', '', kind='question', bundle=str(workspace),
+                        status='done', path=server.RequestHandlerClass.supervisor.registry)
+    route = '/api/runs/premise-claims'
+    research = client.get(route+'/research').raise_for_status().json()
+    graph = research['research']['answer']
+    jsonschema.validate(graph['verification'], api_contract.schemas()['VerificationSummary'])
+    assert cli.main(['bundle', 'premise-claims', '--port', str(server.server_port)]) == 0
+    assert json.loads(capsys.readouterr().out)['research']['answer']['verification']['claim_graph'] == graph['verification']['claim_graph']
+    contract = client.get('/openapi.json').raise_for_status().json()
+    jsonschema.validate(research, mcp_server.tool_catalog(contract)['canary_research']['tool'].outputSchema)
+    markdown = client.get(route+'/bundle/artifacts/answer.md').raise_for_status().text
+    assert dropped[0]['reason'] in markdown and 'The comparison needs the premise.' in markdown
+    run_dashboard(tmp_path, graph, """
+assert.match(claimLinksHtml(graph,'D1'), /judged the claim to stand without premise claims C1/);
+assert.match(claimLinksHtml(graph,'D1'), /Premise removed from evidence · E2/);
+assert.match(withheldClaimsHtml(graph), /The comparison needs the premise/);
+""")
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    exported = client.get(f'{route}/exports/{connector}', params={'representation': 'expanded'}).raise_for_status().json()
+    mapping = exported['method_metadata']['id_map']
+    assert set(mapping['claims']) == {'D1', 'D3', 'D4'}
+    assert len(exported['connectors']) == 1
+    assert (exported['connectors'][0]['from'], exported['connectors'][0]['to']) == (mapping['claims']['D3'], mapping['claims']['D1'])
+    evidence = {e['id']: e for e in exported['evidence']}
+    assert evidence[mapping['evidence']['E2']]['premise_claim_ids'] == []
+    assert evidence[mapping['evidence']['E2']]['independent'] is False
+    assert exported['method_metadata']['verification']['claim_graph']['dropped_links'] == dropped
+
+
 def test_failed_continuation_audit_keeps_the_last_bound_subset(tmp_path, monkeypatch):
     subject, manifest, flagged = two_claims(tmp_path)
     def reach_checkpoint(workspace, role, *args, **kwargs):

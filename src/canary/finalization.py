@@ -36,13 +36,13 @@ def state(staged):
     return dict(progress, audit_round=int(saved[0].stem.rsplit('-', 1)[1]) if saved else None)
 
 
-def commit_audit(round_index, payload, audit, history, withdrawn, manifest):
+def commit_audit(round_index, payload, audit, history, withdrawn, manifest, *, premise_audits=()):
     staged = os.environ.get('CANARY_RUN_SPEC')
     if staged:
         from .coverage_runtime import write
         path = Path(staged).with_suffix(f'.audit-checkpoint-{round_index}.json')
         write(path, {'payload': payload, 'audit': audit, 'history': history,
-                     'withdrawn': withdrawn, 'manifest': manifest})
+                     'withdrawn': withdrawn, 'manifest': manifest, 'premise_audits': premise_audits})
         for previous in _checkpoints(staged)[1:]:
             previous.unlink(missing_ok=True)
 
