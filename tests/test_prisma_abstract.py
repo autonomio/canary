@@ -181,29 +181,31 @@ def drafted(view, path, history=DESCRIPTION):
     return prisma.report(view, EDITION, appendix), appendix
 
 
-def test_the_title_template_follows_the_recorded_searches_and_screening_and_not_the_description(tmp_path):
+def test_the_systematic_review_label_follows_the_recorded_searches_and_screening_and_not_the_description(tmp_path):
     finished, _ = drafted(*recorded_work(tmp_path / 'complete', range(1, 5)))
     assert finished['title'] == dict(text='Caffeine and sprint performance in trained adults: a systematic review',
-                                     description='Caffeine and sprint performance in trained adults.', unfinished=[])
+                                     description='Caffeine and sprint performance in trained adults.', systematic=True, unfinished=[])
     assert statuses(finished, 'abstract-1') == ['complete'] and statuses(finished, '1') == ['complete', 'complete']
     selective, _ = drafted(*recorded_work(tmp_path / 'selective', [1, 2], ended_by='paper_target'))
-    assert selective['title']['text'] is None
+    assert selective['title']['text'] == 'Caffeine and sprint performance in trained adults'
+    assert selective['title']['systematic'] is False
     assert selective['title']['description'] == finished['title']['description']
     assert selective['title']['unfinished'] == ['Screening is unfinished: 2 retrieved records await a decision.',
                                                 'Screening stopped when the paper target was reached.']
     assert statuses(selective, 'abstract-1') == ['missing']
     assert texts(selective, 'abstract-1')[0].splitlines()[:2] == [
-        'Title withheld: the recorded work does not yet support calling this a systematic review.',
-        'Description: Caffeine and sprint performance in trained adults.']
+        'Systematic-review label withheld: the recorded work does not yet support it.',
+        'Draft title: Caffeine and sprint performance in trained adults']
 
 
-def test_a_paused_search_or_outstanding_screening_withholds_the_title_until_the_work_resumes(tmp_path):
+def test_a_paused_search_or_outstanding_screening_withholds_the_label_until_the_work_resumes(tmp_path):
     view, path = recorded_work(tmp_path / 'paused', range(1, 5), pages=2, complete=False)
     paused, _ = drafted(view, path)
-    assert paused['title']['text'] is None
+    assert (paused['title']['text'], paused['title']['systematic']) == ('Caffeine and sprint performance in trained adults', False)
     assert paused['title']['unfinished'] == ['Search q1 on OpenAlex is unfinished: it stopped after 2 pages.']
     page = prisma.html(paused)
-    assert page.index('<h2>Draft title</h2><p><strong>Withheld until the recorded work supports it</strong>') < page.index('<h2>Abstract</h2>')
+    assert page.index('<h2>Draft title</h2><p><strong>Caffeine and sprint performance in trained adults</strong></p>\n'
+                      '<p>The systematic-review label is withheld until the recorded work supports it.</p>') < page.index('<h2>Abstract</h2>')
     assert 'Search q1 on OpenAlex is unfinished' in page
     (path / 'search-progress.json').write_text(json.dumps(dict(adapter='openalex', queries={
         'q1': dict(search='caffeine sprint', pages=3, complete=True), 'q2': dict(search='caffeine', pages=1, complete=True)})))
@@ -224,9 +226,10 @@ def test_a_paused_search_or_outstanding_screening_withholds_the_title_until_the_
 
 def test_without_a_description_or_saved_progress_the_title_says_what_is_missing(tmp_path):
     report, _ = drafted(*recorded_work(tmp_path / 'complete', range(1, 5)), history=[])
-    assert report['title'] == dict(text=None, description=None, unfinished=[])
+    assert report['title'] == dict(text=None, description=None, systematic=True, unfinished=[])
+    assert '<p><strong>No review description was recorded.</strong></p>' in prisma.html(report)
     assert texts(report, 'abstract-1') == ['The planned searches finished and every retrieved record was screened, so the '
-                                           'systematic-review title can be used once the review has a description.\n'
+                                           'systematic-review label can be used once the review has a description.\n'
                                            'No review description was recorded. Record it as disclosure:description.']
     assert statuses(report, '1')[1] == 'missing'
     bare = prisma.report({}, EDITION, {key: value for key, value in appendix().items() if key != 'study_count'})

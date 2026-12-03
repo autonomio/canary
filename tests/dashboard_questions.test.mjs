@@ -544,27 +544,26 @@ test("checklist shows where materials are, what the bundle keeps and where each 
   assert.match(html, /Title withheld.<\/p><p class="hint" title="[^"]+">Source · Planned searches and their progress · Screening counts in the saved review · The authors’ disclosures/);
 });
 
-test("checklist shows the draft title, the review description and any unfinished work", async () => {
+test("checklist shows the draft title, whether it carries the systematic-review label and any unfinished work", async () => {
   const { elements, respond, location, route } = openQuestions();
   await respond(200, { runs });
   location.hash = "#research/lake/prisma";
   route();
   const endpoint = "/api/runs/lake/prisma/checklist";
-  const title = {text:null, description:"Caffeine <and> sprint", unfinished:["Search q1 on OpenAlex is unfinished: it stopped after 2 pages."]};
+  const title = {text:"Caffeine <and> sprint", description:"Caffeine <and> sprint.", systematic:false, unfinished:["Search q1 on OpenAlex is unfinished: it stopped after 2 pages."]};
   await respond(200, {question:"Lake water", citation:"Page et al.", counts:[], availability:[], items:[], title}, endpoint);
   let html = elements.get("checklist-content").innerHTML;
-  assert.match(html, /data-title-offered="no"><h2>Draft title<\/h2><p class="checklist-title-text">Withheld until the recorded work supports it<\/p>/);
-  assert.match(html, /Description: Caffeine &lt;and&gt; sprint/);
+  assert.match(html, /data-title-offered="no"><h2>Draft title<\/h2><p class="checklist-title-text">Caffeine &lt;and&gt; sprint<\/p><p>The systematic-review label is withheld until the recorded work supports it.<\/p>/);
   assert.match(html, /<h3>Unfinished work<\/h3><ul><li>Search q1 on OpenAlex is unfinished: it stopped after 2 pages.<\/li><\/ul>/);
   const offered = openQuestions();
   await offered.respond(200, { runs });
   offered.location.hash = "#research/lake/prisma";
   offered.route();
   await offered.respond(200, {question:"Lake water", citation:"Page et al.", counts:[], availability:[], items:[],
-    title:{text:"Caffeine and sprint: a systematic review", description:"Caffeine and sprint.", unfinished:[]}}, endpoint);
+    title:{text:"Caffeine and sprint: a systematic review", description:"Caffeine and sprint.", systematic:true, unfinished:[]}}, endpoint);
   html = offered.elements.get("checklist-content").innerHTML;
   assert.match(html, /data-title-offered="yes"><h2>Draft title<\/h2><p class="checklist-title-text">Caffeine and sprint: a systematic review<\/p>/);
-  assert.doesNotMatch(html, /Unfinished work/);
+  assert.doesNotMatch(html, /Unfinished work|label is withheld/);
 });
 
 test("checklist links inherit the dashboard theme and the toggle keeps the checklist open", () => {

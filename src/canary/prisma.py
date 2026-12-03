@@ -292,10 +292,9 @@ def html(result: Report, entries: list[dict] | None = None) -> str:
              '<h1>PRISMA checklist</h1>', '<p>' + escape(result['question']) + '</p>']
     draft = result['title']
     if draft is not None:
-        lines.append('<h2>Draft title</h2><p><strong>' + escape(draft['text'] or 'Withheld until the recorded work supports it')
-                     + '</strong></p>')
-        if draft['description']:
-            lines.append('<p>Description: ' + escape(draft['description']) + '</p>')
+        lines.append('<h2>Draft title</h2><p><strong>' + escape(draft['text'] or 'No review description was recorded.') + '</strong></p>')
+        if not draft['systematic']:
+            lines.append('<p>The systematic-review label is withheld until the recorded work supports it.</p>')
         if draft['unfinished']:
             lines.append('<p>Unfinished work</p><ul>' + ''.join('<li>' + escape(line) + '</li>' for line in draft['unfinished']) + '</ul>')
     lines.extend(['<h2>Abstract</h2>', '<p>Counts recorded by the run</p>',

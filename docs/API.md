@@ -349,14 +349,15 @@ summary estimate was recorded. When no synthesis combined results statistically,
 meta-analysis element is inapplicable. An unanswered funding or registration disclosure is
 shown as such. Items 5 and 10 rely on author answers.
 
-The response's `title` is the draft title: `text`, `description` and `unfinished`. Canary offers
-the systematic-review title, `DESCRIPTION: a systematic review`, only when every planned search
-finished, every additional source was searched in full, the number of records after duplicates
-were removed is known and every one of them was screened, and the work did not stop at a paper
-target, a time limit or a usage limit. Otherwise `text` is null and `unfinished` names each step
-still open, such as a search that stopped after two pages or records awaiting a decision. The
-description comes from the authors; the title follows only the recorded work, so changing an
-evaluation score has no effect, and a resumed run gains the title once its work is complete.
+The response's `title` is the draft title: `text`, `description`, `systematic` and `unfinished`.
+The draft is the authors' description; `text` is null until one is recorded. Canary adds the
+systematic-review label, `DESCRIPTION: a systematic review`, and sets `systematic`, only when every
+planned search finished, every additional source was searched in full, the number of records
+after duplicates were removed is known and every one of them was screened, and the work did not
+stop at a paper target, a time limit or a usage limit. Otherwise `unfinished` names each step still
+open, such as a search that stopped after two pages or records awaiting a decision. The label
+follows only the recorded work, so changing an evaluation score has no effect, and a resumed run
+gains it once its work is complete.
 For a compacted review whose saved appendix predates this record, Canary reads the search
 progress from the saved review, and without a record flow it compares the records found after
 removing duplicates with the records assessed. Items 1 and abstract 1 give the same answer. The methods appendix carries the search progress it

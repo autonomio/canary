@@ -17,6 +17,7 @@ class Availability(TypedDict):
 class Title(TypedDict):
     text: str | None
     description: str | None
+    systematic: bool
     unfinished: list[str]
 
 
@@ -264,13 +265,14 @@ def unfinished(appendix: dict, view: dict | None = None) -> list[str]:
 
 
 def title(appendix: dict, view: dict | None = None) -> Title:
-    """Offer the systematic-review title only when the planned searches finished and every deduplicated record was screened."""
+    """Draft the title from the description, adding the systematic-review label only when the recorded work supports it."""
     item = next((d for d in appendix.get('disclosures') or [] if d['field'] == 'description'), None)
     current = [s for s in item['statements'] if s['source'] == 'decision'] or item['statements'] if item else []
     description = current[-1]['text'].strip() or None if item and item['status'] == 'answered' and current else None
     remaining = unfinished(appendix, view)
-    text = f"{description.rstrip('.')}: a systematic review" if description and not remaining else None
-    return Title(text=text, description=description, unfinished=remaining)
+    plain = description.rstrip('.') if description else None
+    text = f"{plain}: a systematic review" if plain and not remaining else plain
+    return Title(text=text, description=description, systematic=not remaining, unfinished=remaining)
 
 
 def titles(appendix: dict, view: dict) -> dict[str, Answer]:
@@ -280,13 +282,13 @@ def titles(appendix: dict, view: dict) -> dict[str, Answer]:
     described = _disclosure(fields, 'description', 'No review description was recorded. Record it as disclosure:description.')
     evidence = ('/methods/planned', '/methods/flow' if isinstance(appendix.get('flow'), dict) else '/coverage/assessed_candidates',
                 '/disclosures/description')
-    if draft['text']:
+    if draft['text'] and draft['systematic']:
         answer = ('complete', [_passage(draft['text'], *evidence)])
     else:
-        lines = (['Title withheld: the recorded work does not yet support calling this a systematic review.', *draft['unfinished']]
+        lines = (['Systematic-review label withheld: the recorded work does not yet support it.', *draft['unfinished']]
                  if draft['unfinished'] else ['The planned searches finished and every retrieved record was screened, '
-                                              'so the systematic-review title can be used once the review has a description.'])
-        lines.insert(1, f"Description: {draft['description']}" if draft['description'] else
+                                              'so the systematic-review label can be used once the review has a description.'])
+        lines.insert(1, f"Draft title: {draft['text']}" if draft['text'] else
                      'The recorded descriptions disagree. Settle them to draft the title.' if described[0] == 'partial'
                      else described[1][0]['text'])
         answer = ('missing', [_passage('\n'.join(lines), *evidence)])
