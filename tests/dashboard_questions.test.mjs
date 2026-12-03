@@ -669,11 +669,13 @@ test("a disclosure's public link opens from the methods appendix and a local pat
   location.hash = "#research/lake/methods";
   route();
   await respond(200, {question:"Lake water", sections:[{title:"Disclosures", entries:[{label:"Protocol location",
-    text:"Available: The protocol is deposited on OSF.\nPublic link: https://osf.io/abc12/\nLocation given: /Users/lee/protocol.docx (not a public link)\nRecorded by: A. Lee"}]}]},
+    text:"Available: The protocol is deposited on OSF.\nPublic link: https://osf.io/abc12/\nLocation given: /Users/lee/protocol.docx (not a public link)\nRecorded by: A. Lee"},
+    {label:"Registry", text:"Registry: PROSPERO\nRegistry record supplied by the author: https://localhost/record"}]}]},
     "/api/runs/lake/prisma/methods");
   const html = elements.get("checklist-content").innerHTML;
   assert.match(html, /<dt>Public link<\/dt><dd><a href="https:\/\/osf.io\/abc12\/" target="_blank" rel="noopener noreferrer">https:\/\/osf.io\/abc12\/<\/a><\/dd>/);
   assert.match(html, /<dt>Location given<\/dt><dd>\/Users\/lee\/protocol.docx \(not a public link\)<\/dd>/);
+  assert.doesNotMatch(html, /<a href="https:\/\/localhost/);
 });
 
 test("methods search entries list their fields and fold the submitted request", async () => {

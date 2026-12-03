@@ -327,7 +327,8 @@ answer without a public link is flagged. An `on_request` answer names its contac
 or gives a public link such as a request form; without one it is flagged and item 27 stays partial.
 Only an email address location is shown as the contact. Canary also reads what the review already supplied: the
 declared registration, the protocol's rationale and each recorded protocol amendment with its
-stage and reason.
+stage and reason. A compacted review saved before disclosures existed still reads the rationale and
+amendments from its saved protocol; its declared registration appears under Protocol registration.
 
 The methods appendix lists every field in its **Disclosures** section, with where each statement
 came from, and says how to record one. An unanswered field says so. Statements that disagree

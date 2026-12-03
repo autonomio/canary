@@ -46,6 +46,7 @@ class _ProtocolRecord(TypedDict, total=False):
     study_count: StudyCount
     disclosed: dict[str, list[Statement]] | None
     disclosures: list[Disclosure]
+    declaration_read: bool
     planned: dict
 
 
@@ -952,7 +953,7 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
         appendix['sections'].append(dict(title='Record flow', entries=flow_entries(appendix['flow'])))
     appendix['disclosures'] = collect_disclosures(appendix.get('disclosed'), entries)
     appendix['sections'].append(dict(title='Disclosures', entries=disclosure_entries(
-        appendix['disclosures'], appendix.get('disclosed') is not None)))
+        appendix['disclosures'], appendix.get('declaration_read', appendix.get('disclosed') is not None))))
     roles = recorded_roles(entries)
     if not roles:
         return appendix
@@ -1059,7 +1060,9 @@ def disclosure_entries(disclosed: list[Disclosure], read_declaration: bool) -> l
                                               f'subject ID {PREFIX}FIELD, where FIELD is the name given in the API guide.')]
     if not read_declaration:
         result.append(entry('Research declaration', 'This appendix was saved before Canary read disclosures from the '
-                                                    'research declaration, so only recorded decisions are shown.'))
+                                                    'research declaration. The rationale and amendments come from the saved '
+                                                    'protocol where it was kept; a declared registration appears only under '
+                                                    'Protocol registration.'))
     for item in disclosed:
         lines = []
         if item['status'] == 'disagreeing':
@@ -1240,6 +1243,9 @@ def for_bundle(workspace: Path, manifest: dict, store: Path | None = None, view:
         saved = review_history.retained_methods(workspace, manifest['id'], checksum, store)
         if saved is not None:
             result = recited(saved, compact_bundle.evaluation_input(workspace, 'research'))
+            if 'disclosed' not in result:
+                spec = _run_spec(workspace)
+                result.update(disclosed=declared(spec, result.get('protocol_versions')), declaration_read=spec is not None)
             if 'planned' not in result:
                 shown = view if view is not None else compact_bundle.projection(workspace)
                 result['planned'] = planned_searches(shown.get('query_net') or {}, (shown.get('coverage') or {}).get('search_progress') or {})

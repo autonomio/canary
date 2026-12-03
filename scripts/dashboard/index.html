@@ -2097,7 +2097,7 @@
         if (/^[0-9a-f]{64}$/.test(value))
           return `<details class="methods-url"><summary>${esc(value.slice(0, 12))}…</summary><code>${esc(value)}</code></details>`;
         if (!address) return methodsStampHtml(value);
-        if (["Public link", "Registry record supplied by the author"].includes(label))
+        if (label === "Public link")
           return `<a href="${esc(address.href)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>`;
         return `<details class="methods-url"><summary>${esc(address.host + address.pathname)}</summary><code>${esc(value)}</code></details>`;
       }

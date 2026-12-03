@@ -162,3 +162,20 @@ def test_material_shared_on_request_names_its_contact_or_is_flagged():
     noted, = collect({}, entries(disclosure('materials:other', 'on_request', 'Shared for replication.', 'Supplement S1')))[-1]['statements']
     assert noted['warning'].startswith('No contact was given.')
     assert disclosures.statement_lines(noted)[1] == 'Location given: Supplement S1 (not a public link)'
+
+
+def test_an_older_retained_appendix_reads_rationale_and_amendments_from_its_saved_protocol(tmp_path, monkeypatch):
+    from canary import methods, review_history
+    prepared(tmp_path)
+    manifest = compact_bundle.retain(tmp_path)
+    versions = [dict(number=1, sha256='a' * 64, plan=dict(rationale='Caffeine trials disagree.')),
+                dict(number=2, sha256='b' * 64, recorded_at='2026-12-01T09:00:00+00:00', stage='After screening', changed=['eligibility'],
+                     reason='Added cycling-only trials.', plan={})]
+    monkeypatch.setattr(review_history, 'retained_methods', lambda *_: dict(question='Q', searches=[], sections=[], protocol_versions=versions))
+    appendix = methods.with_history(methods.for_bundle(tmp_path, manifest, None, {}), [])
+    fields = {item['field']: item for item in appendix['disclosures']}
+    assert fields['rationale']['statements'][0]['text'] == 'Caffeine trials disagree.'
+    assert fields['amendments']['statements'][0]['text'].startswith('Amendment 1, recorded 2026-12-01T09:00:00+00:00, after screening')
+    assert fields['registration']['status'] == 'unanswered'
+    section = {e['label']: e['text'] for s in appendix['sections'] if s['title'] == 'Disclosures' for e in s['entries']}
+    assert 'a declared registration appears only under Protocol registration' in section['Research declaration']
