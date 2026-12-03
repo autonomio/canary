@@ -360,7 +360,7 @@ test("YAML import fills the same draft controls without submitting a run", async
 });
 
 test("a disclosure is recorded from the review dialog as a decision on its disclosure subject", async () => {
-  const { elements, respond, click, route, requests } = openQuestions();
+  const { elements, respond, click, route, requests, location } = openQuestions();
   await respond(200, { runs });
   click({ open: "lake" });
   route();
@@ -376,6 +376,16 @@ test("a disclosure is recorded from the review dialog as a decision on its discl
   const endpoint = "/api/runs/lake/review-decisions";
   await respond(200, {last_entry:"initial", entries:[]}, endpoint);
   const field = elements.get("disclosure-field"), answer = elements.get("disclosure-judgement");
+  assert.equal(dialog.open, true);
+  dialog.close = () => { dialog.open = false; };
+  location.hash = "#research/lake/overview";
+  route();
+  assert.equal(dialog.open, false);
+  while (requests.length) {
+    const path = requests[0].path;
+    await respond(200, path.endsWith("/bundle") ? {bundle: {state:"running"}, research: {kind:"question"}} : {}, path);
+  }
+  dialog.showModal();
   assert.equal(field.value, "description");
   assert.match(elements.get("disclosure-statement-hint").textContent, /only once the recorded searches and screening are complete/);
   field.value = "materials:code";
