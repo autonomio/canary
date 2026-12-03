@@ -363,9 +363,46 @@ current decisions disagree among those awaiting screening. `method` gives
 the selection method requested and the one the research session recorded, `ended_by` as the
 session recorded it (`complete`, `access`, `time`, `budget` or `paper_target`), any stop the
 runtime recorded (`interrupted`: `budget` or `time`) and how many usage stops the session
-resumed after (`budget_stops`). The **Record flow** section says what remained at that point. The
-dashboard draws the flow above the appendix, and the **Record flow** section states the same
-counts and each search cut-off.
+resumed after (`budget_stops`). The **Record flow** section says what remained at that point. `table` lists every stage's rows (stage, label, value and whether the row is a side box), and
+both the dashboard diagram and the **Record flow** section are drawn from it, so they agree at
+each stage. `template` names the PRISMA 2020 flow diagram used: for a new or an updated review
+with searches of databases and registers (`sources` counts each; ClinicalTrials.gov and OSF
+are registers, other sources databases). In an updated review, a run that continues an earlier
+one, `update` splits the included reports and studies into those from the earlier review and
+those newly found; the study split is null while the distinct-study count is unknown. A source
+kind is counted once any of its sources reported a match count, zero included. `differences` lists stages whose counts do not reconcile, such as more
+screening decisions than unique records; while any remain, `final` is false and the flow is
+shown as a draft.
+
+The appendix's `reports` field keeps each report Canary read apart from its database record
+and its study. For each report it gives the database record, the copy read (its address, the
+record location it matches with that location's version and host, or that it matches none of
+them, and the hashes of its file and text), the studies the report was matched to with each
+match's status and basis, and, for a trial registry record, the registry's recruitment status.
+**Reports and studies** lists the same, and names registry studies still under way. Each
+quotation under **Claims and supporting passages** carries `document`, naming the copy it was
+read from.
+
+The appendix's `studies` field gives each study with every report matched to it: the report's
+kind (registration, protocol, interim, primary, follow-up, secondary analysis or other), the
+match status (confirmed, uncertain or disputed), its basis and the quoted passages. What a study
+shares with another, such as participants or a dataset, is listed apart from the reports that
+identify it. Investigations saved before 0.10.0 have no report kind; Canary still reads,
+resumes and corrects them, and the appendix says the kind is not stated. A decision with subject ID `study-match:W123` records a person's resolution: its
+judgement names the study the report belongs to, or `separate` to split it into its own study,
+and its reason is kept. The current resolution is applied when the appendix is read, the report's
+match becomes confirmed, and the study notes who resolved it, when, why and what the match was
+before. Disagreeing current resolutions mark the match disputed.
+
+`study_count` gives the number of distinct studies behind the included reports (those whose
+full-text decision is core or supporting), or `null` with the reasons when any included report is
+not linked to a study, is linked to more than one, or has a disputed match without a recorded
+resolution. An uncertain match still counts, and `uncertain` lists each one beside the count. It is
+recomputed whenever the appendix is read, so a recorded resolution updates it,
+and **Distinct studies** heads **Reports and studies**. The bundle's
+`research.coverage.independent_study_count` uses the same rule on the saved studies and every
+core or supporting full-text decision, admitted or not: a number when every match is settled,
+otherwise `null`, as before.
 
 **Reviewer roles** names who or what screened the records, checked the full reports,
 extracted data and assessed bias, and whether anyone tried to confirm missing data with

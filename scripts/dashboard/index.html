@@ -2064,13 +2064,16 @@
         } catch {
           address = null;
         }
+        if (/^[0-9a-f]{64}$/.test(value))
+          return `<details class="methods-url"><summary>${esc(value.slice(0, 12))}…</summary><code>${esc(value)}</code></details>`;
         if (!address) return methodsStampHtml(value);
         return `<details class="methods-url"><summary>${esc(address.host + address.pathname)}</summary><code>${esc(value)}</code></details>`;
       }
 
       function methodsTextHtml(text) {
         const lines = String(text ?? "").split("\n").filter(line => line.trim());
-        if (lines.filter(line => METHODS_FIELD.test(line)).length < 2)
+        const fieldCount = lines.filter(line => METHODS_FIELD.test(line)).length;
+        if (fieldCount < 2 && (fieldCount === 0 || fieldCount === lines.length))
           return lines.map(line => `<p class="review-prose">${methodsStampHtml(line)}</p>`).join("");
         const html = [];
         let fields = [];
@@ -2092,32 +2095,17 @@
       }
 
       function flowHtml(flow) {
-        if (!flow) return "";
-        const count = (value, partial) => value == null ? "not recorded" : (partial ? "at least " : "") + value;
-        const found = flow.identification, screened = flow.screening, sought = flow.retrieval, read = flow.eligibility;
-        const deciders = { person: "people", software: "software alone", session: "the research session" };
-        const by = Object.entries(screened.excluded_by || {}).map(([who, n]) => `${n} by ${deciders[who] || who}`).join(", ");
-        const box = lines => `<div>${lines.filter(Boolean).map(([label, value]) =>
-          `<p><span>${esc(label)}</span> <strong>${esc(String(value))}</strong></p>`).join("")}</div>`;
-        const stage = (name, main, side) => `<li><h4>${esc(name)}</h4>${box(main)}${box(side)}</li>`;
-        const studies = flow.studies;
-        return `<section class="record-flow" aria-label="Record flow"><h3>Record flow</h3><ol>${[
-          stage("Identification", [["Matches reported by the sources", count(found.matched, found.matched_partial)],
-            ["Records fetched", count(found.retrieved, found.retrieved_partial)]],
-            [["Never fetched", found.not_fetched == null ? "not known"
-              : ({ lower: "at least ", upper: "at most " }[found.not_fetched_bound] || "") + found.not_fetched],
-             ["Duplicates removed", count(found.duplicates, found.retrieved_partial)]]),
-          stage("Screening", [["Unique records", count(found.unique)], ["Screened", screened.screened]],
-            [["Excluded", screened.excluded + (by ? ` (${by})` : "")], ["Awaiting screening", screened.awaiting],
-             screened.disagreeing ? ["With disagreeing decisions", screened.disagreeing] : null]),
-          stage("Retrieval", [["Reports sought", sought.sought]],
-            [["Not retrieved", sought.not_retrieved], ["Awaiting retrieval or review", sought.awaiting],
-             sought.without_decision ? ["Fetched without a screening decision", sought.without_decision] : null]),
-          stage("Eligibility", [["Reports assessed", read.assessed]],
-            [["Excluded after full-text review", read.excluded], read.undecided ? ["Assessed without a decision", read.undecided] : null]),
-          stage("Included", [["Reports", read.included]],
-            [["Core evidence studies", studies.core], ["Background studies", studies.background]]),
-        ].join("")}</ol></section>`;
+        if (!flow?.table?.length) return "";
+        const box = rows => `<div>${rows.map(row =>
+          `<p><span>${esc(row.label)}</span> <strong>${esc(row.value)}</strong></p>`).join("")}</div>`;
+        const stages = [...new Set(flow.table.map(row => row.stage))].map(stage => {
+          const rows = flow.table.filter(row => row.stage === stage);
+          return `<li><h4>${esc(stage)}</h4>${box(rows.filter(row => !row.side))}${box(rows.filter(row => row.side))}</li>`;
+        });
+        const draft = flow.differences?.length
+          ? `<p class="record-flow-draft" role="status">Draft: ${flow.differences.map(esc).join(" ")}</p>` : "";
+        return `<section class="record-flow" aria-label="Record flow"><h3>Record flow</h3>`
+          + `${flow.template ? `<p class="hint">${esc(flow.template)}</p>` : ""}${draft}<ol>${stages.join("")}</ol></section>`;
       }
 
       function methodsSectionHtml(section, key) {
@@ -2129,7 +2117,7 @@
             : row.url && /^https:\/\//i.test(row.url)
             ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">Read the evaluation</a>` : "";
           const passages = (row.passages || []).map(p =>
-            `<blockquote>${esc(p.text)}<footer>${esc(p.source)}${p.warning ? ` · ${esc(p.warning)}` : ""}</footer></blockquote>`).join("");
+            `<blockquote>${esc(p.text)}<footer>${esc(p.source)}${p.document ? ` · ${esc(p.document)}` : ""}${p.warning ? ` · ${esc(p.warning)}` : ""}</footer></blockquote>`).join("");
           groups.get(row.label).push(`${methodsTextHtml(row.text)}${evaluation}${passages}`);
         }
         const labels = [...groups.keys()];

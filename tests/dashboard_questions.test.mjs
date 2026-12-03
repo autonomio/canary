@@ -532,11 +532,11 @@ test("methods appendix shows the saved claim beside its quotation", async () => 
   route();
   await respond(200, {question:"Lake water", sections:[{title:"Claims and supporting passages",
     entries:[{label:"C1", text:"Recorded claim", passages:[{source:"p1", text:"First quotation", warning:"Unverified <quotation>"},
-      {source:"p2", text:"A <measurement>"}]}]}]},
+      {source:"p2", text:"A <measurement>", document:"W1, accepted manuscript in Europe PMC, read from europepmc.org/a"}]}]}]},
     "/api/runs/lake/prisma/methods");
   assert.doesNotMatch(elements.get("checklist-content").innerHTML, /Lake water/);
   assert.match(elements.get("checklist-content").innerHTML, /First quotation<footer>p1 · Unverified &lt;quotation&gt;<\/footer>/);
-  assert.match(elements.get("checklist-content").innerHTML, /A &lt;measurement&gt;<footer>p2<\/footer>/);
+  assert.match(elements.get("checklist-content").innerHTML, /A &lt;measurement&gt;<footer>p2 · W1, accepted manuscript in Europe PMC, read from europepmc.org\/a<\/footer>/);
   assert.equal(elements.get("prisma-methods").attrs["aria-current"], "page");
   location.hash = elements.get("prisma-checklist").href;
   route();
@@ -581,27 +581,40 @@ test("methods search entries list their fields and fold the submitted request", 
   assert.match(html, /<p class="review-prose">Only one source: OpenAlex<\/p>/);
 });
 
-test("methods appendix draws the record flow from the saved counts", async () => {
+test("methods report and study entries fold file hashes and lay out a one-report study as a field", async () => {
   const { elements, respond, location, route } = openQuestions();
   await respond(200, { runs });
   location.hash = "#research/lake/methods";
   route();
+  const hash = "6580e518b7dcd23d03ca47310bf6bdcc4dee7bf8525b3b2ed8699a79b9d1d007";
+  await respond(200, {question:"Lake water", sections:[{title:"Reports and studies", entries:[
+    {label:"W1 · report read", text:`Database record: https://openalex.org/W1\nFile SHA-256: ${hash}`},
+    {label:"S2 · study", text:"Ortiz 2021 sprint study\nReport W3 (primary report): match confirmed. Single report."}]}]},
+    "/api/runs/lake/prisma/methods");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, new RegExp(`<dt>File SHA-256</dt><dd><details class="methods-url"><summary>6580e518b7dc…</summary><code>${hash}</code></details></dd>`));
+  assert.match(html, /<p class="review-prose">Ortiz 2021 sprint study<\/p><dl class="study-fields methods-fields"><dt>Report W3 \(primary report\)<\/dt><dd>match confirmed. Single report.<\/dd><\/dl>/);
+});
+
+test("methods appendix draws the record flow from the same table as the appendix text", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/methods";
+  route();
+  const row = (stage, label, value, side = false) => ({stage, label, value, side});
   await respond(200, {question:"Lake water", sections:[], flow:{
-    identification:{matched:20, matched_partial:false, retrieved:12, retrieved_partial:true, not_fetched:8, not_fetched_bound:"upper", duplicates:2, unique:10},
-    screening:{screened:9, excluded:5, excluded_by:{person:3, software:2}, awaiting:1, deferred:0, disagreeing:1},
-    retrieval:{sought:4, not_retrieved:1, awaiting:0, without_decision:1},
-    eligibility:{assessed:3, excluded:1, undecided:0, included:2},
-    studies:{core:1, core_reports:1, background:1, background_reports:1}, cutoffs:[]}}, "/api/runs/lake/prisma/methods");
+    template:"PRISMA 2020 flow diagram for updated reviews which included searches of databases and registers only",
+    differences:["10 records were screened or await screening, but 11 unique records were fetched."],
+    table:[row("Identification", "Records fetched", "at least 12"), row("Identification", "Matches never fetched", "at most 8", true),
+      row("Screening", "Excluded at screening", "5 (3 by people; 2 by software alone)", true),
+      row("Included", "Newly found studies", "1")]}}, "/api/runs/lake/prisma/methods");
   const html = elements.get("checklist-content").innerHTML;
   assert.match(html, /<section class="record-flow" aria-label="Record flow">/);
-  assert.match(html, /Records fetched<\/span> <strong>at least 12<\/strong>/);
-  assert.match(html, /Never fetched<\/span> <strong>at most 8<\/strong>/);
-  assert.match(html, /Duplicates removed<\/span> <strong>at least 2<\/strong>/);
-  assert.match(html, /Excluded<\/span> <strong>5 \(3 by people, 2 by software alone\)<\/strong>/);
-  assert.match(html, /Awaiting screening<\/span> <strong>1<\/strong>/);
-  assert.match(html, /With disagreeing decisions<\/span> <strong>1<\/strong>/);
-  assert.match(html, /Fetched without a screening decision<\/span> <strong>1<\/strong>/);
-  assert.doesNotMatch(html, /Assessed without a decision/);
+  assert.match(html, /flow diagram for updated reviews/);
+  assert.match(html, /role="status">Draft: 10 records were screened or await screening, but 11 unique records were fetched.<\/p>/);
+  assert.match(html, /<h4>Identification<\/h4><div><p><span>Records fetched<\/span> <strong>at least 12<\/strong><\/p><\/div><div><p><span>Matches never fetched<\/span> <strong>at most 8<\/strong>/);
+  assert.match(html, /Excluded at screening<\/span> <strong>5 \(3 by people; 2 by software alone\)<\/strong>/);
+  assert.match(html, /Newly found studies<\/span> <strong>1<\/strong>/);
 });
 
 test("methods appendix without a saved flow draws no diagram", async () => {

@@ -1336,7 +1336,7 @@ def _research_omission(saved, response):
 
 
 def _complete_research(result_path, output_path, shape):
-    validator = Draft202012Validator(shape)
+    validator = Draft202012Validator(protocol.saved_schema(shape))
     saved, saved_problem = _read_research_output(result_path, validator)
     response, response_problem = _read_research_output(output_path, validator)
     if response_problem:
@@ -1406,7 +1406,7 @@ def _accept_completion(completion_path, result_path, output_path, relative, shap
         saved = json.loads(data.decode("utf-8"))
     except ValueError:
         return dict(state, problem=f"{relative} is not valid JSON")
-    errors = sorted(Draft202012Validator(shape).iter_errors(saved),
+    errors = sorted(Draft202012Validator(protocol.saved_schema(shape)).iter_errors(saved),
                     key=lambda error: list(error.absolute_path)) if validate else []
     if errors:
         where = "/".join(str(part) for part in errors[0].absolute_path) or "the top level"

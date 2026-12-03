@@ -12,6 +12,10 @@ def decision(identifier, judgement, **fields):
     return dict(work_id=identifier, decision=judgement, reason=judgement + ' on the abstract.', **fields)
 
 
+def stage(counts, label):
+    return next(e['text'] for e in methods.flow_entries(counts) if e['label'] == label)
+
+
 def workspace_with_records(tmp_path):
     with CandidateIndex(tmp_path) as index:
         index.add_page([work(f'W{n}') for n in range(1, 7)], 'q1', 1)
@@ -118,8 +122,8 @@ def test_disagreeing_current_decisions_leave_the_record_without_a_final_decision
     assert final['disagreeing'] == ['exclude by A. Lee, screener (self-declared)', 'include by B. Ortiz, screener (self-declared)']
     counts = record_flow.flow([], appendix['records'])['screening']
     assert (counts['awaiting'], counts['disagreeing']) == (4, 1)
-    assert 'Awaiting screening: 4 (1 deferred and 1 with disagreeing decisions)' in methods.flow_entries(
-        record_flow.flow([], appendix['records']))[1]['text']
+    assert 'Awaiting screening: 4 (1 deferred and 1 with disagreeing decisions)' in stage(
+        record_flow.flow([], appendix['records']), 'Screening')
     text = appendix['sections'][0]['entries'][0]['text']
     assert 'Final decision:' not in text and text.endswith('No final decision: the current decisions disagree '
                                                           '(exclude by A. Lee, screener (self-declared); include by B. Ortiz, screener (self-declared)).')
@@ -219,7 +223,7 @@ def test_never_fetched_is_bounded_by_whichever_count_is_incomplete():
             dict(attempted=True, query_id='q2', source='openalex', search='pond', matched=None)]
     found = record_flow.flow(rows[:1], dict(accounted, retrieved_partial=True))['identification']
     assert (found['not_fetched'], found['not_fetched_bound'], found['duplicates']) == (8, 'upper', 2)
-    assert 'Matches never fetched: at most 8' in methods.flow_entries(record_flow.flow(rows[:1], dict(accounted, retrieved_partial=True)))[0]['text']
+    assert 'Matches never fetched: at most 8' in stage(record_flow.flow(rows[:1], dict(accounted, retrieved_partial=True)), 'Identification')
     assert record_flow.flow(rows, accounted)['identification']['not_fetched_bound'] == 'lower'
     both = record_flow.flow(rows, dict(accounted, retrieved_partial=True))['identification']
     assert (both['not_fetched'], both['not_fetched_bound']) == (None, 'unknown')
@@ -300,7 +304,7 @@ def test_retrieval_attempts_count_whatever_the_screening_state(tmp_path):
     assert {row['id'] for row in accounted['not_retrieved']} == {'W2', 'W3', 'W4'}
     assert counts['retrieval'] == dict(sought=5, not_retrieved=3, awaiting=2, without_decision=2)
     assert (counts['screening']['excluded'], counts['screening']['awaiting']) == (1, 3)
-    assert 'Fetched without a recorded screening decision: 2' in methods.flow_entries(counts)[2]['text']
+    assert 'Fetched without a recorded screening decision: 2' in stage(counts, 'Retrieval')
 
 
 def full_report(identifier, subject, judgement, reason='Read the methods.', status='accepted', name='A. Lee'):
@@ -351,3 +355,65 @@ def test_a_damaged_index_row_or_selection_file_does_not_lose_the_rest(tmp_path):
     assert records['W1']['found_in'] and records['W2']['found_in'] == []
     (tmp_path / 'selection.json').write_text('{"decisions": [')
     assert stamp(tmp_path) == 0
+
+
+def test_the_flow_text_and_diagram_share_one_table_and_an_update_separates_earlier_from_new(tmp_path):
+    selection = workspace_with_records(tmp_path)
+    (tmp_path / 'run.json').write_text(json.dumps(dict(research_state=dict(continue_research=True))))
+    (tmp_path / 'research-state.json').write_text(json.dumps(dict(reviewed_papers=[
+        dict(work_id='W1', eligibility='core', related_study_ids=['S1']), dict(work_id='W9', eligibility='irrelevant')])))
+    reviewed = [dict(work_id='W1', eligibility='core', related_study_ids=['S1']),
+                dict(work_id='W2', eligibility='supporting', related_study_ids=['S2'])]
+    graph = dict(studies=[dict(id='S1', reports=[dict(reference_id='W1', kind='primary', status='confirmed')]),
+                          dict(id='S2', reports=[dict(reference_id='W2', kind='primary', status='confirmed')])])
+    appendix = methods.with_history(methods.report(dict(answer=graph, paper_selection=dict(selection=selection, reviewed_papers=reviewed)),
+                                                   tmp_path), [])
+    counts = appendix['flow']
+    assert counts['template'].startswith('PRISMA 2020 flow diagram for updated reviews')
+    assert counts['update'] == dict(earlier_reports=1, new_reports=1, earlier_studies=1, new_studies=1)
+    assert counts['final'] and counts['differences'] == []
+    text = {e['label']: e['text'] for s in appendix['sections'] if s['title'] == 'Record flow' for e in s['entries']}
+    for row in counts['table']:
+        assert f"{row['label']}: {row['value']}" in text[row['stage']].splitlines()
+    assert 'Distinct studies: 2' in text['Included'] and 'Newly found studies: 1' in text['Included']
+    assert 'Not final' not in text
+    graph['studies'][1]['reports'][0]['status'] = 'disputed'
+    unsettled = methods.with_history(methods.report(dict(answer=graph, paper_selection=dict(selection=selection, reviewed_papers=reviewed)),
+                                                    tmp_path), [])['flow']
+    assert unsettled['update'] == dict(earlier_reports=1, new_reports=1, earlier_studies=None, new_studies=None)
+    assert {r['label']: r['value'] for r in unsettled['table'] if r['stage'] == 'Included'} == {
+        'Reports included': '2', 'Distinct studies': 'not known', 'Reports from the earlier review': '1',
+        'Newly found reports': '1', 'Studies from the earlier review': 'not known', 'Newly found studies': 'not known'}
+
+
+def test_a_searched_register_with_no_matches_is_shown_beside_the_databases():
+    rows = [dict(query_id='q1', source='openalex', search='s', attempted=True, matched=12),
+            dict(query_id='q1', source='clinicaltrials', search='s', attempted=True, matched=0)]
+    ledger_ = dict(retrieved=0, unique=0, retrieved_partial=False, records=[], unscreened=[])
+    counts = record_flow.flow(rows, ledger_)
+    assert counts['sources'] == dict(databases=12, registers=0)
+    assert [r['label'] for r in counts['table'] if r['stage'] == 'Identification'][1:3] == ['From databases', 'From registers']
+    assert record_flow.flow(rows[:1], ledger_)['sources'] == dict(databases=12, registers=None)
+
+
+def test_a_damaged_earlier_research_state_is_read_as_far_as_it_goes(tmp_path):
+    (tmp_path / 'run.json').write_text(json.dumps(dict(research_state=['continue_research'])))
+    assert record_flow.previous(tmp_path) is None
+    (tmp_path / 'run.json').write_text(json.dumps(dict(research_state=dict(continue_research=True))))
+    (tmp_path / 'research-state.json').write_text(json.dumps(dict(reviewed_papers=[
+        dict(work_id='W1', eligibility='core', related_study_ids='S1'),
+        dict(work_id='W2', eligibility='supporting', related_study_ids=['S2', 7]), 'not a row'])))
+    assert record_flow.previous(tmp_path) == dict(reports=['W1', 'W2'], studies=['S2'])
+    (tmp_path / 'research-state.json').write_text('{"reviewed_papers": [')
+    assert record_flow.previous(tmp_path) is None
+
+
+def test_an_unexplained_difference_between_stages_keeps_the_flow_a_draft(tmp_path):
+    selection = workspace_with_records(tmp_path)
+    selection['decisions'].append(decision('W99', 'exclude'))
+    counts = record_flow.flow([], ledger(tmp_path, selection, [], 8))
+    assert counts['template'].startswith('PRISMA 2020 flow diagram for new reviews') and counts['update'] is None
+    assert counts['differences'] == ['7 records were screened or await screening, but 6 unique records were fetched.']
+    assert not counts['final']
+    assert stage(counts, 'Not final') == ('The stages disagree, so this flow is a draft:\n'
+                                          '7 records were screened or await screening, but 6 unique records were fetched.')

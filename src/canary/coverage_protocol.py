@@ -201,18 +201,41 @@ def published_question_plan(plan):
 
 
 def _studies_schema(field):
-    from .study_table import CHARACTERISTICS, MATCHES, SUBJECTS
+    from .study_table import CHARACTERISTICS, MATCHES, REPORT_KINDS, SUBJECTS
     optional = {"anyOf": [field, {"type": "null"}]}
     evidence = {"status": enum(*MATCHES), "basis": S, "passage_ids": SS}
     return arr(obj({
         "id": S, "citation": S, "subject": enum(*SUBJECTS),
         "subject_count": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-        "reports": arr(obj({"reference_id": S, **evidence})),
+        "reports": arr(obj({"reference_id": S, "kind": enum(*REPORT_KINDS), **evidence})),
         "characteristics": obj({name: optional for name in CHARACTERISTICS}),
         "groups": arr(obj({"id": S, "description": optional, "sample_size": optional})),
         "planned_variables": arr(obj({"name": S, "value": optional})),
         "shared_with": arr(obj({"study_id": S, "shares": enum(*SUBJECTS[:-1]), **evidence})),
     }))
+
+
+def saved_schema(shape):
+    """The schema for reading saved output: a study report may omit its kind, as output saved before 0.10.0 does.
+
+    Sessions are still given the strict schema, so new output names each report's kind."""
+    from copy import deepcopy
+    from .study_table import REPORT_KINDS
+    result = deepcopy(shape)
+    nodes = [result]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, list):
+            nodes.extend(node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        properties = node.get("properties")
+        if isinstance(properties, dict) and "reference_id" in properties \
+                and (properties.get("kind") or {}).get("enum") == list(REPORT_KINDS):
+            node["required"] = [name for name in node.get("required", []) if name != "kind"]
+        nodes.extend(node.values())
+    return result
 
 
 AVAILABILITY = ("reported", "not_measured", "measured_not_reported", "unclear")
@@ -536,7 +559,7 @@ If fewer than {minimum_papers} remain, edit question-plan-draft.json with target
 A timeout or inaccessible copy alone does not prove topic scarcity. The target is not {minimum_papers} independent trials: role/family accounting is essential.
 5. Save investigation.json conforming to investigation-schema.json. That saved file is your final research result.
 Claims -> evidence -> canonical passages -> references; executive prose links claims. Study-result fields each cite actual supporting passages or are null.
-Record one studies entry per underlying study and list each of its reports: registrations, interim reports and follow-ups that describe the same participants, specimens, experiments or datasets. Use these study IDs as related_study_ids in reviewed-papers.json; every included report belongs to a study. Mark each report match confirmed, uncertain or disputed and give its basis and passages. Record subjects that separate studies share in shared_with, with the same status, basis and passages. Each characteristic, group and planned variable cites passages from the study's own reports or is null when unreported. List every other_variables entry from question-plan.json in planned_variables. subject_count is the number of distinct subjects the study reports, or null.
+Record one studies entry per underlying study and list each of its reports: registrations, interim reports and follow-ups that describe the same participants, specimens, experiments or datasets. Use these study IDs as related_study_ids in reviewed-papers.json; every included report belongs to a study. Give each report its kind: registration, protocol, interim, primary, follow_up, secondary_analysis or other. Mark each report match confirmed, uncertain or disputed and give its basis: the registration number, authors, sites, dates, sample or dataset the reports share, and the passages that show it. Record subjects that separate studies share in shared_with, with the same status, basis and passages. Each characteristic, group and planned variable cites passages from the study's own reports or is null when unreported. List every other_variables entry from question-plan.json in planned_variables. subject_count is the number of distinct subjects the study reports, or null.
 Give each study result its study_id. For a planned outcome, set outcome to that outcome's name exactly as the latest version in review-protocol.json gives it; Canary links the name to the outcome and protocol version. Record outcome_result: time point, effect measure, each group's value and denominator, the effect estimate and its precision as reported, and which group a larger value favours (group_id null when neither). Use the protocol's unit, time point and effect measure for that outcome; if the study reports a different one, record what the study reports. In protocol_agreement, state whether the study's time point and effect measure are the same as the protocol's, differ, or are not reported, and explain any difference. Record the unit as a unit only, such as MPa. Leave outcome and outcome_result null for a result outside the planned outcomes.
 Mark each outcome value reported when the study states it, or calculated when you derived it. For a calculated value, record each published input with its unit and passages, the formula over the input names using + - * / ** and sqrt, log, log10, exp or abs, and every assumption. Give the value to the precision you report; Canary re-runs the formula and lists values it cannot reproduce.
 Record an outcome_result for every planned outcome in every study. Set availability.status to reported when the study gives the result, not_measured when the study did not measure the outcome, measured_not_reported when it measured the outcome but gives no result, or unclear when the reports do not settle which applies; give the basis and the passages that establish it. Keep a result stated in words in qualitative, in the study's terms; leave values null rather than inventing numbers.

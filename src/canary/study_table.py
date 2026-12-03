@@ -3,6 +3,7 @@ from collections import Counter
 
 SUBJECTS = ('participants', 'specimens', 'experiments', 'datasets', 'other')
 MATCHES = ('confirmed', 'uncertain', 'disputed')
+REPORT_KINDS = ('registration', 'protocol', 'interim', 'primary', 'follow_up', 'secondary_analysis', 'other')
 CHARACTERISTICS = ('design', 'setting', 'population', 'sample_size', 'follow_up', 'funding')
 
 
@@ -367,6 +368,31 @@ def summary(studies):
                          'total': None if reasons else sum(study['subject_count'] for study in members)})
     reports = {r.get('reference_id') for study in studies for r in _rows(study.get('reports'))}
     return {'studies': len(studies), 'reports': len(reports), 'subjects': subjects}
+
+
+def distinct(memberships, included):
+    """Count the distinct studies behind the included reports, or give the reasons the count is unknown.
+
+    memberships maps each study ID to its (report ID, match status) pairs. An uncertain match still counts, and is
+    listed so the count is not read as settled."""
+    homes = {}
+    for study, reports in memberships.items():
+        for reference, status in reports:
+            homes.setdefault(reference, []).append((study, status))
+    reasons = []
+    for reference in sorted(included, key=str):
+        places = homes.get(reference, [])
+        if not places:
+            reasons.append(f"Report {reference} is not linked to a study.")
+        elif len({study for study, _ in places}) > 1:
+            reasons.append(f"Report {reference} is linked to more than one study: {', '.join(sorted({str(s) for s, _ in places}))}.")
+        reasons.extend(f"The match of report {reference} to study {study} is disputed and has no recorded resolution."
+                       for study, status in places if status == 'disputed')
+    counted = {study for reference in included for study, _ in homes.get(reference, [])}
+    uncertain = [f"The match of report {reference} to study {study} is uncertain."
+                 for reference in sorted(included, key=str) for study, status in homes.get(reference, []) if status == 'uncertain']
+    return {'count': None if reasons else len(counted), 'included_reports': len(included), 'reasons': reasons,
+            'uncertain': uncertain}
 
 
 def document_versions(reference_ids, references):

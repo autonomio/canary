@@ -10,9 +10,9 @@ def field(*passage_ids):
 
 def study(**changes):
     record = {'id': 'S1', 'citation': 'Rivera 2020; Rivera 2022', 'subject': 'participants', 'subject_count': 40,
-              'reports': [{'reference_id': 'R1', 'status': 'confirmed', 'basis': 'Same trial registration.',
+              'reports': [{'reference_id': 'R1', 'kind': 'primary', 'status': 'confirmed', 'basis': 'Same trial registration.',
                            'passage_ids': ['R1-p1']},
-                          {'reference_id': 'R2', 'status': 'uncertain', 'basis': 'Same site and enrolment years.',
+                          {'reference_id': 'R2', 'kind': 'follow_up', 'status': 'uncertain', 'basis': 'Same site and enrolment years.',
                            'passage_ids': ['R2-p1']}],
               'characteristics': {'design': field('R1-p1'), 'setting': None, 'population': field('R2-p1'),
                                   'sample_size': field('R1-p1'), 'follow_up': field('R2-p1'), 'funding': None},

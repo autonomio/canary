@@ -8,11 +8,13 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
-from .record_flow import Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record
+from .record_flow import BOUNDS, Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record, waiting
+from .report_links import Member, Report, Shared, Study, StudyLink, describe, reports as linked_reports, studies as linked_studies
 
 
 class _PassageWarning(TypedDict, total=False):
     warning: str
+    document: str
 
 
 class Passage(_PassageWarning):
@@ -37,6 +39,9 @@ class _ProtocolRecord(TypedDict, total=False):
     protocol_versions: list[dict]
     records: Ledger
     flow: Flow
+    reports: dict[str, Report]
+    studies: dict[str, Study]
+    study_count: 'StudyCount'
 
 
 class Appendix(_ProtocolRecord):
@@ -248,9 +253,6 @@ def outcome_entries(accounted: Ledger) -> list[Entry]:
     return result
 
 
-DECIDERS = {'person': 'people', 'software': 'software alone', 'session': 'the research session'}
-
-
 METHODS = {'coverage-guided': 'coverage-guided selection', 'citation-guided': 'coverage-guided selection with citation leads',
            'screen-all': 'screen every retrieved record', 'coverage': 'coverage-guided selection',
            'citation_graph': 'citation-guided selection', 'screen_all': 'screen every retrieved record'}
@@ -259,37 +261,17 @@ ENDINGS = {'complete': 'Every record that could be screened was screened.',
            'time': 'Work ended at its time limit.',
            'budget': 'Work stopped when model usage ran out. The session can be resumed from its saved position.',
            'paper_target': 'Work ended when the paper target was reached.'}
-BOUNDS = {'exact': '{}', 'lower': 'at least {}', 'upper': 'at most {}', 'unknown': 'not known'}
-
-
-def _bound(value: int | None, partial: bool) -> str:
-    return 'not recorded' if value is None else f'at least {value}' if partial else str(value)
 
 
 def flow_entries(counts: Flow) -> list[Entry]:
     """Describe each stage of the record flow and each search's cut-off."""
-    found, screened, sought, assessed = counts['identification'], counts['screening'], counts['retrieval'], counts['eligibility']
-    waiting = [text for number, text in ((screened['deferred'], f"{screened['deferred']} deferred"),
-                                         (screened['disagreeing'], f"{screened['disagreeing']} with disagreeing decisions")) if number]
-    excluded_by = '; '.join(f"{number} by {DECIDERS.get(key, key)}" for key, number in screened['excluded_by'].items())
-    result = [
-        entry('Identification', '\n'.join([
-            f"Matches reported by the sources: {_bound(found['matched'], found['matched_partial'])}",
-            f"Records fetched: {_bound(found['retrieved'], found['retrieved_partial'])}",
-            f"Matches never fetched: {BOUNDS[found['not_fetched_bound']].format(found['not_fetched'])}",
-            f"Duplicates removed: {_bound(found['duplicates'], found['retrieved_partial'])}",
-            f"Unique records: {_bound(found['unique'], False)}"])),
-        entry('Screening', '\n'.join([
-            f"Records screened: {screened['screened']}",
-            f"Excluded at screening: {screened['excluded']}" + (f" ({excluded_by})" if excluded_by else ''),
-            f"Awaiting screening: {screened['awaiting']}" + (f" ({_listed(waiting)})" if waiting else '')])),
-        entry('Retrieval', '\n'.join([
-            f"Reports sought: {sought['sought']}", f"Not retrieved: {sought['not_retrieved']}",
-            f"Awaiting retrieval or full-text review: {sought['awaiting']}"]
-            + ([f"Fetched without a recorded screening decision: {sought['without_decision']}"] if sought['without_decision'] else []))),
-        entry('Eligibility', '\n'.join([
-            f"Reports assessed: {assessed['assessed']}", f"Excluded after full-text review: {assessed['excluded']}",
-            f"Assessed without a decision: {assessed['undecided']}", f"Reports included: {assessed['included']}"]))]
+    found, screened, sought = counts['identification'], counts['screening'], counts['retrieval']
+    held = waiting(screened)
+    result = [entry('Flow template', counts['template'])] if counts.get('template') else []
+    if counts.get('differences'):
+        result.append(entry('Not final', 'The stages disagree, so this flow is a draft:\n' + '\n'.join(counts['differences'])))
+    for stage in dict.fromkeys(row['stage'] for row in counts.get('table') or []):
+        result.append(entry(stage, '\n'.join(f"{row['label']}: {row['value']}" for row in counts['table'] if row['stage'] == stage)))
     chosen = counts['method']
     stop = chosen['interrupted'] or chosen['ended_by']
     result.append(entry('Selection method', '\n'.join(filter(None, [
@@ -301,7 +283,7 @@ def flow_entries(counts: Flow) -> list[Entry]:
         ENDINGS.get(stop, f'Recorded as {stop}.' if stop else 'No ending was recorded.'),
         chosen['stopping_reason'],
         f"Remaining: {screened['awaiting']} retrieved records awaiting screening"
-        + (f" ({_listed(waiting)})" if waiting else '')
+        + (f" ({held})" if held else '')
         + f", {sought['awaiting']} reports awaiting retrieval or full-text review"
         + f", {BOUNDS[found['not_fetched_bound']].format(found['not_fetched'])} matches never fetched."]))))
     for cut in counts['cutoffs']:
@@ -314,9 +296,105 @@ def flow_entries(counts: Flow) -> list[Entry]:
     return result
 
 
-def claim_entries(graph: dict) -> list[Entry]:
-    """Pair claims with the passages cited in the saved answer."""
+KINDS = {'registration': 'registration', 'protocol': 'protocol', 'interim': 'interim report', 'primary': 'primary report',
+         'follow_up': 'follow-up', 'secondary_analysis': 'secondary analysis', 'other': 'other report'}
+
+
+class StudyCount(TypedDict):
+    count: int | None
+    included_reports: int
+    reasons: list[str]
+    uncertain: list[str]
+
+
+def study_count(appendix: Appendix) -> StudyCount:
+    """Count the distinct studies behind the included reports, from the current matches and full-text decisions."""
+    from .study_table import distinct
+    studies = appendix.get('studies') or {}
+    memberships = {study['id']: [(m['reference_id'], m['match']) for m in study['reports']] for study in studies.values()}
+    records = (appendix.get('records') or {}).get('records') or []
+    included = {r['id'] for r in records if (r['full_text'] or {}).get('eligibility') in ('core', 'supporting')} if records \
+        else {reference for pairs in memberships.values() for reference, _ in pairs}
+    return StudyCount(**distinct(memberships, included))
+
+
+def count_entry(counted: StudyCount) -> Entry:
+    """State the distinct-study count, or why it is not yet known."""
+    if counted['count'] is None:
+        return entry('Distinct studies', '\n'.join([f"Unknown for {_count(counted['included_reports'], 'included report', 'included reports')}.",
+                                                    *counted['reasons']]))
+    return entry('Distinct studies', '\n'.join([f"{_count(counted['count'], 'study', 'studies')} from "
+                                                f"{_count(counted['included_reports'], 'included report', 'included reports')}.",
+                                                *counted.get('uncertain', [])]))
+
+
+def recount(appendix: Appendix) -> None:
+    """Refresh the distinct-study count after decisions recorded since the appendix was saved."""
+    if 'studies' not in appendix:
+        return
+    appendix['study_count'] = study_count(appendix)
+    for section in appendix['sections']:
+        if section['title'] == 'Reports and studies':
+            section['entries'] = [count_entry(appendix['study_count']),
+                                  *(e for e in section['entries'] if e['label'] != 'Distinct studies')]
+
+
+def _quoted(quotes: list, linked: dict[str, Report] | None) -> list[Passage]:
+    passages = []
+    for quote in quotes:
+        passage = Passage(source=quote['source'], text=quote['text'])
+        read = (linked or {}).get(quote.get('reference_id'))
+        if read is not None:
+            passage['document'] = describe(read['copy'])
+        passages.append(passage)
+    return passages
+
+
+def study_entries(studies: dict[str, Study], linked: dict[str, Report] | None = None) -> list[Entry]:
+    """Give the evidence for each report matched to a study, apart from what studies share with each other."""
+    result = []
+    for study in studies.values():
+        lines = [study['citation']] if study['citation'] else []
+        lines.extend(f"Report {m['reference_id']} ({KINDS.get(m['kind'], 'kind not stated')}): match {m['match'] or 'not stated'}"
+                     + (f". {m['basis']}" if m['basis'] else '') for m in study['reports'])
+        lines.extend(study['resolutions'])
+        result.append(entry(f"{study['id']} · study", '\n'.join(lines) or 'No report is linked to this study.',
+                            [p for m in study['reports'] for p in _quoted(m['passages'], linked)]))
+        result.extend(entry(f"{study['id']} · shares {link['shares'] or 'subjects'} with {link['study_id']}",
+                            f"Status: {link['status'] or 'not stated'}" + (f". {link['basis']}" if link['basis'] else ''),
+                            _quoted(link['passages'], linked))
+                      for link in study['shared_with'])
+    return result
+
+
+def report_entries(linked: dict[str, Report], studies: dict[str, Study] | None = None) -> list[Entry]:
+    """Name each report's database record, the copy read and the studies it was matched to, then each study's evidence."""
+    result = []
+    for identifier, report in linked.items():
+        copy = report['copy']
+        lines = [f"Database record: {copy['record'] or 'not recorded'}", f"Copy read: {describe(copy)}"]
+        if copy['body_sha256']:
+            lines.append(f"File SHA-256: {copy['body_sha256']}")
+        if copy['text_sha256']:
+            lines.append(f"Text SHA-256: {copy['text_sha256']}")
+        lines.extend(f"Study {link['study_id']}: match {link['match'] or 'not stated'}" + (f". {link['basis']}" if link['basis'] else '')
+                     for link in report['studies'])
+        if not report['studies']:
+            lines.append('No study was recorded for this report.')
+        if report['registry_status']:
+            lines.append(f"Registry status: {report['registry_status']}" + (', still under way' if report['ongoing'] else ''))
+        result.append(entry(f'{identifier} · report read', '\n'.join(lines)))
+    registered = [i for i, report in linked.items() if report['registry_status']]
+    if registered:
+        ongoing = [i for i in registered if linked[i]['ongoing']]
+        result.insert(0, entry('Ongoing registry studies', ', '.join(ongoing) + '.' if ongoing else 'None of the registry records reported a study still under way.'))
+    return result + study_entries(studies or {}, linked)
+
+
+def claim_entries(graph: dict, linked: dict[str, Report] | None = None) -> list[Entry]:
+    """Pair claims with the passages cited in the saved answer, and name the copy each passage came from."""
     evidence = {e['id']: e for e in rows(graph.get('evidence')) if e.get('id') and e.get('quote') and not e.get('navigation_id')}
+    owners = {p['id']: p.get('source_id') for p in rows(graph.get('passages')) if isinstance(p.get('id'), str)}
     claims = []
     for claim in rows(graph.get('claims')):
         passages: list[Passage] = []
@@ -326,6 +404,9 @@ def claim_entries(graph: dict) -> list[Entry]:
                 passage = Passage(source=record.get('paragraph_id') or 'Source unknown', text=record['quote'])
                 if record.get('anchored') is False:
                     passage['warning'] = 'Canary could not verify this quotation against the saved source text.'
+                read = (linked or {}).get(owners.get(record.get('paragraph_id')))
+                if read is not None:
+                    passage['document'] = describe(read['copy'])
                 passages.append(passage)
         missing = any(k not in evidence for k in strings(claim.get('evidence_ids')))
         text = claim.get('text') or 'Claim text was not recorded.'
@@ -612,12 +693,8 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
     return result
 
 
-def settle(appendix: Appendix, entries: list[dict]) -> None:
-    """Give each screened record its final decision, naming who made it and any software suggestion behind it."""
+def _history(entries: list[dict]) -> tuple[dict[str, list[dict]], dict[str, str], set[str]]:
     from .review_history import subject_id
-    accounted = appendix.get('records')
-    if not accounted:
-        return
     subjects: dict[str, str] = {}
     replaced: dict[str, str] = {}
     by_subject: dict[str, list[dict]] = {}
@@ -626,6 +703,121 @@ def settle(appendix: Appendix, entries: list[dict]) -> None:
         by_subject.setdefault(subjects[row['id']], []).append(row)
         if row.get('replaces'):
             replaced[row['replaces']] = row['id']
+    return by_subject, replaced, {row['id'] for row in entries if row['decision']['status'] == 'proposed'}
+
+
+def _standing(rows: list[dict], replaced: dict[str, str], proposals: set[str]) -> list[dict]:
+    return [row for row in rows if row['id'] not in proposals and row['decision']['status'] != 'rejected'
+            and not _superseded(row['id'], replaced, proposals)]
+
+
+def match(appendix: Appendix, entries: list[dict]) -> None:
+    """Apply recorded decisions that join a report to a study or split it into its own, keeping the earlier match."""
+    saved = appendix.get('studies')
+    if not saved:
+        return
+    by_subject, replaced, proposals = _history(entries)
+    original = {identifier: Study(study, reports=list(study['reports'])) for identifier, study in saved.items()}
+    changed = False
+    for subject, rows in by_subject.items():
+        if not subject.startswith('study-match:'):
+            continue
+        reference = subject.partition(':')[2]
+        standing = _standing(rows, replaced, proposals)
+        if not standing:
+            continue
+        members = [(study, member) for study in saved.values() for member in study['reports'] if member['reference_id'] == reference]
+        before = '; '.join(f"study {study['id']}, match {member['match'] or 'not stated'}"
+                           + (f" ({member['basis'].rstrip('.')})" if member['basis'] else '') for study, member in members) or 'no study'
+        if len({str(row['decision']['judgement']) for row in standing}) > 1:
+            line = f"Recorded decisions on {reference} disagree: " + '; '.join(
+                f"{row['decision']['judgement']} by {_actor(row['decision'].get('decided_by')) or 'Unknown'}"
+                + (f" ({row['decision']['reason'].rstrip('.')})" if row['decision'].get('reason') else '') for row in standing) + '.'
+            if not members:
+                members = [(saved.setdefault(reference, Study(id=reference, citation=None, subject=None, reports=[], shared_with=[],
+                                                              resolutions=[])),
+                            Member(reference_id=reference, kind=None, match=None, basis=None, passages=[]))]
+                members[0][0]['reports'].append(members[0][1])
+            for study, member in members:
+                member['match'] = 'disputed'
+                study['resolutions'].append(line)
+            changed = True
+            continue
+        row = standing[-1]
+        target = str(row['decision']['judgement'])
+        if target != 'separate' and target not in saved:
+            line = (f"A recorded decision by {_actor(row['decision'].get('decided_by')) or 'Unknown'} joins {reference} to study "
+                    f"{target}, which is not among the recorded studies, so the match stands as recorded. "
+                    f"Reason given: {row['decision']['reason']}")
+            for study, _ in members:
+                study['resolutions'].append(line)
+            changed = changed or bool(members)
+            continue
+        destination = reference if target == 'separate' else target
+        template = members[0][1] if members else Member(reference_id=reference, kind=None, match=None, basis=None, passages=[])
+        for study, _ in members:
+            study['reports'] = [m for m in study['reports'] if m['reference_id'] != reference]
+        study = saved.setdefault(destination, Study(id=destination, citation=None, subject=members[0][0]['subject'] if members else None,
+                                                    reports=[], shared_with=[], resolutions=[]))
+        study['reports'].append(Member(template, match='confirmed', basis=row['decision']['reason']))
+        line = (('Split ' + reference + ' into its own study' if target == 'separate' else f'Joined {reference} to study {destination}')
+                + f" by {_actor(row['decision'].get('decided_by')) or 'Unknown'}, recorded {row['recorded_at']}: {row['decision']['reason']} "
+                + f"Before: {before}.")
+        for affected in {id(s): s for s in [study, *(s for s, _ in members)]}.values():
+            affected['resolutions'].append(line)
+        changed = True
+    if not changed:
+        return
+    homes = {member['reference_id']: study['id'] for study in saved.values() for member in study['reports']}
+    gone = {identifier: {homes.get(m['reference_id']) for m in original[identifier]['reports']} - {None}
+            for identifier, study in saved.items() if not study['reports'] and original.get(identifier, study)['reports']}
+    for identifier, places in gone.items():
+        leaving = saved.pop(identifier)
+        heir = saved.get(next(iter(places))) if len(places) == 1 else None
+        for link in leaving['shared_with']:
+            if heir is None:
+                continue
+            if link['study_id'] == heir['id']:
+                heir['resolutions'].append(f"The {link['shares'] or 'subjects'} {identifier} shared with {heir['id']} are no longer "
+                                           f"a separate link: {identifier}'s reports were joined to {heir['id']}.")
+            elif all(other['study_id'] != link['study_id'] for other in heir['shared_with']):
+                heir['shared_with'].append(link)
+                heir['resolutions'].append(f"The {link['shares'] or 'subjects'} {identifier} shared with {link['study_id']} now belong to "
+                                           f"{heir['id']}, where its reports were joined.")
+    for study in saved.values():
+        kept = []
+        for link in study['shared_with']:
+            if link['study_id'] not in gone:
+                kept.append(link)
+                continue
+            places = gone[link['study_id']]
+            if places == {study['id']}:
+                study['resolutions'].append(f"The {link['shares'] or 'subjects'} shared with {link['study_id']} are no longer a separate "
+                                            f"link: {link['study_id']}'s reports were joined to {study['id']}.")
+            elif len(places) == 1:
+                kept.append(Shared(link, study_id=next(iter(places))))
+                study['resolutions'].append(f"The {link['shares'] or 'subjects'} shared with {link['study_id']} now point to "
+                                            f"{next(iter(places))}, where its reports were joined.")
+            else:
+                kept.append(link)
+                study['resolutions'].append(f"Study {link['study_id']} no longer exists after the recorded resolutions; "
+                                            'its reports went to more than one study.')
+        study['shared_with'] = kept
+    linked = appendix.get('reports') or {}
+    for reference, report in linked.items():
+        report['studies'] = [StudyLink(study_id=study['id'], match=member['match'], basis=member['basis'])
+                             for study in saved.values() for member in study['reports'] if member['reference_id'] == reference]
+    for section in appendix['sections']:
+        if section['title'] == 'Reports and studies':
+            section['entries'] = report_entries(linked, saved)
+
+
+def settle(appendix: Appendix, entries: list[dict]) -> None:
+    """Give each screened record its final decision, naming who made it and any software suggestion behind it."""
+    accounted = appendix.get('records')
+    if not accounted:
+        return
+    by_subject, replaced, _ = _history(entries)
     decided = {i for i in accounted['unscreened'] if 'screening:' + i in by_subject or 'full-report:' + i in by_subject}
     accounted['records'].extend(unscreened_record(i) for i in accounted['unscreened'] if i in decided)
     accounted['unscreened'] = [i for i in accounted['unscreened'] if i not in decided]
@@ -752,8 +944,13 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
                                             f"{actor.get('name', 'Unknown')} · {record['recorded_at']} · {decision['reason']}"))
         appendix['sections'].append(dict(title='Protocol approval', entries=details))
     settle(appendix, entries)
+    match(appendix, entries)
+    recount(appendix)
     if appendix.get('records'):
-        appendix['flow'] = flow(appendix.get('searches') or [], appendix['records'])
+        groups = {study['id']: {m['reference_id'] for m in study['reports']} for study in appendix['studies'].values()} \
+            if 'studies' in appendix else None
+        appendix['flow'] = flow(appendix.get('searches') or [], appendix['records'], groups,
+                                (appendix.get('study_count') or {}).get('count'))
         appendix['sections'].append(dict(title='Record flow', entries=flow_entries(appendix['flow'])))
     roles = recorded_roles(entries)
     if not roles:
@@ -932,9 +1129,11 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
     accounted = ledger(workspace, selection, rows((view.get('paper_selection') or {}).get('reviewed_papers')),
                        sum(row['retrieved'] for row in attempted if type(row['retrieved']) is int) if attempted else None,
                        any(row['retrieved_partial'] or type(row['retrieved']) is not int for row in attempted))
+    linked, grouped = linked_reports(graph), linked_studies(graph)
+    counted = study_count(dict(studies=grouped, records=accounted))
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows,
-                records=accounted,
+                records=accounted, reports=linked, studies=grouped, study_count=counted,
                 sections=([dict(title='Limits of the saved record', entries=missing)] if missing else []) +
                          protocol_sections +
                          [dict(title='Current eligibility' if len(versions) > 1 else 'Eligibility',
@@ -944,7 +1143,8 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                           dict(title='Full-text outcomes', entries=outcome_entries(accounted)),
                           dict(title='Reviewer roles', entries=role_entries(view, selection)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
-                          dict(title='Claims and supporting passages', entries=claim_entries(graph))])
+                          dict(title='Reports and studies', entries=[count_entry(counted), *report_entries(linked, grouped)]),
+                          dict(title='Claims and supporting passages', entries=claim_entries(graph, linked))])
 
 
 def recited(appendix: Appendix, kept: dict | None) -> Appendix:
