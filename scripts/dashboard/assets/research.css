@@ -707,6 +707,7 @@ th, td { padding: 8px; }
 .record-flow h4 { margin: 0; padding-top: .45rem; font: 600 .85rem/1.4 var(--font-ui); color: var(--muted); }
 .record-flow li > div { padding: .45rem .7rem; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--paper); }
 .record-flow li > div:last-child { border-style: dashed; }
+.record-flow li > div:empty { visibility: hidden; }
 .record-flow p { margin: 0; display: flex; justify-content: space-between; gap: .75rem; font-size: 14px; }
 .record-flow p span { color: var(--muted); }
 .record-flow-draft { margin: 0 0 .6rem; color: var(--red); }
