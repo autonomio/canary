@@ -286,7 +286,7 @@ def _continue_corrections(workspace, continuation, reserve, capacity_checkpoint)
     reserve()
 
     # Copy only frozen scientific inputs and the immutable round records needed for validation.
-    files = {'investigation.json', 'question-plan.json', 'review-protocol.json', 'selection.json',
+    files = {'investigation.json', 'investigation-schema.json', 'question-plan.json', 'review-protocol.json', 'selection.json',
              'reviewed-papers.json', 'coverage-map.json', 'scarcity.json', 'additional-sources.json',
              'local-corpus.json', 'references.json', 'citation-leads.json', 'study-table-editions.json',
              'search-progress.json', 'candidates.jsonl', 'audit.json', 'audit-receipt.json'}

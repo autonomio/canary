@@ -1937,7 +1937,7 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
                                          continue_research=continue_research, study_brief=bool(manifest.get("study_brief_supplied")),
                                          citation_graph=bool(manifest.get("citation_graph_requested")),
                                          screen_all=manifest.get("selection_method") == "screen-all"),
-                protocol.investigation_schema(), executable=executable)
+                protocol.run_investigation_schema(workspace), executable=executable)
         check_cancelled()
         wait_for_tools(run_key)
         investigation = read(workspace / "investigation.json")
