@@ -195,6 +195,51 @@ def two_claims(path, rounds=1):
     return payload, manifest, audit
 
 
+def premise_failure_fixture(workspace):
+    _, manifest, _ = two_claims(workspace, rounds=0)
+    raw = engine.read(workspace/'investigation.json')
+    raw['claims'].append(dict(raw['claims'][1], id='C3', text='A separately supported claim.'))
+    raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C1', 'to_claim_id': 'C2', 'kind': 'dependency',
+        'spec': 'structural:moderate:outward', 'reason': 'C2 records C1 as a premise.',
+        'uncertainty': raw['claims'][0]['uncertainty'], 'evidence_ids': ['E1']}]
+    engine.write(workspace/'investigation.json', raw)
+    payload = engine.bind_payload(workspace)
+    audit = audit_for(payload)
+    audit['claim_checks'][0].update(assessment='correction_needed', issue_types=['missing_scope'])
+    check = {'claim_id': 'C2', 'excluded_premise_ids': ['C1'], 'assessment': 'supported',
+             'reason': 'The original source directly supports C2.', 'passage_ids': ['W1-p0001']}
+    return manifest, payload, audit, {'checks': [check]}
+
+
+def test_premise_audit_input_changes_restore_and_export_pre_audit_claims(tmp_path, monkeypatch):
+    manifest, payload, audit, judgment = premise_failure_fixture(tmp_path)
+    selection = tmp_path/'selection.json'
+    source = tmp_path/'texts/W1.txt'
+    saved = {path: path.read_bytes() for path in (selection, source)}
+
+    def scientific(workspace, role, *args, round_index, **kwargs):
+        if round_index == 0:
+            return audit, {}
+        selection.write_text('{}')
+        source.unlink()
+        return judgment, {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    result = correction_runtime.verify(tmp_path, payload, manifest, 'tools', 'synthetic')
+    assert {path: path.read_bytes() for path in saved} == saved
+    stopped = result['verification']['stopped']
+    assert stopped['inputs_restored'] and stopped['changed_inputs'] == ['selection.json', 'texts/W1.txt']
+    assert 'premise_audits' not in result['verification']
+    engine.record_verified_result(tmp_path, result, manifest)
+    engine.write(tmp_path/'run.json', manifest)
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path/'answer.json')
+    assert [claim['id'] for claim in graph['claims']] == ['C3']
+    dependent = next(r for r in graph['withheld_claims'] if r['claim']['id'] == 'C2')
+    assert 'Premise audit discarded because protected scientific inputs changed' in dependent['reason']
+    assert 'selection.json' in dependent['reason'] and 'texts/W1.txt' in dependent['reason']
+
+
 @pytest.mark.parametrize('withheld_premise', [True, False])
 def test_premise_audit_keeps_only_dependents_supported_without_missing_premises(api, tmp_path, monkeypatch, capsys,
                                                                                withheld_premise):

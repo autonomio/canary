@@ -1591,6 +1591,8 @@
         if(r.kind==='question' && r.status==='correcting') return ['running','Correcting findings','The original researcher is reviewing audit findings against the saved sources. A fresh audit follows.'];
         if(r.bundle_missing) return ["attention","Folder missing","The registered research folder is unavailable. Its registry record is preserved."];
         const reason = r.status || "unknown";
+        if(reason==='capacity_paused' && r.capacity_hold?.reason==='premise_audit_interrupted')
+          return ['attention','Premise audit interrupted','The verified answer remains available. Resume to start a fresh premise audit.'];
         if (r.kind === "question" && ["started", "in_progress", "planning", "researching", "reading", "acquiring", "auditing", "correcting"].includes(reason))
           return ["active", "Researching", "The research is in progress. Findings will appear as they become available."];
         const map = {
@@ -4155,7 +4157,9 @@
     const at=s=>{const t=new Date(s);return isNaN(t) ? 'an unrecorded time' : t.toISOString().slice(11,19)+' UTC';}, label=role=>String(role).replace(/_(\d+)$/,(_,n)=>' round '+Number(n));
     const p=row?.capacity_pause, roles=d?.profile?.roles || {};
     const hold=row?.capacity_hold || d?.run?.capacity_hold;
-    const saved=hold ? '<p class="hint">The model capacity wait ended during '+esc(hold.role+(hold.round == null ? '' : ' round '+hold.round))+'. Committed work is saved. Resume to continue on the same native thread.</p>' : '';
+    const saved=hold?.reason==='premise_audit_interrupted'
+      ? `<p role="alert">Premise audit interrupted. ${esc(hold.message || '')} Resume to start a fresh premise audit.</p>`
+      : hold ? '<p class="hint">The model capacity wait ended during '+esc(hold.role+(hold.round == null ? '' : ' round '+hold.round))+'. Committed work is saved. Resume to continue on the same native thread.</p>' : '';
     const live=p ? `<details class="coverage" open data-detail="capacity-pause"><summary>Waiting for model capacity · ${esc(label(p.role))} · resumes ${esc(at(p.resume_at))}</summary>${p.native_error?.message ? `<pre class="search-query">${esc(p.native_error.message)}</pre>` : ''}<p>Native Codex reported the selected model at capacity${p.native_error?.code ? ` (<code>${esc(p.native_error.code)}</code>)` : ''}. Canary paused this role and resumes the same native session on the same model and account. Committed work is kept.</p><p class="hint">This pause ${esc(p.seconds)} s · ${esc(p.paused_seconds)} of ${esc(p.bound_seconds)} s pause bound used. If capacity stays unavailable through the bound, this phase can be resumed on request.</p></details>` : '';
     return saved+live+Object.entries(roles).filter(([,r])=>Array.isArray(r?.capacity_pauses) && r.capacity_pauses.length).map(([role,r])=>{
       const pauses=r.capacity_pauses, paused=Math.round(pauses.reduce((sum,x)=>sum+pauseSeconds(x),0)*1000)/1000;

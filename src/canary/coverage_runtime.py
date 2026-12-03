@@ -1225,11 +1225,16 @@ def refresh_committed_progress(workspace, role, model, effort, thread_id, starte
 CAPACITY_PAUSED = 'capacity_paused'
 
 
-class CapacityExhausted(RuntimeError):
-    def __init__(self, receipt):
+class ScientificPause(RuntimeError):
+    def __init__(self, receipt, message):
         self.receipt = receipt
         self.hold = receipt['capacity_hold']
-        super().__init__('The model capacity wait ended. Resume the saved native session when capacity returns.')
+        super().__init__(message)
+
+
+class CapacityExhausted(ScientificPause):
+    def __init__(self, receipt):
+        super().__init__(receipt, 'The model capacity wait ended. Resume the saved native session when capacity returns.')
 
 
 def scientific_session(workspace, role, model, effort, prompt, shape, *, executable=None, audit_timeout=None,
@@ -1247,8 +1252,11 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
             raise RuntimeError('Scientific execution requires an API-owned run')
         staged = os.environ.get('CANARY_RUN_SPEC') if role != 'research' else None
         marker = finalization_marker(staged) if staged else None
+        premise_audit = role == 'audit' and round_index is not None and read(
+            Path(workspace) / 'run.json', {}).get('premise_audit_round') == round_index
         if marker is not None:
-            marker.unlink(missing_ok=True)
+            if not premise_audit:
+                marker.unlink(missing_ok=True)
             signal.alarm(0)
         try:
             with httpx.Client(base_url=endpoint(), timeout=None, trust_env=False) as client:
@@ -1259,7 +1267,7 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
                 # A hard process deadline also stops a worker stuck in native code.
                 signal.alarm(FINALIZATION_TIMEOUT_SECONDS)
                 from .finalization import cursor
-                cursor(role + '_inputs', round_index)
+                cursor('premise_audit_inputs' if premise_audit else role + '_inputs', round_index)
         body = response.json()
         if response.is_error:
             raise RuntimeError(body.get('error', 'Scientific execution failed'))
@@ -1956,7 +1964,7 @@ def run(question, workspace, *, minimum_papers=50, audit_seconds=None, executabl
         options = {"capacity_checkpoint": capacity_checkpoint, "resume_capacity": resuming_verification} if capacity_checkpoint else {}
         payload = verify(workspace, payload, manifest, command, executable, **options)
         record_verified_result(workspace, payload, manifest)
-    except CapacityExhausted as error:
+    except ScientificPause as error:
         manifest.update(status=CAPACITY_PAUSED, capacity_hold=error.hold)
         return {"capacity_hold": error.hold}
     except Exception as error:

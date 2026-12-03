@@ -1022,6 +1022,95 @@ def test_http_correction_round_is_leased_once_and_resumes_only_server_owned_thre
 
 
 
+@pytest.mark.parametrize('interruption', ['failed-session', 'missing-reply', 'worker-stopped', 'cancelled'])
+def test_interrupted_premise_audit_keeps_pre_audit_claims_and_resumes(native, interruption):
+    from test_corrections import premise_failure_fixture
+
+    pool, home, root = native
+    fixture = root/'fixture'
+    fixture.mkdir()
+    _, _, audit, verdict = premise_failure_fixture(fixture)
+    names = ('investigation.json', 'question-plan.json', 'selection.json', 'reviewed-papers.json',
+             'papers/W1.txt', 'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
+    interruptions = {
+        'failed-session': {'terminal_error': {'message': 'Synthetic stream disconnected',
+                                               'codex_error_info': {'responseStreamDisconnected': {'httpStatusCode': None}}}},
+        'missing-reply': {'omit_response': True},
+        'worker-stopped': {'stream_reconnects': 0, 'hold_after_reconnects': True},
+        'cancelled': {'stream_reconnects': 0, 'hold_after_reconnects': True},
+    }
+    engine.write(home/'scripted.json', {
+        'research': [{'files': {name: (fixture/name).read_text() for name in names},
+                      'response': engine.read(fixture/'investigation.json')}],
+        'audit': [{'response': audit}, interruptions[interruption], {'response': verdict}],
+    })
+    server = dashboard.make_server(0, registry=root/'registry.json', root=root/'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth.close()
+    supervisor.auth, supervisor.execution = pool.auth, pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}', timeout=20, trust_env=False) as client:
+            started = client.post('/api/runs', json={'spec': {'question': 'Synthetic premise retry?', 'retrieval': {'target_papers': 1},
+                                                             'audit': {'max_correction_rounds': 0}}}).raise_for_status().json()
+            key = started['key']
+            route = '/api/runs/' + key
+            workspace = Path(started['bundle'])
+
+            def state():
+                return client.get(route).raise_for_status().json()
+
+            def finished():
+                return eventually(lambda: not state()['live'], timeout=25)
+
+            if interruption in ('worker-stopped', 'cancelled'):
+                eventually(lambda: (workspace/'rounds/001/audit-events.jsonl').is_file(), timeout=25)
+                if interruption == 'cancelled':
+                    client.post(route+'/cancel', json={}).raise_for_status()
+                else:
+                    import signal
+                    supervisor.owned[key].send_signal(signal.SIGKILL)
+            finished()
+            if interruption == 'worker-stopped':
+                assert state()['can_resume_finalization']
+                client.post(route+'/resume-finalization', json={}).raise_for_status()
+                finished()
+            stopped = state()
+            graph = client.get(route+'/research').raise_for_status().json()['research']['answer']
+            assert [c['id'] for c in graph['claims']] == ['C3']
+            assert 'premise_audits' not in graph['verification']
+            if interruption == 'cancelled':
+                assert stopped['status'] == 'cancelled' and not stopped['can_resume']
+                assert graph['verification']['stopped']['status'] == 'cancelled'
+                return
+            jsonschema.validate(stopped['capacity_hold'], {'$ref': '#/components/schemas/CapacityHold',
+                                                           'components': {'schemas': api_contract.schemas()}})
+            assert stopped['status'] == 'capacity_paused' and stopped['can_resume']
+            assert stopped['capacity_hold']['reason'] == 'premise_audit_interrupted'
+            assert client.get(route+'/bundle').raise_for_status().json()['bundle']['state'] == 'running'
+            run_dashboard(root, graph, """
+assert.match(capacityPauseHtml({capacity_hold:{reason:'premise_audit_interrupted',message:'Interrupted'}}, {}),
+             /Resume to start a fresh premise audit/);
+""")
+            if interruption == 'failed-session':
+                with (workspace/'rounds/001/audit-stderr.log').open('a') as log:
+                    log.write('Synthetic closing diagnostics from the interrupted session.\n')
+            client.post(route+'/resume', json={}).raise_for_status()
+            finished()
+            final = client.get(route+'/bundle').raise_for_status().json()
+            assert final['bundle']['state'] == 'finished'
+            graph = final['research']['answer']
+            assert [c['id'] for c in graph['claims']] == ['C2', 'C3']
+            [audit] = graph['verification']['premise_audits']
+            assert audit['round'] == 2 and audit['checks'][0]['assessment'] == 'supported'
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 @pytest.mark.parametrize('reworded', [False, True], ids=['unchanged-claim', 'reworded-claim'])
 def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_sources(native, monkeypatch, reworded):
     from copy import deepcopy

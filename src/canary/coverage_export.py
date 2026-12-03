@@ -1031,9 +1031,12 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         phase = capacity_hold.get("role", "research")
         round_index = capacity_hold.get("round")
         label = f"{phase} round {round_index}" if round_index is not None else phase
-        note = f"The model capacity wait ended during {label}. That phase is saved for resumption."
-        if phase == "audit" and round_index:
-            note += " The active answer uses the last completed audit. Proposed revisions await their own audit."
+        if capacity_hold.get("reason") == "premise_audit_interrupted":
+            note = f"The premise audit was interrupted. Resuming starts a fresh premise audit. {capacity_hold['message']}"
+        else:
+            note = f"The model capacity wait ended during {label}. That phase is saved for resumption."
+            if phase == "audit" and round_index:
+                note += " The active answer uses the last completed audit. Proposed revisions await their own audit."
         graph["caveats"].append(note)
     graph["claim_revisions"] = payload.get("claim_revisions", [])
     graph["claim_review_checks"] = payload.get("claim_review_checks", [])

@@ -141,10 +141,15 @@ class Correction:
                 'stop_reason': self.stop_reason, 'stream_reconnects': self.stream_reconnects}
 
 
-class CapacityHold(ScientificRole):
+class CapacityHoldFields(ScientificRole):
     round: int | None
     paused_at: str
-    native_error: NativeError
+    native_error: NativeError | None
+
+
+class CapacityHold(CapacityHoldFields, total=False):
+    reason: Literal['premise_audit_interrupted']
+    message: str
 
 
 class ExecutionCleanup(TypedDict, total=False):

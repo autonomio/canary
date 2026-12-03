@@ -225,13 +225,14 @@ def schemas():
         'OpenAlexRecheckRequest':obj({}),
         'RunStarted':obj({'key':S,'bundle':S,'spec_sha256':S,'bundle_url':S},['key'],closed=False),
         'CapacityResumeRequest':obj({}),
-        'CapacityHold':typed(CapacityHold),
+        'CapacityHold':dict(typed(CapacityHold), description='A saved phase can be resumed on request. '
+            'A premise_audit_interrupted hold restarts the independent premise audit in a fresh session.'),
         'RunControl':obj({'key':S,'status':nullable(S)},['key','status'],closed=False),
         'ContinueCorrections':obj({}),
         'CorrectionContinuationStarted':obj({'key':S,'bundle':S,'from':S},['key','bundle','from']),
         'InterruptCorrection':obj({'round':dict(I,minimum=1)},['round']),
         'CorrectionStatus':typed(CorrectionStatus),
-        'FinalizationProgress':obj({'phase':protocol.enum('audit_inputs','audit_binding','correction_inputs',
+        'FinalizationProgress':obj({'phase':protocol.enum('audit_inputs','audit_binding','correction_inputs','premise_audit_inputs',
             'correction_binding','claim_projection','quiescing','exporting','sealing','retaining','recovering'),
             'round':nullable(I),'audit_round':dict(nullable(I),description='Latest validated audit checkpoint.')},
             ['phase','round','audit_round']),
@@ -311,7 +312,7 @@ def schemas():
                     'round of the last completed audit. Active claims are only those that audit passed, unchanged since; '
                     'audit_round null means no audit completed, so every claim is withheld. changed_inputs lists protected '
                     'inputs rewritten, removed or added (workspace paths). The list does not identify a writer. inputs_restored is true '
-                    'when the correction was rejected and Canary verified restoration of those inputs. Changes '
+                    'when Canary discarded the session and verified restoration of those inputs. Changes '
                     'without verified restoration withhold every claim.'),
             'run_findings':dict(arr(obj({'id':S,'severity':S,'description':S,'claim_ids':arr(S),
                 'reference_ids':arr(S),'passage_ids':arr(S)},['severity','description'],closed=False)),
