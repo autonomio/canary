@@ -395,7 +395,8 @@ def schemas():
         'AcquireResult':obj({'attempted':I,'sources_available':I,'receipts':arr(obj({
             'work_id':S,'title':nullable(S),
             'status':dict(S,description='public_download_retryable means a public copy attempt failed temporarily. '
-                          'publication_identity_unverified means no acquired copy satisfied the bibliographic check.'),
+                          'publication_identity_unverified means no acquired copy satisfied the bibliographic check. '
+                          'An unavailable receipt can describe the access page in reason.'),
             'reason':S,'public_timeout_seen':B,'publication_identity_reason':S,
             'retry_not_before':dict(S,format='date-time',description='Ordinary acquisition can retry from this UTC time.'),
             'retry_delay_seconds':dict(I,description='Local backoff in seconds. A server retry deadline can defer acquisition further.'),

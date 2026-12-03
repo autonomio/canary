@@ -792,6 +792,52 @@ assert.ok(html.includes('Publication identity · '+graph.coverage.publication_id
     assert runtime.read(history) == retry
 
 
+def test_access_pages_keep_acquisition_reasons_in_api_and_dashboard(tmp_path, monkeypatch):
+    from canary import api_contract, coverage_export, dashboard, research_tools
+    from test_api_contract import validate_response
+    from test_coverage_evidence_ui import run_dashboard
+    from test_coverage_sources import _complete_landing, public_resolver
+
+    ids = ['W1', 'W2', 'W3']
+    setup_sources(tmp_path, ids)
+    runtime.write(tmp_path / 'works.json', [
+        dict(work(identifier), doi=None, primary_location={
+            'is_oa': True, 'landing_page_url': f'https://example.org/{identifier}',
+        }) for identifier in ids
+    ])
+    runtime.write(tmp_path / 'run.json', {'status': 'researching'})
+    monkeypatch.setattr(runtime.socket, 'getaddrinfo', public_resolver)
+    challenge = b'<html><head><title>Checking your browser</title></head><body>reCAPTCHA</body></html>'
+    locator = (b'<html><head><title>Redirecting</title></head><body><!-- Article Locator -->'
+               b'<form><input type="hidden" name="redirectURL" value="https://example.org/article"></form></body></html>')
+    linked = (b'<meta name="citation_title" content="Synthetic source W2">'
+              b'<meta name="citation_pdf_url" content="/paper.pdf"><p>Abstract</p>')
+    complete = (b'<script>const loginPrompt = "Sign in to read";</script>' + _complete_landing(pdf_link=False)
+                .replace(b'Synthetic context annotation study', b'Synthetic source W3'))
+    pages = {'/W1': challenge, '/W2': linked, '/W3': complete, '/paper.pdf': locator}
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, content=pages[req.url.path]))
+    monkeypatch.setattr(runtime, 'LoggedTransport', lambda workspace: transport)
+
+    result = research_tools.execute({'bundle': tmp_path, 'status': 'researching'}, 'acquire', {'ids': ids}, tmp_path)
+    validate_response(api_contract.document(), '/api/runs/{key}/tools/acquire', 'post', 200, result)
+    receipts = {item['work_id']: item for item in result['receipts']}
+    for identifier, reason in [('W1', 'Checking your browser'), ('W2', 'Article Locator')]:
+        receipt = receipts[identifier]
+        assert receipt['status'] == 'unavailable' and 'reference' not in receipt
+        assert reason in receipt['reason']
+    assert receipts['W3']['status'] == 'source_retrieved'
+    exported = coverage_export.export_bundle(tmp_path)
+    assert not exported['coverage'].get('publication_identity_exclusions')
+    view = dashboard.question_research_bundle(tmp_path, exported['run'])
+    run_dashboard(tmp_path, view, r"""
+const html=coverageSelectionHtml(graph);
+assert.match(html,/Full-text acquisition .* 2 not obtained/);
+assert.match(html,/Checking your browser/);
+assert.match(html,/Article Locator/);
+assert.doesNotMatch(html,/publication-identity-exclusions/);
+""")
+
+
 def test_pdf_only_hint_retries_a_linked_pdf_timeout(tmp_path, monkeypatch):
     from test_coverage_sources import _complete_landing, _paper_pdf, public_resolver
 
