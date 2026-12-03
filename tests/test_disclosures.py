@@ -132,3 +132,11 @@ def test_the_dashboard_offers_the_same_disclosures_and_answers_as_the_api():
     assert fields == {name: [label, list(answers)] for name, (label, answers) in disclosures.FIELDS.items()}
     assert json.loads(re.search(r'const DISCLOSURE_ANSWERS = (\{.*?\});', page)[1]) == disclosures.JUDGEMENTS
     assert re.findall(r'<option value="([^"]+)">', page.split('id="disclosure-field">')[1].split('</select>')[0]) == list(disclosures.FIELDS)
+
+
+def test_an_author_statement_without_links_names_no_location():
+    found = collect({}, entries(disclosure('support', 'stated', 'No funding.'),
+                                {**disclosure('protocol', 'not_prepared', 'No protocol.'), 'evidence': ['Statement by A. Lee']}))
+    fields = {item['field']: item for item in found}
+    assert [s['other_locations'] for s in fields['support']['statements'] + fields['protocol']['statements']] == [[], []]
+    assert disclosures.statement_lines(fields['support']['statements'][0]) == ['Stated: No funding.']

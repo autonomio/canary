@@ -300,7 +300,7 @@ of the form `disclosure:FIELD`. The fields are `description`, `rationale`, `regi
 `support`, `sponsor_roles`, `competing_interests`, `interest_management` and, for each kind of
 material, `materials:forms`, `materials:extracted_data`, `materials:analysis_data`,
 `materials:code` and `materials:other`. Put the statement in `reason` and each link or location in
-`evidence`. The judgement says what kind of answer it is:
+`evidence`; an entry of `Author statement` attributes the statement and is not a location. The judgement says what kind of answer it is:
 
 | Field | Judgement |
 | --- | --- |
@@ -356,7 +356,9 @@ target, a time limit or a usage limit. Otherwise `text` is null and `unfinished`
 still open, such as a search that stopped after two pages or records awaiting a decision. The
 description comes from the authors; the title follows only the recorded work, so changing an
 evaluation score has no effect, and a resumed run gains the title once its work is complete.
-Items 1 and abstract 1 give the same answer. The methods appendix carries the search progress it
+For a compacted review whose saved appendix predates this record, Canary reads the search
+progress from the saved review, and without a record flow it compares the records found after
+removing duplicates with the records assessed. Items 1 and abstract 1 give the same answer. The methods appendix carries the search progress it
 used as `planned`. The dashboard shows the draft above the counts, and the HTML report includes it.
 
 The response's `availability` lists each kind of material from the disclosures, with its public

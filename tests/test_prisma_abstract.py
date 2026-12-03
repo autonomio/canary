@@ -1,7 +1,7 @@
 import copy
 import json
 
-from canary import methods, prisma, prisma_abstract, runs
+from canary import compact_bundle, methods, prisma, prisma_abstract, review_history, runs
 from canary.candidate_index import CandidateIndex
 from canary.disclosures import collect, declared
 from test_compact_bundle import prepared
@@ -94,8 +94,10 @@ def test_missing_estimates_and_participant_totals_are_shown_per_synthesis():
                            synthesis('Caffeine vs water', 'statistical', [], direction='')]}
     result = prisma.report({'answer': graph}, EDITION)
     assert statuses(result, 'abstract-6') == ['complete']
+    assert texts(result, 'abstract-6')[0] == 'Sprint time · Caffeine vs placebo: Statistical. Combined by inverse variance. Forest plot.'
     assert statuses(result, 'abstract-8')[1:] == ['partial', 'partial', 'partial']
-    assert texts(result, 'abstract-8', 2)[0] == 'Sprint time · Caffeine vs placebo: 2 studies, participant total unknown.'
+    assert texts(result, 'abstract-8', 2)[0] == ('Sprint time · Caffeine vs placebo: 2 studies, participant total unknown. '
+                                                 'Study s2 has no single total of subjects.')
     assert texts(result, 'abstract-8', 3) == [
         'Sprint time · Caffeine vs placebo: Mean difference -0.4 (95% interval -0.7 to -0.1), dersimonian_laird_random.',
         'Sprint time · Caffeine vs water: no summary estimate was recorded.']
@@ -200,7 +202,9 @@ def test_a_paused_search_or_outstanding_screening_withholds_the_title_until_the_
     paused, _ = drafted(view, path)
     assert paused['title']['text'] is None
     assert paused['title']['unfinished'] == ['Search q1 on OpenAlex is unfinished: it stopped after 2 pages.']
-    assert 'Search q1 on OpenAlex is unfinished' in prisma.html(paused)
+    page = prisma.html(paused)
+    assert page.index('<h2>Draft title</h2><p><strong>Withheld until the recorded work supports it</strong>') < page.index('<h2>Abstract</h2>')
+    assert 'Search q1 on OpenAlex is unfinished' in page
     (path / 'search-progress.json').write_text(json.dumps(dict(adapter='openalex', queries={
         'q1': dict(search='caffeine sprint', pages=3, complete=True), 'q2': dict(search='caffeine', pages=1, complete=True)})))
     assert drafted(view, path)[0]['title']['text'].endswith(': a systematic review')
@@ -225,8 +229,46 @@ def test_without_a_description_or_saved_progress_the_title_says_what_is_missing(
                                            'systematic-review title can be used once the review has a description.\n'
                                            'No review description was recorded. Record it as disclosure:description.']
     assert statuses(report, '1')[1] == 'missing'
-    bare = prisma.report({}, EDITION, appendix())
+    bare = prisma.report({}, EDITION, {key: value for key, value in appendix().items() if key != 'study_count'})
     assert bare['title']['unfinished'] == [
         'The search progress was not saved, so the record cannot show that the planned searches finished.',
         'No screening record was saved, so the record cannot show that every retrieved record was screened.']
     assert prisma.report({}, EDITION)['title'] is None
+    assert texts(bare, 'abstract-7')[0] == 'Unknown.\nThe saved methods appendix records no distinct-study count.'
+
+
+def test_a_retained_appendix_without_search_progress_reads_the_progress_and_screening_counts_from_the_review(tmp_path, monkeypatch):
+    prepared(tmp_path)
+    manifest = compact_bundle.retain(tmp_path)
+    monkeypatch.setattr(review_history, 'retained_methods', lambda *_: dict(question='Q', searches=[], sections=[]))
+    progress = dict(queries={'q1': dict(search='caffeine cycling', pages=1, matched=21235, complete=False, failure_status=401),
+                             'q2': dict(search='caffeine', pages=4, complete=True)})
+    view = dict(query_net=dict(queries=[dict(id='q1'), dict(id='q2')]),
+                coverage=dict(search_progress=progress, discovered_candidates=469, assessed_candidates=23))
+    appendix = methods.with_history(methods.for_bundle(tmp_path, manifest, None, view), DESCRIPTION)
+    report = prisma.report(view, EDITION, appendix)
+    assert report['title']['unfinished'] == [
+        'Search q1 on OpenAlex is unfinished: it failed (HTTP 401) after 1 page of 21,235 matches.',
+        'Screening is unfinished: 23 of the 469 records found after removing duplicates were assessed, so 446 records await a decision.']
+    assert next(i for i in report['items'] if i['id'] == 'abstract-1')['elements'][0]['passages'][0]['evidence'] == [
+        '/methods/planned', '/coverage/assessed_candidates', '/disclosures/description']
+    view['coverage']['assessed_candidates'] = 469
+    progress['queries']['q1'].update(complete=True, failure_status=None)
+    appendix = methods.with_history(methods.for_bundle(tmp_path, manifest, None, view), DESCRIPTION)
+    assert prisma.report(view, EDITION, appendix)['title']['text'] == (
+        'Caffeine and sprint performance in trained adults: a systematic review')
+
+
+def test_a_synthesis_does_not_add_participants_that_its_studies_share():
+    graph = {'study_results': [{'id': 'r1', 'study_id': 's1'}, {'id': 'r2', 'study_id': 's2'}],
+             'studies': [{'id': 's1', 'subject': 'participants', 'subject_count': 20,
+                          'shared_with': [{'study_id': 's2', 'shares': 'participants'}]},
+                         {'id': 's2', 'subject': 'participants', 'subject_count': 15}],
+             'syntheses': [synthesis('Caffeine vs placebo', 'narrative')]}
+    result = prisma.report({'answer': graph}, EDITION)
+    assert statuses(result, 'abstract-8')[1] == 'partial'
+    assert texts(result, 'abstract-8', 2) == ['Sprint time · Caffeine vs placebo: 2 studies, participant total unknown. '
+                                              'Studies s1 and s2 share participants, so their counts of participants may overlap.']
+    graph['studies'][0]['shared_with'] = []
+    assert texts(prisma.report({'answer': graph}, EDITION), 'abstract-8', 2) == [
+        'Sprint time · Caffeine vs placebo: 2 studies, 35 participants.']

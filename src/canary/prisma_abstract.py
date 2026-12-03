@@ -23,6 +23,8 @@ class Title(TypedDict):
 STOPS = {'paper_target': 'Screening stopped when the paper target was reached.',
          'time': 'Work stopped at its time limit.',
          'budget': 'Work paused when model usage ran out.'}
+KINDS = {'narrative': 'Narrative', 'swim': 'Synthesis without meta-analysis (SWiM)', 'statistical': 'Statistical',
+         'imported': 'Imported analysis', 'other': 'Other'}
 SEARCHES = {'not_searched': 'not searched yet', 'incomplete': 'search unfinished', 'failed': 'search failed'}
 
 
@@ -90,8 +92,9 @@ def included(view: dict, appendix: dict) -> dict[str, Answer]:
     reviewed = f"{_plural(known['papers'], 'paper was', 'papers were')} reviewed. A paper count is not a study count." \
         if known['papers'] is not None else None
     if known['studies'] is None:
+        unsaved = [] if isinstance(appendix.get('study_count'), dict) else ['The saved methods appendix records no distinct-study count.']
         lines = ['Unknown' + (f" for {_plural(known['reports'], 'included report', 'included reports')}" if known['reports'] is not None else '') + '.',
-                 *known['reasons'], *([reviewed] if reviewed else [])]
+                 *known['reasons'], *unsaved, *([reviewed] if reviewed else [])]
         study = ('missing', [_passage('\n'.join(lines), '/methods/study_count')])
         people = ('missing', [_passage('\n'.join(['Unknown, because the number of included studies is unknown.',
                                                  *([reviewed] if reviewed else [])]), '/methods/study_count')])
@@ -130,21 +133,25 @@ def syntheses(view: dict) -> dict[str, Answer]:
     if not recorded:
         return {}
     results = {r.get('id'): r for r in _rows(graph.get('study_results'))}
-    totals_by_study = {str(s.get('id')): s.get('subject_count') for s in _rows(graph.get('studies'))}
+    recorded_studies = _rows(graph.get('studies'))
     methods, counts, estimates, directions = [], [], [], []
     statistical = False
     for index, synthesis in enumerate(recorded):
         path, name = f'/answer/syntheses/{index}', _name(synthesis)
         method = synthesis.get('method') or {}
-        methods.append(_passage(f"{name} · {method.get('kind') or 'method not recorded'}: "
-                                + ' '.join(_texts([method.get('description'), synthesis.get('display')])), path + '/method'))
+        kind = KINDS.get(method.get('kind'), str(method.get('kind') or 'Method not recorded').capitalize())
+        methods.append(_passage(' '.join([f"{name}: {kind}.", *_texts([method.get('description'), synthesis.get('display')])]),
+                                path + '/method'))
         studies = sorted({str(results[r]['study_id']) for r in _texts(synthesis.get('study_result_ids'))
                           if r in results and results[r].get('study_id')})
-        sizes = [totals_by_study.get(s) for s in studies]
-        people = sum(sizes) if studies and all(type(n) is int for n in sizes) else None
+        subjects = summary([s for s in recorded_studies if str(s.get('id')) in studies])['subjects'] if studies else []
+        people = subjects[0]['total'] if len(subjects) == 1 and subjects[0]['subject'] == 'participants' else None
+        missing = [s for s in studies if s not in {str(r.get('id')) for r in recorded_studies}]
+        people = None if missing else people
+        why = [reason for subject in subjects for reason in subject['reasons']] + [f'Study {s} is not recorded.' for s in missing]
         counts.append((people is not None, _passage(f"{name}: {_plural(len(studies), 'study', 'studies')}, " + (
-            _plural(people, 'participant', 'participants') if people is not None else 'participant total unknown') + '.',
-            path + '/study_result_ids')))
+            _plural(people, 'participant', 'participants') + '.' if people is not None else
+            'participant total unknown.' + ''.join(' ' + reason for reason in why)), path + '/study_result_ids')))
         if synthesis.get('statistics') or method.get('kind') == 'statistical':
             statistical = True
             primary = _primary(synthesis)
@@ -208,7 +215,18 @@ def disclosures(disclosed: list[Disclosure]) -> dict[str, Answer]:
             'abstract-12:1': registration, 'abstract-12:2': registration}
 
 
-def unfinished(appendix: dict) -> list[str]:
+def _screened(view: dict) -> list[str]:
+    coverage = view.get('coverage') or {}
+    found, assessed = coverage.get('discovered_candidates'), coverage.get('assessed_candidates')
+    if type(found) is not int or type(assessed) is not int:
+        return ['No screening record was saved, so the record cannot show that every retrieved record was screened.']
+    if assessed >= found:
+        return []
+    return [f"Screening is unfinished: {assessed:,} of the {_plural(found, 'record', 'records')} found after removing duplicates "
+            f"{'was' if assessed == 1 else 'were'} assessed, so {_plural(found - assessed, 'record awaits', 'records await')} a decision."]
+
+
+def unfinished(appendix: dict, view: dict | None = None) -> list[str]:
     """Name each planned search and screening step the saved record shows unfinished; empty when the work is done."""
     planned, lines = appendix.get('planned'), []
     if not isinstance(planned, dict) or not planned.get('recorded'):
@@ -218,14 +236,18 @@ def unfinished(appendix: dict) -> list[str]:
             if query.get('complete') is True:
                 continue
             pages = query.get('pages') if type(query.get('pages')) is int else 0
-            state = (f"it failed ({query['failure']})" if query.get('failure') else
-                     f"it stopped after {_plural(pages, 'page', 'pages')}" if pages else 'it has not started')
+            matched = query.get('matched')
+            reached = (f" after {_plural(pages, 'page', 'pages')}" + (f" of {_plural(matched, 'match', 'matches')}" if type(matched) is int else '')
+                       if pages else '')
+            state = (f"it failed ({query['failure']}){reached}" if query.get('failure') else
+                     f"it stopped{reached}" if pages else 'it has not started')
             lines.append(f"Search {query.get('query_id')} on {SOURCES.get(query.get('source'), str(query.get('source')))} is unfinished: {state}.")
         lines.extend(f"{row.get('label') or row.get('source')}: {SEARCHES.get(row.get('status'), 'search status not recorded')}."
                      for row in _rows(planned.get('sources')) if row.get('status') != 'complete')
     flow = appendix.get('flow')
     if not isinstance(flow, dict):
-        return lines + ['No screening record was saved, so the record cannot show that every retrieved record was screened.']
+        ended = (((view or {}).get('paper_selection') or {}).get('selection') or {}).get('ended_by')
+        return lines + _screened(view or {}) + ([STOPS[ended]] if ended in STOPS else [])
     found, screened, method = flow.get('identification') or {}, flow.get('screening') or {}, flow.get('method') or {}
     if found.get('unique') is None:
         lines.append('The number of records left after removing duplicates is unknown.')
@@ -239,22 +261,23 @@ def unfinished(appendix: dict) -> list[str]:
     return lines
 
 
-def title(appendix: dict) -> Title:
+def title(appendix: dict, view: dict | None = None) -> Title:
     """Offer the systematic-review title only when the planned searches finished and every deduplicated record was screened."""
     item = next((d for d in appendix.get('disclosures') or [] if d['field'] == 'description'), None)
     current = [s for s in item['statements'] if s['source'] == 'decision'] or item['statements'] if item else []
     description = current[-1]['text'].strip() or None if item and item['status'] == 'answered' and current else None
-    remaining = unfinished(appendix)
+    remaining = unfinished(appendix, view)
     text = f"{description.rstrip('.')}: a systematic review" if description and not remaining else None
     return Title(text=text, description=description, unfinished=remaining)
 
 
-def titles(appendix: dict) -> dict[str, Answer]:
+def titles(appendix: dict, view: dict) -> dict[str, Answer]:
     """Answer the title items: the template when the recorded work supports it, otherwise what is unfinished."""
-    draft = title(appendix)
+    draft = title(appendix, view)
     fields = {d['field']: d for d in appendix.get('disclosures') or []}
     described = _disclosure(fields, 'description', 'No review description was recorded. Record it as disclosure:description.')
-    evidence = ('/disclosures/description', '/methods/planned', '/methods/flow')
+    evidence = ('/methods/planned', '/methods/flow' if isinstance(appendix.get('flow'), dict) else '/coverage/assessed_candidates',
+                '/disclosures/description')
     if draft['text']:
         answer = ('complete', [_passage(draft['text'], *evidence)])
     else:
@@ -274,7 +297,7 @@ def answers(view: dict, appendix: dict | None) -> dict[str, Answer]:
     if appendix is None:
         return recorded
     return {**recorded, **sources(appendix), **included(view, appendix), **disclosures(appendix.get('disclosures') or []),
-            **titles(appendix)}
+            **titles(appendix, view)}
 
 
 def retention(view: dict) -> list[str]:

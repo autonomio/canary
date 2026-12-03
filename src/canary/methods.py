@@ -1095,6 +1095,7 @@ def planned_searches(plan: dict, progress: dict) -> dict:
         failure = state.get('failure') or (f"HTTP {state['failure_status']}" if state.get('failure_status') else None)
         queries.append(dict(query_id=identifier, source=state.get('source') or progress.get('adapter') or 'openalex',
                             pages=state.get('pages') if type(state.get('pages')) is int else 0,
+                            matched=state.get('matched') if type(state.get('matched')) is int else None,
                             complete=state.get('complete') is True, failure=failure if isinstance(failure, str) else None))
     sources = [dict(source=row.get('source'), label=row.get('label'), status=row.get('status'))
                for row in rows(progress.get('additional_sources'))]
@@ -1245,7 +1246,11 @@ def for_bundle(workspace: Path, manifest: dict, store: Path | None = None, view:
         checksum = (workspace / compact_bundle.CHECKSUM).read_text().strip()
         saved = review_history.retained_methods(workspace, manifest['id'], checksum, store)
         if saved is not None:
-            return recited(saved, compact_bundle.evaluation_input(workspace, 'research'))
+            result = recited(saved, compact_bundle.evaluation_input(workspace, 'research'))
+            if 'planned' not in result:
+                shown = view if view is not None else compact_bundle.projection(workspace)
+                result['planned'] = planned_searches(shown.get('query_net') or {}, (shown.get('coverage') or {}).get('search_progress') or {})
+            return result
         result = report(compact_bundle.projection(workspace), None)
         result['sections'].insert(0, dict(title='Limits of the saved record', entries=[
             entry('Older bundle', 'Detailed search receipts, access decisions and session prompts were not retained.')]))

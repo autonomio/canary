@@ -1307,7 +1307,7 @@
         <fieldset class="disclosure-form"><legend>Record a disclosure</legend>
           <div class="field"><label for="disclosure-field">Disclosure</label><select id="disclosure-field"><option value="description">Review description</option><option value="rationale">Rationale</option><option value="registration">Registration</option><option value="protocol">Protocol location</option><option value="amendments">Amendments and their reasons</option><option value="support">Financial and other support</option><option value="sponsor_roles">Role of funders and sponsors</option><option value="competing_interests">Competing interests</option><option value="interest_management">How competing interests were managed</option><option value="materials:forms">Data collection forms</option><option value="materials:extracted_data">Data extracted from included studies</option><option value="materials:analysis_data">Data used for the analyses</option><option value="materials:code">Analytic code</option><option value="materials:other">Other materials</option></select></div>
           <div class="field"><label for="disclosure-judgement">Answer</label><select id="disclosure-judgement"></select></div>
-          <div class="field"><label for="disclosure-statement">Statement</label><textarea id="disclosure-statement" rows="3" aria-describedby="disclosure-statement-hint"></textarea><p class="hint" id="disclosure-statement-hint">Name each funder with its grant ID. For material shared on request, give the contact and the conditions.</p></div>
+          <div class="field"><label for="disclosure-statement">Statement</label><textarea id="disclosure-statement" rows="3" aria-describedby="disclosure-statement-hint"></textarea><p class="hint" id="disclosure-statement-hint"></p></div>
           <div class="field"><label for="disclosure-locations">Links and locations, one per line</label><textarea id="disclosure-locations" rows="2" aria-describedby="disclosure-locations-hint"></textarea><p class="hint" id="disclosure-locations-hint">Only an HTTPS address on a public host counts as a public link. A local path is kept as a location readers cannot open.</p></div>
           <div class="field"><label for="disclosure-name">Your name</label><input id="disclosure-name" autocomplete="name" /></div>
           <div class="field"><label for="disclosure-role">Your role</label><input id="disclosure-role" placeholder="author" /></div>
@@ -2002,7 +2002,7 @@
           "/answer/next_questions":"Follow-up questions in the review", "/coverage/included_study_count":"Count of included studies",
           "/coverage/participant_count":"Participant count", "/methods/searches":"Search records in the methods appendix",
           "/methods/study_count":"Study count in the methods appendix", "/methods/planned":"Planned searches and their progress",
-          "/methods/flow":"Record flow in the methods appendix", "/answer/studies":"Studies recorded in the review",
+          "/methods/flow":"Record flow in the methods appendix", "/coverage/assessed_candidates":"Screening counts in the saved review", "/answer/studies":"Studies recorded in the review",
           "/answer/caveats":"Caveats in the review", "/answer/syntheses":"Syntheses recorded in the review"
         };
         const sourcePrefixes = [["/answer/study_results/", "Results recorded for an individual study"],
@@ -2018,9 +2018,9 @@
             const answer = element.location?.slice(1);
             const references = element.passages.map(p => {
               const author = p.supplier === "author";
-              const path = p.evidence[0];
-              const label = path?.startsWith("/coverage/search_progress/queries/") ? "Search log" : sourceNames[path]
-                || sourcePrefixes.find(([prefix]) => path?.startsWith(prefix))?.[1] || "The saved review";
+              const name = path => path?.startsWith("/coverage/search_progress/queries/") ? "Search log" : sourceNames[path]
+                || sourcePrefixes.find(([prefix]) => path?.startsWith(prefix))?.[1];
+              const label = [...new Set(p.evidence.map(name).filter(Boolean))].join(" · ") || "The saved review";
               const source = author ? `<a href="${edition + encodeURIComponent(p.evidence[0])}">Reviewer’s decision</a>` : esc(label);
               return `<p class="checklist-passage">${esc(p.text)}</p><p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
             }).join("");
@@ -4409,6 +4409,9 @@
       }
 
       const DISCLOSURES = {"description": ["Review description", ["stated"]], "rationale": ["Rationale", ["stated"]], "registration": ["Registration", ["registered", "unregistered"]], "protocol": ["Protocol location", ["available", "not_prepared"]], "amendments": ["Amendments and their reasons", ["stated", "none"]], "support": ["Financial and other support", ["stated", "none"]], "sponsor_roles": ["Role of funders and sponsors", ["stated", "none"]], "competing_interests": ["Competing interests", ["stated", "none"]], "interest_management": ["How competing interests were managed", ["stated", "none"]], "materials:forms": ["Data collection forms", ["public", "on_request", "not_available"]], "materials:extracted_data": ["Data extracted from included studies", ["public", "on_request", "not_available"]], "materials:analysis_data": ["Data used for the analyses", ["public", "on_request", "not_available"]], "materials:code": ["Analytic code", ["public", "on_request", "not_available"]], "materials:other": ["Other materials", ["public", "on_request", "not_available"]]};
+      const DISCLOSURE_HINTS = {"description": "Name the population, intervention and outcome, such as \u201cCaffeine and sprint performance in trained adults\u201d. Canary adds \u201c: a systematic review\u201d only once the recorded searches and screening are complete.",
+        "support": "Name each funder with its grant ID, or say that the review had no funding.", "sponsor_roles": "Say what each funder or sponsor did in the review, or that they had no role.",
+        "materials": "Say where readers can find it. For material shared on request, give the contact and the conditions."};
       const DISCLOSURE_ANSWERS = {"stated": "Stated", "none": "None declared", "registered": "Registered", "unregistered": "Not registered", "available": "Available", "not_prepared": "No protocol was prepared", "public": "Publicly available", "on_request": "Available on request", "not_available": "Not available"};
 
       function reviewRequest(file, latest) {
@@ -4473,8 +4476,10 @@
         const statement = document.getElementById("disclosure-statement"), places = document.getElementById("disclosure-locations");
         const author = document.getElementById("disclosure-name"), role = document.getElementById("disclosure-role");
         const submit = document.getElementById("disclosure-submit"), outcome = document.getElementById("disclosure-status");
+        const hint = document.getElementById("disclosure-statement-hint");
         const answers = () => {
           const allowed = (DISCLOSURES[field.value] || [null, []])[1];
+          hint.textContent = DISCLOSURE_HINTS[field.value] || DISCLOSURE_HINTS[field.value.split(":")[0]] || "";
           answer.innerHTML = allowed.map(value => `<option value="${esc(value)}">${esc(DISCLOSURE_ANSWERS[value] || value)}</option>`).join("");
           answer.value = allowed[0] || "";
         };
@@ -4489,7 +4494,7 @@
             return;
           }
           const decision = {subject: DISCLOSURES[field.value][0], subject_id: "disclosure:" + field.value, judgement: answer.value,
-            status: "accepted", reason: text, evidence: locations.length ? locations : ["Statement by " + name], proposed_by: null,
+            status: "accepted", reason: text, evidence: locations.length ? locations : ["Author statement"], proposed_by: null,
             decided_by: {kind: "person", name, role: role.value.trim() || "author", identity: "self_declared"}, checked_by: null};
           submit.disabled = true;
           outcome.textContent = "";

@@ -20,6 +20,7 @@ FIELDS = {
     'materials:other': ('Other materials', ('public', 'on_request', 'not_available')),
 }
 PREFIX = 'disclosure:'
+ATTRIBUTION = 'Author statement'
 JUDGEMENTS = {'stated': 'Stated', 'none': 'None declared', 'registered': 'Registered', 'unregistered': 'Not registered',
               'available': 'Available', 'not_prepared': 'No protocol was prepared', 'public': 'Publicly available',
               'on_request': 'Available on request', 'not_available': 'Not available'}
@@ -120,8 +121,11 @@ def collect(saved: dict[str, list[Statement]] | None, entries: list[dict]) -> li
             decision = row['decision']
             if (decision.get('decided_by') or {}).get('kind') != 'person':
                 continue
-            statement = _statement(str(decision['judgement']), decision['reason'], list(decision.get('evidence') or []),
-                                   'decision', entry=row['id'], by=_actor(decision.get('decided_by')), recorded_at=row.get('recorded_at'))
+            by = _actor(decision.get('decided_by'))
+            name = (decision.get('decided_by') or {}).get('name')
+            places = [item for item in decision.get('evidence') or [] if item not in (ATTRIBUTION, f'Statement by {name}')]
+            statement = _statement(str(decision['judgement']), decision['reason'], places,
+                                   'decision', entry=row['id'], by=by, recorded_at=row.get('recorded_at'))
             if statement['judgement'] not in FIELDS[field][1]:
                 statement['warning'] = f"The judgement {statement['judgement']!r} is not one this disclosure takes."
             statements.append(statement)
