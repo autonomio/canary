@@ -218,7 +218,7 @@ def test_a_paused_search_or_outstanding_screening_withholds_the_label_until_the_
             row['evaluation'] = 'Screening recall 0.99 on held-out reviews.'
     assert prisma.report({**view, 'evaluation': {'screening_recall': 0.99}}, EDITION, appendix)['title'] == waiting['title']
     choices = json.loads((path / 'selection.json').read_text())
-    choices['decisions'].append(dict(work_id='W4', decision='include', reason='Sprint trial.'))
+    choices['decisions'].append(dict(work_id='W4', decision='exclude', reason='Not a sprint trial.'))
     (path / 'selection.json').write_text(json.dumps(choices))
     view['paper_selection']['selection'] = choices
     assert drafted(view, path)[0]['title']['unfinished'] == []
@@ -246,16 +246,17 @@ def test_a_retained_appendix_without_search_progress_reads_the_progress_and_scre
     monkeypatch.setattr(review_history, 'retained_methods', lambda *_: dict(question='Q', searches=[], sections=[]))
     progress = dict(queries={'q1': dict(search='caffeine cycling', pages=1, matched=21235, complete=False, failure_status=401),
                              'q2': dict(search='caffeine', pages=4, complete=True)})
-    view = dict(query_net=dict(queries=[dict(id='q1'), dict(id='q2')]),
+    decisions = [dict(work_id=f'W{n}', decision='defer' if n > 20 else 'exclude') for n in range(1, 24)]
+    view = dict(query_net=dict(queries=[dict(id='q1'), dict(id='q2')]), paper_selection=dict(selection=dict(decisions=decisions)),
                 coverage=dict(search_progress=progress, discovered_candidates=469, assessed_candidates=23))
     appendix = methods.with_history(methods.for_bundle(tmp_path, manifest, None, view), DESCRIPTION)
     report = prisma.report(view, EDITION, appendix)
     assert report['title']['unfinished'] == [
         'Search q1 on OpenAlex is unfinished: it failed (HTTP 401) after 1 page of 21,235 matches.',
-        'Screening is unfinished: 23 of the 469 records found after removing duplicates were assessed, so 446 records await a decision.']
+        'Screening is unfinished: 20 of the 469 records found after removing duplicates have a decision, so 449 records await one (3 deferred).']
     assert next(i for i in report['items'] if i['id'] == 'abstract-1')['elements'][0]['passages'][0]['evidence'] == [
         '/methods/planned', '/coverage/assessed_candidates', '/disclosures/description']
-    view['coverage']['assessed_candidates'] = 469
+    view['paper_selection']['selection']['decisions'] = [dict(work_id=f'W{n}', decision='exclude') for n in range(1, 470)]
     progress['queries']['q1'].update(complete=True, failure_status=None)
     appendix = methods.with_history(methods.for_bundle(tmp_path, manifest, None, view), DESCRIPTION)
     assert prisma.report(view, EDITION, appendix)['title']['text'] == (
@@ -296,3 +297,32 @@ def test_a_primary_analysis_without_numbers_reads_as_no_summary_estimate():
         result = prisma.report({'answer': graph}, EDITION)
         assert texts(result, 'abstract-8', 3) == ['Sprint time · Caffeine vs placebo: no summary estimate was recorded.']
         assert statuses(result, 'abstract-8')[2] == 'missing'
+
+
+def test_deferred_records_and_pending_full_text_work_withhold_the_label_with_or_without_a_record_flow(tmp_path):
+    view, path = recorded_work(tmp_path / 'deferred', [])
+    choices = dict(decisions=[dict(work_id=f'W{n}', decision='defer', reason='Unclear.') for n in range(1, 5)])
+    (path / 'selection.json').write_text(json.dumps(choices))
+    view['paper_selection']['selection'] = choices
+    report, appendix = drafted(view, path)
+    assert report['title']['unfinished'] == ['Screening is unfinished: 4 retrieved records await a decision (4 deferred).']
+    view['coverage'] = dict(discovered_candidates=4, assessed_candidates=4)
+    appendix.pop('flow')
+    flowless = prisma.report(view, EDITION, appendix)['title']
+    assert flowless['systematic'] is False and flowless['text'] == 'Caffeine and sprint performance in trained adults'
+    assert flowless['unfinished'] == ['Screening is unfinished: 0 of the 4 records found after removing duplicates have a decision, '
+                                      'so 4 records await one (4 deferred).']
+    choices['decisions'] = [dict(work_id='W1', decision='include'), *(dict(work_id=f'W{n}', decision='exclude') for n in range(2, 5))]
+    assert prisma.report(view, EDITION, appendix)['title']['unfinished'] == [
+        'Full-text work is unfinished: 1 included record has no full-text review or retrieval outcome recorded.']
+    view['paper_selection']['reviewed_papers'] = [dict(work_id='W1', eligibility='core')]
+    assert prisma.report(view, EDITION, appendix)['title']['systematic'] is True
+    (path / 'selection.json').write_text(json.dumps(choices))
+    included, _ = drafted(view, path)
+    assert included['title']['unfinished'] == []
+    view['paper_selection']['reviewed_papers'] = []
+    assert drafted(view, path)[0]['title']['unfinished'] == ['Full-text work is unfinished: 1 report awaits retrieval or full-text review.']
+    view['paper_selection']['reviewed_papers'] = [dict(work_id='W1', eligibility='uncertain')]
+    assert drafted(view, path)[0]['title']['unfinished'] == ['Full-text work is unfinished: 1 report read in full has no eligibility decision.']
+    view['paper_selection']['reviewed_papers'] = [dict(work_id='W1', eligibility='preview')]
+    assert drafted(view, path)[0]['title']['unfinished'] == []

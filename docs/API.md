@@ -363,14 +363,18 @@ The response's `title` is the draft title: `text`, `description`, `systematic` a
 The draft is the authors' description; `text` is null until one is recorded. Canary adds the
 systematic-review label, `DESCRIPTION: a systematic review`, and sets `systematic`, only when every
 planned search finished, every additional source was searched in full, the number of records
-after duplicates were removed is known and every one of them was screened, and the work did not
-stop at a paper target, a time limit or a usage limit. Otherwise `unfinished` names each step still
-open, such as a search that stopped after two pages or records awaiting a decision. The label
+after duplicates were removed is known and every one of them has an include or exclude decision,
+every included report was retrieved or reviewed in full with an eligibility outcome, and the work
+did not stop at a paper target, a time limit or a usage limit. A deferred record still awaits a
+decision, and a report recorded as a preview counts as not retrieved. Otherwise `unfinished` names
+each step still open, such as a search that stopped after two pages, records awaiting a decision or
+reports awaiting full-text review. The label
 follows only the recorded work, so changing an evaluation score has no effect, and a resumed run
 gains it once its work is complete.
 For a compacted review whose saved appendix predates this record, Canary reads the search
 progress from the saved review, and without a record flow it compares the records found after
-removing duplicates with the records assessed. Items 1 and abstract 1 give the same answer. The methods appendix carries the search progress it
+removing duplicates with the saved include and exclude decisions, and checks each included record
+for a full-text review. Items 1 and abstract 1 give the same answer. The methods appendix carries the search progress it
 used as `planned`. The dashboard shows the draft above the counts, and the HTML report includes it.
 
 The response's `availability` lists each kind of material from the disclosures, with its public

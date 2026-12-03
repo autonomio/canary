@@ -4,6 +4,7 @@ from typing import TypedDict
 
 from .disclosures import FIELDS, MATERIALS, Disclosure, public_link, statement_lines
 from .source_adapters import LABELS
+from .record_flow import waiting
 from .study_table import summary
 
 SOURCES = {'openalex': 'OpenAlex', 'local_text': 'Local text index', **LABELS}
@@ -27,6 +28,7 @@ STOPS = {'paper_target': 'Screening stopped when the paper target was reached.',
          'budget': 'Work paused when model usage ran out.'}
 KINDS = {'narrative': 'Narrative', 'swim': 'Synthesis without meta-analysis (SWiM)', 'statistical': 'Statistical',
          'imported': 'Imported analysis', 'other': 'Other'}
+SETTLED = ('core', 'supporting', 'irrelevant', 'preview')
 SEARCHES = {'not_searched': 'not searched yet', 'incomplete': 'search unfinished', 'failed': 'search failed'}
 
 
@@ -224,14 +226,24 @@ def disclosures(disclosed: list[Disclosure]) -> dict[str, Answer]:
 
 
 def _screened(view: dict) -> list[str]:
-    coverage = view.get('coverage') or {}
-    found, assessed = coverage.get('discovered_candidates'), coverage.get('assessed_candidates')
-    if type(found) is not int or type(assessed) is not int:
+    found = (view.get('coverage') or {}).get('discovered_candidates')
+    selection = view.get('paper_selection') or {}
+    decisions = {str(d['work_id']): d.get('decision') for d in _rows((selection.get('selection') or {}).get('decisions')) if d.get('work_id')}
+    if type(found) is not int or (found and not decisions):
         return ['No screening record was saved, so the record cannot show that every retrieved record was screened.']
-    if assessed >= found:
-        return []
-    return [f"Screening is unfinished: {assessed:,} of the {_plural(found, 'record', 'records')} found after removing duplicates "
-            f"{'was' if assessed == 1 else 'were'} assessed, so {_plural(found - assessed, 'record awaits', 'records await')} a decision."]
+    decided = sum(1 for d in decisions.values() if d in ('include', 'exclude'))
+    deferred = sum(1 for d in decisions.values() if d == 'defer')
+    lines = []
+    if decided < found:
+        lines.append(f"Screening is unfinished: {decided:,} of the {_plural(found, 'record', 'records')} found after removing duplicates "
+                     f"{'has' if decided == 1 else 'have'} a decision, so {_plural(found - decided, 'record awaits', 'records await')} one"
+                     + (f" ({deferred:,} deferred)." if deferred else '.'))
+    reviewed = {str(r.get('work_id')) for r in _rows(selection.get('reviewed_papers'))}
+    pending = [w for w, d in decisions.items() if d == 'include' and w not in reviewed]
+    if pending:
+        lines.append(f"Full-text work is unfinished: {_plural(len(pending), 'included record has', 'included records have')} "
+                     'no full-text review or retrieval outcome recorded.')
+    return lines
 
 
 def unfinished(appendix: dict, view: dict | None = None) -> list[str]:
@@ -260,7 +272,17 @@ def unfinished(appendix: dict, view: dict | None = None) -> list[str]:
     if found.get('unique') is None:
         lines.append('The number of records left after removing duplicates is unknown.')
     if screened.get('awaiting'):
-        lines.append(f"Screening is unfinished: {_plural(screened['awaiting'], 'retrieved record awaits', 'retrieved records await')} a decision.")
+        held = waiting({**dict(deferred=0, disagreeing=0), **screened})
+        lines.append(f"Screening is unfinished: {_plural(screened['awaiting'], 'retrieved record awaits', 'retrieved records await')} a decision"
+                     + (f" ({held})." if held else '.'))
+    sought = flow.get('retrieval') or {}
+    if sought.get('awaiting'):
+        lines.append(f"Full-text work is unfinished: {_plural(sought['awaiting'], 'report awaits', 'reports await')} retrieval or full-text review.")
+    read = [r.get('full_text') for r in _rows((appendix.get('records') or {}).get('records')) if isinstance(r.get('full_text'), dict)]
+    undecided = sum(1 for full in read if full.get('eligibility') not in SETTLED)
+    if undecided:
+        lines.append(f"Full-text work is unfinished: {_plural(undecided, 'report read in full has', 'reports read in full have')} "
+                     'no eligibility decision.')
     if flow.get('differences'):
         lines.append('The record flow is a draft: ' + ' '.join(flow['differences']))
     stop = method.get('interrupted') or method.get('ended_by')
