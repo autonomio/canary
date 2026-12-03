@@ -215,6 +215,29 @@ def _studies_schema(field):
     }))
 
 
+def saved_schema(shape):
+    """The schema for reading saved output: a study report may omit its kind, as output saved before 0.10.0 does.
+
+    Sessions are still given the strict schema, so new output names each report's kind."""
+    from copy import deepcopy
+    from .study_table import REPORT_KINDS
+    result = deepcopy(shape)
+    nodes = [result]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, list):
+            nodes.extend(node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        properties = node.get("properties")
+        if isinstance(properties, dict) and "reference_id" in properties \
+                and (properties.get("kind") or {}).get("enum") == list(REPORT_KINDS):
+            node["required"] = [name for name in node.get("required", []) if name != "kind"]
+        nodes.extend(node.values())
+    return result
+
+
 AVAILABILITY = ("reported", "not_measured", "measured_not_reported", "unclear")
 AGREEMENT = ("same", "differs", "not_reported")
 

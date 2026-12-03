@@ -387,7 +387,8 @@ The appendix's `studies` field gives each study with every report matched to it:
 kind (registration, protocol, interim, primary, follow-up, secondary analysis or other), the
 match status (confirmed, uncertain or disputed), its basis and the quoted passages. What a study
 shares with another, such as participants or a dataset, is listed apart from the reports that
-identify it. A decision with subject ID `study-match:W123` records a person's resolution: its
+identify it. Investigations saved before 0.10.0 have no report kind; Canary still reads,
+resumes and corrects them, and the appendix says the kind is not stated. A decision with subject ID `study-match:W123` records a person's resolution: its
 judgement names the study the report belongs to, or `separate` to split it into its own study,
 and its reason is kept. The current resolution is applied when the appendix is read, the report's
 match becomes confirmed, and the study notes who resolved it, when, why and what the match was

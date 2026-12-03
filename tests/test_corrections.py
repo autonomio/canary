@@ -1251,3 +1251,37 @@ def test_one_claim_record_failure_withholds_only_that_claim(tmp_path, monkeypatc
     assert [(r['claim']['id'], r['reason']) for r in final['withheld_claims']] == [
         ('C2', 'Claim record checks failed: ' + '; '.join(mechanical['claim_issues']['C2']))]
     assert final['verification']['run_issues'] == [] and not final['verification']['failure']
+
+
+def legacy_study():
+    return {'id': 'S1', 'citation': 'Synthetic 2026 study', 'subject': 'participants', 'subject_count': None,
+            'reports': [{'reference_id': 'W1', 'status': 'confirmed', 'basis': 'Single report.', 'passage_ids': []}],
+            'characteristics': {name: None for name in ('design', 'setting', 'population', 'sample_size', 'follow_up', 'funding')},
+            'groups': [], 'planned_variables': [], 'shared_with': []}
+
+
+def test_an_investigation_saved_before_report_kinds_is_still_read(tmp_path):
+    from jsonschema import Draft202012Validator
+    from canary.coverage_runtime import _accept_completion, _complete_research
+    from test_clarification import investigation
+    legacy = dict(investigation(None), studies=[legacy_study()])
+    strict = engine.protocol.investigation_schema()
+    assert not Draft202012Validator(strict).is_valid(legacy)
+    assert Draft202012Validator(engine.protocol.saved_schema(strict)).is_valid(legacy)
+    assert strict['properties']['studies']['items']['properties']['reports']['items']['required'][1] == 'kind'
+    saved = tmp_path / 'investigation.json'
+    engine.write(saved, legacy)
+    assert _complete_research(saved, tmp_path / 'research-response.json', strict) == (
+        legacy, 'Canary used the saved investigation because research-response.json was missing.')
+    data = saved.read_bytes()
+    (tmp_path / 'research-completion.json').write_text(json.dumps(
+        {'file': 'investigation.json', 'sha256': hashlib.sha256(data).hexdigest()}))
+    state = _accept_completion(tmp_path / 'research-completion.json', saved, tmp_path / 'accepted.json', 'investigation.json', strict)
+    assert state['problem'] is None and (tmp_path / 'accepted.json').read_bytes() == data
+    (tmp_path / 'run').mkdir()
+    payload, _ = prepared(tmp_path / 'run')
+    check = audit_validation.bind(payload, audit_for(payload, 'correction_needed'))
+    continued = response(payload)
+    continued['investigation']['studies'] = [legacy_study()]
+    proposed, _ = corrections.apply(payload, check, continued)
+    assert 'kind' not in proposed['studies'][0]['reports'][0]

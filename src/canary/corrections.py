@@ -253,7 +253,7 @@ def apply(payload, audit, response):
     A rejection names every problem with its claim and passage IDs, so one retry can fix them all.
     """
     # Report missing decisions alongside other defects once the records are safe to inspect.
-    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema(minimum_responses=0)).iter_errors(response))
+    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(protocol.saved_schema(schema(minimum_responses=0))).iter_errors(response))
     if error is not None:
         raise ValueError('Correction response does not match its schema at '
                          + ('/'.join(map(str, error.absolute_path)) or 'the top level') + ': ' + error.message[:300])
