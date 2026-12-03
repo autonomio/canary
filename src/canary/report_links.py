@@ -23,6 +23,7 @@ class Copy(TypedDict):
 class Quote(TypedDict):
     source: str
     text: str
+    reference_id: str | None
 
 
 class StudyLink(TypedDict):
@@ -154,14 +155,15 @@ def describe(copy: Copy) -> str:
     return f"{copy['reference_id']}, {version}{host}, read from {where}"
 
 
-def _quotes(ids: object, texts: dict[str, str]) -> list[Quote]:
-    return [Quote(source=pid, text=texts[pid]) for pid in ids if isinstance(pid, str) and pid in texts] \
+def _quotes(ids: object, texts: dict[str, tuple[str, str | None]]) -> list[Quote]:
+    return [Quote(source=pid, text=texts[pid][0], reference_id=texts[pid][1]) for pid in ids if isinstance(pid, str) and pid in texts] \
         if isinstance(ids, list) else []
 
 
 def studies(graph: dict) -> dict[str, Study]:
     """Each study with the evidence for every report matched to it and for what it shares with other studies."""
-    texts = {p['id']: p['text'] for p in _dicts(graph.get('passages')) if isinstance(p.get('id'), str) and isinstance(p.get('text'), str)}
+    texts = {p['id']: (p['text'], p.get('source_id') if isinstance(p.get('source_id'), str) else None)
+             for p in _dicts(graph.get('passages')) if isinstance(p.get('id'), str) and isinstance(p.get('text'), str)}
     result = {}
     for study in _dicts(graph.get('studies')):
         result[str(study.get('id'))] = Study(

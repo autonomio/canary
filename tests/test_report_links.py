@@ -111,20 +111,21 @@ def test_a_recorded_decision_joins_or_splits_a_report_and_keeps_the_earlier_matc
     assert joined['reports']['W2']['studies'] == [dict(study_id='S1', match='confirmed', basis='The follow-up reports the same 40 riders.')]
     text = entries_of(joined)['S1 · study']['text']
     assert ('Joined W2 to study S1 by A. Lee, reviewer (self-declared), recorded 2026-12-02T09:00:00+00:00: '
-            'The follow-up reports the same 40 riders. Before: study S2, match uncertain.') in text.splitlines()
+            'The follow-up reports the same 40 riders. Before: study S2, match uncertain (Same first author).') in text.splitlines()
     split = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W1', 'separate', 'Different riders.')])
     assert [m['reference_id'] for m in split['studies']['W1']['reports']] == ['W1']
     assert 'Split W1 into its own study' in entries_of(split)['S1 · study']['text']
     disputed = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W2', 'S1', 'Same riders.'),
                                                           decision('e2', 'W2', 'separate', 'Different years.', name='B. Ortiz')])
     assert disputed['studies']['S2']['reports'][0]['match'] == 'disputed'
-    assert 'Recorded decisions on W2 disagree: S1 by A. Lee' in entries_of(disputed)['S2 · study']['text']
+    assert ('Recorded decisions on W2 disagree: S1 by A. Lee, reviewer (self-declared) (Same riders); separate by B. Ortiz, '
+            'reviewer (self-declared) (Different years).') in entries_of(disputed)['S2 · study']['text'].splitlines()
     rejected = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W2', 'S1', 'Same riders.', status='rejected')])
     assert rejected['studies'] == saved['studies']
     unknown = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W2', 'S9', 'Same riders.')])
     assert set(unknown['studies']) == {'S1', 'S2'} and unknown['studies']['S2']['reports'][0]['match'] == 'uncertain'
     assert ('A recorded decision by A. Lee, reviewer (self-declared) joins W2 to study S9, which is not among the recorded '
-            'studies, so the match stands as recorded.') in entries_of(unknown)['S2 · study']['text'].splitlines()
+            'studies, so the match stands as recorded. Reason given: Same riders.') in entries_of(unknown)['S2 · study']['text'].splitlines()
 
 
 def test_a_join_retires_shares_with_the_emptied_study_and_a_dispute_lands_on_an_unlinked_report(tmp_path):
@@ -159,11 +160,11 @@ def test_two_reports_of_one_trial_count_as_one_study_only_once_the_match_is_sett
     from canary.coverage_export import _distinct_studies
     disputed = methods.report(dict(answer=trial('disputed')), tmp_path)
     assert disputed['study_count'] == dict(count=None, included_reports=2, reasons=[
-        'The match of report W2 to study S1 is disputed and has no recorded resolution.'])
+        'The match of report W2 to study S1 is disputed and has no recorded resolution.'], uncertain=[])
     assert entries_of(disputed)['Distinct studies']['text'] == (
         'Unknown for 2 included reports.\nThe match of report W2 to study S1 is disputed and has no recorded resolution.')
     resolved = methods.with_history(copy.deepcopy(disputed), [decision('e1', 'W2', 'S1', 'Same registration and riders.')])
-    assert resolved['study_count'] == dict(count=1, included_reports=2, reasons=[])
+    assert resolved['study_count'] == dict(count=1, included_reports=2, reasons=[], uncertain=[])
     assert entries_of(resolved)['Distinct studies']['text'] == '1 study from 2 included reports.'
     assert 'Report W2 (follow-up): match confirmed. Same registration and riders.' in entries_of(resolved)['S1 · study']['text']
     investigation = dict(studies=trial('confirmed')['studies'])
@@ -173,3 +174,34 @@ def test_two_reports_of_one_trial_count_as_one_study_only_once_the_match_is_sett
     assert _distinct_studies(dict(studies=trial('disputed')['studies']), reviewed) is None
     assert _distinct_studies(investigation, [*reviewed, dict(work_id='W4', eligibility='core')]) is None
     assert _distinct_studies({}, reviewed) is None
+
+
+def test_review_round_keeps_uncertainty_provenance_and_retires_every_emptied_study(tmp_path):
+    saved = methods.report(dict(answer=graph()), tmp_path)
+    assert saved['study_count']['uncertain'] == ['The match of report W2 to study S2 is uncertain.']
+    assert entries_of(saved)['Distinct studies']['text'].splitlines()[1:] == ['The match of report W2 to study S2 is uncertain.']
+    shared = entries_of(saved)['S1 · shares participants with S2']['passages']
+    assert shared == [dict(source='W2:p4', text='No change in sprint time.',
+                           document="W2, read from mirror.example.org/paper.pdf; this copy is not among the record's listed locations")]
+    data = graph()
+    data['studies'][1]['shared_with'] = [dict(study_id='S3', shares='datasets', status='confirmed', basis='Same registry.', passage_ids=[])]
+    data['studies'].append(dict(id='S3', subject='participants', reports=[dict(reference_id='W9', kind='primary', status='confirmed')]))
+    joined = methods.with_history(methods.report(dict(answer=data), tmp_path), [decision('e1', 'W2', 'S1', 'Same riders.')])
+    assert 'S2' not in joined['studies']
+    assert all(link['study_id'] != 'S2' for study in joined['studies'].values() for link in study['shared_with'])
+    assert [link['study_id'] for link in joined['studies']['S1']['shared_with']] == ['S3']
+    assert 'The datasets S2 shared with S3 now belong to S1, where its reports were joined.' in entries_of(joined)['S1 · study']['text']
+
+
+def test_an_empty_study_table_keeps_the_flow_count_unknown(tmp_path):
+    import json
+    from canary.candidate_index import CandidateIndex
+    from test_coverage_runtime import work
+    with CandidateIndex(tmp_path) as index:
+        index.add_page([work('W1')], 'q1', 1)
+    (tmp_path / 'selection.json').write_text(json.dumps(dict(decisions=[dict(work_id='W1', decision='include')])))
+    appendix = methods.with_history(methods.report(dict(answer=dict(studies=[]), paper_selection=dict(
+        reviewed_papers=[dict(work_id='W1', eligibility='core')])), tmp_path), [])
+    assert appendix['studies'] == {} and appendix['study_count']['count'] is None
+    included = {row['label']: row['value'] for row in appendix['flow']['table'] if row['stage'] == 'Included'}
+    assert included == {'Reports included': '1', 'Distinct studies': 'not known'}

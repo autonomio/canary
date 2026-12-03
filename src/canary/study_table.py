@@ -373,7 +373,8 @@ def summary(studies):
 def distinct(memberships, included):
     """Count the distinct studies behind the included reports, or give the reasons the count is unknown.
 
-    memberships maps each study ID to its (report ID, match status) pairs."""
+    memberships maps each study ID to its (report ID, match status) pairs. An uncertain match still counts, and is
+    listed so the count is not read as settled."""
     homes = {}
     for study, reports in memberships.items():
         for reference, status in reports:
@@ -388,7 +389,10 @@ def distinct(memberships, included):
         reasons.extend(f"The match of report {reference} to study {study} is disputed and has no recorded resolution."
                        for study, status in places if status == 'disputed')
     counted = {study for reference in included for study, _ in homes.get(reference, [])}
-    return {'count': None if reasons else len(counted), 'included_reports': len(included), 'reasons': reasons}
+    uncertain = [f"The match of report {reference} to study {study} is uncertain."
+                 for reference in sorted(included, key=str) for study, status in homes.get(reference, []) if status == 'uncertain']
+    return {'count': None if reasons else len(counted), 'included_reports': len(included), 'reasons': reasons,
+            'uncertain': uncertain}
 
 
 def document_versions(reference_ids, references):

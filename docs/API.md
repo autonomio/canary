@@ -397,7 +397,8 @@ before. Disagreeing current resolutions mark the match disputed.
 `study_count` gives the number of distinct studies behind the included reports (those whose
 full-text decision is core or supporting), or `null` with the reasons when any included report is
 not linked to a study, is linked to more than one, or has a disputed match without a recorded
-resolution. It is recomputed whenever the appendix is read, so a recorded resolution updates it,
+resolution. An uncertain match still counts, and `uncertain` lists each one beside the count. It is
+recomputed whenever the appendix is read, so a recorded resolution updates it,
 and **Distinct studies** heads **Reports and studies**. The bundle's
 `research.coverage.independent_study_count` uses the same rule on the saved studies and every
 core or supporting full-text decision, admitted or not: a number when every match is settled,

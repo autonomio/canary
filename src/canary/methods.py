@@ -304,6 +304,7 @@ class StudyCount(TypedDict):
     count: int | None
     included_reports: int
     reasons: list[str]
+    uncertain: list[str]
 
 
 def study_count(appendix: Appendix) -> StudyCount:
@@ -322,8 +323,9 @@ def count_entry(counted: StudyCount) -> Entry:
     if counted['count'] is None:
         return entry('Distinct studies', '\n'.join([f"Unknown for {_count(counted['included_reports'], 'included report', 'included reports')}.",
                                                     *counted['reasons']]))
-    return entry('Distinct studies', f"{_count(counted['count'], 'study', 'studies')} from "
-                                     f"{_count(counted['included_reports'], 'included report', 'included reports')}.")
+    return entry('Distinct studies', '\n'.join([f"{_count(counted['count'], 'study', 'studies')} from "
+                                                f"{_count(counted['included_reports'], 'included report', 'included reports')}.",
+                                                *counted.get('uncertain', [])]))
 
 
 def recount(appendix: Appendix) -> None:
@@ -337,10 +339,14 @@ def recount(appendix: Appendix) -> None:
                                   *(e for e in section['entries'] if e['label'] != 'Distinct studies')]
 
 
-def _quoted(quotes: list, read: Report | None) -> list[Passage]:
-    passages = [Passage(source=q['source'], text=q['text']) for q in quotes]
-    for passage in passages if read is not None else []:
-        passage['document'] = describe(read['copy'])
+def _quoted(quotes: list, linked: dict[str, Report] | None) -> list[Passage]:
+    passages = []
+    for quote in quotes:
+        passage = Passage(source=quote['source'], text=quote['text'])
+        read = (linked or {}).get(quote.get('reference_id'))
+        if read is not None:
+            passage['document'] = describe(read['copy'])
+        passages.append(passage)
     return passages
 
 
@@ -353,10 +359,10 @@ def study_entries(studies: dict[str, Study], linked: dict[str, Report] | None = 
                      + (f". {m['basis']}" if m['basis'] else '') for m in study['reports'])
         lines.extend(study['resolutions'])
         result.append(entry(f"{study['id']} · study", '\n'.join(lines) or 'No report is linked to this study.',
-                            [p for m in study['reports'] for p in _quoted(m['passages'], (linked or {}).get(m['reference_id']))]))
+                            [p for m in study['reports'] for p in _quoted(m['passages'], linked)]))
         result.extend(entry(f"{study['id']} · shares {link['shares'] or 'subjects'} with {link['study_id']}",
                             f"Status: {link['status'] or 'not stated'}" + (f". {link['basis']}" if link['basis'] else ''),
-                            [Passage(source=q['source'], text=q['text']) for q in link['passages']])
+                            _quoted(link['passages'], linked))
                       for link in study['shared_with'])
     return result
 
@@ -721,10 +727,12 @@ def match(appendix: Appendix, entries: list[dict]) -> None:
         if not standing:
             continue
         members = [(study, member) for study in saved.values() for member in study['reports'] if member['reference_id'] == reference]
-        before = '; '.join(f"study {study['id']}, match {member['match'] or 'not stated'}" for study, member in members) or 'no study'
+        before = '; '.join(f"study {study['id']}, match {member['match'] or 'not stated'}"
+                           + (f" ({member['basis'].rstrip('.')})" if member['basis'] else '') for study, member in members) or 'no study'
         if len({str(row['decision']['judgement']) for row in standing}) > 1:
             line = f"Recorded decisions on {reference} disagree: " + '; '.join(
-                f"{row['decision']['judgement']} by {_actor(row['decision'].get('decided_by')) or 'Unknown'}" for row in standing) + '.'
+                f"{row['decision']['judgement']} by {_actor(row['decision'].get('decided_by')) or 'Unknown'}"
+                + (f" ({row['decision']['reason'].rstrip('.')})" if row['decision'].get('reason') else '') for row in standing) + '.'
             if not members:
                 members = [(saved.setdefault(reference, Study(id=reference, citation=None, subject=None, reports=[], shared_with=[],
                                                               resolutions=[])),
@@ -739,7 +747,8 @@ def match(appendix: Appendix, entries: list[dict]) -> None:
         target = str(row['decision']['judgement'])
         if target != 'separate' and target not in saved:
             line = (f"A recorded decision by {_actor(row['decision'].get('decided_by')) or 'Unknown'} joins {reference} to study "
-                    f"{target}, which is not among the recorded studies, so the match stands as recorded.")
+                    f"{target}, which is not among the recorded studies, so the match stands as recorded. "
+                    f"Reason given: {row['decision']['reason']}")
             for study, _ in members:
                 study['resolutions'].append(line)
             changed = changed or bool(members)
@@ -761,9 +770,20 @@ def match(appendix: Appendix, entries: list[dict]) -> None:
         return
     homes = {member['reference_id']: study['id'] for study in saved.values() for member in study['reports']}
     gone = {identifier: {homes.get(m['reference_id']) for m in original[identifier]['reports']} - {None}
-            for identifier, study in saved.items() if not study['reports'] and not study['shared_with']}
-    for identifier in gone:
-        del saved[identifier]
+            for identifier, study in saved.items() if not study['reports'] and original.get(identifier, study)['reports']}
+    for identifier, places in gone.items():
+        leaving = saved.pop(identifier)
+        heir = saved.get(next(iter(places))) if len(places) == 1 else None
+        for link in leaving['shared_with']:
+            if heir is None:
+                continue
+            if link['study_id'] == heir['id']:
+                heir['resolutions'].append(f"The {link['shares'] or 'subjects'} {identifier} shared with {heir['id']} are no longer "
+                                           f"a separate link: {identifier}'s reports were joined to {heir['id']}.")
+            elif all(other['study_id'] != link['study_id'] for other in heir['shared_with']):
+                heir['shared_with'].append(link)
+                heir['resolutions'].append(f"The {link['shares'] or 'subjects'} {identifier} shared with {link['study_id']} now belong to "
+                                           f"{heir['id']}, where its reports were joined.")
     for study in saved.values():
         kept = []
         for link in study['shared_with']:
@@ -928,7 +948,7 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
     recount(appendix)
     if appendix.get('records'):
         groups = {study['id']: {m['reference_id'] for m in study['reports']} for study in appendix['studies'].values()} \
-            if appendix.get('studies') else None
+            if 'studies' in appendix else None
         appendix['flow'] = flow(appendix.get('searches') or [], appendix['records'], groups,
                                 (appendix.get('study_count') or {}).get('count'))
         appendix['sections'].append(dict(title='Record flow', entries=flow_entries(appendix['flow'])))
