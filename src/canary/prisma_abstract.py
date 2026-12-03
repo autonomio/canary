@@ -28,7 +28,7 @@ STOPS = {'paper_target': 'Screening stopped when the paper target was reached.',
          'budget': 'Work paused when model usage ran out.'}
 KINDS = {'narrative': 'Narrative', 'swim': 'Synthesis without meta-analysis (SWiM)', 'statistical': 'Statistical',
          'imported': 'Imported analysis', 'other': 'Other'}
-SETTLED = ('core', 'supporting', 'irrelevant', 'preview')
+SETTLED = ('core', 'supporting', 'irrelevant')
 SEARCHES = {'not_searched': 'not searched yet', 'incomplete': 'search unfinished', 'failed': 'search failed'}
 
 
@@ -225,6 +225,15 @@ def disclosures(disclosed: list[Disclosure]) -> dict[str, Answer]:
             'abstract-12:1': registration, 'abstract-12:2': registration}
 
 
+def _undecided(eligibilities: list) -> list[str]:
+    previews = sum(1 for e in eligibilities if e == 'preview')
+    other = sum(1 for e in eligibilities if e not in (*SETTLED, 'preview'))
+    return ([f"Full-text work is unfinished: {_plural(previews, 'report was', 'reports were')} seen only as a preview, "
+             'so the full report has no eligibility decision.'] if previews else []) + \
+        ([f"Full-text work is unfinished: {_plural(other, 'report read in full has', 'reports read in full have')} "
+          'no eligibility decision.'] if other else [])
+
+
 def _screened(view: dict) -> list[str]:
     found = (view.get('coverage') or {}).get('discovered_candidates')
     selection = view.get('paper_selection') or {}
@@ -239,6 +248,7 @@ def _screened(view: dict) -> list[str]:
                      f"{'has' if decided == 1 else 'have'} a decision, so {_plural(found - decided, 'record awaits', 'records await')} one"
                      + (f" ({deferred:,} deferred)." if deferred else '.'))
     reviewed = {str(r.get('work_id')) for r in _rows(selection.get('reviewed_papers'))}
+    lines.extend(_undecided([r.get('eligibility') for r in _rows(selection.get('reviewed_papers'))]))
     pending = [w for w, d in decisions.items() if d == 'include' and w not in reviewed]
     if pending:
         lines.append(f"Full-text work is unfinished: {_plural(len(pending), 'included record has', 'included records have')} "
@@ -278,11 +288,8 @@ def unfinished(appendix: dict, view: dict | None = None) -> list[str]:
     sought = flow.get('retrieval') or {}
     if sought.get('awaiting'):
         lines.append(f"Full-text work is unfinished: {_plural(sought['awaiting'], 'report awaits', 'reports await')} retrieval or full-text review.")
-    read = [r.get('full_text') for r in _rows((appendix.get('records') or {}).get('records')) if isinstance(r.get('full_text'), dict)]
-    undecided = sum(1 for full in read if full.get('eligibility') not in SETTLED)
-    if undecided:
-        lines.append(f"Full-text work is unfinished: {_plural(undecided, 'report read in full has', 'reports read in full have')} "
-                     'no eligibility decision.')
+    lines.extend(_undecided([(r.get('full_text') or {}).get('eligibility') for r in _rows((appendix.get('records') or {}).get('records'))
+                             if isinstance(r.get('full_text'), dict)]))
     if flow.get('differences'):
         lines.append('The record flow is a draft: ' + ' '.join(flow['differences']))
     stop = method.get('interrupted') or method.get('ended_by')
@@ -307,8 +314,9 @@ def titles(appendix: dict, view: dict) -> dict[str, Answer]:
     draft = title(appendix, view)
     fields = {d['field']: d for d in appendix.get('disclosures') or []}
     described = _disclosure(fields, 'description', 'No review description was recorded. Record it as disclosure:description.')
-    evidence = ('/methods/planned', '/methods/flow' if isinstance(appendix.get('flow'), dict) else '/paper_selection/selection/decisions',
-                '/disclosures/description')
+    screening = ('/methods/flow',) if isinstance(appendix.get('flow'), dict) else (
+        '/coverage/discovered_candidates', '/paper_selection/selection/decisions', '/paper_selection/reviewed_papers')
+    evidence = ('/methods/planned', *screening, '/disclosures/description')
     if draft['text'] and draft['systematic']:
         answer = ('complete', [_passage(draft['text'], *evidence)])
     else:

@@ -255,7 +255,8 @@ def test_a_retained_appendix_without_search_progress_reads_the_progress_and_scre
         'Search q1 on OpenAlex is unfinished: it failed (HTTP 401) after 1 page of 21,235 matches.',
         'Screening is unfinished: 20 of the 469 records found after removing duplicates have a decision, so 449 records await one (3 deferred).']
     assert next(i for i in report['items'] if i['id'] == 'abstract-1')['elements'][0]['passages'][0]['evidence'] == [
-        '/methods/planned', '/paper_selection/selection/decisions', '/disclosures/description']
+        '/methods/planned', '/coverage/discovered_candidates', '/paper_selection/selection/decisions', '/paper_selection/reviewed_papers',
+        '/disclosures/description']
     view['paper_selection']['selection']['decisions'] = [dict(work_id=f'W{n}', decision='exclude') for n in range(1, 470)]
     progress['queries']['q1'].update(complete=True, failure_status=None)
     appendix = methods.with_history(methods.for_bundle(tmp_path, manifest, None, view), DESCRIPTION)
@@ -324,5 +325,12 @@ def test_deferred_records_and_pending_full_text_work_withhold_the_label_with_or_
     assert drafted(view, path)[0]['title']['unfinished'] == ['Full-text work is unfinished: 1 report awaits retrieval or full-text review.']
     view['paper_selection']['reviewed_papers'] = [dict(work_id='W1', eligibility='uncertain')]
     assert drafted(view, path)[0]['title']['unfinished'] == ['Full-text work is unfinished: 1 report read in full has no eligibility decision.']
+    preview = ['Full-text work is unfinished: 1 report was seen only as a preview, so the full report has no eligibility decision.']
     view['paper_selection']['reviewed_papers'] = [dict(work_id='W1', eligibility='preview')]
-    assert drafted(view, path)[0]['title']['unfinished'] == []
+    assert drafted(view, path)[0]['title']['unfinished'] == preview
+    flowless = drafted(view, path)[1]
+    flowless.pop('flow')
+    view['coverage'] = dict(discovered_candidates=4)
+    assert prisma.report(view, EDITION, flowless)['title'] == dict(
+        text='Caffeine and sprint performance in trained adults', description='Caffeine and sprint performance in trained adults.',
+        systematic=False, unfinished=preview)

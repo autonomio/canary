@@ -530,7 +530,7 @@ test("checklist shows where materials are, what the bundle keeps and where each 
       passages:[{supplier:"run", text:"Funding was not disclosed.", evidence:["/disclosures/support"]},
         {supplier:"run", text:"Analytic code · Publicly available: Scripts.\nPublic link: https://github.com/lab/code", evidence:["/disclosures/materials:code"]}]},
       {requirement:"Title", status:"missing", basis:"saved_run", location:"#answer-abstract-11-2",
-      passages:[{supplier:"run", text:"Title withheld.", evidence:["/methods/planned", "/paper_selection/selection/decisions", "/disclosures/description"]}]}]};
+      passages:[{supplier:"run", text:"Title withheld.", evidence:["/methods/planned", "/coverage/discovered_candidates", "/paper_selection/selection/decisions", "/disclosures/description"]}]}]};
   const availability = [{label:"Analytic code", text:"Publicly available: Scripts.\nPublic link: https://github.com/lab/code"},
     {label:"Review bundle", text:"Full papers: not retained. <kept>"}];
   await respond(200, {question:"Lake water", citation:"Page et al.", counts:[], availability, items:[item]}, "/api/runs/lake/prisma/checklist");
@@ -541,7 +541,7 @@ test("checklist shows where materials are, what the bundle keeps and where each 
   assert.match(html, /<dt>Analytic code<\/dt><dd><p>Publicly available: Scripts.<\/p><p>Public link: https:\/\/github.com\/lab\/code<\/p>/);
   assert.match(html, /Full papers: not retained. &lt;kept&gt;/);
   assert.match(html, /Funding was not disclosed.<\/p><p class="hint" title="\/disclosures\/support">Source · The authors’ disclosures/);
-  assert.match(html, /Title withheld.<\/p><p class="hint" title="[^"]+">Source · Planned searches and their progress · Screening decisions in the saved review · The authors’ disclosures/);
+  assert.match(html, /Title withheld.<\/p><p class="hint" title="[^"]+">Source · Planned searches and their progress · Records found after removing duplicates · Screening decisions in the saved review · The authors’ disclosures/);
 });
 
 test("checklist shows the draft title, whether it carries the systematic-review label and any unfinished work", async () => {
