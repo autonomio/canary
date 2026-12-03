@@ -446,6 +446,9 @@ class Supervisor:
             row['can_resume'] = bool(row.get('status') == 'capacity_paused' and not row.get('live') and
                 staged and row.get('capacity_hold') and not row.get('cancel_requested_at') and
                 Path(staged).with_suffix('.native-capacity.json').is_file())
+            if not row.get('live') and self._can_resume_research_output(row):
+                row.update(can_resume_finalization=True,
+                           finalization={'phase': 'research_output', 'round': None, 'audit_round': None})
             row['correction'] = self.execution.correction_status(row['key']) if not row.get('cancel_requested_at') else None
         return rows
 
@@ -770,8 +773,36 @@ class Supervisor:
         runs.upsert(row, self.registry)
         return {"key": key, "status": "running"}
 
+    def _can_resume_research_output(self, row):
+        from .coverage_runtime import can_resume_research_output
+        staged = row.get('run_spec_path')
+        return (row.get('status') == 'failed' and staged and not row.get('cancel_requested_at') and
+                not row.get('can_resume_finalization') and Path(staged).is_file() and
+                can_resume_research_output(Path(row['bundle']), row.get('failure')))
+
+    def _resume_research_output(self, key, row):
+        native_environment = self.auth.worker_environment()
+        with self.lock:
+            if row != runs.get(key, self.registry) or key in self.owned or processes.live(row.get('worker')):
+                raise ValueError('This run is already resuming')
+            staged = Path(row['run_spec_path'])
+            bundle = Path(row['bundle'])
+            argv = [sys.executable, '-m', 'canary.research_bundle', str(staged), str(bundle)]
+            extra = dict(row.get('launch_env', {}), CANARY_RESUME_RESEARCH_OUTPUT='1')
+            proc, logfh = self._launch_worker(key, bundle, row['name'], row['brief'], argv, QUESTION_ENGINE_ROOT,
+                                            extra, staged, native_environment)
+            row.update(status='starting', ended_at=None, failure=None, duration_seconds=None, execution_closed=False,
+                       worker={'pid': proc.pid, 'identity': processes.identity(proc.pid)})
+            runs.upsert(row, self.registry)
+            self.owned[key] = proc
+        threading.Thread(target=self._wait, args=(key, proc, logfh), daemon=True).start()
+        return {'key': key, 'status': 'starting'}
+
     def resume_finalization(self, key: str) -> dict:
         from . import finalization
+        row = runs.get(key, self.registry)
+        if row and self._can_resume_research_output(row):
+            return self._resume_research_output(key, row)
         with self.lock:
             row = runs.get(key, self.registry)
             if row is None:
