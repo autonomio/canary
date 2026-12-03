@@ -3444,7 +3444,7 @@
     const exclusions=coverage.publication_identity_exclusions || [];
     if(!exclusions.length) return '';
     const entries=exclusions.map(item=>`<p><strong>${esc(item.work_id)}</strong>${item.title ? ' · '+esc(item.title) : ''}<br>${esc(item.reason)}</p>`);
-    return `<details data-detail="publication-identity-exclusions"><summary>Publication identity · ${exclusions.length} excluded</summary>${entries.join('')}</details>`;
+    return `<details data-detail="publication-identity-exclusions"><summary>Publication identity · ${exclusions.length} excluded</summary><p class="hint">A PDF can match by DOI, including a DOI in the first-page footer, or by its front-matter title and a catalog author when listed. Identical catalog start and end pages may be an article number.</p>${entries.join('')}</details>`;
   }
   function retryableAcquisitionHtml(access) {
     const receipts=(access?.excluded || []).filter(item=>item.status==='public_download_retryable');
