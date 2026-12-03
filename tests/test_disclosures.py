@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from canary import compact_bundle, disclosures, runs
@@ -179,3 +181,21 @@ def test_an_older_retained_appendix_reads_rationale_and_amendments_from_its_save
     assert fields['registration']['status'] == 'unanswered'
     section = {e['label']: e['text'] for s in appendix['sections'] if s['title'] == 'Disclosures' for e in s['entries']}
     assert 'a declared registration appears only under Protocol registration' in section['Research declaration']
+
+
+def test_an_unreadable_declaration_is_named_and_not_read_as_unanswered(tmp_path):
+    from canary import methods, review_protocol
+    review_protocol.save_plan(tmp_path, dict(question='When?', eligibility={'core': 'Adults'}, outcomes=['Strength'],
+                                             queries=[dict(id='Q1', search='strength')], rationale='Trials disagree.'))
+    (tmp_path / 'run-spec.json').write_text('{not json')
+    appendix = methods.with_history(methods.report({}, tmp_path), [])
+    assert appendix['declaration'] == 'unreadable'
+    section = {e['label']: e['text'] for s in appendix['sections'] if s['title'] == 'Disclosures' for e in s['entries']}
+    assert section['Research declaration'].startswith('Canary could not read the saved research declaration')
+    assert section['Rationale'].startswith('Stated: Trials disagree.')
+    registration = [e['text'] for s in appendix['sections'] if s['title'] == 'Protocol registration' for e in s['entries']]
+    assert registration == ['Canary could not read the saved research declaration, so the registration is not shown.']
+    (tmp_path / 'run-spec.json').write_text(json.dumps({'registration': {'status': 'unregistered'}}))
+    readable = methods.with_history(methods.report({}, tmp_path), [])
+    assert readable['declaration'] == 'read' and 'Research declaration' not in {
+        e['label'] for s in readable['sections'] if s['title'] == 'Disclosures' for e in s['entries']}

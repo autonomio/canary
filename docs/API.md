@@ -329,6 +329,8 @@ Only an email address location is shown as the contact. Canary also reads what t
 declared registration, the protocol's rationale and each recorded protocol amendment with its
 stage and reason. A compacted review saved before disclosures existed still reads the rationale and
 amendments from its saved protocol; its declared registration appears under Protocol registration.
+A saved declaration that cannot be read is named as such, and its registration is not shown as
+unanswered.
 
 The methods appendix lists every field in its **Disclosures** section, with where each statement
 came from, and says how to record one. An unanswered field says so. Statements that disagree
