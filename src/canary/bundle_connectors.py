@@ -267,7 +267,8 @@ def verified_export(result, payload):
     metadata = result['method_metadata']
     mapping = metadata['id_map']
     audit = payload['independent_audit']
-    current = audit_validation.snapshot(audit_basis(payload), audit=audit) == audit.get('snapshot_sha256')
+    basis = audit_basis(payload)
+    current = audit_validation.snapshot(basis, audit=audit) == audit.get('snapshot_sha256')
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
     for source in result['sources']:
         if isinstance(source.get('uri'), str) and source['uri'].startswith('10.'):
@@ -275,6 +276,7 @@ def verified_export(result, payload):
     source_by_id = {s['id']: s for s in result['sources']}
     native_evidence = {e['id']: e for e in result['evidence']}
     canonical_evidence = {e['id']: e for e in payload.get('evidence', [])}
+    audited_evidence = {e['id']: e for e in basis.get('evidence', [])}
     independence = {}
     for item in payload.get('evidence', []):
         candidates = [c for c in audit.get('evidence_checks', []) if c.get('evidence_id') == item['id']]
@@ -284,13 +286,18 @@ def verified_export(result, payload):
             source = source_by_id[source_id]
             address = urlparse(source.get('uri') or '')
             return source.get('access') == 'inspected' and address.scheme in ('http', 'https') and bool(address.netloc)
+        original_premises = set(audited_evidence.get(item['id'], item).get('premise_claim_ids', []))
+        removed = original_premises - set(item.get('premise_claim_ids', []))
         independent = bool(current and check.get('assessment') == 'independent' and not check.get('validation_issue')
             and check.get('reason', '').strip() and check.get('family_basis', '').strip() and check.get('study_family_ids')
-            and not item.get('premise_claim_ids') and all(inspected_addressable(s) for s in native['source_ids']))
+            and not original_premises and all(inspected_addressable(s) for s in native['source_ids']))
         native.update(independent=independent,
             premise_claim_ids=[mapping['claims'][i] for i in item.get('premise_claim_ids', [])],
             limitations=['Recorded evidence relation: ' + item.get('relation', 'unknown'),
                 'Audited study-family assessment: ' + check.get('assessment', 'unknown') + '. ' + check.get('reason', '')])
+        if removed:
+            native['limitations'].append('Original evidence premises excluded: ' + ', '.join(sorted(removed))
+                                         + '. Export independence requires a separate premise-free basis.')
         independence[native['id']] = dict(check, canary_evidence_id=item['id'])
     def uncertainty(value, evidence_ids):
         level = value.get('class')

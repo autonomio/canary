@@ -423,7 +423,7 @@ def test_evidence_without_passage_withholds_only_affected_claims(api, tmp_path, 
     assert issue in withheld['C2']['reason']
     assert set(withheld) == ({'C2', 'C3'} if dependency == 'premise' else {'C2'})
     if dependency == 'premise':
-        assert 'Depends on withheld or unknown premise claims: C2' in withheld['C3']['reason']
+        assert 'No valid independent audit established support without premise claims C2' in withheld['C3']['reason']
     mechanical = engine.read(workspace / 'mechanical-audit.json')
     assert issue in mechanical['issues']
     assert mechanical['claim_blocking_issues'] == []

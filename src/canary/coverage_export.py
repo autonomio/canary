@@ -20,19 +20,19 @@ from .claim_freshness import unknown as unknown_freshness
 from .claim_uncertainty import review as uncertainty_review
 from .coverage_protocol import PRESENTATION_ISSUE_TYPES
 from .source_adapters import record_metadata
+from .study_table import StudyCount, distinct
 
 EXECUTION_MODE = "coverage-guided full-paper research"
 
 
-def _distinct_studies(investigation: object, reviewed: list) -> int | None:
-    from .study_table import distinct
-    studies = [s for s in investigation.get("studies") or [] if isinstance(s, dict)] if isinstance(investigation, dict) else []
+def _study_count(investigation: dict, reviewed: list) -> StudyCount | None:
+    studies = _rows(investigation.get("studies"))
     if not studies:
         return None
-    memberships = {s.get("id"): [(r.get("reference_id"), r.get("status")) for r in s.get("reports") or [] if isinstance(r, dict)]
+    memberships = {s.get("id"): [(r.get("reference_id"), r.get("status")) for r in _rows(s.get("reports"))]
                    for s in studies}
     included = {row.get("work_id") for row in reviewed if isinstance(row, dict) and row.get("eligibility") in ("core", "supporting")}
-    return distinct(memberships, included)["count"]
+    return distinct(memberships, included)
 
 
 def _load(path: Path, default):
@@ -246,8 +246,11 @@ def render_markdown(graph: dict):
             details = [label + " " + ", ".join(link[field]) for field, label in (
                 ("withheld_claim_ids", "withheld claims"), ("withheld_evidence_ids", "withheld evidence"),
                 ("unknown_claim_ids", "unknown claims"), ("unknown_evidence_ids", "unknown evidence"),
+                ("excluded_premise_evidence_ids", "premise removed from evidence"),
             ) if link.get(field)]
             lines.extend([f"Excluded {link['kind']} {link['from_claim_id']} → {link['to_claim_id']} ({', '.join(details)}).", ""])
+            if link.get("reason"):
+                lines.extend([link["reason"], ""])
         for finding in _rows(verification.get("run_findings")):
             lines.extend(["Run-level audit finding (material; names no current claim): " + str(finding.get("description", "")), ""])
     for note in verification.get("summary_notes", []):
@@ -814,6 +817,8 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     used_passages.update(p["id"] for e in _rows(payload.get("withheld_evidence")) for p in e.get("verbatims", []))
     used_passages.update(p for c in audit_case.get("evidence_checks", []) for p in c.get("passage_ids", []))
     used_passages.update(p for f in audit_case.get("findings", []) for p in f.get("passage_ids", []))
+    used_passages.update(p for batch in payload.get("verification", {}).get("premise_audits", [])
+                         for check in batch["checks"] for p in check["passage_ids"])
     check_rows = _rows(audit_case.get("claim_checks"))
     check_counts = Counter(c.get("claim_id") for c in check_rows)
     checks = {c.get("claim_id"): c for c in check_rows if check_counts[c.get("claim_id")] == 1}
@@ -928,6 +933,7 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
             groups.setdefault(group, []).append(row["work_id"])
     covered = len(publications)
     target = run.get("minimum_papers", run.get("target_papers", run.get("target_publications", 50)))
+    study_count = _study_count(investigation, reviewed)
     coverage = {"selection_method": run.get("selection_method", "coverage-guided"), "target_papers": target, "reviewed_papers": covered,
                 "core_papers": roles.get("core", 0), "supporting_papers": roles.get("supporting", 0),
                 "cited_sources": len({p["source_id"] for p in graph["passages"]}),
@@ -935,12 +941,14 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
                 "preview_suspected_sources": preview_count, "discovered_candidates": candidate_count,
                 "assessed_candidates": len(set(selection.get("assessed_candidate_ids", []))),
                 "decision_records": len(_rows(selection.get("decisions"))), "related_report_groups": groups,
-                "independent_study_count": _distinct_studies(investigation, reviewed),
+                "independent_study_count": study_count["count"] if study_count and not study_count["uncertain"] else None,
                 "duplicate_version_groups": [[r["work_id"] for r in group] for group in publications.values() if len(group) > 1],
                 "stopping_reason": selection.get("stopping_reason"),
                 "scarcity_statement": accounting.get("scarcity_statement"),
                 "scarcity_independently_certified": accounting.get("scarcity_independently_certified", False),
                 "counts_scope": "Reviewed papers require selected admission, core/supporting eligibility, read passages and a substantive review note. Related reports may share participants or studies; paper count is not independent study count."}
+    if study_count is not None:
+        coverage["study_count"] = study_count
     if run.get('citation_graph_requested'):
         citation_leads = _load(bundle/'citation-leads.json', None)
         coverage['citation_leads'] = citation_leads if isinstance(citation_leads, dict) else None
@@ -1026,9 +1034,12 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         phase = capacity_hold.get("role", "research")
         round_index = capacity_hold.get("round")
         label = f"{phase} round {round_index}" if round_index is not None else phase
-        note = f"The model capacity wait ended during {label}. That phase is saved for resumption."
-        if phase == "audit" and round_index:
-            note += " The active answer uses the last completed audit. Proposed revisions await their own audit."
+        if capacity_hold.get("reason") == "premise_audit_interrupted":
+            note = f"The premise audit was interrupted. Resuming starts a fresh premise audit. {capacity_hold['message']}"
+        else:
+            note = f"The model capacity wait ended during {label}. That phase is saved for resumption."
+            if phase == "audit" and round_index:
+                note += " The active answer uses the last completed audit. Proposed revisions await their own audit."
         graph["caveats"].append(note)
     graph["claim_revisions"] = payload.get("claim_revisions", [])
     graph["claim_review_checks"] = payload.get("claim_review_checks", [])

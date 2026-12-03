@@ -286,7 +286,7 @@ def _continue_corrections(workspace, continuation, reserve, capacity_checkpoint)
     reserve()
 
     # Copy only frozen scientific inputs and the immutable round records needed for validation.
-    files = {'investigation.json', 'question-plan.json', 'review-protocol.json', 'selection.json',
+    files = {'investigation.json', 'investigation-schema.json', 'question-plan.json', 'review-protocol.json', 'selection.json',
              'reviewed-papers.json', 'coverage-map.json', 'scarcity.json', 'additional-sources.json',
              'local-corpus.json', 'references.json', 'citation-leads.json', 'study-table-editions.json',
              'search-progress.json', 'candidates.jsonl', 'audit.json', 'audit-receipt.json'}
@@ -319,7 +319,7 @@ def _continue_corrections(workspace, continuation, reserve, capacity_checkpoint)
                                            capacity_checkpoint=capacity_checkpoint)
         engine.record_verified_result(workspace, result, manifest)
         return result
-    except engine.CapacityExhausted as error:
+    except engine.ScientificPause as error:
         manifest.update(status=engine.CAPACITY_PAUSED, capacity_hold=error.hold)
         return {'capacity_hold': error.hold}
     except Exception as error:
@@ -338,7 +338,8 @@ def run_compiled(staged, workspace):
     spec = packet['resolved']
     workspace = Path(workspace)
     resuming = os.environ.get("CANARY_RESUME_CAPACITY") == "1"
-    reserved = resuming
+    resuming_research = os.environ.get("CANARY_RESUME_RESEARCH_OUTPUT") == "1"
+    reserved = resuming or resuming_research
     checkpoint = Path(staged).with_suffix(".verification-capacity.json")
     def begin():
         nonlocal reserved
@@ -346,11 +347,12 @@ def run_compiled(staged, workspace):
         reserved = True
     try:
         continuation = staged_packet.get('correction_checkpoint')
-        if continuation and not resuming:
+        if continuation and not reserved:
             return _continue_corrections(workspace, continuation, begin, checkpoint)
         return coverage_runtime.run(spec['question'], workspace,
             minimum_papers=spec['retrieval']['target_papers'], max_correction_rounds=spec['audit']['max_correction_rounds'],
-            on_reserved=begin, capacity_checkpoint=checkpoint, resume_capacity=resuming, **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
+            on_reserved=begin, capacity_checkpoint=checkpoint, resume_capacity=resuming, resume_research_output=resuming_research,
+            **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
             **({'local_text': spec['retrieval']['local_text']}
                                 if spec['retrieval']['corpus'] == 'local_text' else {}))
     finally:
@@ -359,20 +361,28 @@ def run_compiled(staged, workspace):
             _finalizing = True
             from . import finalization
             from .processes import RunCancelled
-            if finalization.state(staged):
+            progress = finalization.state(staged)
+            error = sys.exc_info()[1]
+            interrupted_premise_audit = (error is not None and not isinstance(error, RunCancelled)
+                                         and progress and progress['phase'] == 'premise_audit_inputs')
+            if progress and not interrupted_premise_audit:
                 finalization.cursor('quiescing')
-            cancelled = isinstance(sys.exc_info()[1], RunCancelled) or coverage_runtime.cancellation_requested()
+            cancelled = isinstance(error, RunCancelled) or coverage_runtime.cancellation_requested()
             cancelled = coverage_runtime.finish_execution(cancelled)
             if cancelled:
                 manifest = coverage_runtime.read(workspace/'run.json', {})
                 manifest.update(status='cancelled')
                 coverage_runtime.write(workspace/'run.json', manifest)
-            finish_bundle(staged, workspace, continuation=bool(staged_packet.get('correction_checkpoint')))
+            if cancelled or not interrupted_premise_audit:
+                finish_bundle(staged, workspace, continuation=bool(staged_packet.get('correction_checkpoint')))
 
 
 def finish_bundle(staged, workspace, *, continuation=False):
     from . import coverage_runtime, coverage_export, finalization
     tracking = finalization.state(staged) is not None
+    manifest = coverage_runtime.read(workspace/'run.json', {})
+    paused = manifest.get('status') == coverage_runtime.CAPACITY_PAUSED
+    premise_interrupted = paused and (manifest.get('capacity_hold') or {}).get('reason') == 'premise_audit_interrupted'
     if tracking:
         finalization.cursor('exporting')
     try:
@@ -380,9 +390,8 @@ def finish_bundle(staged, workspace, *, continuation=False):
     finally:
         if tracking:
             finalization.cursor('sealing')
-        seal(workspace)
+        seal(workspace, state='running' if premise_interrupted else 'finished')
     manifest = coverage_runtime.read(workspace/'run.json', {})
-    paused = manifest.get('status') == coverage_runtime.CAPACITY_PAUSED
     if not paused:
         Path(staged).with_suffix('.verification-capacity.json').unlink(missing_ok=True)
     pending = manifest.get('verification', {}).get('pending_correction', {})
@@ -411,6 +420,27 @@ def resume_finalization(staged, workspace):
     else:
         restored, excluded = finalization.restore_sources(staged, workspace, progress)
         manifest = saved['manifest']
+        if phase == 'premise_audit_inputs':
+            number, audit_round = progress['round'], progress['audit_round']
+            pending = correction_runtime.pending_correction_at_limit(
+                manifest, audit_round, corrections.targets(saved['payload'], saved['audit']))
+            state = dict(saved, phase=('audit', number + 1), reviewing_premises=True, restart_premise_audit=True,
+                         pending_correction=pending, failure=None, stopped=None, restored_inputs=[],
+                         audited_withdrawals=len(saved['withdrawn']), continued_from=manifest.get('continued_from'))
+            path = Path(staged).with_suffix('.verification-capacity.json')
+            correction_runtime.save_verification_pause(workspace, path, state, saved['payload'], saved['audit'],
+                                                       saved['withdrawn'], correction_runtime.protected(workspace))
+            message = 'Processing stopped during the premise audit. Its uncommitted judgments were discarded.'
+            if restored or excluded:
+                message += ' Restored or excluded changed paths: ' + ', '.join(sorted(set(restored + excluded)))
+            hold = correction_runtime.premise_audit_interruption(number, message).hold
+            ended_at = engine.now()
+            seconds = (datetime.datetime.fromisoformat(ended_at) - datetime.datetime.fromisoformat(manifest['started_at'])).total_seconds()
+            manifest.update(status=engine.CAPACITY_PAUSED, capacity_hold=hold, premise_audit_round=number,
+                            ended_at=ended_at, seconds=seconds)
+            engine.write(workspace/'run.json', manifest)
+            finish_bundle(staged, workspace)
+            return
         failure = None
         stopped = None
         if phase.startswith('correction_') or (phase.startswith('audit_') and progress['round'] != progress['audit_round']):
@@ -424,7 +454,7 @@ def resume_finalization(staged, workspace):
                        'audit_round': progress['audit_round'], 'changed_inputs': []}
             manifest['verification_failure'] = failure
         payload = corrections.finalize(saved['payload'], saved['audit'], saved['history'], saved['withdrawn'],
-                                       failure=failure, stopped=stopped)
+                                       failure=failure, stopped=stopped, premise_audits=saved.get('premise_audits', []))
         if not failure:
             pending = correction_runtime.pending_correction_at_limit(
                 manifest, progress['audit_round'], corrections.targets(saved['payload'], saved['audit']))

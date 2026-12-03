@@ -19,7 +19,7 @@ from .paper_metadata import PaperMetadata
 from .source_adapters import NAMES as ADDITIONAL_SOURCES, SourceStatus
 from .codex_execution import (
     DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_SECONDS, CapacityHold, CapacityPause, CorrectionStatus,
-    ExecutionFinish, ExecutionFinished, ExecutionReceipt, ExecutionRequest, NativeError,
+    ExecutionFinish, ExecutionFinished, ExecutionReceipt, ExecutionRequest, NativeError, NativeResponseProgress,
 )
 
 S = {'type':'string'}
@@ -141,6 +141,10 @@ def schemas():
                       'receipts with their status, reason and any retry deadline.'),'profile':obj({'progress':obj({'updated_at':S,'findings_updated_at':nullable(S),
             'findings_refreshed':B,'final_refresh':B},closed=False)},closed=False),
         'coverage':obj({'candidate_metadata':ref('CandidateMetadata'), 'additional_sources':arr(ref('AdditionalSourceStatus')),
+            'independent_study_count':dict(nullable(I),description='Legacy count of distinct studies with confirmed report matches. '
+                'Null when the count is provisional or unknown. Experimental independence requires separate evidence.'),
+            'study_count':dict(typed(methods.StudyCount),description='Distinct-study count for the saved included reports. '
+                'A count accompanied by uncertain matches is provisional. Reasons explain an unknown count.'),
             'citation_leads':nullable(ref('CitationLeads')), 'unscreened_citation_leads':arr(S),
             'search_progress':dict(O,description='Recorded discovery progress. New responses follow DiscoverResult; historical records remain unchanged.'),
             'publication_identity_exclusions':arr(obj({'work_id':S,'title':nullable(S),'reason':S},['work_id','reason']))},closed=False),
@@ -153,6 +157,8 @@ def schemas():
         'answered':nullable(B),'papers_covered':nullable(I),'input_tokens':nullable(I),
         'output_tokens':nullable(I),'cached_tokens':nullable(I),'usage':O,'research_summary':O,
         'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),'capacity_hold':nullable(ref('CapacityHold')),
+        'native_response_progress':dict(nullable(ref('NativeResponseProgress')), description=(
+            'Latest observation for the run’s native scientific response. Null when there is no tracked response.')),
         'correction':nullable(ref('CorrectionStatus')),
         'finalization':nullable(ref('FinalizationProgress')), 'can_resume_finalization':B,
         'failure':nullable(S),'clarification':nullable(ref('Clarification')),'decline':nullable(ref('Decline')),
@@ -225,14 +231,16 @@ def schemas():
         'OpenAlexRecheckRequest':obj({}),
         'RunStarted':obj({'key':S,'bundle':S,'spec_sha256':S,'bundle_url':S},['key'],closed=False),
         'CapacityResumeRequest':obj({}),
-        'CapacityHold':typed(CapacityHold),
+        'CapacityHold':dict(typed(CapacityHold), description='A saved phase can be resumed on request. '
+            'A premise_audit_interrupted hold restarts the independent premise audit in a fresh session.'),
         'RunControl':obj({'key':S,'status':nullable(S)},['key','status'],closed=False),
         'ContinueCorrections':obj({}),
         'CorrectionContinuationStarted':obj({'key':S,'bundle':S,'from':S},['key','bundle','from']),
         'InterruptCorrection':obj({'round':dict(I,minimum=1)},['round']),
         'CorrectionStatus':typed(CorrectionStatus),
-        'FinalizationProgress':obj({'phase':protocol.enum('audit_inputs','audit_binding','correction_inputs',
-            'correction_binding','claim_projection','quiescing','exporting','sealing','retaining','recovering'),
+        'NativeResponseProgress':typed(NativeResponseProgress),
+        'FinalizationProgress':obj({'phase':protocol.enum('audit_inputs','audit_binding','correction_inputs','premise_audit_inputs',
+            'correction_binding','claim_projection','quiescing','exporting','sealing','retaining','recovering','research_output'),
             'round':nullable(I),'audit_round':dict(nullable(I),description='Latest validated audit checkpoint.')},
             ['phase','round','audit_round']),
         'ResumeFinalizationRequest':obj({}),
@@ -273,17 +281,26 @@ def schemas():
                 'finalized with. 2 also moves evidence and study results used only by withheld or withdrawn claims to '
                 'withheld records. 3 also projects evidence premises into claim links and records claim graph diagnostics. '
                 '4 also excludes evidence used only by dropped links with missing passages. '
-                '5 deduplicates excluded premise links and identifies unknown IDs. An absent version means rule 1.'),
+                '5 deduplicates excluded premise links and identifies unknown IDs. '
+                '6 preserves claims independently audited without their excluded premises. An absent version means rule 1.'),
             'claim_graph':obj({'empty_reason':dict(nullable(S),
                 description='Reason a graph with multiple supported claims has zero links.'),
                 'dropped_links':arr(obj({
                 'link_id':dict(nullable(S),description='Recorded link ID, or null for a dependency recorded in evidence.'),
                 'from_claim_id':S,'to_claim_id':S,'kind':protocol.enum('dependency','coupling'),
                 'withheld_claim_ids':arr(S),'withheld_evidence_ids':arr(S),
+                'reason':S,'excluded_premise_evidence_ids':dict(arr(S),
+                    description='Active evidence records from which the excluded premise reference was removed.'),
                 'unknown_claim_ids':dict(arr(S),description='Referenced claim IDs absent from the audited input.'),
                 'unknown_evidence_ids':dict(arr(S),description='Referenced evidence IDs absent from the audited input.')},
                 ['link_id','from_claim_id','to_claim_id','kind','withheld_claim_ids','withheld_evidence_ids']))},
                 ['empty_reason','dropped_links']),
+            'premise_audits':arr(obj({'round':I,'receipt':O,'checks':arr(obj({
+                'claim_id':S,'excluded_premise_ids':arr(S),
+                'assessment':protocol.enum('supported','needs_premise','unresolved','not_checked'),
+                'reason':S,'passage_ids':arr(S),'statement_sha256':S,'claim_snapshot_sha256':S,'judgment_sha256':S},
+                ['claim_id','excluded_premise_ids','assessment','reason','passage_ids','statement_sha256',
+                 'claim_snapshot_sha256','judgment_sha256']))},['round','receipt','checks'])),
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
@@ -302,7 +319,7 @@ def schemas():
                     'round of the last completed audit. Active claims are only those that audit passed, unchanged since; '
                     'audit_round null means no audit completed, so every claim is withheld. changed_inputs lists protected '
                     'inputs rewritten, removed or added (workspace paths). The list does not identify a writer. inputs_restored is true '
-                    'when the correction was rejected and Canary verified restoration of those inputs. Changes '
+                    'when Canary discarded the session and verified restoration of those inputs. Changes '
                     'without verified restoration withhold every claim.'),
             'run_findings':dict(arr(obj({'id':S,'severity':S,'description':S,'claim_ids':arr(S),
                 'reference_ids':arr(S),'passage_ids':arr(S)},['severity','description'],closed=False)),
@@ -381,7 +398,8 @@ def schemas():
         'AcquireResult':obj({'attempted':I,'sources_available':I,'receipts':arr(obj({
             'work_id':S,'title':nullable(S),
             'status':dict(S,description='public_download_retryable means a public copy attempt failed temporarily. '
-                          'publication_identity_unverified means no acquired copy satisfied the bibliographic check.'),
+                          'publication_identity_unverified means no acquired copy satisfied the bibliographic check. '
+                          'An unavailable receipt can describe the access page in reason.'),
             'reason':S,'public_timeout_seen':B,'publication_identity_reason':S,
             'retry_not_before':dict(S,format='date-time',description='Ordinary acquisition can retry from this UTC time.'),
             'retry_delay_seconds':dict(I,description='Local backoff in seconds. A server retry deadline can defer acquisition further.'),
@@ -482,7 +500,7 @@ def document():
         'Start a new correction pass from the frozen source and last bound audit','CorrectionContinuationStarted',
         params=[key],body='ContinueCorrections',status=201,mcp=True)
     op('resume_finalization','post','/api/runs/{key}/resume-finalization',
-        'Finish the same question run from its validated audit checkpoint','RunControl',
+        'Finish the same question run from a validated audit checkpoint or start audit from preserved research output','RunControl',
         params=[key],body='ResumeFinalizationRequest',status=202,mcp=True)
     op('rerun','post','/api/runs/{key}/rerun','Repeat saved settings in a new workspace','RunStarted',params=[key],body='Object',status=201,mcp=True)
     for verb in ('pause','unpause'):

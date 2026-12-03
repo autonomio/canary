@@ -23,6 +23,7 @@ CORRECTION_STOP_GRACE_SECONDS = 5
 SHARED = 'shared_codex_app_server'
 LEGACY = 'codex_exec'
 NativeBackend = Literal['shared_codex_app_server', 'codex_exec']
+NativePhase = Literal['research', 'audit', 'correction']
 FALLBACK = ('Personal Codex configuration requires --ignore-user-config, which app-server '
             'does not support. This session uses isolated codex exec.')
 VERIFICATION_PROFILE = 'canary-verification'
@@ -40,7 +41,13 @@ def verification_cli_options(output_directory):
             '-c', 'approval_policy="never"']
 
 class ScientificRole(TypedDict):
-    role: Literal['research', 'audit', 'correction']
+    role: NativePhase
+
+
+class NativeResponseProgress(TypedDict):
+    phase: NativePhase
+    state: Literal['unknown', 'advanced', 'closed']
+    observed_at: str
 
 
 class ExecutionRequest(ScientificRole, total=False):
@@ -70,7 +77,7 @@ class NativeErrorFields(TypedDict):
 
 
 class NativeError(NativeErrorFields, total=False):
-    phase: Literal['research', 'audit', 'correction']
+    phase: NativePhase
 
 
 class CapacityPause(TypedDict):
@@ -141,10 +148,15 @@ class Correction:
                 'stop_reason': self.stop_reason, 'stream_reconnects': self.stream_reconnects}
 
 
-class CapacityHold(ScientificRole):
+class CapacityHoldFields(ScientificRole):
     round: int | None
     paused_at: str
-    native_error: NativeError
+    native_error: NativeError | None
+
+
+class CapacityHold(CapacityHoldFields, total=False):
+    reason: Literal['premise_audit_interrupted']
+    message: str
 
 
 class ExecutionCleanup(TypedDict, total=False):
@@ -349,6 +361,11 @@ class CodexExecution:
             session = self.sessions.get(key)
         return session.capacity_pause if session else None
 
+    def response_progress(self, key) -> NativeResponseProgress | None:
+        with self.lock:
+            session = self.sessions.get(key)
+            return session.response_progress() if session else None
+
     def cancel(self, key, *, remember=True):
         with self.lock:
             if remember:
@@ -401,6 +418,10 @@ class Session:
         self.capacity_pause = None
         self.correction = None
         self.turn_may_write = False
+        self._response_lock = threading.Lock()
+        self._response: NativeResponseProgress | None = None
+        self._response_ended = False
+        self._starting_response: dict[str, tuple[NativeResponseProgress, bool]] | None = None
 
     def invocation(self):
         reason = None
@@ -412,14 +433,61 @@ class Session:
                 **({'writable_output_directory': self.writable_output_directory.relative_to(self.workspace).as_posix()}
                    if self.writable_output_directory is not None else {})}
 
+    def response_progress(self) -> NativeResponseProgress | None:
+        with self._response_lock:
+            if self._response_ended:
+                return self._response
+            if self.exit_code is not None or (self.process is not None and self.process.poll() is not None):
+                return None
+            return self._response
+
+    def _observation(self, state) -> NativeResponseProgress:
+        return {'phase': self.role, 'state': state, 'observed_at': datetime.now(timezone.utc).isoformat()}
+
+    def _clear_response(self):
+        with self._response_lock:
+            self._response = self._starting_response = None
+
+    def _observe_shared_response(self, turn_id, state, *, ended=False):
+        if not isinstance(turn_id, str) or not turn_id:
+            return
+        with self._response_lock:
+            if self._response is not None and self.turn_id == turn_id:
+                if not self._response_ended:
+                    self._response, self._response_ended = self._observation(state), ended
+            elif self._starting_response is not None:
+                # The reader can see notifications before start() gets the RPC reply.
+                previous = self._starting_response.get(turn_id)
+                if previous is None or not previous[1]:
+                    self._starting_response[turn_id] = self._observation(state), ended
+
     def _receive(self, message):
-        # Token/reasoning deltas are not operational progress and can be very
-        # frequent. Keep complete native receipts without queuing those copies.
-        method = message.get('method')
-        if method == 'turn/completed' and self.turn_id is not None:
-            if message.get('params', {}).get('turn', {}).get('id') == self.turn_id:
+        method, params = message.get('method'), message.get('params') or {}
+        if method == 'turn/completed':
+            turn = params.get('turn')
+            if not isinstance(turn, dict) or not isinstance(turn.get('id'), str):
+                return
+            if turn['id'] == self.turn_id:
                 self.turn_may_write = False
-        retry = self.role == 'correction' and method == 'error' and message.get('params', {}).get('willRetry')
+            self._observe_shared_response(turn['id'], 'closed', ended=True)
+        elif method == 'error':
+            error = params.get('error')
+            code = error.get('codexErrorInfo') if isinstance(error, dict) else None
+            if isinstance(code, dict) and isinstance(code.get('responseStreamDisconnected'), dict):
+                self._observe_shared_response(params.get('turnId'), 'closed')
+        elif method in ('item/agentMessage/delta', 'item/reasoning/textDelta', 'item/reasoning/summaryTextDelta'):
+            # Keep the observation only. Do not copy deltas into the receipt queue.
+            if isinstance(params.get('delta'), str) and params['delta']:
+                self._observe_shared_response(params.get('turnId'), 'advanced')
+        elif method == 'item/completed':
+            item = params.get('item')
+            if not isinstance(item, dict):
+                return
+            if item.get('type') == 'agentMessage' and isinstance(item.get('text'), str) and item['text']:
+                self._observe_shared_response(params.get('turnId'), 'advanced')
+        elif method == 'canary/connectionClosed':
+            self._clear_response()
+        retry = self.role == 'correction' and method == 'error' and params.get('willRetry')
         if 'id' in message or retry or method in ('item/completed', 'turn/completed', 'canary/connectionClosed'):
             self.messages.put(message)
 
@@ -432,6 +500,9 @@ class Session:
         # A failed pipe write can be partial. Treat the turn as a possible writer
         # only once the transport has passed its stop and generation checks.
         self.turn_may_write = True
+        with self._response_lock:
+            self._response = self._observation('unknown')
+            self._starting_response = {}
 
     def _unarchive_dispatched(self):
         self.unarchived_thread_id = self.resume_thread_id
@@ -447,6 +518,8 @@ class Session:
                 env=dict(os.environ, CODEX_HOME=self.home, CANARY_CODEX_CREDENTIALS_STORE=self.store, **self.environment))
             self.process_receipt = {'pid': process.pid, 'identity': identity(process.pid)}
             self.process = process
+            with self._response_lock:
+                self._response = self._observation('unknown')
             if self.cancelled.is_set():
                 self.interrupt()
                 self.exit_code = process.wait()
@@ -497,16 +570,40 @@ class Session:
             if self.cancelled.is_set():
                 self.exit_code = 130
                 return
-            result = self._rpc('turn/start', {'threadId': self.thread_id, 'effort': self.effort,
-                'input': [{'type': 'text', 'text': prompt}], 'outputSchema': self.shape},
-                startup=True, on_dispatch=self._turn_dispatched)
-            self.turn_id = result['turn']['id']
+            try:
+                result = self._rpc('turn/start', {'threadId': self.thread_id, 'effort': self.effort,
+                    'input': [{'type': 'text', 'text': prompt}], 'outputSchema': self.shape},
+                    startup=True, on_dispatch=self._turn_dispatched)
+                with self._response_lock:
+                    self.turn_id = result['turn']['id']
+                    early = (self._starting_response or {}).get(self.turn_id)
+                    if early is not None:
+                        self._response, self._response_ended = early
+                    self._starting_response = None
+            except Exception:
+                self._clear_response()
+                raise
         if self.cancelled.is_set():
             self.interrupt()
 
     def __iter__(self):
         if self.backend == LEGACY and self.process is not None:
-            yield from self.process.stdout
+            for line in self.process.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    event = None
+                if isinstance(event, dict):
+                    method, item = event.get('type'), event.get('item')
+                    ended = method in ('turn.completed', 'turn.failed')
+                    if ended or (method == 'item.completed' and isinstance(item, dict) and
+                                 item.get('type') in ('agent_message', 'reasoning') and
+                                 isinstance(item.get('text'), str) and item['text']):
+                        with self._response_lock:
+                            if not self._response_ended:
+                                self._response = self._observation('closed' if ended else 'advanced')
+                                self._response_ended = ended
+                yield line
             self.exit_code = self.process.wait()
             return
         if self.thread_id:
@@ -530,9 +627,10 @@ class Session:
                 self.interrupt()
                 yield json.dumps({'type': 'error', 'message': 'Scientific session requested unsupported interaction'}) + '\n'
             elif method == 'canary/connectionClosed':
+                self._clear_response()
                 self.exit_code = 1
                 yield json.dumps({'type': 'error', 'message': 'Shared Codex execution connection closed; no automatic rerun'}) + '\n'
-            elif method == 'error' and params.get('turnId') == self.turn_id:
+            elif method == 'error' and params.get('turnId') == self.turn_id and isinstance(params.get('error'), dict):
                 error = params.get('error', {})
                 yield json.dumps({'type': 'error', 'message': error.get('message', ''),
                                   'codex_error_info': error.get('codexErrorInfo')}) + '\n'

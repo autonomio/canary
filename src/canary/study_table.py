@@ -1,5 +1,6 @@
 """Studies behind the reviewed reports, bound to the passages that describe them."""
 from collections import Counter
+from typing import TypedDict
 
 SUBJECTS = ('participants', 'specimens', 'experiments', 'datasets', 'other')
 MATCHES = ('confirmed', 'uncertain', 'disputed')
@@ -370,7 +371,14 @@ def summary(studies):
     return {'studies': len(studies), 'reports': len(reports), 'subjects': subjects}
 
 
-def distinct(memberships, included):
+class StudyCount(TypedDict):
+    count: int | None
+    included_reports: int
+    reasons: list[str]
+    uncertain: list[str]
+
+
+def distinct(memberships, included) -> StudyCount:
     """Count the distinct studies behind the included reports, or give the reasons the count is unknown.
 
     memberships maps each study ID to its (report ID, match status) pairs. An uncertain match still counts, and is
@@ -388,6 +396,8 @@ def distinct(memberships, included):
             reasons.append(f"Report {reference} is linked to more than one study: {', '.join(sorted({str(s) for s, _ in places}))}.")
         reasons.extend(f"The match of report {reference} to study {study} is disputed and has no recorded resolution."
                        for study, status in places if status == 'disputed')
+        reasons.extend(f"The match of report {reference} to study {study} has no recognized status."
+                       for study, status in places if status not in MATCHES)
     counted = {study for reference in included for study, _ in homes.get(reference, [])}
     uncertain = [f"The match of report {reference} to study {study} is uncertain."
                  for reference in sorted(included, key=str) for study, status in homes.get(reference, []) if status == 'uncertain']

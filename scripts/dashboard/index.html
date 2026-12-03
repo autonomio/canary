@@ -1601,6 +1601,10 @@
         if(r.kind==='question' && r.status==='correcting') return ['running','Correcting findings','The original researcher is reviewing audit findings against the saved sources. A fresh audit follows.'];
         if(r.bundle_missing) return ["attention","Folder missing","The registered research folder is unavailable. Its registry record is preserved."];
         const reason = r.status || "unknown";
+        if(reason==='capacity_paused' && r.capacity_hold?.reason==='premise_audit_interrupted')
+          return ['attention','Premise audit interrupted','The verified answer remains available. Resume to start a fresh premise audit.'];
+        if(reason==='failed' && r.can_resume_finalization && r.finalization?.phase==='research_output')
+          return ['attention','Saved research ready for audit','The run stopped at an uncited summary paragraph. Resume to audit the preserved findings.'];
         if (r.kind === "question" && ["started", "in_progress", "planning", "researching", "reading", "acquiring", "auditing", "correcting"].includes(reason))
           return ["active", "Researching", "The research is in progress. Findings will appear as they become available."];
         const map = {
@@ -3467,13 +3471,17 @@
     const exclusions=coverage.publication_identity_exclusions || [];
     if(!exclusions.length) return '';
     const entries=exclusions.map(item=>`<p><strong>${esc(item.work_id)}</strong>${item.title ? ' · '+esc(item.title) : ''}<br>${esc(item.reason)}</p>`);
-    return `<details data-detail="publication-identity-exclusions"><summary>Publication identity · ${exclusions.length} excluded</summary>${entries.join('')}</details>`;
+    return `<details data-detail="publication-identity-exclusions"><summary>Publication identity · ${exclusions.length} excluded</summary><p class="hint">A PDF can match by DOI, including a DOI in the first-page footer, or by its front-matter title and a catalog author when listed. Identical catalog start and end pages may be an article number.</p>${entries.join('')}</details>`;
   }
-  function retryableAcquisitionHtml(access) {
-    const receipts=(access?.excluded || []).filter(item=>item.status==='public_download_retryable');
-    if(!receipts.length) return '';
-    const entries=receipts.map(item=>`<p><strong>${esc(item.work_id)}</strong>${item.title ? ' · '+esc(item.title) : ''}<br>${esc(item.reason)}<br>Retry not before <time datetime="${esc(item.retry_not_before)}">${esc(item.retry_not_before)}</time></p>`);
-    return `<details data-detail="retryable-acquisition"><summary>Full-text acquisition · ${receipts.length} retryable</summary>${entries.join('')}</details>`;
+  function acquisitionFailuresHtml(access) {
+    const receipts=access?.excluded || [];
+    const details=(items, detail, label, retryable=false)=>{
+      if(!items.length) return '';
+      const entries=items.map(item=>`<p><strong>${esc(item.work_id)}</strong>${item.title ? ' · '+esc(item.title) : ''}<br>${esc(item.reason)}${retryable ? `<br>Retry not before <time datetime="${esc(item.retry_not_before)}">${esc(item.retry_not_before)}</time>` : ''}</p>`);
+      return `<details data-detail="${detail}"><summary>Full-text acquisition · ${items.length} ${label}</summary>${entries.join('')}</details>`;
+    };
+    return details(receipts.filter(item=>item?.status==='public_download_retryable'), 'retryable-acquisition', 'retryable', true) +
+      details(receipts.filter(item=>item?.status==='unavailable' && item.reason), 'unavailable-acquisition', 'not obtained');
   }
   function reviewProseHtml(review) {
     const reason=review.reason, note=review.substantive_review_note;
@@ -3481,6 +3489,15 @@
     return passage(reason || note || 'Review contribution not recorded.') +
       (note && reason && note!==reason ? `<details><summary>Substantive review note</summary>${passage(note)}</details>` : '') +
       (review.recorded_reason ? `<details><summary>Original recorded reason</summary>${passage(review.recorded_reason)}</details>` : '');
+  }
+  function coverageStudyCountHtml(summary) {
+    if(!summary) return '';
+    const {count, included_reports:reports, reasons, uncertain}=summary;
+    const included=`${fmt(reports)} included ${reports===1 ? 'report' : 'reports'}`;
+    const text=count==null ? `Distinct-study count unknown for ${included}` :
+      `${uncertain.length ? 'Provisional distinct-study count' : 'Distinct studies with confirmed report matches'}: ${fmt(count)} from ${included}`;
+    const notes=[...reasons,...uncertain].map(reason=>`<li>${esc(reason)}</li>`).join('');
+    return `<p>${esc(text)}</p>${notes ? `<ul>${notes}</ul>` : ''}<p class="hint">Cross-study reuse must be assessed separately to count independent experiments.</p>`;
   }
   function coverageSelectionHtml(d) {
     const c=d.coverage || d.answer?.coverage || d.run?.coverage || {}, p=d.paper_selection || {}, s=p.selection || {}, q=d.query_net || {};
@@ -3491,7 +3508,7 @@
     const inclusion=q.inclusion_criteria || s.inclusion_criteria || (fullPaperChecks===undefined ? q.eligibility : eligibility);
     const checklist=(label,items)=>Array.isArray(items) && items.length ?
       `<details><summary>${label}</summary><ul>${items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></details>` : '';
-    return `<details class="coverage" data-detail="coverage"><summary>${esc(cliSourceCounts(d))} · coverage-guided</summary><p class="hint">${esc(c.counts_scope || 'Publication count is not independent study count. Core papers directly address the comparison; supporting papers supply necessary limits or context.')}</p><p>${esc(c.discovered_candidates ?? d.run?.discovered ?? '—')} candidates · ${esc(c.assessed_candidates ?? '—')} assessed · ${esc(c.retrieved_sources ?? c.available_papers ?? '—')} retrieved sources · ${esc(c.preview_suspected_sources ?? '—')} suspected previews; remaining copies require full-paper verification · ${esc(c.cited_sources ?? '—')} evidence sources</p>${searchProgressHtml(d)}${retryableAcquisitionHtml(d.access)}${publicationIdentityHtml(c)}${(c.review_record_issues || []).length ? `<details data-detail="duplicate-review-records"><summary>Duplicate review records · first eligible record retained</summary>${c.review_record_issues.map(i=>`<p role="alert">${d.answer?.references?.some(r=>r.id===i.work_id) ? qaButton('data-qa-source',i.work_id,i.work_id) : esc(i.work_id)} · ${esc(i.record_count)} eligible records; ${i.counted_record_index==null ? `record ${esc(i.retained_record_index)} retained; this duplicate publication is not counted again.` : `record ${esc(i.counted_record_index)} is counted.`} All recorded rows remain in the full-paper review ledger.</p>`).join('')}</details>` : ''}${c.stopping_reason ? `<p class="review-prose">${esc(c.stopping_reason)}</p>` : ''}${c.scarcity_statement ? `<p><span class="hint">Reported scarcity; not independently verified.</span> ${esc(typeof c.scarcity_statement==='string' ? c.scarcity_statement : JSON.stringify(c.scarcity_statement))}</p>` : ''}<details data-detail="selection-criteria"><summary>Selection criteria and coverage</summary>${c.candidate_metadata ? `<p>All ${esc(c.candidate_metadata.records)} candidate records were available for relevance assessment. Paper acquisition reads only selected records.</p>` : ""}<pre class="search-query">${esc(JSON.stringify({inclusion,exclusion:q.exclusion_criteria || s.exclusion_criteria || q.eligibility?.exclusion,facets,coverage:s.coverage_summary || s.coverage_report || s.coverage},null,2))}</pre></details>${checklist('Screening instructions',q.screening_instructions)}${checklist('Full-paper checks',fullPaperChecks)}${decisions.length ? `<details data-detail="selection-ledger"><summary>Candidate decisions (${decisions.length})</summary>${decisions.map(x=>`<p>${esc(x.work_id || x.id)} · ${esc(x.decision || x.disposition || x.eligibility || 'Unknown')}<br><span class="hint">${esc(decisionText(x))}</span>${x.supporting_abstract_text ? `<details><summary>Exact abstract selection support</summary><blockquote>${esc(x.supporting_abstract_text)}</blockquote></details>` : ''}</p>`).join('')}</details>` : ''}${reviewed.length ? `<details data-detail="review-ledger"><summary>${d.run?.additional_sources?.length ? "Source" : "Full-paper"} review records (${reviewed.length})</summary>${reviewed.map(x=>`<div><p>${esc(x.work_id)} · ${esc(x.eligibility || 'Unknown')}</p>${reviewProseHtml(x)}<span class="hint">${esc((x.investigated_sections || []).join(' · '))}${x.related_study_ids?.length ? ` · Related reports: ${esc(x.related_study_ids.join(' · '))}` : ''}</span></div>`).join('')}</details>` : ''}</details>`;
+    return `<details class="coverage" data-detail="coverage"><summary>${esc(cliSourceCounts(d))} · coverage-guided</summary><p class="hint">${esc(c.counts_scope || 'Publication count is not independent study count. Core papers directly address the comparison; supporting papers supply necessary limits or context.')}</p><p>${esc(c.discovered_candidates ?? d.run?.discovered ?? '—')} candidates · ${esc(c.assessed_candidates ?? '—')} assessed · ${esc(c.retrieved_sources ?? c.available_papers ?? '—')} retrieved sources · ${esc(c.preview_suspected_sources ?? '—')} suspected previews; remaining copies require full-paper verification · ${esc(c.cited_sources ?? '—')} evidence sources</p>${searchProgressHtml(d)}${acquisitionFailuresHtml(d.access)}${coverageStudyCountHtml(c.study_count)}${publicationIdentityHtml(c)}${(c.review_record_issues || []).length ? `<details data-detail="duplicate-review-records"><summary>Duplicate review records · first eligible record retained</summary>${c.review_record_issues.map(i=>`<p role="alert">${d.answer?.references?.some(r=>r.id===i.work_id) ? qaButton('data-qa-source',i.work_id,i.work_id) : esc(i.work_id)} · ${esc(i.record_count)} eligible records; ${i.counted_record_index==null ? `record ${esc(i.retained_record_index)} retained; this duplicate publication is not counted again.` : `record ${esc(i.counted_record_index)} is counted.`} All recorded rows remain in the full-paper review ledger.</p>`).join('')}</details>` : ''}${c.stopping_reason ? `<p class="review-prose">${esc(c.stopping_reason)}</p>` : ''}${c.scarcity_statement ? `<p><span class="hint">Reported scarcity; not independently verified.</span> ${esc(typeof c.scarcity_statement==='string' ? c.scarcity_statement : JSON.stringify(c.scarcity_statement))}</p>` : ''}<details data-detail="selection-criteria"><summary>Selection criteria and coverage</summary>${c.candidate_metadata ? `<p>All ${esc(c.candidate_metadata.records)} candidate records were available for relevance assessment. Paper acquisition reads only selected records.</p>` : ""}<pre class="search-query">${esc(JSON.stringify({inclusion,exclusion:q.exclusion_criteria || s.exclusion_criteria || q.eligibility?.exclusion,facets,coverage:s.coverage_summary || s.coverage_report || s.coverage},null,2))}</pre></details>${checklist('Screening instructions',q.screening_instructions)}${checklist('Full-paper checks',fullPaperChecks)}${decisions.length ? `<details data-detail="selection-ledger"><summary>Candidate decisions (${decisions.length})</summary>${decisions.map(x=>`<p>${esc(x.work_id || x.id)} · ${esc(x.decision || x.disposition || x.eligibility || 'Unknown')}<br><span class="hint">${esc(decisionText(x))}</span>${x.supporting_abstract_text ? `<details><summary>Exact abstract selection support</summary><blockquote>${esc(x.supporting_abstract_text)}</blockquote></details>` : ''}</p>`).join('')}</details>` : ''}${reviewed.length ? `<details data-detail="review-ledger"><summary>${d.run?.additional_sources?.length ? "Source" : "Full-paper"} review records (${reviewed.length})</summary>${reviewed.map(x=>`<div><p>${esc(x.work_id)} · ${esc(x.eligibility || 'Unknown')}</p>${reviewProseHtml(x)}<span class="hint">${esc((x.investigated_sections || []).join(' · '))}${x.related_study_ids?.length ? ` · Related reports: ${esc(x.related_study_ids.join(' · '))}` : ''}</span></div>`).join('')}</details>` : ''}</details>`;
   }
   function coverageAuditHtml(d) {
     if(d.run?.selection_method!=='coverage-guided') return '';
@@ -3595,8 +3612,9 @@
     const exclusions=dropped.map(r=>{
       const diagnostic=(label, ids)=>ids?.length ? `<p>${esc(label)} · ${esc(ids.join(', '))}</p>` : '';
       const details=diagnostic('Withheld claims',r.withheld_claim_ids)+diagnostic('Withheld evidence',r.withheld_evidence_ids)
-        +diagnostic('Unknown claims',r.unknown_claim_ids)+diagnostic('Unknown evidence',r.unknown_evidence_ids);
-      return `<article><p>Excluded ${esc(r.kind)} · ${esc(r.from_claim_id)} → ${esc(r.to_claim_id)}</p>${details}</article>`;
+        +diagnostic('Unknown claims',r.unknown_claim_ids)+diagnostic('Unknown evidence',r.unknown_evidence_ids)
+        +diagnostic('Premise removed from evidence',r.excluded_premise_evidence_ids);
+      return `<article><p>Excluded ${esc(r.kind)} · ${esc(r.from_claim_id)} → ${esc(r.to_claim_id)}</p>${r.reason ? `<p>${esc(r.reason)}</p>` : ''}${details}</article>`;
     }).join('');
     return `<details data-detail="claim-links-${esc(id || 'all')}"${reason ? ' open' : ''}><summary>Within-run relationships (${rows.length})${dropped.length ? ` · ${dropped.length} excluded` : ''}</summary>${reason}${rows.length ? '<p class="hint">Source-justified dependencies and coupling within this research.</p>' : ''}${rows.map(r=>`<article><p>${qaButton('data-qa-claim',r.from_claim_id,r.from_claim_id)} → ${qaButton('data-qa-claim',r.to_claim_id,r.to_claim_id)} · ${esc(r.kind)}</p><p>${esc(r.reason)}</p><p class="hint">${esc(r.spec)} · ${esc(r.uncertainty?.class || 'Unknown')} uncertainty · ${esc(r.uncertainty?.rationale || '')}</p>${qaEvidencePackets(g,r.evidence_ids).map(qaEvidencePacketButton).join(' ')}</article>`).join('')}${exclusions}</details>`;
   }
@@ -3624,7 +3642,11 @@
   }
   function evidenceIndependenceHtml(g) {
     const rows=g?.evidence_independence || [];
-    return rows.length ? `<details data-detail="evidence-independence"><summary>Evidence independence (${rows.length})</summary><p class="hint">Source-based study-family judgments. A separate auditor or different URLs do not establish independent evidence. Claims of independent replication require verified study families.</p>${rows.map(r=>`<article><h4>${esc(r.evidence_id)} · ${esc(r.assessment.replaceAll('_',' '))}</h4><p>${esc(r.reason)}</p><p>${esc(r.family_basis || 'Study-family basis not established.')}</p>${r.study_family_ids?.length ? `<p>Recorded study families · ${esc(r.study_family_ids.join(', '))}</p>` : ''}${r.validation_issue ? `<p role="alert">${esc(r.validation_issue)}</p>` : ''}</article>`).join('')}</details>` : '';
+    const exclusions=g?.verification?.claim_graph?.dropped_links || [];
+    return rows.length ? `<details data-detail="evidence-independence"><summary>Evidence independence (${rows.length})</summary><p class="hint">Source-based study-family judgments. A separate auditor or different URLs do not establish independent evidence. Claims of independent replication require verified study families.</p>${rows.map(r=>{
+      const removed=[...new Set(exclusions.filter(link=>link.excluded_premise_evidence_ids?.includes(r.evidence_id)).map(link=>link.from_claim_id))];
+      return `<article><h4>${esc(r.evidence_id)} · ${esc(r.assessment.replaceAll('_',' '))}</h4><p>${esc(r.reason)}</p><p>${esc(r.family_basis || 'Study-family basis not established.')}</p>${r.study_family_ids?.length ? `<p>Recorded study families · ${esc(r.study_family_ids.join(', '))}</p>` : ''}${removed.length ? `<p>Original evidence premises excluded · ${esc(removed.join(', '))}. Export independence requires a separate premise-free basis.</p>` : ''}${r.validation_issue ? `<p role="alert">${esc(r.validation_issue)}</p>` : ''}</article>`;
+    }).join('')}</details>` : '';
   }
   function sourceEfficiencyHtml(d) {
     const x=d.source_efficiency || d.answer?.source_efficiency;
@@ -4177,7 +4199,9 @@
     const at=s=>{const t=new Date(s);return isNaN(t) ? 'an unrecorded time' : t.toISOString().slice(11,19)+' UTC';}, label=role=>String(role).replace(/_(\d+)$/,(_,n)=>' round '+Number(n));
     const p=row?.capacity_pause, roles=d?.profile?.roles || {};
     const hold=row?.capacity_hold || d?.run?.capacity_hold;
-    const saved=hold ? '<p class="hint">The model capacity wait ended during '+esc(hold.role+(hold.round == null ? '' : ' round '+hold.round))+'. Committed work is saved. Resume to continue on the same native thread.</p>' : '';
+    const saved=hold?.reason==='premise_audit_interrupted'
+      ? `<p role="alert">Premise audit interrupted. ${esc(hold.message || '')} Resume to start a fresh premise audit.</p>`
+      : hold ? '<p class="hint">The model capacity wait ended during '+esc(hold.role+(hold.round == null ? '' : ' round '+hold.round))+'. Committed work is saved. Resume to continue on the same native thread.</p>' : '';
     const live=p ? `<details class="coverage" open data-detail="capacity-pause"><summary>Waiting for model capacity · ${esc(label(p.role))} · resumes ${esc(at(p.resume_at))}</summary>${p.native_error?.message ? `<pre class="search-query">${esc(p.native_error.message)}</pre>` : ''}<p>Native Codex reported the selected model at capacity${p.native_error?.code ? ` (<code>${esc(p.native_error.code)}</code>)` : ''}. Canary paused this role and resumes the same native session on the same model and account. Committed work is kept.</p><p class="hint">This pause ${esc(p.seconds)} s · ${esc(p.paused_seconds)} of ${esc(p.bound_seconds)} s pause bound used. If capacity stays unavailable through the bound, this phase can be resumed on request.</p></details>` : '';
     return saved+live+Object.entries(roles).filter(([,r])=>Array.isArray(r?.capacity_pauses) && r.capacity_pauses.length).map(([role,r])=>{
       const pauses=r.capacity_pauses, paused=Math.round(pauses.reduce((sum,x)=>sum+pauseSeconds(x),0)*1000)/1000;
@@ -4191,6 +4215,11 @@
         ${r.stream_resumes.map(x=>`<p>${x.resumed ? 'Resumed the same native session on the same model and account.' : 'The correction could not resume.'} ${esc(x.native_error.message || x.native_error.code || '')}</p>`).join('')}</details>`;
     }).join('');
   }
+  function resumeFinalizationControlHtml(row) {
+    if (!row.can_resume_finalization) return "";
+    const label=row.finalization?.phase==="research_output" ? "Resume from saved research" : "Resume finalization";
+    return `<button class="text-action" data-action="resume-finalization">${label}</button>`;
+  }
   function answerHtml(row,d) {
     let outputNotice="";
     const outputNote=d.profile?.roles?.research?.research_output_note;
@@ -4201,7 +4230,7 @@
       const links=[[saved,"Saved investigation"],["research-response.json","Final research response"]]
         .filter(([path])=>row.key && hasArtifact(path))
         .map(([path,label])=>`<a class="text-action" href="/api/runs/${encodeURIComponent(row.key)}/bundle/artifacts/${path}" download>${label}</a>`);
-      outputNotice=`<p class="hint">${esc(outputNote)}${links.length ? ` ${links.join(" · ")}` : ""}</p>`;
+      outputNotice=`<p class="hint" role="${row.status === "failed" ? "alert" : "status"}">${esc(outputNote)}${links.length ? ` ${links.join(" · ")}` : ""}</p>`;
     }
     const declined=row.status==='declined';
     const decline=declined ? `<section class="answer-summary"><h2>Declined for safety</h2><p>${esc(statusInfo(row)[2])}</p></section>` : '';
@@ -4255,13 +4284,20 @@
     const targets=Array.isArray(q.evidence_targets) ? q.evidence_targets.map(describe) : q.evidence_targets && typeof q.evidence_targets==='object' ? Object.entries(q.evidence_targets).map(([k,v])=>`${k.replaceAll('_',' ')}: ${describe(v)}`) : [];
     return `<h2>Search net</h2>${citationLeadsHtml(d)}${localCorpusHtml(d)}${additionalSourcesHtml(d)}${searchProgressHtml(d)}<p>${esc(q.intent || q.explanation || "")}</p><p class="hint">${esc(r.search_scope || "OpenAlex search across titles, abstracts and indexed full text.")} · ${esc(r.keyword_requests ?? 0)} keyword search ${Number(r.keyword_requests) === 1 ? "page" : "pages"} in this run.</p>${r.local_text ? '<p class="hint">Local queries use the saved index; no public-source keyword requests.</p>' : `<div class="question-usage">${usageHtml(r.usage_after)}</div>`}<section class="answer-section"><h3>Exact searches</h3>${queries.map(queryHtml).join("")}${q.explanation ? `<p>${esc(q.explanation)}</p>` : ""}</section><details><summary>Concepts and required anchors</summary>${q.required_concepts?.length ? `<p>Required: ${esc(q.required_concepts.join(" · "))}</p>` : ""}${(q.concepts || []).map(c=>`<p>${esc(c.name)} · ${esc((c.alternatives || c.keywords || c.synonyms || []).join(" · "))}${c.explanation ? `<br>${esc(c.explanation)}` : ""}</p>`).join("")}${(q.branches||[]).map(b=>`<p>${esc(b.name)} · ${esc((b.concepts||[]).join(" + "))}<br>${esc(b.explanation)}</p>`).join("")}</details><details><summary>What the full papers must establish</summary>${targets.map(t=>`<p>${esc(t)}</p>`).join("")}</details>${acquisitionHtml(d)}`;
   }
+  function nativeResponseProgressHtml(row) {
+    const progress = row.native_response_progress;
+    if (!progress) return "";
+    const label = { unknown: "Native response progress unknown", advanced: "Native response advancement confirmed",
+                    closed: "Native response closed" }[progress.state] || "Native response progress unknown";
+    return `<p class="hint">${label} · ${esc(progress.phase)} · Observed ${logTime(progress.observed_at)} UTC</p>`;
+  }
   function renderNativeDetail(row,d,el) {
     const g=qaGraph(d), tabs=[["overview","Answer"],["sources","Papers"],["trail","Search net"]];
     if(statusInfo(row)[0]==="attention" || S.tab==="issue") tabs.push(["issue","Run issue"]);
     if(S.tab==="claims") S.tab="overview";
     if(!tabs.some(x=>x[0]===S.tab)) S.tab="overview";
     const body=S.tab==="issue" ? issueHtml(row) : S.tab==="sources" ? modernPapersHtml(d) : S.tab==="trail" ? queryNetHtml(d) : bundleHtml(d)+answerHtml(row,d);
-    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">${row.status === "declined" ? "Revise question" : "Ask again"}</button>${capacityResumeControlHtml(row)}${correctionControlHtml(row)}${row.can_resume_finalization ? '<button class="text-action" data-action="resume-finalization">Resume finalization</button>' : ""}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div></div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
+    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">${row.status === "declined" ? "Revise question" : "Ask again"}</button>${capacityResumeControlHtml(row)}${correctionControlHtml(row)}${resumeFinalizationControlHtml(row)}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div>${nativeResponseProgressHtml(row)}</div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
     if(S.inspector) paintInspector(false,scrolls);
     if(S.logs[row.key]) paintLogs();
   }

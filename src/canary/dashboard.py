@@ -81,6 +81,21 @@ def _docker(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
                           timeout=timeout, stdin=subprocess.DEVNULL)
 
 
+def note_earlier_investigation_schema(workspace, role, round_index=None):
+    """Say in the run's timeline when this session also accepts records under the schema an earlier release started."""
+    from . import coverage_protocol as protocol, coverage_runtime as engine
+    started = protocol.started_investigation_schema(workspace) if role != 'audit' else None
+    if started is None or started == protocol.investigation_schema():
+        return None
+    digest = protocol.schema_digest(started)
+    release = protocol.INVESTIGATION_SCHEMAS[digest]
+    text = (f'This run started on Canary {release}. Its {role} session still accepts records written under that '
+            "release's investigation schema.")
+    engine.event(workspace, 'earlier_investigation_schema', role=role, round=round_index, schema_sha256=digest,
+                 release=release, text=text)
+    return text
+
+
 class Supervisor:
     """Owns daemon-started runs; reconciles registry against live containers."""
 
@@ -267,7 +282,6 @@ class Supervisor:
                 logfh.close()
             except OSError:
                 pass
-        self.execution.cancel(key, remember=rc != 0)
         # Finish and drop ownership atomically: reconcile interrupts any
         # unowned running row, so the two must never be observed apart.
         row = runs.get(key, self.registry)
@@ -275,6 +289,9 @@ class Supervisor:
         staged = row.get('run_spec_path') if row else None
         alarm = getattr(signal, 'SIGALRM', None)
         timed_out = bool(staged and alarm is not None and rc == -alarm)
+        from . import finalization
+        premise_interrupted = bool(rc and staged and (finalization.state(staged) or {}).get('phase') == 'premise_audit_inputs')
+        self.execution.cancel(key, remember=rc != 0 and not premise_interrupted)
         if timed_out:
             # Close admission before stopping tools that may still hold the workspace.
             with self.lock:
@@ -289,12 +306,14 @@ class Supervisor:
                 status = 'cancelled' if row and row.get('cancel_requested_at') else 'done' if rc == 0 else 'failed'
                 if status == 'failed' and timed_out:
                     status = runs.FINALIZATION_TIMED_OUT
+                elif status == 'failed' and premise_interrupted:
+                    status = 'interrupted'
                 finished = runs.register_finish(key, status, bundle, path=self.registry)
             finally:
                 self.owned.pop(key, None)
         paused = finished and finished.get('status') == 'capacity_paused'
-        if staged and not paused and not timed_out and not (rc and row and row.get('resuming_finalization')):
-            from . import finalization
+        if staged and not paused and not timed_out and not (finished or {}).get('can_resume_finalization') and not (
+                rc and row and row.get('resuming_finalization')):
             finalization.clear(staged)
         from . import compact_bundle
         if rc == 0 and bundle and compact_bundle.exists(bundle):
@@ -423,10 +442,14 @@ class Supervisor:
                 row['audit_status'] = runs.settled_audit_status(row.get('status'), 'pending')
             # Live API-owned state, never persisted: a role waiting for model capacity.
             row['capacity_pause'] = self.execution.capacity_pause(row.get('key'))
+            row['native_response_progress'] = self.execution.response_progress(row['key'])
             staged = row.get('run_spec_path')
             row['can_resume'] = bool(row.get('status') == 'capacity_paused' and not row.get('live') and
                 staged and row.get('capacity_hold') and not row.get('cancel_requested_at') and
                 Path(staged).with_suffix('.native-capacity.json').is_file())
+            if not row.get('live') and self._can_resume_research_output(row):
+                row.update(can_resume_finalization=True,
+                           finalization={'phase': 'research_output', 'round': None, 'audit_round': None})
             row['correction'] = self.execution.correction_status(row['key']) if not row.get('cancel_requested_at') else None
         return rows
 
@@ -560,7 +583,8 @@ class Supervisor:
             continuation = staged.get('correction_checkpoint')
             first_audit = continuation['audit_round'] if continuation else 0
             max_rounds = first_audit + audit_settings.get('max_correction_rounds', manifest.get('max_correction_rounds', 3))
-            if role == 'correction' or round_index is not None:
+            premise_audit = role == 'audit' and round_index is not None and manifest.get('premise_audit_round') == round_index
+            if not premise_audit and (role == 'correction' or round_index is not None):
                 field = 'correction_round' if role == 'correction' else 'audit_round'
                 if (round_index is None or manifest.get(field) != round_index or
                         round_index > max_rounds or continuation and round_index <= first_audit):
@@ -570,7 +594,9 @@ class Supervisor:
             checkpoint_path = Path(row['run_spec_path']).with_suffix('.native-capacity.json') if row.get('run_spec_path') else None
             checkpoint = _load_json_file(checkpoint_path, {}) if checkpoint_path else {}
             hold = checkpoint.get('capacity_hold') or {}
-            capacity_resume = checkpoint if (hold.get('role'), hold.get('round')) == (role, round_index) else None
+            restart_premise_audit = hold.get('reason') == 'premise_audit_interrupted'
+            capacity_resume = checkpoint if not restart_premise_audit and (
+                hold.get('role'), hold.get('round')) == (role, round_index) else None
             if (row.get('execution_closed') or phase in row.get('executions_started', []) or
                     (not capacity_resume and (directory / (role + '-receipt.json')).is_file())):
                 raise ValueError('This scientific phase has already started; create a new run to repeat it')
@@ -601,7 +627,7 @@ class Supervisor:
             correction_question = correction_input.get('question', question) if capacity_resume else question
             prompt = protocol.correction_prompt(correction_question, command, round_index,
                                                from_checkpoint=bool(fresh_correction))
-            shape = schema(len(flagged))
+            shape = schema(len(flagged), investigation=protocol.run_investigation_schema(workspace))
         elif role == 'research':
             model, effort = protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT
             prompt = protocol.research_prompt(
@@ -611,7 +637,11 @@ class Supervisor:
                 study_brief=bool(manifest.get("study_brief_supplied")),
                 citation_graph=bool(manifest.get("citation_graph_requested")),
                 screen_all=manifest.get("selection_method") == "screen-all")
-            shape = protocol.investigation_schema()
+            shape = protocol.run_investigation_schema(workspace)
+        elif premise_audit:
+            model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT
+            prompt = protocol.premise_audit_prompt(question, command, round_index)
+            shape = protocol.premise_audit_schema()
         else:
             model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT
             prompt = protocol.audit_prompt(question, command, round_index=round_index) + (protocol.LOCAL_TEXT_SCOPE if local else '')
@@ -632,6 +662,7 @@ class Supervisor:
         # An invalid correction response goes back to the same session once, with every problem named.
         from .correction_runtime import reviewer
         review = reviewer(workspace, round_index) if role == 'correction' else None
+        note_earlier_investigation_schema(workspace, role, round_index)
         if capacity_resume:
             if (model, effort) != (resume['model'], resume['reasoning_effort']):
                 raise ValueError('Capacity resume cannot change the saved model or effort')
@@ -652,8 +683,8 @@ class Supervisor:
             if checkpoint_path:
                 engine.write(checkpoint_path, error.receipt)
             return error.receipt
-        if capacity_resume:
-            checkpoint_path.unlink()
+        if capacity_resume or restart_premise_audit and premise_audit:
+            checkpoint_path.unlink(missing_ok=True)
         return receipt
 
     def execute_tool(self, key, action, body):
@@ -743,8 +774,36 @@ class Supervisor:
         runs.upsert(row, self.registry)
         return {"key": key, "status": "running"}
 
+    def _can_resume_research_output(self, row):
+        from .coverage_runtime import can_resume_research_output
+        staged = row.get('run_spec_path')
+        return (row.get('status') == 'failed' and staged and not row.get('cancel_requested_at') and
+                not row.get('can_resume_finalization') and Path(staged).is_file() and
+                can_resume_research_output(Path(row['bundle']), row.get('failure')))
+
+    def _resume_research_output(self, key, row):
+        native_environment = self.auth.worker_environment()
+        with self.lock:
+            if row != runs.get(key, self.registry) or key in self.owned or processes.live(row.get('worker')):
+                raise ValueError('This run is already resuming')
+            staged = Path(row['run_spec_path'])
+            bundle = Path(row['bundle'])
+            argv = [sys.executable, '-m', 'canary.research_bundle', str(staged), str(bundle)]
+            extra = dict(row.get('launch_env', {}), CANARY_RESUME_RESEARCH_OUTPUT='1')
+            proc, logfh = self._launch_worker(key, bundle, row['name'], row['brief'], argv, QUESTION_ENGINE_ROOT,
+                                            extra, staged, native_environment)
+            row.update(status='starting', ended_at=None, failure=None, duration_seconds=None, execution_closed=False,
+                       worker={'pid': proc.pid, 'identity': processes.identity(proc.pid)})
+            runs.upsert(row, self.registry)
+            self.owned[key] = proc
+        threading.Thread(target=self._wait, args=(key, proc, logfh), daemon=True).start()
+        return {'key': key, 'status': 'starting'}
+
     def resume_finalization(self, key: str) -> dict:
         from . import finalization
+        row = runs.get(key, self.registry)
+        if row and self._can_resume_research_output(row):
+            return self._resume_research_output(key, row)
         with self.lock:
             row = runs.get(key, self.registry)
             if row is None:
