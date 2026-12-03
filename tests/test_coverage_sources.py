@@ -134,6 +134,51 @@ def test_identified_pdf_checks_pagination_and_a_dated_thesis_cover():
     sources._pdf_identity(text, 138, dict(work, publication_year=2019))
 
 
+def test_numbered_article_pdf_still_requires_matching_identity():
+    work = {"title": "Synthetic numbered article", "biblio": {"first_page": "1259", "last_page": "1259"}}
+    body = "\nResults\n" + "Synthetic results. " * 35
+    correct = _paper_pdf(work["title"] + body, pages=14)
+    assert sources._validate_paper_copy(correct, "application/pdf", work)[1] == 14
+    wrong = _paper_pdf("Different numbered article" + body, pages=14)
+    with pytest.raises(sources.PublicationIdentityError, match="matching publication title or DOI"):
+        sources._validate_paper_copy(wrong, "application/pdf", work)
+
+
+@pytest.mark.parametrize("wrap, author, reason", [
+    ("in          T\nrheumatoid", "Ada Example", None),
+    ("in          T\npsoriatic", "Ada Example", "matching publication title or DOI"),
+    ("in          T\nrheumatoid", "Ada Other", "matching catalog author"),
+    ("in T\nrheumatoid", "Ada Example", "matching publication title or DOI"),
+])
+def test_pdf_title_match_tolerates_an_isolated_glyph_at_a_line_wrap(wrap, author, reason):
+    work = {"title": "Low bone mineral density in rheumatoid arthritis",
+            "authorships": [{"author": {"display_name": "Ada Example"}}]}
+    text = f"[PDF page 1]\n\nLow bone mineral density {wrap} arthritis\n{author}"
+    if reason:
+        with pytest.raises(sources.PublicationIdentityError, match=reason):
+            sources._pdf_identity(text, 1, work)
+    else:
+        sources._pdf_identity(text, 1, work)
+
+
+@pytest.mark.parametrize("title_matches, footer, reason", [
+    (False, "https://doi.org/10.9999/requested", None),
+    (True, "DOI: 10.9999/different", "DOI does not match"),
+    (False, "Related study DOI: 10.9999/requested", "matching publication title or DOI"),
+    (False, "References\nhttps://doi.org/10.9999/requested", "matching publication title or DOI"),
+    (False, "DOI: 10.9999/different\nhttps://doi.org/10.9999/requested", "matching publication title or DOI"),
+])
+def test_pdf_uses_first_page_doi_below_abstract(title_matches, footer, reason):
+    work = {"title": "Low bone mineral density in rheumatoid arthritis", "doi": "10.9999/requested"}
+    title = work["title"] if title_matches else "Low bone mineral denTsity in rheumatoid arthritis"
+    text = f"[PDF page 1]\n\n{title}\nAbstract\n" + "Synthetic abstract text.\n" * 170 + footer
+    if reason:
+        with pytest.raises(sources.PublicationIdentityError, match=reason):
+            sources._pdf_identity(text, 1, work)
+    else:
+        sources._pdf_identity(text, 1, work)
+
+
 def test_usable_xml_winner_releases_pdf_losers_without_taking_conversion_capacity(monkeypatch):
     raw_pdf = _paper_pdf('Methods\n' + 'Synthetic measured results. ' * 30)
     raw_xml = b'<article><body><p>' + b'Synthetic measured results. ' * 30 + b'</p></body></article>'

@@ -157,7 +157,7 @@ def trial(status):
 
 
 def test_two_reports_of_one_trial_count_as_one_study_only_once_the_match_is_settled(tmp_path):
-    from canary.coverage_export import _distinct_studies
+    from canary.coverage_export import _study_count
     disputed = methods.report(dict(answer=trial('disputed')), tmp_path)
     assert disputed['study_count'] == dict(count=None, included_reports=2, reasons=[
         'The match of report W2 to study S1 is disputed and has no recorded resolution.'], uncertain=[])
@@ -170,10 +170,14 @@ def test_two_reports_of_one_trial_count_as_one_study_only_once_the_match_is_sett
     investigation = dict(studies=trial('confirmed')['studies'])
     reviewed = [dict(work_id='W1', eligibility='core'), dict(work_id='W2', eligibility='supporting'),
                 dict(work_id='W3', eligibility='irrelevant')]
-    assert _distinct_studies(investigation, reviewed) == 1
-    assert _distinct_studies(dict(studies=trial('disputed')['studies']), reviewed) is None
-    assert _distinct_studies(investigation, [*reviewed, dict(work_id='W4', eligibility='core')]) is None
-    assert _distinct_studies({}, reviewed) is None
+    assert _study_count(investigation, reviewed) == resolved['study_count']
+    assert _study_count(dict(studies=trial('disputed')['studies']), reviewed) == disputed['study_count']
+    missing = _study_count(investigation, [*reviewed, dict(work_id='W4', eligibility='core')])
+    assert missing == dict(count=None, included_reports=3, reasons=['Report W4 is not linked to a study.'], uncertain=[])
+    unknown = _study_count(dict(studies=trial(None)['studies']), reviewed)
+    assert unknown == dict(count=None, included_reports=2, reasons=[
+        'The match of report W2 to study S1 has no recognized status.'], uncertain=[])
+    assert _study_count({}, reviewed) is None
 
 
 def test_review_round_keeps_uncertainty_provenance_and_retires_every_emptied_study(tmp_path):
