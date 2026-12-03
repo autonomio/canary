@@ -359,6 +359,45 @@ test("YAML import fills the same draft controls without submitting a run", async
   assert.equal(requests.length, 0);
 });
 
+test("a disclosure is recorded from the review dialog as a decision on its disclosure subject", async () => {
+  const { elements, respond, click, route, requests } = openQuestions();
+  await respond(200, { runs });
+  click({ open: "lake" });
+  route();
+  while (requests.length) {
+    const path = requests[0].path;
+    await respond(200, path.endsWith("/bundle") ? {bundle: {state:"running"}, research: {kind:"question"}} : {}, path);
+  }
+  const dialog = elements.get("review-dialog"), select = elements.get("review-edition");
+  dialog.showModal = () => { dialog.open = true; };
+  select.replaceChildren = () => {};
+  elements.get("review-entries").replaceChildren = () => {};
+  click({ action: "review-decisions" });
+  const endpoint = "/api/runs/lake/review-decisions";
+  await respond(200, {last_entry:"initial", entries:[]}, endpoint);
+  const field = elements.get("disclosure-field"), answer = elements.get("disclosure-judgement");
+  assert.equal(field.value, "rationale");
+  field.value = "materials:code";
+  field.listeners.get("change")();
+  assert.match(answer.innerHTML, /<option value="public">Publicly available<\/option><option value="on_request">Available on request<\/option>/);
+  answer.value = "public";
+  elements.get("disclosure-submit").listeners.get("click")();
+  assert.equal(elements.get("disclosure-status").textContent, "Give the statement and your name.");
+  elements.get("disclosure-statement").value = "Analysis scripts. ";
+  elements.get("disclosure-locations").value = "https://github.com/lab/review-code\n\n/Users/lee/code ";
+  elements.get("disclosure-name").value = "A. Lee";
+  elements.get("disclosure-submit").listeners.get("click")();
+  await new Promise(setImmediate);
+  const sent = await respond(200, {last_entry:"one"}, endpoint, "POST");
+  assert.deepEqual(sent.decision, {subject:"Analytic code", subject_id:"disclosure:materials:code", judgement:"public",
+    status:"accepted", reason:"Analysis scripts.", evidence:["https://github.com/lab/review-code", "/Users/lee/code"],
+    proposed_by:null, decided_by:{kind:"person", name:"A. Lee", role:"author", identity:"self_declared"}, checked_by:null});
+  assert.equal(sent.expected_last_entry, "initial");
+  assert.equal(elements.get("disclosure-statement").value, "");
+  assert.equal(elements.get("disclosure-status").textContent, "Disclosure recorded.");
+  await respond(200, {last_entry:"one", entries:[]}, endpoint);
+});
+
 test("review decisions show their evidence and download the selected edition", async () => {
   const { elements, respond, click, route, requests } = openQuestions();
   await respond(200, { runs });

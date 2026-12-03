@@ -728,3 +728,6 @@ th, td { padding: 8px; }
   .methods-fields dd { margin-bottom: .4rem; }
   .evaluation-view .study-fields { grid-template-columns: minmax(0,1fr); gap: 2px; }
 }
+
+.disclosure-form { border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem 1rem; margin: 1rem 0 0; }
+.disclosure-form legend { padding: 0 .35rem; font-weight: 600; }

@@ -30,3 +30,5 @@ def validate(decision: object) -> None:
     error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema()).iter_errors(decision))
     if error is not None:
         raise ValueError('Invalid review decision at ' + error.json_path + ': ' + error.message[:160])
+    from .disclosures import validate as disclosure
+    disclosure(decision)

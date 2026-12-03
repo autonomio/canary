@@ -180,10 +180,11 @@ def _status(statuses: list[Status]) -> Status:
     return 'partial' if any(s in ('complete', 'partial') for s in statuses) else 'missing'
 
 
-def report(view: dict, edition: dict) -> Report:
-    """Build the checklist from a saved review and its decision history."""
+def report(view: dict, edition: dict, disclosed: list | None = None) -> Report:
+    """Build the checklist from a saved review, its disclosures and its decision history."""
+    from .disclosures import checklist_answers
     data = catalogue()
-    answers = _run_answers(view)
+    answers = {**_run_answers(view), **checklist_answers(disclosed or [])}
     declarations = _declarations(edition['entries'])
     items: list[Item] = []
     for definition in data['items']:

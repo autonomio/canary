@@ -293,6 +293,36 @@ example, a review of polymer specimens has no human participants. A blank
 field leaves the element missing. Correct an earlier declaration with
 `replaces`; competing declarations stay visible until resolved.
 
+#### Disclosures
+
+Authors record what PRISMA items 24 to 27 ask them to disclose as review decisions with a subject ID
+of the form `disclosure:FIELD`. The fields are `rationale`, `registration`, `protocol`, `amendments`,
+`support`, `sponsor_roles`, `competing_interests`, `interest_management` and, for each kind of
+material, `materials:forms`, `materials:extracted_data`, `materials:analysis_data`,
+`materials:code` and `materials:other`. Put the statement in `reason` and each link or location in
+`evidence`. The judgement says what kind of answer it is:
+
+| Field | Judgement |
+| --- | --- |
+| `rationale` | `stated` |
+| `registration` | `registered` or `unregistered` |
+| `protocol` | `available` or `not_prepared` |
+| `amendments`, `support`, `sponsor_roles`, `competing_interests`, `interest_management` | `stated` or `none` |
+| each `materials:` field | `public`, `on_request` or `not_available` |
+
+Canary refuses an unknown field or a judgement the field does not take with HTTP 400. Only an
+HTTPS address on a public host counts as a public link. A local path, a private address or a
+description is kept as a location readers cannot open, and a `public`, `available` or `registered`
+answer without a public link is flagged. Canary also reads what the review already supplied: the
+declared registration, the protocol's rationale and each recorded protocol amendment with its
+stage and reason.
+
+The methods appendix lists every field in its **Disclosures** section, with where each statement
+came from, and says how to record one. An unanswered field says so. Statements that disagree
+are all shown. The checklist answers items 24a, 24b, 24c, 25, 26 and 27 from the same
+disclosures; an unanswered field leaves its element missing. In the dashboard, **Review
+decisions** has a form that records a disclosure through the same endpoint.
+
 Current runs count unique candidate records and reviewed publications. They do not count distinct included reports, studies or participants. Reviewers can supply study and participant totals as attributed answers to abstract item 7. Ordinary coverage summaries show the totals recorded by the run. The checklist keeps all five units visible. A candidate record, a
 report, a reviewed publication, an included study and a participant each
 have a separate total. An absent total appears as unknown. Later author

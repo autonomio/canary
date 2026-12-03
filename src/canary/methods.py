@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, urlsplit
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
 from .record_flow import BOUNDS, Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record, waiting
+from .disclosures import JUDGEMENTS, PREFIX, Disclosure, Statement, collect as collect_disclosures, declared
 from .report_links import Member, Report, Shared, Study, StudyLink, describe, reports as linked_reports, studies as linked_studies
 
 
@@ -42,6 +43,8 @@ class _ProtocolRecord(TypedDict, total=False):
     reports: dict[str, Report]
     studies: dict[str, Study]
     study_count: 'StudyCount'
+    disclosed: dict[str, list[Statement]] | None
+    disclosures: list[Disclosure]
 
 
 class Appendix(_ProtocolRecord):
@@ -952,6 +955,9 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
         appendix['flow'] = flow(appendix.get('searches') or [], appendix['records'], groups,
                                 (appendix.get('study_count') or {}).get('count'))
         appendix['sections'].append(dict(title='Record flow', entries=flow_entries(appendix['flow'])))
+    appendix['disclosures'] = collect_disclosures(appendix.get('disclosed'), entries)
+    appendix['sections'].append(dict(title='Disclosures', entries=disclosure_entries(
+        appendix['disclosures'], appendix.get('disclosed') is not None)))
     roles = recorded_roles(entries)
     if not roles:
         return appendix
@@ -1041,6 +1047,41 @@ def _amendment(previous: dict, version: dict) -> Section:
     entries.extend([entry('Reason', version['reason'] or 'Not recorded'),
                     entry('Timing', version['stage']), entry('Recorded by Canary', version['recorded_at'])])
     return dict(title=f"Protocol amendment {version['number'] - 1}", entries=entries)
+
+
+def _run_spec(workspace: Path | None) -> dict | None:
+    path = working_file(workspace, 'run-spec.json') if workspace is not None else None
+    try:
+        spec = json.loads(path.read_bytes()) if path is not None else None
+    except (OSError, ValueError):
+        return None
+    return spec if isinstance(spec, dict) else None
+
+
+def disclosure_entries(disclosed: list[Disclosure], read_declaration: bool) -> list[Entry]:
+    """State every disclosure field, what supplied it and whether a reader can open what it points to."""
+    result = [entry('Recording a disclosure', 'Use the disclosure form in Review decisions, or record a decision with '
+                                              f'subject ID {PREFIX}FIELD, where FIELD is the name given in the API guide.')]
+    if not read_declaration:
+        result.append(entry('Research declaration', 'This appendix was saved before Canary read disclosures from the '
+                                                    'research declaration, so only recorded decisions are shown.'))
+    for item in disclosed:
+        lines = []
+        if item['status'] == 'disagreeing':
+            lines.append('The recorded statements disagree. Each is listed below.')
+        for statement in item['statements']:
+            heading = JUDGEMENTS.get(statement['judgement'], statement['judgement'])
+            lines.append(f"{heading}: {statement['text']}" if statement['text'] else heading + '.')
+            lines.extend(f"Public link: {link}" for link in statement['public_links'])
+            lines.extend(f"Location given: {location} (not a public link)" for location in statement['other_locations'])
+            lines.append('Source: research declaration' if statement['source'] == 'declaration' else
+                         f"Recorded by: {statement['by'] or 'Unknown'}, {statement['recorded_at'] or 'time not recorded'}")
+            if statement['warning']:
+                lines.append(statement['warning'])
+        if item['status'] == 'unanswered':
+            lines.append('Not answered.')
+        result.append(entry(item['label'], '\n'.join(lines)))
+    return result
 
 
 def report(view: dict, workspace: Path | None, inventory: list[dict] | None = None) -> Appendix:
@@ -1134,6 +1175,7 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows,
                 records=accounted, reports=linked, studies=grouped, study_count=counted,
+                disclosed=declared(_run_spec(workspace), versions) if workspace is not None else None,
                 sections=([dict(title='Limits of the saved record', entries=missing)] if missing else []) +
                          protocol_sections +
                          [dict(title='Current eligibility' if len(versions) > 1 else 'Eligibility',
@@ -1177,6 +1219,18 @@ def recited(appendix: Appendix, kept: dict | None) -> Appendix:
                 lines[stated] = translation_validation(research['evaluation'] if research else None)
                 record['text'] = '\n'.join(lines)
     return appendix
+
+
+def declared_for(workspace: Path, manifest: dict, store: Path | None = None) -> dict[str, list[Statement]] | None:
+    """The disclosures a finished bundle's declaration supplied, or None when the bundle no longer holds them."""
+    from . import compact_bundle, review_history
+    from .review_protocol import history_file, versions as read_versions
+    if compact_bundle.exists(workspace):
+        checksum = (workspace / compact_bundle.CHECKSUM).read_text().strip()
+        saved = review_history.retained_methods(workspace, manifest['id'], checksum, store)
+        return (saved or {}).get('disclosed')
+    history = history_file(workspace, manifest['artifacts'])
+    return declared(_run_spec(workspace), read_versions(history) if history else [])
 
 
 def for_bundle(workspace: Path, manifest: dict, store: Path | None = None) -> Appendix:

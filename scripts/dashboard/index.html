@@ -1304,6 +1304,16 @@
         <p id="review-status" role="status"></p>
         <div id="review-entries"></div>
         <div class="field"><label for="review-input">Import a recorded decision (JSON)</label><input type="file" id="review-input" accept=".json,application/json" aria-describedby="review-input-hint" /><p class="hint" id="review-input-hint">The file can hold just the decision. Canary adds a new request ID and the latest edition&rsquo;s last entry when the file leaves them out.</p></div>
+        <fieldset class="disclosure-form"><legend>Record a disclosure</legend>
+          <div class="field"><label for="disclosure-field">Disclosure</label><select id="disclosure-field"><option value="rationale">Rationale</option><option value="registration">Registration</option><option value="protocol">Protocol location</option><option value="amendments">Amendments and their reasons</option><option value="support">Financial and other support</option><option value="sponsor_roles">Role of funders and sponsors</option><option value="competing_interests">Competing interests</option><option value="interest_management">How competing interests were managed</option><option value="materials:forms">Data collection forms</option><option value="materials:extracted_data">Data extracted from included studies</option><option value="materials:analysis_data">Data used for the analyses</option><option value="materials:code">Analytic code</option><option value="materials:other">Other materials</option></select></div>
+          <div class="field"><label for="disclosure-judgement">Answer</label><select id="disclosure-judgement"></select></div>
+          <div class="field"><label for="disclosure-statement">Statement</label><textarea id="disclosure-statement" rows="3" aria-describedby="disclosure-statement-hint"></textarea><p class="hint" id="disclosure-statement-hint">Name each funder with its grant ID. For material shared on request, give the contact and the conditions.</p></div>
+          <div class="field"><label for="disclosure-locations">Links and locations, one per line</label><textarea id="disclosure-locations" rows="2" aria-describedby="disclosure-locations-hint"></textarea><p class="hint" id="disclosure-locations-hint">Only an HTTPS address on a public host counts as a public link. A local path is kept as a location readers cannot open.</p></div>
+          <div class="field"><label for="disclosure-name">Your name</label><input id="disclosure-name" autocomplete="name" /></div>
+          <div class="field"><label for="disclosure-role">Your role</label><input id="disclosure-role" placeholder="author" /></div>
+          <button type="button" class="btn" id="disclosure-submit">Record disclosure</button>
+          <p class="hint" id="disclosure-status" role="status"></p>
+        </fieldset>
       </div>
       <footer class="launch-footer"><a id="review-download" class="btn" download="review-decisions.json" hidden>Download edition</a><button type="button" class="btn" id="review-close">Close</button></footer>
     </dialog>
@@ -4389,6 +4399,9 @@
         }).join("");
       }
 
+      const DISCLOSURES = {"rationale": ["Rationale", ["stated"]], "registration": ["Registration", ["registered", "unregistered"]], "protocol": ["Protocol location", ["available", "not_prepared"]], "amendments": ["Amendments and their reasons", ["stated", "none"]], "support": ["Financial and other support", ["stated", "none"]], "sponsor_roles": ["Role of funders and sponsors", ["stated", "none"]], "competing_interests": ["Competing interests", ["stated", "none"]], "interest_management": ["How competing interests were managed", ["stated", "none"]], "materials:forms": ["Data collection forms", ["public", "on_request", "not_available"]], "materials:extracted_data": ["Data extracted from included studies", ["public", "on_request", "not_available"]], "materials:analysis_data": ["Data used for the analyses", ["public", "on_request", "not_available"]], "materials:code": ["Analytic code", ["public", "on_request", "not_available"]], "materials:other": ["Other materials", ["public", "on_request", "not_available"]]};
+      const DISCLOSURE_ANSWERS = {"stated": "Stated", "none": "None declared", "registered": "Registered", "unregistered": "Not registered", "available": "Available", "not_prepared": "No protocol was prepared", "public": "Publicly available", "on_request": "Available on request", "not_available": "Not available"};
+
       function reviewRequest(file, latest) {
         if (!file || typeof file !== "object" || Array.isArray(file)) return file;
         const request = "decision" in file ? {...file} : {decision: file};
@@ -4446,6 +4459,40 @@
           } catch (error) {
             if (current === path && dialog.open) status.textContent = error.message;
           } finally { input.value = ""; input.disabled = false; }
+        });
+        const field = document.getElementById("disclosure-field"), answer = document.getElementById("disclosure-judgement");
+        const statement = document.getElementById("disclosure-statement"), places = document.getElementById("disclosure-locations");
+        const author = document.getElementById("disclosure-name"), role = document.getElementById("disclosure-role");
+        const submit = document.getElementById("disclosure-submit"), outcome = document.getElementById("disclosure-status");
+        const answers = () => {
+          const allowed = (DISCLOSURES[field.value] || [null, []])[1];
+          answer.innerHTML = allowed.map(value => `<option value="${esc(value)}">${esc(DISCLOSURE_ANSWERS[value] || value)}</option>`).join("");
+          answer.value = allowed[0] || "";
+        };
+        field.value = field.value || Object.keys(DISCLOSURES)[0];
+        answers();
+        field.addEventListener("change", answers);
+        submit.addEventListener("click", async () => {
+          const current = path, expected = latest, text = statement.value.trim(), name = author.value.trim();
+          const locations = places.value.split("\n").map(line => line.trim()).filter(Boolean);
+          if (!text || !name) {
+            outcome.textContent = "Give the statement and your name.";
+            return;
+          }
+          const decision = {subject: DISCLOSURES[field.value][0], subject_id: "disclosure:" + field.value, judgement: answer.value,
+            status: "accepted", reason: text, evidence: locations.length ? locations : ["Statement by " + name], proposed_by: null,
+            decided_by: {kind: "person", name, role: role.value.trim() || "author", identity: "self_declared"}, checked_by: null};
+          submit.disabled = true;
+          outcome.textContent = "";
+          try {
+            await api(current, {method: "POST", headers: {"Content-Type": "application/json"},
+              body: JSON.stringify(reviewRequest({decision}, expected))});
+            statement.value = places.value = "";
+            outcome.textContent = "Disclosure recorded.";
+            if (current === path && dialog.open) await load();
+          } catch (error) {
+            if (current === path && dialog.open) outcome.textContent = error.message;
+          } finally { submit.disabled = false; }
         });
         document.getElementById("review-close").addEventListener("click", () => dialog.close());
         dialog.addEventListener("close", () => { sequence++; });
