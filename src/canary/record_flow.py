@@ -398,6 +398,13 @@ DECIDERS = {'person': 'people', 'software': 'software alone', 'session': 'the re
 BOUNDS = {'exact': '{}', 'lower': 'at least {}', 'upper': 'at most {}', 'unknown': 'not known'}
 
 
+def waiting(screened: Screened) -> str:
+    """Say how many records awaiting screening were deferred or have disagreeing decisions, or nothing."""
+    parts = [text for number, text in ((screened['deferred'], f"{screened['deferred']} deferred"),
+                                       (screened['disagreeing'], f"{screened['disagreeing']} with disagreeing decisions")) if number]
+    return ' and '.join(parts)
+
+
 def _value(number: int | None, partial: bool = False) -> str:
     return 'not known' if number is None else f'at least {number}' if partial else str(number)
 
@@ -412,11 +419,13 @@ def previous(workspace: Path | None) -> Previous | None:
         state = read(working_file(workspace, 'research-state.json') or Path(workspace) / 'research-state.json', {})
     except (OSError, ValueError):
         return None
-    if not isinstance(run, dict) or not (run.get('research_state') or {}).get('continue_research') or not isinstance(state, dict):
+    research = run.get('research_state') if isinstance(run, dict) else None
+    if not isinstance(research, dict) or not research.get('continue_research') or not isinstance(state, dict):
         return None
     rows = [r for r in _dicts(state.get('reviewed_papers')) if r.get('eligibility') in ('core', 'supporting')]
     return Previous(reports=sorted({r['work_id'] for r in rows if isinstance(r.get('work_id'), str)}),
-                    studies=sorted({s for r in rows for s in r.get('related_study_ids') or [] if isinstance(s, str)}))
+                    studies=sorted({s for r in rows if isinstance(r.get('related_study_ids'), list)
+                                    for s in r['related_study_ids'] if isinstance(s, str)}))
 
 
 def _table(counts: Flow, groups: dict[str, set[str]] | None, distinct: int | None) -> tuple[list[Row], list[str]]:
@@ -435,12 +444,10 @@ def _table(counts: Flow, groups: dict[str, set[str]] | None, distinct: int | Non
     add('Identification', 'Duplicates removed', _value(found['duplicates'], found['retrieved_partial']), True)
     add('Identification', 'Unique records', _value(found['unique']))
     by = '; '.join(f"{n} by {DECIDERS.get(k, k)}" for k, n in screened['excluded_by'].items())
-    waiting = [text for number, text in ((screened['deferred'], f"{screened['deferred']} deferred"),
-                                         (screened['disagreeing'], f"{screened['disagreeing']} with disagreeing decisions")) if number]
+    held = waiting(screened)
     add('Screening', 'Records screened', str(screened['screened']))
     add('Screening', 'Excluded at screening', str(screened['excluded']) + (f' ({by})' if by else ''), True)
-    add('Screening', 'Awaiting screening', str(screened['awaiting']) + (
-        ' (' + (waiting[0] if len(waiting) == 1 else ' and '.join(waiting)) + ')' if waiting else ''), True)
+    add('Screening', 'Awaiting screening', str(screened['awaiting']) + (f' ({held})' if held else ''), True)
     add('Retrieval', 'Reports sought', str(sought['sought']))
     add('Retrieval', 'Not retrieved', str(sought['not_retrieved']), True)
     add('Retrieval', 'Awaiting retrieval or full-text review', str(sought['awaiting']), True)

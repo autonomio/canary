@@ -8,7 +8,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
-from .record_flow import Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record
+from .record_flow import BOUNDS, Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record, waiting
 from .report_links import Member, Report, Shared, Study, StudyLink, describe, reports as linked_reports, studies as linked_studies
 
 
@@ -253,9 +253,6 @@ def outcome_entries(accounted: Ledger) -> list[Entry]:
     return result
 
 
-DECIDERS = {'person': 'people', 'software': 'software alone', 'session': 'the research session'}
-
-
 METHODS = {'coverage-guided': 'coverage-guided selection', 'citation-guided': 'coverage-guided selection with citation leads',
            'screen-all': 'screen every retrieved record', 'coverage': 'coverage-guided selection',
            'citation_graph': 'citation-guided selection', 'screen_all': 'screen every retrieved record'}
@@ -264,18 +261,12 @@ ENDINGS = {'complete': 'Every record that could be screened was screened.',
            'time': 'Work ended at its time limit.',
            'budget': 'Work stopped when model usage ran out. The session can be resumed from its saved position.',
            'paper_target': 'Work ended when the paper target was reached.'}
-BOUNDS = {'exact': '{}', 'lower': 'at least {}', 'upper': 'at most {}', 'unknown': 'not known'}
-
-
-def _bound(value: int | None, partial: bool) -> str:
-    return 'not recorded' if value is None else f'at least {value}' if partial else str(value)
 
 
 def flow_entries(counts: Flow) -> list[Entry]:
     """Describe each stage of the record flow and each search's cut-off."""
     found, screened, sought = counts['identification'], counts['screening'], counts['retrieval']
-    waiting = [text for number, text in ((screened['deferred'], f"{screened['deferred']} deferred"),
-                                         (screened['disagreeing'], f"{screened['disagreeing']} with disagreeing decisions")) if number]
+    held = waiting(screened)
     result = [entry('Flow template', counts['template'])] if counts.get('template') else []
     if counts.get('differences'):
         result.append(entry('Not final', 'The stages disagree, so this flow is a draft:\n' + '\n'.join(counts['differences'])))
@@ -292,7 +283,7 @@ def flow_entries(counts: Flow) -> list[Entry]:
         ENDINGS.get(stop, f'Recorded as {stop}.' if stop else 'No ending was recorded.'),
         chosen['stopping_reason'],
         f"Remaining: {screened['awaiting']} retrieved records awaiting screening"
-        + (f" ({_listed(waiting)})" if waiting else '')
+        + (f" ({held})" if held else '')
         + f", {sought['awaiting']} reports awaiting retrieval or full-text review"
         + f", {BOUNDS[found['not_fetched_bound']].format(found['not_fetched'])} matches never fetched."]))))
     for cut in counts['cutoffs']:
@@ -739,6 +730,13 @@ def match(appendix: Appendix, entries: list[dict]) -> None:
             continue
         row = standing[-1]
         target = str(row['decision']['judgement'])
+        if target != 'separate' and target not in saved:
+            line = (f"A recorded decision by {_actor(row['decision'].get('decided_by')) or 'Unknown'} joins {reference} to study "
+                    f"{target}, which is not among the recorded studies, so the match stands as recorded.")
+            for study, _ in members:
+                study['resolutions'].append(line)
+            changed = changed or bool(members)
+            continue
         destination = reference if target == 'separate' else target
         template = members[0][1] if members else Member(reference_id=reference, kind=None, match=None, basis=None, passages=[])
         for study, _ in members:

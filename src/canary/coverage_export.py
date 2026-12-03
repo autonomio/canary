@@ -24,8 +24,7 @@ from .source_adapters import record_metadata
 EXECUTION_MODE = "coverage-guided full-paper research"
 
 
-
-def _distinct_studies(investigation, reviewed):
+def _distinct_studies(investigation: object, reviewed: list) -> int | None:
     from .study_table import distinct
     studies = [s for s in investigation.get("studies") or [] if isinstance(s, dict)] if isinstance(investigation, dict) else []
     if not studies:
@@ -34,6 +33,7 @@ def _distinct_studies(investigation, reviewed):
                    for s in studies}
     included = {row.get("work_id") for row in reviewed if isinstance(row, dict) and row.get("eligibility") in ("core", "supporting")}
     return distinct(memberships, included)["count"]
+
 
 def _load(path: Path, default):
     try:

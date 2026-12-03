@@ -396,6 +396,18 @@ def test_a_searched_register_with_no_matches_is_shown_beside_the_databases():
     assert record_flow.flow(rows[:1], ledger_)['sources'] == dict(databases=12, registers=None)
 
 
+def test_a_damaged_earlier_research_state_is_read_as_far_as_it_goes(tmp_path):
+    (tmp_path / 'run.json').write_text(json.dumps(dict(research_state=['continue_research'])))
+    assert record_flow.previous(tmp_path) is None
+    (tmp_path / 'run.json').write_text(json.dumps(dict(research_state=dict(continue_research=True))))
+    (tmp_path / 'research-state.json').write_text(json.dumps(dict(reviewed_papers=[
+        dict(work_id='W1', eligibility='core', related_study_ids='S1'),
+        dict(work_id='W2', eligibility='supporting', related_study_ids=['S2', 7]), 'not a row'])))
+    assert record_flow.previous(tmp_path) == dict(reports=['W1', 'W2'], studies=['S2'])
+    (tmp_path / 'research-state.json').write_text('{"reviewed_papers": [')
+    assert record_flow.previous(tmp_path) is None
+
+
 def test_an_unexplained_difference_between_stages_keeps_the_flow_a_draft(tmp_path):
     selection = workspace_with_records(tmp_path)
     selection['decisions'].append(decision('W99', 'exclude'))

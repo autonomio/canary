@@ -120,6 +120,10 @@ def test_a_recorded_decision_joins_or_splits_a_report_and_keeps_the_earlier_matc
     assert 'Recorded decisions on W2 disagree: S1 by A. Lee' in entries_of(disputed)['S2 · study']['text']
     rejected = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W2', 'S1', 'Same riders.', status='rejected')])
     assert rejected['studies'] == saved['studies']
+    unknown = methods.with_history(copy.deepcopy(saved), [decision('e1', 'W2', 'S9', 'Same riders.')])
+    assert set(unknown['studies']) == {'S1', 'S2'} and unknown['studies']['S2']['reports'][0]['match'] == 'uncertain'
+    assert ('A recorded decision by A. Lee, reviewer (self-declared) joins W2 to study S9, which is not among the recorded '
+            'studies, so the match stands as recorded.') in entries_of(unknown)['S2 · study']['text'].splitlines()
 
 
 def test_a_join_retires_shares_with_the_emptied_study_and_a_dispute_lands_on_an_unlinked_report(tmp_path):
