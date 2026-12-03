@@ -70,6 +70,14 @@ role, the native error, when the session resumes and how much of the pause bound
 The dashboard badge reads "Waiting for model capacity", and `canary runs log` shows each
 pause and resumption. Details are in [shared execution](SHARED_CODEX.md).
 
+A capacity resume or a correction continuation runs on the Canary release installed at that time, which can be
+later than the release the run started on. Its session still accepts records written under the investigation
+schema the run started with: each record may have the fields of either schema, and only fields both require are
+required. Canary reads that schema from the run's `investigation-schema.json` (a correction continuation copies
+it from the checkpoint) and uses it only when its SHA-256 matches a schema a release wrote, listed in
+`coverage_protocol.INVESTIGATION_SCHEMAS`; otherwise the current schema applies. `canary runs log` shows when a
+session accepts the earlier schema.
+
 ## Terminal outcomes
 
 `GET /api/runs/{key}` (CLI `canary runs show`, MCP `canary_run`) says why a question run

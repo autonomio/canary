@@ -110,7 +110,8 @@ def reviewer(workspace, number):
     except (OSError, ValueError):
         return None  # No recorded round to check against; verify() still checks the response.
     subject['canonical_passage_ids'] = [p['id'] for p in source_passages(workspace)]
-    return lambda response: corrections.problem(subject, audit, response)
+    shape = protocol.run_investigation_schema(workspace)
+    return lambda response: corrections.problem(subject, audit, response, investigation=shape)
 
 
 def remove_working_files(workspace, before, role, number):
@@ -280,6 +281,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
     from . import coverage_runtime as engine
     workspace = Path(workspace)
     records = research_records(workspace)
+    investigation_shape = protocol.run_investigation_schema(workspace)
     continuation = manifest.get('continued_from')
     first_round = continuation['audit_round'] if continuation else 0
     limit = manifest['max_correction_rounds']
@@ -484,11 +486,12 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
                 flagged = engine.read(correction_input_path)['claim_ids']
             response, receipt = execute('correction', next_round, protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT,
                 protocol.correction_prompt(manifest['question'], command, next_round, from_checkpoint=from_checkpoint),
-                corrections.schema(len(flagged)))
+                corrections.schema(len(flagged), investigation=investigation_shape))
             if changed:
                 raise ValueError('Protected scientific inputs changed during correction')
             finalization.cursor('correction_binding', next_round)
-            proposed, removed = corrections.apply(dict(payload, canonical_passage_ids=[p['id'] for p in passages]), audit, response)
+            proposed, removed = corrections.apply(dict(payload, canonical_passage_ids=[p['id'] for p in passages]), audit, response,
+                                                  investigation=investigation_shape)
             # Preserve the submitted response and give the first continuation audit the omitted checkpoint prose.
             subject, carryover = (corrections.carry_checkpoint_summary(proposed, history, first_round)
                                   if from_checkpoint else (proposed, {}))

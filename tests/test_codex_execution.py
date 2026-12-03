@@ -1121,6 +1121,10 @@ assert.match(withheldClaimsHtml(graph), /leaves out the study population/);
             assert [r['claim']['id'] for r in paused_answer['withheld_claims']] == ['C1', 'C3']
             assert paused_answer['executive_summary'] == [kept]
             paused_receipt = client.get(child+'/bundle/artifacts/rounds/004/correction-receipt.json').raise_for_status().json()
+            # The continuation keeps the investigation schema its run started with.
+            schema_file = '/bundle/artifacts/investigation-schema.json'
+            assert (client.get(child+schema_file).raise_for_status().json()
+                    == client.get(run+schema_file).raise_for_status().json())
             client.post(child+'/resume', json={}).raise_for_status()
             finished(child)
             research = client.get(child+'/research').raise_for_status().json()

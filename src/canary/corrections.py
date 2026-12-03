@@ -14,13 +14,13 @@ VERSION = 1
 PROJECTION = 5
 
 
-def schema(minimum_responses=1):
+def schema(minimum_responses=1, investigation=None):
     decision = protocol.obj({
         'claim_id': protocol.S, 'action': protocol.enum('revise', 'withdraw', 'dispute'),
         'reason': protocol.S, 'passage_ids': protocol.SS, 'replacement_claim_ids': protocol.SS})
     return protocol.obj({'responses': dict(protocol.arr(decision), minItems=minimum_responses,
         description='Exactly one decision for each flagged claim and for any other changed or removed claim.'),
-        'investigation': protocol.investigation_schema()})
+        'investigation': investigation or protocol.investigation_schema()})
 
 
 def blocking_issues(payload):
@@ -247,13 +247,13 @@ def targets(payload, audit):
     return [c['id'] for c in payload.get('claims', []) if c['id'] in selected]
 
 
-def apply(payload, audit, response):
+def apply(payload, audit, response, *, investigation=None):
     """Require explicit lineage for every rewrite, split or withdrawal.
 
     A rejection names every problem with its claim and passage IDs, so one retry can fix them all.
     """
     # Report missing decisions alongside other defects once the records are safe to inspect.
-    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(protocol.saved_schema(schema(minimum_responses=0))).iter_errors(response))
+    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(protocol.saved_schema(schema(minimum_responses=0, investigation=investigation))).iter_errors(response))
     if error is not None:
         raise ValueError('Correction response does not match its schema at '
                          + ('/'.join(map(str, error.absolute_path)) or 'the top level') + ': ' + error.message[:300])
@@ -347,10 +347,10 @@ def stopped_text(verification):
             f"did not finish. {kept} Working sources are kept.")
 
 
-def problem(payload, audit, response):
+def problem(payload, audit, response, *, investigation=None):
     """Why apply() would reject this response, or None."""
     try:
-        apply(payload, audit, response)
+        apply(payload, audit, response, investigation=investigation)
     except ValueError as error:
         return str(error)
     return None

@@ -81,6 +81,21 @@ def _docker(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
                           timeout=timeout, stdin=subprocess.DEVNULL)
 
 
+def note_earlier_investigation_schema(workspace, role, round_index=None):
+    """Say in the run's timeline when this session also accepts records under the schema an earlier release started."""
+    from . import coverage_protocol as protocol, coverage_runtime as engine
+    started = protocol.started_investigation_schema(workspace) if role != 'audit' else None
+    if started is None or started == protocol.investigation_schema():
+        return None
+    digest = protocol.schema_digest(started)
+    release = protocol.INVESTIGATION_SCHEMAS[digest]
+    text = (f'This run started on Canary {release}. Its {role} session still accepts records written under that '
+            "release's investigation schema.")
+    engine.event(workspace, 'earlier_investigation_schema', role=role, round=round_index, schema_sha256=digest,
+                 release=release, text=text)
+    return text
+
+
 class Supervisor:
     """Owns daemon-started runs; reconciles registry against live containers."""
 
@@ -601,7 +616,7 @@ class Supervisor:
             correction_question = correction_input.get('question', question) if capacity_resume else question
             prompt = protocol.correction_prompt(correction_question, command, round_index,
                                                from_checkpoint=bool(fresh_correction))
-            shape = schema(len(flagged))
+            shape = schema(len(flagged), investigation=protocol.run_investigation_schema(workspace))
         elif role == 'research':
             model, effort = protocol.RESEARCH_MODEL, protocol.RESEARCH_EFFORT
             prompt = protocol.research_prompt(
@@ -611,7 +626,7 @@ class Supervisor:
                 study_brief=bool(manifest.get("study_brief_supplied")),
                 citation_graph=bool(manifest.get("citation_graph_requested")),
                 screen_all=manifest.get("selection_method") == "screen-all")
-            shape = protocol.investigation_schema()
+            shape = protocol.run_investigation_schema(workspace)
         else:
             model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT
             prompt = protocol.audit_prompt(question, command, round_index=round_index) + (protocol.LOCAL_TEXT_SCOPE if local else '')
@@ -632,6 +647,7 @@ class Supervisor:
         # An invalid correction response goes back to the same session once, with every problem named.
         from .correction_runtime import reviewer
         review = reviewer(workspace, round_index) if role == 'correction' else None
+        note_earlier_investigation_schema(workspace, role, round_index)
         if capacity_resume:
             if (model, effort) != (resume['model'], resume['reasoning_effort']):
                 raise ValueError('Capacity resume cannot change the saved model or effort')
