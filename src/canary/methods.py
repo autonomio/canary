@@ -45,6 +45,7 @@ class _ProtocolRecord(TypedDict, total=False):
     study_count: 'StudyCount'
     disclosed: dict[str, list[Statement]] | None
     disclosures: list[Disclosure]
+    planned: dict
 
 
 class Appendix(_ProtocolRecord):
@@ -1084,6 +1085,22 @@ def disclosure_entries(disclosed: list[Disclosure], read_declaration: bool) -> l
     return result
 
 
+def planned_searches(plan: dict, progress: dict) -> dict:
+    """Each planned search with whether it finished, and each additional source's search status, from the saved progress."""
+    states = {key: value for key, value in (progress.get('queries') or {}).items() if isinstance(value, dict)}
+    identifiers = [*(q['id'] for q in rows(plan.get('queries')) if isinstance(q.get('id'), str)), *states]
+    queries = []
+    for identifier in dict.fromkeys(identifiers):
+        state = states.get(identifier, {})
+        failure = state.get('failure') or (f"HTTP {state['failure_status']}" if state.get('failure_status') else None)
+        queries.append(dict(query_id=identifier, source=state.get('source') or progress.get('adapter') or 'openalex',
+                            pages=state.get('pages') if type(state.get('pages')) is int else 0,
+                            complete=state.get('complete') is True, failure=failure if isinstance(failure, str) else None))
+    sources = [dict(source=row.get('source'), label=row.get('label'), status=row.get('status'))
+               for row in rows(progress.get('additional_sources'))]
+    return dict(recorded=bool(states), queries=queries, sources=sources)
+
+
 def report(view: dict, workspace: Path | None, inventory: list[dict] | None = None) -> Appendix:
     """Assemble the appendix from the projection and available working records."""
     graph = view.get('answer') or {}
@@ -1173,7 +1190,7 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
     linked, grouped = linked_reports(graph), linked_studies(graph)
     counted = study_count(dict(studies=grouped, records=accounted))
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
-                protocol_versions=versions, searches=query_rows,
+                protocol_versions=versions, searches=query_rows, planned=planned_searches(plan, progress),
                 records=accounted, reports=linked, studies=grouped, study_count=counted,
                 disclosed=declared(_run_spec(workspace), versions) if workspace is not None else None,
                 sections=([dict(title='Limits of the saved record', entries=missing)] if missing else []) +

@@ -6,7 +6,7 @@ from importlib.resources import files
 import json
 
 from . import prisma_abstract, review_history
-from .prisma_abstract import Availability
+from .prisma_abstract import Availability, Title
 
 
 @lru_cache(maxsize=1)
@@ -50,6 +50,7 @@ class Count(TypedDict):
 
 
 class Report(TypedDict):
+    title: Title | None
     availability: list[Availability]
     selection_summary: list[str]
     counts: list[Count]
@@ -232,7 +233,7 @@ def report(view: dict, edition: dict, appendix: dict | None = None) -> Report:
         abstract_element['passages'] = [Passage(text='See the twelve abstract items below.',
                                                 evidence=abstract_item['see_also'], supplier='run')]
     known = prisma_abstract.totals(view, appendix) if appendix is not None else None
-    result = Report(availability=prisma_abstract.availability(view, appendix), selection_summary=selection_summary(view),
+    result = Report(title=prisma_abstract.title(appendix) if appendix is not None else None, availability=prisma_abstract.availability(view, appendix), selection_summary=selection_summary(view),
                     counts=counts(view.get('coverage', {}), known), version=data['version'], citation=data['citation'], license=data['license'], sources=data['sources'],
                 question=view.get('answer', {}).get('question') or 'Research review', edition=edition['last_entry'], items=items)
     validate(result)
@@ -286,6 +287,13 @@ def html(result: Report, entries: list[dict] | None = None) -> str:
              'td,th{padding:.4rem .7rem;text-align:left;vertical-align:top}article{margin:1rem 0}blockquote{white-space:pre-wrap}</style><main>',
              '<h1>PRISMA checklist</h1>', '<p>' + escape(result['question']) + '</p>',
              '<h2>Abstract</h2>', '<p>Counts recorded by the run</p>', '<p>' + ' · '.join(escape(count_text(c)) for c in result['counts']) + '</p>']
+    draft = result['title']
+    if draft is not None:
+        lines.append('<h2>Draft title</h2><p>' + escape(draft['text'] or 'Withheld') + '</p>')
+        if draft['description']:
+            lines.append('<p>Description: ' + escape(draft['description']) + '</p>')
+        if draft['unfinished']:
+            lines.append('<p>Unfinished work</p><ul>' + ''.join('<li>' + escape(line) + '</li>' for line in draft['unfinished']) + '</ul>')
     lines.append('<h2>Materials and what the bundle keeps</h2><dl>')
     for row in result['availability']:
         lines.append('<dt>' + escape(row['label']) + '</dt><dd>' + '<br>'.join(escape(line) for line in row['text'].split('\n')) + '</dd>')

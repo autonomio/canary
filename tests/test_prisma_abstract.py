@@ -1,7 +1,12 @@
-from canary import prisma, prisma_abstract, runs
+import copy
+import json
+
+from canary import methods, prisma, prisma_abstract, runs
+from canary.candidate_index import CandidateIndex
 from canary.disclosures import collect, declared
 from test_compact_bundle import prepared
 from test_disclosures import disclosure, entries
+from test_coverage_runtime import work
 from test_review_decisions_api import review_client  # noqa: F401
 
 EDITION = {'entries': [], 'last_entry': 'initial'}
@@ -150,3 +155,78 @@ def test_the_abstract_agrees_with_the_methods_appendix_through_the_api(tmp_path,
     assert texts(checklist, 'abstract-7', 2) == ['No included study was recorded, so there is no participant total.']
     assert texts(checklist, 'abstract-11') == ['Funding was not disclosed. Record it as disclosure:support.']
     assert [row['label'] for row in checklist['availability']][-1] == 'Review bundle'
+
+
+DESCRIPTION = entries(disclosure('description', 'stated', 'Caffeine and sprint performance in trained adults.'))
+
+
+def recorded_work(path, decided, pages=3, complete=True, **selection):
+    path.mkdir()
+    with CandidateIndex(path) as index:
+        index.add_page([work(f'W{n}') for n in range(1, 5)], 'q1', 1)
+        index.add_page([work('W1')], 'q2', 1)
+    choices = dict(decisions=[dict(work_id=f'W{n}', decision='exclude', reason='Off topic.') for n in decided], **selection)
+    (path / 'selection.json').write_text(json.dumps(choices))
+    queries = {'q1': dict(search='caffeine sprint', pages=pages, complete=complete), 'q2': dict(search='caffeine', pages=1, complete=True)}
+    (path / 'search-progress.json').write_text(json.dumps(dict(adapter='openalex', queries=queries)))
+    view = dict(paper_selection=dict(selection=choices, reviewed_papers=[]),
+                query_net=dict(queries=[dict(id='q1', search='caffeine sprint'), dict(id='q2', search='caffeine')]))
+    return view, path
+
+
+def drafted(view, path, history=DESCRIPTION):
+    appendix = methods.with_history(methods.report(copy.deepcopy(view), path), history)
+    return prisma.report(view, EDITION, appendix), appendix
+
+
+def test_the_title_template_follows_the_recorded_searches_and_screening_and_not_the_description(tmp_path):
+    finished, _ = drafted(*recorded_work(tmp_path / 'complete', range(1, 5)))
+    assert finished['title'] == dict(text='Caffeine and sprint performance in trained adults: a systematic review',
+                                     description='Caffeine and sprint performance in trained adults.', unfinished=[])
+    assert statuses(finished, 'abstract-1') == ['complete'] and statuses(finished, '1') == ['complete', 'complete']
+    selective, _ = drafted(*recorded_work(tmp_path / 'selective', [1, 2], ended_by='paper_target'))
+    assert selective['title']['text'] is None
+    assert selective['title']['description'] == finished['title']['description']
+    assert selective['title']['unfinished'] == ['Screening is unfinished: 2 retrieved records await a decision.',
+                                                'Screening stopped when the paper target was reached.']
+    assert statuses(selective, 'abstract-1') == ['missing']
+    assert texts(selective, 'abstract-1')[0].splitlines()[:2] == [
+        'Title withheld: the recorded work does not yet support calling this a systematic review.',
+        'Description: Caffeine and sprint performance in trained adults.']
+
+
+def test_a_paused_search_or_outstanding_screening_withholds_the_title_until_the_work_resumes(tmp_path):
+    view, path = recorded_work(tmp_path / 'paused', range(1, 5), pages=2, complete=False)
+    paused, _ = drafted(view, path)
+    assert paused['title']['text'] is None
+    assert paused['title']['unfinished'] == ['Search q1 on OpenAlex is unfinished: it stopped after 2 pages.']
+    assert 'Search q1 on OpenAlex is unfinished' in prisma.html(paused)
+    (path / 'search-progress.json').write_text(json.dumps(dict(adapter='openalex', queries={
+        'q1': dict(search='caffeine sprint', pages=3, complete=True), 'q2': dict(search='caffeine', pages=1, complete=True)})))
+    assert drafted(view, path)[0]['title']['text'].endswith(': a systematic review')
+    view, path = recorded_work(tmp_path / 'screening', [1, 2, 3])
+    waiting, appendix = drafted(view, path)
+    assert waiting['title']['unfinished'] == ['Screening is unfinished: 1 retrieved record awaits a decision.']
+    for section in appendix['sections']:
+        for row in section['entries']:
+            row['evaluation'] = 'Screening recall 0.99 on held-out reviews.'
+    assert prisma.report({**view, 'evaluation': {'screening_recall': 0.99}}, EDITION, appendix)['title'] == waiting['title']
+    choices = json.loads((path / 'selection.json').read_text())
+    choices['decisions'].append(dict(work_id='W4', decision='include', reason='Sprint trial.'))
+    (path / 'selection.json').write_text(json.dumps(choices))
+    view['paper_selection']['selection'] = choices
+    assert drafted(view, path)[0]['title']['unfinished'] == []
+
+
+def test_without_a_description_or_saved_progress_the_title_says_what_is_missing(tmp_path):
+    report, _ = drafted(*recorded_work(tmp_path / 'complete', range(1, 5)), history=[])
+    assert report['title'] == dict(text=None, description=None, unfinished=[])
+    assert texts(report, 'abstract-1') == ['The planned searches finished and every retrieved record was screened, so the '
+                                           'systematic-review title can be used once the review has a description.\n'
+                                           'No review description was recorded. Record it as disclosure:description.']
+    assert statuses(report, '1')[1] == 'missing'
+    bare = prisma.report({}, EDITION, appendix())
+    assert bare['title']['unfinished'] == [
+        'The search progress was not saved, so the record cannot show that the planned searches finished.',
+        'No screening record was saved, so the record cannot show that every retrieved record was screened.']
+    assert prisma.report({}, EDITION)['title'] is None

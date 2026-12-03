@@ -1,9 +1,10 @@
-"""Author disclosures for a review: rationale, registration, protocol, amendments, support, interests and materials."""
+"""Author disclosures for a review: its description, rationale, registration, protocol, amendments, support, interests and materials."""
 import ipaddress
 from typing import Literal, TypedDict
 from urllib.parse import urlsplit
 
 FIELDS = {
+    'description': ('Review description', ('stated',)),
     'rationale': ('Rationale', ('stated',)),
     'registration': ('Registration', ('registered', 'unregistered')),
     'protocol': ('Protocol location', ('available', 'not_prepared')),

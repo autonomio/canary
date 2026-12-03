@@ -66,7 +66,8 @@ def test_each_field_is_listed_and_a_local_path_is_never_a_public_link():
     fields = {item['field']: item for item in found}
     assert list(fields) == list(disclosures.FIELDS)
     assert {name for name, item in fields.items() if item['status'] == 'unanswered'} == {
-        'rationale', 'registration', 'amendments', 'interest_management', 'materials:analysis_data', 'materials:other'}
+        'description', 'rationale', 'registration', 'amendments', 'interest_management', 'materials:analysis_data',
+        'materials:other'}
     assert fields['protocol']['status'] == 'disagreeing'
     code, data = fields['materials:code']['statements'][0], fields['materials:extracted_data']['statements'][0]
     assert code['public_links'] == ['https://github.com/lab/review-code'] and code['warning'] is None

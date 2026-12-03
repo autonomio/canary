@@ -296,7 +296,7 @@ field leaves the element missing. Correct an earlier declaration with
 #### Disclosures
 
 Authors record what PRISMA items 24 to 27 ask them to disclose as review decisions with a subject ID
-of the form `disclosure:FIELD`. The fields are `rationale`, `registration`, `protocol`, `amendments`,
+of the form `disclosure:FIELD`. The fields are `description`, `rationale`, `registration`, `protocol`, `amendments`,
 `support`, `sponsor_roles`, `competing_interests`, `interest_management` and, for each kind of
 material, `materials:forms`, `materials:extracted_data`, `materials:analysis_data`,
 `materials:code` and `materials:other`. Put the statement in `reason` and each link or location in
@@ -304,7 +304,7 @@ material, `materials:forms`, `materials:extracted_data`, `materials:analysis_dat
 
 | Field | Judgement |
 | --- | --- |
-| `rationale` | `stated` |
+| `description`, `rationale` | `stated` |
 | `registration` | `registered` or `unregistered` |
 | `protocol` | `available` or `not_prepared` |
 | `amendments`, `support`, `sponsor_roles`, `competing_interests`, `interest_management` | `stated` or `none` |
@@ -330,6 +330,7 @@ their figures agree with it:
 
 | Item | Answered from |
 | --- | --- |
+| 1 Title | The `description` disclosure and the recorded search and screening work, as below |
 | 2 Objectives, 3 Eligibility | The review question and the eligibility rules in the plan |
 | 4 Information sources | Each source searched and its last search date, from the search records |
 | 6 Synthesis | Each recorded synthesis, its method and how results are displayed |
@@ -345,7 +346,18 @@ which is not a study count. The participant total also stays missing when a coun
 one a reviewer split into its own study, has no subject total in the review. A statistical synthesis without a primary analysis says that no
 summary estimate was recorded. When no synthesis combined results statistically, the
 meta-analysis element is inapplicable. An unanswered funding or registration disclosure is
-shown as such. Items 1, 5 and 10 rely on author answers.
+shown as such. Items 5 and 10 rely on author answers.
+
+The response's `title` is the draft title: `text`, `description` and `unfinished`. Canary offers
+the systematic-review title, `DESCRIPTION: a systematic review`, only when every planned search
+finished, every additional source was searched in full, the number of records after duplicates
+were removed is known and every one of them was screened, and the work did not stop at a paper
+target, a time limit or a usage limit. Otherwise `text` is null and `unfinished` names each step
+still open, such as a search that stopped after two pages or records awaiting a decision. The
+description comes from the authors; the title follows only the recorded work, so changing an
+evaluation score has no effect, and a resumed run gains the title once its work is complete.
+Items 1 and abstract 1 give the same answer. The methods appendix carries the search progress it
+used as `planned`. The dashboard shows the draft above the counts, and the HTML report includes it.
 
 The response's `availability` lists each kind of material from the disclosures, with its public
 links and any other location given, and what the review bundle keeps: its verbatim passages,

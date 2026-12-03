@@ -376,7 +376,7 @@ test("a disclosure is recorded from the review dialog as a decision on its discl
   const endpoint = "/api/runs/lake/review-decisions";
   await respond(200, {last_entry:"initial", entries:[]}, endpoint);
   const field = elements.get("disclosure-field"), answer = elements.get("disclosure-judgement");
-  assert.equal(field.value, "rationale");
+  assert.equal(field.value, "description");
   field.value = "materials:code";
   field.listeners.get("change")();
   assert.match(answer.innerHTML, /<option value="public">Publicly available<\/option><option value="on_request">Available on request<\/option>/);
@@ -522,6 +522,29 @@ test("checklist shows where materials are, what the bundle keeps and where each 
   assert.match(html, /<dt>Analytic code<\/dt><dd><p>Publicly available: Scripts.<\/p><p>Public link: https:\/\/github.com\/lab\/code<\/p>/);
   assert.match(html, /Full papers: not retained. &lt;kept&gt;/);
   assert.match(html, /Funding was not disclosed.<\/p><p class="hint" title="\/disclosures\/support">Source · The authors’ disclosures/);
+});
+
+test("checklist shows the draft title, the review description and any unfinished work", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/prisma";
+  route();
+  const endpoint = "/api/runs/lake/prisma/checklist";
+  const title = {text:null, description:"Caffeine <and> sprint", unfinished:["Search q1 on OpenAlex is unfinished: it stopped after 2 pages."]};
+  await respond(200, {question:"Lake water", citation:"Page et al.", counts:[], availability:[], items:[], title}, endpoint);
+  let html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /data-title-offered="no"><h2>Draft title<\/h2><p class="checklist-title-text">Withheld until the recorded work supports it<\/p>/);
+  assert.match(html, /Description: Caffeine &lt;and&gt; sprint/);
+  assert.match(html, /<h3>Unfinished work<\/h3><ul><li>Search q1 on OpenAlex is unfinished: it stopped after 2 pages.<\/li><\/ul>/);
+  const offered = openQuestions();
+  await offered.respond(200, { runs });
+  offered.location.hash = "#research/lake/prisma";
+  offered.route();
+  await offered.respond(200, {question:"Lake water", citation:"Page et al.", counts:[], availability:[], items:[],
+    title:{text:"Caffeine and sprint: a systematic review", description:"Caffeine and sprint.", unfinished:[]}}, endpoint);
+  html = offered.elements.get("checklist-content").innerHTML;
+  assert.match(html, /data-title-offered="yes"><h2>Draft title<\/h2><p class="checklist-title-text">Caffeine and sprint: a systematic review<\/p>/);
+  assert.doesNotMatch(html, /Unfinished work/);
 });
 
 test("checklist links inherit the dashboard theme and the toggle keeps the checklist open", () => {

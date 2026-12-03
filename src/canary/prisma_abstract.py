@@ -14,6 +14,18 @@ class Availability(TypedDict):
     text: str
 
 
+class Title(TypedDict):
+    text: str | None
+    description: str | None
+    unfinished: list[str]
+
+
+STOPS = {'paper_target': 'Screening stopped when the paper target was reached.',
+         'time': 'Work stopped at its time limit.',
+         'budget': 'Work paused when model usage ran out.'}
+SEARCHES = {'not_searched': 'not searched yet', 'incomplete': 'search unfinished', 'failed': 'search failed'}
+
+
 def _rows(value: object) -> list[dict]:
     return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
 
@@ -196,12 +208,73 @@ def disclosures(disclosed: list[Disclosure]) -> dict[str, Answer]:
             'abstract-12:1': registration, 'abstract-12:2': registration}
 
 
+def unfinished(appendix: dict) -> list[str]:
+    """Name each planned search and screening step the saved record shows unfinished; empty when the work is done."""
+    planned, lines = appendix.get('planned'), []
+    if not isinstance(planned, dict) or not planned.get('recorded'):
+        lines.append('The search progress was not saved, so the record cannot show that the planned searches finished.')
+    else:
+        for query in _rows(planned.get('queries')):
+            if query.get('complete') is True:
+                continue
+            pages = query.get('pages') if type(query.get('pages')) is int else 0
+            state = (f"it failed ({query['failure']})" if query.get('failure') else
+                     f"it stopped after {_plural(pages, 'page', 'pages')}" if pages else 'it has not started')
+            lines.append(f"Search {query.get('query_id')} on {SOURCES.get(query.get('source'), str(query.get('source')))} is unfinished: {state}.")
+        lines.extend(f"{row.get('label') or row.get('source')}: {SEARCHES.get(row.get('status'), 'search status not recorded')}."
+                     for row in _rows(planned.get('sources')) if row.get('status') != 'complete')
+    flow = appendix.get('flow')
+    if not isinstance(flow, dict):
+        return lines + ['No screening record was saved, so the record cannot show that every retrieved record was screened.']
+    found, screened, method = flow.get('identification') or {}, flow.get('screening') or {}, flow.get('method') or {}
+    if found.get('unique') is None:
+        lines.append('The number of records left after removing duplicates is unknown.')
+    if screened.get('awaiting'):
+        lines.append(f"Screening is unfinished: {_plural(screened['awaiting'], 'retrieved record awaits', 'retrieved records await')} a decision.")
+    if flow.get('differences'):
+        lines.append('The record flow is a draft: ' + ' '.join(flow['differences']))
+    stop = method.get('interrupted') or method.get('ended_by')
+    if stop in STOPS:
+        lines.append(STOPS[stop])
+    return lines
+
+
+def title(appendix: dict) -> Title:
+    """Offer the systematic-review title only when the planned searches finished and every deduplicated record was screened."""
+    item = next((d for d in appendix.get('disclosures') or [] if d['field'] == 'description'), None)
+    current = [s for s in item['statements'] if s['source'] == 'decision'] or item['statements'] if item else []
+    description = current[-1]['text'].strip() or None if item and item['status'] == 'answered' and current else None
+    remaining = unfinished(appendix)
+    text = f"{description.rstrip('.')}: a systematic review" if description and not remaining else None
+    return Title(text=text, description=description, unfinished=remaining)
+
+
+def titles(appendix: dict) -> dict[str, Answer]:
+    """Answer the title items: the template when the recorded work supports it, otherwise what is unfinished."""
+    draft = title(appendix)
+    fields = {d['field']: d for d in appendix.get('disclosures') or []}
+    described = _disclosure(fields, 'description', 'No review description was recorded. Record it as disclosure:description.')
+    evidence = ('/disclosures/description', '/methods/planned', '/methods/flow')
+    if draft['text']:
+        answer = ('complete', [_passage(draft['text'], *evidence)])
+    else:
+        lines = (['Title withheld: the recorded work does not yet support calling this a systematic review.', *draft['unfinished']]
+                 if draft['unfinished'] else ['The planned searches finished and every retrieved record was screened, '
+                                              'so the systematic-review title can be used once the review has a description.'])
+        lines.insert(1, f"Description: {draft['description']}" if draft['description'] else
+                     'The recorded descriptions disagree. Settle them to draft the title.' if described[0] == 'partial'
+                     else described[1][0]['text'])
+        answer = ('missing', [_passage('\n'.join(lines), *evidence)])
+    return {'1:1': answer, 'abstract-1:1': answer, '1:2': described}
+
+
 def answers(view: dict, appendix: dict | None) -> dict[str, Answer]:
     """Every abstract answer the saved review and its appendix support."""
     recorded = {**characteristics(view), **limitations(view), **syntheses(view)}
     if appendix is None:
         return recorded
-    return {**recorded, **sources(appendix), **included(view, appendix), **disclosures(appendix.get('disclosures') or [])}
+    return {**recorded, **sources(appendix), **included(view, appendix), **disclosures(appendix.get('disclosures') or []),
+            **titles(appendix)}
 
 
 def retention(view: dict) -> list[str]:
