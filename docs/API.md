@@ -313,7 +313,8 @@ material, `materials:forms`, `materials:extracted_data`, `materials:analysis_dat
 Canary refuses an unknown field or a judgement the field does not take with HTTP 400. Only an
 HTTPS address on a public host counts as a public link. A local path, a private address or a
 description is kept as a location readers cannot open, and a `public`, `available` or `registered`
-answer without a public link is flagged. Canary also reads what the review already supplied: the
+answer without a public link is flagged. An `on_request` answer names its contact as a location or an email
+address in the statement; without one it is flagged and item 27 stays partial. Canary also reads what the review already supplied: the
 declared registration, the protocol's rationale and each recorded protocol amendment with its
 stage and reason.
 

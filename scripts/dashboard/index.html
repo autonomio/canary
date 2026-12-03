@@ -2024,7 +2024,11 @@
                 || sourcePrefixes.find(([prefix]) => path?.startsWith(prefix))?.[1];
               const label = [...new Set(p.evidence.map(name).filter(Boolean))].join(" · ") || "The saved review";
               const source = author ? `<a href="${edition + encodeURIComponent(p.evidence[0])}">Reviewer’s decision</a>` : esc(label);
-              return `<p class="checklist-passage">${esc(p.text)}</p><p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
+              const text = p.text.split("\n").map(line => {
+                const link = line.match(/^(Public link: )(https:\/\/\S+)$/);
+                return link ? `${esc(link[1])}<a href="${esc(link[2])}" target="_blank" rel="noopener noreferrer">${esc(link[2])}</a>` : esc(line);
+              }).join("\n");
+              return `<p class="checklist-passage">${text}</p><p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
             }).join("");
             const target = answer && !inline ? ` id="checklist-${esc(answer)}" tabindex="-1"` : "";
             const passage = references ? `<div${target} class="checklist-answer"><span class="checklist-answer-label">Answer</span>${references}</div>` : "";
@@ -2078,7 +2082,7 @@
         });
       }
 
-      function methodsValueHtml(value) {
+      function methodsValueHtml(value, label = "") {
         let address;
         try {
           address = /^https:\/\//i.test(value) ? new URL(value) : null;
@@ -2088,6 +2092,8 @@
         if (/^[0-9a-f]{64}$/.test(value))
           return `<details class="methods-url"><summary>${esc(value.slice(0, 12))}…</summary><code>${esc(value)}</code></details>`;
         if (!address) return methodsStampHtml(value);
+        if (["Public link", "Registry record supplied by the author"].includes(label))
+          return `<a href="${esc(address.href)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>`;
         return `<details class="methods-url"><summary>${esc(address.host + address.pathname)}</summary><code>${esc(value)}</code></details>`;
       }
 
@@ -2105,7 +2111,7 @@
         for (const line of lines) {
           const field = line.match(METHODS_FIELD);
           if (field) {
-            fields.push(`<dt>${esc(field[1])}</dt><dd>${methodsValueHtml(field[2])}</dd>`);
+            fields.push(`<dt>${esc(field[1])}</dt><dd>${methodsValueHtml(field[2], field[1])}</dd>`);
             continue;
           }
           flush();
@@ -4375,6 +4381,9 @@
         return actor.name + " · " + actor.model_version + " · prompt " + actor.prompt_reference;
       }
 
+      function judgementText(subject, judgement) {
+        return String(subject || "").startsWith("disclosure:") ? DISCLOSURE_ANSWERS[judgement] || judgement : judgement;
+      }
       function reviewEntries(entries) {
         if (!entries.length) return "<p>No decisions in this edition.</p>";
         const subjects = new Map(), current = new Map(), idsByName = new Map();
@@ -4398,7 +4407,7 @@
           const replacement = replacements.get(id);
           const others = replacement ? [] : current.get(subject).filter(other => other !== id);
           return `<details>
-          <summary>${replacement ? "Replaced · " : ""}${others.length ? "One of " + (others.length + 1) + " current · " : ""}${esc(d.subject)} · ${esc(d.judgement)} (${esc(d.status)})</summary>
+          <summary>${replacement ? "Replaced · " : ""}${others.length ? "One of " + (others.length + 1) + " current · " : ""}${esc(d.subject)} · ${esc(judgementText(subject, d.judgement))} (${esc(d.status)})</summary>
           <p>${esc(d.reason)}</p><ul>${d.evidence.map(item => `<li>${esc(item)}</li>`).join("")}</ul>
           <dl><dt>Proposed by</dt><dd>${esc(reviewActor(d.proposed_by))}</dd>
           <dt>Decided by</dt><dd>${esc(reviewActor(d.decided_by))}</dd><dt>Checked by</dt><dd>${esc(reviewActor(d.checked_by))}</dd>
@@ -4447,7 +4456,7 @@
             if (request !== sequence) return;
             if (!id) {
               latest = edition.last_entry;
-              const options = edition.entries.map((entry, i) => new Option(`${i + 1}. ${entry.decision.subject} · ${entry.decision.judgement}`, entry.id));
+              const options = edition.entries.map((entry, i) => new Option(`${i + 1}. ${entry.decision.subject} · ${judgementText(entry.subject_id || entry.decision.subject_id, entry.decision.judgement)}`, entry.id));
               select.replaceChildren(new Option("Before the first decision", "initial"), ...options);
             }
             select.value = edition.last_entry;

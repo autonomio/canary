@@ -1,5 +1,6 @@
 """Author disclosures for a review: its description, rationale, registration, protocol, amendments, support, interests and materials."""
 import ipaddress
+import re
 from typing import Literal, TypedDict
 from urllib.parse import urlsplit
 
@@ -21,6 +22,7 @@ FIELDS = {
 }
 PREFIX = 'disclosure:'
 ATTRIBUTION = 'Author statement'
+EMAIL = re.compile(r'[^@\s]+@[^@\s]+\.[^@\s]+')
 JUDGEMENTS = {'stated': 'Stated', 'none': 'None declared', 'registered': 'Registered', 'unregistered': 'Not registered',
               'available': 'Available', 'not_prepared': 'No protocol was prepared', 'public': 'Publicly available',
               'on_request': 'Available on request', 'not_available': 'Not available'}
@@ -81,6 +83,8 @@ def _statement(judgement: str, text: str, locations: list, source: str, **fields
     warning = None
     if judgement in ('public', 'available', 'registered') and not links:
         warning = 'No public link was supplied. A local path or description does not show that readers can open it.'
+    if judgement == 'on_request' and not links and not others and not EMAIL.search(text or ''):
+        warning = 'No contact was given. Name who handles requests and how to reach them.'
     return Statement(judgement=judgement, text=text, public_links=links, other_locations=others, source=source,
                      entry=fields.get('entry'), by=fields.get('by'), recorded_at=fields.get('recorded_at'), warning=warning)
 
@@ -142,7 +146,8 @@ def statement_lines(statement: Statement) -> list[str]:
     heading = JUDGEMENTS.get(statement['judgement'], statement['judgement'])
     lines = [f"{heading}: {statement['text']}" if statement['text'] else heading + '.']
     lines.extend(f"Public link: {link}" for link in statement['public_links'])
-    lines.extend(f"Location given: {location} (not a public link)" for location in statement['other_locations'])
+    lines.extend((f"Contact: {location}" if statement['judgement'] == 'on_request' else f"Location given: {location} (not a public link)")
+                 for location in statement['other_locations'])
     return lines + ([statement['warning']] if statement['warning'] else [])
 
 

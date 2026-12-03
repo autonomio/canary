@@ -429,11 +429,13 @@ test("review decisions show their evidence and download the selected edition", a
     status:"accepted", reason:"Methods meet criteria", evidence:["Methods <2>"],
     proposed_by:null, decided_by:{kind:"person",name:"S. Lee",role:"screener"}, checked_by:null}};
   const correction = {...record, id:"two", replaces:"one", decision:{...record.decision, judgement:"exclude"}};
-  await respond(200, {last_entry:"two", entries:[record, correction]}, endpoint);
+  const shared = {...record, id:"disclosed", decision:{...record.decision, subject:"Analytic code", subject_id:"disclosure:materials:code", judgement:"on_request"}};
+  await respond(200, {last_entry:"two", entries:[record, correction, shared]}, endpoint);
   const entries = elements.get("review-entries").innerHTML;
   assert.match(entries, /<summary>Replaced · Report A · include \(accepted\)<\/summary>/);
   assert.match(entries, /<dt>Replaced by<\/dt><dd><code>two<\/code>/);
   assert.match(entries, /<summary>Report A · exclude \(accepted\)<\/summary>/);
+  assert.match(entries, /<summary>Analytic code · Available on request \(accepted\)<\/summary>/);
   assert.equal(entries.split("<dt>Subject ID</dt><dd><code>one</code>").length - 1, 2);
   assert.equal(elements.get("review-status").textContent, "This copy has no compact bundle file to verify.");
   assert.match(elements.get("review-entries").innerHTML, /Methods &lt;2&gt;/);
@@ -525,7 +527,8 @@ test("checklist shows where materials are, what the bundle keeps and where each 
   route();
   const item = {id:"abstract-11", title:"Funding", heading:"Abstract", status:"missing",
     elements:[{requirement:"Identify the primary funding source for the review.", status:"missing", basis:"saved_run", location:"#answer-abstract-11-1",
-      passages:[{supplier:"run", text:"Funding was not disclosed.", evidence:["/disclosures/support"]}]},
+      passages:[{supplier:"run", text:"Funding was not disclosed.", evidence:["/disclosures/support"]},
+        {supplier:"run", text:"Analytic code · Publicly available: Scripts.\nPublic link: https://github.com/lab/code", evidence:["/disclosures/materials:code"]}]},
       {requirement:"Title", status:"missing", basis:"saved_run", location:"#answer-abstract-11-2",
       passages:[{supplier:"run", text:"Title withheld.", evidence:["/methods/planned", "/coverage/assessed_candidates", "/disclosures/description"]}]}]};
   const availability = [{label:"Analytic code", text:"Publicly available: Scripts.\nPublic link: https://github.com/lab/code"},
@@ -533,6 +536,8 @@ test("checklist shows where materials are, what the bundle keeps and where each 
   await respond(200, {question:"Lake water", citation:"Page et al.", counts:[], availability, items:[item]}, "/api/runs/lake/prisma/checklist");
   const html = elements.get("checklist-content").innerHTML;
   assert.match(html, /<summary>Materials and what the bundle keeps<\/summary>/);
+  assert.match(html, /Funding was not disclosed./);
+  assert.match(html, /Analytic code · Publicly available: Scripts.\nPublic link: <a href="https:\/\/github.com\/lab\/code" target="_blank" rel="noopener noreferrer">https:\/\/github.com\/lab\/code<\/a><\/p>/);
   assert.match(html, /<dt>Analytic code<\/dt><dd><p>Publicly available: Scripts.<\/p><p>Public link: https:\/\/github.com\/lab\/code<\/p>/);
   assert.match(html, /Full papers: not retained. &lt;kept&gt;/);
   assert.match(html, /Funding was not disclosed.<\/p><p class="hint" title="\/disclosures\/support">Source · The authors’ disclosures/);
@@ -657,6 +662,19 @@ test("methods groups repeated headings within each section and keeps each entry'
   assert.match(html, /Search and screening limits<\/h3><div><ul><li>.*One source.*<\/li><li>.*One language/s);
   assert.equal(html.split("<h3>Round one</h3>").length, 2);
   assert.match(html, /First<\/p><a href="https:\/\/example.org\/evaluation".*?<\/li><li>.*Second<\/p><blockquote>Quote<footer>Paper/s);
+});
+
+test("a disclosure's public link opens from the methods appendix and a local path stays text", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/methods";
+  route();
+  await respond(200, {question:"Lake water", sections:[{title:"Disclosures", entries:[{label:"Protocol location",
+    text:"Available: The protocol is deposited on OSF.\nPublic link: https://osf.io/abc12/\nLocation given: /Users/lee/protocol.docx (not a public link)\nRecorded by: A. Lee"}]}]},
+    "/api/runs/lake/prisma/methods");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<dt>Public link<\/dt><dd><a href="https:\/\/osf.io\/abc12\/" target="_blank" rel="noopener noreferrer">https:\/\/osf.io\/abc12\/<\/a><\/dd>/);
+  assert.match(html, /<dt>Location given<\/dt><dd>\/Users\/lee\/protocol.docx \(not a public link\)<\/dd>/);
 });
 
 test("methods search entries list their fields and fold the submitted request", async () => {

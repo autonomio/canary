@@ -140,3 +140,15 @@ def test_an_author_statement_without_links_names_no_location():
     fields = {item['field']: item for item in found}
     assert [s['other_locations'] for s in fields['support']['statements'] + fields['protocol']['statements']] == [[], []]
     assert disclosures.statement_lines(fields['support']['statements'][0]) == ['Stated: No funding.']
+
+
+def test_material_shared_on_request_names_its_contact_or_is_flagged():
+    found = collect({}, entries(disclosure('materials:extracted_data', 'on_request', 'Shared for replication.', 'Author statement'),
+                                disclosure('materials:code', 'on_request', 'Shared for replication.', 'lee@lake.example')))
+    fields = {item['field']: item for item in found}
+    unnamed, = fields['materials:extracted_data']['statements']
+    named, = fields['materials:code']['statements']
+    assert unnamed['warning'].startswith('No contact was given.') and named['warning'] is None
+    assert disclosures.statement_lines(named) == ['Available on request: Shared for replication.', 'Contact: lee@lake.example']
+    answers = disclosures.checklist_answers(found)
+    assert answers['27:3'][0] == 'partial'
