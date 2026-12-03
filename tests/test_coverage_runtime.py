@@ -853,6 +853,7 @@ def test_publication_identity_exclusion_is_reported_without_saving_a_source(tmp_
     run_dashboard(tmp_path, view, r"""
 const html=coverageSelectionHtml(graph);
 assert.match(html,/Publication identity · 1 excluded/);
+assert.match(html,/Identical catalog start and end pages may be an article number/);
 assert.match(html,/W1<\/strong> · Synthetic source W1/);
 assert.match(html,/PDF identifies a thesis for an article record/);
 """)
