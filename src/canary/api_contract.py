@@ -19,7 +19,7 @@ from .paper_metadata import PaperMetadata
 from .source_adapters import NAMES as ADDITIONAL_SOURCES, SourceStatus
 from .codex_execution import (
     DEFAULT_CORRECTION_SECONDS, MAX_CORRECTION_SECONDS, CapacityHold, CapacityPause, CorrectionStatus,
-    ExecutionFinish, ExecutionFinished, ExecutionReceipt, ExecutionRequest, NativeError,
+    ExecutionFinish, ExecutionFinished, ExecutionReceipt, ExecutionRequest, NativeError, NativeResponseProgress,
 )
 
 S = {'type':'string'}
@@ -157,6 +157,8 @@ def schemas():
         'answered':nullable(B),'papers_covered':nullable(I),'input_tokens':nullable(I),
         'output_tokens':nullable(I),'cached_tokens':nullable(I),'usage':O,'research_summary':O,
         'native_error':nullable(ref('NativeError')),'capacity_pause':nullable(ref('CapacityPause')),'capacity_hold':nullable(ref('CapacityHold')),
+        'native_response_progress':dict(nullable(ref('NativeResponseProgress')), description=(
+            'Latest observation for the run’s native scientific response. Null when there is no tracked response.')),
         'correction':nullable(ref('CorrectionStatus')),
         'finalization':nullable(ref('FinalizationProgress')), 'can_resume_finalization':B,
         'failure':nullable(S),'clarification':nullable(ref('Clarification')),'decline':nullable(ref('Decline')),
@@ -236,6 +238,7 @@ def schemas():
         'CorrectionContinuationStarted':obj({'key':S,'bundle':S,'from':S},['key','bundle','from']),
         'InterruptCorrection':obj({'round':dict(I,minimum=1)},['round']),
         'CorrectionStatus':typed(CorrectionStatus),
+        'NativeResponseProgress':typed(NativeResponseProgress),
         'FinalizationProgress':obj({'phase':protocol.enum('audit_inputs','audit_binding','correction_inputs','premise_audit_inputs',
             'correction_binding','claim_projection','quiescing','exporting','sealing','retaining','recovering','research_output'),
             'round':nullable(I),'audit_round':dict(nullable(I),description='Latest validated audit checkpoint.')},

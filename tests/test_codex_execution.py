@@ -1,5 +1,7 @@
 """Exercise actual stdio/HTTP routing and failure isolation without model calls."""
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from types import SimpleNamespace
 import json
 import os
@@ -14,6 +16,8 @@ import time
 import httpx
 import jsonschema
 import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 from canary import api_contract, cli, codex_auth, codex_execution, coverage_export, coverage_runtime as engine, dashboard, processes, runs
 from test_coverage_evidence_ui import run_dashboard
@@ -144,6 +148,7 @@ if sys.argv[1]=='exec':
  previous=home/(tid+'.jsonl');threads[tid]['turns']=sum(json.loads(line).get('type')=='token_usage_record' for line in previous.read_text().splitlines())+1 if previous.exists() else 1
  log('exec',{'argv':sys.argv,'cwd':str(cwd),'api_url':os.environ.get('CANARY_API_URL'),'prompt':sys.stdin.read()})
  print(json.dumps({'type':'thread.started','thread_id':tid}),flush=True)
+ while (cwd/'hold').exists():time.sleep(.01)
  if (home/'reconnect').exists() and pathlib.Path(sys.argv[sys.argv.index('-o')+1]).name in ('correction-response.json','correction-completion.json'):
   for index in range(int((home/'reconnect').read_text())):
    retry=index%5+1
@@ -183,6 +188,8 @@ for line in sys.stdin:
   held_reply=m['id'];continue
  elif method=='fixture/flush-reply':
   send({'id':held_reply,'result':{}})
+ elif method=='fixture/notify':
+  for notification in params['notifications']:send(notification)
  elif method=='thread/resume':
   if (home/'hold-correction-resume').exists():
    (home/'correction-resume-pending').touch();continue
@@ -198,6 +205,9 @@ for line in sys.stdin:
    data=json.loads(fixture.read_text());role=role_of(params.get('outputSchema') or {})
    threads[tid]['scripted']=data[role].pop(0);fixture.write_text(json.dumps(data))
   result={'turn':{'id':'turn-'+tid}}
+  if (home/'early-response').exists():
+   send({'method':'item/agentMessage/delta','params':{'threadId':tid,'turnId':'turn-'+tid,
+    'itemId':'early','delta':'Buffered before the start reply'}})
   if threads[tid].get('scripted',{}).get('reject_turn_start'):
    send({'id':m['id'],'error':{'code':-32600,'message':'Synthetic turn start reply failure'}})
   elif not threads[tid].get('scripted',{}).get('hold_turn_start'):
@@ -610,6 +620,156 @@ def native_question_server(pool,root,key):
     return server,thread,workspace
 
 
+def test_native_response_progress_tracks_scoped_output_and_closure(native, monkeypatch, capsys):
+    pool, _, root = native
+    server, thread, workspace = native_question_server(pool, root, 'observed')
+    hold = workspace/'hold'
+    hold.touch()
+    archiving, release = threading.Event(), threading.Event()
+    native_archive = codex_execution.Session.archive
+
+    def held_archive(session):
+        archiving.set()
+        assert release.wait(10)
+        return native_archive(session)
+
+    monkeypatch.setattr(codex_execution.Session, 'archive', held_archive)
+    base = f'http://127.0.0.1:{server.server_port}'
+    path = '/api/runs/observed'
+
+    def inspect_mcp():
+        async def run():
+            spec = StdioServerParameters(command=sys.executable,
+                args=['-m', 'canary.cli', 'mcp', '--port', str(server.server_port)])
+            async with stdio_client(spec) as (incoming, outgoing):
+                async with ClientSession(incoming, outgoing) as client:
+                    await client.initialize()
+                    result = await client.call_tool('canary_run', {'key': 'observed'})
+                    assert not result.isError, result.content
+                    return result.structuredContent['native_response_progress']
+        return asyncio.run(run())
+
+    try:
+        with httpx.Client(base_url=base, timeout=15, trust_env=False) as client, ThreadPoolExecutor(1) as worker:
+            def observation():
+                return client.get(path).raise_for_status().json()['native_response_progress']
+
+            assert observation() is None
+            pending = worker.submit(client.post, path+'/execution', json={'role': 'research'})
+            try:
+                session = eventually(lambda: (s := pool.sessions.get('observed')) and s.turn_id and s)
+                unknown = observation()
+                assert unknown['state'] == 'unknown' and unknown['phase'] == 'research'
+                assert datetime.fromisoformat(unknown['observed_at']).utcoffset().total_seconds() == 0
+
+                def event(method, **params):
+                    return {'method': method,
+                            'params': dict({'threadId': session.thread_id, 'turnId': session.turn_id}, **params)}
+
+                def notify(*events):
+                    pool.auth._rpc('fixture/notify', {'notifications': events}, generation=session.generation)
+
+                tokens = event('thread/tokenUsage/updated', tokenUsage={'total': {'outputTokens': 100}})
+                notify(tokens, tokens, event('account/rateLimits/updated'),
+                       event('item/agentMessage/delta', turnId='previous-turn', delta='Earlier turn'),
+                       event('item/reasoning/textDelta', threadId='other-thread', delta='Other run'),
+                       {'method': 'item/agentMessage/delta', 'params': ['malformed']},
+                       event('item/agentMessage/delta', delta={}),
+                       event('item/commandExecution/outputDelta', delta='Tool output'))
+                assert observation() == unknown
+
+                notify(event('item/reasoning/textDelta', itemId='reasoning', delta='PRIVATE-REASONING-OUTPUT'))
+                advanced = observation()
+                assert advanced['phase'] == 'research' and advanced['state'] == 'advanced'
+                assert advanced['observed_at'] > unknown['observed_at']
+                assert set(advanced) == {'phase', 'state', 'observed_at'}
+                notify(tokens, tokens, event('turn/completed', turn={'id': 'previous-turn', 'status': 'failed'}))
+                assert observation() == advanced
+
+                row = client.get(path).raise_for_status().json()
+                assert 'PRIVATE-REASONING-OUTPUT' not in json.dumps(row)
+                assert client.get('/api/runs').json()['runs'][0]['native_response_progress'] == advanced
+                contract = client.get('/openapi.json').raise_for_status().json()
+                schema = contract['paths']['/api/runs/{key}']['get']['responses']['200']['content']['application/json']['schema']
+                jsonschema.Draft202012Validator(dict(schema, components=contract['components'])).validate(row)
+                capsys.readouterr()
+                assert cli.main(['runs', 'show', 'observed', '--port', str(server.server_port)]) == 0
+                assert json.loads(capsys.readouterr().out)['native_response_progress'] == advanced
+                assert inspect_mcp() == advanced
+
+                notify(event('error', willRetry=True,
+                             error={'codexErrorInfo': {'responseStreamDisconnected': {'httpStatusCode': None}}}))
+                disconnected = observation()
+                assert disconnected['state'] == 'closed' and disconnected['observed_at'] > advanced['observed_at']
+                notify(tokens, tokens)
+                assert observation() == disconnected
+                notify(event('item/agentMessage/delta', itemId='retry', delta='New native output'))
+                assert observation()['state'] == 'advanced'
+
+                hold.unlink()
+                assert archiving.wait(8)
+                closed = observation()
+                assert closed['state'] == 'closed' and closed['observed_at'] > disconnected['observed_at']
+                notify(event('item/agentMessage/delta', itemId='late', delta='Late after completion'))
+                assert observation() == closed
+            finally:
+                hold.unlink(missing_ok=True)
+                release.set()
+            assert pending.result(timeout=12).status_code == 200
+            assert observation() is None
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+    run_dashboard(root, {'unknown': unknown, 'advanced': advanced, 'closed': closed}, r'''
+const el = {querySelectorAll: () => [], contains: () => false};
+global.document = {activeElement: null};
+const row = {key: 'observed', name: 'Research fixture', status: 'running', kind: 'question'};
+for (const [state, label] of Object.entries({
+  unknown: 'Native response progress unknown',
+  advanced: 'Native response advancement confirmed',
+  closed: 'Native response closed',
+})) {
+  renderNativeDetail({...row, native_response_progress: graph[state]}, {}, el);
+  assert.ok(el.innerHTML.includes(label));
+  assert.ok(el.innerHTML.includes(new Date(graph[state].observed_at).toISOString()));
+}
+renderNativeDetail(row, {}, el);
+assert.doesNotMatch(el.innerHTML, /Native response/);
+''')
+
+
+@pytest.mark.parametrize(('marker', 'state'), [('personal', 'unknown'), ('early-response', 'advanced')])
+def test_native_response_progress_at_turn_start(native, marker, state):
+    pool, home, root = native
+    (home/marker).touch()
+    server, thread, workspace = native_question_server(pool, root, 'starting')
+    hold = workspace/'hold'
+    hold.touch()
+    path = '/api/runs/starting'
+    try:
+        with (httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}', timeout=15, trust_env=False) as client,
+              ThreadPoolExecutor(1) as worker):
+            pending = worker.submit(client.post, path+'/execution', json={'role': 'research'})
+            try:
+                if marker == 'personal':
+                    eventually(lambda: (home/'calls.jsonl').is_file() and
+                               any(call['method'] == 'exec' for call in calls(home)))
+                else:
+                    eventually(lambda: (s := pool.sessions.get('starting')) and s.turn_id)
+                progress = client.get(path).raise_for_status().json()['native_response_progress']
+                assert progress['state'] == state and progress['phase'] == 'research'
+            finally:
+                hold.unlink(missing_ok=True)
+            assert pending.result(timeout=12).status_code == 200
+            assert client.get(path).raise_for_status().json()['native_response_progress'] is None
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 @pytest.mark.parametrize('backend',['exec','shared'])
 def test_biological_safety_stop_reaches_run_api_and_dashboard(native,backend,capsys):
     pool,home,root=native
@@ -719,6 +879,7 @@ def test_capacity_pause_is_live_in_api_cli_and_dashboard_until_cancel_stops_it(n
     assert time.monotonic()-cancelled<5
     pause=row['capacity_pause']
     assert pause['role']=='research' and pause['native_error']==CAPACITY_ERROR and pause['ended_at'] is None and pause['resumed'] is None
+    assert row['native_response_progress']['state'] == 'closed'
     assert (pause['seconds'],pause['paused_seconds'],pause['bound_seconds'])==(60,60,600)
     assert 'waiting for model capacity; research resumes '+pause['resume_at'] in listed
     schema=contract['paths']['/api/runs/{key}']['get']['responses']['200']['content']['application/json']['schema']

@@ -442,6 +442,7 @@ class Supervisor:
                 row['audit_status'] = runs.settled_audit_status(row.get('status'), 'pending')
             # Live API-owned state, never persisted: a role waiting for model capacity.
             row['capacity_pause'] = self.execution.capacity_pause(row.get('key'))
+            row['native_response_progress'] = self.execution.response_progress(row['key'])
             staged = row.get('run_spec_path')
             row['can_resume'] = bool(row.get('status') == 'capacity_paused' and not row.get('live') and
                 staged and row.get('capacity_hold') and not row.get('cancel_requested_at') and

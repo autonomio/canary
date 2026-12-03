@@ -24,6 +24,16 @@ of findings; a `failed` run carries its recorded `failure` reason.
 The bundle includes original/resolved settings and limitations. See
 [run lifecycle](RUN_LIFECYCLE.md) and [bundle storage/ontology](RESEARCH_BUNDLE.md).
 
+`GET /api/runs/{key}`, `canary runs show RUN_KEY` and MCP's `canary_run` expose
+`native_response_progress`. Its `phase` is `research`, `audit` or `correction`.
+`observed_at` is the UTC time of the latest evidence. An `advanced` observation
+records native output from the matching turn. A `closed` observation records a
+native stream disconnection or a terminal turn event. Output from a retry can
+establish a new advancement. `unknown` means Canary has no evidence to distinguish
+advancement from a stall. Token-count events, shared usage and silence leave the
+observation unchanged. The field is null when no response is tracked. The
+dashboard shows the same observation alongside the run status.
+
 A question declaration can also supply `spec.study_brief`, a text field for the study's
 design, comparators, outcomes and known references. Canary preserves it with the
 original declaration and uses it as research context for the submitted question.

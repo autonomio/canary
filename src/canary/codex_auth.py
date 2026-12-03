@@ -210,6 +210,8 @@ class CodexAuth:
                 for line in proc.stdout:
                     try:
                         message = json.loads(line)
+                        if not isinstance(message, dict):
+                            continue
                         with self.rpc_lock:
                             if 'id' in message and 'method' not in message:
                                 response = pending.pop(message['id'], None)
@@ -217,8 +219,11 @@ class CodexAuth:
                                     response.put(message)
                                 continue  # Late replies belong only to their original request.
                             params = message.get('params') or {}
-                            thread_id = params.get('threadId') or (params.get('thread') or {}).get('id')
-                            listener = listeners.get(thread_id)
+                            if not isinstance(params, dict):
+                                continue
+                            thread = params.get('thread')
+                            thread_id = params.get('threadId') or (thread.get('id') if isinstance(thread, dict) else None)
+                            listener = listeners.get(thread_id) if isinstance(thread_id, str) else None
                         if listener is not None:
                             listener(message)
                         elif message.get('method') == 'account/login/completed':
