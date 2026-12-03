@@ -177,7 +177,7 @@ def route_text(found: list[dict], sources: dict[str, str], leads: dict, work_id:
         lines.append('Found by: ' + '; '.join(
             ' · '.join([str(f.get('query_id')), sources.get(str(f.get('query_id')), 'Source unknown'),
                         f"round {f['round']}" if f.get('round') else 'round not recorded']) for f in found))
-    lead = next((l for l in rows(leads.get('leads')) if l.get('work_id') == work_id), None)
+    lead = next((row for row in rows(leads.get('leads')) if row.get('work_id') == work_id), None)
     if lead is not None:
         lines.append(f"Citation lead: cites {', '.join(strings(lead.get('cites_anchors')))} "
                      f"(citation search ranked {leads.get('ranked_at') or 'on an unrecorded date'}).")
