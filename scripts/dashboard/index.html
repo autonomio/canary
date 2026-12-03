@@ -1591,6 +1591,8 @@
         if(r.kind==='question' && r.status==='correcting') return ['running','Correcting findings','The original researcher is reviewing audit findings against the saved sources. A fresh audit follows.'];
         if(r.bundle_missing) return ["attention","Folder missing","The registered research folder is unavailable. Its registry record is preserved."];
         const reason = r.status || "unknown";
+        if(reason==='capacity_paused' && r.capacity_hold?.reason==='premise_audit_interrupted')
+          return ['attention','Premise audit interrupted','The verified answer remains available. Resume to start a fresh premise audit.'];
         if (r.kind === "question" && ["started", "in_progress", "planning", "researching", "reading", "acquiring", "auditing", "correcting"].includes(reason))
           return ["active", "Researching", "The research is in progress. Findings will appear as they become available."];
         const map = {
@@ -3568,8 +3570,9 @@
     const exclusions=dropped.map(r=>{
       const diagnostic=(label, ids)=>ids?.length ? `<p>${esc(label)} · ${esc(ids.join(', '))}</p>` : '';
       const details=diagnostic('Withheld claims',r.withheld_claim_ids)+diagnostic('Withheld evidence',r.withheld_evidence_ids)
-        +diagnostic('Unknown claims',r.unknown_claim_ids)+diagnostic('Unknown evidence',r.unknown_evidence_ids);
-      return `<article><p>Excluded ${esc(r.kind)} · ${esc(r.from_claim_id)} → ${esc(r.to_claim_id)}</p>${details}</article>`;
+        +diagnostic('Unknown claims',r.unknown_claim_ids)+diagnostic('Unknown evidence',r.unknown_evidence_ids)
+        +diagnostic('Premise removed from evidence',r.excluded_premise_evidence_ids);
+      return `<article><p>Excluded ${esc(r.kind)} · ${esc(r.from_claim_id)} → ${esc(r.to_claim_id)}</p>${r.reason ? `<p>${esc(r.reason)}</p>` : ''}${details}</article>`;
     }).join('');
     return `<details data-detail="claim-links-${esc(id || 'all')}"${reason ? ' open' : ''}><summary>Within-run relationships (${rows.length})${dropped.length ? ` · ${dropped.length} excluded` : ''}</summary>${reason}${rows.length ? '<p class="hint">Source-justified dependencies and coupling within this research.</p>' : ''}${rows.map(r=>`<article><p>${qaButton('data-qa-claim',r.from_claim_id,r.from_claim_id)} → ${qaButton('data-qa-claim',r.to_claim_id,r.to_claim_id)} · ${esc(r.kind)}</p><p>${esc(r.reason)}</p><p class="hint">${esc(r.spec)} · ${esc(r.uncertainty?.class || 'Unknown')} uncertainty · ${esc(r.uncertainty?.rationale || '')}</p>${qaEvidencePackets(g,r.evidence_ids).map(qaEvidencePacketButton).join(' ')}</article>`).join('')}${exclusions}</details>`;
   }
@@ -3597,7 +3600,11 @@
   }
   function evidenceIndependenceHtml(g) {
     const rows=g?.evidence_independence || [];
-    return rows.length ? `<details data-detail="evidence-independence"><summary>Evidence independence (${rows.length})</summary><p class="hint">Source-based study-family judgments. A separate auditor or different URLs do not establish independent evidence. Claims of independent replication require verified study families.</p>${rows.map(r=>`<article><h4>${esc(r.evidence_id)} · ${esc(r.assessment.replaceAll('_',' '))}</h4><p>${esc(r.reason)}</p><p>${esc(r.family_basis || 'Study-family basis not established.')}</p>${r.study_family_ids?.length ? `<p>Recorded study families · ${esc(r.study_family_ids.join(', '))}</p>` : ''}${r.validation_issue ? `<p role="alert">${esc(r.validation_issue)}</p>` : ''}</article>`).join('')}</details>` : '';
+    const exclusions=g?.verification?.claim_graph?.dropped_links || [];
+    return rows.length ? `<details data-detail="evidence-independence"><summary>Evidence independence (${rows.length})</summary><p class="hint">Source-based study-family judgments. A separate auditor or different URLs do not establish independent evidence. Claims of independent replication require verified study families.</p>${rows.map(r=>{
+      const removed=[...new Set(exclusions.filter(link=>link.excluded_premise_evidence_ids?.includes(r.evidence_id)).map(link=>link.from_claim_id))];
+      return `<article><h4>${esc(r.evidence_id)} · ${esc(r.assessment.replaceAll('_',' '))}</h4><p>${esc(r.reason)}</p><p>${esc(r.family_basis || 'Study-family basis not established.')}</p>${r.study_family_ids?.length ? `<p>Recorded study families · ${esc(r.study_family_ids.join(', '))}</p>` : ''}${removed.length ? `<p>Original evidence premises excluded · ${esc(removed.join(', '))}. Export independence requires a separate premise-free basis.</p>` : ''}${r.validation_issue ? `<p role="alert">${esc(r.validation_issue)}</p>` : ''}</article>`;
+    }).join('')}</details>` : '';
   }
   function sourceEfficiencyHtml(d) {
     const x=d.source_efficiency || d.answer?.source_efficiency;
@@ -4150,7 +4157,9 @@
     const at=s=>{const t=new Date(s);return isNaN(t) ? 'an unrecorded time' : t.toISOString().slice(11,19)+' UTC';}, label=role=>String(role).replace(/_(\d+)$/,(_,n)=>' round '+Number(n));
     const p=row?.capacity_pause, roles=d?.profile?.roles || {};
     const hold=row?.capacity_hold || d?.run?.capacity_hold;
-    const saved=hold ? '<p class="hint">The model capacity wait ended during '+esc(hold.role+(hold.round == null ? '' : ' round '+hold.round))+'. Committed work is saved. Resume to continue on the same native thread.</p>' : '';
+    const saved=hold?.reason==='premise_audit_interrupted'
+      ? `<p role="alert">Premise audit interrupted. ${esc(hold.message || '')} Resume to start a fresh premise audit.</p>`
+      : hold ? '<p class="hint">The model capacity wait ended during '+esc(hold.role+(hold.round == null ? '' : ' round '+hold.round))+'. Committed work is saved. Resume to continue on the same native thread.</p>' : '';
     const live=p ? `<details class="coverage" open data-detail="capacity-pause"><summary>Waiting for model capacity · ${esc(label(p.role))} · resumes ${esc(at(p.resume_at))}</summary>${p.native_error?.message ? `<pre class="search-query">${esc(p.native_error.message)}</pre>` : ''}<p>Native Codex reported the selected model at capacity${p.native_error?.code ? ` (<code>${esc(p.native_error.code)}</code>)` : ''}. Canary paused this role and resumes the same native session on the same model and account. Committed work is kept.</p><p class="hint">This pause ${esc(p.seconds)} s · ${esc(p.paused_seconds)} of ${esc(p.bound_seconds)} s pause bound used. If capacity stays unavailable through the bound, this phase can be resumed on request.</p></details>` : '';
     return saved+live+Object.entries(roles).filter(([,r])=>Array.isArray(r?.capacity_pauses) && r.capacity_pauses.length).map(([role,r])=>{
       const pauses=r.capacity_pauses, paused=Math.round(pauses.reduce((sum,x)=>sum+pauseSeconds(x),0)*1000)/1000;

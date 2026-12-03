@@ -282,7 +282,6 @@ class Supervisor:
                 logfh.close()
             except OSError:
                 pass
-        self.execution.cancel(key, remember=rc != 0)
         # Finish and drop ownership atomically: reconcile interrupts any
         # unowned running row, so the two must never be observed apart.
         row = runs.get(key, self.registry)
@@ -290,6 +289,9 @@ class Supervisor:
         staged = row.get('run_spec_path') if row else None
         alarm = getattr(signal, 'SIGALRM', None)
         timed_out = bool(staged and alarm is not None and rc == -alarm)
+        from . import finalization
+        premise_interrupted = bool(rc and staged and (finalization.state(staged) or {}).get('phase') == 'premise_audit_inputs')
+        self.execution.cancel(key, remember=rc != 0 and not premise_interrupted)
         if timed_out:
             # Close admission before stopping tools that may still hold the workspace.
             with self.lock:
@@ -304,12 +306,14 @@ class Supervisor:
                 status = 'cancelled' if row and row.get('cancel_requested_at') else 'done' if rc == 0 else 'failed'
                 if status == 'failed' and timed_out:
                     status = runs.FINALIZATION_TIMED_OUT
+                elif status == 'failed' and premise_interrupted:
+                    status = 'interrupted'
                 finished = runs.register_finish(key, status, bundle, path=self.registry)
             finally:
                 self.owned.pop(key, None)
         paused = finished and finished.get('status') == 'capacity_paused'
-        if staged and not paused and not timed_out and not (rc and row and row.get('resuming_finalization')):
-            from . import finalization
+        if staged and not paused and not timed_out and not (finished or {}).get('can_resume_finalization') and not (
+                rc and row and row.get('resuming_finalization')):
             finalization.clear(staged)
         from . import compact_bundle
         if rc == 0 and bundle and compact_bundle.exists(bundle):
@@ -575,7 +579,8 @@ class Supervisor:
             continuation = staged.get('correction_checkpoint')
             first_audit = continuation['audit_round'] if continuation else 0
             max_rounds = first_audit + audit_settings.get('max_correction_rounds', manifest.get('max_correction_rounds', 3))
-            if role == 'correction' or round_index is not None:
+            premise_audit = role == 'audit' and round_index is not None and manifest.get('premise_audit_round') == round_index
+            if not premise_audit and (role == 'correction' or round_index is not None):
                 field = 'correction_round' if role == 'correction' else 'audit_round'
                 if (round_index is None or manifest.get(field) != round_index or
                         round_index > max_rounds or continuation and round_index <= first_audit):
@@ -585,7 +590,9 @@ class Supervisor:
             checkpoint_path = Path(row['run_spec_path']).with_suffix('.native-capacity.json') if row.get('run_spec_path') else None
             checkpoint = _load_json_file(checkpoint_path, {}) if checkpoint_path else {}
             hold = checkpoint.get('capacity_hold') or {}
-            capacity_resume = checkpoint if (hold.get('role'), hold.get('round')) == (role, round_index) else None
+            restart_premise_audit = hold.get('reason') == 'premise_audit_interrupted'
+            capacity_resume = checkpoint if not restart_premise_audit and (
+                hold.get('role'), hold.get('round')) == (role, round_index) else None
             if (row.get('execution_closed') or phase in row.get('executions_started', []) or
                     (not capacity_resume and (directory / (role + '-receipt.json')).is_file())):
                 raise ValueError('This scientific phase has already started; create a new run to repeat it')
@@ -627,6 +634,10 @@ class Supervisor:
                 citation_graph=bool(manifest.get("citation_graph_requested")),
                 screen_all=manifest.get("selection_method") == "screen-all")
             shape = protocol.run_investigation_schema(workspace)
+        elif premise_audit:
+            model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT
+            prompt = protocol.premise_audit_prompt(question, command, round_index)
+            shape = protocol.premise_audit_schema()
         else:
             model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT
             prompt = protocol.audit_prompt(question, command, round_index=round_index) + (protocol.LOCAL_TEXT_SCOPE if local else '')
@@ -668,8 +679,8 @@ class Supervisor:
             if checkpoint_path:
                 engine.write(checkpoint_path, error.receipt)
             return error.receipt
-        if capacity_resume:
-            checkpoint_path.unlink()
+        if capacity_resume or restart_premise_audit and premise_audit:
+            checkpoint_path.unlink(missing_ok=True)
         return receipt
 
     def execute_tool(self, key, action, body):

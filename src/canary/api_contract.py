@@ -225,13 +225,14 @@ def schemas():
         'OpenAlexRecheckRequest':obj({}),
         'RunStarted':obj({'key':S,'bundle':S,'spec_sha256':S,'bundle_url':S},['key'],closed=False),
         'CapacityResumeRequest':obj({}),
-        'CapacityHold':typed(CapacityHold),
+        'CapacityHold':dict(typed(CapacityHold), description='A saved phase can be resumed on request. '
+            'A premise_audit_interrupted hold restarts the independent premise audit in a fresh session.'),
         'RunControl':obj({'key':S,'status':nullable(S)},['key','status'],closed=False),
         'ContinueCorrections':obj({}),
         'CorrectionContinuationStarted':obj({'key':S,'bundle':S,'from':S},['key','bundle','from']),
         'InterruptCorrection':obj({'round':dict(I,minimum=1)},['round']),
         'CorrectionStatus':typed(CorrectionStatus),
-        'FinalizationProgress':obj({'phase':protocol.enum('audit_inputs','audit_binding','correction_inputs',
+        'FinalizationProgress':obj({'phase':protocol.enum('audit_inputs','audit_binding','correction_inputs','premise_audit_inputs',
             'correction_binding','claim_projection','quiescing','exporting','sealing','retaining','recovering'),
             'round':nullable(I),'audit_round':dict(nullable(I),description='Latest validated audit checkpoint.')},
             ['phase','round','audit_round']),
@@ -273,17 +274,26 @@ def schemas():
                 'finalized with. 2 also moves evidence and study results used only by withheld or withdrawn claims to '
                 'withheld records. 3 also projects evidence premises into claim links and records claim graph diagnostics. '
                 '4 also excludes evidence used only by dropped links with missing passages. '
-                '5 deduplicates excluded premise links and identifies unknown IDs. An absent version means rule 1.'),
+                '5 deduplicates excluded premise links and identifies unknown IDs. '
+                '6 preserves claims independently audited without their excluded premises. An absent version means rule 1.'),
             'claim_graph':obj({'empty_reason':dict(nullable(S),
                 description='Reason a graph with multiple supported claims has zero links.'),
                 'dropped_links':arr(obj({
                 'link_id':dict(nullable(S),description='Recorded link ID, or null for a dependency recorded in evidence.'),
                 'from_claim_id':S,'to_claim_id':S,'kind':protocol.enum('dependency','coupling'),
                 'withheld_claim_ids':arr(S),'withheld_evidence_ids':arr(S),
+                'reason':S,'excluded_premise_evidence_ids':dict(arr(S),
+                    description='Active evidence records from which the excluded premise reference was removed.'),
                 'unknown_claim_ids':dict(arr(S),description='Referenced claim IDs absent from the audited input.'),
                 'unknown_evidence_ids':dict(arr(S),description='Referenced evidence IDs absent from the audited input.')},
                 ['link_id','from_claim_id','to_claim_id','kind','withheld_claim_ids','withheld_evidence_ids']))},
                 ['empty_reason','dropped_links']),
+            'premise_audits':arr(obj({'round':I,'receipt':O,'checks':arr(obj({
+                'claim_id':S,'excluded_premise_ids':arr(S),
+                'assessment':protocol.enum('supported','needs_premise','unresolved','not_checked'),
+                'reason':S,'passage_ids':arr(S),'statement_sha256':S,'claim_snapshot_sha256':S,'judgment_sha256':S},
+                ['claim_id','excluded_premise_ids','assessment','reason','passage_ids','statement_sha256',
+                 'claim_snapshot_sha256','judgment_sha256']))},['round','receipt','checks'])),
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
@@ -302,7 +312,7 @@ def schemas():
                     'round of the last completed audit. Active claims are only those that audit passed, unchanged since; '
                     'audit_round null means no audit completed, so every claim is withheld. changed_inputs lists protected '
                     'inputs rewritten, removed or added (workspace paths). The list does not identify a writer. inputs_restored is true '
-                    'when the correction was rejected and Canary verified restoration of those inputs. Changes '
+                    'when Canary discarded the session and verified restoration of those inputs. Changes '
                     'without verified restoration withhold every claim.'),
             'run_findings':dict(arr(obj({'id':S,'severity':S,'description':S,'claim_ids':arr(S),
                 'reference_ids':arr(S),'passage_ids':arr(S)},['severity','description'],closed=False)),

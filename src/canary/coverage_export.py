@@ -246,8 +246,11 @@ def render_markdown(graph: dict):
             details = [label + " " + ", ".join(link[field]) for field, label in (
                 ("withheld_claim_ids", "withheld claims"), ("withheld_evidence_ids", "withheld evidence"),
                 ("unknown_claim_ids", "unknown claims"), ("unknown_evidence_ids", "unknown evidence"),
+                ("excluded_premise_evidence_ids", "premise removed from evidence"),
             ) if link.get(field)]
             lines.extend([f"Excluded {link['kind']} {link['from_claim_id']} → {link['to_claim_id']} ({', '.join(details)}).", ""])
+            if link.get("reason"):
+                lines.extend([link["reason"], ""])
         for finding in _rows(verification.get("run_findings")):
             lines.extend(["Run-level audit finding (material; names no current claim): " + str(finding.get("description", "")), ""])
     for note in verification.get("summary_notes", []):
@@ -814,6 +817,8 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     used_passages.update(p["id"] for e in _rows(payload.get("withheld_evidence")) for p in e.get("verbatims", []))
     used_passages.update(p for c in audit_case.get("evidence_checks", []) for p in c.get("passage_ids", []))
     used_passages.update(p for f in audit_case.get("findings", []) for p in f.get("passage_ids", []))
+    used_passages.update(p for batch in payload.get("verification", {}).get("premise_audits", [])
+                         for check in batch["checks"] for p in check["passage_ids"])
     check_rows = _rows(audit_case.get("claim_checks"))
     check_counts = Counter(c.get("claim_id") for c in check_rows)
     checks = {c.get("claim_id"): c for c in check_rows if check_counts[c.get("claim_id")] == 1}
@@ -1026,9 +1031,12 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         phase = capacity_hold.get("role", "research")
         round_index = capacity_hold.get("round")
         label = f"{phase} round {round_index}" if round_index is not None else phase
-        note = f"The model capacity wait ended during {label}. That phase is saved for resumption."
-        if phase == "audit" and round_index:
-            note += " The active answer uses the last completed audit. Proposed revisions await their own audit."
+        if capacity_hold.get("reason") == "premise_audit_interrupted":
+            note = f"The premise audit was interrupted. Resuming starts a fresh premise audit. {capacity_hold['message']}"
+        else:
+            note = f"The model capacity wait ended during {label}. That phase is saved for resumption."
+            if phase == "audit" and round_index:
+                note += " The active answer uses the last completed audit. Proposed revisions await their own audit."
         graph["caveats"].append(note)
     graph["claim_revisions"] = payload.get("claim_revisions", [])
     graph["claim_review_checks"] = payload.get("claim_review_checks", [])
