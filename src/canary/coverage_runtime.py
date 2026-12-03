@@ -675,7 +675,7 @@ def catalog(workspace):
 
 def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extract=None, transport=None, root=None):
     """Only explicitly selected works, concurrent failures contained, receipts committed individually."""
-    from .coverage_sources import PaperCopy, PublicationIdentityError, RetryablePublicDownloadError
+    from .coverage_sources import HTMLAccessError, PaperCopy, PublicationIdentityError, RetryablePublicDownloadError
     workspace = Path(workspace).resolve()
     ids = list(dict.fromkeys(ids))
     if not ids or any(not SOURCE_ID.fullmatch(identifier) for identifier in ids):
@@ -774,6 +774,8 @@ def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extra
             except PublicationIdentityError as error:
                 receipt.update(status="publication_identity_unverified", reason=str(error),
                                public_timeout_seen=error.public_timeout_seen)
+            except HTMLAccessError as error:
+                receipt.update(status="unavailable", reason=str(error), public_timeout_seen=False)
             except Exception as error:
                 receipt.update(status="retrieval_or_extraction_failed", reason=type(error).__name__ + ": " + str(error))
             receipt.update(ended_at=now(), seconds=round(time.monotonic() - started, 3))
