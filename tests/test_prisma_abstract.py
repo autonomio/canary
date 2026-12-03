@@ -272,3 +272,15 @@ def test_a_synthesis_does_not_add_participants_that_its_studies_share():
     graph['studies'][0]['shared_with'] = []
     assert texts(prisma.report({'answer': graph}, EDITION), 'abstract-8', 2) == [
         'Sprint time · Caffeine vs placebo: 2 studies, 35 participants.']
+
+
+def test_a_setting_recorded_by_several_study_results_is_listed_once():
+    setup = {'value': 'Female cyclists on a cycle ergometer.', 'paragraph_ids': ['p1']}
+    graph = {'study_results': [{'id': 'r1', 'fields': {'setup': setup}}, {'id': 'r2', 'fields': {'setup': {**setup, 'paragraph_ids': ['p2']}}},
+                               {'id': 'r3', 'fields': {'setup': {'value': 'Trained men in the heat.'}}}]}
+    element = next(i for i in prisma.report({'answer': graph}, EDITION)['items'] if i['id'] == 'abstract-7')['elements'][2]
+    assert [p['text'] for p in element['passages']] == ['Female cyclists on a cycle ergometer.', 'Trained men in the heat.']
+    assert element['passages'][0]['evidence'] == ['/answer/study_results/0/fields/setup/value', 'p1',
+                                                  '/answer/study_results/1/fields/setup/value', 'p2']
+    main = next(i for i in prisma.report({'answer': graph}, EDITION)['items'] if i['id'] == '17')['elements'][1]
+    assert [p['text'] for p in main['passages']] == ['Female cyclists on a cycle ergometer.', 'Trained men in the heat.']

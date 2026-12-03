@@ -171,7 +171,11 @@ def _run_answers(view: dict) -> dict:
             if isinstance(value, dict) and isinstance(value.get('value'), str) and value['value'].strip():
                 path = f'/answer/study_results/{index}/fields/{field}/value'
                 _, passages = answers.setdefault(key, ('partial', []))
-                passages.append(dict(text=value['value'], evidence=[path, *value.get('paragraph_ids', [])], supplier='run'))
+                same = next((p for p in passages if p['text'] == value['value']), None) if key == '17:2' else None
+                if same is not None:
+                    same['evidence'].extend(e for e in [path, *value.get('paragraph_ids', [])] if e not in same['evidence'])
+                else:
+                    passages.append(dict(text=value['value'], evidence=[path, *value.get('paragraph_ids', [])], supplier='run'))
     for key, field in [('abstract-7:1', 'included_study_count'), ('abstract-7:2', 'participant_count')]:
         total = view.get('coverage', {}).get(field)
         if type(total) is int and total >= 0:

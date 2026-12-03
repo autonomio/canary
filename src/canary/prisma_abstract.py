@@ -175,14 +175,16 @@ def syntheses(view: dict) -> dict[str, Answer]:
 
 
 def characteristics(view: dict) -> dict[str, Answer]:
-    """Summarise the recorded setting of each study result."""
-    passages = []
+    """Summarise each recorded setting once, citing every study result that records it."""
+    passages: dict[str, dict] = {}
     for index, result in enumerate(_rows((view.get('answer') or {}).get('study_results'))):
         setup = (result.get('fields') or {}).get('setup') if isinstance(result.get('fields'), dict) else None
         if isinstance(setup, dict) and _texts(setup.get('value')):
-            passages.append(dict(text=_texts(setup['value'])[0], supplier='run',
-                                 evidence=[f'/answer/study_results/{index}/fields/setup/value', *_texts(setup.get('paragraph_ids'))]))
-    return {'abstract-7:3': ('partial', passages)} if passages else {}
+            text = _texts(setup['value'])[0]
+            passage = passages.setdefault(text, dict(text=text, supplier='run', evidence=[]))
+            passage['evidence'].extend(e for e in [f'/answer/study_results/{index}/fields/setup/value', *_texts(setup.get('paragraph_ids'))]
+                                       if e not in passage['evidence'])
+    return {'abstract-7:3': ('partial', list(passages.values()))} if passages else {}
 
 
 def limitations(view: dict) -> dict[str, Answer]:
