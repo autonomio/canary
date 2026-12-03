@@ -643,6 +643,13 @@ th, td { padding: 8px; }
 .checklist-counts dt { color: var(--muted); font-size: .85rem; }
 .checklist-counts dd { margin: 0; font-weight: 600; color: var(--strong); }
 .checklist-filters { gap: 6px; }
+.checklist-availability { margin: 0 0 22px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+.checklist-availability summary { cursor: pointer; color: var(--strong); }
+.checklist-availability dl { margin: 12px 0 0; }
+.checklist-availability dl > div { padding: 8px 0; border-top: 1px solid var(--line); }
+.checklist-availability dt { color: var(--muted); font-size: .85rem; }
+.checklist-availability dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+.checklist-availability dd p { margin: 2px 0; }
 .checklist-filters [aria-pressed="true"] { border-color: var(--blue); color: var(--blue); background: var(--paper); }
 .checklist-row { border-top: 1px solid var(--line); padding: 12px 0; }
 .checklist-row summary { cursor: pointer; color: var(--strong); }

@@ -323,7 +323,37 @@ are all shown. The checklist answers items 24a, 24b, 24c, 25, 26 and 27 from the
 disclosures; an unanswered field leaves its element missing. In the dashboard, **Review
 decisions** has a form that records a disclosure through the same endpoint.
 
-Current runs count unique candidate records and reviewed publications. They do not count distinct included reports, studies or participants. Reviewers can supply study and participant totals as attributed answers to abstract item 7. Ordinary coverage summaries show the totals recorded by the run. The checklist keeps all five units visible. A candidate record, a
+#### Abstract
+
+The checklist fills the twelve abstract items from the same record as the methods appendix, so
+their figures agree with it:
+
+| Item | Answered from |
+| --- | --- |
+| 2 Objectives, 3 Eligibility | The review question and the eligibility rules in the plan |
+| 4 Information sources | Each source searched and its last search date, from the search records |
+| 6 Synthesis | Each recorded synthesis, its method and how results are displayed |
+| 7 Included studies | The distinct-study count and subject totals, and the setting of each study result |
+| 8 Results | The review summary; per synthesis, its studies and participants, primary summary estimate with its 95% interval, and the direction of the result |
+| 9 Limitations | The review's caveats and selection limits |
+| 11 Funding | The `support` disclosure |
+| 12 Registration | The `registration` disclosure |
+
+A total the record cannot settle stays open: when the distinct-study count is unknown, the
+included studies and participants stay missing and the answer gives the reviewed paper count,
+which is not a study count. The participant total also stays missing when a counted study, such as
+one a reviewer split into its own study, has no subject total in the review. A statistical synthesis without a primary analysis says that no
+summary estimate was recorded. When no synthesis combined results statistically, the
+meta-analysis element is inapplicable. An unanswered funding or registration disclosure is
+shown as such. Items 1, 5 and 10 rely on author answers.
+
+The response's `availability` lists each kind of material from the disclosures, with its public
+links and any other location given, and what the review bundle keeps: its verbatim passages,
+how many sources carry a DOI or public link, and whether full papers were retained. A saved copy
+of a paper is a local file and does not give readers public access. The dashboard shows this
+under **Materials and what the bundle keeps**, and the HTML report includes it.
+
+Current runs count unique candidate records and reviewed publications. The distinct-study count and participant totals come from the methods appendix and stay unknown until the record settles them. Reviewers can supply study and participant totals as attributed answers to abstract item 7. Ordinary coverage summaries show the totals recorded by the run. The checklist keeps all five units visible. A candidate record, a
 report, a reviewed publication, an included study and a participant each
 have a separate total. An absent total appears as unknown. Later author
 statements about studies or participants appear beside the recorded counts

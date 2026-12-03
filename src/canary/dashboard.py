@@ -32,7 +32,7 @@ from xml.etree import ElementTree
 
 from . import runs
 from .codex_auth import AuthError, CodexAuth
-from . import bundle_connectors, disclosures, jsonl, methods, prisma, review_history
+from . import bundle_connectors, jsonl, methods, prisma, review_history
 from . import research_bundle as bundle_store
 from .research_spec import CompileError, compile_research, compile_mapping, verify_compiled, verify_recorded
 from .runtime_paths import resource_root
@@ -1835,13 +1835,9 @@ class Handler(BaseHTTPRequestHandler):
                 with review_history.reading(workspace):
                     manifest = bundle_store.read(workspace)
                     finished = manifest['state'] == 'finished'
-                    disclosed = None
-                    if finished and representation == 'methods':
-                        view = methods.for_bundle(workspace, manifest, store)
-                    else:
-                        view = research_bundle(workspace) if finished else None
-                        disclosed = methods.declared_for(workspace, manifest, store) if finished else None
-                if view is None:
+                    view = research_bundle(workspace) if finished and representation != 'methods' else None
+                    appendix = methods.for_bundle(workspace, manifest, store, view) if finished else None
+                if appendix is None:
                     self._send(409, unavailable)
                     return
                 if representation == 'methods':
@@ -1851,11 +1847,13 @@ class Handler(BaseHTTPRequestHandler):
                         raise
                     except ValueError:
                         entries = []
-                    view = methods.with_history(view, entries)
-                    self._send(200, view)
+                    self._send(200, methods.with_history(appendix, entries))
+                    return
+                if view is None:
+                    self._send(409, unavailable)
                     return
                 edition = review_history.edition(workspace, store=store)
-                result = prisma.report(view, edition, disclosures.collect(disclosed, edition['entries']))
+                result = prisma.report(view, edition, methods.with_history(appendix, edition['entries']))
                 if representation == 'report':
                     self._send(200, prisma.html(result, edition['entries']).encode('utf-8'), 'text/html; charset=utf-8')
                 else:

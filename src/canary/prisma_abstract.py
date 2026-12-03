@@ -1,0 +1,237 @@
+"""PRISMA 2020 for Abstracts answers and the availability statement, read from the saved review and its methods appendix."""
+from typing import TypedDict
+
+from .disclosures import FIELDS, MATERIALS, Disclosure, public_link, statement_lines
+from .source_adapters import LABELS
+from .study_table import summary
+
+SOURCES = {'openalex': 'OpenAlex', 'local_text': 'Local text index', **LABELS}
+Answer = tuple[str, list[dict]]
+
+
+class Availability(TypedDict):
+    label: str
+    text: str
+
+
+def _rows(value: object) -> list[dict]:
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def _texts(value: object) -> list[str]:
+    if isinstance(value, str):
+        value = [value]
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()] if isinstance(value, list) else []
+
+
+def _passage(text: str, *evidence: str) -> dict:
+    return dict(text=text, evidence=list(evidence), supplier='run')
+
+
+def _plural(number: int, one: str, many: str) -> str:
+    return f"{number:,} {one if number == 1 else many}"
+
+
+def sources(appendix: dict) -> dict[str, Answer]:
+    """Name the sources searched and the last search date recorded for each."""
+    latest: dict[str, str | None] = {}
+    for row in _rows(appendix.get('searches')):
+        if row.get('attempted'):
+            name = SOURCES.get(row.get('source'), str(row.get('source')))
+            dates = [d for d in (latest.get(name), row.get('last_search')) if isinstance(d, str) and d]
+            latest[name] = max(dates) if dates else None
+    if not latest:
+        return {}
+    dates = [f"{name}: last searched {date[:10]}" if date else f"{name}: last search date not recorded"
+             for name, date in latest.items()]
+    known = [date for date in latest.values() if date]
+    return {'abstract-4:1': ('complete', [_passage('Sources searched: ' + ', '.join(latest) + '.', '/methods/searches')]),
+            'abstract-4:2': ('complete' if len(known) == len(latest) else 'partial' if known else 'missing',
+                             [_passage('\n'.join(dates), '/methods/searches')])}
+
+
+def _studies(view: dict, appendix: dict) -> list[dict]:
+    recorded = _rows((view.get('answer') or {}).get('studies'))
+    kept = appendix.get('studies')
+    return [s for s in recorded if str(s.get('id')) in kept] if isinstance(kept, dict) else recorded
+
+
+def totals(view: dict, appendix: dict) -> dict:
+    """The included study count and subject totals; either stays unknown when the record cannot settle it."""
+    counted = appendix.get('study_count')
+    papers = (view.get('coverage') or {}).get('reviewed_papers')
+    papers = papers if type(papers) is int and papers >= 0 else None
+    studies = counted.get('count') if isinstance(counted, dict) else None
+    reports = counted.get('included_reports') if isinstance(counted, dict) else None
+    recorded = _studies(view, appendix) if studies is not None else []
+    kept = appendix.get('studies')
+    unrecorded = sorted(set(kept) - {str(s.get('id')) for s in recorded}) if studies and isinstance(kept, dict) else []
+    subjects = summary(recorded)['subjects'] if studies is not None else []
+    participants = next((s['total'] for s in subjects if s['subject'] == 'participants' and len(subjects) == 1), None)
+    return dict(studies=studies, reports=reports, papers=papers, reasons=list((counted or {}).get('reasons') or []),
+                subjects=subjects, unrecorded=unrecorded, participants=None if unrecorded else participants)
+
+
+def included(view: dict, appendix: dict) -> dict[str, Answer]:
+    """Give the included study and participant totals, leaving an unknown total open."""
+    known = totals(view, appendix)
+    reviewed = f"{_plural(known['papers'], 'paper was', 'papers were')} reviewed. A paper count is not a study count." \
+        if known['papers'] is not None else None
+    if known['studies'] is None:
+        lines = ['Unknown' + (f" for {_plural(known['reports'], 'included report', 'included reports')}" if known['reports'] is not None else '') + '.',
+                 *known['reasons'], *([reviewed] if reviewed else [])]
+        study = ('missing', [_passage('\n'.join(lines), '/methods/study_count')])
+        people = ('missing', [_passage('\n'.join(['Unknown, because the number of included studies is unknown.',
+                                                 *([reviewed] if reviewed else [])]), '/methods/study_count')])
+        return {'abstract-7:1': study, 'abstract-7:2': people}
+    study = ('complete', [_passage(f"{_plural(known['studies'], 'study', 'studies')} from "
+                                   f"{_plural(known['reports'] or 0, 'included report', 'included reports')}.", '/methods/study_count')])
+    if not known['studies']:
+        return {'abstract-7:1': study, 'abstract-7:2': ('missing', [_passage('No included study was recorded, so there is no participant total.',
+                                                                            '/methods/study_count')])}
+    missing = [f'Study {identifier} is counted, but the review records no subject total for it.' for identifier in known['unrecorded']]
+    if not known['subjects']:
+        return {'abstract-7:1': study, 'abstract-7:2': ('missing', [_passage('\n'.join(['No study records a subject total.', *missing]),
+                                                                            '/answer/studies')])}
+    lines = [f"{_plural(s['total'], s['subject'] or 'subject', s['subject'] or 'subjects')} across "
+             f"{_plural(s['studies'], 'study', 'studies')}." if s['total'] is not None
+             else f"Total {s['subject'] or 'subjects'} unknown across {_plural(s['studies'], 'study', 'studies')}." for s in known['subjects']]
+    lines.extend(reason for s in known['subjects'] for reason in s['reasons'])
+    lines.extend(missing)
+    status = 'complete' if known['participants'] is not None else 'missing'
+    return {'abstract-7:1': study, 'abstract-7:2': (status, [_passage('\n'.join(lines), '/answer/studies')])}
+
+
+def _name(synthesis: dict) -> str:
+    return ' · '.join(_texts([synthesis.get('outcome'), synthesis.get('comparison')])) or str(synthesis.get('id') or 'Synthesis')
+
+
+def _primary(synthesis: dict) -> dict | None:
+    analyses = _rows((synthesis.get('statistics') or {}).get('analyses'))
+    return next((a for a in analyses if a.get('primary') is True), None)
+
+
+def syntheses(view: dict) -> dict[str, Answer]:
+    """Describe each synthesis, its study counts, its summary estimate and which group it favours."""
+    graph = view.get('answer') or {}
+    recorded = _rows(graph.get('syntheses'))
+    if not recorded:
+        return {}
+    results = {r.get('id'): r for r in _rows(graph.get('study_results'))}
+    totals_by_study = {str(s.get('id')): s.get('subject_count') for s in _rows(graph.get('studies'))}
+    methods, counts, estimates, directions = [], [], [], []
+    statistical = False
+    for index, synthesis in enumerate(recorded):
+        path, name = f'/answer/syntheses/{index}', _name(synthesis)
+        method = synthesis.get('method') or {}
+        methods.append(_passage(f"{name} · {method.get('kind') or 'method not recorded'}: "
+                                + ' '.join(_texts([method.get('description'), synthesis.get('display')])), path + '/method'))
+        studies = sorted({str(results[r]['study_id']) for r in _texts(synthesis.get('study_result_ids'))
+                          if r in results and results[r].get('study_id')})
+        sizes = [totals_by_study.get(s) for s in studies]
+        people = sum(sizes) if studies and all(type(n) is int for n in sizes) else None
+        counts.append((people is not None, _passage(f"{name}: {_plural(len(studies), 'study', 'studies')}, " + (
+            _plural(people, 'participant', 'participants') if people is not None else 'participant total unknown') + '.',
+            path + '/study_result_ids')))
+        if synthesis.get('statistics') or method.get('kind') == 'statistical':
+            statistical = True
+            primary = _primary(synthesis)
+            measure = ' '.join(_texts(synthesis.get('effect_measure')))
+            estimates.append((primary is not None, _passage(
+                f"{name}: {measure + ' ' if measure else ''}{primary['estimate']:g} (95% interval {primary['lower']:g} to {primary['upper']:g}), "
+                f"{primary.get('model')}." if primary else f"{name}: no summary estimate was recorded.", path + '/statistics')))
+        direction = ' '.join(_texts((synthesis.get('statistics') or {}).get('direction'))) or \
+            ' '.join(_texts((synthesis.get('explanation') or {}).get('direction')))
+        directions.append((bool(direction), _passage(f"{name}: {direction or 'the direction of the result was not recorded.'}", path)))
+
+    def status(rows: list[tuple[bool, dict]]) -> str:
+        return 'complete' if all(ok for ok, _ in rows) else 'partial' if any(ok for ok, _ in rows) else 'missing'
+
+    counted = 'complete' if all(ok for ok, _ in counts) else 'partial'
+    answers = {'abstract-6:1': ('complete', methods), 'abstract-8:2': (counted, [p for _, p in counts]),
+               'abstract-8:4': (status(directions), [p for _, p in directions])}
+    answers['abstract-8:3'] = (status(estimates), [p for _, p in estimates]) if statistical else \
+        ('inapplicable', [_passage('No synthesis combined results statistically.', '/answer/syntheses')])
+    return answers
+
+
+def characteristics(view: dict) -> dict[str, Answer]:
+    """Summarise the recorded setting of each study result."""
+    passages = []
+    for index, result in enumerate(_rows((view.get('answer') or {}).get('study_results'))):
+        setup = (result.get('fields') or {}).get('setup') if isinstance(result.get('fields'), dict) else None
+        if isinstance(setup, dict) and _texts(setup.get('value')):
+            passages.append(dict(text=_texts(setup['value'])[0], supplier='run',
+                                 evidence=[f'/answer/study_results/{index}/fields/setup/value', *_texts(setup.get('paragraph_ids'))]))
+    return {'abstract-7:3': ('partial', passages)} if passages else {}
+
+
+def limitations(view: dict) -> dict[str, Answer]:
+    """Gather the recorded caveats and selection limits."""
+    graph = view.get('answer') or {}
+    passages = [_passage(text, '/answer/caveats') for text in _texts(graph.get('caveats'))]
+    passages += [_passage(text, '/paper_selection/selection/selection_limitations')
+                 for text in _texts(((view.get('paper_selection') or {}).get('selection') or {}).get('selection_limitations'))]
+    return {'abstract-9:1': ('partial', passages)} if passages else {}
+
+
+def _disclosure(disclosed: dict[str, Disclosure], field: str, unanswered: str) -> tuple[str, list[dict]]:
+    item = disclosed.get(field)
+    if item is None or item['status'] == 'unanswered':
+        return 'missing', [_passage(unanswered, '/disclosures/' + field)]
+    passages = [dict(text='\n'.join(statement_lines(s)), supplier='author' if s['entry'] else 'run',
+                     evidence=[s['entry'], *s['public_links'], *s['other_locations']] if s['entry'] else ['/disclosures/' + field])
+                for s in item['statements']]
+    warned = item['status'] == 'disagreeing' or any(s['warning'] for s in item['statements'])
+    return ('partial' if warned else 'complete'), passages
+
+
+def disclosures(disclosed: list[Disclosure]) -> dict[str, Answer]:
+    """Answer the funding and registration items from the disclosures; an unanswered one says so."""
+    fields = {item['field']: item for item in disclosed}
+    if not fields:
+        return {}
+    registration = _disclosure(fields, 'registration', 'Registration was not disclosed. Record it as disclosure:registration.')
+    return {'abstract-11:1': _disclosure(fields, 'support', 'Funding was not disclosed. Record it as disclosure:support.'),
+            'abstract-12:1': registration, 'abstract-12:2': registration}
+
+
+def answers(view: dict, appendix: dict | None) -> dict[str, Answer]:
+    """Every abstract answer the saved review and its appendix support."""
+    recorded = {**characteristics(view), **limitations(view), **syntheses(view)}
+    if appendix is None:
+        return recorded
+    return {**recorded, **sources(appendix), **included(view, appendix), **disclosures(appendix.get('disclosures') or [])}
+
+
+def retention(view: dict) -> list[str]:
+    """State what the bundle keeps: verbatim passages, links a reader can open and saved copies of the papers."""
+    graph = view.get('answer') or {}
+    references = _rows(graph.get('references'))
+    passages = _rows(graph.get('passages'))
+    linked = sum(1 for r in references if (r.get('paper') or {}).get('doi')
+                 or public_link((r.get('paper') or {}).get('oa_url')) or public_link((r.get('paper') or {}).get('url')))
+    excerpts = any(r.get('source_retention') == 'excerpts_only' for r in references)
+    saved = sum(1 for r in references if ((r.get('paper') or {}).get('extra') or {}).get('local_file'))
+    lines = [f"Passages: the bundle keeps {_plural(len(passages), 'supporting passage', 'supporting passages')} verbatim."]
+    if not references:
+        return lines + ['Sources: the review records none, so there are no source links or saved papers.']
+    lines.append(f"Source links: {linked:,} of {_plural(len(references), 'source', 'sources')} carry a DOI or public link.")
+    if excerpts:
+        lines.append('Full papers: not retained. The bundle keeps the passages and links only.')
+    else:
+        lines.append(f"Full papers: {saved:,} of {_plural(len(references), 'source', 'sources')} have a copy saved with the "
+                     'bundle. A saved copy is a local file and does not give readers public access.')
+    return lines
+
+
+def availability(view: dict, appendix: dict | None) -> list[Availability]:
+    """List each kind of material, whether and where readers can get it, and what the bundle itself retains."""
+    fields = {item['field']: item for item in (appendix or {}).get('disclosures') or []}
+    rows = []
+    for field in MATERIALS:
+        item = fields.get(field)
+        text = '\n'.join(line for s in item['statements'] for line in statement_lines(s)) \
+            if item and item['statements'] else 'Not answered.'
+        rows.append(Availability(label=FIELDS[field][0], text=text))
+    return rows + [Availability(label='Review bundle', text='\n'.join(retention(view)))]

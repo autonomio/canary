@@ -1221,20 +1221,8 @@ def recited(appendix: Appendix, kept: dict | None) -> Appendix:
     return appendix
 
 
-def declared_for(workspace: Path, manifest: dict, store: Path | None = None) -> dict[str, list[Statement]] | None:
-    """The disclosures a finished bundle's declaration supplied, or None when the bundle no longer holds them."""
-    from . import compact_bundle, review_history
-    from .review_protocol import history_file, versions as read_versions
-    if compact_bundle.exists(workspace):
-        checksum = (workspace / compact_bundle.CHECKSUM).read_text().strip()
-        saved = review_history.retained_methods(workspace, manifest['id'], checksum, store)
-        return (saved or {}).get('disclosed')
-    history = history_file(workspace, manifest['artifacts'])
-    return declared(_run_spec(workspace), read_versions(history) if history else [])
-
-
-def for_bundle(workspace: Path, manifest: dict, store: Path | None = None) -> Appendix:
-    """Read a finished bundle while the caller holds its read lock."""
+def for_bundle(workspace: Path, manifest: dict, store: Path | None = None, view: dict | None = None) -> Appendix:
+    """Read a finished bundle while the caller holds its read lock, reusing the review view the caller already read."""
     from . import compact_bundle, dashboard, review_history
     if compact_bundle.exists(workspace):
         checksum = (workspace / compact_bundle.CHECKSUM).read_text().strip()
@@ -1245,4 +1233,4 @@ def for_bundle(workspace: Path, manifest: dict, store: Path | None = None) -> Ap
         result['sections'].insert(0, dict(title='Limits of the saved record', entries=[
             entry('Older bundle', 'Detailed search receipts, access decisions and session prompts were not retained.')]))
         return result
-    return report(dashboard.research_bundle(workspace), workspace, manifest['artifacts'])
+    return report(view if view is not None else dashboard.research_bundle(workspace), workspace, manifest['artifacts'])

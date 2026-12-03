@@ -506,6 +506,24 @@ test("checklist route uses the dashboard shell and filters the recorded evidence
   assert.equal(empty.hidden, true);
 });
 
+test("checklist shows where materials are, what the bundle keeps and where each abstract answer came from", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/prisma";
+  route();
+  const item = {id:"abstract-11", title:"Funding", heading:"Abstract", status:"missing",
+    elements:[{requirement:"Identify the primary funding source for the review.", status:"missing", basis:"saved_run", location:"#answer-abstract-11-1",
+      passages:[{supplier:"run", text:"Funding was not disclosed.", evidence:["/disclosures/support"]}]}]};
+  const availability = [{label:"Analytic code", text:"Publicly available: Scripts.\nPublic link: https://github.com/lab/code"},
+    {label:"Review bundle", text:"Full papers: not retained. <kept>"}];
+  await respond(200, {question:"Lake water", citation:"Page et al.", counts:[], availability, items:[item]}, "/api/runs/lake/prisma/checklist");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<summary>Materials and what the bundle keeps<\/summary>/);
+  assert.match(html, /<dt>Analytic code<\/dt><dd><p>Publicly available: Scripts.<\/p><p>Public link: https:\/\/github.com\/lab\/code<\/p>/);
+  assert.match(html, /Full papers: not retained. &lt;kept&gt;/);
+  assert.match(html, /Funding was not disclosed.<\/p><p class="hint" title="\/disclosures\/support">Source · The authors’ disclosures/);
+});
+
 test("checklist links inherit the dashboard theme and the toggle keeps the checklist open", () => {
   for (const theme of ["dark", "light"]) {
     const overview = new URL(theme === "light" ? "http://localhost/?theme=light" : "http://localhost/");

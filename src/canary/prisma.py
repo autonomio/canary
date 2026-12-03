@@ -5,7 +5,8 @@ from typing import Literal, TypedDict
 from importlib.resources import files
 import json
 
-from . import review_history
+from . import prisma_abstract, review_history
+from .prisma_abstract import Availability
 
 
 @lru_cache(maxsize=1)
@@ -49,6 +50,7 @@ class Count(TypedDict):
 
 
 class Report(TypedDict):
+    availability: list[Availability]
     selection_summary: list[str]
     counts: list[Count]
     version: str
@@ -60,17 +62,21 @@ class Report(TypedDict):
     items: list[Item]
 
 
-def counts(coverage: dict) -> list[Count]:
-    """List the five review counts, preserving unknown totals."""
+def counts(coverage: dict, known: dict | None = None) -> list[Count]:
+    """List the five review counts, preserving unknown totals; counts from the methods appendix replace the run's own."""
     result = []
+    settled = {'included_report_count': 'reports', 'included_study_count': 'studies', 'participant_count': 'participants'}
     for label, field in [('Unique candidate records', 'discovered_candidates'),
                          ('Included reports', 'included_report_count'),
                          ('Reviewed publications', 'reviewed_papers'),
                          ('Included studies', 'included_study_count'),
                          ('Participants', 'participant_count')]:
-        value = coverage.get(field)
-        known = type(value) is int and value >= 0
-        result.append(Count(label=label, value=value if known else None, evidence='/coverage/'+field if known else None))
+        if known is not None and field in settled:
+            value, path = known[settled[field]], '/methods/study_count'
+        else:
+            value, path = coverage.get(field), '/coverage/' + field
+        recorded = type(value) is int and value >= 0
+        result.append(Count(label=label, value=value if recorded else None, evidence=path if recorded else None))
     return result
 
 
@@ -180,11 +186,12 @@ def _status(statuses: list[Status]) -> Status:
     return 'partial' if any(s in ('complete', 'partial') for s in statuses) else 'missing'
 
 
-def report(view: dict, edition: dict, disclosed: list | None = None) -> Report:
-    """Build the checklist from a saved review, its disclosures and its decision history."""
+def report(view: dict, edition: dict, appendix: dict | None = None) -> Report:
+    """Build the checklist from a saved review, its methods appendix with the disclosures, and its decision history."""
     from .disclosures import checklist_answers
     data = catalogue()
-    answers = {**_run_answers(view), **checklist_answers(disclosed or [])}
+    answers = {**_run_answers(view), **prisma_abstract.answers(view, appendix),
+               **checklist_answers((appendix or {}).get('disclosures') or [])}
     declarations = _declarations(edition['entries'])
     items: list[Item] = []
     for definition in data['items']:
@@ -224,7 +231,9 @@ def report(view: dict, edition: dict, disclosed: list | None = None) -> Report:
         abstract_element['location'] = '#answer-2-1'
         abstract_element['passages'] = [Passage(text='See the twelve abstract items below.',
                                                 evidence=abstract_item['see_also'], supplier='run')]
-    result = Report(selection_summary=selection_summary(view), counts=counts(view.get('coverage', {})), version=data['version'], citation=data['citation'], license=data['license'], sources=data['sources'],
+    known = prisma_abstract.totals(view, appendix) if appendix is not None else None
+    result = Report(availability=prisma_abstract.availability(view, appendix), selection_summary=selection_summary(view),
+                    counts=counts(view.get('coverage', {}), known), version=data['version'], citation=data['citation'], license=data['license'], sources=data['sources'],
                 question=view.get('answer', {}).get('question') or 'Research review', edition=edition['last_entry'], items=items)
     validate(result)
     return result
@@ -277,6 +286,10 @@ def html(result: Report, entries: list[dict] | None = None) -> str:
              'td,th{padding:.4rem .7rem;text-align:left;vertical-align:top}article{margin:1rem 0}blockquote{white-space:pre-wrap}</style><main>',
              '<h1>PRISMA checklist</h1>', '<p>' + escape(result['question']) + '</p>',
              '<h2>Abstract</h2>', '<p>Counts recorded by the run</p>', '<p>' + ' · '.join(escape(count_text(c)) for c in result['counts']) + '</p>']
+    lines.append('<h2>Materials and what the bundle keeps</h2><dl>')
+    for row in result['availability']:
+        lines.append('<dt>' + escape(row['label']) + '</dt><dd>' + '<br>'.join(escape(line) for line in row['text'].split('\n')) + '</dd>')
+    lines.append('</dl>')
     included = next(item for item in result['items'] if item['id'] == 'abstract-7')
     for label, element in zip(('Included studies', 'Participants'), included['elements'][:2]):
         for passage in element['passages']:

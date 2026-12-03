@@ -1,0 +1,152 @@
+from canary import prisma, prisma_abstract, runs
+from canary.disclosures import collect, declared
+from test_compact_bundle import prepared
+from test_disclosures import disclosure, entries
+from test_review_decisions_api import review_client  # noqa: F401
+
+EDITION = {'entries': [], 'last_entry': 'initial'}
+
+
+def search(source, last, attempted=True):
+    return dict(query_id='q1', source=source, attempted=attempted, last_search=last)
+
+
+def appendix(**fields):
+    return {'searches': [], 'study_count': dict(count=None, included_reports=3, reasons=['Report r1 is not linked to a study.'],
+                                                uncertain=[]), 'disclosures': collect({}, []), **fields}
+
+
+def statuses(result, item):
+    return [e['status'] for e in next(i for i in result['items'] if i['id'] == item)['elements']]
+
+
+def texts(result, item, element=1):
+    return [p['text'] for p in next(i for i in result['items'] if i['id'] == item)['elements'][element - 1]['passages']]
+
+
+def test_sources_and_their_last_search_dates_come_from_the_search_records():
+    rows = [search('openalex', '2026-11-02T10:00:00+00:00'), search('openalex', '2026-11-04T09:00:00+00:00'),
+            search('clinicaltrials', None), search('osf', '2026-11-01T00:00:00+00:00', attempted=False)]
+    result = prisma.report({}, EDITION, appendix(searches=rows))
+    assert statuses(result, 'abstract-4') == ['complete', 'partial']
+    assert texts(result, 'abstract-4') == ['Sources searched: OpenAlex, ClinicalTrials.gov.']
+    assert texts(result, 'abstract-4', 2) == ['OpenAlex: last searched 2026-11-04\nClinicalTrials.gov: last search date not recorded']
+
+
+def test_a_paper_count_leaves_unknown_study_and_participant_totals_open():
+    view = {'coverage': {'reviewed_papers': 12, 'included_study_count': 9, 'participant_count': 400}}
+    result = prisma.report(view, EDITION, appendix())
+    assert statuses(result, 'abstract-7')[:2] == ['missing', 'missing']
+    assert texts(result, 'abstract-7') == ['Unknown for 3 included reports.\nReport r1 is not linked to a study.\n'
+                                           '12 papers were reviewed. A paper count is not a study count.']
+    assert texts(result, 'abstract-7', 2)[0].startswith('Unknown, because the number of included studies is unknown.')
+    assert {c['label']: c['value'] for c in result['counts']} == {
+        'Unique candidate records': None, 'Included reports': 3, 'Reviewed publications': 12, 'Included studies': None, 'Participants': None}
+
+
+def test_settled_totals_answer_the_abstract_and_the_counts_alike():
+    studies = [{'id': 's1', 'subject': 'participants', 'subject_count': 40}, {'id': 's2', 'subject': 'participants', 'subject_count': 60},
+               {'id': 'retired', 'subject': 'participants', 'subject_count': 999}]
+    record = appendix(study_count=dict(count=2, included_reports=3, reasons=[], uncertain=[]), studies={'s1': {}, 's2': {}})
+    result = prisma.report({'answer': {'studies': studies}}, EDITION, record)
+    assert statuses(result, 'abstract-7')[:2] == ['complete', 'complete']
+    assert texts(result, 'abstract-7') == ['2 studies from 3 included reports.']
+    assert texts(result, 'abstract-7', 2) == ['100 participants across 2 studies.']
+    assert [c['value'] for c in result['counts']][1:] == [3, None, 2, 100]
+    studies[1]['subject_count'] = None
+    result = prisma.report({'answer': {'studies': studies}}, EDITION, record)
+    assert statuses(result, 'abstract-7')[1] == 'missing' and result['counts'][-1]['value'] is None
+    assert 'Study s2 has no single total of participants.' in texts(result, 'abstract-7', 2)[0]
+
+
+def test_a_counted_study_without_a_recorded_total_leaves_the_participant_total_open():
+    studies = [{'id': 's1', 'subject': 'participants', 'subject_count': 40}]
+    record = appendix(study_count=dict(count=2, included_reports=2, reasons=[], uncertain=[]), studies={'s1': {}, 'r2': {}})
+    result = prisma.report({'answer': {'studies': studies}}, EDITION, record)
+    assert statuses(result, 'abstract-7')[:2] == ['complete', 'missing']
+    assert texts(result, 'abstract-7', 2) == ['40 participants across 1 study.\n'
+                                              'Study r2 is counted, but the review records no subject total for it.']
+    assert result['counts'][-1]['value'] is None
+    result = prisma.report({'answer': {'studies': []}}, EDITION, record)
+    assert texts(result, 'abstract-7', 2)[0].splitlines()[1:] == [
+        'Study r2 is counted, but the review records no subject total for it.',
+        'Study s1 is counted, but the review records no subject total for it.']
+
+
+def synthesis(identifier, kind, analyses=None, direction='Favours caffeine.'):
+    statistics = {'analyses': analyses, 'direction': direction} if analyses is not None else None
+    return {'id': identifier, 'outcome': 'Sprint time', 'comparison': identifier, 'study_result_ids': ['r1', 'r2'],
+            'method': {'kind': kind, 'description': 'Combined by inverse variance.'}, 'display': 'Forest plot.',
+            'effect_measure': 'Mean difference', 'statistics': statistics,
+            'explanation': None if analyses is not None else {'direction': direction}}
+
+
+def test_missing_estimates_and_participant_totals_are_shown_per_synthesis():
+    graph = {'study_results': [{'id': 'r1', 'study_id': 's1'}, {'id': 'r2', 'study_id': 's2'}],
+             'studies': [{'id': 's1', 'subject_count': 20}, {'id': 's2', 'subject_count': None}],
+             'syntheses': [synthesis('Caffeine vs placebo', 'statistical',
+                                     [{'model': 'dersimonian_laird_random', 'primary': True, 'estimate': -0.4, 'lower': -0.7, 'upper': -0.1}]),
+                           synthesis('Caffeine vs water', 'statistical', [], direction='')]}
+    result = prisma.report({'answer': graph}, EDITION)
+    assert statuses(result, 'abstract-6') == ['complete']
+    assert statuses(result, 'abstract-8')[1:] == ['partial', 'partial', 'partial']
+    assert texts(result, 'abstract-8', 2)[0] == 'Sprint time · Caffeine vs placebo: 2 studies, participant total unknown.'
+    assert texts(result, 'abstract-8', 3) == [
+        'Sprint time · Caffeine vs placebo: Mean difference -0.4 (95% interval -0.7 to -0.1), dersimonian_laird_random.',
+        'Sprint time · Caffeine vs water: no summary estimate was recorded.']
+    assert texts(result, 'abstract-8', 4)[1] == 'Sprint time · Caffeine vs water: the direction of the result was not recorded.'
+    graph['syntheses'] = [synthesis('Caffeine vs placebo', 'narrative')]
+    result = prisma.report({'answer': graph}, EDITION)
+    assert statuses(result, 'abstract-8')[2:] == ['inapplicable', 'complete']
+
+
+def test_funding_and_registration_come_from_the_disclosures_and_an_unanswered_one_says_so():
+    spec = {'registration': {'status': 'registered', 'registry': 'PROSPERO', 'identifier': 'CRD42026000001',
+                             'record_url': 'https://www.crd.york.ac.uk/prospero/CRD42026000001'}}
+    result = prisma.report({}, EDITION, appendix(disclosures=collect(declared(spec, []), [])))
+    assert statuses(result, 'abstract-11') == ['missing']
+    assert texts(result, 'abstract-11') == ['Funding was not disclosed. Record it as disclosure:support.']
+    assert statuses(result, 'abstract-12') == ['complete', 'complete']
+    assert texts(result, 'abstract-12', 2)[0].startswith('Registered: PROSPERO, CRD42026000001')
+    stated = collect({}, entries(disclosure('support', 'stated', 'Funded by the Lake Trust, grant LT-42.')))
+    result = prisma.report({}, EDITION, appendix(disclosures=stated))
+    assert statuses(result, 'abstract-11') == ['complete']
+    assert next(i for i in result['items'] if i['id'] == 'abstract-11')['elements'][0]['passages'][0]['supplier'] == 'author'
+
+
+def test_availability_names_where_materials_are_and_what_the_bundle_keeps():
+    stated = collect({}, entries(disclosure('materials:code', 'public', 'Scripts.', 'https://github.com/lab/code'),
+                                 disclosure('materials:extracted_data', 'public', 'Data.', '/Users/lee/data.csv')))
+    references = [{'paper': {'doi': '10.1/x', 'extra': {'local_file': '/papers/a.pdf'}}},
+                  {'paper': {'oa_url': 'file:///papers/b.pdf', 'extra': {}}}]
+    view = {'answer': {'references': references, 'passages': [{'id': 'p1'}, {'id': 'p2'}]}}
+    rows = {row['label']: row['text'] for row in prisma_abstract.availability(view, appendix(disclosures=stated))}
+    assert rows['Analytic code'] == 'Publicly available: Scripts.\nPublic link: https://github.com/lab/code'
+    assert rows['Data extracted from included studies'].splitlines()[1] == 'Location given: /Users/lee/data.csv (not a public link)'
+    assert rows['Data collection forms'] == 'Not answered.'
+    assert rows['Review bundle'].splitlines() == [
+        'Passages: the bundle keeps 2 supporting passages verbatim.', 'Source links: 1 of 2 sources carry a DOI or public link.',
+        'Full papers: 1 of 2 sources have a copy saved with the bundle. A saved copy is a local file and does not give readers public access.']
+    for reference in references:
+        reference['source_retention'] = 'excerpts_only'
+    assert prisma_abstract.retention(view)[-1] == 'Full papers: not retained. The bundle keeps the passages and links only.'
+    assert prisma_abstract.retention({})[1] == 'Sources: the review records none, so there are no source links or saved papers.'
+    assert 'Materials and what the bundle keeps' in prisma.html(prisma.report(view, EDITION, appendix(disclosures=stated)))
+
+
+def test_the_abstract_agrees_with_the_methods_appendix_through_the_api(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    prepared(workspace)
+    runs.adopt_bundle(workspace, path=registry)
+    appendix = client.get('/api/runs/review/prisma/methods').json()
+    distinct = next(e['text'] for s in appendix['sections'] for e in s['entries'] if e['label'] == 'Distinct studies')
+    checklist = client.get('/api/runs/review/prisma/checklist').json()
+    abstract = [item for item in checklist['items'] if item['id'].startswith('abstract-')]
+    assert [item['id'] for item in abstract] == [f'abstract-{n}' for n in range(1, 13)]
+    assert texts(checklist, 'abstract-7')[0].splitlines()[0] == distinct.splitlines()[0]
+    assert {c['label']: c['value'] for c in checklist['counts']}['Included studies'] == appendix['study_count']['count']
+    assert texts(checklist, 'abstract-7', 2) == ['No included study was recorded, so there is no participant total.']
+    assert texts(checklist, 'abstract-11') == ['Funding was not disclosed. Record it as disclosure:support.']
+    assert [row['label'] for row in checklist['availability']][-1] == 'Review bundle'

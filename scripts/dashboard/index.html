@@ -2000,8 +2000,12 @@
           "/paper_selection/selection/approach":"The review’s paper selection method",
           "/paper_selection/selection/selection_limitations":"Notes on which papers the review may have missed",
           "/answer/next_questions":"Follow-up questions in the review", "/coverage/included_study_count":"Count of included studies",
-          "/coverage/participant_count":"Participant count"
+          "/coverage/participant_count":"Participant count", "/methods/searches":"Search records in the methods appendix",
+          "/methods/study_count":"Study count in the methods appendix", "/answer/studies":"Studies recorded in the review",
+          "/answer/caveats":"Caveats in the review", "/answer/syntheses":"Syntheses recorded in the review"
         };
+        const sourcePrefixes = [["/answer/study_results/", "Results recorded for an individual study"],
+          ["/answer/syntheses/", "A synthesis recorded in the review"], ["/disclosures/", "The authors’ disclosures"]];
         function answersHtml(item, inline = false) {
           const missing = [];
           const mixed = new Set(item.elements.map(element => element.status)).size > 1;
@@ -2014,7 +2018,8 @@
             const references = element.passages.map(p => {
               const author = p.supplier === "author";
               const path = p.evidence[0];
-              const label = path?.startsWith("/coverage/search_progress/queries/") ? "Search log" : sourceNames[path] || (path?.startsWith("/answer/study_results/") ? "Results recorded for an individual study" : "The saved review");
+              const label = path?.startsWith("/coverage/search_progress/queries/") ? "Search log" : sourceNames[path]
+                || sourcePrefixes.find(([prefix]) => path?.startsWith(prefix))?.[1] || "The saved review";
               const source = author ? `<a href="${edition + encodeURIComponent(p.evidence[0])}">Reviewer’s decision</a>` : esc(label);
               return `<p class="checklist-passage">${esc(p.text)}</p><p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
             }).join("");
@@ -2050,7 +2055,9 @@
         }
         const rows = Array.from(groups, ([heading, items]) =>
           `<section data-checklist-group><h2>${esc(heading)}</h2>${items.join("")}</section>`).join("");
-        return `<dl class="checklist-counts">${counts}</dl>
+        const availability = (report.availability || []).map(row => `<div><dt>${esc(row.label)}</dt><dd>${row.text.split("\n").map(line => `<p>${esc(line)}</p>`).join("")}</dd></div>`).join("");
+        const materials = availability ? `<details class="checklist-availability"><summary>Materials and what the bundle keeps</summary><dl>${availability}</dl></details>` : "";
+        return `<dl class="checklist-counts">${counts}</dl>${materials}
           <div class="checklist-filters" role="group" aria-label="Filter by reporting status">${filters}</div>
           <p id="checklist-empty" class="muted" hidden>No items have this status.</p>${rows}
           <footer class="hint">Checklist adapted from <a href="https://www.prisma-statement.org/prisma-2020-checklist">PRISMA 2020</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>`;
