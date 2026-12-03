@@ -396,13 +396,19 @@ before. Disagreeing current resolutions mark the match disputed.
 
 `study_count` gives the number of distinct studies behind the included reports (those whose
 full-text decision is core or supporting), or `null` with the reasons when any included report is
-not linked to a study, is linked to more than one, or has a disputed match without a recorded
-resolution. An uncertain match still counts, and `uncertain` lists each one beside the count. It is
-recomputed whenever the appendix is read, so a recorded resolution updates it,
-and **Distinct studies** heads **Reports and studies**. The bundle's
-`research.coverage.independent_study_count` uses the same rule on the saved studies and every
-core or supporting full-text decision, admitted or not: a number when every match is settled,
-otherwise `null`, as before.
+missing a study link, linked to more than one study, or has a disputed or unrecognized match
+status. An uncertain match yields a provisional count, and `uncertain` lists each one beside it.
+Canary recomputes the count whenever it serves the appendix, so a recorded resolution updates it,
+and **Distinct studies** heads **Reports and studies**.
+
+New coverage exports with recorded studies include the same summary shape under
+`research.coverage.study_count`, based on the saved studies and all core or supporting
+full-text decisions, including decisions for publications outside the reviewed-publication tally.
+The legacy `research.coverage.independent_study_count` is an integer for confirmed distinct
+studies and `null` for provisional or unknown counts. Read `study_count` for the
+provisional value and its uncertainty, or the reasons the count is unknown. A confirmed
+distinct-study count gives no count of independent experiments when cross-study reuse
+is unknown. Older exports may contain the legacy field alone.
 
 **Reviewer roles** names who or what screened the records, checked the full reports,
 extracted data and assessed bias, and whether anyone tried to confirm missing data with
