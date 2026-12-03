@@ -141,6 +141,10 @@ def schemas():
                       'receipts with their status, reason and any retry deadline.'),'profile':obj({'progress':obj({'updated_at':S,'findings_updated_at':nullable(S),
             'findings_refreshed':B,'final_refresh':B},closed=False)},closed=False),
         'coverage':obj({'candidate_metadata':ref('CandidateMetadata'), 'additional_sources':arr(ref('AdditionalSourceStatus')),
+            'independent_study_count':dict(nullable(I),description='Legacy count of distinct studies with confirmed report matches. '
+                'Null when the count is provisional or unknown. Experimental independence requires separate evidence.'),
+            'study_count':dict(typed(methods.StudyCount),description='Distinct-study count for the saved included reports. '
+                'A count accompanied by uncertain matches is provisional. Reasons explain an unknown count.'),
             'citation_leads':nullable(ref('CitationLeads')), 'unscreened_citation_leads':arr(S),
             'search_progress':dict(O,description='Recorded discovery progress. New responses follow DiscoverResult; historical records remain unchanged.'),
             'publication_identity_exclusions':arr(obj({'work_id':S,'title':nullable(S),'reason':S},['work_id','reason']))},closed=False),

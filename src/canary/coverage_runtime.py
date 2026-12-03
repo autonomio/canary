@@ -1304,11 +1304,13 @@ def _read_research_output(path, validator):
     summaries = output.get("executive_summary", [])
     claims = {claim["id"] for claim in output.get("claims", [])}
     missing = {claim_id for summary in summaries for claim_id in summary["claim_ids"] if claim_id not in claims}
+    uncited = any(not summary["claim_ids"] for summary in summaries)
     summary_problem = None
-    if any(not summary["claim_ids"] for summary in summaries):
-        summary_problem = UNCITED_SUMMARY
-    elif missing:
+    # An empty claim list cannot support a summary that names claims.
+    if missing and (not claims or not uncited):
         summary_problem = "had an executive summary referencing missing claims " + ", ".join(sorted(missing))
+    elif uncited:
+        summary_problem = UNCITED_SUMMARY
     unbound = [row["id"] for row in output.get("evidence", []) if not row["passage_ids"]]
     if unbound:
         return None, "contained evidence without passage IDs " + ", ".join(unbound)
@@ -1323,8 +1325,14 @@ def _research_omission(saved, response):
     for records, label, link_fields in (
         ("claims", "claim", ("evidence_ids", "study_result_ids")),
         ("evidence", "evidence", ("passage_ids", "premise_claim_ids")),
+        ("studies", "study", ()),
         ("study_results", "study result", ("reference_ids",)),
+        ("claim_links", "claim link", ("evidence_ids",)),
+        ("syntheses", "synthesis", ("study_result_ids", "claim_ids")),
+        ("contradictions", "contradiction", ("claim_ids", "evidence_ids")),
         ("gaps", "gap", ("claim_ids", "evidence_ids")),
+        ("residue", "residue record", ("claim_ids", "evidence_ids")),
+        ("next_questions", "next question", ("gap_ids", "residue_ids")),
     ):
         returned = {row["id"]: row for row in response.get(records, [])}
         for row in saved.get(records, []):
@@ -1336,6 +1344,11 @@ def _research_omission(saved, response):
                 if not set(returned_row.get(field, [])).issuperset(row.get(field, [])):
                     links = field.removesuffix("_ids").replace("_", " ")
                     return f"{links} links on {label} {identifier}"
+            if records == "studies":
+                reports = {report["reference_id"] for report in returned_row["reports"]}
+                for report in row["reports"]:
+                    if report["reference_id"] not in reports:
+                        return f"report {report['reference_id']} on study {identifier}"
             if records == "study_results":
                 for name, saved_field in row["fields"].items():
                     returned_field = returned_row["fields"][name] or {}
@@ -1849,8 +1862,6 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                 receipt["research_output_note"] = note
                 write(directory / (role + "-receipt.json"), receipt)
                 invocation = dict(invocation, research_output_note=note)
-            if result is None:
-                raise RuntimeError(note)
         elif role == "correction" and exit_code:
             raise RuntimeError("Correction session failed; staged files and receipts are preserved" + detail)
         elif output_path.exists():
@@ -1878,6 +1889,8 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             raise RuntimeError("Audit session " + ended + "; its intermediate audit is preserved and no verdict was accepted" + detail)
         refresh_committed_progress(workspace, profile_role, model, effort, thread_id, started, receipt["seconds"], finished=True,
             codex_home=session.home, execution=receipt if prior else invocation, progress_state=progress_state, previous_usage=previous_usage)
+        if role == "research" and result is None:
+            raise RuntimeError(note)
         return result, receipt
     finally:
         if session is not None:

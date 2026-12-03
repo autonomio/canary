@@ -584,6 +584,14 @@ def repository_pdf_urls(raw, expected):
     return list(dict.fromkeys(parser.links))
 
 
+def _pdf_title_matches(title, page):
+    if title in _normalize(page):
+        return True
+    # Preserve ordinary one-letter words. A detached mark can sit beyond the last word of a wrapped line.
+    return any(title in _normalize(page[:glyph.start()] + page[glyph.end():])
+               for glyph in re.finditer(r'(?<=\S)(?:[ \t]{2,}|\t)[A-Z](?=[ \t]*\n[ \t]*\w)', page))
+
+
 def _pdf_identity(text, pages, expected):
     expected = expected or {}
     title, doi = _catalog_title(expected), _doi(expected.get('doi') or '')
@@ -593,12 +601,23 @@ def _pdf_identity(text, pages, expected):
     first_pages = page_parts[1:3] if len(page_parts) > 1 else page_parts
     section = r'(?im)^[ \t]*(?:abstract|resumo|(?:1[.]?[ \t]+)?introduction)[ \t]*(?:[:.—–]|$)'
     front = [re.split(section, page, maxsplit=1)[0][:3000] for page in first_pages]
+    doi_value = r'10\.[0-9]{4,9}/[^\s<>"]+'
+    doi_url = r'https?://(?:dx\.)?doi\.org/'
     dois = {_doi(match[0]) for page in front for match in re.finditer(
-        r'(?im)(?:^[ \t]*(?:https?://(?:dx\.)?doi\.org/)?|\bdoi[ \t]*:[ \t]*)10\.[0-9]{4,9}/[^\s<>"]+', page)}
-    if doi and dois and doi not in dois:
-        raise PublicationIdentityError("PDF DOI does not match the requested publication.")
-    if doi not in dois and not (title and any(title in _normalize(page) for page in front)):
-        raise PublicationIdentityError("PDF front matter lacks a matching publication title or DOI.")
+        rf'(?im)(?:^[ \t]*(?:{doi_url})?|\bdoi[ \t]*:[ \t]*){doi_value}', page)}
+    if doi and not dois:
+        # A first-page footer can follow the abstract. Require a standalone, unambiguous DOI outside citations.
+        first_page = re.split(r'(?im)^[ \t]*(?:references|bibliography)[ \t]*$', first_pages[0], maxsplit=1)[0]
+        footer_dois = {_doi(match[0]) for match in re.finditer(
+            rf'(?im)^[ \t]*(?:{doi_url}|doi[ \t]*:[ \t]*){doi_value}[ \t]*$', first_page)}
+        if len(footer_dois) == 1:
+            dois = footer_dois
+    if doi not in dois:
+        title_matches = title and any(_pdf_title_matches(title, page) for page in front)
+        if _doi_conflicts(doi, dois, title_matches):
+            raise PublicationIdentityError("PDF DOI does not match the requested publication.")
+        if not title_matches:
+            raise PublicationIdentityError("PDF front matter lacks a matching publication title or DOI.")
 
     # The reported degree cover shares the conference paper's title and first author.
     cover = _normalize(front[0])
@@ -616,8 +635,8 @@ def _pdf_identity(text, pages, expected):
         start, end = str(biblio.get('first_page')), str(biblio.get('last_page'))
         if re.fullmatch(r'[0-9]{1,7}', start) and re.fullmatch(r'[0-9]{1,7}', end):
             recorded = int(end) - int(start) + 1
-            # Accept ordinary page-layout differences between a manuscript and its typeset copy.
-            if recorded > 0 and abs(pages - recorded) >= 8 and max(pages, recorded) > 3 * min(pages, recorded):
+            # Identical page values may be an article number. Ranges allow ordinary layout differences.
+            if recorded > 1 and abs(pages - recorded) >= 8 and max(pages, recorded) > 3 * min(pages, recorded):
                 raise PublicationIdentityError(f"PDF has {pages} pages and the catalog records {recorded} pages.")
 
     authors = _catalog_authors(expected)

@@ -10,6 +10,7 @@ from .methods_automation import ROLES, sessions
 from .methods_search import routes, searches, working_file
 from .record_flow import BOUNDS, Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record, waiting
 from .report_links import Member, Report, Shared, Study, StudyLink, describe, reports as linked_reports, studies as linked_studies
+from .study_table import StudyCount
 
 
 class _PassageWarning(TypedDict, total=False):
@@ -41,7 +42,7 @@ class _ProtocolRecord(TypedDict, total=False):
     flow: Flow
     reports: dict[str, Report]
     studies: dict[str, Study]
-    study_count: 'StudyCount'
+    study_count: StudyCount
 
 
 class Appendix(_ProtocolRecord):
@@ -300,13 +301,6 @@ KINDS = {'registration': 'registration', 'protocol': 'protocol', 'interim': 'int
          'follow_up': 'follow-up', 'secondary_analysis': 'secondary analysis', 'other': 'other report'}
 
 
-class StudyCount(TypedDict):
-    count: int | None
-    included_reports: int
-    reasons: list[str]
-    uncertain: list[str]
-
-
 def study_count(appendix: Appendix) -> StudyCount:
     """Count the distinct studies behind the included reports, from the current matches and full-text decisions."""
     from .study_table import distinct
@@ -315,7 +309,7 @@ def study_count(appendix: Appendix) -> StudyCount:
     records = (appendix.get('records') or {}).get('records') or []
     included = {r['id'] for r in records if (r['full_text'] or {}).get('eligibility') in ('core', 'supporting')} if records \
         else {reference for pairs in memberships.values() for reference, _ in pairs}
-    return StudyCount(**distinct(memberships, included))
+    return distinct(memberships, included)
 
 
 def count_entry(counted: StudyCount) -> Entry:
