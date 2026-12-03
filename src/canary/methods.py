@@ -273,28 +273,14 @@ def _bound(value: int | None, partial: bool) -> str:
 
 def flow_entries(counts: Flow) -> list[Entry]:
     """Describe each stage of the record flow and each search's cut-off."""
-    found, screened, sought, assessed = counts['identification'], counts['screening'], counts['retrieval'], counts['eligibility']
+    found, screened, sought = counts['identification'], counts['screening'], counts['retrieval']
     waiting = [text for number, text in ((screened['deferred'], f"{screened['deferred']} deferred"),
                                          (screened['disagreeing'], f"{screened['disagreeing']} with disagreeing decisions")) if number]
-    excluded_by = '; '.join(f"{number} by {DECIDERS.get(key, key)}" for key, number in screened['excluded_by'].items())
-    result = [
-        entry('Identification', '\n'.join([
-            f"Matches reported by the sources: {_bound(found['matched'], found['matched_partial'])}",
-            f"Records fetched: {_bound(found['retrieved'], found['retrieved_partial'])}",
-            f"Matches never fetched: {BOUNDS[found['not_fetched_bound']].format(found['not_fetched'])}",
-            f"Duplicates removed: {_bound(found['duplicates'], found['retrieved_partial'])}",
-            f"Unique records: {_bound(found['unique'], False)}"])),
-        entry('Screening', '\n'.join([
-            f"Records screened: {screened['screened']}",
-            f"Excluded at screening: {screened['excluded']}" + (f" ({excluded_by})" if excluded_by else ''),
-            f"Awaiting screening: {screened['awaiting']}" + (f" ({_listed(waiting)})" if waiting else '')])),
-        entry('Retrieval', '\n'.join([
-            f"Reports sought: {sought['sought']}", f"Not retrieved: {sought['not_retrieved']}",
-            f"Awaiting retrieval or full-text review: {sought['awaiting']}"]
-            + ([f"Fetched without a recorded screening decision: {sought['without_decision']}"] if sought['without_decision'] else []))),
-        entry('Eligibility', '\n'.join([
-            f"Reports assessed: {assessed['assessed']}", f"Excluded after full-text review: {assessed['excluded']}",
-            f"Assessed without a decision: {assessed['undecided']}", f"Reports included: {assessed['included']}"]))]
+    result = [entry('Flow template', counts['template'])] if counts.get('template') else []
+    if counts.get('differences'):
+        result.append(entry('Not final', 'The stages disagree, so this flow is a draft:\n' + '\n'.join(counts['differences'])))
+    for stage in dict.fromkeys(row['stage'] for row in counts.get('table') or []):
+        result.append(entry(stage, '\n'.join(f"{row['label']}: {row['value']}" for row in counts['table'] if row['stage'] == stage)))
     chosen = counts['method']
     stop = chosen['interrupted'] or chosen['ended_by']
     result.append(entry('Selection method', '\n'.join(filter(None, [
@@ -936,7 +922,10 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
     match(appendix, entries)
     recount(appendix)
     if appendix.get('records'):
-        appendix['flow'] = flow(appendix.get('searches') or [], appendix['records'])
+        groups = {study['id']: {m['reference_id'] for m in study['reports']} for study in appendix['studies'].values()} \
+            if appendix.get('studies') else None
+        appendix['flow'] = flow(appendix.get('searches') or [], appendix['records'], groups,
+                                (appendix.get('study_count') or {}).get('count'))
         appendix['sections'].append(dict(title='Record flow', entries=flow_entries(appendix['flow'])))
     roles = recorded_roles(entries)
     if not roles:

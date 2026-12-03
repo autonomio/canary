@@ -709,6 +709,7 @@ th, td { padding: 8px; }
 .record-flow li > div:last-child { border-style: dashed; }
 .record-flow p { margin: 0; display: flex; justify-content: space-between; gap: .75rem; font-size: 14px; }
 .record-flow p span { color: var(--muted); }
+.record-flow-draft { margin: 0 0 .6rem; color: var(--red); }
 .record-flow p strong { color: var(--strong); font-weight: 600; font-variant-numeric: tabular-nums; }
 @container (max-width: 36rem) {
   .record-flow li { grid-template-columns: minmax(0, 1fr); gap: .3rem; }

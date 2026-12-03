@@ -363,9 +363,16 @@ current decisions disagree among those awaiting screening. `method` gives
 the selection method requested and the one the research session recorded, `ended_by` as the
 session recorded it (`complete`, `access`, `time`, `budget` or `paper_target`), any stop the
 runtime recorded (`interrupted`: `budget` or `time`) and how many usage stops the session
-resumed after (`budget_stops`). The **Record flow** section says what remained at that point. The
-dashboard draws the flow above the appendix, and the **Record flow** section states the same
-counts and each search cut-off.
+resumed after (`budget_stops`). The **Record flow** section says what remained at that point. `table` lists every stage's rows (stage, label, value and whether the row is a side box), and
+both the dashboard diagram and the **Record flow** section are drawn from it, so they agree at
+each stage. `template` names the PRISMA 2020 flow diagram used: for a new or an updated review
+with searches of databases and registers (`sources` counts each; ClinicalTrials.gov and OSF
+are registers, other sources databases). In an updated review, a run that continues an earlier
+one, `update` splits the included reports and studies into those from the earlier review and
+those newly found; the study split is null while the distinct-study count is unknown. A source
+kind is counted once any of its sources reported a match count, zero included. `differences` lists stages whose counts do not reconcile, such as more
+screening decisions than unique records; while any remain, `final` is false and the flow is
+shown as a draft.
 
 The appendix's `reports` field keeps each report Canary read apart from its database record
 and its study. For each report it gives the database record, the copy read (its address, the

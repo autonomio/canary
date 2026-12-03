@@ -581,27 +581,25 @@ test("methods search entries list their fields and fold the submitted request", 
   assert.match(html, /<p class="review-prose">Only one source: OpenAlex<\/p>/);
 });
 
-test("methods appendix draws the record flow from the saved counts", async () => {
+test("methods appendix draws the record flow from the same table as the appendix text", async () => {
   const { elements, respond, location, route } = openQuestions();
   await respond(200, { runs });
   location.hash = "#research/lake/methods";
   route();
+  const row = (stage, label, value, side = false) => ({stage, label, value, side});
   await respond(200, {question:"Lake water", sections:[], flow:{
-    identification:{matched:20, matched_partial:false, retrieved:12, retrieved_partial:true, not_fetched:8, not_fetched_bound:"upper", duplicates:2, unique:10},
-    screening:{screened:9, excluded:5, excluded_by:{person:3, software:2}, awaiting:1, deferred:0, disagreeing:1},
-    retrieval:{sought:4, not_retrieved:1, awaiting:0, without_decision:1},
-    eligibility:{assessed:3, excluded:1, undecided:0, included:2},
-    studies:{core:1, core_reports:1, background:1, background_reports:1}, cutoffs:[]}}, "/api/runs/lake/prisma/methods");
+    template:"PRISMA 2020 flow diagram for updated reviews which included searches of databases and registers only",
+    differences:["10 records were screened or await screening, but 11 unique records were fetched."],
+    table:[row("Identification", "Records fetched", "at least 12"), row("Identification", "Matches never fetched", "at most 8", true),
+      row("Screening", "Excluded at screening", "5 (3 by people; 2 by software alone)", true),
+      row("Included", "Newly found studies", "1")]}}, "/api/runs/lake/prisma/methods");
   const html = elements.get("checklist-content").innerHTML;
   assert.match(html, /<section class="record-flow" aria-label="Record flow">/);
-  assert.match(html, /Records fetched<\/span> <strong>at least 12<\/strong>/);
-  assert.match(html, /Never fetched<\/span> <strong>at most 8<\/strong>/);
-  assert.match(html, /Duplicates removed<\/span> <strong>at least 2<\/strong>/);
-  assert.match(html, /Excluded<\/span> <strong>5 \(3 by people, 2 by software alone\)<\/strong>/);
-  assert.match(html, /Awaiting screening<\/span> <strong>1<\/strong>/);
-  assert.match(html, /With disagreeing decisions<\/span> <strong>1<\/strong>/);
-  assert.match(html, /Fetched without a screening decision<\/span> <strong>1<\/strong>/);
-  assert.doesNotMatch(html, /Assessed without a decision/);
+  assert.match(html, /flow diagram for updated reviews/);
+  assert.match(html, /role="status">Draft: 10 records were screened or await screening, but 11 unique records were fetched.<\/p>/);
+  assert.match(html, /<h4>Identification<\/h4><div><p><span>Records fetched<\/span> <strong>at least 12<\/strong><\/p><\/div><div><p><span>Matches never fetched<\/span> <strong>at most 8<\/strong>/);
+  assert.match(html, /Excluded at screening<\/span> <strong>5 \(3 by people; 2 by software alone\)<\/strong>/);
+  assert.match(html, /Newly found studies<\/span> <strong>1<\/strong>/);
 });
 
 test("methods appendix without a saved flow draws no diagram", async () => {

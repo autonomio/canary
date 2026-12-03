@@ -90,7 +90,16 @@ class Method(TypedDict):
     budget_stops: int
 
 
-class Ledger(TypedDict):
+class Previous(TypedDict):
+    reports: list[str]
+    studies: list[str]
+
+
+class _Earlier(TypedDict, total=False):
+    previous: Previous | None
+
+
+class Ledger(_Earlier):
     retrieved: int | None
     retrieved_partial: bool
     unique: int | None
@@ -248,7 +257,8 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
                               retrieval=retrieval, full_text=full_text))
     unscreened = [i for i in identifiers if i not in touched]
     return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=len(identifiers) if identifiers else None,
-                  records=records, unscreened=unscreened, method=method(workspace, selection), **outcomes(records))
+                  records=records, unscreened=unscreened, method=method(workspace, selection), previous=previous(workspace),
+                  **outcomes(records))
 
 
 class Outcomes(TypedDict):
@@ -349,6 +359,20 @@ class Cutoff(TypedDict):
     ended: str
 
 
+class Row(TypedDict):
+    stage: str
+    label: str
+    value: str
+    side: bool
+
+
+class Update(TypedDict):
+    earlier_reports: int
+    new_reports: int
+    earlier_studies: int | None
+    new_studies: int | None
+
+
 class Flow(TypedDict):
     identification: Identification
     screening: Screened
@@ -357,6 +381,91 @@ class Flow(TypedDict):
     studies: Studies
     cutoffs: list[Cutoff]
     method: Method
+    template: str
+    sources: dict[str, int | None]
+    update: Update | None
+    table: list[Row]
+    differences: list[str]
+    final: bool
+
+
+REGISTERS = ('clinicaltrials', 'osf')
+TEMPLATES = {'new': 'PRISMA 2020 flow diagram for new reviews which included searches of databases and registers only',
+             'updated': 'PRISMA 2020 flow diagram for updated reviews which included searches of databases and registers only'}
+DECIDERS = {'person': 'people', 'software': 'software alone', 'session': 'the research session'}
+BOUNDS = {'exact': '{}', 'lower': 'at least {}', 'upper': 'at most {}', 'unknown': 'not known'}
+
+
+def _value(number: int | None, partial: bool = False) -> str:
+    return 'not known' if number is None else f'at least {number}' if partial else str(number)
+
+
+def previous(workspace: Path | None) -> Previous | None:
+    """The reports and studies an earlier review included, when this run continues that review."""
+    from .coverage_runtime import read
+    if workspace is None:
+        return None
+    try:
+        run = read(Path(workspace) / 'run.json', {})
+        state = read(working_file(workspace, 'research-state.json') or Path(workspace) / 'research-state.json', {})
+    except (OSError, ValueError):
+        return None
+    if not isinstance(run, dict) or not (run.get('research_state') or {}).get('continue_research') or not isinstance(state, dict):
+        return None
+    rows = [r for r in _dicts(state.get('reviewed_papers')) if r.get('eligibility') in ('core', 'supporting')]
+    return Previous(reports=sorted({r['work_id'] for r in rows if isinstance(r.get('work_id'), str)}),
+                    studies=sorted({s for r in rows for s in r.get('related_study_ids') or [] if isinstance(s, str)}))
+
+
+def _table(counts: Flow, groups: dict[str, set[str]] | None, distinct: int | None) -> tuple[list[Row], list[str]]:
+    found, screened, sought, read, studies = (counts['identification'], counts['screening'], counts['retrieval'],
+                                             counts['eligibility'], counts['studies'])
+    rows: list[Row] = []
+
+    def add(stage: str, label: str, value: str, side: bool = False) -> None:
+        rows.append(Row(stage=stage, label=label, value=value, side=side))
+    add('Identification', 'Matches reported by the sources', _value(found['matched'], found['matched_partial']))
+    for name, number in counts['sources'].items():
+        if number is not None:
+            add('Identification', f'From {name}', str(number))
+    add('Identification', 'Records fetched', _value(found['retrieved'], found['retrieved_partial']))
+    add('Identification', 'Matches never fetched', BOUNDS[found['not_fetched_bound']].format(found['not_fetched']), True)
+    add('Identification', 'Duplicates removed', _value(found['duplicates'], found['retrieved_partial']), True)
+    add('Identification', 'Unique records', _value(found['unique']))
+    by = '; '.join(f"{n} by {DECIDERS.get(k, k)}" for k, n in screened['excluded_by'].items())
+    waiting = [text for number, text in ((screened['deferred'], f"{screened['deferred']} deferred"),
+                                         (screened['disagreeing'], f"{screened['disagreeing']} with disagreeing decisions")) if number]
+    add('Screening', 'Records screened', str(screened['screened']))
+    add('Screening', 'Excluded at screening', str(screened['excluded']) + (f' ({by})' if by else ''), True)
+    add('Screening', 'Awaiting screening', str(screened['awaiting']) + (
+        ' (' + (waiting[0] if len(waiting) == 1 else ' and '.join(waiting)) + ')' if waiting else ''), True)
+    add('Retrieval', 'Reports sought', str(sought['sought']))
+    add('Retrieval', 'Not retrieved', str(sought['not_retrieved']), True)
+    add('Retrieval', 'Awaiting retrieval or full-text review', str(sought['awaiting']), True)
+    if sought['without_decision']:
+        add('Retrieval', 'Fetched without a recorded screening decision', str(sought['without_decision']), True)
+    add('Eligibility', 'Reports assessed', str(read['assessed']))
+    add('Eligibility', 'Excluded after full-text review', str(read['excluded']), True)
+    add('Eligibility', 'Assessed without a decision', str(read['undecided']), True)
+    add('Included', 'Reports included', str(read['included']))
+    add('Included', 'Distinct studies', _value(distinct) if groups is not None else
+        f"{studies['core'] + studies['background']} ({studies['core']} core evidence, {studies['background']} background)")
+    update = counts['update']
+    if update is not None:
+        add('Included', 'Reports from the earlier review', str(update['earlier_reports']))
+        add('Included', 'Newly found reports', str(update['new_reports']))
+        add('Included', 'Studies from the earlier review', _value(update['earlier_studies']))
+        add('Included', 'Newly found studies', _value(update['new_studies']))
+    differences = []
+    if found['unique'] is not None and screened['screened'] + screened['awaiting'] != found['unique']:
+        differences.append(f"{screened['screened'] + screened['awaiting']} records were screened or await screening, "
+                           f"but {found['unique']} unique records were fetched.")
+    if read['included'] > sought['sought']:
+        differences.append(f"{read['included']} reports were included, but only {sought['sought']} were sought.")
+    if read['assessed'] != read['excluded'] + read['undecided'] + read['included']:
+        differences.append(f"{read['assessed']} reports were assessed, but the eligibility outcomes add up to "
+                           f"{read['excluded'] + read['undecided'] + read['included']}.")
+    return rows, differences
 
 
 def _decision(record: Record) -> str | None:
@@ -373,8 +482,11 @@ def _decider(record: Record) -> str:
     return 'software' if (record['screening'] or {}).get('decided_by') == 'software_only' else 'session'
 
 
-def flow(searches: list[dict], accounted: Ledger) -> Flow:
-    """Count records at each stage from saved searches and decisions, without contacting any source."""
+def flow(searches: list[dict], accounted: Ledger, groups: dict[str, set[str]] | None = None, distinct: int | None = None) -> Flow:
+    """Count records at each stage from saved searches and decisions, without contacting any source.
+
+    groups maps each study to its reports; with it, the included stage counts distinct studies and an
+    updated review splits them into earlier and newly found, unknown while the distinct count is unknown."""
     attempted = [row for row in searches if row.get('attempted')]
     matches: dict[tuple, list[int]] = {}
     for row in attempted:
@@ -412,7 +524,7 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
     lower, upper = len(known) < len(matches), accounted['retrieved_partial']
     bound = ('unknown' if matched is None or retrieved is None or (lower and upper)
              else 'lower' if lower else 'upper' if upper else 'exact')
-    return Flow(
+    result = Flow(
         identification=Identification(
             matched=matched, matched_partial=lower, retrieved=retrieved,
             retrieved_partial=accounted['retrieved_partial'],
@@ -427,7 +539,29 @@ def flow(searches: list[dict], accounted: Ledger) -> Flow:
         cutoffs=[Cutoff(query_id=row['query_id'], source=row['source'], search=row['search'], round=row.get('round'),
                         last_search=row.get('last_search'), page_limit=row.get('page_limit'),
                         ended=row.get('ended') or 'No stopping reason was recorded.') for row in attempted],
-        method=accounted.get('method') or method(None, {}))
+        method=accounted.get('method') or method(None, {}), template='', sources={}, update=None, table=[],
+        differences=[], final=False)
+    by_kind: dict[str, dict[tuple, list[int]]] = {'databases': {}, 'registers': {}}
+    for row in attempted:
+        kind = 'registers' if row['source'] in REGISTERS else 'databases'
+        by_kind[kind].setdefault((row['query_id'], row['source']), []).extend(
+            [row['matched']] if type(row.get('matched')) is int else [])
+    result['sources'] = {kind: sum(max(v) for v in found.values() if v) if any(found.values()) else None
+                         for kind, found in by_kind.items()}
+    earlier = accounted.get('previous')
+    if earlier is not None:
+        chosen = {r['id'] for r in accounted['records'] if (r['full_text'] or {}).get('eligibility') in ('core', 'supporting')}
+        old = chosen & set(earlier['reports'])
+        holding = {study for study, members in (groups or {}).items() if members & chosen}
+        prior = {study for study in holding if groups[study] & old or study in earlier['studies']}
+        settled = groups is not None and distinct is not None
+        result['update'] = Update(earlier_reports=len(old), new_reports=len(chosen - old),
+                                  earlier_studies=len(prior) if settled else None,
+                                  new_studies=len(holding - prior) if settled else None)
+    result['template'] = TEMPLATES['updated' if earlier is not None else 'new']
+    result['table'], result['differences'] = _table(result, groups, distinct)
+    result['final'] = not result['differences']
+    return result
 
 
 STOPS = ('access', 'time', 'budget')
