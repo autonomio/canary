@@ -287,3 +287,12 @@ def test_a_setting_recorded_by_several_study_results_is_listed_once():
                                                   '/answer/study_results/1/fields/setup/value', 'p2']
     main = next(i for i in prisma.report({'answer': graph}, EDITION)['items'] if i['id'] == '17')['elements'][1]
     assert [p['text'] for p in main['passages']] == ['Female cyclists on a cycle ergometer.', 'Trained men in the heat.']
+
+
+def test_a_primary_analysis_without_numbers_reads_as_no_summary_estimate():
+    for broken in (None, 'about -0.4', float('nan')):
+        analysis = {'model': 'dersimonian_laird_random', 'primary': True, 'estimate': broken, 'lower': -0.7, 'upper': -0.1}
+        graph = {'syntheses': [synthesis('Caffeine vs placebo', 'statistical', [analysis])]}
+        result = prisma.report({'answer': graph}, EDITION)
+        assert texts(result, 'abstract-8', 3) == ['Sprint time · Caffeine vs placebo: no summary estimate was recorded.']
+        assert statuses(result, 'abstract-8')[2] == 'missing'

@@ -1,4 +1,5 @@
 """PRISMA 2020 for Abstracts answers and the availability statement, read from the saved review and its methods appendix."""
+import math
 from typing import TypedDict
 
 from .disclosures import FIELDS, MATERIALS, Disclosure, public_link, statement_lines
@@ -122,9 +123,13 @@ def _name(synthesis: dict) -> str:
     return ' · '.join(_texts([synthesis.get('outcome'), synthesis.get('comparison')])) or str(synthesis.get('id') or 'Synthesis')
 
 
+def _number(value: object) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
 def _primary(synthesis: dict) -> dict | None:
     analyses = _rows((synthesis.get('statistics') or {}).get('analyses'))
-    return next((a for a in analyses if a.get('primary') is True), None)
+    return next((a for a in analyses if a.get('primary') is True and all(_number(a.get(k)) for k in ('estimate', 'lower', 'upper'))), None)
 
 
 def syntheses(view: dict) -> dict[str, Answer]:
