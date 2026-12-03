@@ -348,3 +348,31 @@ def test_an_unstarted_query_keeps_the_source_its_plan_names():
     assert [(q['query_id'], q['source']) for q in planned['queries']] == [('q1', 'openalex'), ('q2', 'clinicaltrials')]
     assert prisma_abstract.unfinished(dict(planned=planned, flow={'identification': {'unique': 1}}))[0] == (
         'Search q2 on ClinicalTrials.gov is unfinished: it has not started.')
+
+
+def test_other_units_are_not_reported_as_participants():
+    studies = [{'id': 's1', 'subject': 'specimens', 'subject_count': 12}]
+    record = appendix(study_count=dict(count=1, included_reports=1, reasons=[], uncertain=[]), studies={'s1': {}})
+    graph = {'studies': studies, 'study_results': [{'id': 'r1', 'study_id': 's1'}],
+             'syntheses': [synthesis('Polymer A vs B', 'narrative')]}
+    graph['syntheses'][0]['study_result_ids'] = ['r1']
+    result = prisma.report({'answer': graph}, EDITION, record)
+    assert statuses(result, 'abstract-7')[1] == 'missing' and result['counts'][-1]['value'] is None
+    assert texts(result, 'abstract-7', 2) == ['No participant total: no included study records participants.\n'
+                                              'Other units counted, not participants: 12 specimens across 1 study.']
+    assert texts(result, 'abstract-8', 2) == ['Sprint time · Polymer A vs B: 1 study, participant total unknown. '
+                                              'Its studies count specimens, not participants.']
+    studies.append({'id': 's2', 'subject': 'participants', 'subject_count': 30})
+    record.update(study_count=dict(count=2, included_reports=2, reasons=[], uncertain=[]), studies={'s1': {}, 's2': {}})
+    mixed = prisma.report({'answer': graph}, EDITION, record)
+    assert texts(mixed, 'abstract-7', 2) == ['30 participants across 1 study.\n'
+                                             'Other units counted, not participants: 12 specimens across 1 study.']
+    assert statuses(mixed, 'abstract-7')[1] == 'complete' and mixed['counts'][-1]['value'] == 30
+    graph['study_results'].append({'id': 'r2', 'study_id': 's2'})
+    graph['syntheses'][0]['study_result_ids'] = ['r1', 'r2']
+    assert texts(prisma.report({'answer': graph}, EDITION, record), 'abstract-8', 2) == [
+        'Sprint time · Polymer A vs B: 2 studies, 30 participants.']
+    studies.append({'id': 's3', 'subject': None, 'subject_count': 5})
+    record.update(study_count=dict(count=3, included_reports=3, reasons=[], uncertain=[]), studies={'s1': {}, 's2': {}, 's3': {}})
+    unknown = prisma.report({'answer': graph}, EDITION, record)
+    assert statuses(unknown, 'abstract-7')[1] == 'missing' and unknown['counts'][-1]['value'] is None

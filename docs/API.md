@@ -355,7 +355,9 @@ their figures agree with it:
 A total the record cannot settle stays open: when the distinct-study count is unknown, the
 included studies and participants stay missing and the answer gives the reviewed paper count,
 which is not a study count. The participant total also stays missing when a counted study, such as
-one a reviewer split into its own study, has no subject total in the review. A statistical synthesis without a primary analysis says that no
+one a reviewer split into its own study, has no subject total in the review. Studies that count
+specimens, experiments, datasets or other units are listed apart as other units, never as
+participants; a study with no recorded kind of subject leaves the participant total open. A statistical synthesis without a primary analysis says that no
 summary estimate was recorded. When no synthesis combined results statistically, the
 meta-analysis element is inapplicable. An unanswered funding or registration disclosure is
 shown as such. Items 5 and 10 rely on author answers.

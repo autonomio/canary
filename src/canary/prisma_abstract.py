@@ -85,7 +85,8 @@ def totals(view: dict, appendix: dict) -> dict:
     kept = appendix.get('studies')
     unrecorded = sorted(set(kept) - {str(s.get('id')) for s in recorded}) if studies and isinstance(kept, dict) else []
     subjects = summary(recorded)['subjects'] if studies is not None else []
-    participants = next((s['total'] for s in subjects if s['subject'] == 'participants' and len(subjects) == 1), None)
+    participants = None if any(s['subject'] is None for s in subjects) else next(
+        (s['total'] for s in subjects if s['subject'] == 'participants'), None)
     return dict(studies=studies, reports=reports, papers=papers, reasons=list((counted or {}).get('reasons') or []),
                 subjects=subjects, unrecorded=unrecorded, participants=None if unrecorded else participants)
 
@@ -112,10 +113,17 @@ def included(view: dict, appendix: dict) -> dict[str, Answer]:
     if not known['subjects']:
         return {'abstract-7:1': study, 'abstract-7:2': ('missing', [_passage('\n'.join(['No study records a subject total.', *missing]),
                                                                             '/answer/studies')])}
-    lines = [f"{_plural(s['total'], s['subject'] or 'subject', s['subject'] or 'subjects')} across "
-             f"{_plural(s['studies'], 'study', 'studies')}." if s['total'] is not None
-             else f"Total {s['subject'] or 'subjects'} unknown across {_plural(s['studies'], 'study', 'studies')}." for s in known['subjects']]
-    lines.extend(reason for s in known['subjects'] for reason in s['reasons'])
+    def counted(s: dict) -> str:
+        return (f"{_plural(s['total'], s['subject'] or 'subject', s['subject'] or 'subjects')} across {_plural(s['studies'], 'study', 'studies')}"
+                if s['total'] is not None else
+                f"{s['subject'] or 'subjects'} not totalled across {_plural(s['studies'], 'study', 'studies')}")
+
+    people = [s for s in known['subjects'] if s['subject'] in ('participants', None)]
+    others = [s for s in known['subjects'] if s['subject'] not in ('participants', None)]
+    lines = [counted(s) + '.' for s in people] or ['No participant total: no included study records participants.']
+    lines.extend(reason for s in people for reason in s['reasons'])
+    if others:
+        lines.append('Other units counted, not participants: ' + '; '.join(counted(s) for s in others) + '.')
     lines.extend(missing)
     status = 'complete' if known['participants'] is not None else 'missing'
     return {'abstract-7:1': study, 'abstract-7:2': (status, [_passage('\n'.join(lines), '/answer/studies')])}
@@ -153,10 +161,14 @@ def syntheses(view: dict) -> dict[str, Answer]:
         studies = sorted({str(results[r]['study_id']) for r in _texts(synthesis.get('study_result_ids'))
                           if r in results and results[r].get('study_id')})
         subjects = summary([s for s in recorded_studies if str(s.get('id')) in studies])['subjects'] if studies else []
-        people = subjects[0]['total'] if len(subjects) == 1 and subjects[0]['subject'] == 'participants' else None
+        people = None if any(subject['subject'] is None for subject in subjects) else next(
+            (subject['total'] for subject in subjects if subject['subject'] == 'participants'), None)
         missing = [s for s in studies if s not in {str(r.get('id')) for r in recorded_studies}]
         people = None if missing else people
-        why = [reason for subject in subjects for reason in subject['reasons']] + [f'Study {s} is not recorded.' for s in missing]
+        kinds = [subject['subject'] for subject in subjects if subject['subject'] not in ('participants', None)]
+        why = [reason for subject in subjects if subject['subject'] in ('participants', None) for reason in subject['reasons']]
+        why += [f'Study {s} is not recorded.' for s in missing]
+        why += [f"Its studies count {' and '.join(kinds)}, not participants."] if kinds else []
         counts.append((people is not None, _passage(f"{name}: {_plural(len(studies), 'study', 'studies')}, " + (
             _plural(people, 'participant', 'participants') + '.' if people is not None else
             'participant total unknown.' + ''.join(' ' + reason for reason in why)), path + '/study_result_ids')))
