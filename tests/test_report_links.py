@@ -97,7 +97,8 @@ def test_each_study_gives_the_evidence_for_its_reports_and_shared_subjects_apart
     study = entries_of(appendix)['S1 · study']
     assert study['text'].splitlines() == ['Lee 2020 trial', 'Report W1 (primary report): match confirmed. Same registration number.',
                                           'Report NCT01234567 (registration): match confirmed. Registration.']
-    assert [p['text'] for p in study['passages']] == ['Caffeine raised power.']
+    assert [(p['text'], p['document']) for p in study['passages']] == [(
+        'Caffeine raised power.', 'W1, accepted manuscript in Europe PMC, read from www.ebi.ac.uk/europepmc/webservices/rest/PMC123/fullTextXML')]
     shared = entries_of(appendix)['S1 · shares participants with S2']
     assert shared['text'] == 'Status: uncertain. Same clinic and recruitment years.'
     assert appendix['studies']['S2']['reports'][0]['kind'] == 'follow_up'

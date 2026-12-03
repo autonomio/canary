@@ -337,7 +337,14 @@ def recount(appendix: Appendix) -> None:
                                   *(e for e in section['entries'] if e['label'] != 'Distinct studies')]
 
 
-def study_entries(studies: dict[str, Study]) -> list[Entry]:
+def _quoted(quotes: list, read: Report | None) -> list[Passage]:
+    passages = [Passage(source=q['source'], text=q['text']) for q in quotes]
+    for passage in passages if read is not None else []:
+        passage['document'] = describe(read['copy'])
+    return passages
+
+
+def study_entries(studies: dict[str, Study], linked: dict[str, Report] | None = None) -> list[Entry]:
     """Give the evidence for each report matched to a study, apart from what studies share with each other."""
     result = []
     for study in studies.values():
@@ -346,7 +353,7 @@ def study_entries(studies: dict[str, Study]) -> list[Entry]:
                      + (f". {m['basis']}" if m['basis'] else '') for m in study['reports'])
         lines.extend(study['resolutions'])
         result.append(entry(f"{study['id']} · study", '\n'.join(lines) or 'No report is linked to this study.',
-                            [Passage(source=q['source'], text=q['text']) for m in study['reports'] for q in m['passages']]))
+                            [p for m in study['reports'] for p in _quoted(m['passages'], (linked or {}).get(m['reference_id']))]))
         result.extend(entry(f"{study['id']} · shares {link['shares'] or 'subjects'} with {link['study_id']}",
                             f"Status: {link['status'] or 'not stated'}" + (f". {link['basis']}" if link['basis'] else ''),
                             [Passage(source=q['source'], text=q['text']) for q in link['passages']])
@@ -375,7 +382,7 @@ def report_entries(linked: dict[str, Report], studies: dict[str, Study] | None =
     if registered:
         ongoing = [i for i in registered if linked[i]['ongoing']]
         result.insert(0, entry('Ongoing registry studies', ', '.join(ongoing) + '.' if ongoing else 'None of the registry records reported a study still under way.'))
-    return result + study_entries(studies or {})
+    return result + study_entries(studies or {}, linked)
 
 
 def claim_entries(graph: dict, linked: dict[str, Report] | None = None) -> list[Entry]:

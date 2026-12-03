@@ -581,6 +581,21 @@ test("methods search entries list their fields and fold the submitted request", 
   assert.match(html, /<p class="review-prose">Only one source: OpenAlex<\/p>/);
 });
 
+test("methods report and study entries fold file hashes and lay out a one-report study as a field", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/methods";
+  route();
+  const hash = "6580e518b7dcd23d03ca47310bf6bdcc4dee7bf8525b3b2ed8699a79b9d1d007";
+  await respond(200, {question:"Lake water", sections:[{title:"Reports and studies", entries:[
+    {label:"W1 · report read", text:`Database record: https://openalex.org/W1\nFile SHA-256: ${hash}`},
+    {label:"S2 · study", text:"Ortiz 2021 sprint study\nReport W3 (primary report): match confirmed. Single report."}]}]},
+    "/api/runs/lake/prisma/methods");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, new RegExp(`<dt>File SHA-256</dt><dd><details class="methods-url"><summary>6580e518b7dc…</summary><code>${hash}</code></details></dd>`));
+  assert.match(html, /<p class="review-prose">Ortiz 2021 sprint study<\/p><dl class="study-fields methods-fields"><dt>Report W3 \(primary report\)<\/dt><dd>match confirmed. Single report.<\/dd><\/dl>/);
+});
+
 test("methods appendix draws the record flow from the same table as the appendix text", async () => {
   const { elements, respond, location, route } = openQuestions();
   await respond(200, { runs });

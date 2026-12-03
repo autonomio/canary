@@ -2064,13 +2064,16 @@
         } catch {
           address = null;
         }
+        if (/^[0-9a-f]{64}$/.test(value))
+          return `<details class="methods-url"><summary>${esc(value.slice(0, 12))}…</summary><code>${esc(value)}</code></details>`;
         if (!address) return methodsStampHtml(value);
         return `<details class="methods-url"><summary>${esc(address.host + address.pathname)}</summary><code>${esc(value)}</code></details>`;
       }
 
       function methodsTextHtml(text) {
         const lines = String(text ?? "").split("\n").filter(line => line.trim());
-        if (lines.filter(line => METHODS_FIELD.test(line)).length < 2)
+        const fieldCount = lines.filter(line => METHODS_FIELD.test(line)).length;
+        if (fieldCount < 2 && (fieldCount === 0 || fieldCount === lines.length))
           return lines.map(line => `<p class="review-prose">${methodsStampHtml(line)}</p>`).join("");
         const html = [];
         let fields = [];
