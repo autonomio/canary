@@ -69,11 +69,11 @@ def screening_run(tmp_path, name='screen', **settings):
     return bundle
 
 
-def extraction_run(tmp_path, **settings):
+def extraction_run(tmp_path, outcome='Mortality', **settings):
     bundle = receipts(tmp_path / 'extract', **settings)
     (bundle / 'answer.json').write_text(json.dumps({
         'references': [{'id': 'R1', 'paper': {'url': 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC1/'}}],
-        'protocol_outcomes': [{'id': 'O1', 'name': 'Mortality'}],
+        'protocol_outcomes': [{'id': 'O1', 'name': outcome}],
         'studies': [{'id': 'S1', 'groups': [{'id': 'G1', 'description': {'value': 'Drug A', 'paragraph_ids': []}},
                                             {'id': 'G2', 'description': {'value': 'Placebo', 'paragraph_ids': []}}]}],
         'study_results': [{'id': 'SR1', 'study_id': 'S1', 'reference_ids': ['R1'], 'outcome': {'id': 'O1'},
@@ -106,11 +106,13 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
     assert (saved['extraction']['on_papers_read'], saved['extraction']['results']['matched']['total']) == (2, 2)
     assert saved['outside_reference'] == [{'review': 'Held_2021', 'mode': 'coverage-guided', 'retained': ['w9']}]
     assert saved['resolutions'] == [] and saved['unresolved'] == [
-        {'kind': 'unmatched_result', 'reference_id': 2, 'paper': 'pmc2', 'outcome': 'Mortality', 'reason': 'paper'}]
+        {'kind': 'unmatched_result', 'reference_id': 2, 'paper': 'pmc2', 'outcome': 'Mortality', 'intervention': 'Drug A',
+         'comparator': 'Placebo', 'reason': 'paper'}]
     assert saved['limits'] == [
         'Unit is not evaluated: The reference records no units.',
         'Time point is not evaluated: The reference records no time point.',
         "Standard deviations are not evaluated: Canary's study table records one value and one denominator per group.",
+        'Extraction names are matched exactly; differently worded outcomes and groups count as unmatched.',
         'Retrieval for Held_2021 is pending: The reference review has no documented search end date in this freeze.',
         'The comparison of selection modes for Held_2021 is pending: Screen-all selection has not been scored on this review.',
         "Held_2021's included studies are public from 2021-03-10, when the review was published.",
@@ -120,6 +122,39 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
     with pytest.raises(FileExistsError):
         results.record(folder, roots, [{'bundle': screening_run(tmp_path), 'kind': 'screening', 'review': 'Held_2021'},
                                        {'bundle': extraction_run(tmp_path), 'kind': 'extraction'}], now=NOW)
+
+
+def test_differently_worded_names_are_paired_by_the_frozen_model_without_values(tmp_path, frozen):
+    _, roots = frozen
+    folder = tmp_path / 'matched'
+    evaluation.freeze(folder, 'reported', ['Held_2021'], roots, matcher={'model': 'judge-model', 'effort': 'high'}, now=NOW)
+    asked = []
+
+    def runner(prompt, schema, matcher):
+        asked.append((prompt, matcher))
+        return {'pairings': [{'reference_id': 1, 'study_result_id': 'SR1', 'intervention_group_id': 'G1',
+                              'comparator_group_id': 'G2', 'reason': 'Death is mortality.'}]}
+    saved = results.record(folder, roots, [{'bundle': extraction_run(tmp_path, outcome='Death'), 'kind': 'extraction'}],
+                           now=NOW, runner=runner)
+    prompt, matcher = asked[0]
+    assert len(asked) == 1 and matcher == {'model': 'judge-model', 'effort': 'high'}
+    assert '"Death"' in prompt and '"Mortality"' in prompt and '"value"' not in prompt and '"denominator"' not in prompt
+    extraction = saved['extraction']
+    assert extraction['results']['matched_by'] == {'name': 0, 'judge': 1}
+    assert extraction['judged'] == [{'reference_id': 1, 'study_result_id': 'SR1', 'intervention_group_id': 'G1',
+                                     'comparator_group_id': 'G2', 'reason': 'Death is mortality.', 'paper': 'pmc1', 'accepted': True,
+                                     'reference': {'outcome': 'Mortality', 'intervention': 'Drug A', 'comparator': 'Placebo'},
+                                     'canary': {'outcome': 'Death', 'intervention': 'Drug A', 'comparator': 'Placebo'}}]
+    assert extraction['matcher'] == {'model': 'judge-model', 'effort': 'high', 'prompt_sha256': results.digest(results.evaluation_matching.PROMPT),
+                                     'schema_sha256': results.digest(results.evaluation_matching.SCHEMA), 'requests': 1}
+    assert extraction['fields']['events']['agree'] == 1
+    assert not any(line.startswith('Extraction names are matched exactly') for line in saved['limits'])
+
+
+def test_a_matcher_needs_a_model_and_an_effort(tmp_path, frozen):
+    _, roots = frozen
+    with pytest.raises(ValueError, match='model and a reasoning effort'):
+        evaluation.freeze(tmp_path / 'bad', 'reported', ['Held_2021'], roots, matcher={'model': 'judge-model'}, now=NOW)
 
 
 def test_runs_with_different_configurations_or_missing_settings_are_refused(tmp_path, frozen):

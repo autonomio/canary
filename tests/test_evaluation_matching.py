@@ -1,0 +1,49 @@
+import json
+
+import jsonschema
+
+from canary import evaluation_matching as matching
+
+RESULTS = [{'id': 'SR1', 'papers': ['pmc1'], 'outcome': 'Death', 'unit': None, 'time_point': '30 days',
+            'groups': [{'group_id': 'G1', 'name': 'Drug A', 'value': '5', 'denominator': '50', 'passage_ids': ['P1']}]},
+           {'id': 'SR2', 'papers': ['pmc2'], 'outcome': 'Pain', 'unit': 'mm', 'time_point': None, 'groups': []}]
+UNMATCHED = [{'reference_id': 1, 'paper': 'pmc1', 'outcome': 'Mortality', 'intervention': 'Drug A', 'comparator': 'Placebo', 'reason': 'outcome'},
+             {'reference_id': 2, 'paper': 'pmc1', 'outcome': 'Death', 'intervention': 'Drug B', 'comparator': 'Placebo', 'reason': 'arm'},
+             {'reference_id': 3, 'paper': 'pmc3', 'outcome': 'Stroke', 'intervention': 'Drug A', 'comparator': 'Placebo', 'reason': 'paper'}]
+
+
+def test_requests_name_each_unmatched_record_with_the_results_on_its_paper_and_no_values():
+    pending = matching.requests(UNMATCHED, RESULTS)
+    assert pending == [{'paper': 'pmc1', 'canary': [{'study_result_id': 'SR1', 'outcome': 'Death', 'unit': None, 'time_point': '30 days',
+                                                     'groups': [{'group_id': 'G1', 'name': 'Drug A'}]}],
+                        'reference': [{'reference_id': 1, 'outcome': 'Mortality', 'intervention': 'Drug A', 'comparator': 'Placebo'},
+                                      {'reference_id': 2, 'outcome': 'Death', 'intervention': 'Drug B', 'comparator': 'Placebo'}]}]
+
+
+def test_every_asked_record_gets_one_pairing_and_answers_for_records_not_asked_are_dropped():
+    def runner(prompt, schema, matcher):
+        assert prompt.startswith(matching.PROMPT)
+        return {'pairings': [{'reference_id': 1, 'study_result_id': 'SR1', 'intervention_group_id': 'G1', 'comparator_group_id': 'G2',
+                              'reason': 'Death is mortality.'},
+                             {'reference_id': 1, 'study_result_id': None, 'intervention_group_id': None, 'comparator_group_id': None,
+                              'reason': 'Second answer.'},
+                             {'reference_id': 9, 'study_result_id': 'SR1', 'intervention_group_id': 'G1', 'comparator_group_id': 'G2',
+                              'reason': 'Not asked.'}, 'not a pairing']}
+    judged = matching.judge(matching.requests(UNMATCHED, RESULTS), {'model': 'm', 'effort': 'high'}, runner)
+    assert judged['pairings'] == [
+        {'reference_id': 1, 'study_result_id': 'SR1', 'intervention_group_id': 'G1', 'comparator_group_id': 'G2',
+         'reason': 'Death is mortality.', 'paper': 'pmc1'},
+        {'reference_id': 2, 'study_result_id': None, 'intervention_group_id': None, 'comparator_group_id': None,
+         'reason': 'The model returned no pairing for this record.', 'paper': 'pmc1'}]
+    assert judged['matcher']['requests'] == 1
+
+
+def test_a_reference_id_the_model_returns_as_text_keeps_its_reference_type():
+    def runner(prompt, schema, matcher):
+        answer = {'pairings': [{'reference_id': '1', 'study_result_id': 'SR1', 'intervention_group_id': 'G1',
+                                'comparator_group_id': 'G2', 'reason': 'Death is mortality.'}]}
+        jsonschema.validate(answer, schema)
+        return answer
+    judged = matching.judge(matching.requests(UNMATCHED[:1], RESULTS), {'model': 'm', 'effort': 'high'}, runner)
+    assert judged['pairings'][0]['reference_id'] == 1 and judged['pairings'][0]['study_result_id'] == 'SR1'
+    assert json.loads(json.dumps(matching.SCHEMA)) == matching.SCHEMA

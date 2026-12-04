@@ -2202,8 +2202,9 @@
           arm: "no Canary result named both arms"};
         const where = [item.review, item.kind === "unmatched_result" && item.outcome, item.kind === "unmatched_result" && reasons[item.reason],
           item.field && `field ${item.field}`, item.arm && `${item.arm} arm`].filter(Boolean).map(esc);
+        const judged = item.judged ? `<br><span class="hint">Model: ${esc(item.judged)}</span>` : "";
         const values = "reference" in item ? `<br><span class="hint">Reference ${esc(String(item.reference ?? "—"))} · Canary ${esc(String(item.canary ?? "—"))}</span>` : "";
-        return `<strong>${esc(kinds[item.kind] || item.kind)}</strong>${where.length ? ` · ${where.join(" · ")}` : ""}<br>${evaluationCase(item)}${values}`;
+        return `<strong>${esc(kinds[item.kind] || item.kind)}</strong>${where.length ? ` · ${where.join(" · ")}` : ""}<br>${evaluationCase(item)}${values}${judged}`;
       }
 
       function evaluationComparisons(result) {
@@ -2224,6 +2225,16 @@
             <dt>Conclusion</dt><dd><p>${esc(conclusion.status === "scored" ? conclusion.verdict || "" : `Pending: ${conclusion.reason || "not compared"}`)}</p>${conclusion.rule ? `<p class="hint">Rule frozen before the runs: ${esc(typeof conclusion.rule === "string" ? conclusion.rule : JSON.stringify(conclusion.rule))}</p>` : ""}</dd></dl>`;
         }).join("");
         return rows || "<p>No selection modes were compared.</p>";
+      }
+
+      function evaluationMatching(extraction) {
+        const by = extraction.results?.matched_by || {}, matcher = extraction.matcher, judged = extraction.judged || [];
+        const counts = `<p>${esc(`${by.name ?? 0} by name · ${by.judge ?? 0} paired by a language model`)}</p>`;
+        if (!matcher) return `${counts}<p class="hint">Names were matched exactly; no model paired differently worded names.</p>`;
+        const side = (names, label) => names ? `${label}: ${esc(names.outcome || "—")} (${esc(names.intervention || "—")} vs ${esc(names.comparator || "—")})` : `${label}: no result`;
+        const pairing = p => `<strong>${p.accepted ? "Used" : "Not used"}</strong> · <code>${esc(String(p.reference_id))}</code> · ${esc(p.paper || "")}<br>${side(p.reference, "Reference")}<br>${side(p.canary, "Canary")}<br><span class="hint">${esc(p.reason || "")}</span>`;
+        return `${counts}<p class="hint">${esc(`${matcher.model} · effort ${matcher.effort} · ${matcher.requests} ${matcher.requests === 1 ? "paper" : "papers"} asked`)} · prompt <code title="${esc(matcher.prompt_sha256 || "")}">${esc((matcher.prompt_sha256 || "").slice(0, 12))}</code></p>
+          ${judged.length ? `<details><summary>${esc(`${judged.length} model pairings`)}</summary>${evaluationList(judged, pairing)}</details>` : ""}`;
       }
 
       function evaluationHtml(result) {
@@ -2263,7 +2274,8 @@
         const fields = Object.entries(extraction?.fields || {});
         const extractionHtml = !extraction ? "<p>No extraction was scored.</p>"
           : `<dl class="study-fields"><dt>Reference results</dt><dd><p>${esc(`${extraction.reference_records ?? 0} in the ${extraction.split || ""} split`)}</p><p class="hint">${esc(`${extraction.on_papers_read ?? 0} on papers this run read · ${extraction.not_read ?? 0} on papers it did not read, not scored`)}</p></dd>
-            <dt>Matched results</dt><dd><p>${esc(evaluationRate(extraction.results?.matched))}</p><p class="hint">${esc(extraction.results?.denominator || "")}</p></dd></dl>
+            <dt>Matched results</dt><dd><p>${esc(evaluationRate(extraction.results?.matched))}</p><p class="hint">${esc(extraction.results?.denominator || "")}</p></dd>
+            <dt>Matched by</dt><dd>${evaluationMatching(extraction)}</dd></dl>
             ${fields.length ? `<div class="table-wrap"><table class="run-log"><thead><tr><th scope="col">Field</th><th scope="col">Agree</th><th scope="col">Wrong</th><th scope="col">Missing</th><th scope="col">Reference empty</th></tr></thead><tbody>${fields.map(([name, f]) => `<tr><th scope="row">${esc(name.replaceAll("_", " "))}</th><td>${f.agree}</td><td>${f.wrong}</td><td>${f.missing}</td><td>${f.reference_empty}</td></tr>`).join("")}</tbody></table></div>` : "<p>No fields were compared.</p>"}`;
         const errors = evaluationList(result.disagreements || [], evaluationIssue);
         const unresolved = evaluationList(result.unresolved || [], evaluationIssue);

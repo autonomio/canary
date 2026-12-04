@@ -6,7 +6,7 @@ from importlib.resources import files
 import json
 from pathlib import Path
 
-from . import compact_bundle
+from . import compact_bundle, evaluation_matching
 from .evaluation import read_freeze
 from .evaluation_extraction import papers_read, run_results, score as extraction_score
 from .evaluation_screening import compare, run_record, score as screening_score
@@ -77,13 +77,15 @@ def inputs(bundle: str | Path) -> dict:
             'research': kept(research, 'compile-report.json')}
 
 
-def _limits(record: dict, screening: list[dict], comparisons: dict) -> list[str]:
+def _limits(record: dict, screening: list[dict], comparisons: dict, extraction: dict | None) -> list[str]:
     found = []
     if record['purpose'] == 'development':
         found.append('Development evaluation on the development review and split; it is not a reported result.')
     for name, reason in next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction').get('fields', {}).get('unevaluated', {}).items():
         found.append(f'{name.replace("_", " ").capitalize()} is not evaluated: {reason}')
     found.append("Standard deviations are not evaluated: Canary's study table records one value and one denominator per group.")
+    if extraction is not None and not record.get('matcher'):
+        found.append('Extraction names are matched exactly; differently worded outcomes and groups count as unmatched.')
     for score in screening:
         if score['retrieval']['status'] == 'pending':
             found.append(f"Retrieval for {score['review']} is pending: {score['retrieval']['reason']}")
@@ -102,8 +104,10 @@ def _limits(record: dict, screening: list[dict], comparisons: dict) -> list[str]
     return found
 
 
-def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *, now: datetime | None = None) -> dict:
-    """Score each run against the frozen evaluation and save the result once under its content identifier."""
+def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *, now: datetime | None = None,
+           runner: evaluation_matching.Runner | None = None) -> dict:
+    """Score each run against the frozen evaluation and save the result once under its content identifier, pairing
+    differently worded extraction names with the language model the evaluation froze."""
     frozen = read_freeze(folder)
     if not runs:
         raise ValueError('No runs to score')
@@ -122,7 +126,13 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
         elif run['kind'] == 'extraction':
             if extraction is not None:
                 raise ValueError('Only one extraction run can be scored per result')
-            extraction = extraction_score(folder, roots, run_results(run['bundle']), papers_read=papers_read(run['bundle']))
+            results, read = run_results(run['bundle']), papers_read(run['bundle'])
+            extraction = extraction_score(folder, roots, results, papers_read=read)
+            if frozen.get('matcher'):
+                pending = evaluation_matching.requests(extraction['results']['unmatched'], results)
+                judged = evaluation_matching.judge(pending, frozen['matcher'], runner)
+                extraction = dict(extraction_score(folder, roots, results, papers_read=read, judged=judged['pairings']),
+                                  matcher=judged['matcher'])
         else:
             raise ValueError(f"Unknown run kind: {run['kind']}")
     comparisons = {key: compare(frozen, [s for s in screening if s['review'] == key]) for key in sorted({s['review'] for s in screening})}
@@ -144,7 +154,7 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
               'screening': screening, 'comparisons': comparisons, 'extraction': extraction,
               'disagreements': disagreements, 'resolutions': [], 'unresolved': unresolved,
               'outside_reference': [{'review': s['review'], 'mode': s['mode'], 'retained': s['outside_reference']['retained']} for s in screening],
-              'limits': _limits(frozen, screening, comparisons)}
+              'limits': _limits(frozen, screening, comparisons, extraction)}
     result = {'id': 'EV-' + digest(result)[:12], **result}
     result['sha256'] = digest(result)
     target = Path(folder) / RESULTS

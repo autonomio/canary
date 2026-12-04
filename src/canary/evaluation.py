@@ -40,6 +40,12 @@ RULES = {
         'paper': 'The same PubMed Central article, DOI or OpenAlex work.',
         'outcome': 'Outcome names equal after case folding and removing punctuation and repeated spaces.',
         'arm': 'Intervention and comparator names equal after the same normalisation as outcomes.',
+        'judged': 'A reference record no Canary result matches by name, on a paper Canary extracted results from, is put to '
+                  'the language model frozen with the evaluation together with the outcome, unit, time point and group '
+                  'names of every Canary result on that paper, without any values. The model pairs it with one result and '
+                  'two of its groups, or with none, and gives a reason. A pairing is used only when the result is on the '
+                  'same paper and names two different groups of that result. Every pairing is published with the model, '
+                  'reasoning effort and prompt; values are compared only by these rules.',
         'ambiguous': 'When one reference record matches more than one Canary result, or one Canary result matches '
                      'more than one reference record, each such record is listed as ambiguous and not scored.',
         'duplicates': 'Reference records repeating the same article, outcome, intervention and comparator are listed '
@@ -100,7 +106,7 @@ def _date(value: object) -> str:
 
 def freeze(folder: str | Path, purpose: str, reviews: list[str], roots: dict[str, str | Path], *,
            search_end_dates: dict[str, dict] | None = None, conclusion_rule: object = None,
-           now: datetime | None = None) -> dict:
+           matcher: dict | None = None, now: datetime | None = None) -> dict:
     """Write the frozen scope, rules and reference versions once, before any run is scored."""
     if purpose not in PURPOSES:
         raise ValueError(f'Purpose must be one of {", ".join(PURPOSES)}')
@@ -126,11 +132,13 @@ def freeze(folder: str | Path, purpose: str, reviews: list[str], roots: dict[str
                        'search_end_date': _date(given['date']) if given.get('date') else None,
                        'search_end_source': given.get('source') if given.get('date') else None,
                        'search_end_note': given.get('note') if given.get('date') else None})
+    if matcher is not None and (set(matcher) != {'model', 'effort'} or not all(isinstance(v, str) and v.strip() for v in matcher.values())):
+        raise ValueError('The name matcher needs a model and a reasoning effort')
     if any(r['search_end_date'] and not r['search_end_source'] for r in chosen):
         raise ValueError('Each search end date needs the source it was taken from')
     record = {'purpose': purpose, 'frozen_at': (now or datetime.now(timezone.utc)).isoformat(timespec='seconds'),
               'references': [screening, extraction], 'reviews': chosen, 'extraction_split': SPLITS[purpose],
-              'rules': RULES, 'conclusion_rule': conclusion_rule}
+              'rules': RULES, 'conclusion_rule': conclusion_rule, 'matcher': matcher}
     record = {'id': digest(record)[:12], **record}
     record['sha256'] = digest(record)
     target = Path(folder) / FREEZE

@@ -766,3 +766,27 @@ test("evaluation view compares the selection modes on the studies both runs retr
   assert.match(html, /Pending: Conclusions are compared once both modes have saved syntheses\.<\/p><p class="hint">Rule frozen before the runs: A study only screen-all kept changes a synthesis\./);
   assert.match(html, /<h4>Other_2020<\/h4><p>Pending: Screen-all selection has not been scored on this review\.<\/p>/);
 });
+
+test("evaluation view shows which extraction matches a model paired and why", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported", extraction_split: "TEST" },
+    extraction: { reference_records: 2, on_papers_read: 2, not_read: 0, split: "TEST", fields: {},
+      results: { matched: { found: 1, total: 2, rate: 0.5, lower: 0.1, upper: 0.9 }, matched_by: { name: 0, judge: 1 }, unmatched: [] },
+      matcher: { model: "judge-model", effort: "high", requests: 1, prompt_sha256: "abcdef0123456789" },
+      judged: [{ reference_id: 1, paper: "pmc1", accepted: true, reason: "Death <is> mortality.",
+        reference: { outcome: "Mortality", intervention: "Drug A", comparator: "Placebo" },
+        canary: { outcome: "Death", intervention: "Drug A", comparator: "Placebo" } },
+        { reference_id: 2, paper: "pmc1", accepted: false, reason: "No result names Drug B.",
+          reference: { outcome: "Death", intervention: "Drug B", comparator: "Placebo" }, canary: null }] },
+    unresolved: [{ kind: "unmatched_result", reference_id: 2, paper: "pmc1", outcome: "Death", reason: "arm", judged: "No result names Drug B." }] },
+    "/api/evaluations/EV-0123456789ab");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<dt>Matched by<\/dt><dd><p>0 by name · 1 paired by a language model<\/p><p class="hint">judge-model · effort high · 1 paper asked · prompt <code title="abcdef0123456789">abcdef012345<\/code>/);
+  assert.match(html, /<summary>2 model pairings<\/summary>/);
+  assert.match(html, /<strong>Used<\/strong> · <code>1<\/code> · pmc1<br>Reference: Mortality \(Drug A vs Placebo\)<br>Canary: Death \(Drug A vs Placebo\)<br><span class="hint">Death &lt;is&gt; mortality\.<\/span>/);
+  assert.match(html, /<strong>Not used<\/strong> · <code>2<\/code> · pmc1<br>Reference: Death \(Drug B vs Placebo\)<br>Canary: no result/);
+  assert.match(html, /Reference result not matched<\/strong>.*<span class="hint">Model: No result names Drug B\.<\/span>/s);
+});
