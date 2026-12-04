@@ -146,10 +146,11 @@ def score(folder: str | Path, roots: dict[str, str | Path], key: str, saved: dic
             outside.append(_work(row.get('id')))
     run_ids = {v: k for k, v in retrieved.items()}
     verdicts = {_work(d.get('work_id')): d for d in saved['decisions']}
-    chosen = {_work(i) for i in saved['selected_for_review']}
+    attempted = {_work(i) for i in saved['unavailable']}
+    chosen = {_work(i) for i in saved['selected_for_review']} | attempted
     decisions = {run_ids[w]: d for w, d in verdicts.items() if w in run_ids}
     selected = {run_ids[w] for w in chosen if w in run_ids}
-    unavailable = {run_ids[_work(i)] for i in saved['unavailable'] if _work(i) in run_ids}
+    unavailable = {run_ids[w] for w in attempted if w in run_ids}
     rules = record['rules']['screening']
     included = [r for r in reference if r['included']]
 

@@ -133,6 +133,17 @@ def test_a_record_selected_for_full_text_passed_title_and_abstract_whatever_it_l
     assert (stage['compared'], stage['unscreened']) == (4, 0)
 
 
+def test_a_record_canary_tried_and_failed_to_obtain_was_selected_for_full_text_whatever_it_later_recorded(tmp_path, frozen):
+    folder = freeze(tmp_path, frozen, '2022-12-31')
+    decisions = {'w1': 'defer', 'w2': 'defer', 'w3': 'exclude', 'w50': 'defer'}
+    result = screening.score(folder, frozen, 'Held_2021', saved(['w1', 'w2', 'w3', 'w50'], decisions, unavailable=['w1', 'w3', 'w50']),
+                             mode='screen-all')
+    assert ids(result['screening']['retained']) == ['w1', 'w3'] and ids(result['screening']['unscreened']) == ['w2']
+    assert result['screening']['retained'][0]['selected_for_review'] and result['screening']['retained'][0]['unavailable']
+    assert result['abstract_screening']['agree_include'] == ['w1', 'w3']
+    assert result['outside_reference'] == {'retrieved': 1, 'retained': ['w50']}
+
+
 def test_modes_are_compared_on_the_included_studies_both_runs_retrieved(tmp_path, frozen):
     folder = freeze(tmp_path, frozen)
     record = evaluation.read_freeze(folder)
