@@ -821,3 +821,14 @@ test("evaluation view explains a real difference with the syntheses it rests on"
   assert.match(html, /<strong>Speed<\/strong>.*The coverage-guided run recorded no synthesis of this comparison\./s);
   assert.match(html, /Syntheses paired by judge-model · effort high/);
 });
+
+test("evaluation view states how a frozen extraction sample was drawn", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported", extraction_split: "TEST",
+    extraction_sample: { size: 20, of: 110, seed: 20261204 } } }, "/api/evaluations/EV-0123456789ab");
+  assert.match(elements.get("checklist-content").innerHTML,
+    /<dt>Extraction<\/dt><dd>TEST split · 20 of 110 articles, drawn at random with seed 20261204<\/dd>/);
+});

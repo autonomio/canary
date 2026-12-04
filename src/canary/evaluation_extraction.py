@@ -132,14 +132,16 @@ def papers_read(bundle: str | Path) -> list[str]:
 
 
 def reference_records(record: dict, roots: dict[str, str | Path]) -> list[dict]:
-    """The frozen split of the extraction reference, read only from the file pinned with the evaluation."""
+    """The frozen split of the extraction reference, or the articles sampled from it when the freeze drew a sample, read
+    only from the file pinned with the evaluation."""
     manifest = next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction')
     if verify(manifest, roots['yun-2024-rct-extraction']):
         raise ValueError('Reference yun-2024-rct-extraction no longer matches the files frozen with this evaluation')
     rows = json.loads((Path(roots['yun-2024-rct-extraction']) / REFERENCE_FILE).read_text(encoding='utf-8'))
+    sample = set((record.get('extraction_sample') or {}).get('papers') or ())
     found = []
     for row in rows:
-        if row.get('split') != record['extraction_split']:
+        if row.get('split') != record['extraction_split'] or (sample and f"pmc{row.get('pmcid')}" not in sample):
             continue
         kind = row.get('outcome_type')
         found.append({'id': row.get('id'), 'paper': f"pmc{row.get('pmcid')}", 'outcome': row.get('outcome'), 'type': kind,
@@ -263,7 +265,7 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
     scored = len(matched) + len(unmatched)
     rows = {r['id']: r for r in on_read}
     return {'freeze_id': record['id'], 'freeze_sha256': record['sha256'], 'split': record['extraction_split'],
-            'saved_sha256': digest(results), 'reference_records': len(reference), 'on_papers_read': len(on_read),
+            'papers': (record.get('extraction_sample') or {}).get('papers'), 'saved_sha256': digest(results), 'reference_records': len(reference), 'on_papers_read': len(on_read),
             'not_read': len(reference) - len(on_read), 'duplicates': duplicates, 'ambiguous': ambiguous,
             'results': {'denominator': f'{scored} reference results on papers this run read, excluding duplicates and '
                                        'ambiguous matches', 'matched': wilson(len(matched), scored),

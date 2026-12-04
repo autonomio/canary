@@ -84,6 +84,10 @@ def _limits(record: dict, screening: list[dict], comparisons: dict, extraction: 
     for name, reason in next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction').get('fields', {}).get('unevaluated', {}).items():
         found.append(f'{name.replace("_", " ").capitalize()} is not evaluated: {reason}')
     found.append("Standard deviations are not evaluated: Canary's study table records one value and one denominator per group.")
+    sample = record.get('extraction_sample')
+    if extraction is not None and sample:
+        found.append(f"Extraction is scored on {sample['size']} of the {sample['of']} articles in the {record['extraction_split']} "
+                     f"split, drawn at random with seed {sample['seed']} when the evaluation was frozen.")
     if extraction is not None and not record.get('matcher'):
         found.append('Extraction names are matched exactly; differently worded outcomes and groups count as unmatched.')
     for score in screening:
@@ -166,7 +170,9 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
               'freeze': {k: frozen[k] for k in ('id', 'sha256', 'purpose', 'frozen_at')},
               'references': [{'id': m['id'], 'version': m['version'], 'commit': m['source']['commit']} for m in frozen['references']],
               'scope': {'purpose': frozen['purpose'], 'reviews': sorted({s['review'] for s in screening}),
-                        'modes': sorted({s['mode'] for s in screening}), 'extraction_split': frozen['extraction_split'] if extraction else None},
+                        'modes': sorted({s['mode'] for s in screening}), 'extraction_split': frozen['extraction_split'] if extraction else None,
+                        'extraction_sample': {k: v for k, v in frozen['extraction_sample'].items() if k != 'papers'}
+                        if extraction and frozen.get('extraction_sample') else None},
               'configuration': tested, 'canary_version': _package(), 'prompt_sha256': prompts,
               'screening': screening, 'comparisons': comparisons, 'extraction': extraction,
               'disagreements': disagreements, 'resolutions': [], 'unresolved': unresolved,

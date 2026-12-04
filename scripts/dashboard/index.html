@@ -2260,7 +2260,7 @@
         const tested = `<dl class="study-fields"><dt>Purpose</dt><dd>${esc(purpose)}</dd>
           <dt>Reviews</dt><dd>${esc((scope.reviews || []).join(", ") || "None")}</dd>
           <dt>Selection</dt><dd>${esc((scope.modes || []).join(", ") || "Not scored")}</dd>
-          <dt>Extraction</dt><dd>${esc(scope.extraction_split ? `${scope.extraction_split} split` : "Not scored")}</dd>
+          <dt>Extraction</dt><dd>${esc(scope.extraction_split ? `${scope.extraction_split} split${scope.extraction_sample ? ` · ${scope.extraction_sample.size} of ${scope.extraction_sample.of} articles, drawn at random with seed ${scope.extraction_sample.seed}` : ""}` : "Not scored")}</dd>
           <dt>Recorded</dt><dd>${esc(result.recorded_at)}</dd>
           <dt>Frozen rules</dt><dd>${short(result.freeze?.id)} · frozen ${esc(result.freeze?.frozen_at || "")}</dd></dl>`;
         const datasets = evaluationList(result.references || [], r => `${esc(r.id)} ${esc(r.version)} · commit ${short(r.commit)}`);

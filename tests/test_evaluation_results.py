@@ -12,6 +12,7 @@ from canary import api_contract, cli, dashboard, evaluation, evaluation_results 
 from canary.research_bundle import file_hash
 
 NOW = datetime(2026, 11, 29, tzinfo=timezone.utc)
+SEED = 1
 ENGINE = {'python': '3.12.1', 'sources': {'coverage_protocol.py': 'a' * 64, 'coverage_runtime.py': 'b' * 64}}
 YUN = [{'id': 1, 'pmcid': 1, 'outcome': 'Mortality', 'intervention': 'Drug A', 'comparator': 'Placebo', 'outcome_type': 'binary',
         'split': 'TEST', 'intervention_events': '5', 'intervention_group_size': '50', 'comparator_events': '3',
@@ -97,7 +98,8 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
                                       'engine_sources_sha256': results.digest({'coverage_runtime.py': 'b' * 64}),
                                       'python': '3.12.1', 'dependency_lock_sha256': None}
     assert len(saved['prompt_sha256']) == 2 and saved['prompt_sha256'][0] != saved['prompt_sha256'][1]
-    assert saved['scope'] == {'purpose': 'reported', 'reviews': ['Held_2021'], 'modes': ['coverage-guided'], 'extraction_split': 'TEST'}
+    assert saved['scope'] == {'purpose': 'reported', 'reviews': ['Held_2021'], 'modes': ['coverage-guided'], 'extraction_split': 'TEST',
+                              'extraction_sample': None}
     assert saved['references'] == [{'id': 'synergy-plus', 'version': '3.0', 'commit': 'd6c46f3'},
                                    {'id': 'yun-2024-rct-extraction', 'version': '1bc768d', 'commit': '1bc768d'}]
     assert (saved['screening'][0]['screening']['rate']['found'], saved['screening'][0]['screening']['rate']['total']) == (1, 2)
@@ -354,3 +356,14 @@ def test_an_unverified_shipped_result_leaves_the_rest_of_the_appendix_readable(m
     config = {'role': 'research', 'tool': 'Codex CLI', 'version': '0.9.1', 'model': 'gpt-6.1-sol', 'effort': 'xhigh'}
     assert methods.cite(results.configuration_from(config, {'engine': ENGINE})) == (
         'This configuration has not been evaluated. Evaluation result EV-1.json does not match its identifier.', None)
+
+
+def test_a_result_scored_on_a_frozen_sample_says_how_the_articles_were_drawn(tmp_path, frozen):
+    _, roots = frozen
+    folder = tmp_path / 'sampled'
+    evaluation.freeze(folder, 'reported', ['Held_2021'], roots, extraction_sample={'size': 1, 'seed': SEED}, now=NOW)
+    saved = results.record(folder, roots, [{'bundle': extraction_run(tmp_path), 'kind': 'extraction'}], now=NOW)
+    assert saved['scope']['extraction_sample'] == {'size': 1, 'seed': SEED, 'of': 2, 'method': evaluation.SAMPLE_METHOD}
+    assert saved['extraction']['papers'] == ['pmc1'] and saved['extraction']['reference_records'] == 1
+    assert ('Extraction is scored on 1 of the 2 articles in the TEST split, drawn at random with seed '
+            f'{SEED} when the evaluation was frozen.') in saved['limits']

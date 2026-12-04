@@ -1,4 +1,5 @@
 import json
+import random
 from datetime import datetime, timezone
 
 import pytest
@@ -219,3 +220,18 @@ def test_a_model_pairing_never_overrides_a_name_match_and_a_shared_result_is_amb
     assert scored['results']['matched_by'] == {'name': 2, 'judge': 0}
     assert {'reference_id': 6, 'study_result_ids': ['SR4']} in scored['ambiguous']
     assert scored['judged'][0]['accepted'] is False
+
+
+def test_a_frozen_sample_limits_scoring_to_the_articles_drawn(frozen, tmp_path):
+    _, roots = frozen
+    folder = tmp_path / 'sample'
+    record = evaluation.freeze(folder, 'reported', ['Held_2021'], roots, extraction_sample={'size': 2, 'seed': 7}, now=NOW)
+    drawn = sorted(random.Random(7).sample(['pmc1', 'pmc2', 'pmc3', 'pmc4', 'pmc5'], 2), key=lambda p: int(p[3:]))
+    assert record['extraction_sample'] == {'size': 2, 'seed': 7, 'of': 5, 'method': evaluation.SAMPLE_METHOD, 'papers': drawn}
+    kept = extraction.reference_records(evaluation.read_freeze(folder), roots)
+    assert kept and {r['paper'] for r in kept} == set(drawn)
+    scored = extraction.score(folder, roots, [], papers_read=drawn)
+    assert (scored['papers'], scored['reference_records'], scored['not_read']) == (drawn, len(kept), 0)
+    for wrong in ({'size': 5, 'seed': 7}, {'size': 0, 'seed': 7}, {'size': 2}, {'size': 2.0, 'seed': 7}, {'size': True, 'seed': 7}):
+        with pytest.raises(ValueError, match='sample'):
+            evaluation.freeze(tmp_path / 'wrong', 'reported', ['Held_2021'], roots, extraction_sample=wrong, now=NOW)

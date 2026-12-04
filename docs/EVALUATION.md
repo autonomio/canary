@@ -30,8 +30,11 @@ An evaluation is frozen before any run is scored. `canary.evaluation.freeze` wri
 - the full reference manifests, so a later manifest change leaves the frozen scope as it was;
 - each review's search end date with the source it was taken from;
 - the scoring rules below, and the rule for comparing conclusions between selection modes;
-- the extraction split: `DEV` for development, `TEST` for reported evaluations.
+- the extraction split: `DEV` for development, `TEST` for reported evaluations;
+- when the freeze is given a sample size and seed, the articles of that split to score: Python's `random.Random(seed).sample` draws them from the split's PubMed Central numbers in ascending order, read from the pinned reference, and the freeze lists them by name;
 - the language model and reasoning effort that pair differently worded extraction names, when one is used.
+
+A sampled extraction scores only the records on the drawn articles, and its run is given a library folder holding only those articles. The result's scope gives the sample size, the split's size and the seed, and its limits say the score covers a sample.
 
 Freezing checks the local copy of each reference against its pinned hashes. The freeze carries a SHA-256 of its contents, and reading it back refuses a file edited after freezing.
 
