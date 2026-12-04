@@ -175,21 +175,29 @@ def score(folder: str | Path, roots: dict[str, str | Path], key: str, saved: dic
     return {'freeze_id': record['id'], 'freeze_sha256': record['sha256'], 'review': key, 'mode': mode,
             'saved_sha256': digest(saved), 'retrieved_records': len(saved['retrieved']),
             'retrieved_sha256': digest(sorted(_work(r.get('id')) for r in saved['retrieved'])),
-            'retrieved_in_reference': len(retrieved), 'retrieval': retrieval, 'screening': final,
+            'retrieved_in_reference': len(retrieved), 'retrieved_reference_ids': sorted(retrieved), 'retrieval': retrieval, 'screening': final,
             'abstract_screening': abstract, 'outside_reference': {'retrieved': len(outside), 'retained': retained_outside}}
 
 
 def compare(record: dict, scores: list[dict]) -> dict:
-    """Screening by each selection mode on the same frozen records; pending until both modes have been scored."""
+    """Screening by each selection mode on the included studies both runs retrieved; pending until both modes are scored."""
     modes = {s['mode']: s for s in scores}
-    if set(MODES) - set(modes):
-        return {'status': 'pending', 'reason': 'Screen-all selection has not been scored on these records (#223).',
+    missing = [m for m in MODES if m not in modes]
+    if missing:
+        return {'status': 'pending', 'reason': f'{" and ".join(missing).capitalize()} selection has not been scored on this review.',
                 'modes': {m: s['screening']['rate'] for m, s in modes.items()}}
-    if len({(s['freeze_id'], s['review'], s['retrieved_sha256']) for s in modes.values()}) != 1:
-        raise ValueError('The modes were not scored on the same retrieved records')
-    kept = {m: {c['id'] for c in s['screening']['retained']} for m, s in modes.items()}
-    return {'status': 'scored', 'modes': {m: s['screening']['rate'] for m, s in modes.items()},
+    if len({(s['freeze_id'], s['review']) for s in modes.values()}) != 1:
+        raise ValueError('The modes were not scored against the same frozen review')
+    retrieved = {m: set(s['retrieved_reference_ids']) for m, s in modes.items()}
+    included = {m: {c['id'] for name in ('retained', 'excluded', 'unscreened') for c in s['screening'][name]} for m, s in modes.items()}
+    both = set.intersection(*included.values())
+    kept = {m: {c['id'] for c in s['screening']['retained']} & both for m, s in modes.items()}
+    shared = set.intersection(*retrieved.values())
+    return {'status': 'scored', 'records': {'retrieved_by_both': len(shared), **{f'retrieved_only_by_{m}': len(retrieved[m] - shared) for m in MODES}},
+            'denominator': f'{len(both)} studies the reference review included that both runs retrieved',
+            'modes': {m: wilson(len(kept[m]), len(both)) for m in MODES},
             'only_coverage_guided': sorted(kept['coverage-guided'] - kept['screen-all']),
             'only_screen_all': sorted(kept['screen-all'] - kept['coverage-guided']),
+            'retrieved_by_one': {m: sorted(included[m] - both) for m in MODES},
             'conclusion': {'status': 'pending', 'rule': record.get('conclusion_rule'),
-                           'reason': 'Conclusions are compared once both modes have saved syntheses (#223).'}}
+                           'reason': 'Conclusions are compared once both modes have saved syntheses.'}}

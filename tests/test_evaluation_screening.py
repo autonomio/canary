@@ -133,18 +133,30 @@ def test_a_record_selected_for_full_text_passed_title_and_abstract_whatever_it_l
     assert (stage['compared'], stage['unscreened']) == (4, 0)
 
 
-def test_modes_are_compared_only_on_the_same_records_and_conclusions_wait_for_screen_all(tmp_path, frozen):
+def test_modes_are_compared_on_the_included_studies_both_runs_retrieved(tmp_path, frozen):
     folder = freeze(tmp_path, frozen)
     record = evaluation.read_freeze(folder)
-    records = [*INCLUDED[:4], 'w20']
-    guided = screening.score(folder, frozen, 'Held_2021', saved(records, {'w1': 'include', 'w2': 'include'}))
-    assert screening.compare(record, [guided])['status'] == 'pending'
-    everything = screening.score(folder, frozen, 'Held_2021', saved(records, {w: 'include' for w in INCLUDED[1:4]}), mode='screen-all')
+    guided = screening.score(folder, frozen, 'Held_2021', saved([*INCLUDED[:4], 'w20'], {'w1': 'include', 'w2': 'include'}))
+    pending = screening.compare(record, [guided])
+    assert (pending['status'], pending['reason']) == ('pending', 'Screen-all selection has not been scored on this review.')
+    everything = screening.score(folder, frozen, 'Held_2021', saved([*INCLUDED[1:6], 'w21'], {w: 'include' for w in INCLUDED[1:6]}),
+                                 mode='screen-all')
     compared = screening.compare(record, [guided, everything])
-    assert (compared['only_coverage_guided'], compared['only_screen_all']) == (['w1'], ['w3', 'w4'])
+    assert compared['status'] == 'scored'
+    assert compared['records'] == {'retrieved_by_both': 3, 'retrieved_only_by_coverage-guided': 2, 'retrieved_only_by_screen-all': 3}
+    assert compared['denominator'] == '3 studies the reference review included that both runs retrieved'
+    assert (compared['modes']['coverage-guided']['found'], compared['modes']['screen-all']['found']) == (1, 3)
+    assert (compared['only_coverage_guided'], compared['only_screen_all']) == ([], ['w3', 'w4'])
+    assert compared['retrieved_by_one'] == {'coverage-guided': ['w1'], 'screen-all': ['w5', 'w6']}
     assert compared['conclusion']['status'] == 'pending'
-    other = screening.score(folder, frozen, 'Held_2021', saved(records[:3], {}), mode='screen-all')
-    with pytest.raises(ValueError, match='same retrieved records'):
+
+
+def test_modes_scored_against_different_reviews_are_refused(tmp_path, frozen):
+    folder = freeze(tmp_path, frozen)
+    record = evaluation.read_freeze(folder)
+    guided = screening.score(folder, frozen, 'Held_2021', saved(INCLUDED[:2], {}))
+    other = dict(screening.score(folder, frozen, 'Held_2021', saved(INCLUDED[:2], {}), mode='screen-all'), review='Other_2020')
+    with pytest.raises(ValueError, match='same frozen review'):
         screening.compare(record, [guided, other])
 
 

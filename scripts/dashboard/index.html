@@ -2206,6 +2206,26 @@
         return `<strong>${esc(kinds[item.kind] || item.kind)}</strong>${where.length ? ` · ${where.join(" · ")}` : ""}<br>${evaluationCase(item)}${values}`;
       }
 
+      function evaluationComparisons(result) {
+        const modes = ["coverage-guided", "screen-all"];
+        const rows = Object.entries(result.comparisons || {}).map(([review, c]) => {
+          const cases = new Map((result.screening || []).filter(s => s.review === review)
+            .flatMap(s => ["retained", "excluded", "unscreened"].flatMap(name => (s.screening || {})[name] || [])).map(c => [c.id, c]));
+          const study = id => cases.has(id) ? evaluationCase({...cases.get(id), decision: null, reason: null}) : `<code>${esc(id)}</code>`;
+          if (c.status !== "scored") return `<h4>${esc(review)}</h4><p>Pending: ${esc(c.reason || "not scored")}</p>`;
+          const records = c.records || {};
+          const conclusion = c.conclusion || {};
+          return `<h4>${esc(review)}</h4><dl class="study-fields">
+            ${modes.map(m => `<dt>${esc(m === "screen-all" ? "Screen-all" : "Coverage-guided")}</dt><dd><p>${esc(evaluationRate((c.modes || {})[m]))}</p></dd>`).join("")}
+            <dt>Compared on</dt><dd><p>${esc(c.denominator || "")}</p><p class="hint">${esc(`${records.retrieved_by_both ?? 0} records both runs retrieved · ${records["retrieved_only_by_coverage-guided"] ?? 0} only the coverage-guided run · ${records["retrieved_only_by_screen-all"] ?? 0} only the screen-all run`)}</p></dd>
+            <dt>Kept only by screen-all</dt><dd>${evaluationList(c.only_screen_all || [], study)}</dd>
+            <dt>Kept only by coverage-guided</dt><dd>${evaluationList(c.only_coverage_guided || [], study)}</dd>
+            ${modes.map(m => `<dt>Retrieved only by ${esc(m)}</dt><dd>${evaluationList((c.retrieved_by_one || {})[m] || [], study)}</dd>`).join("")}
+            <dt>Conclusion</dt><dd><p>${esc(conclusion.status === "scored" ? conclusion.verdict || "" : `Pending: ${conclusion.reason || "not compared"}`)}</p>${conclusion.rule ? `<p class="hint">Rule frozen before the runs: ${esc(typeof conclusion.rule === "string" ? conclusion.rule : JSON.stringify(conclusion.rule))}</p>` : ""}</dd></dl>`;
+        }).join("");
+        return rows || "<p>No selection modes were compared.</p>";
+      }
+
       function evaluationHtml(result) {
         const config = result.configuration || {};
         const scope = result.scope || {};
@@ -2254,6 +2274,7 @@
             evaluationGroup("Reference data", datasets),
             evaluationGroup("Configuration", configuration),
             evaluationGroup("Screening scores", screening),
+            evaluationGroup("Selection modes compared", evaluationComparisons(result)),
             evaluationGroup("Extraction scores", extractionHtml),
             evaluationGroup("Errors", errors),
             evaluationGroup("Unresolved cases", unresolved),

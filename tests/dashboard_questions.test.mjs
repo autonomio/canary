@@ -739,3 +739,30 @@ test("methods appendix without a saved flow draws no diagram", async () => {
   await respond(200, {question:"Lake water", sections:[]}, "/api/runs/lake/prisma/methods");
   assert.doesNotMatch(elements.get("checklist-content").innerHTML, /record-flow/);
 });
+
+test("evaluation view compares the selection modes on the studies both runs retrieved", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  const rate = (found, total) => ({ found, total, rate: found / total, lower: 0.1, upper: 0.9 });
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported", reviews: ["Held_2021", "Other_2020"], modes: ["coverage-guided", "screen-all"] },
+    screening: [{ review: "Held_2021", mode: "screen-all", screening: { retained: [{ id: "w3", title: "Study <three>" }], excluded: [], unscreened: [] } }],
+    comparisons: {
+      Held_2021: { status: "scored", denominator: "3 studies the reference review included that both runs retrieved",
+        records: { retrieved_by_both: 3, "retrieved_only_by_coverage-guided": 2, "retrieved_only_by_screen-all": 1 },
+        modes: { "coverage-guided": rate(1, 3), "screen-all": rate(3, 3) }, only_screen_all: ["w3", "w4"], only_coverage_guided: [],
+        retrieved_by_one: { "coverage-guided": ["w1"], "screen-all": [] },
+        conclusion: { status: "pending", rule: "A study only screen-all kept changes a synthesis.", reason: "Conclusions are compared once both modes have saved syntheses." } },
+      Other_2020: { status: "pending", reason: "Screen-all selection has not been scored on this review." } } },
+    "/api/evaluations/EV-0123456789ab");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<h3>Selection modes compared<\/h3>/);
+  assert.match(html, /<dt>Coverage-guided<\/dt><dd><p>1 of 3 · 33\.3%/);
+  assert.match(html, /<dt>Screen-all<\/dt><dd><p>3 of 3 · 100\.0%/);
+  assert.match(html, /3 records both runs retrieved · 2 only the coverage-guided run · 1 only the screen-all run/);
+  assert.match(html, /Kept only by screen-all<\/dt><dd><ul><li>Study &lt;three&gt;<\/li><li><code>w4<\/code><\/li><\/ul>/);
+  assert.match(html, /Retrieved only by coverage-guided<\/dt><dd><ul><li><code>w1<\/code>/);
+  assert.match(html, /Pending: Conclusions are compared once both modes have saved syntheses\.<\/p><p class="hint">Rule frozen before the runs: A study only screen-all kept changes a synthesis\./);
+  assert.match(html, /<h4>Other_2020<\/h4><p>Pending: Screen-all selection has not been scored on this review\.<\/p>/);
+});

@@ -40,7 +40,7 @@ Freezing checks the local copy of each reference against its pinned hashes. The 
 
 **Extraction.** A Canary result is matched to a reference record by paper, then outcome, then arm, before any number is compared. Outcome and arm names match when they are equal after case folding and removing punctuation and repeated spaces. A reference record that matches more than one Canary result, or a Canary result that more than one reference record matches, is listed as ambiguous and not scored, including two comparisons drawn from one multi-arm result. Reference records repeating the same article, outcome, intervention and comparator are listed as duplicates and not scored. Events and group sizes agree when the integers are equal. Means agree within half a unit in the last decimal the reference reports. Standard deviations are not compared, because Canary records one value and one denominator per group. A field the reference leaves empty is not scored, and a value Canary gives for it is listed. A value the reference gives and Canary omits is a missing value, counted apart from wrong values.
 
-**Comparing selection modes.** The comparison of coverage-guided and screen-all selection waits for the screen-all mode in [#223](https://github.com/autonomio/canary/issues/223). The rule for what counts as a material change in the conclusion is recorded in the freeze before either mode runs.
+**Comparing selection modes.** Each run writes its own searches, so two runs of one review retrieve different records. The modes are compared on the studies the reference review included that both runs retrieved. Each run's retrieval is still scored on its own records, and included studies only one run retrieved are listed apart. The rule for what counts as a material change in the conclusion is recorded in the freeze before either mode runs.
 
 ## Screening and retrieval scores
 
@@ -51,7 +51,7 @@ Freezing checks the local copy of each reference against its pinned hashes. The 
 - `abstract_screening`: agreement between Canary's title and abstract decision and the reference's, as four lists (both include, both exclude, and each disagreement), with the records left out because the reference has no label or Canary neither selected the record nor recorded include or exclude. A record selected for full-text review counts as included here.
 - `outside_reference`: retrieved records the reference does not list, and those Canary retained.
 
-Each score names the freeze and its hash, the selection mode and a hash of the saved decisions, so the figures can be recomputed from the same inputs. `compare` places two modes side by side only when both were scored against the same freeze, review and retrieved records. It lists the studies only one mode retained and stays `pending` until screen-all selection exists.
+Each score names the freeze and its hash, the selection mode and a hash of the saved decisions, so the figures can be recomputed from the same inputs. `compare` places two modes side by side when both were scored against the same freeze and review. It scores each mode on the included studies both runs retrieved, lists the studies only one mode retained and the included studies only one run retrieved, and counts the records each run retrieved alone. It stays `pending` until both modes have been scored.
 
 ## Extraction scores
 

@@ -112,7 +112,7 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
         'Time point is not evaluated: The reference records no time point.',
         "Standard deviations are not evaluated: Canary's study table records one value and one denominator per group.",
         'Retrieval for Held_2021 is pending: The reference review has no documented search end date in this freeze.',
-        'The comparison of selection modes for Held_2021 is pending: Screen-all selection has not been scored on these records (#223).',
+        'The comparison of selection modes for Held_2021 is pending: Screen-all selection has not been scored on this review.',
         "Held_2021's included studies are public from 2021-03-10, when the review was published.",
         'The extraction annotations are public from 2024-03-18.',
         'Publication dates show when the answers became public; whether a model saw them in training is unknown.']
