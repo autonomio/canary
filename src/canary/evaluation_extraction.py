@@ -79,7 +79,7 @@ def run_results(bundle: str | Path) -> list[dict]:
         names = groups.get(result.get('study_id'), {})
         found.append({'id': result.get('id'), 'study_id': result.get('study_id'),
                       'papers': sorted({k for rid in result.get('reference_ids', []) for k in _keys(references.get(rid) or {'id': rid})}),
-                      'outcome': linked.get('name') or outcomes.get(linked.get('id')),
+                      'outcome': _text(fields.get('outcome')) or linked.get('name') or outcomes.get(linked.get('id')),
                       'unit': _text(fields.get('units')), 'time_point': _text(recorded.get('time_point')),
                       'unit_passage_ids': _passages(fields.get('units')),
                       'time_point_passage_ids': _passages(recorded.get('time_point')),

@@ -148,8 +148,11 @@ def test_saved_results_are_read_from_the_exported_answer(tmp_path):
                             {'id': 'W77', 'paper': {'url': 'https://openalex.org/W77', 'extra': {'local_source': 'lib/PMC9.txt'}}}],
              'protocol_outcomes': [{'id': 'O1', 'name': 'Mortality'}], 'studies': study_table.export(studies), 'study_results': [exported]}
     (tmp_path / 'answer.json').write_text(json.dumps(graph))
+    assert extraction.run_results(tmp_path)[0]['outcome'] == 'Mortality'
+    graph['study_results'][0]['fields']['outcome'] = {'value': 'Death within 30 days', 'paragraph_ids': ['R1-p3']}
+    (tmp_path / 'answer.json').write_text(json.dumps(graph))
     assert extraction.run_results(tmp_path) == [{
-        'id': 'SR1', 'study_id': 'S1', 'papers': ['10.1/x', 'pmc57750', 'pmc9', 'r1', 'w77'], 'outcome': 'Mortality',
+        'id': 'SR1', 'study_id': 'S1', 'papers': ['10.1/x', 'pmc57750', 'pmc9', 'r1', 'w77'], 'outcome': 'Death within 30 days',
         'unit': 'deaths', 'time_point': '30 days', 'unit_passage_ids': ['R1-p4'], 'time_point_passage_ids': ['R1-p3'],
         'groups': [{'group_id': 'G1', 'name': 'Drug A', 'value': '5', 'denominator': '50', 'passage_ids': ['R1-p1', 'R1-p2']},
                    {'group_id': 'G2', 'name': 'Placebo', 'value': None, 'denominator': None, 'passage_ids': []}]}]
