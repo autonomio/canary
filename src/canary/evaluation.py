@@ -14,6 +14,13 @@ MANIFESTS = ('synergy-plus-3.0.json', 'yun-2024-rct-extraction.json')
 PURPOSES = {'development': 'development', 'reported': 'held_out'}
 SPLITS = {'development': 'DEV', 'reported': 'TEST'}
 FREEZE = 'freeze.json'
+CONCLUSION_RULE = ('Screen-all selection makes a real difference to a review only when it retains a study the reference review '
+                   'included that coverage-guided selection did not retain, and a screen-all synthesis using that study differs '
+                   'from the coverage-guided synthesis of the same comparison in direction, or in statistical significance '
+                   '(whether its 95% interval excludes no effect). Direction and significance come from the primary estimates '
+                   'on the analysis scale when both syntheses record one; otherwise the directions the two syntheses state are '
+                   'compared and significance is not. A study whose synthesis has no coverage-guided counterpart leaves the '
+                   'answer undetermined.')
 LABEL_COLUMNS = re.compile(rb'(?<![0-9a-z_])(label_included|label_abstract_included|intervention_events|comparator_group_size)'
                            rb'(?![0-9a-z_])"?[ \t]*[,:\t\r\n]')
 TEXT_SUFFIXES = {'.json', '.jsonl', '.csv', '.tsv', '.txt', '.md', '.yaml', '.yml'}
@@ -138,7 +145,7 @@ def freeze(folder: str | Path, purpose: str, reviews: list[str], roots: dict[str
         raise ValueError('Each search end date needs the source it was taken from')
     record = {'purpose': purpose, 'frozen_at': (now or datetime.now(timezone.utc)).isoformat(timespec='seconds'),
               'references': [screening, extraction], 'reviews': chosen, 'extraction_split': SPLITS[purpose],
-              'rules': RULES, 'conclusion_rule': conclusion_rule, 'matcher': matcher}
+              'rules': RULES, 'conclusion_rule': CONCLUSION_RULE if conclusion_rule is None else conclusion_rule, 'matcher': matcher}
     record = {'id': digest(record)[:12], **record}
     record['sha256'] = digest(record)
     target = Path(folder) / FREEZE

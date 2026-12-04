@@ -182,5 +182,117 @@ def test_the_saved_run_record_is_read_from_the_bundle(tmp_path):
     assert screening.run_record(bundle) == {
         'retrieved': [{'id': 'W1', 'doi': 'https://doi.org/10.1/w1'}, {'id': 'W2', 'doi': None}],
         'decisions': [{'work_id': 'W1', 'decision': 'include', 'reason': 'fits', 'decided_by': 'software_only'}],
-        'selected_for_review': ['W1'], 'unavailable': ['W1']}
+        'selected_for_review': ['W1'], 'unavailable': ['W1'], 'syntheses': None}
+    (bundle / 'answer.json').write_text(json.dumps({
+        'references': [{'id': 'W1', 'paper': {'url': 'https://openalex.org/W1', 'doi': 'https://doi.org/10.1/W1'}}, {'id': 'W2', 'paper': {}}],
+        'study_results': [{'id': 'R1', 'reference_ids': ['W1']}, {'id': 'R2', 'reference_ids': ['W2', 'W404']}],
+        'syntheses': [{'id': 'SY1', 'outcome': 'Recall ', 'comparison': 'Training vs none', 'method': {'kind': 'statistical'},
+                       'effect_measure': 'SMD', 'study_result_ids': ['R1', 'R2'],
+                       'statistics': {'direction': 'Favours training', 'analyses': [
+                           {'primary': False, 'estimate': 9, 'lower': 8, 'upper': 10},
+                           {'primary': True, 'estimate': 0.4, 'lower': 0.1, 'upper': 0.7}]}},
+                      {'id': 'SY2', 'method': 'narrative', 'explanation': {'direction': 'Mixed'}, 'statistics': {'analyses': [
+                          {'primary': True, 'estimate': float('inf'), 'lower': 0, 'upper': 1}]}}, 'not a synthesis']}))
+    assert screening.run_record(bundle)['syntheses'] == [
+        {'id': 'SY1', 'outcome': 'Recall', 'comparison': 'Training vs none', 'method': 'statistical', 'effect_measure': 'SMD',
+         'estimate': {'estimate': 0.4, 'lower': 0.1, 'upper': 0.7}, 'direction': 'Favours training', 'works': ['10.1/w1', 'w1', 'w2', 'w404']},
+        {'id': 'SY2', 'outcome': None, 'comparison': None, 'method': None, 'effect_measure': None, 'estimate': None,
+         'direction': 'Mixed', 'works': []}]
     assert screening.wilson(0, 0) is None and screening.wilson(10, 10)['upper'] == 1.0
+
+
+def synthesis(identifier, outcome='Recall', comparison='Training vs none', estimate=None, direction=None, studies=()):
+    return {'id': identifier, 'outcome': outcome, 'comparison': comparison, 'method': 'statistical' if estimate else 'narrative',
+            'effect_measure': None, 'direction': direction, 'reference_ids': list(studies),
+            'estimate': dict(zip(('estimate', 'lower', 'upper'), estimate)) if estimate else None}
+
+
+def modes(guided_kept, everything_kept, guided_syntheses, everything_syntheses):
+    return {'coverage-guided': {'screening': {'retained': [{'id': i} for i in guided_kept]}, 'syntheses': guided_syntheses},
+            'screen-all': {'screening': {'retained': [{'id': i} for i in everything_kept]}, 'syntheses': everything_syntheses}}
+
+
+RULE = {'conclusion_rule': 'frozen rule'}
+
+
+def test_screen_all_makes_no_real_difference_without_a_study_only_it_kept_or_a_synthesis_using_one():
+    nothing = screening.conclusion(RULE, modes(['w1'], ['w1'], [], []))
+    assert (nothing['material'], nothing['verdict'], nothing['rule']) == (
+        False, 'No real difference: screen-all kept no included study that coverage-guided missed.', 'frozen rule')
+    unused = screening.conclusion(RULE, modes(['w1'], ['w1', 'w2'], [], [synthesis('S1', estimate=(0.2, 0.1, 0.3), studies=['w1'])]))
+    assert (unused['material'], unused['added'], unused['syntheses']) == (False, ['w2'], [])
+    assert unused['verdict'] == 'No real difference: no screen-all synthesis uses a study only screen-all kept.'
+
+
+@pytest.mark.parametrize('guided, everything, direction, significance, material', [
+    ((0.3, 0.1, 0.5), (0.4, 0.2, 0.6), False, False, False),
+    ((0.3, 0.1, 0.5), (-0.2, -0.4, -0.1), True, False, True),
+    ((0.3, -0.1, 0.7), (0.3, 0.1, 0.5), False, True, True)])
+def test_estimates_on_the_analysis_scale_decide_direction_and_significance(guided, everything, direction, significance, material):
+    found = screening.conclusion(RULE, modes(['w1'], ['w1', 'w2'], [synthesis('G1', estimate=guided, studies=['w1'])],
+                                             [synthesis('S1', outcome=' recall', estimate=everything, studies=['w1', 'w2'])]))
+    entry = found['syntheses'][0]
+    assert (entry['counterpart_id'], entry['paired_by'], entry['compared_by']) == ('G1', 'name', 'estimates')
+    assert (entry['direction_changed'], entry['significance_changed'], found['material']) == (direction, significance, material)
+    assert entry['studies_only_screen_all_kept'] == ['w2']
+    assert found['verdict'].startswith('Real difference' if material else 'No real difference')
+
+
+def test_a_model_pairing_in_reversed_order_flips_the_coverage_guided_estimate():
+    guided = [synthesis('G1', outcome='Memory', comparison='None vs training', estimate=(-0.3, -0.5, -0.1))]
+    everything = [synthesis('S1', estimate=(0.4, 0.2, 0.6), studies=['w2'])]
+    pairing = {'synthesis_id': 'S1', 'coverage_synthesis_id': 'G1', 'orientation': 'reversed', 'direction': 'same', 'reason': 'Same, reversed.'}
+    entry = screening.conclusion(RULE, modes([], ['w2'], guided, everything), [pairing])['syntheses'][0]
+    assert (entry['paired_by'], entry['reason'], entry['direction_changed'], entry['changed']) == ('model', 'Same, reversed.', False, False)
+    unclear = screening.conclusion(RULE, modes([], ['w2'], guided, everything), [dict(pairing, orientation='unclear')])
+    assert (unclear['syntheses'][0]['direction_changed'], unclear['material']) == (None, None)
+
+
+def test_stated_directions_are_compared_when_either_synthesis_has_no_estimate_and_a_missing_counterpart_is_undetermined():
+    guided = [synthesis('G1', outcome='Reading', comparison='Phonics vs usual', direction='Favours phonics')]
+    everything = [synthesis('S1', outcome='Reading fluency', comparison='Phonics', direction='No benefit', studies=['w2']),
+                  synthesis('S2', outcome='Spelling', direction='Favours phonics', studies=['w2'])]
+    pairings = [{'synthesis_id': 'S1', 'coverage_synthesis_id': 'G1', 'orientation': 'same', 'direction': 'opposite', 'reason': 'Opposite.'},
+                {'synthesis_id': 'S2', 'coverage_synthesis_id': None, 'orientation': 'unclear', 'direction': 'unclear', 'reason': 'None.'}]
+    found = screening.conclusion(RULE, modes([], ['w2'], guided, everything), pairings)
+    first, second = found['syntheses']
+    assert (first['compared_by'], first['direction_changed'], first['significance_changed'], first['changed']) == (
+        'stated directions', True, None, True)
+    assert (second['counterpart_id'], second['changed'], second['note']) == (
+        None, None, 'The coverage-guided run recorded no synthesis of this comparison.')
+    assert found['material'] is True
+    found = screening.conclusion(RULE, modes([], ['w2'], guided, everything[1:]), pairings)
+    assert (found['material'], found['verdict']) == (
+        None, 'Undetermined: 1 of 1 syntheses using a study only screen-all kept could not be compared.')
+
+
+def test_the_conclusion_waits_for_runs_that_kept_syntheses():
+    found = screening.conclusion(RULE, modes([], ['w2'], None, []))
+    assert (found['status'], found['reason']) == ('pending', 'The coverage-guided run kept no syntheses.')
+
+
+def test_a_scored_run_links_each_synthesis_to_the_reference_studies_it_uses(tmp_path, frozen):
+    folder = freeze(tmp_path, frozen)
+    run = dict(saved(['w1', 'w2', 'w20'], {'w1': 'include'}),
+               syntheses=[{**synthesis('S1'), 'works': ['w1', '10.1/w2', 'w404']}])
+    scored = screening.score(folder, frozen, 'Held_2021', run)
+    assert scored['syntheses'][0]['reference_ids'] == ['w1', 'w2'] and 'works' not in scored['syntheses'][0]
+
+
+def test_name_matched_syntheses_without_estimates_take_the_model_judgement_of_their_stated_directions():
+    guided = [synthesis('G1', direction='Favours training'), synthesis('G2', outcome='Other', direction='Favours training')]
+    everything = [synthesis('S1', direction='No benefit', studies=['w2'])]
+    assert screening.needs_model(everything[0], guided)
+    assert not screening.needs_model(synthesis('S9', estimate=(1, 0.5, 1.5)), [synthesis('G9', estimate=(1, 0.5, 1.5))])
+    opposite = {'synthesis_id': 'S1', 'coverage_synthesis_id': 'G1', 'orientation': 'reversed', 'direction': 'opposite', 'reason': 'Opposite.'}
+    found = screening.conclusion(RULE, modes([], ['w2'], guided, everything), [opposite])
+    entry = found['syntheses'][0]
+    assert (entry['paired_by'], entry['compared_by'], entry['direction_changed'], entry['reason'], found['material']) == (
+        'name', 'stated directions', True, 'Opposite.', True)
+    same = screening.conclusion(RULE, modes([], ['w2'], guided, everything), [dict(opposite, direction='same')])
+    assert (same['material'], same['verdict']) == (False, 'No real difference: every synthesis using a study only screen-all kept '
+                                                          'agrees with coverage-guided in direction, and in significance where both '
+                                                          'syntheses record an estimate.')
+    elsewhere = screening.conclusion(RULE, modes([], ['w2'], guided, everything), [dict(opposite, coverage_synthesis_id='G2')])
+    assert (elsewhere['syntheses'][0]['counterpart_id'], elsewhere['syntheses'][0]['direction_changed'], elsewhere['material']) == ('G1', None, None)
+    assert screening.conclusion(RULE, modes([], ['w2'], guided, everything))['material'] is None

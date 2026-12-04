@@ -790,3 +790,34 @@ test("evaluation view shows which extraction matches a model paired and why", as
   assert.match(html, /<strong>Not used<\/strong> · <code>2<\/code> · pmc1<br>Reference: Death \(Drug B vs Placebo\)<br>Canary: no result/);
   assert.match(html, /Reference result not matched<\/strong>.*<span class="hint">Model: No result names Drug B\.<\/span>/s);
 });
+
+test("evaluation view explains a real difference with the syntheses it rests on", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  const rate = { found: 1, total: 1, rate: 1, lower: 0.2, upper: 1 };
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported" },
+    screening: [{ review: "Held_2021", mode: "screen-all", screening: { retained: [{ id: "w2", title: "Study two" }], excluded: [], unscreened: [] } }],
+    comparisons: { Held_2021: { status: "scored", denominator: "1 study", records: {}, modes: { "coverage-guided": rate, "screen-all": rate },
+      only_screen_all: [], only_coverage_guided: [], retrieved_by_one: {},
+      conclusion: { status: "scored", material: true, rule: "Frozen rule.", added: ["w2"],
+        verdict: "Real difference: a synthesis using a study only screen-all kept differs from coverage-guided in direction or significance.",
+        matcher: { model: "judge-model", effort: "high" },
+        syntheses: [{ synthesis_id: "S1", outcome: "Recall", comparison: "Training vs none", studies_only_screen_all_kept: ["w2"],
+          counterpart_id: "G1", paired_by: "model", compared_by: "estimates", reason: "Recall is <memory>.",
+          screen_all: { estimate: -0.2, lower: -0.4, upper: -0.1 }, coverage_guided: { estimate: 0.3, lower: 0.1, upper: 0.5 },
+          direction_changed: true, significance_changed: false, changed: true },
+          { synthesis_id: "S2", outcome: "Speed", comparison: null, studies_only_screen_all_kept: ["w2"], counterpart_id: null,
+            note: "The coverage-guided run recorded no synthesis of this comparison.", changed: null }] } } } },
+    "/api/evaluations/EV-0123456789ab");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<p>Real difference: a synthesis using a study only screen-all kept differs/);
+  assert.match(html, /<strong>Recall · Training vs none<\/strong>\s*<br><span class="hint">Uses a study only screen-all kept:<\/span><ul><li>Study two<\/li><\/ul>/);
+  assert.match(html, /Coverage-guided synthesis G1, paired by the model · compared by estimates/);
+  assert.match(html, /Screen-all -0\.2 \(95% CI -0\.4 to -0\.1\) · coverage-guided 0\.3 \(95% CI 0\.1 to 0\.5\)/);
+  assert.match(html, /Direction changed · significance unchanged/);
+  assert.match(html, /Model: Recall is &lt;memory&gt;\./);
+  assert.match(html, /<strong>Speed<\/strong>.*The coverage-guided run recorded no synthesis of this comparison\./s);
+  assert.match(html, /Syntheses paired by judge-model · effort high/);
+});

@@ -151,6 +151,63 @@ def test_differently_worded_names_are_paired_by_the_frozen_model_without_values(
     assert not any(line.startswith('Extraction names are matched exactly') for line in saved['limits'])
 
 
+def analysis(estimate, lower, upper):
+    return {'analyses': [{'primary': True, 'estimate': estimate, 'lower': lower, 'upper': upper}]}
+
+
+def mode_run(tmp_path, name, included, synthesis):
+    bundle = screening_run(tmp_path, name)
+    (bundle / 'paper-selection.json').write_text(json.dumps({'selection': {'decisions': [
+        {'work_id': w, 'decision': 'include'} for w in included], 'selected_for_review_ids': []}}))
+    (bundle / 'answer.json').write_text(json.dumps({'references': [{'id': w, 'paper': {'url': f'https://openalex.org/{w}'}} for w in included],
+                                                   'study_results': [{'id': 'R1', 'reference_ids': included}], 'syntheses': [synthesis]}))
+    return bundle
+
+
+def test_a_real_difference_is_decided_by_the_frozen_rule_with_differently_named_syntheses_paired_by_the_model(tmp_path, frozen):
+    _, roots = frozen
+    folder = tmp_path / 'modes'
+    evaluation.freeze(folder, 'reported', ['Held_2021'], roots, matcher={'model': 'judge-model', 'effort': 'high'}, now=NOW)
+    guided = mode_run(tmp_path, 'guided', ['W1'], {'id': 'G1', 'outcome': 'Memory', 'comparison': 'Training vs none',
+                                                   'study_result_ids': ['R1'], 'statistics': analysis(0.3, 0.1, 0.5)})
+    everything = mode_run(tmp_path, 'all', ['W1', 'W2'], {'id': 'S1', 'outcome': 'Recall', 'comparison': 'Training vs none',
+                                                          'study_result_ids': ['R1'], 'statistics': analysis(-0.2, -0.4, -0.1)})
+    asked = []
+
+    def runner(prompt, schema, matcher):
+        asked.append(prompt)
+        return {'pairings': [{'synthesis_id': 'S1', 'coverage_synthesis_id': 'G1', 'orientation': 'same', 'direction': 'opposite',
+                              'reason': 'Recall is memory.'}]}
+    saved = results.record(folder, roots, [{'bundle': guided, 'kind': 'screening', 'review': 'Held_2021'},
+                                           {'bundle': everything, 'kind': 'screening', 'review': 'Held_2021', 'mode': 'screen-all'}],
+                           now=NOW, runner=runner)
+    conclusion = saved['comparisons']['Held_2021']['conclusion']
+    assert len(asked) == 1 and (conclusion['material'], conclusion['added']) == (True, ['w2'])
+    assert conclusion['rule'] == evaluation.CONCLUSION_RULE and conclusion['matcher']['model'] == 'judge-model'
+    assert {k: conclusion['syntheses'][0][k] for k in ('counterpart_id', 'paired_by', 'compared_by', 'direction_changed', 'significance_changed')} == {
+        'counterpart_id': 'G1', 'paired_by': 'model', 'compared_by': 'estimates', 'direction_changed': True, 'significance_changed': False}
+
+
+def test_the_model_judges_stated_directions_of_syntheses_matched_by_name(tmp_path, frozen):
+    _, roots = frozen
+    folder = tmp_path / 'stated'
+    evaluation.freeze(folder, 'reported', ['Held_2021'], roots, matcher={'model': 'judge-model', 'effort': 'high'}, now=NOW)
+    named = {'outcome': 'Recall', 'comparison': 'Training vs none', 'study_result_ids': ['R1']}
+    guided = mode_run(tmp_path, 'guided', ['W1'], dict(named, id='G1', explanation={'direction': 'Favours training'}))
+    everything = mode_run(tmp_path, 'all', ['W1', 'W2'], dict(named, id='S1', explanation={'direction': 'No benefit'}))
+    asked = []
+
+    def runner(prompt, schema, matcher):
+        asked.append(prompt)
+        return {'pairings': [{'synthesis_id': 'S1', 'coverage_synthesis_id': 'G1', 'orientation': 'same', 'direction': 'opposite',
+                              'reason': 'Opposite findings.'}]}
+    saved = results.record(folder, roots, [{'bundle': guided, 'kind': 'screening', 'review': 'Held_2021'},
+                                           {'bundle': everything, 'kind': 'screening', 'review': 'Held_2021', 'mode': 'screen-all'}],
+                           now=NOW, runner=runner)
+    entry = saved['comparisons']['Held_2021']['conclusion']['syntheses'][0]
+    assert len(asked) == 1 and (entry['paired_by'], entry['compared_by'], entry['direction_changed']) == ('name', 'stated directions', True)
+
+
 def test_a_matcher_needs_a_model_and_an_effort(tmp_path, frozen):
     _, roots = frozen
     with pytest.raises(ValueError, match='model and a reasoning effort'):

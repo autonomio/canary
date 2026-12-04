@@ -79,3 +79,45 @@ def judge(pending: list[dict], matcher: dict, runner: Runner | None = None) -> d
                             | {'reference_id': reference_id, 'paper': request['paper']})
     return {'matcher': {'model': matcher['model'], 'effort': matcher['effort'], 'prompt_sha256': digest(PROMPT),
                         'schema_sha256': digest(SCHEMA), 'requests': len(pending)}, 'pairings': pairings}
+
+
+SYNTHESIS_PROMPT = (
+    'You pair syntheses from two runs of one systematic review for an evaluation. For each screen-all synthesis, find the '
+    'coverage-guided synthesis that answers the same comparison on the same outcome, or none. State whether the two put '
+    'the comparison in the same order (same), in the opposite order (reversed), or whether that is unclear. From the '
+    'direction each synthesis states, say whether their findings point the same way, the opposite way, or whether that is '
+    'unclear; use unclear when either states no direction. Estimates are deliberately left out. Give exactly one pairing for '
+    'every screen-all synthesis, with a one-sentence reason.\n\nRequest:\n')
+SYNTHESIS_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['pairings'], 'properties': {'pairings': {
+    'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
+                               'required': ['synthesis_id', 'coverage_synthesis_id', 'orientation', 'direction', 'reason'],
+                               'properties': {'synthesis_id': {'type': 'string'},
+                                              'coverage_synthesis_id': {'type': ['string', 'null']},
+                                              'orientation': {'type': 'string', 'enum': ['same', 'reversed', 'unclear']},
+                                              'direction': {'type': 'string', 'enum': ['same', 'opposite', 'unclear']},
+                                              'reason': {'type': 'string'}}}}}}
+STATED = ('id', 'outcome', 'comparison', 'method', 'effect_measure', 'direction')
+
+
+def judge_syntheses(review: str, using: list[dict], guided: list[dict], matcher: dict, runner: Runner | None = None) -> dict:
+    """One pairing for each screen-all synthesis with the coverage-guided synthesis of the same comparison, if any."""
+    runner = runner or codex
+    request = {'review': review, 'screen_all': [{k: s[k] for k in STATED} for s in using],
+               'coverage_guided': [{k: s[k] for k in STATED} for s in guided]}
+    asked = {str(s['id']): s['id'] for s in using}
+    known = {str(s['id']): s['id'] for s in guided}
+    answered = {}
+    for pairing in runner(SYNTHESIS_PROMPT + json.dumps(request, ensure_ascii=False, indent=1), SYNTHESIS_SCHEMA, matcher).get('pairings', []):
+        if isinstance(pairing, dict) and str(pairing.get('synthesis_id')) in asked:
+            answered.setdefault(str(pairing['synthesis_id']), pairing)
+    pairings = []
+    for key, identifier in asked.items():
+        pairing = answered.get(key) or {'coverage_synthesis_id': None, 'orientation': 'unclear', 'direction': 'unclear',
+                                        'reason': 'The model returned no pairing for this synthesis.'}
+        counterpart = pairing.get('coverage_synthesis_id')
+        pairings.append({'synthesis_id': identifier, 'coverage_synthesis_id': known.get(str(counterpart)),
+                         'orientation': pairing.get('orientation') if pairing.get('orientation') in ('same', 'reversed') else 'unclear',
+                         'direction': pairing.get('direction') if pairing.get('direction') in ('same', 'opposite') else 'unclear',
+                         'reason': pairing.get('reason')})
+    return {'matcher': {'model': matcher['model'], 'effort': matcher['effort'], 'prompt_sha256': digest(SYNTHESIS_PROMPT),
+                        'schema_sha256': digest(SYNTHESIS_SCHEMA)}, 'pairings': pairings}

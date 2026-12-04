@@ -2207,6 +2207,21 @@
         return `<strong>${esc(kinds[item.kind] || item.kind)}</strong>${where.length ? ` · ${where.join(" · ")}` : ""}<br>${evaluationCase(item)}${values}${judged}`;
       }
 
+      function evaluationConclusion(conclusion, study) {
+        const rows = conclusion.syntheses || [];
+        if (!rows.length) return "";
+        const value = v => v && typeof v === "object" ? `${v.estimate} (95% CI ${v.lower} to ${v.upper})` : v || "not stated";
+        const answer = flag => flag === true ? "changed" : flag === false ? "unchanged" : "not determined";
+        const row = d => `<strong>${esc([d.outcome, d.comparison].filter(Boolean).join(" · ") || d.synthesis_id)}</strong>
+          <br><span class="hint">Uses ${d.studies_only_screen_all_kept.length === 1 ? "a study" : "studies"} only screen-all kept:</span>${evaluationList(d.studies_only_screen_all_kept || [], study)}
+          ${d.counterpart_id ? `<p>${esc(`Coverage-guided synthesis ${d.counterpart_id}, paired by ${d.paired_by === "model" ? "the model" : "name"} · compared by ${d.compared_by}`)}</p>
+          <p class="hint">${esc(`Screen-all ${value(d.screen_all)} · coverage-guided ${value(d.coverage_guided)}`)}</p>
+          <p>${esc(`Direction ${answer(d.direction_changed)} · significance ${d.compared_by === "estimates" ? answer(d.significance_changed) : "not compared"}`)}</p>` : `<p>${esc(d.note || "No coverage-guided counterpart.")}</p>`}
+          ${d.reason ? `<p class="hint">Model: ${esc(d.reason)}</p>` : ""}`;
+        const matcher = conclusion.matcher ? `<p class="hint">${esc(`Syntheses paired by ${conclusion.matcher.model} · effort ${conclusion.matcher.effort}`)}</p>` : "";
+        return `${evaluationList(rows, row)}${matcher}`;
+      }
+
       function evaluationComparisons(result) {
         const modes = ["coverage-guided", "screen-all"];
         const rows = Object.entries(result.comparisons || {}).map(([review, c]) => {
@@ -2222,7 +2237,7 @@
             <dt>Kept only by screen-all</dt><dd>${evaluationList(c.only_screen_all || [], study)}</dd>
             <dt>Kept only by coverage-guided</dt><dd>${evaluationList(c.only_coverage_guided || [], study)}</dd>
             ${modes.map(m => `<dt>Retrieved only by ${esc(m)}</dt><dd>${evaluationList((c.retrieved_by_one || {})[m] || [], study)}</dd>`).join("")}
-            <dt>Conclusion</dt><dd><p>${esc(conclusion.status === "scored" ? conclusion.verdict || "" : `Pending: ${conclusion.reason || "not compared"}`)}</p>${conclusion.rule ? `<p class="hint">Rule frozen before the runs: ${esc(typeof conclusion.rule === "string" ? conclusion.rule : JSON.stringify(conclusion.rule))}</p>` : ""}</dd></dl>`;
+            <dt>Conclusion</dt><dd><p>${esc(conclusion.status === "scored" ? conclusion.verdict || "" : `Pending: ${conclusion.reason || "not compared"}`)}</p>${evaluationConclusion(conclusion, study)}${conclusion.rule ? `<p class="hint">Rule frozen before the runs: ${esc(typeof conclusion.rule === "string" ? conclusion.rule : JSON.stringify(conclusion.rule))}</p>` : ""}</dd></dl>`;
         }).join("");
         return rows || "<p>No selection modes were compared.</p>";
       }

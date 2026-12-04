@@ -9,7 +9,7 @@ from pathlib import Path
 from . import compact_bundle, evaluation_matching
 from .evaluation import read_freeze
 from .evaluation_extraction import papers_read, run_results, score as extraction_score
-from .evaluation_screening import compare, run_record, score as screening_score
+from .evaluation_screening import MODES, changed_syntheses, compare, needs_model, run_record, score as screening_score
 from .methods_automation import sessions
 from .research_spec import digest
 
@@ -92,6 +92,10 @@ def _limits(record: dict, screening: list[dict], comparisons: dict, extraction: 
     for review, comparison in comparisons.items():
         if comparison['status'] == 'pending':
             found.append(f'The comparison of selection modes for {review} is pending: {comparison["reason"]}')
+        elif comparison['conclusion']['status'] == 'pending':
+            found.append(f"Whether screen-all changed the answer for {review} is pending: {comparison['conclusion']['reason']}")
+        elif comparison['conclusion']['material'] is None:
+            found.append(f"{review}: {comparison['conclusion']['verdict']}")
     reviews = {r['key']: r for r in next(m for m in record['references'] if m['id'] == 'synergy-plus')['reviews']}
     for review in record['reviews']:
         published = reviews.get(review['key'], {}).get('review_published')
@@ -102,6 +106,18 @@ def _limits(record: dict, screening: list[dict], comparisons: dict, extraction: 
         found.append(f"The extraction annotations are public from {extraction['answers_public_since']}.")
     found.append('Publication dates show when the answers became public; whether a model saw them in training is unknown.')
     return found
+
+
+def _comparison(frozen: dict, review: str, scores: list[dict], runner: evaluation_matching.Runner | None) -> dict:
+    modes = {s['mode']: s for s in scores}
+    found = changed_syntheses(modes) if set(MODES) <= set(modes) and frozen.get('matcher') else None
+    asked = [s for s in found[1] if needs_model(s, found[2])] if found else []
+    if not (asked and found[2]):
+        return compare(frozen, scores)
+    judged = evaluation_matching.judge_syntheses(review, asked, found[2], frozen['matcher'], runner)
+    compared = compare(frozen, scores, judged['pairings'])
+    compared['conclusion']['matcher'] = judged['matcher']
+    return compared
 
 
 def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *, now: datetime | None = None,
@@ -135,7 +151,8 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
                                   matcher=judged['matcher'])
         else:
             raise ValueError(f"Unknown run kind: {run['kind']}")
-    comparisons = {key: compare(frozen, [s for s in screening if s['review'] == key]) for key in sorted({s['review'] for s in screening})}
+    comparisons = {key: _comparison(frozen, key, [s for s in screening if s['review'] == key], runner)
+                   for key in sorted({s['review'] for s in screening})}
     disagreements = [*({'kind': 'wrongly_excluded', 'review': s['review'], 'mode': s['mode'], **c} for s in screening for c in s['screening']['excluded']),
                      *({'kind': kind, 'review': s['review'], 'mode': s['mode'], 'id': i} for s in screening
                        for kind in ('canary_include_reference_exclude', 'canary_exclude_reference_include') for i in s['abstract_screening'][kind]),

@@ -41,8 +41,42 @@ def _rows(value: object) -> list[dict]:
     return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
 
 
+def _number(value: object) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _text(value: object) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def syntheses(graph: dict) -> list[dict]:
+    """Each synthesis a run saved: what it compares, its primary estimate on the analysis scale, the direction it states
+    and the works its study results come from."""
+    references = {r.get('id'): r for r in _rows(graph.get('references'))}
+    results = {r.get('id'): r for r in _rows(graph.get('study_results'))}
+    found = []
+    for synthesis in _rows(graph.get('syntheses')):
+        statistics = synthesis.get('statistics') if isinstance(synthesis.get('statistics'), dict) else {}
+        explanation = synthesis.get('explanation') if isinstance(synthesis.get('explanation'), dict) else {}
+        primary = next((a for a in _rows(statistics.get('analyses')) if a.get('primary') is True
+                        and all(_number(a.get(k)) for k in ('estimate', 'lower', 'upper'))), None)
+        keys = set()
+        for result_id in synthesis.get('study_result_ids') or []:
+            for reference_id in (results.get(result_id) or {}).get('reference_ids') or []:
+                paper = (references.get(reference_id) or {}).get('paper') or {}
+                keys.update(k for k in (_work(reference_id), _work(paper.get('url')), _doi(paper.get('doi'))) if k)
+        found.append({'id': synthesis.get('id'), 'outcome': _text(synthesis.get('outcome')),
+                      'comparison': _text(synthesis.get('comparison')),
+                      'method': _text((synthesis.get('method') or {}).get('kind') if isinstance(synthesis.get('method'), dict) else None),
+                      'effect_measure': _text(synthesis.get('effect_measure')),
+                      'estimate': {k: primary[k] for k in ('estimate', 'lower', 'upper')} if primary else None,
+                      'direction': _text(statistics.get('direction')) or _text(explanation.get('direction')),
+                      'works': sorted(keys)})
+    return found
+
+
 def run_record(bundle: str | Path) -> dict:
-    """The retrieved records, screening decisions, full-text selections and unobtainable reports a run saved."""
+    """The retrieved records, screening decisions, full-text selections, unobtainable reports and syntheses a run saved."""
     bundle = Path(bundle)
     if not (bundle / 'candidates.jsonl').is_file() and compact_bundle.exists(bundle):
         kept = compact_bundle.evaluation_input(bundle, 'screening')
@@ -58,7 +92,8 @@ def run_record(bundle: str | Path) -> dict:
     saved = json.loads((bundle / 'paper-selection.json').read_text(encoding='utf-8'))
     selection = saved.get('selection') if isinstance(saved.get('selection'), dict) else {}
     access = json.loads((bundle / 'access.json').read_text(encoding='utf-8')) if (bundle / 'access.json').is_file() else {}
-    return {'retrieved': retrieved,
+    graph = json.loads((bundle / 'answer.json').read_text(encoding='utf-8')) if (bundle / 'answer.json').is_file() else None
+    return {'retrieved': retrieved, 'syntheses': syntheses(graph) if isinstance(graph, dict) else None,
             'decisions': [{'work_id': d.get('work_id'), 'decision': d.get('decision'), 'reason': d.get('reason'),
                            'decided_by': d.get('decided_by')} for d in _rows(selection.get('decisions'))],
             'selected_for_review': [i for i in selection.get('selected_for_review_ids', []) if isinstance(i, str)],
@@ -171,16 +206,117 @@ def score(folder: str | Path, roots: dict[str, str | Path], key: str, saved: dic
     compared = sum(len(v) for v in pairs.values())
     abstract = {'reference': 'label_abstract_included', 'compared': compared, 'unlabelled': unlabelled, 'unscreened': undecided,
                 'agreement': wilson(len(pairs['agree_include']) + len(pairs['agree_exclude']), compared), **pairs}
+    recorded = saved.get('syntheses')
+    synthesised = None if recorded is None else [
+        dict({k: v for k, v in s.items() if k != 'works'},
+             reference_ids=sorted({m['id'] for m in (by_id.get(w) or by_doi.get(w) for w in s['works']) if m}))
+        for s in recorded]
     retained_outside = sorted(o for o in set(outside) if (verdicts.get(o) or {}).get('decision') in rules['retained'] or o in chosen)
     return {'freeze_id': record['id'], 'freeze_sha256': record['sha256'], 'review': key, 'mode': mode,
             'saved_sha256': digest(saved), 'retrieved_records': len(saved['retrieved']),
             'retrieved_sha256': digest(sorted(_work(r.get('id')) for r in saved['retrieved'])),
             'retrieved_in_reference': len(retrieved), 'retrieved_reference_ids': sorted(retrieved), 'retrieval': retrieval, 'screening': final,
-            'abstract_screening': abstract, 'outside_reference': {'retrieved': len(outside), 'retained': retained_outside}}
+            'abstract_screening': abstract, 'syntheses': synthesised, 'outside_reference': {'retrieved': len(outside), 'retained': retained_outside}}
 
 
-def compare(record: dict, scores: list[dict]) -> dict:
-    """Screening by each selection mode on the included studies both runs retrieved; pending until both modes are scored."""
+def _words(value: object) -> str:
+    return ' '.join(str(value or '').casefold().split())
+
+
+def same_comparison(a: dict, b: dict) -> bool:
+    """Two syntheses name the same outcome and comparison, ignoring case and spacing."""
+    return bool(a['outcome'] or a['comparison']) and (_words(a['outcome']), _words(a['comparison'])) == (_words(b['outcome']), _words(b['comparison']))
+
+
+def changed_syntheses(scores: dict[str, dict]) -> tuple[list[str], list[dict], list[dict]] | None:
+    """Included studies only screen-all retained, the screen-all syntheses that use them, and the coverage-guided
+    syntheses; None when either run kept no syntheses."""
+    if any(scores[m].get('syntheses') is None for m in MODES):
+        return None
+    kept = {m: {c['id'] for c in scores[m]['screening']['retained']} for m in MODES}
+    added = sorted(kept['screen-all'] - kept['coverage-guided'])
+    using = [s for s in scores['screen-all']['syntheses'] if set(s['reference_ids']) & set(added)]
+    return added, using, scores['coverage-guided']['syntheses']
+
+
+def _sign(value: float) -> int:
+    return (value > 0) - (value < 0)
+
+
+def _significant(estimate: dict) -> bool:
+    return estimate['lower'] > 0 or estimate['upper'] < 0
+
+
+def needs_model(synthesis: dict, guided: list[dict]) -> bool:
+    """Whether pairing or comparing this synthesis needs the frozen model: it has no single counterpart by name, or the
+    pair lacks an estimate on either side, so only the directions they state can be compared."""
+    named = [g for g in guided if same_comparison(synthesis, g)]
+    return len(named) != 1 or not (synthesis['estimate'] and named[0]['estimate'])
+
+
+def _difference(synthesis: dict, counterpart: dict | None, pairing: dict | None, named: bool, added: list[str]) -> dict:
+    entry = {'synthesis_id': synthesis['id'], 'outcome': synthesis['outcome'], 'comparison': synthesis['comparison'],
+             'studies_only_screen_all_kept': sorted(set(synthesis['reference_ids']) & set(added)),
+             'counterpart_id': counterpart['id'] if counterpart else None,
+             'paired_by': None if counterpart is None else 'name' if named else 'model',
+             'reason': (pairing or {}).get('reason')}
+    if counterpart is None:
+        return dict(entry, compared_by=None, direction_changed=None, significance_changed=None, changed=None,
+                    note='The coverage-guided run recorded no synthesis of this comparison.')
+    orientation = 'same' if named else (pairing or {}).get('orientation', 'unclear')
+    if synthesis['estimate'] and counterpart['estimate']:
+        mine, theirs = synthesis['estimate'], dict(counterpart['estimate'])
+        if orientation == 'reversed':
+            theirs = {'estimate': -theirs['estimate'], 'lower': -theirs['upper'], 'upper': -theirs['lower']}
+        direction = None if orientation == 'unclear' else _sign(mine['estimate']) != _sign(theirs['estimate'])
+        significance = _significant(mine) != _significant(theirs)
+        entry.update(compared_by='estimates', screen_all=synthesis['estimate'], coverage_guided=counterpart['estimate'],
+                     direction_changed=direction, significance_changed=significance)
+    else:
+        stated = (pairing or {}).get('direction')
+        entry.update(compared_by='stated directions', screen_all=synthesis['direction'], coverage_guided=counterpart['direction'],
+                     direction_changed={'same': False, 'opposite': True}.get(stated), significance_changed=None)
+    flags = [entry['direction_changed'], entry['significance_changed']]
+    entry['changed'] = True if True in flags else None if entry['direction_changed'] is None else False
+    return entry
+
+
+def conclusion(record: dict, scores: dict[str, dict], pairings: list[dict] | None = None) -> dict:
+    """Whether screen-all selection changed the review's answer, by the rule frozen before the runs."""
+    rule = record.get('conclusion_rule')
+    found = changed_syntheses(scores)
+    if found is None:
+        missing = [m for m in MODES if scores[m].get('syntheses') is None]
+        return {'status': 'pending', 'rule': rule, 'reason': f'The {" and ".join(missing)} run kept no syntheses.'}
+    added, using, guided = found
+    if not added:
+        return {'status': 'scored', 'rule': rule, 'material': False, 'added': [], 'syntheses': [],
+                'verdict': 'No real difference: screen-all kept no included study that coverage-guided missed.'}
+    by_id = {p['synthesis_id']: p for p in pairings or []}
+    differences = []
+    for synthesis in using:
+        named = [g for g in guided if same_comparison(synthesis, g)]
+        pairing = by_id.get(synthesis['id'])
+        if len(named) == 1:
+            counterpart = named[0]
+            pairing = pairing if pairing and pairing.get('coverage_synthesis_id') == counterpart['id'] else None
+        else:
+            counterpart = next((g for g in guided if pairing and g['id'] == pairing.get('coverage_synthesis_id')), None)
+        differences.append(_difference(synthesis, counterpart, pairing, len(named) == 1, added))
+    flags = [d['changed'] for d in differences]
+    material = True if True in flags else None if None in flags else False
+    verdict = ('No real difference: no screen-all synthesis uses a study only screen-all kept.' if not differences else
+               'Real difference: a synthesis using a study only screen-all kept differs from coverage-guided in direction or significance.'
+               if material else ('No real difference: every synthesis using a study only screen-all kept agrees with coverage-guided '
+               + ('in direction and significance.' if all(d['compared_by'] == 'estimates' for d in differences) else
+                  'in direction, and in significance where both syntheses record an estimate.')) if material is False else
+               f'Undetermined: {flags.count(None)} of {len(flags)} syntheses using a study only screen-all kept could not be compared.')
+    return {'status': 'scored', 'rule': rule, 'material': material, 'added': added, 'syntheses': differences, 'verdict': verdict}
+
+
+def compare(record: dict, scores: list[dict], pairings: list[dict] | None = None) -> dict:
+    """Screening by each selection mode on the included studies both runs retrieved, and whether screen-all changed the
+    review's answer; pending until both modes are scored."""
     modes = {s['mode']: s for s in scores}
     missing = [m for m in MODES if m not in modes]
     if missing:
@@ -199,5 +335,4 @@ def compare(record: dict, scores: list[dict]) -> dict:
             'only_coverage_guided': sorted(kept['coverage-guided'] - kept['screen-all']),
             'only_screen_all': sorted(kept['screen-all'] - kept['coverage-guided']),
             'retrieved_by_one': {m: sorted(included[m] - both) for m in MODES},
-            'conclusion': {'status': 'pending', 'rule': record.get('conclusion_rule'),
-                           'reason': 'Conclusions are compared once both modes have saved syntheses.'}}
+            'conclusion': conclusion(record, modes, pairings)}

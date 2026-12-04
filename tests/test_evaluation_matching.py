@@ -47,3 +47,32 @@ def test_a_reference_id_the_model_returns_as_text_keeps_its_reference_type():
     judged = matching.judge(matching.requests(UNMATCHED[:1], RESULTS), {'model': 'm', 'effort': 'high'}, runner)
     assert judged['pairings'][0]['reference_id'] == 1 and judged['pairings'][0]['study_result_id'] == 'SR1'
     assert json.loads(json.dumps(matching.SCHEMA)) == matching.SCHEMA
+
+
+def test_each_screen_all_synthesis_gets_one_pairing_to_a_known_coverage_guided_synthesis_or_none():
+    using = [{'id': 'S1', 'outcome': 'Recall', 'comparison': 'A vs B', 'method': 'narrative', 'effect_measure': None,
+              'direction': 'Favours A', 'estimate': {'estimate': 1, 'lower': 0.5, 'upper': 1.5}, 'reference_ids': ['w1']},
+             {'id': 'S2', 'outcome': 'Speed', 'comparison': 'A vs B', 'method': None, 'effect_measure': None, 'direction': None,
+              'estimate': None, 'reference_ids': ['w2']}]
+    guided = [{'id': 'G1', 'outcome': 'Memory', 'comparison': 'B vs A', 'method': None, 'effect_measure': None, 'direction': 'Favours A',
+               'estimate': None, 'reference_ids': []}]
+    asked = []
+
+    def runner(prompt, schema, matcher):
+        asked.append(prompt)
+        answer = {'pairings': [{'synthesis_id': 'S1', 'coverage_synthesis_id': 'G1', 'orientation': 'reversed', 'direction': 'same',
+                                'reason': 'Recall is memory.'},
+                               {'synthesis_id': 'S2', 'coverage_synthesis_id': 'G9', 'orientation': 'same', 'direction': 'same',
+                                'reason': 'Invented.'}]}
+        jsonschema.validate(answer, schema)
+        return answer
+    judged = matching.judge_syntheses('Held_2021', using, guided, {'model': 'm', 'effort': 'high'}, runner)
+    assert judged['pairings'] == [
+        {'synthesis_id': 'S1', 'coverage_synthesis_id': 'G1', 'orientation': 'reversed', 'direction': 'same', 'reason': 'Recall is memory.'},
+        {'synthesis_id': 'S2', 'coverage_synthesis_id': None, 'orientation': 'same', 'direction': 'same', 'reason': 'Invented.'}]
+    request = json.loads(asked[0][len(matching.SYNTHESIS_PROMPT):])
+    assert request['review'] == 'Held_2021' and 'estimate' not in json.dumps(request) and 'reference_ids' not in json.dumps(request)
+    assert judged['matcher']['prompt_sha256'] == matching.digest(matching.SYNTHESIS_PROMPT)
+    silent = matching.judge_syntheses('Held_2021', using[:1], guided, {'model': 'm', 'effort': 'high'}, lambda *_: {'pairings': []})
+    assert silent['pairings'] == [{'synthesis_id': 'S1', 'coverage_synthesis_id': None, 'orientation': 'unclear', 'direction': 'unclear',
+                                   'reason': 'The model returned no pairing for this synthesis.'}]

@@ -66,7 +66,7 @@ def test_a_freeze_is_written_once_and_refuses_reviews_outside_its_purpose(tmp_pa
                                search_end_dates={'Held_2021': {'date': '2020-06-30', 'source': 'Review methods, p. 3'}})
     assert record['reviews'] == [{'key': 'Held_2021', 'role': 'held_out', 'title': 'Held_2021', 'review_doi': '10.9/Held_2021',
                                   'search_end_date': '2020-06-30', 'search_end_source': 'Review methods, p. 3', 'search_end_note': None}]
-    assert record['extraction_split'] == 'TEST' and record['rules'] == evaluation.RULES and record['conclusion_rule'] is None
+    assert record['extraction_split'] == 'TEST' and record['rules'] == evaluation.RULES and record['conclusion_rule'] == evaluation.CONCLUSION_RULE
     assert evaluation.read_freeze(tmp_path / 'eval') == record
     with pytest.raises(FileExistsError):
         evaluation.freeze(tmp_path / 'eval', 'reported', ['Held_2021'], reference, now=NOW)
