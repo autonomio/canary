@@ -167,7 +167,10 @@ def test_a_changed_or_disputed_assessment_flags_the_rating_it_supports():
     assert subject['changed'] and {d['kind'] for d in subject['dependents_to_recheck']} == {'certainty', 'evidence_table', 'abstract'}
     found = certainty.review(graph(), rated, None, None, missing)
     pain = found['syntheses'][0]['certainty']
-    assert pain['missing_results']['changed'] and 'missing:Y1 of this synthesis changed or is disputed' in pain['bias_changes'][0]
+    assert pain['missing_results']['changed'] and pain['bias_changes'] == []
+    assert pain['missing_changes'] == ['The missing-results assessment missing:Y1 of this synthesis changed or is disputed.']
+    html = '\n'.join(certainty.html(found))
+    assert 'Missing results: not decided (missing:Y1).' not in html and 'missing:Y1 of this synthesis changed' in html
     assert {f['target']['kind'] for f in found['flags']} >= {'certainty', 'claim', 'summary_paragraph', 'abstract'}
     disputed = missing_results.review(graph(), [entry('e1', gap()), entry('e2', gap(judgement='High'))])
     assert disputed['syntheses'][0]['missing_results']['disputed'] and not disputed['syntheses'][0]['assessed']
@@ -206,3 +209,35 @@ assert.match(card,/No assessment of bias from missing results recorded/);
 
 
 httpx_client = httpx.Client
+
+
+def test_the_published_schema_carries_the_study_status_rules():
+    check = jsonschema.Draft202012Validator(review_decisions.schema())
+    assert check.is_valid(gap())
+    for change in (lambda d: d['missing_results']['studies'][0].update(omitted=[]),
+                   lambda d: d['missing_results']['studies'][0].update(records=[PROTOCOL], reported=[]),
+                   lambda d: d['missing_results']['studies'][1].update(omitted=['Pain']),
+                   lambda d: d['missing_results']['studies'][1].update(status='ongoing'),
+                   lambda d: d['missing_results']['studies'][1].update(status='reported_zero'),
+                   lambda d: d['missing_results']['studies'][1].update(status='protocol_inaccessible'),
+                   lambda d: d['missing_results']['studies'][1].update(reported=[])):
+        decision = gap()
+        change(decision)
+        assert not check.is_valid(decision)
+        with pytest.raises(ValueError):
+            review_decisions.validate(decision)
+
+
+def test_the_rating_names_its_missing_results_assessment_and_the_dashboard_shows_every_field(tmp_path):
+    decision = gap()
+    decision['missing_results']['answers'][0]['evidence'] = [{'source': 'study', 'document': 'Lee 2021', 'location': 'Appendix',
+                                                              'text': None}]
+    decision['missing_results']['method_changes'] = ['Registries searched only from 2015.']
+    missing = missing_results.review(graph(), [entry('e1', decision)])
+    rated = certainty.review(graph(), [entry('c1', rating())], None, None, missing)
+    assert 'Missing results: Some concerns (missing:Y1).' in '\n'.join(certainty.html(rated))
+    run_dashboard(tmp_path, graph(binding_issues=[], studies=[]), 'S.selected="k";S.missing.k=' + json.dumps(missing) + r''';
+const card=synthesesHtml(graph);
+assert.match(card,/Were all planned results available\? · <strong>No<\/strong> <span class="hint">Lee 2021, Appendix<\/span>/);
+assert.match(card,/Changes to the method: Registries searched only from 2015\./);
+''')

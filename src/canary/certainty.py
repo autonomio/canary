@@ -214,21 +214,21 @@ def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entr
                       for s in latest['study_ids'] for name in bias_changed.get(s, [])]
         from .missing_results import link
         gap = link(missing, identifier)
-        if gap and (gap['changed'] or gap['disputed']):
-            bias_notes.append(f"The missing-results assessment {gap['subject_id']} of this synthesis changed or is disputed.")
+        gap_notes = [f"The missing-results assessment {gap['subject_id']} of this synthesis changed or is disputed."] \
+            if gap and (gap['changed'] or gap['disputed']) else []
         disputed = len({_judged(row['decision']['certainty']) for row in decided}) > 1
         standing_now = {_substance(row['decision']['certainty']) for row in decided}
         changed = [row for row in earlier if row['decision']['status'] not in ('proposed', 'rejected')
                    and _substance(row['decision']['certainty']) not in standing_now]
         claims, summary = _where(graph, synthesis)
         reason = None
-        if notes and not (changes or binding or bias_notes):
+        if notes and not (changes or binding or bias_notes or gap_notes):
             flags.append({'kind': 'look_again', 'target': {'kind': 'certainty', 'id': subject}, 'subject_id': subject,
                           'reason': ' '.join(notes)})
-        if changes or binding or bias_notes:
+        if changes or binding or bias_notes or gap_notes:
             reason = f'An input to the certainty rating of {identifier} changed after it was recorded.'
             flags.append({'kind': 'look_again', 'target': {'kind': 'certainty', 'id': subject}, 'subject_id': subject,
-                          'reason': ' '.join([*notes, *changes, *(b['text'] for b in binding), *bias_notes])})
+                          'reason': ' '.join([*notes, *changes, *(b['text'] for b in binding), *bias_notes, *gap_notes])})
         elif changed:
             reason = f'The certainty rating of {identifier} changed after this was written.'
         elif disputed:
@@ -248,6 +248,7 @@ def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entr
             'dispute': 'The current certainty ratings disagree. No resolution was recorded.' if disputed else None,
             'resolutions': [_entry_view(row) for row in decided if row['decision']['certainty']['resolution']],
             'look_again': look_again, 'binding': binding, 'bias_changes': bias_notes, 'missing_results': gap,
+            'missing_changes': gap_notes,
             'dependents_to_recheck': dependents, 'claim_ids': claims, 'summary_paragraphs': summary}
     rows = []
     for identifier, synthesis in syntheses.items():
@@ -310,6 +311,7 @@ def response_schema() -> dict[str, Any]:
                    'proposals': arr(entry), 'earlier': arr(entry), 'disputed': {'type': 'boolean'}, 'dispute': optional,
                    'resolutions': arr(entry), 'look_again': arr(text), 'binding': arr(binding),
                    'bias_changes': arr(text), 'missing_results': {'type': ['object', 'null']},
+                   'missing_changes': arr(text),
                    'dependents_to_recheck': arr(target), 'claim_ids': arr(text),
                    'summary_paragraphs': arr({'type': 'integer'})})
     synthesis = obj({'synthesis_id': text, 'outcome': optional, 'study_ids': arr(text),
@@ -422,7 +424,11 @@ def html(reviewed: dict) -> list[str]:
         lines = ['<p>' + escape(found['dispute']) + '</p>'] if found['dispute'] else []
         lines.extend('<p>Look again: ' + escape(note) + '</p>' for note in found['look_again'])
         lines.extend('<p>' + escape(b['text']) + '</p>' for b in found['binding'])
-        lines.extend('<p>' + escape(note) + '</p>' for note in found['bias_changes'])
+        lines.extend('<p>' + escape(note) + '</p>' for note in [*found['bias_changes'], *found['missing_changes']])
+        if found['missing_results']:
+            gap = found['missing_results']
+            lines.append(f"<p>Missing results: {escape(gap['judgement'] or ('disputed' if gap['disputed'] else 'not decided'))} "
+                         f"({escape(gap['subject_id'])}).</p>")
         if found['dependents_to_recheck']:
             lines.append('<p>Look again at ' + escape(', '.join(f"{d['kind'].replace('_', ' ')} {d['id']}"
                                                                 for d in found['dependents_to_recheck'])) + '.</p>')

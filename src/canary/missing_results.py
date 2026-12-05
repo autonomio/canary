@@ -30,6 +30,25 @@ def schema() -> dict[str, Any]:
     study = obj({'study_id': text, 'status': enum(*STATUSES), 'records': arr(record), 'planned': arr(outcome),
                  'reported': arr(obj({'outcome': text, 'record': text, 'value': optional})), 'omitted': arr(text),
                  'explanation': optional})
+    plan = {'contains': {'properties': {'kind': enum(*PLANS)}, 'required': ['kind']}}
+    study['allOf'] = [
+        {'if': {'properties': {'status': {'const': 'outcome_omitted'}}},
+         'then': {'properties': {'omitted': {'minItems': 1},
+                                 'records': {'allOf': [{'contains': {'properties': {'kind': enum(*PLANS),
+                                                                                    'accessible': {'const': True}},
+                                                                     'required': ['kind', 'accessible']}},
+                                                       {'contains': {'properties': {'kind': {'const': 'report'}},
+                                                                     'required': ['kind']}}]}}},
+         'else': {'properties': {'omitted': {'maxItems': 0}}}},
+        {'if': {'properties': {'status': enum('completed_no_results', 'ongoing')}},
+         'then': {'properties': {'records': plan, 'reported': {'maxItems': 0}}}},
+        {'if': {'properties': {'status': {'const': 'protocol_inaccessible'}}},
+         'then': {'properties': {'records': {'contains': {'properties': {'kind': enum(*PLANS), 'accessible': {'const': False}},
+                                                          'required': ['kind', 'accessible']}}}}},
+        {'if': {'properties': {'status': {'const': 'reported_zero'}}},
+         'then': {'properties': {'reported': {'contains': {'properties': {'value': text}, 'required': ['value']}}}}},
+        {'if': {'properties': {'status': {'const': 'reported'}}},
+         'then': {'properties': {'reported': {'minItems': 1}}}}]
     return obj({
         'method': obj({'name': text, 'version': text, 'reference': optional}),
         'synthesis_id': text,
@@ -93,7 +112,9 @@ def validate(decision: dict) -> None:
     assessment = decision.get('missing_results')
     if assessment is None:
         raise ValueError('A missing-results decision must carry its missing_results assessment')
-    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema()).iter_errors(assessment))
+    shape = schema()
+    shape['properties']['studies'] = arr({k: v for k, v in shape['properties']['studies']['items'].items() if k != 'allOf'})
+    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(shape).iter_errors(assessment))
     if error is not None:
         raise ValueError('Invalid missing-results assessment at ' + error.json_path + ': ' + error.message[:160])
     if (decision.get('decided_by') or {}).get('kind') == 'software':
