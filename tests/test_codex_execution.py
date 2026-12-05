@@ -1272,6 +1272,106 @@ assert.match(capacityPauseHtml({capacity_hold:{reason:'premise_audit_interrupted
         thread.join(5)
 
 
+@pytest.mark.parametrize('invalid_row', [False, True], ids=['missing-decision', 'malformed-decision'])
+def test_partial_premise_reply_retains_bound_judgments_and_resumes(native, invalid_row, capsys):
+    from canary import mcp_server
+    from test_corrections import audit_for, premise_failure_fixture
+
+    pool, home, root = native
+    fixture = root/'fixture'
+    fixture.mkdir()
+    _, _, _, reply = premise_failure_fixture(fixture)
+    raw = engine.read(fixture/'investigation.json')
+    for identifier in ('C4', 'C5'):
+        raw['claims'].append(dict(raw['claims'][1], id=identifier, text=f'Synthetic claim {identifier}.'))
+        raw['claim_links'].append(dict(raw['claim_links'][0], id=f'L{identifier}', to_claim_id=identifier))
+    engine.write(fixture/'investigation.json', raw)
+    audit = audit_for(engine.bind_payload(fixture))
+    audit['claim_checks'][0].update(assessment='correction_needed', issue_types=['missing_scope'])
+    [supported] = reply['checks']
+    needed = dict(supported, claim_id='C4', assessment='needs_premise', reason='C4 requires the comparison in C1.')
+    checks = [needed, dict(supported, claim_id='C5', reason='The source directly supports C5.')]
+    if invalid_row:
+        checks.append(dict(supported, passage_ids=[None]))
+    names = ('investigation.json', 'question-plan.json', 'selection.json', 'reviewed-papers.json',
+             'papers/W1.txt', 'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
+    engine.write(home/'scripted.json', {
+        'research': [{'files': {name: (fixture/name).read_text() for name in names}, 'response': raw}],
+        'audit': [{'response': audit}, {'response': {'checks': checks}, 'receipt': 'valid'}, {'response': reply}],
+    })
+    server = dashboard.make_server(0, registry=root/'registry.json', root=root/'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth.close()
+    supervisor.auth, supervisor.execution = pool.auth, pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}', timeout=20, trust_env=False) as client:
+            started = client.post('/api/runs', json={'spec': {'question': 'Synthetic premise retry?', 'retrieval': {'target_papers': 1},
+                                                             'audit': {'max_correction_rounds': 0}}}).raise_for_status().json()
+            key = started['key']
+            route = '/api/runs/' + key
+            workspace = Path(started['bundle'])
+
+            def state():
+                return client.get(route).raise_for_status().json()
+
+            assert eventually(lambda: not state()['live'], timeout=25)
+            assert state()['status'] == 'capacity_paused' and state()['can_resume']
+            research = client.get(route+'/research').raise_for_status().json()
+            graph = research['research']['answer']
+            assert [c['id'] for c in graph['claims']] == ['C3', 'C5']
+            withheld = {r['claim']['id']: r for r in graph['withheld_claims']}
+            assert 'Premise verification pending' in withheld['C2']['reason']
+            assert needed['reason'] in withheld['C4']['reason']
+            [attempt] = graph['verification']['premise_audits']
+            assert [(c['claim_id'], c['assessment']) for c in attempt['checks']] == [
+                ('C4', 'needs_premise'), ('C5', 'supported')]
+            [pending] = attempt['pending_checks']
+            assert (pending['claim_id'], pending['excluded_premise_ids'], pending['evidence_ids'],
+                    pending['linked_passage_ids']) == ('C2', ['C1'], ['E1'], ['W1-p0001'])
+            assert pending['claim_snapshot_sha256'] == withheld['C2']['final_check']['claim_snapshot_sha256']
+            jsonschema.validate(graph['verification'], api_contract.schemas()['VerificationSummary'])
+            capsys.readouterr()
+            assert cli.main(['bundle', key, '--port', str(server.server_port)]) == 0
+            assert json.loads(capsys.readouterr().out)['research']['answer']['verification'] == graph['verification']
+            contract = client.get('/openapi.json').raise_for_status().json()
+            jsonschema.validate(research, mcp_server.tool_catalog(contract)['canary_research']['tool'].outputSchema)
+            run_dashboard(root, graph, '''
+assert.match(verificationHtml(graph), /Premise verification pending.*C2/);
+assert.match(withheldClaimsHtml(graph), /C4 requires the comparison in C1/);
+''')
+
+            first = engine.read(workspace/'rounds/001/premise-audit-input.json')
+            resumed_path = workspace/'rounds/002/premise-audit-input.json'
+            hold = workspace/'hold'
+            hold.touch()
+            try:
+                client.post(route+'/resume', json={}).raise_for_status()
+                assert eventually(resumed_path.is_file, timeout=25)
+                assert engine.read(resumed_path) == dict(first, excluded_premises={'C2': ['C1']})
+            finally:
+                hold.unlink()
+            assert eventually(lambda: not state()['live'], timeout=25)
+            final = client.get(route+'/bundle').raise_for_status().json()
+            assert final['bundle']['state'] == 'finished'
+            graph = final['research']['answer']
+            assert [c['id'] for c in graph['claims']] == ['C2', 'C3', 'C5']
+            assert needed['reason'] in next(r['reason'] for r in graph['withheld_claims'] if r['claim']['id'] == 'C4')
+            first_audit, resumed_audit = graph['verification']['premise_audits']
+            assert first_audit == attempt
+            [resolved] = resumed_audit['checks']
+            assert resumed_audit.get('pending_checks') is None
+            assert resolved['claim_id'] == 'C2' and resolved['assessment'] == 'supported'
+            assert resolved['claim_snapshot_sha256'] == pending['claim_snapshot_sha256']
+            run_dashboard(root, graph, "assert.doesNotMatch(verificationHtml(graph), /Premise verification pending/);")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 @pytest.mark.parametrize('reworded', [False, True], ids=['unchanged-claim', 'reworded-claim'])
 def test_fourth_audit_checkpoints_only_flagged_claims_and_continues_on_frozen_sources(native, monkeypatch, reworded):
     from copy import deepcopy

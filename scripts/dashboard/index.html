@@ -942,6 +942,7 @@
             <a href="#usage">Resource usage</a>
             <a href="#improvements">Code improvements</a>
             <a href="#checks">System checks</a>
+            <button type="button" class="btn small" id="recheck-open">Recheck withheld claims</button>
             <details><summary>Service</summary><div id="codex-connection">Loading model connection…</div><div id="service-status">Loading service status…</div></details>
             <details><summary>Local footprint</summary><div id="local-footprint"></div><button class="btn small" data-action="refresh-footprint">Refresh local index</button></details>
           </nav>
@@ -1296,6 +1297,24 @@
         <div id="keyword-results"></div>
       </div>
       <footer class="launch-footer"><button type="button" class="btn" id="keyword-close">Close</button></footer>
+    </dialog>
+    <dialog class="launch-dialog" id="recheck-dialog" aria-labelledby="recheck-title">
+      <header class="launch-header"><h2 id="recheck-title">Recheck withheld claims</h2></header>
+      <div class="keyword-content">
+        <form id="recheck-form">
+          <div class="field"><label for="recheck-file">Canary research archive (ZIP)</label><input id="recheck-file" type="file" accept=".zip,application/zip" required /></div>
+          <div class="field"><label for="recheck-claims">Withheld claim IDs</label><input id="recheck-claims" placeholder="C1, C3" required /></div>
+          <p class="hint">Canary checks the original statements on verified historical sources. Missing sources leave a claim unassessed.</p>
+          <button class="btn primary" id="recheck-start" type="submit">Start recheck</button>
+        </form>
+        <form id="recheck-lookup">
+          <div class="field"><label for="recheck-id">Receipt ID</label><input id="recheck-id" required /></div>
+          <button class="btn" type="submit">Read receipt</button>
+        </form>
+        <p id="recheck-status" role="status"></p>
+        <div id="recheck-result"></div>
+      </div>
+      <footer class="launch-footer"><button class="btn" id="recheck-close" type="button">Close</button></footer>
     </dialog>
     <dialog class="launch-dialog" id="review-dialog" aria-labelledby="review-title">
       <header class="launch-header"><h2 id="review-title">Review decisions</h2></header>
@@ -1750,6 +1769,76 @@
         if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
         return d;
       }
+      function recheckReceiptHtml(receipt) {
+        const snapshot = receipt.snapshot;
+        return `<p><a download="claim-recheck.json" href="/api/rechecks/${encodeURIComponent(receipt.id)}">Save receipt</a></p>${snapshot ? `<h3>Historical scope</h3><p>${esc(snapshot.scope.question)}</p><details><summary>Bundle, snapshot and recorded scope</summary><pre class="search-query">${esc(JSON.stringify(snapshot,null,2))}</pre></details>` : ""}${receipt.claims.map(check => {
+          const original = check.original;
+          const previous = original?.last_check?.assessment?.replaceAll("_", " ");
+          const verdict = receipt.status === "pending" && check.sources.some(source => source.status === "verified")
+            ? "Pending audit" : check.verdict.replaceAll("_", " ");
+          const uncertainty = check.uncertainty && {low:"1/3 Low", moderate:"2/3 Moderate", high:"3/3 High"}[check.uncertainty];
+          return `<article><h3>${esc(check.claim_id)} &middot; ${esc(verdict)}</h3>${original ? `<p>${esc(original.claim.text)}</p><p>Previously withheld &middot; ${esc(previous || "No prior verdict")}. ${esc(original.withheld_reason)}</p>` : ""}<p>${esc(check.reason)}${uncertainty ? " &middot; " + esc(uncertainty) + " uncertainty" : ""}</p>${check.narrower_statement ? `<p>Narrower statement &middot; ${esc(check.narrower_statement)}</p>` : ""}${original?.excluded_premise_ids.length ? `<p>Excluded premises &middot; ${esc(original.excluded_premise_ids.join(", "))}</p>` : ""}${check.required_premise_ids.length ? `<p>Required premises &middot; ${esc(check.required_premise_ids.join(", "))}</p>` : ""}${check.sources.map(source => `<details><summary>${esc(source.passage_id)} &middot; ${esc(source.status)}${check.passage_ids.includes(source.passage_id) ? " &middot; cited in recheck" : ""}</summary><p>${esc(source.title || source.reference_id || "")}</p><blockquote>${esc(source.excerpt || "")}</blockquote><pre class="search-query">${esc(JSON.stringify(source,null,2))}</pre></details>`).join("")}</article>`;
+        }).join("")}`;
+      }
+
+      function setUpRecheck() {
+        const byId = id => document.getElementById(id);
+        const dialog = byId("recheck-dialog"), status = byId("recheck-status"), result = byId("recheck-result");
+        const id = byId("recheck-id"), start = byId("recheck-start");
+        let current = null, pending = false, reading = null;
+        async function read(key) {
+          if (!key || reading?.key === key) return;
+          current = key;
+          const request = reading = {key};
+          try {
+            const receipt = await api("/api/rechecks/" + encodeURIComponent(key));
+            if (current !== key || reading !== request) return;
+            pending = receipt.status === "pending";
+            status.textContent = receipt.error || (pending ? "Checking historical inputs and selected claims..." : "Recheck " + receipt.status);
+            result.innerHTML = recheckReceiptHtml(receipt);
+          } catch (error) {
+            if (current === key && reading === request) status.textContent = error.message;
+          } finally {
+            if (reading === request) reading = null;
+          }
+        }
+        byId("recheck-open").addEventListener("click", () => {
+          byId("workspace-menu").open = false;
+          dialog.showModal();
+        });
+        byId("recheck-close").addEventListener("click", () => dialog.close());
+        byId("recheck-lookup").addEventListener("submit", event => {
+          event.preventDefault();
+          result.innerHTML = "";
+          pending = false;
+          read(id.value.trim());
+        });
+        byId("recheck-form").addEventListener("submit", async event => {
+          event.preventDefault();
+          const claim_ids = byId("recheck-claims").value.trim().split(/[\s,]+/).filter(Boolean);
+          if (!claim_ids.length) { status.textContent = "Enter at least one withheld claim ID."; return; }
+          current = null;
+          pending = false;
+          start.disabled = true;
+          result.innerHTML = "";
+          status.textContent = "Uploading archive...";
+          try {
+            const upload = await api("/api/inputs", {method:"POST",
+              headers:{"Content-Type":"application/octet-stream"}, body:byId("recheck-file").files[0]});
+            const submission = await api("/api/rechecks", {method:"POST",
+              headers:{"Content-Type":"application/json"}, body:JSON.stringify({input_id:upload.id, claim_ids})});
+            id.value = current = submission.id;
+            pending = true;
+            await read(current);
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            start.disabled = false;
+          }
+        });
+        return () => { if (dialog.open && pending) return read(current); };
+      }
+
       async function refreshService() {
         const el = document.getElementById('service-status');
         try {
@@ -3607,6 +3696,13 @@
     const blocks=[['gaps','Remains unanswered in this scope'],['contradictions','Contradictions'],['residue','Residue']];
     return blocks.map(([key,label])=>Array.isArray(g[key]) && g[key].length ? `<details data-detail="${key}"><summary>${label} (${g[key].length})</summary>${g[key].map((x,i)=>`<article><p>${esc(x.description || x.observation || '')}</p>${x.basis ? `<p>${esc(x.basis)}</p>` : ''}${x.needed_to_resolve ? `<p>Needed: ${esc(x.needed_to_resolve)}</p>` : ''}${x.why_it_matters ? `<p>${esc(x.why_it_matters)}</p>` : ''}${x.resolution ? `<p class="hint">${esc(x.resolution.replaceAll('_',' '))}</p>` : ''}${x.comparability ? `<p>${esc(x.comparability)}</p>` : ''}${x.alternative_explanations?.length ? `<p>Alternatives: ${esc(x.alternative_explanations.join(' · '))}</p>` : ''}${x.follow_up_test ? `<p>${key==='residue' ? 'Recorded follow-up (legacy)' : 'Follow-up'}: ${esc(x.follow_up_test)}</p>` : ''}${x.scope_limit ? `<p class="hint">${esc(x.scope_limit)}</p>` : ''}<div class="finding-links">${qaSectionLinkWarnings(g,key,x,i)}${(x.claim_ids || []).map(id=>qaButton('data-qa-claim',id,id)).join(' ')}${qaEvidencePackets(g,x.evidence_ids).map(qaEvidencePacketButton).join(' ')}</div></article>`).join('')}</details>` : '').join('');
   }
+  function mismatchedPassagesHtml(g) {
+    const ids = [...new Set((g.binding_issues || []).filter(issue => issue.kind === 'span_mismatch').map(issue => issue.passage_id))];
+    if (!ids.length) return '';
+    return '<details data-detail="mismatched-passages"><summary>Passages with mismatched source text (' + ids.length +
+      ')</summary><p class="hint">These recorded passages differ from the saved source at their recorded offsets.</p><ul>' +
+      ids.map(id => '<li>' + qaButton('data-qa-passage', id, id) + '</li>').join('') + '</ul></details>';
+  }
   function verificationHtml(g) {
     const v=g?.verification;
     if (!v?.version) {
@@ -3620,10 +3716,12 @@
     const stopped = v.stopped;
     const correctionRecord = stopped?.kind==='correction' && (g.history_manifest || []).some(r=>r.kind===stopped.kind && r.round===stopped.round);
     const correctionLink = correctionRecord ? ` <a href="${historyArtifactUrl(stopped)}" target="_blank" rel="noopener">Inspect correction record</a>` : '';
+    const pendingPremises = v.premise_audits?.at(-1)?.pending_checks || [];
+    const premiseStatus = pendingPremises.length ? `<p role="alert">Premise verification pending for ${pendingPremises.map(check=>qaButton('data-qa-claim',check.claim_id,check.claim_id)).join(' ')}. See the withheld claims for details.</p>` : '';
     const pending = v.pending_correction;
     const checkpoint = pending ? `<p>Correction round limit reached (${esc(pending.round_limit)}). Pending from audit round ${esc(pending.audit_round)}: ${pending.claim_ids.map(id=>qaButton('data-qa-claim',id,id)).join(' ')}. These claims remain withheld with their last findings.</p>${pending.round_limit ? '<button class="btn small" data-action="continue-corrections">Continue pending corrections</button>' : '<p class="hint">This run was configured for audit only.</p>'}` : '';
     const origin = v.continued_from ? `<p>Continued from ${esc(v.continued_from.key)}, audit round ${esc(v.continued_from.audit_round)}.</p>` : '';
-    return `<section class="coverage"><h3>Verified research output</h3><p>${esc(v.supported_claims)} supported claims · ${esc(v.withheld_claims)} withheld · ${esc(v.correction_rounds)} correction rounds · ${Math.round(100*(v.withheld_share || 0))}% withheld</p><p class="hint">Only claims with a current supported verdict are active. Every audit is a fresh session. Model judgments retain their stated source and scope limits.</p>${checkpoint}${origin}${(v.run_issues || []).filter(issue=>!String(issue).startsWith('Study table: ')).map(issue=>`<p role="alert">Run-level record check: ${esc(issue)}</p>`).join('')}${(n=>n ? `<p class="hint">${n} study table ${n===1 ? 'issue is' : 'issues are'} listed under Studies.</p>` : '')((v.run_issues || []).filter(issue=>String(issue).startsWith('Study table: ')).length)}${(v.run_findings || []).map(f=>`<p role="alert">Run-level audit finding · ${esc(f.severity || 'material')}: ${esc(f.description || '')}${(f.claim_ids || []).length ? ` · names no current claim (${esc(f.claim_ids.join(', '))})` : ''}. No claim was withheld for it; each claim keeps its own source check, and the run is reported as partial. ${(f.passage_ids || []).filter(id=>(g.passages || []).some(p=>p.id===id)).map(id=>qaButton('data-qa-passage',id,'Source passage')).join(' ')}</p>`).join('')}${v.failure ? `<p role="alert">${esc(stoppedText(v, g.claim_revisions))}${correctionLink}</p>` : ''}${responseRetryHtml(g)}${completionRetryHtml(g)}${restoredInputsHtml(g)}${historyArtifactsHtml(g)}</section>`;
+    return `<section class="coverage"><h3>Verified research output</h3><p>${esc(v.supported_claims)} supported claims · ${esc(v.withheld_claims)} withheld · ${esc(v.correction_rounds)} correction rounds · ${Math.round(100*(v.withheld_share || 0))}% withheld</p><p class="hint">Only claims with a current supported verdict are active. Every audit is a fresh session. Model judgments retain their stated source and scope limits.</p>${premiseStatus}${checkpoint}${origin}${mismatchedPassagesHtml(g)}${(v.run_issues || []).filter(issue=>!String(issue).startsWith('Study table: ')).map(issue=>`<p role="alert">Run-level record check: ${esc(issue)}</p>`).join('')}${(n=>n ? `<p class="hint">${n} study table ${n===1 ? 'issue is' : 'issues are'} listed under Studies.</p>` : '')((v.run_issues || []).filter(issue=>String(issue).startsWith('Study table: ')).length)}${(v.run_findings || []).map(f=>`<p role="alert">Run-level audit finding · ${esc(f.severity || 'material')}: ${esc(f.description || '')}${(f.claim_ids || []).length ? ` · names no current claim (${esc(f.claim_ids.join(', '))})` : ''}. No claim was withheld for it; each claim keeps its own source check, and the run is reported as partial. ${(f.passage_ids || []).filter(id=>(g.passages || []).some(p=>p.id===id)).map(id=>qaButton('data-qa-passage',id,'Source passage')).join(' ')}</p>`).join('')}${v.failure ? `<p role="alert">${esc(stoppedText(v, g.claim_revisions))}${correctionLink}</p>` : ''}${responseRetryHtml(g)}${completionRetryHtml(g)}${restoredInputsHtml(g)}${historyArtifactsHtml(g)}</section>`;
   }
   function stoppedText(v, revisions = []) {
     // Payloads finalized before verification.stopped was recorded withheld every claim when verification stopped.
@@ -4689,6 +4787,7 @@
       }
       function boot() {
         openReviewDialog = setUpReviewDialog();
+        const refreshRecheck = setUpRecheck();
         document.getElementById("checklist-content").addEventListener("click", event => {
           const filter = event.target.closest("[data-checklist-filter]");
           if (!filter) return;
@@ -4853,7 +4952,7 @@
         window.addEventListener("hashchange", route);
         route();
         loadRuns();
-        setInterval(poll, 8000);
+        setInterval(() => { poll(); refreshRecheck(); }, 8000);
       }
       if (typeof document !== "undefined") boot();
     </script>
