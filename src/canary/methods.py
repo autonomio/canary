@@ -956,7 +956,8 @@ def _reread(appendix: Appendix, accounted: Ledger, by_subject: dict[str, list[di
         else:
             eligibility, reason, decided_by = roles[-1], standing[-1]['decision']['reason'], actors[-1]
         record['full_text'] = FullText(eligibility=eligibility, reason=reason, studies=saved.get('studies') or [],
-                                       decided_by=decided_by, read_by=list(dict.fromkeys(actors)))
+                                       decided_by=decided_by, read_by=list(dict.fromkeys(actors)),
+                                       **({} if saved else {'read_by_canary': False}))
         changed = True
     if changed:
         accounted.update(outcomes(accounted['records']))

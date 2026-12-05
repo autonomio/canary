@@ -36,6 +36,7 @@ class FullText(TypedDict):
     studies: list[str]
     decided_by: str | None
     read_by: NotRequired[list[str]]
+    read_by_canary: NotRequired[bool]
 
 
 class Final(TypedDict):
@@ -286,11 +287,11 @@ class Outcomes(TypedDict):
 
 
 def held(record: Record) -> bool:
-    """Whether Canary holds a text of the record: a full-text decision on a report Canary never retrieved means people
-    read it without Canary."""
-    retrieval, full_text = record.get('retrieval'), record.get('full_text')
-    people = full_text and (full_text.get('decided_by') or full_text.get('read_by'))
-    return not (people and retrieval and retrieval.get('status') not in RETRIEVED)
+    """Whether Canary holds a text of the record. People's full-text decision on a report the research session never
+    read, and Canary never retrieved, means people read it without Canary."""
+    retrieval, full_text = record.get('retrieval'), record.get('full_text') or {}
+    unread = full_text.get('read_by_canary') is False
+    return not (unread and (retrieval is None or retrieval.get('status') not in RETRIEVED))
 
 
 def outcomes(records: list[Record]) -> Outcomes:
@@ -303,8 +304,10 @@ def outcomes(records: list[Record]) -> Outcomes:
                               reason=r['retrieval']['reason'], attempts=r['retrieval']['attempts'])
                        for r in records if r['retrieval'] and r['retrieval']['status'] not in RETRIEVED and not r['full_text']],
         unheld=[Unheld(id=r['id'], citation=r['citation'], eligibility=r['full_text']['eligibility'],
-                       reason=r['retrieval']['reason'], attempted_at=r['retrieval']['attempted_at'],
-                       looked=r['retrieval'].get('looked') or [],
+                       reason=(r['retrieval'] or {}).get('reason') if r['retrieval']
+                       else 'Canary has no record of trying to retrieve it',
+                       attempted_at=(r['retrieval'] or {}).get('attempted_at'),
+                       looked=(r['retrieval'] or {}).get('looked') or [],
                        decided_by=r['full_text'].get('decided_by') or '; '.join(r['full_text'].get('read_by') or []))
                 for r in records if not held(r)],
         studies=studies(records))

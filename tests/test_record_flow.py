@@ -418,3 +418,16 @@ def test_an_unexplained_difference_between_stages_keeps_the_flow_a_draft(tmp_pat
     assert not counts['final']
     assert stage(counts, 'Not final') == ('The stages disagree, so this flow is a draft:\n'
                                           '7 records were screened or await screening, but 6 unique records were fetched.')
+
+
+def test_a_report_people_read_without_canary_is_unheld_with_or_without_a_receipt():
+    people = dict(eligibility='core', reason='Included by the review authors.', studies=['S1'], decided_by='A. Lee',
+                  read_by=['A. Lee'], read_by_canary=False)
+    read = dict(people, read_by_canary=True)
+    records = [dict(id='W1', citation='One', retrieval=None, full_text=people),
+               dict(id='W2', citation='Two', retrieval=dict(status='unavailable', reason='closed access',
+                                                            attempted_at='2026-12-05', attempts=1), full_text=people),
+               dict(id='W3', citation='Three', retrieval=None, full_text={k: v for k, v in read.items() if k != 'read_by_canary'})]
+    found = {row['id']: row for row in record_flow.outcomes(records)['unheld']}
+    assert set(found) == {'W1', 'W2'}
+    assert found['W1']['reason'] == 'Canary has no record of trying to retrieve it' and found['W2']['reason'] == 'closed access'
