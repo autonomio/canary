@@ -122,6 +122,12 @@ audit scope and usage, plus the existing researcher-facing projection. No new
 model call or scientific reinterpretation is performed during packaging. The
 projection lets the dashboard read the same bundle as downstream consumers.
 
+A retained bundle keeps `resolvent.json` with its checksum, the review decision history and
+`evaluation-inputs.json` with its own checksum. The evaluation inputs hold what Canary needs to
+score the run against a reference set: the screening record, study results, papers read and
+research configuration. They are not exported to Resolvent. The archive download includes them;
+runs retained before 0.13.0 keep them inside `resolvent.json`. [Evaluation](EVALUATION.md#results)
+
 `retention.mode: bundle_only` and `source_bytes_retained: false` make the boundary
 explicit in the API, CLI/MCP responses and frontend. Exact cited excerpts and
 source locators/hashes are retained. Original full-paper bytes and complete text

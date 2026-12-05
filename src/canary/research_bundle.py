@@ -206,9 +206,13 @@ def _archive(workspace: Path, target: str | Path | BinaryIO, review_store: Path 
         raise ValueError('Only a finished versioned bundle can be archived')
     with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_STORED) as output:
         if manifest.get('retention', {}).get('mode') == 'bundle_only':
-            from .compact_bundle import CHECKSUM
+            from .compact_bundle import CHECKSUM, INPUTS, INPUTS_CHECKSUM, evaluation_input
             output.writestr('bundle.json', json.dumps(manifest, ensure_ascii=False))
             output.write(workspace / CHECKSUM, CHECKSUM)
+            if (workspace / INPUTS).is_file():
+                evaluation_input(workspace, 'version')
+                output.write(workspace / INPUTS, INPUTS)
+                output.write(workspace / INPUTS_CHECKSUM, INPUTS_CHECKSUM)
         else:
             output.write(workspace / 'bundle.json', 'bundle.json')
         for entry in manifest['artifacts']:

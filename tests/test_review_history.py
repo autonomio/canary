@@ -107,7 +107,8 @@ def test_retry_binds_decisions_if_publication_was_interrupted(tmp_path, monkeypa
     assert (tmp_path / '.run-reservation').is_file()
     monkeypatch.setattr(review_history, 'bind', bind)
     manifest = compact_bundle.retain(tmp_path)
-    assert {p.name for p in tmp_path.iterdir()} == {compact_bundle.NAME, compact_bundle.CHECKSUM, review_history.NAME}
+    assert {p.name for p in tmp_path.iterdir()} == {compact_bundle.NAME, compact_bundle.CHECKSUM, review_history.NAME,
+                                                     compact_bundle.INPUTS, compact_bundle.INPUTS_CHECKSUM}
     assert review_history.edition(tmp_path, first)['base_sha256'] == research_bundle.file_hash(tmp_path / compact_bundle.NAME)
     assert compact_bundle.retain(tmp_path) == manifest
 

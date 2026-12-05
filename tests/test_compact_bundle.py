@@ -26,7 +26,8 @@ def test_release_retains_exact_findings_and_standalone_consumer_contract(tmp_pat
     original = prepared(tmp_path)
     before = bundle_connectors.resolvent(tmp_path)
     manifest = compact_bundle.retain(tmp_path)
-    assert {p.name for p in tmp_path.iterdir()} == {compact_bundle.NAME, compact_bundle.CHECKSUM, review_history.NAME}
+    assert {p.name for p in tmp_path.iterdir()} == {compact_bundle.NAME, compact_bundle.CHECKSUM, review_history.NAME,
+                                                     compact_bundle.INPUTS, compact_bundle.INPUTS_CHECKSUM}
     after = bundle_connectors.resolvent(tmp_path)
     for field in ('sources','claims','evidence'):
         assert after[field] == before[field]
@@ -47,7 +48,8 @@ def test_release_retains_exact_findings_and_standalone_consumer_contract(tmp_pat
     archive = io.BytesIO(); research_bundle.archive(tmp_path, archive)
     with zipfile.ZipFile(archive) as zipped:
         assert set(zipped.namelist()) == {'bundle.json','resolvent.json', compact_bundle.CHECKSUM,
-                                        review_history.NAME, 'review-decisions.json', 'methods-appendix.json'}
+                                        review_history.NAME, 'review-decisions.json', 'methods-appendix.json',
+                                        compact_bundle.INPUTS, compact_bundle.INPUTS_CHECKSUM}
     assert compact_bundle.retain(tmp_path) == manifest
 
 
@@ -71,6 +73,32 @@ def test_a_released_run_keeps_what_its_evaluation_scores(tmp_path):
     assert evaluation_extraction.run_results(tmp_path) == extraction
     assert evaluation_extraction.papers_read(tmp_path) == read
     assert evaluation_results.configuration(tmp_path) == research
+    assert (tmp_path/compact_bundle.INPUTS).is_file()
+    assert 'evaluation_inputs' not in compact_bundle.read(tmp_path)['method_metadata']
+    assert 'evaluation_inputs' not in bundle_connectors.resolvent(tmp_path)['method_metadata']
+    scored = (screening, extraction, read, research)
+    archive = io.BytesIO()
+    research_bundle.archive(tmp_path, archive)
+    copy_ = tmp_path.parent / 'unpacked'
+    with zipfile.ZipFile(archive) as zipped:
+        assert {compact_bundle.INPUTS, compact_bundle.INPUTS_CHECKSUM} <= set(zipped.namelist())
+        zipped.extractall(copy_)
+    assert (evaluation_screening.run_record(copy_), evaluation_extraction.run_results(copy_),
+            evaluation_extraction.papers_read(copy_), evaluation_results.configuration(copy_)) == scored
+    legacy = tmp_path.parent / 'legacy'
+    legacy.mkdir()
+    for name in (compact_bundle.NAME, compact_bundle.CHECKSUM):
+        (legacy/name).write_bytes((tmp_path/name).read_bytes())
+    contribution = json.loads((legacy/compact_bundle.NAME).read_bytes())
+    contribution['method_metadata']['evaluation_inputs'] = json.loads((tmp_path/compact_bundle.INPUTS).read_bytes())
+    body = (bundle_encoding.dumps(contribution) + '\n').encode()
+    (legacy/compact_bundle.NAME).write_bytes(body)
+    (legacy/compact_bundle.CHECKSUM).write_text(hashlib.sha256(body).hexdigest() + '\n')
+    assert (evaluation_screening.run_record(legacy), evaluation_extraction.run_results(legacy),
+            evaluation_extraction.papers_read(legacy), evaluation_results.configuration(legacy)) == scored
+    (tmp_path/compact_bundle.INPUTS).write_text('{}')
+    with pytest.raises(ValueError, match='evaluation inputs changed'):
+        compact_bundle.evaluation_input(tmp_path, 'screening')
 
 
 def test_a_run_released_without_its_retrieved_records_is_refused_for_scoring(tmp_path):
