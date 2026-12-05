@@ -408,11 +408,7 @@ def supported_summary(subject, supported, round_index):
     return kept, notes
 
 
-def claim_projection(payload, checks, flagged, *, audit, blocked=False, premise_audits=(), close=True):
-    """Replay the independent premise checks in dependency order."""
-    eligible_ids = {c['id'] for c in payload.get('claims', []) if not blocked
-        and c['id'] not in flagged and checks.get(c['id'], {}).get('assessment') == 'supported'
-        and audit_validation.current(payload, c, checks[c['id']], audit=audit)}
+def claim_dependencies(payload):
     dependencies = {c['id']: set() for c in payload.get('claims', [])}
     for premise, dependent in evidence_premises(payload):
         if dependent in dependencies:
@@ -420,6 +416,15 @@ def claim_projection(payload, checks, flagged, *, audit, blocked=False, premise_
     for link in payload.get('claim_links') or []:
         if link.get('kind') == 'dependency' and link.get('to_claim_id') in dependencies:
             dependencies[link['to_claim_id']].add(link.get('from_claim_id'))
+    return dependencies
+
+
+def claim_projection(payload, checks, flagged, *, audit, blocked=False, premise_audits=(), close=True):
+    """Replay the independent premise checks in dependency order."""
+    eligible_ids = {c['id'] for c in payload.get('claims', []) if not blocked
+        and c['id'] not in flagged and checks.get(c['id'], {}).get('assessment') == 'supported'
+        and audit_validation.current(payload, c, checks[c['id']], audit=audit)}
+    dependencies = claim_dependencies(payload)
     decisions = {}
     batches = iter(premise_audits)
     while True:

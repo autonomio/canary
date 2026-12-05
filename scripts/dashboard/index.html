@@ -942,6 +942,7 @@
             <a href="#usage">Resource usage</a>
             <a href="#improvements">Code improvements</a>
             <a href="#checks">System checks</a>
+            <button type="button" class="btn small" id="recheck-open">Recheck withheld claims</button>
             <details><summary>Service</summary><div id="codex-connection">Loading model connection…</div><div id="service-status">Loading service status…</div></details>
             <details><summary>Local footprint</summary><div id="local-footprint"></div><button class="btn small" data-action="refresh-footprint">Refresh local index</button></details>
           </nav>
@@ -1296,6 +1297,24 @@
         <div id="keyword-results"></div>
       </div>
       <footer class="launch-footer"><button type="button" class="btn" id="keyword-close">Close</button></footer>
+    </dialog>
+    <dialog class="launch-dialog" id="recheck-dialog" aria-labelledby="recheck-title">
+      <header class="launch-header"><h2 id="recheck-title">Recheck withheld claims</h2></header>
+      <div class="keyword-content">
+        <form id="recheck-form">
+          <div class="field"><label for="recheck-file">Canary research archive (ZIP)</label><input id="recheck-file" type="file" accept=".zip,application/zip" required /></div>
+          <div class="field"><label for="recheck-claims">Withheld claim IDs</label><input id="recheck-claims" placeholder="C1, C3" required /></div>
+          <p class="hint">Canary checks the original statements on verified historical sources. Missing sources leave a claim unassessed.</p>
+          <button class="btn primary" id="recheck-start" type="submit">Start recheck</button>
+        </form>
+        <form id="recheck-lookup">
+          <div class="field"><label for="recheck-id">Receipt ID</label><input id="recheck-id" required /></div>
+          <button class="btn" type="submit">Read receipt</button>
+        </form>
+        <p id="recheck-status" role="status"></p>
+        <div id="recheck-result"></div>
+      </div>
+      <footer class="launch-footer"><button class="btn" id="recheck-close" type="button">Close</button></footer>
     </dialog>
     <dialog class="launch-dialog" id="review-dialog" aria-labelledby="review-title">
       <header class="launch-header"><h2 id="review-title">Review decisions</h2></header>
@@ -1749,6 +1768,76 @@
         if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
         return d;
       }
+      function recheckReceiptHtml(receipt) {
+        const snapshot = receipt.snapshot;
+        return `<p><a download="claim-recheck.json" href="/api/rechecks/${encodeURIComponent(receipt.id)}">Save receipt</a></p>${snapshot ? `<h3>Historical scope</h3><p>${esc(snapshot.scope.question)}</p><details><summary>Bundle, snapshot and recorded scope</summary><pre class="search-query">${esc(JSON.stringify(snapshot,null,2))}</pre></details>` : ""}${receipt.claims.map(check => {
+          const original = check.original;
+          const previous = original?.last_check?.assessment?.replaceAll("_", " ");
+          const verdict = receipt.status === "pending" && check.sources.some(source => source.status === "verified")
+            ? "Pending audit" : check.verdict.replaceAll("_", " ");
+          const uncertainty = check.uncertainty && {low:"1/3 Low", moderate:"2/3 Moderate", high:"3/3 High"}[check.uncertainty];
+          return `<article><h3>${esc(check.claim_id)} &middot; ${esc(verdict)}</h3>${original ? `<p>${esc(original.claim.text)}</p><p>Previously withheld &middot; ${esc(previous || "No prior verdict")}. ${esc(original.withheld_reason)}</p>` : ""}<p>${esc(check.reason)}${uncertainty ? " &middot; " + esc(uncertainty) + " uncertainty" : ""}</p>${check.narrower_statement ? `<p>Narrower statement &middot; ${esc(check.narrower_statement)}</p>` : ""}${original?.excluded_premise_ids.length ? `<p>Excluded premises &middot; ${esc(original.excluded_premise_ids.join(", "))}</p>` : ""}${check.required_premise_ids.length ? `<p>Required premises &middot; ${esc(check.required_premise_ids.join(", "))}</p>` : ""}${check.sources.map(source => `<details><summary>${esc(source.passage_id)} &middot; ${esc(source.status)}${check.passage_ids.includes(source.passage_id) ? " &middot; cited in recheck" : ""}</summary><p>${esc(source.title || source.reference_id || "")}</p><blockquote>${esc(source.excerpt || "")}</blockquote><pre class="search-query">${esc(JSON.stringify(source,null,2))}</pre></details>`).join("")}</article>`;
+        }).join("")}`;
+      }
+
+      function setUpRecheck() {
+        const byId = id => document.getElementById(id);
+        const dialog = byId("recheck-dialog"), status = byId("recheck-status"), result = byId("recheck-result");
+        const id = byId("recheck-id"), start = byId("recheck-start");
+        let current = null, pending = false, reading = null;
+        async function read(key) {
+          if (!key || reading?.key === key) return;
+          current = key;
+          const request = reading = {key};
+          try {
+            const receipt = await api("/api/rechecks/" + encodeURIComponent(key));
+            if (current !== key || reading !== request) return;
+            pending = receipt.status === "pending";
+            status.textContent = receipt.error || (pending ? "Checking historical inputs and selected claims..." : "Recheck " + receipt.status);
+            result.innerHTML = recheckReceiptHtml(receipt);
+          } catch (error) {
+            if (current === key && reading === request) status.textContent = error.message;
+          } finally {
+            if (reading === request) reading = null;
+          }
+        }
+        byId("recheck-open").addEventListener("click", () => {
+          byId("workspace-menu").open = false;
+          dialog.showModal();
+        });
+        byId("recheck-close").addEventListener("click", () => dialog.close());
+        byId("recheck-lookup").addEventListener("submit", event => {
+          event.preventDefault();
+          result.innerHTML = "";
+          pending = false;
+          read(id.value.trim());
+        });
+        byId("recheck-form").addEventListener("submit", async event => {
+          event.preventDefault();
+          const claim_ids = byId("recheck-claims").value.trim().split(/[\s,]+/).filter(Boolean);
+          if (!claim_ids.length) { status.textContent = "Enter at least one withheld claim ID."; return; }
+          current = null;
+          pending = false;
+          start.disabled = true;
+          result.innerHTML = "";
+          status.textContent = "Uploading archive...";
+          try {
+            const upload = await api("/api/inputs", {method:"POST",
+              headers:{"Content-Type":"application/octet-stream"}, body:byId("recheck-file").files[0]});
+            const submission = await api("/api/rechecks", {method:"POST",
+              headers:{"Content-Type":"application/json"}, body:JSON.stringify({input_id:upload.id, claim_ids})});
+            id.value = current = submission.id;
+            pending = true;
+            await read(current);
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            start.disabled = false;
+          }
+        });
+        return () => { if (dialog.open && pending) return read(current); };
+      }
+
       async function refreshService() {
         const el = document.getElementById('service-status');
         try {
@@ -4659,6 +4748,7 @@
       }
       function boot() {
         openReviewDialog = setUpReviewDialog();
+        const refreshRecheck = setUpRecheck();
         document.getElementById("checklist-content").addEventListener("click", event => {
           const filter = event.target.closest("[data-checklist-filter]");
           if (!filter) return;
@@ -4823,7 +4913,7 @@
         window.addEventListener("hashchange", route);
         route();
         loadRuns();
-        setInterval(poll, 8000);
+        setInterval(() => { poll(); refreshRecheck(); }, 8000);
       }
       if (typeof document !== "undefined") boot();
     </script>
