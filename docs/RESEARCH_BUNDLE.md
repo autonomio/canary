@@ -493,7 +493,11 @@ words explains the direction of the findings, their size where results report it
 differences between studies and how design or bias affects interpretation. SWiM, used to summarise
 quantitative intervention effects without meta-analysis, also names its technique, how results
 were prioritised and its limitations. The research model makes the grouping decision; the export
-names each contributing study once. Canary checks that the results exist and report the synthesis
+names each contributing study once. The methods appendix names this among the research session's
+jobs, and its **Syntheses** section says, for each synthesis, who grouped it, the software and
+version the research session recorded, whether Canary's own recomputation matched, the SHA-256 of
+Canary's pooling code recorded when the run was compiled, and each imported analysis kept as
+recorded. Canary checks that the results exist and report the synthesis
 outcome, that a combined synthesis uses each study once, that named syntheses and claims exist,
 that every grouping gives a reason and that a synthesis in words carries each part of its
 explanation. A SWiM summary of effect estimates needs at least one result that reports one; vote

@@ -1,6 +1,7 @@
 import hashlib
 import json
 
+from canary import methods
 from canary.methods_search import searches
 
 
@@ -372,3 +373,28 @@ def test_one_screener_and_a_later_claim_audit_is_one_screening_session():
     view['answer']['audit'] = dict(status='failed')
     roles = {e['label']: e['text'] for e in methods.role_entries(view, dict(decisions=[dict(work_id='W1')]))}
     assert roles['Screening sessions'] == '1: the research session. The claim audit (failed) is not a screening session.'
+
+
+def test_the_appendix_says_who_grouped_each_synthesis_and_how_it_was_computed():
+    graph = {'syntheses': [
+        {'id': 'Y1', 'outcome': 'Pain', 'grouping': {'decision': 'combined'}, 'method': {'kind': 'statistical'},
+         'statistics': {'software': 'R metafor', 'software_version': '4.6'},
+         'reproduction': [{'model': 'dersimonian_laird_random', 'status': 'reproduced'},
+                          {'model': 'other', 'status': 'not_recomputed'}]},
+        {'id': 'Y2', 'outcome': None, 'grouping': {'decision': 'kept_separate'}, 'method': {'kind': 'narrative'}}],
+        'analysis_imports': [{'id': 'A1', 'synthesis_id': 'Y1', 'file_name': 'pain.json', 'file_sha256': 'f' * 64,
+                              'software': 'Stata', 'software_version': '18'}]}
+    entries = {e['label']: e['text'] for e in methods.synthesis_entries(graph, {'sources': {'meta_analysis.py': 'a' * 64}})}
+    assert entries['Grouping of studies'].startswith('The research session grouped the studies into syntheses')
+    assert entries['Y1 · Pain'].split('\n') == [
+        'Grouping: combined, by the research session.', 'Method: statistical.',
+        'Computed by the research session with R metafor 4.6.',
+        'Canary recomputed the DerSimonian–Laird random-effects analysis: it matches the recorded result.',
+        'Canary recomputed the other analysis: it was not recomputed.',
+        f"Canary's own pooling code, meta_analysis.py SHA-256 {'a' * 64}, as recorded when the run was compiled.",
+        f"Imported analysis A1, pain.json (SHA-256 {'f' * 64}), kept as recorded: computed with Stata 18."]
+    assert entries['Y2 · Outside the planned outcomes'] == 'Grouping: kept_separate, by the research session.\nMethod: narrative.'
+    unrecorded = {e['label']: e['text'] for e in methods.synthesis_entries(graph, None)}
+    assert "The version of Canary's pooling code was not recorded for this run." in unrecorded['Y1 · Pain']
+    assert methods.synthesis_entries({}, None) == [methods.entry('Syntheses', 'No synthesis was recorded.')]
+    assert methods.ROLES['research'] == 'Screening, extraction and grouping of studies into syntheses'

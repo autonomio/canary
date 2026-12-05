@@ -273,10 +273,10 @@ def test_the_appendix_cites_a_reported_evaluation_only_for_the_configuration_it_
     (same / 'research-receipt.json').write_text(json.dumps({'cli_version': '0.9.1', 'model': 'gpt-6.1-sol', 'reasoning_effort': 'xhigh',
                                                             'exit_code': 0, 'response_retry': True}))
     view = {'run': {}, 'answer': {}}
-    cited = [e for e in methods.automation_entries(view, {}, same) if e['label'].startswith('Screening and extraction')]
+    cited = [e for e in methods.automation_entries(view, {}, same) if e['label'].startswith(methods.ROLES['research'])]
     assert cited[0]['url'] is None and cited[0]['evaluation'] is None and 'This configuration has not been evaluated.' in cited[0]['text']
     (same / 'research-receipt.json').write_text(json.dumps({'cli_version': '0.9.1', 'model': 'gpt-6.1-sol', 'reasoning_effort': 'xhigh', 'exit_code': 0}))
-    cited = [e for e in methods.automation_entries(view, {}, same) if e['label'].startswith('Screening and extraction')]
+    cited = [e for e in methods.automation_entries(view, {}, same) if e['label'].startswith(methods.ROLES['research'])]
     assert cited[0]['url'] == url and cited[0]['evaluation'] == saved['id'] and f"Evaluated in {saved['id']}" in cited[0]['text']
     record = json.loads((shipped / 'evaluations' / 'results' / f"{saved['id']}.json").read_text())
     (shipped / 'evaluations' / 'results' / f"{saved['id']}.json").write_text(json.dumps(dict(record, scope=dict(record['scope'], purpose='development'))))
@@ -344,6 +344,9 @@ def test_a_saved_appendix_cites_an_evaluation_published_after_the_run_finished(t
     assert methods.recited(unrecorded, None)['sections'][0]['entries'][0] == {
         'label': 'Screening and extraction', 'text': head + '\nThis configuration has not been evaluated.', 'passages': [],
         'url': None, 'evaluation': None}
+    current = saved((methods.ROLES['research'], head + '\nNo matching evaluation was recorded.'))
+    assert methods.recited(current, None)['sections'][0]['entries'][0]['text'] == head + '\nThis configuration has not been evaluated.'
+    assert methods.ROLES['research'] == 'Screening, extraction and grouping of studies into syntheses'
     retried_first = saved(('Screening and extraction', retried))
     assert methods.recited(retried_first, kept)['sections'][0]['entries'][0]['text'] == retried
     older = dict(saved(('Who checked the findings', 'Audit status: partial.')), protocol_versions=[])

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TypedDict
 from urllib.parse import parse_qsl, urlsplit
 
-from .methods_automation import ROLES, sessions
+from .methods_automation import EARLIER_RESEARCH_LABELS, ROLES, sessions
 from .methods_search import routes, searches, working_file
 from .record_flow import BOUNDS, Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record, waiting
 from .disclosures import PREFIX, Disclosure, Statement, collect as collect_disclosures, declared, statement_lines
@@ -1148,7 +1148,7 @@ def planned_searches(plan: dict, progress: dict) -> dict:
     return dict(recorded=bool(states), queries=queries, sources=sources)
 
 
-def report(view: dict, workspace: Path | None, inventory: list[dict] | None = None) -> Appendix:
+def report(view: dict, workspace: Path | None, inventory: list[dict] | None = None, engine: dict | None = None) -> Appendix:
     """Assemble the appendix from the projection and available working records."""
     graph = view.get('answer') or {}
     plan = view.get('query_net') or {}
@@ -1252,20 +1252,72 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                           dict(title='Reviewer roles', entries=role_entries(view, selection)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
                           dict(title='Reports and studies', entries=[count_entry(counted), *report_entries(linked, grouped)]),
+                          dict(title=SYNTHESES, entries=synthesis_entries(graph, engine if engine is not None else _engine(workspace))),
                           dict(title='Claims and supporting passages', entries=claim_entries(graph, linked))])
+
+
+SYNTHESES = 'Syntheses'
+CHECKED_MODELS = {'inverse_variance_fixed': 'inverse-variance fixed-effect', 'dersimonian_laird_random': 'DerSimonian–Laird random-effects'}
+REPRODUCTION = {'reproduced': 'matches the recorded result', 'differs': 'differs from the recorded result',
+                'incomplete': 'matches, but the record leaves out some of its figures',
+                'not_recomputed': 'was not recomputed'}
+
+
+def synthesis_entries(graph: dict, engine: dict | None) -> list[Entry]:
+    """Say who grouped the studies into each synthesis, and how each statistical synthesis was computed and checked."""
+    syntheses = rows(graph.get('syntheses'))
+    if not syntheses:
+        return [entry('Syntheses', 'No synthesis was recorded.')]
+    code = ((engine or {}).get('sources') or {}).get('meta_analysis.py')
+    pooling = (f"Canary's own pooling code, meta_analysis.py SHA-256 {code}, as recorded when the run was compiled."
+               if code else "The version of Canary's pooling code was not recorded for this run.")
+    imported = {}
+    for record in rows(graph.get('analysis_imports')):
+        imported.setdefault(record.get('synthesis_id'), []).append(record)
+    result = [entry('Grouping of studies', 'The research session grouped the studies into syntheses and recorded '
+                                           'why each group was combined or kept apart.')]
+    for synthesis in syntheses:
+        method = synthesis.get('method') or {}
+        lines = [f"Grouping: {((synthesis.get('grouping') or {}).get('decision')) or 'not recorded'}, by the research session.",
+                 f"Method: {method.get('kind') or 'not recorded'}."]
+        statistics = synthesis.get('statistics')
+        if isinstance(statistics, dict):
+            lines.append(f"Computed by the research session with {statistics.get('software') or 'unrecorded software'} "
+                         f"{statistics.get('software_version') or '(version not recorded)'}.")
+            for check in rows(synthesis.get('reproduction')):
+                name = CHECKED_MODELS.get(check.get('model'), str(check.get('model')))
+                lines.append(f"Canary recomputed the {name} analysis: it {REPRODUCTION.get(check.get('status'), check.get('status'))}.")
+            if rows(synthesis.get('reproduction')):
+                lines.append(pooling)
+        for record in imported.get(synthesis.get('id'), []):
+            lines.append(f"Imported analysis {record.get('id')}, {record.get('file_name') or 'file name not recorded'} "
+                         f"(SHA-256 {record.get('file_sha256')}), kept as recorded: computed with "
+                         f"{record.get('software') or 'unrecorded software'} {record.get('software_version') or ''}".rstrip() + '.')
+        result.append(entry(f"{synthesis.get('id')} · {synthesis.get('outcome') or 'Outside the planned outcomes'}", '\n'.join(lines)))
+    return result
+
+
+def _engine(workspace: Path | None) -> dict | None:
+    path = working_file(workspace, 'compile-report.json') if workspace is not None else None
+    try:
+        value = json.loads(path.read_bytes()) if path is not None else None
+    except (OSError, ValueError):
+        return None
+    return value.get('engine') if isinstance(value, dict) else None
 
 
 def recited(appendix: Appendix, kept: dict | None) -> Appendix:
     """A saved appendix without session prompts, whose research session states the evaluations published since,
     from the settings the run kept, and whose translation entry names the same evaluation."""
-    research = next((r for s in appendix['sections'] for r in s['entries'] if r['label'] == ROLES['research']), None)
+    labels = (ROLES['research'], *EARLIER_RESEARCH_LABELS)
+    research = next((r for s in appendix['sections'] for r in s['entries'] if r['label'] in labels), None)
     for section in appendix['sections']:
         for record in section['entries']:
             record['passages'] = [p for p in record['passages'] if p.get('source') != 'Saved prompt']
             record.setdefault('evaluation', None)
             if record['label'] == 'Translation' and not isinstance(record['text'], str):
                 record['text'] = translation_text(record['text'])
-            if record['label'] != ROLES['research'] or not isinstance(record['text'], str):
+            if record['label'] not in labels or not isinstance(record['text'], str):
                 continue
             lines = record['text'].split('\n')
             checked = next((i for i, line in enumerate(lines) if line in (CHECKED, AUDITED, PARTLY_AUDITED, UNAUDITED, EARLIER_AUDITED)), None)
@@ -1302,8 +1354,12 @@ def for_bundle(workspace: Path, manifest: dict, store: Path | None = None, view:
             if 'planned' not in result:
                 shown = view if view is not None else compact_bundle.projection(workspace)
                 result['planned'] = planned_searches(shown.get('query_net') or {}, (shown.get('coverage') or {}).get('search_progress') or {})
+            if not any(section['title'] == SYNTHESES for section in result['sections']):
+                shown = view if view is not None else compact_bundle.projection(workspace)
+                result['sections'].append(dict(title=SYNTHESES, entries=synthesis_entries(
+                    shown.get('answer') or {}, (manifest.get('specification') or {}).get('engine'))))
             return result
-        result = report(compact_bundle.projection(workspace), None)
+        result = report(compact_bundle.projection(workspace), None, engine=(manifest.get('specification') or {}).get('engine'))
         result['sections'].insert(0, dict(title='Limits of the saved record', entries=[
             entry('Older bundle', 'Detailed search receipts, access decisions and session prompts were not retained.')]))
         return result

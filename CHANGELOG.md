@@ -6,6 +6,7 @@
 - Add the status No text held by Canary for a report people read and included when Canary holds no text of it, with the reason, where Canary looked and when, and who read it. The study table, the methods appendix, the record flow, the dashboard and the HTML report show it beside the study instead of a defect, and the flow counts the report as included without counting it as read by Canary.
 - Add the Romyasamit et al. 2026 reference set of risk-of-bias, missing-results and certainty assessments, and a saved review of its six trials as the acceptance fixture, holding the four CC BY trial texts.
 - Fix newly retained runs exporting their evaluation inputs to Resolvent. The screening record, study results, papers read and research configuration kept for scoring now go to `evaluation-inputs.json` beside `resolvent.json`, with their own checksum, and into the archive download. Runs retained earlier still score from the inputs inside `resolvent.json` and are left unchanged.
+- Fix the methods appendix naming the research session's job as screening and extraction only. It now names grouping studies into syntheses too, and a Syntheses section says who grouped each synthesis, how a statistical synthesis was computed and checked, with the SHA-256 of Canary's pooling code that new runs record, and which imported analyses were kept as recorded. Appendices saved by earlier runs keep their label and gain the section when read.
 
 ## v0.12.0 on 5th of December, 2026
 
