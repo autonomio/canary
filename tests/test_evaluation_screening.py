@@ -206,9 +206,9 @@ def test_the_saved_run_record_is_read_from_the_bundle(tmp_path):
                           {'primary': True, 'estimate': float('inf'), 'lower': 0, 'upper': 1}]}}, 'not a synthesis']}))
     assert screening.run_record(bundle)['syntheses'] == [
         {'id': 'SY1', 'outcome': 'Recall', 'comparison': 'Training vs none', 'method': 'statistical', 'effect_measure': 'SMD',
-         'estimate': {'estimate': 0.4, 'lower': 0.1, 'upper': 0.7}, 'direction': 'Favours training', 'works': ['10.1/w1', 'w1', 'w2', 'w404']},
+         'estimate': {'estimate': 0.4, 'lower': 0.1, 'upper': 0.7}, 'scale': 'analysis', 'direction': 'Favours training', 'works': ['10.1/w1', 'w1', 'w2', 'w404']},
         {'id': 'SY2', 'outcome': None, 'comparison': None, 'method': None, 'effect_measure': None, 'estimate': None,
-         'direction': 'Mixed', 'works': []}]
+         'scale': None, 'direction': 'Mixed', 'works': []}]
     assert screening.wilson(0, 0) is None and screening.wilson(10, 10)['upper'] == 1.0
 
 
@@ -288,6 +288,10 @@ def test_a_scored_run_links_each_synthesis_to_the_reference_studies_it_uses(tmp_
                syntheses=[{**synthesis('S1'), 'works': ['w1', '10.1/w2', 'w404']}])
     scored = screening.score(folder, frozen, 'Held_2021', run)
     assert scored['syntheses'][0]['reference_ids'] == ['w1', 'w2'] and 'works' not in scored['syntheses'][0]
+    unmarked = dict(run, syntheses=[{**synthesis('S1', estimate=(0.8, 0.7, 0.9)), 'works': ['w1']},
+                                    {**synthesis('S2', estimate=(-0.2, -0.4, -0.1)), 'scale': 'analysis', 'works': ['w1']}])
+    assert [s['estimate'] for s in screening.score(folder, frozen, 'Held_2021', unmarked)['syntheses']] == [
+        None, {'estimate': -0.2, 'lower': -0.4, 'upper': -0.1}]
 
 
 def test_name_matched_syntheses_without_estimates_take_the_model_judgement_of_their_stated_directions():
@@ -307,3 +311,23 @@ def test_name_matched_syntheses_without_estimates_take_the_model_judgement_of_th
     elsewhere = screening.conclusion(RULE, modes([], ['w2'], guided, everything), [dict(opposite, coverage_synthesis_id='G2')])
     assert (elsewhere['syntheses'][0]['counterpart_id'], elsewhere['syntheses'][0]['direction_changed'], elsewhere['material']) == ('G1', None, None)
     assert screening.conclusion(RULE, modes([], ['w2'], guided, everything))['material'] is None
+
+
+def test_an_estimate_counts_only_on_the_analysis_scale_its_effect_measure_implies():
+    inputs = [{'study_result_id': 'R1', 'estimate': -0.2, 'standard_error': 0.1}, {'study_result_id': 'R2', 'estimate': -0.4, 'standard_error': 0.1}]
+    pooled = {'model': 'inverse_variance_fixed', 'primary': True, 'estimate': -0.3, 'lower': -0.4386, 'upper': -0.1614, 'q': 2.0, 'i2': 50.0}
+    natural = dict(pooled, estimate=0.8, lower=0.7, upper=0.9)
+
+    def graph(measure, analysis):
+        return {'study_results': [{'id': 'R1'}, {'id': 'R2'}], 'syntheses': [
+            {'id': 'S1', 'outcome': 'Relapse', 'comparison': 'Drug vs placebo', 'effect_measure': measure, 'study_result_ids': ['R1', 'R2'],
+             'statistics': {'inputs': inputs, 'analyses': [analysis], 'direction': 'Favours drug'}}]}
+    found = {(measure, analysis['estimate']): screening.syntheses(graph(measure, analysis))[0]['estimate']
+             for measure, analysis in (('Risk ratio', pooled), ('Risk ratio', natural), ('log odds ratio', pooled),
+                                       ('Mean difference', natural), ('Events per patient', pooled), (None, pooled))}
+    assert found == {('Risk ratio', -0.3): {'estimate': -0.3, 'lower': -0.4386, 'upper': -0.1614}, ('Risk ratio', 0.8): None,
+                     ('log odds ratio', -0.3): {'estimate': -0.3, 'lower': -0.4386, 'upper': -0.1614},
+                     ('Mean difference', 0.8): {'estimate': 0.8, 'lower': 0.7, 'upper': 0.9},
+                     ('Events per patient', -0.3): None, (None, -0.3): None}
+    assert [screening.measure_family(m) for m in ('Hazard ratio', 'relative risk', 'SMD', 'risk difference', 'median', '')] == [
+        'ratio', 'ratio', 'difference', 'difference', None, None]

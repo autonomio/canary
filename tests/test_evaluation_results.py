@@ -171,9 +171,9 @@ def test_a_real_difference_is_decided_by_the_frozen_rule_with_differently_named_
     folder = tmp_path / 'modes'
     evaluation.freeze(folder, 'reported', ['Held_2021'], roots, matcher={'model': 'judge-model', 'effort': 'high'}, now=NOW)
     guided = mode_run(tmp_path, 'guided', ['W1'], {'id': 'G1', 'outcome': 'Memory', 'comparison': 'Training vs none',
-                                                   'study_result_ids': ['R1'], 'statistics': analysis(0.3, 0.1, 0.5)})
+                                                   'study_result_ids': ['R1'], 'statistics': analysis(0.3, 0.1, 0.5), 'effect_measure': 'Standardised mean difference'})
     everything = mode_run(tmp_path, 'all', ['W1', 'W2'], {'id': 'S1', 'outcome': 'Recall', 'comparison': 'Training vs none',
-                                                          'study_result_ids': ['R1'], 'statistics': analysis(-0.2, -0.4, -0.1)})
+                                                          'study_result_ids': ['R1'], 'statistics': analysis(-0.2, -0.4, -0.1), 'effect_measure': 'Standardised mean difference'})
     asked = []
 
     def runner(prompt, schema, matcher):

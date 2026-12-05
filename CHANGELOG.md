@@ -3,7 +3,7 @@
 ## v0.12.0 on 5th of December, 2026
 
 - Add the first reported evaluation, `EV-dcd68a5b48ba`. It tests gpt-6.1-sol at reasoning effort xhigh on the held-out review Theobald_2021 with coverage-guided and with screen-all selection, and on 20 of the 110 TEST articles of the Yun et al. extraction reference, drawn at random with a seed fixed when the evaluation was frozen. Coverage-guided selection retrieved 17 of the 35 included studies and retained 10 of the 17 it retrieved; screen-all retrieved 11 and retained 5; 66 of 101 reference results were matched. The methods appendix cites it for each selection mode, with the extraction figure.
-- Add the comparison of selection modes on the included studies both runs retrieved, and the frozen rule that decides whether screen-all changed a review's answer.
+- Add the comparison of selection modes on the included studies both runs retrieved, and the frozen rule that decides whether screen-all changed a review's answer. A synthesis's estimate is compared only when its effect measure puts it on the analysis scale; otherwise its stated direction is.
 - Add pairing of differently worded extraction outcomes and arms by a language model frozen with the evaluation, which sees names only, never values.
 - Add a random sample of the extraction split, drawn when the evaluation is frozen, and score only its articles.
 - Add `scripts/yun_library.py`, which builds the extraction reference's local text library from PubMed Central.

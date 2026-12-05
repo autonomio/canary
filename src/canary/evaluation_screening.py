@@ -3,6 +3,7 @@ import csv
 import json
 import math
 from pathlib import Path
+import re
 import zipfile
 
 from . import compact_bundle
@@ -11,6 +12,7 @@ from .research_spec import digest
 
 Z_95 = 1.959963984540054
 MODES = ('coverage-guided', 'screen-all')
+DIFFERENCES = {'md', 'smd', 'rd', 'wmd', 'hedges g', 'cohen d'}
 
 
 def wilson(found: int, total: int) -> dict | None:
@@ -49,9 +51,32 @@ def _text(value: object) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def measure_family(effect_measure: object) -> str | None:
+    """Whether an effect measure is a difference, with no effect at zero, or a ratio, with no effect at zero only on the
+    log scale; None for any other or unstated measure."""
+    words = ' '.join(re.sub(r'[^a-z0-9]+', ' ', str(effect_measure or '').casefold()).split())
+    if any(term in words for term in ('ratio', 'relative risk')):
+        return 'ratio'
+    if 'difference' in words or words in DIFFERENCES:
+        return 'difference'
+    return None
+
+
+def _on_analysis_scale(synthesis: dict, primary: dict | None, results: dict) -> bool:
+    family = measure_family(synthesis.get('effect_measure'))
+    if primary is None or family is None:
+        return False
+    if family == 'difference':
+        return True
+    from .synthesis import reproduce
+    checks = [c for c in reproduce(synthesis, results) if c.get('model') == primary.get('model')]
+    return bool(checks) and checks[0]['status'] in ('reproduced', 'incomplete') and not checks[0]['differences']
+
+
 def syntheses(graph: dict) -> list[dict]:
-    """Each synthesis a run saved: what it compares, its primary estimate on the analysis scale, the direction it states
-    and the works its study results come from."""
+    """Each synthesis a run saved: what it compares, its primary estimate when it is on the analysis scale, the direction
+    it states and the works its study results come from. A difference's estimate is on that scale as recorded; a ratio's
+    only when Canary reproduced the primary analysis from study inputs, which the protocol records on the log scale."""
     references = {r.get('id'): r for r in _rows(graph.get('references'))}
     results = {r.get('id'): r for r in _rows(graph.get('study_results'))}
     found = []
@@ -60,6 +85,8 @@ def syntheses(graph: dict) -> list[dict]:
         explanation = synthesis.get('explanation') if isinstance(synthesis.get('explanation'), dict) else {}
         primary = next((a for a in _rows(statistics.get('analyses')) if a.get('primary') is True
                         and all(_number(a.get(k)) for k in ('estimate', 'lower', 'upper'))), None)
+        if not _on_analysis_scale(synthesis, primary, results):
+            primary = None
         keys = set()
         for result_id in synthesis.get('study_result_ids') or []:
             for reference_id in (results.get(result_id) or {}).get('reference_ids') or []:
@@ -70,6 +97,7 @@ def syntheses(graph: dict) -> list[dict]:
                       'method': _text((synthesis.get('method') or {}).get('kind') if isinstance(synthesis.get('method'), dict) else None),
                       'effect_measure': _text(synthesis.get('effect_measure')),
                       'estimate': {k: primary[k] for k in ('estimate', 'lower', 'upper')} if primary else None,
+                      'scale': 'analysis' if primary else None,
                       'direction': _text(statistics.get('direction')) or _text(explanation.get('direction')),
                       'works': sorted(keys)})
     return found
@@ -209,7 +237,7 @@ def score(folder: str | Path, roots: dict[str, str | Path], key: str, saved: dic
                 'agreement': wilson(len(pairs['agree_include']) + len(pairs['agree_exclude']), compared), **pairs}
     recorded = saved.get('syntheses')
     synthesised = None if recorded is None else [
-        dict({k: v for k, v in s.items() if k != 'works'},
+        dict({k: v for k, v in s.items() if k != 'works'}, estimate=s['estimate'] if s.get('scale') == 'analysis' else None,
              reference_ids=sorted({m['id'] for m in (by_id.get(w) or by_doi.get(w) for w in s['works']) if m}))
         for s in recorded]
     retained_outside = sorted(o for o in set(outside) if (verdicts.get(o) or {}).get('decision') in rules['retained'] or o in chosen)
