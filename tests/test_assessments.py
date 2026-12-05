@@ -465,13 +465,21 @@ def test_the_published_decision_schema_carries_the_bias_rules():
     assert not check.is_valid(dict(decision, subject_id='bias:S1/x'))
 
 
-def test_a_report_counts_as_held_only_when_its_text_was_kept():
-    graph = {'studies': [{'id': 'S1', 'reports': [{'reference_id': 'W1'}, {'reference_id': 'W2'}]}],
+def test_a_report_counts_as_read_from_a_kept_text_or_its_anchored_passages_and_otherwise_stays_unknown():
+    graph = {'studies': [{'id': 'S1', 'reports': [{'reference_id': 'W1'}, {'reference_id': 'W2'}]},
+                         {'id': 'S2', 'reports': [{'reference_id': 'W3'}]}],
              'references': [{'id': 'W1', 'paper': {'extra': {'local_file': 'papers/W1.pdf'}}},
-                            {'id': 'W2', 'paper': {'extra': {'local_file': None}}}]}
+                            {'id': 'W2', 'paper': {'extra': {}}, 'source_retention': 'excerpts_only'},
+                            {'id': 'W3', 'paper': {'extra': {}}, 'source_retention': 'excerpts_only'}],
+             'passages': [{'id': 'P1', 'source_id': 'W2', 'anchored': True}, {'id': 'P2', 'source_id': 'W3', 'anchored': False}]}
     view = assessments.review(graph, [])
-    assert [(r['reference_id'], r['held'], r['read_by']) for r in view['studies'][0]['reports']] == [
-        ('W1', True, 'Canary'), ('W2', None, None)]
+    first, second = view['studies']
+    assert [(r['reference_id'], r['held'], r.get('retained')) for r in first['reports']] == [
+        ('W1', True, 'full_text'), ('W2', True, 'excerpts_only')]
+    assert first['canary_reading'] == 'available' and first['canary_reading_note'] is None
+    assert [(r['held'], r['read_by']) for r in second['reports']] == [(None, None)]
+    assert second['canary_reading'] == 'unknown'
+    assert second['canary_reading_note'] == "Nothing records Canary reading a text of this study's reports."
 
 
 def test_a_disagreement_on_one_domain_is_a_dispute_and_flags_what_depends_on_it():
@@ -563,4 +571,61 @@ assert.match(html,/<td>Synthetic trial, Table 1<\/td>/);
 assert.match(html,/Methods, para 2/);
 assert.match(html,/Canary tried to retrieve it on 2026-12-01T10:00:00Z/);
 assert.match(html,/The current assessments disagree/);
+''')
+
+
+def test_only_standing_resolutions_settle_a_dispute_and_a_replaced_proposal_closes():
+    graph = {'studies': [{'id': 'S1', 'reports': []}]}
+    low, high = synthetic_decision(edition=None), synthetic_decision(edition=None, judgement='High')
+    resolution = synthetic_decision(edition=None)
+    resolution['assessment']['resolution'] = {'resolves': ['e1', 'e2'], 'how': 'Consensus meeting.'}
+    rejected = dict(resolution, status='rejected')
+    [subject] = assessments.review(graph, [entry('e1', low), entry('e2', high), entry('e3', rejected)])['studies'][0]['assessments']
+    assert subject['disputed'] and subject['resolutions'] == [] and len(subject['current']) == 2
+    corrected = dict(resolution, judgement='High')
+    corrected['assessment'] = dict(resolution['assessment'], overall=dict(resolution['assessment']['overall'], judgement='High'))
+    entries = [entry('e1', low), entry('e2', high), entry('e3', resolution), entry('e4', corrected, 'e3')]
+    [subject] = assessments.review(graph, entries)['studies'][0]['assessments']
+    assert [e['entry_id'] for e in subject['current']] == ['e4'] and [e['entry_id'] for e in subject['resolutions']] == ['e4']
+    proposal = dict(synthetic_decision(edition=None), status='proposed', proposed_by=SOFTWARE, decided_by=None)
+    view = assessments.review(graph, [entry('p1', proposal), entry('p2', proposal, 'p1')])
+    assert [e['entry_id'] for e in view['studies'][0]['assessments'][0]['proposals']] == ['p2']
+    assert view['counts']['proposals_not_checked'] == 1
+
+
+def test_only_a_different_person_checking_in_a_later_entry_counts_as_a_second_check():
+    graph = {'studies': [{'id': 'S1', 'reports': []}]}
+    self_checked = dict(synthetic_decision(edition=None), checked_by=dict(PERSON))
+    at_once = dict(synthetic_decision(edition=None), checked_by=CHECKER)
+    for entries, counted in (([entry('e1', synthetic_decision(edition=None)), entry('e2', self_checked, 'e1')], False),
+                             ([entry('e1', at_once)], False),
+                             ([entry('e1', synthetic_decision(edition=None)), entry('e2', at_once, 'e1')], True)):
+        view = assessments.review(graph, entries)
+        [current] = view['studies'][0]['assessments'][0]['current']
+        assert current['second_person_check'] is counted
+        assert ('checked by B. Checker' in current['standing']) is (counted or current['checked_by'] == CHECKER)
+        assert ("not counted as a second person's check" in current['standing']) is not counted
+        assert ("1 of 1 assessments were checked" in assessments.checklist_answers(view)['11:6'][1][0]['text']) is counted
+
+
+def test_a_result_moved_to_another_study_after_the_assessment_is_flagged():
+    graph = {'studies': [{'id': 'S1', 'reports': []}, {'id': 'S2', 'reports': []}],
+             'study_results': [{'id': 'R1', 'study_id': 'S2', 'outcome': 'Pain'}],
+             'study_table_editions': [{'number': 1, 'sha256': 'a', 'changes': [], 'results': {'R1': {'study_id': 'S1'}}},
+                                      {'number': 2, 'sha256': 'b', 'results': {'R1': {'study_id': 'S2'}},
+                                       'changes': [{'study_result_id': 'R1', 'fields': ['study_id']}]}]}
+    [subject] = assessments.review(graph, [entry('e1', synthetic_decision(edition='a'))])['studies'][0]['assessments']
+    assert subject['binding'] == [] and subject['look_again'] == ['Study table edition 2 changed result R1 (study_id).']
+
+
+def test_both_renderers_name_the_overall_rule_version_and_the_report_keeps_earlier_entries(tmp_path):
+    graph = {'studies': [{'id': 'S1', 'reports': []}]}
+    view = assessments.review(graph, [entry('e1', synthetic_decision(edition=None)),
+                                      entry('e2', synthetic_decision(edition=None, judgement='High'), 'e1')])
+    html = '\n'.join(assessments.html(view))
+    assert 'Overall · Worst domain (version 1)' in html
+    assert '<details><summary>Earlier entries for bias:S1/result:R1 (1)</summary>' in html
+    assert html.count('Entry e1, recorded') == 1
+    run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(view) + r''';
+assert.match(studyTableHtml(graph),/<td>Overall · Worst domain \(version 1\)<\/td>/);
 ''')

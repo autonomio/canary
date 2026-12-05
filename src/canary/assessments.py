@@ -256,8 +256,28 @@ def _actor(value: dict | None) -> str | None:
     return f"{value.get('name')}, {value.get('role')} (self-declared)"
 
 
-def standing(decision: dict) -> str:
-    """How far an assessment has got: a proposal no one has decided, a decision, or a decision a person checked."""
+def _same(first: dict | None, second: dict | None) -> bool:
+    def name(actor: dict | None) -> str:
+        return ' '.join(str((actor or {}).get('name') or '').lower().split())
+    return bool(name(first)) and name(first) == name(second)
+
+
+def second_check(row: dict) -> str | None:
+    """Why an entry's checker is not counted as a second person's check, or None when it is counted."""
+    decision = row['decision']
+    checker = decision.get('checked_by')
+    if (checker or {}).get('kind') != 'person':
+        return 'not checked by a second person'
+    if _same(checker, decision.get('decided_by')):
+        return 'the same person decided it, so it is not counted as a second person\'s check'
+    if not row.get('replaces'):
+        return 'the check was recorded on the decision entry itself, so it is not counted as a second person\'s check'
+    return None
+
+
+def standing(decision: dict, check: str | None = 'not checked by a second person') -> str:
+    """How far an assessment has got: a proposal no one has decided, a decision, or a decision a person checked.
+    `check` is why the checker does not count as a second person's check, or None when it does."""
     if decision['status'] == 'proposed':
         return PROPOSED
     if decision['status'] == 'rejected':
@@ -265,10 +285,12 @@ def standing(decision: dict) -> str:
     words = 'decided by ' + (_actor(decision.get('decided_by')) or 'an unnamed person')
     if (decision.get('proposed_by') or {}).get('kind') == 'software':
         words += ' after a proposal by ' + _actor(decision['proposed_by'])
-    if (decision.get('checked_by') or {}).get('kind') == 'person':
+    if check is None:
         words += ', checked by ' + _actor(decision['checked_by'])
+    elif (decision.get('checked_by') or {}).get('kind') == 'person':
+        words += ', checked by ' + _actor(decision['checked_by']) + '; ' + check
     else:
-        words += ', not checked by a second person'
+        words += ', ' + check
     return words
 
 
@@ -296,7 +318,8 @@ def _entry_view(row: dict, computed: dict) -> dict:
                             'judgement': _label(computed['overall']),
                             'differs': normalised_label(computed['overall']) != normalised_label(overall['judgement'])}}
     return {'entry_id': row['id'], 'subject_id': row['subject'], 'recorded_at': row['recorded_at'],
-            'replaces': row.get('replaces'), 'status': decision['status'], 'standing': standing(decision),
+            'replaces': row.get('replaces'), 'status': decision['status'],
+            'standing': standing(decision, second_check(row)), 'second_person_check': second_check(row) is None,
             'counts_as_review_assessment': decision['status'] in ('accepted', 'modified')
                                            and (decision.get('decided_by') or {}).get('kind') == 'person',
             'proposed_by': decision.get('proposed_by'), 'proposer': _actor(decision.get('proposed_by')),
@@ -331,26 +354,23 @@ def _subjects(entries: list[dict]) -> tuple[list[dict], list[dict]]:
 
 def _current(history: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
     """Split one subject's entries into standing decisions, open proposals and the entries settled since."""
-    replaced: dict[str, str] = {}
-    resolved: set[str] = set()
-    for row in history:
-        if row.get('replaces'):
-            replaced[row['replaces']] = row['id']
+    replaced = {row['replaces']: row['id'] for row in history if row.get('replaces')}
     proposals = {row['id'] for row in history if row['decision']['status'] == 'proposed'}
-    for row in history:
-        resolution = row['decision']['assessment']['resolution']
-        if resolution and row['id'] not in proposals:
-            resolved.update(resolution['resolves'])
 
     def superseded(identifier: str) -> bool:
         successor = replaced.get(identifier)
+        if identifier in proposals:
+            return successor is not None
         while successor is not None:
             if successor not in proposals:
                 return True
             successor = replaced.get(successor)
         return False
-    decided = [row for row in history if row['id'] not in proposals and not superseded(row['id'])
-               and row['id'] not in resolved and row['decision']['status'] != 'rejected']
+    standing = [row for row in history if row['id'] not in proposals and not superseded(row['id'])
+                and row['decision']['status'] != 'rejected']
+    resolved = {identifier for row in standing if row['decision']['assessment']['resolution']
+                for identifier in row['decision']['assessment']['resolution']['resolves']}
+    decided = [row for row in standing if row['id'] not in resolved]
     open_proposals = [row for row in history if row['id'] in proposals and not superseded(row['id'])
                       and row['id'] not in resolved]
     earlier = [row for row in history if row not in decided and row not in open_proposals]
@@ -378,8 +398,10 @@ def _known(results: dict[str, dict], editions: list[dict]) -> dict[str, list[dic
     return known
 
 
-def _bound(assessment: dict, study: str, known: dict[str, list[dict]]) -> tuple[set[str] | None, list[dict]]:
-    """The results a result-level assessment judges, from every edition and the current table, with any binding notes."""
+def _bound(assessment: dict, study: str, known: dict[str, list[dict]],
+           basis: dict | None) -> tuple[set[str] | None, list[dict]]:
+    """The results a result-level assessment judges, owned as at its basis edition when that edition holds them, with
+    any binding notes. A later change of owner is then an edition change of a bound result."""
     if assessment['level'] != 'result':
         return None, []
     result = assessment['result']
@@ -389,7 +411,8 @@ def _bound(assessment: dict, study: str, known: dict[str, list[dict]]) -> tuple[
         if not records:
             return {named}, [{'kind': 'unknown_result',
                               'text': f'The assessment names result {named}, which no edition of the study table records.'}]
-        owner = records[-1].get('study_id')
+        at_basis = ((basis or {}).get('results') or {}).get(named)
+        owner = (at_basis if isinstance(at_basis, dict) else records[-1]).get('study_id')
         if owner != study:
             return set(), [{'kind': 'other_study',
                             'text': f'The assessment names result {named}, which the study table gives to study {owner}, '
@@ -434,18 +457,26 @@ def replaced(issue: dict, study: str, unheld: set[str]) -> bool:
         or (issue.get('kind') == 'missing_study_report' and issue.get('reference_id') in unheld))
 
 
-def _kept(reference: dict) -> bool:
+def _retained(reference: dict | None, read: set[str]) -> str | None:
+    """What Canary keeps of a report it read: the full text, or the excerpts left after compaction. None when nothing
+    records that Canary read a text of it."""
+    if reference is None:
+        return None
     paper = reference.get('paper') if isinstance(reference.get('paper'), dict) else {}
     extra = paper.get('extra') if isinstance(paper.get('extra'), dict) else {}
-    return bool(extra.get('local_file'))
+    if extra.get('local_file'):
+        return 'full_text'
+    return 'excerpts_only' if reference.get('id') in read else None
 
 
-def _reading(study: dict, references: dict[str, dict], unheld: dict[str, dict], issues: list[dict]) -> dict:
+def _reading(study: dict, references: dict[str, dict], read: set[str], unheld: dict[str, dict],
+             issues: list[dict]) -> dict:
     reports = []
     for report in study.get('reports') or []:
         identifier = report.get('reference_id')
-        if identifier in references and _kept(references[identifier]):
-            reports.append({'reference_id': identifier, 'held': True, 'read_by': 'Canary'})
+        retained = _retained(references.get(identifier), read)
+        if retained:
+            reports.append({'reference_id': identifier, 'held': True, 'read_by': 'Canary', 'retained': retained})
         elif identifier in unheld:
             row = unheld[identifier]
             reports.append({'reference_id': identifier, 'held': False, 'status': 'No text held by Canary',
@@ -454,12 +485,15 @@ def _reading(study: dict, references: dict[str, dict], unheld: dict[str, dict], 
                             'read_by': row.get('decided_by') or 'people not named in the record'})
         else:
             reports.append({'reference_id': identifier, 'held': None, 'read_by': None})
-    held = [r for r in reports if r['held']]
     without = {r['reference_id'] for r in reports if r['held'] is False}
+    if any(r['held'] for r in reports):
+        reading, note = 'available', None
+    elif reports and all(r['held'] is False for r in reports):
+        reading, note = 'unavailable', 'Canary holds no text of this study, so its own extraction and passages are unavailable for it.'
+    else:
+        reading, note = 'unknown', 'Nothing records Canary reading a text of this study\'s reports.'
     return {'reports': reports, 'status_replaces': [i for i in issues if replaced(i, study['id'], without)],
-            'canary_reading': 'available' if held else 'unavailable',
-            'canary_reading_note': None if held else
-            'Canary holds no text of this study, so its own extraction and passages are unavailable for it.'}
+            'canary_reading': reading, 'canary_reading_note': note}
 
 
 def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_entry: str | None = None) -> dict:
@@ -468,6 +502,7 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
     results = {r['id']: r for r in graph.get('study_results') or [] if isinstance(r, dict) and isinstance(r.get('id'), str)}
     references = {r['id']: r for r in graph.get('references') or [] if isinstance(r, dict) and isinstance(r.get('id'), str)}
     unheld = {r['id']: r for r in (ledger or {}).get('unheld') or [] if isinstance(r, dict)}
+    read = {p.get('source_id') for p in graph.get('passages') or [] if isinstance(p, dict) and p.get('anchored') is True}
     editions = [e for e in graph.get('study_table_editions') or [] if isinstance(e, dict)]
     known = _known(results, editions)
     issues = [i for i in graph.get('binding_issues') or [] if isinstance(i, dict) and i.get('section') == 'studies']
@@ -486,7 +521,8 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
         current = [view(row) for row in decided]
         latest = (decided or history)[-1]['decision']['assessment']
         study = latest['study_id']
-        bound, binding = _bound(latest, study, known)
+        since = latest['basis']['study_table_edition']
+        bound, binding = _bound(latest, study, known, next((e for e in editions if e.get('sha256') == since), None))
         look_again = []
         for row in decided:
             look_again.extend(_edition_changes(editions, row['decision']['assessment']['basis']['study_table_edition'],
@@ -511,8 +547,7 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
                   'proposals': [view(row) for row in proposals], 'earlier': [view(row) for row in earlier],
                   'disputed': disputed,
                   'dispute': 'The current assessments disagree. No resolution was recorded.' if disputed else None,
-                  'resolutions': [view(row) for row in history if row['decision']['assessment']['resolution']
-                                  and row['decision']['status'] != 'proposed'],
+                  'resolutions': [view(row) for row in decided if row['decision']['assessment']['resolution']],
                   'look_again': look_again, 'binding': binding, 'dependents_to_recheck': dependents}
         if look_again:
             flags.append({'kind': 'look_again', 'target': {'kind': 'assessment', 'id': subject_name},
@@ -521,7 +556,7 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
     rows = []
     for study in studies:
         found = views.pop(study['id'], [])
-        rows.append({'study_id': study['id'], 'citation': study.get('citation'), **_reading(study, references, unheld, issues),
+        rows.append({'study_id': study['id'], 'citation': study.get('citation'), **_reading(study, references, read, unheld, issues),
                      'assessments': found, 'assessed': any(a['current'] for a in found)})
     return {'last_entry': last_entry, 'separate_from': 'The auditor\'s uncertainty grade for each claim is a separate '
                                                       'judgement, kept in the claim and never read from or written to '
@@ -545,7 +580,8 @@ def response_schema() -> dict[str, Any]:
     overall = {'anyOf': [obj({'judgement': label, 'rule': {'type': 'object'}, **reasons, 'algorithm': algorithmic}),
                          {'type': 'null'}]}
     entry = obj({'entry_id': text, 'subject_id': text, 'recorded_at': text, 'replaces': optional, 'status': text,
-                 'standing': text, 'counts_as_review_assessment': {'type': 'boolean'}, 'proposed_by': actor,
+                 'standing': text, 'second_person_check': {'type': 'boolean'},
+                 'counts_as_review_assessment': {'type': 'boolean'}, 'proposed_by': actor,
                  'proposer': optional,
                  'decided_by': actor, 'checked_by': actor, 'reason': text, 'decision_evidence': arr(text),
                  'method': {'type': 'object'}, 'level': text, 'study_id': text, 'result': {'type': ['object', 'null']},
@@ -563,9 +599,10 @@ def response_schema() -> dict[str, Any]:
     report = {'type': 'object', 'required': ['reference_id', 'held', 'read_by'],
               'properties': {'reference_id': optional, 'held': {'type': ['boolean', 'null']}, 'read_by': optional,
                              'status': text, 'reason': optional, 'looked': arr({'type': 'object'}),
+                             'retained': enum('full_text', 'excerpts_only'),
                              'attempted_at': optional}, 'additionalProperties': False}
     study = obj({'study_id': text, 'citation': optional, 'reports': arr(report), 'status_replaces': arr({'type': 'object'}),
-                 'canary_reading': enum('available', 'unavailable'), 'canary_reading_note': optional,
+                 'canary_reading': enum('available', 'unavailable', 'unknown'), 'canary_reading_note': optional,
                  'assessments': arr(subject_view), 'assessed': {'type': 'boolean'}})
     flag = obj({'kind': text, 'target': target, 'subject_id': text, 'reason': text})
     counts = obj({name: {'type': 'integer', 'minimum': 0}
@@ -595,7 +632,7 @@ def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
                     for e in decided if e['overall']})
     changes = list(dict.fromkeys(c for e in decided for c in e['method_changes']))
     people = sorted({_actor(e['decided_by']) for e in decided})
-    checked = sum(1 for e in decided if (e['checked_by'] or {}).get('kind') == 'person')
+    checked = sum(1 for e in decided if e['second_person_check'])
     disputed = [a for s in reviewed['studies'] for a in s['assessments'] if a['disputed']]
     resolved = [r for s in reviewed['studies'] for a in s['assessments'] for r in a['resolutions']]
     process = [f"Decided by {', '.join(people)}. {checked} of {len(decided)} assessments were checked by a second person.",
@@ -683,7 +720,8 @@ def html(reviewed: dict) -> list[str]:
                       '<th>Evidence</th></tr></thead><tbody>'])
         lines.extend(judged(d, f"{d['id']} {d['name']}") for d in e['domains'])
         if e['overall']:
-            lines.append(judged(e['overall'], 'Overall · ' + e['overall']['rule']['name']))
+            rule = e['overall']['rule']
+            lines.append(judged(e['overall'], f"Overall · {rule['name']} (version {rule['version']})"))
         lines.append('</tbody></table>')
         for domain in e['domains']:
             lines.extend(questions(domain))
@@ -708,8 +746,11 @@ def html(reviewed: dict) -> list[str]:
         for e in [*found['current'], *found['proposals']]:
             lines.extend(entry(e))
         if found['earlier']:
-            lines.append(f"<p>{len(found['earlier'])} earlier entries for {escape(found['subject_id'])} are kept in the "
-                         'decision history.</p>')
+            lines.append(f"<details><summary>Earlier entries for {escape(found['subject_id'])} "
+                         f"({len(found['earlier'])})</summary>")
+            for e in found['earlier']:
+                lines.extend(entry(e))
+            lines.append('</details>')
         return lines
 
     def looked(report: dict) -> str:

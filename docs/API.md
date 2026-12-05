@@ -223,8 +223,10 @@ To read every assessment beside its study, run `canary assessments RUN_KEY`, cal
 `GET /api/runs/{key}/assessments` or use the MCP tool `canary_review_assessments`. For each
 study the response gives:
 
-- whether Canary holds a text of each report. A report counts as held when the study table
-  records a kept copy of it; a reference with metadata alone does not. A report Canary holds no text of shows
+- whether Canary read a text of each report. A report counts as read when the study table records
+  a kept copy of it, or when an anchored passage comes from it, which still holds after a retained
+  run keeps only excerpts; `retained` says which. A reference with metadata alone does not count,
+  and a study with no report known to be read or unheld reads `unknown`. A report Canary holds no text of shows
   **No text held by Canary**, the reason, where Canary looked and when, and who read it instead.
   Canary's own extraction and passages are unavailable for that study; the assessments people
   recorded still show, attributed to them.
@@ -234,6 +236,9 @@ study the response gives:
   proposal reads **proposed, not checked** and never counts as the review's assessment.
   `counts_as_review_assessment` is true only for an accepted or modified entry a person decided.
   `proposer` names whoever proposed the entry, software with its model and prompt or a person.
+  `second_person_check` is true only for an entry that replaces an earlier one and whose checker
+  is a person other than the decider; otherwise `standing` says why a recorded check is not counted.
+  A proposal replaced by any later entry is closed.
 - each judgement's reasons, or "No reason given by the review authors" when the review authors
   recorded none. Canary never writes a reason for them.
 - for a RoB 2 assessment whose `effect` names the effect of assignment, the judgement the RoB 2 algorithm reaches
@@ -241,10 +246,12 @@ study the response gives:
   where the two disagree. The recorded judgement stands. Only the domain's own signalling questions
   are read. Combined answers such as `Y/PY` count only when every reading leads to the same
   judgement. With no effect recorded, or another effect, no algorithmic judgement is shown.
-- disputes: current entries that disagree on any domain or overall, until an entry whose
-  `resolution` names them settles them.
+- disputes: current entries that disagree on any domain or overall, until a standing accepted or
+  modified entry whose `resolution` names them settles them. A rejected or replaced resolution
+  settles nothing.
 - `binding`: how a result-level assessment's result was found in the study table. A result
-  named by `study_result_id` must belong to the assessed study; an outcome is matched against
+  named by `study_result_id` must belong to the assessed study in the assessment's edition, and a
+  later move to another study shows in `look_again`; an outcome is matched against
   the study's results in every saved edition, so added and removed results count. Each note has
   a `kind`: `unknown_result` or `other_study` for a result the table does not give to this study,
   `no_result` when no result of the study has the outcome, and `several_results` when the outcome
@@ -270,8 +277,9 @@ assessment and its links intact, and no assessment is derived from it.
 
 The PRISMA checklist answers items 11 and 18, and adds the overall judgements to the abstract's
 limitations, from decided assessments only. The HTML report shows each study's assessments with
-their proposer, each domain's evidence, the signalling answers and their evidence, the notices
-above, and the status of its reports with where and when Canary looked. Assessments are not part of the Resolvent export.
+their proposer, each domain's evidence, the signalling answers and their evidence, the overall
+rule with its version, the notices above, earlier entries in a collapsible history, and the status
+of its reports with where and when Canary looked. Assessments are not part of the Resolvent export.
 
 ## Findings and exact source reconstruction
 
