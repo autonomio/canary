@@ -2184,9 +2184,20 @@
       }
 
       function evaluationCase(c) {
-        const name = c.title ? esc(c.title) : `<code>${esc(c.id || c.reference_id || "")}</code>`;
+        if (c.reference_id != null) return evaluationReferenceResult(c);
+        const work = /^w\d+$/i.test(c.id || "") ? `<a href="https://openalex.org/${esc(c.id.toUpperCase())}" target="_blank" rel="noopener">OpenAlex ${esc(c.id.toUpperCase())}</a>` : `<code>${esc(c.id || "")}</code>`;
+        const name = c.title ? esc(c.title) : work;
         const facts = [c.doi && `DOI ${esc(c.doi)}`, c.decision && `recorded ${esc(c.decision)}`, c.reason && esc(c.reason)].filter(Boolean);
         return `${name}${facts.length ? `<br><span class="hint">${facts.join(" · ")}</span>` : ""}`;
+      }
+
+      function evaluationReferenceResult(c) {
+        const paper = c.paper ? ` on ${esc(c.paper.toUpperCase())}` : "";
+        const arms = c.intervention || c.comparator ? `${esc(c.intervention || "—")} vs ${esc(c.comparator || "—")}` : "";
+        const canary = c.study_result_id ? `Canary result <code>${esc(c.study_result_id)}</code>${c.group_id ? `, group <code>${esc(c.group_id)}</code>` : ""}${c.matched_by === "judge" ? ", paired by the model" : c.matched_by === "name" ? ", matched by name" : ""}`
+          : (c.study_result_ids || []).length ? `Canary results ${c.study_result_ids.map(id => `<code>${esc(id)}</code>`).join(", ")}` : "";
+        const facts = [c.reference_outcome ? esc(c.reference_outcome) : c.kind === "ambiguous_match" && c.outcome && esc(c.outcome), arms, canary].filter(Boolean);
+        return `Reference result <code>${esc(String(c.reference_id))}</code>${paper}${facts.length ? `<br><span class="hint">${facts.join(" · ")}</span>` : ""}`;
       }
 
       function evaluationIssue(item) {
@@ -2200,7 +2211,7 @@
         };
         const reasons = {paper: "Canary read this paper and extracted no result from it", outcome: "no Canary result for this outcome",
           arm: "no Canary result named both arms"};
-        const where = [item.review, item.kind === "unmatched_result" && item.outcome, item.kind === "unmatched_result" && reasons[item.reason],
+        const where = [item.review, item.mode, item.kind === "unmatched_result" && item.outcome, item.kind === "unmatched_result" && reasons[item.reason],
           item.field && `field ${item.field}`, item.arm && `${item.arm} arm`].filter(Boolean).map(esc);
         const judged = item.judged ? `<br><span class="hint">Model: ${esc(item.judged)}</span>` : "";
         const values = "reference" in item ? `<br><span class="hint">Reference ${esc(String(item.reference ?? "—"))} · Canary ${esc(String(item.canary ?? "—"))}</span>` : "";

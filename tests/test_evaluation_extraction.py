@@ -78,13 +78,13 @@ def test_a_wrong_unit_and_an_omitted_value_are_separate_errors_after_matching(fr
     fields = scored['fields']
     assert {name: (f['agree'], f['wrong'], f['missing'], f['reference_empty']) for name, f in fields.items()} == {
         'events': (1, 0, 0, 1), 'group_size': (4, 0, 0, 0), 'mean': (1, 0, 1, 0), 'unit': (0, 1, 0, 0)}
-    assert fields['unit']['examples'] == [{'outcome': 'wrong', 'reference_id': 2, 'paper': 'pmc1', 'study_result_id': 'SR2',
+    assert fields['unit']['examples'] == [{'outcome': 'wrong', 'reference_id': 2, 'paper': 'pmc1', 'reference_outcome': 'Pain score', 'study_result_id': 'SR2',
                                            'matched_by': 'name', 'reference': 'mm', 'canary': 'cm', 'passage_ids': []}]
-    assert fields['mean']['examples'] == [{'outcome': 'missing', 'reference_id': 2, 'paper': 'pmc1', 'study_result_id': 'SR2',
+    assert fields['mean']['examples'] == [{'outcome': 'missing', 'reference_id': 2, 'paper': 'pmc1', 'reference_outcome': 'Pain score', 'study_result_id': 'SR2',
                                            'matched_by': 'name', 'arm': 'intervention', 'group_id': 'G1', 'reference': '3.45', 'canary': None,
                                            'passage_ids': ['P1']}]
     assert fields['events']['examples'][0] | {'passage_ids': None} == {
-        'outcome': 'reference_empty', 'reference_id': 1, 'paper': 'pmc1', 'study_result_id': 'SR1', 'matched_by': 'name', 'arm': 'comparator',
+        'outcome': 'reference_empty', 'reference_id': 1, 'paper': 'pmc1', 'reference_outcome': 'Mortality', 'study_result_id': 'SR1', 'matched_by': 'name', 'arm': 'comparator',
         'group_id': 'G2', 'reference': None, 'canary': '4', 'passage_ids': None}
     assert set(scored['unevaluated']) == {'time_point', 'standard_deviation'}
 
@@ -93,8 +93,9 @@ def test_results_are_matched_by_paper_outcome_and_arm_before_numbers(frozen):
     folder, roots = frozen
     scored = extraction.score(folder, roots, RESULTS)
     assert scored['duplicates'] == [3, 4]
-    assert scored['ambiguous'] == [{'reference_id': 5, 'study_result_ids': ['SR4', 'SR5']},
-                                   {'reference_id': 11, 'study_result_ids': ['SR8']}, {'reference_id': 12, 'study_result_ids': ['SR8']}]
+    assert scored['ambiguous'] == [{'reference_id': 5, 'paper': 'pmc2', 'outcome': 'Survival', 'study_result_ids': ['SR4', 'SR5']},
+                                   {'reference_id': 11, 'paper': 'pmc5', 'outcome': 'Headache', 'study_result_ids': ['SR8']},
+                                   {'reference_id': 12, 'paper': 'pmc5', 'outcome': 'Headache', 'study_result_ids': ['SR8']}]
     assert scored['results']['unmatched'] == [
         {'reference_id': 6, 'paper': 'pmc2', 'outcome': 'Relapse', 'intervention': 'Drug A', 'comparator': 'Placebo', 'reason': 'outcome'},
         {'reference_id': 7, 'paper': 'pmc2', 'outcome': 'Fatigue', 'intervention': 'Drug B', 'comparator': 'Placebo', 'reason': 'arm'}]
@@ -138,7 +139,7 @@ def test_a_reference_count_of_zero_is_a_value_to_match(frozen):
     zeros = [result('SR7', 'pmc4', 'Stroke', [('Drug A', '0', '30'), ('Placebo', None, '30')])]
     fields = extraction.score(folder, roots, zeros)['fields']
     assert (fields['events']['agree'], fields['events']['missing'], fields['group_size']['agree']) == (1, 1, 2)
-    assert fields['events']['examples'] == [{'outcome': 'missing', 'reference_id': 10, 'paper': 'pmc4', 'study_result_id': 'SR7',
+    assert fields['events']['examples'] == [{'outcome': 'missing', 'reference_id': 10, 'paper': 'pmc4', 'reference_outcome': 'Stroke', 'study_result_id': 'SR7',
                                              'matched_by': 'name', 'arm': 'comparator', 'group_id': 'G2', 'reference': '0', 'canary': None,
                                              'passage_ids': ['P2']}]
 
@@ -229,7 +230,7 @@ def test_a_model_pairing_never_overrides_a_name_match_and_a_shared_result_is_amb
     folder, roots = frozen
     scored = extraction.score(folder, roots, RESULTS, judged=[pairing(1, 'SR3', 'G1', 'G2'), pairing(6, 'SR4', 'G1', 'G2')])
     assert scored['results']['matched_by'] == {'name': 2, 'judge': 0}
-    assert {'reference_id': 6, 'study_result_ids': ['SR4']} in scored['ambiguous']
+    assert {'reference_id': 6, 'paper': 'pmc2', 'outcome': 'Relapse', 'study_result_ids': ['SR4']} in scored['ambiguous']
     assert scored['judged'][0]['accepted'] is False
 
 

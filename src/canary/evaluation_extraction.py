@@ -233,7 +233,8 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
                               'reason': 'arm' if outcome else 'outcome' if on_paper else 'paper',
                               **({'judged': pairing['reason'], 'judged_accepted': accepted.get(row['id'], False)} if pairing else {})})
         elif len(options) > 1 or claimed[options[0][0]['id']] > 1:
-            ambiguous.append({'reference_id': row['id'], 'study_result_ids': sorted({o[0]['id'] for o in options})})
+            ambiguous.append({'reference_id': row['id'], 'paper': row['paper'], 'outcome': row['outcome'],
+                              'study_result_ids': sorted({o[0]['id'] for o in options})})
         else:
             matched.append((row, *options[0]))
     fields = {}
@@ -245,7 +246,8 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
             entry['examples'].append({'outcome': outcome, **example})
 
     for row, result, *groups, how in matched:
-        owner = {'reference_id': row['id'], 'paper': row['paper'], 'study_result_id': result['id'], 'matched_by': how}
+        owner = {'reference_id': row['id'], 'paper': row['paper'], 'reference_outcome': row['outcome'], 'study_result_id': result['id'],
+                 'matched_by': how}
         for arm, group in zip(ARMS, groups):
             for name, slot in FIELDS.get(row['type'], {}).items():
                 if slot is None:

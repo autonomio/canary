@@ -832,3 +832,23 @@ test("evaluation view states how a frozen extraction sample was drawn", async ()
   assert.match(elements.get("checklist-content").innerHTML,
     /<dt>Extraction<\/dt><dd>TEST split · 20 of 110 articles, drawn at random with seed 20261204<\/dd>/);
 });
+test("evaluation errors name the paper, the Canary result and the selection mode", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported" },
+    disagreements: [
+      { kind: "extraction_wrong", field: "events", arm: "intervention", reference_id: 379, paper: "pmc1475568", reference_outcome: "Readmission",
+        study_result_id: "S08R004", group_id: "S08G2", matched_by: "judge", reference: "25", canary: "42%" },
+      { kind: "canary_include_reference_exclude", review: "Held_2021", mode: "screen-all", id: "w1960118502" }],
+    unresolved: [
+      { kind: "ambiguous_match", reference_id: 101, paper: "pmc4188762", outcome: "Mean blood pressure", study_result_ids: ["S15R006"] },
+      { kind: "unmatched_result", reference_id: 106, paper: "pmc4188762", outcome: "Heart rate", intervention: "Remifentanil",
+        comparator: "Saline", reason: "arm" }] }, "/api/evaluations/EV-0123456789ab");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /Wrong extracted value<\/strong> · field events · intervention arm<br>Reference result <code>379<\/code> on PMC1475568<br><span class="hint">Readmission · Canary result <code>S08R004<\/code>, group <code>S08G2<\/code>, paired by the model<\/span><br><span class="hint">Reference 25 · Canary 42%<\/span>/);
+  assert.match(html, /Canary included at title and abstract; the reference excluded<\/strong> · Held_2021 · screen-all<br><a href="https:\/\/openalex.org\/W1960118502" target="_blank" rel="noopener">OpenAlex W1960118502<\/a>/);
+  assert.match(html, /Ambiguous extraction match<\/strong><br>Reference result <code>101<\/code> on PMC4188762<br><span class="hint">Mean blood pressure · Canary results <code>S15R006<\/code><\/span>/);
+  assert.match(html, /Reference result not matched<\/strong> · Heart rate · no Canary result named both arms<br>Reference result <code>106<\/code> on PMC4188762<br><span class="hint">Remifentanil vs Saline<\/span>/);
+});
