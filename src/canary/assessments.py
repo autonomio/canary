@@ -444,13 +444,21 @@ def _bound(assessment: dict, study: str, known: dict[str, list[dict]],
     return set(matches), []
 
 
-def _edition_changes(editions: list[dict], since: str | None, study: str, bound: set[str] | None) -> list[str]:
+def unpinned(editions: list[dict], since: str | None) -> str | None:
+    """Why later changes cannot be checked against an assessment's edition, or None when they can."""
     if since is None:
-        return ['This assessment names no study table edition, so later changes to its study cannot be checked.'] \
-            if editions else []
+        return 'This assessment names no study table edition, so later changes to its study cannot be checked.' \
+            if editions else None
+    if since not in [e.get('sha256') for e in editions]:
+        return f'The study table edition {since[:12]} this assessment was made against is not in the saved history.'
+    return None
+
+
+def _edition_changes(editions: list[dict], since: str | None, study: str, bound: set[str] | None) -> list[str]:
+    """The changes since the assessment's edition to its study or to the results it judges; none when unpinned."""
+    if since is None or unpinned(editions, since) is not None:
+        return []
     numbers = [e.get('sha256') for e in editions]
-    if since not in numbers:
-        return [f'The study table edition {since[:12]} this assessment was made against is not in the saved history.']
     found = []
     for edition in editions[numbers.index(since) + 1:]:
         for change in edition.get('changes') or []:
@@ -539,10 +547,12 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
         study = latest['study_id']
         since = latest['basis']['study_table_edition']
         bound, binding = _bound(latest, study, known, next((e for e in editions if e.get('sha256') == since), None))
-        look_again = []
+        changes, notes = [], []
         for row in decided:
-            look_again.extend(_edition_changes(editions, row['decision']['assessment']['basis']['study_table_edition'],
-                                               study, bound))
+            pinned = row['decision']['assessment']['basis']['study_table_edition']
+            changes.extend(_edition_changes(editions, pinned, study, bound))
+            notes.extend([unpinned(editions, pinned)] if unpinned(editions, pinned) else [])
+        look_again = list(dict.fromkeys([*notes, *changes]))
         disputed = len({_judged(row['decision']['assessment']) for row in decided}) > 1
         standing_now = {_substance(row['decision']['assessment']) for row in decided}
         changed = [row for row in earlier if row['decision']['status'] not in ('proposed', 'rejected')
@@ -564,7 +574,8 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
                   'disputed': disputed,
                   'dispute': 'The current assessments disagree. No resolution was recorded.' if disputed else None,
                   'resolutions': [view(row) for row in decided if row['decision']['assessment']['resolution']],
-                  'look_again': look_again, 'binding': binding, 'dependents_to_recheck': dependents}
+                  'look_again': look_again, 'binding': binding, 'dependents_to_recheck': dependents,
+                  'changed': bool(changed or changes)}
         if look_again:
             flags.append({'kind': 'look_again', 'target': {'kind': 'assessment', 'id': subject_name},
                           'subject_id': subject_name, 'reason': ' '.join(look_again)})
@@ -608,7 +619,7 @@ def response_schema() -> dict[str, Any]:
     target = obj({'kind': text, 'id': text})
     subject_view = obj({'subject_id': text, 'study_id': text, 'current': arr(entry), 'proposals': arr(entry),
                         'earlier': arr(entry), 'disputed': {'type': 'boolean'}, 'dispute': optional,
-                        'resolutions': arr(entry), 'look_again': arr(text),
+                        'resolutions': arr(entry), 'look_again': arr(text), 'changed': {'type': 'boolean'},
                         'binding': arr(obj({'kind': enum('unknown_result', 'other_study', 'no_result', 'several_results'),
                                             'text': text})),
                         'dependents_to_recheck': arr(target)})

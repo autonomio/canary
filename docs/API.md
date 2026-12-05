@@ -306,7 +306,7 @@ synthesis the response gives:
   reach, beside the rating with `differs` true where they disagree. The recorded rating stands.
 - where the finding appears: the claims that state it (`claim_ids`) and the executive summary
   paragraphs that cite them (`summary_paragraphs`).
-- `binding`: a supporting study that no longer contributes to the synthesis (`study_left`), or a
+- `binding`: a supporting study that does not contribute to the synthesis (`study_left`), or a
   contributing study the rating does not name (`study_added`).
 - `look_again`: study table editions that changed the synthesis, one of its results or a
   supporting study after the rating's edition, and `bias_changes` for a bias assessment of a

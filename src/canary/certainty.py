@@ -8,7 +8,7 @@ from typing import Any
 import jsonschema
 
 from .assessments import (_actor, _current, _edition_changes, _label, _reasons, _subjects, second_check,
-                          standing)
+                          standing, unpinned)
 from .coverage_protocol import arr, enum, obj
 from .evaluation import normalised_label
 
@@ -179,7 +179,7 @@ def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entr
     bias_changed = {}
     for study in (bias or {}).get('studies') or []:
         for found in study.get('assessments') or []:
-            if found.get('dependents_to_recheck') or found.get('look_again') or found.get('disputed'):
+            if found.get('changed') or found.get('disputed'):
                 bias_changed.setdefault(study['study_id'], []).append(found['subject_id'])
     views: dict[str, dict] = {}
     flags = []
@@ -188,19 +188,24 @@ def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entr
         latest = (decided or history)[-1]['decision']['certainty']
         identifier = latest['synthesis_id']
         synthesis = syntheses.get(identifier)
-        since = latest['basis']['study_table_edition']
-        look_again = _synthesis_changes(editions, since, identifier)
+        changes, notes = [], []
         for row in decided:
+            pinned = row['decision']['certainty']['basis']['study_table_edition']
+            changes.extend(_synthesis_changes(editions, pinned, identifier))
             for study in row['decision']['certainty']['study_ids']:
-                look_again.extend(_edition_changes(editions, row['decision']['certainty']['basis']['study_table_edition'],
-                                                   study, set(synthesis.get('study_result_ids') or []) if synthesis else None))
-        look_again = list(dict.fromkeys(look_again))
+                changes.extend(_edition_changes(editions, pinned, study,
+                                                set(synthesis.get('study_result_ids') or []) if synthesis else None))
+            note = unpinned(editions, pinned)
+            notes.extend([note.replace('This assessment', 'This rating').replace('this assessment', 'this rating')]
+                         if note else [])
+        changes = list(dict.fromkeys(changes))
+        look_again = list(dict.fromkeys([*notes, *changes]))
         binding = []
         if synthesis is not None:
             contributing = set(synthesis.get('study_ids') or [])
             rated = set(latest['study_ids'])
             binding.extend({'kind': 'study_left', 'study_id': s,
-                            'text': f'Study {s} supports this rating but no longer contributes to synthesis {identifier}.'}
+                            'text': f'Study {s} supports this rating but does not contribute to synthesis {identifier}.'}
                            for s in sorted(rated - contributing))
             binding.extend({'kind': 'study_added', 'study_id': s,
                             'text': f'Study {s} contributes to synthesis {identifier} but this rating does not name it.'}
@@ -213,10 +218,13 @@ def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entr
                    and _substance(row['decision']['certainty']) not in standing_now]
         claims, summary = _where(graph, synthesis)
         reason = None
-        if look_again or binding or bias_notes:
+        if notes and not (changes or binding or bias_notes):
+            flags.append({'kind': 'look_again', 'target': {'kind': 'certainty', 'id': subject}, 'subject_id': subject,
+                          'reason': ' '.join(notes)})
+        if changes or binding or bias_notes:
             reason = f'An input to the certainty rating of {identifier} changed after it was recorded.'
             flags.append({'kind': 'look_again', 'target': {'kind': 'certainty', 'id': subject}, 'subject_id': subject,
-                          'reason': ' '.join([*look_again, *(b['text'] for b in binding), *bias_notes])})
+                          'reason': ' '.join([*notes, *changes, *(b['text'] for b in binding), *bias_notes])})
         elif changed:
             reason = f'The certainty rating of {identifier} changed after this was written.'
         elif disputed:

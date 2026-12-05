@@ -119,7 +119,7 @@ def test_removing_a_trial_flags_only_the_outcome_it_contributes_to():
     assert not any(t[0] == 'certainty:Y2' for t in targets)
     pain, sleep = (r['certainty'] for r in found['syntheses'])
     assert pain['binding'] == [{'kind': 'study_left', 'study_id': 'S2',
-                                'text': 'Study S2 supports this rating but no longer contributes to synthesis Y1.'}]
+                                'text': 'Study S2 supports this rating but does not contribute to synthesis Y1.'}]
     assert sleep['binding'] == [] and sleep['dependents_to_recheck'] == []
     assert pain['current'][0]['domains'][0]['reasons'][0]['text'] == 'Most trials were open label.'
     assert sleep['outcome'] == 'Pain' and sleep['synthesis_id'] == 'Y2'
@@ -341,3 +341,31 @@ const panel=evidenceSummaryHtml(S.certainty.k);
 assert.match(panel,/disagree\. No resolution was recorded\. Each is shown below\./);
 assert.match(panel,/data-qa="discussion-d1"[\s\S]*Pain may fall a little\.[\s\S]*data-qa="discussion-d2"[\s\S]*Pain does not change\./);
 ''')
+
+
+def test_an_unpinned_rating_is_noted_without_flagging_where_the_finding_appears():
+    editions = [{'number': 1, 'sha256': 'a', 'changes': []}]
+    found = certainty.review(graph(study_table_editions=editions), [entry('e1', rating(edition=None))])
+    assert [f['target']['kind'] for f in found['flags']] == ['certainty']
+    assert found['syntheses'][0]['certainty']['look_again'] == [
+        'This rating names no study table edition, so later changes to its study cannot be checked.']
+    assert found['syntheses'][0]['certainty']['dependents_to_recheck'] == []
+    moved = editions + [{'number': 2, 'sha256': 'b', 'changes': [{'study_result_id': 'R2', 'fields': ['value']}]}]
+    changed = certainty.review(graph(study_table_editions=moved), [entry('e1', rating(edition='a'))])
+    assert {f['target']['kind'] for f in changed['flags']} >= {'certainty', 'claim', 'abstract'}
+
+
+def test_a_corrected_bias_assessment_flags_the_rating_even_when_no_claim_uses_its_result():
+    from canary import assessments
+    from test_assessments import synthetic_decision
+    first, corrected = synthetic_decision(study='S2', result='R2', edition=None), synthetic_decision(study='S2', result='R2', edition=None)
+    corrected['assessment']['evidence'][0]['location'] = 'Results'
+    bias = assessments.review({'studies': [{'id': 'S2', 'reports': []}]}, [entry('b1', first), entry('b2', corrected, 'b1')])
+    assert bias['studies'][0]['assessments'][0]['changed'] is True
+    found = certainty.review(graph(), [entry('e1', rating())], bias)
+    assert found['syntheses'][0]['certainty']['bias_changes']
+    unpinned = assessments.review({'studies': [{'id': 'S2', 'reports': []}],
+                                   'study_table_editions': [{'number': 1, 'sha256': 'a', 'changes': []}]},
+                                  [entry('b1', first)])
+    assert unpinned['studies'][0]['assessments'][0]['changed'] is False
+    assert certainty.review(graph(), [entry('e1', rating())], unpinned)['flags'] == []
