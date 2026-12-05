@@ -49,14 +49,11 @@ def schema() -> dict[str, Any]:
     })
 
 
-def subject(decision: dict) -> str:
-    """The subject an assessment is recorded under."""
-    return decision.get('subject_id') or decision['subject']
-
-
 def validate(decision: dict) -> None:
     """Raise ValueError unless a bias decision carries an assessment that matches its subject and its deciders."""
-    found = SUBJECT.fullmatch(subject(decision))
+    if not decision.get('subject_id'):
+        raise ValueError('A bias decision names its subject in subject_id, a correction included')
+    found = SUBJECT.fullmatch(decision['subject_id'])
     if found is None:
         raise ValueError('A bias subject is bias:STUDY, bias:STUDY/result:RESULT, or either followed by /domain:DOMAIN')
     assessment = decision.get('assessment')
@@ -299,14 +296,24 @@ def _entry_view(row: dict, computed: dict) -> dict:
             'basis': assessment['basis'], 'algorithm_rule': computed['rule'] if computed['applies'] else None}
 
 
-def _subjects(entries: list[dict]) -> list[dict]:
+def _subjects(entries: list[dict]) -> tuple[list[dict], list[dict]]:
+    from .review_decisions import validate as decision_valid
     from .review_history import subject_id
-    found, subjects = [], {}
+    found, unreadable, subjects = [], [], {}
     for row in entries:
-        subjects[row['id']] = subject = subject_id(row, subjects.get(row.get('replaces'), row['id']))
-        if subject.startswith('bias:') and isinstance(row.get('decision', {}).get('assessment'), dict):
-            found.append(dict(row, subject=subject))
-    return found
+        try:
+            subjects[row['id']] = subject = subject_id(row, subjects.get(row.get('replaces'), row['id']))
+        except (KeyError, TypeError, AttributeError):
+            continue
+        if not subject.startswith('bias:'):
+            continue
+        try:
+            decision_valid(dict(row['decision'], subject_id=subject))
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            unreadable.append({'entry_id': row['id'], 'subject_id': subject, 'problem': str(error)[:300]})
+            continue
+        found.append(dict(row, subject=subject))
+    return found, unreadable
 
 
 def _current(history: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
@@ -335,6 +342,12 @@ def _current(history: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
                       and row['id'] not in resolved]
     earlier = [row for row in history if row not in decided and row not in open_proposals]
     return decided, open_proposals, earlier
+
+
+def _judged(assessment: dict) -> tuple:
+    overall = assessment['overall']
+    return (normalised_label(overall['judgement']) if overall else None,
+            tuple((d['id'], normalised_label(d['judgement'])) for d in assessment['domains']))
 
 
 def _edition_changes(editions: list[dict], since: str | None, study: str, result: str | None) -> list[str]:
@@ -394,7 +407,8 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
     claims = [c for c in graph.get('claims') or [] if isinstance(c, dict)]
     syntheses = [s for s in graph.get('syntheses') or [] if isinstance(s, dict)]
     by_subject: dict[str, list[dict]] = {}
-    for row in _subjects(entries):
+    readable, unreadable = _subjects(entries)
+    for row in readable:
         by_subject.setdefault(row['subject'], []).append(row)
     views: dict[str, list[dict]] = {}
     flags = []
@@ -410,8 +424,9 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
         for row in decided:
             look_again.extend(_edition_changes(editions, row['decision']['assessment']['basis']['study_table_edition'],
                                                study, result_id))
+        standing_now = {_judged(row['decision']['assessment']) for row in decided}
         changed = [row for row in earlier if row['decision']['status'] not in ('proposed', 'rejected')
-                   and any(c['entry_id'] != row['id'] for c in current)]
+                   and _judged(row['decision']['assessment']) not in standing_now]
         dependents = []
         if changed:
             own = {r for r, value in results.items() if value.get('study_id') == study} | ({result_id} - {None})
@@ -441,7 +456,8 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
     return {'last_entry': last_entry, 'separate_from': 'The auditor\'s uncertainty grade for each claim is a separate '
                                                       'judgement, kept in the claim and never read from or written to '
                                                       'these assessments.',
-            'studies': rows, 'unattached': [a for found in views.values() for a in found], 'flags': flags,
+            'studies': rows, 'unattached': [a for found in views.values() for a in found], 'unreadable': unreadable,
+            'flags': flags,
             'counts': {'studies': len(rows), 'assessed': sum(r['assessed'] for r in rows),
                        'proposals_not_checked': sum(len(a['proposals']) for r in rows for a in r['assessments']),
                        'disputed': sum(a['disputed'] for r in rows for a in r['assessments'])}}
@@ -480,8 +496,9 @@ def response_schema() -> dict[str, Any]:
     flag = obj({'kind': text, 'target': target, 'subject_id': text, 'reason': text})
     counts = obj({name: {'type': 'integer', 'minimum': 0}
                   for name in ('studies', 'assessed', 'proposals_not_checked', 'disputed')})
+    unreadable = obj({'entry_id': text, 'subject_id': text, 'problem': text})
     return obj({'key': text, 'last_entry': optional, 'separate_from': text, 'studies': arr(study),
-                'unattached': arr(subject_view), 'flags': arr(flag), 'counts': counts})
+                'unattached': arr(subject_view), 'unreadable': arr(unreadable), 'flags': arr(flag), 'counts': counts})
 
 
 def _decided(reviewed: dict) -> list[dict]:
@@ -545,7 +562,8 @@ def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
             'once a person decides it.' if software else 'No automation tool proposed or made these assessments.', ids)]),
         '18:1': ('complete' if all(s['assessed'] for s in reviewed['studies']) else 'partial',
                  [passage('\n'.join(tables), ids)]),
-        '18:2': ('complete' if all(d['reason_given'] for e in decided for d in e['domains']) else 'partial',
+        '18:2': ('complete' if all(d['reason_given'] for e in decided for d in [*e['domains'], *([e['overall']] if e['overall'] else [])])
+                 else 'partial',
                  [passage('\n'.join(reasons), ids)]),
     }
     if levels:
@@ -611,5 +629,13 @@ def html(reviewed: dict) -> list[str]:
             for e in found['proposals']:
                 lines.extend(entry(e))
         lines.append('</article>')
+    for found in reviewed['unattached']:
+        lines.append(f"<article><h3>Assessment of {escape(found['study_id'])}, a study not in the study table</h3>")
+        for e in [*found['current'], *found['proposals']]:
+            lines.extend(entry(e))
+        lines.append('</article>')
+    for row in reviewed['unreadable']:
+        lines.append(f"<p>Entry {escape(row['entry_id'])} ({escape(row['subject_id'])}) could not be read as an "
+                     f"assessment and is shown in the decision history only: {escape(row['problem'])}</p>")
     lines.append('</section>')
     return lines

@@ -187,7 +187,9 @@ distorted its result, with the method, the answers and the evidence behind it. I
 same decision history as every other review decision, so it has editions, corrections,
 independent entries and checks in the same way.
 
-The subject ID names what was judged:
+The subject ID names what was judged. Every bias decision gives it in `subject_id`, a correction
+included; the inherited subject described under [Review decisions](#review-decisions) is not used
+for assessments.
 
 | Subject ID | What it judges |
 | --- | --- |
@@ -241,6 +243,11 @@ study the response gives:
 - `look_again`: study table editions that changed the study or result after the assessment's
   edition. When an assessment changes, `dependents_to_recheck` names the claims and syntheses
   that use the study's results. Canary flags them and changes nothing itself.
+
+`unattached` lists assessments of a study that is not in the study table, and `unreadable` lists
+any `bias:` entry that cannot be read as an assessment, with the reason. Both are shown in the
+dashboard and the HTML report; neither stops the other assessments from being read. Replacing an
+entry with the same judgements, such as a second person's check, flags nothing downstream.
 
 The auditor's uncertainty grade for a claim is a separate judgement. Changing it leaves every
 assessment and its links intact, and no assessment is derived from it.

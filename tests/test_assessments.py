@@ -21,7 +21,7 @@ NO_REASON = 'No reason given by the review authors'
 review_client = test_review_decisions_api.review_client
 
 
-def saved(tmp_path, client, registry):
+def saved(tmp_path: Path, client: httpx.Client, registry: Path) -> tuple[Path, str, str, dict]:
     workspace = tmp_path / 'review'
     workspace.mkdir()
     fixture.build(workspace)
@@ -33,7 +33,8 @@ def saved(tmp_path, client, registry):
     return workspace, key, last, before
 
 
-def post(client, key, request_id, last, decision, replaces=None, status=200):
+def post(client: httpx.Client, key: str, request_id: str, last: str, decision: dict, replaces: str | None = None,
+         status: int = 200) -> str | None:
     response = client.post(f'/api/runs/{key}/review-decisions',
                            json={'request_id': request_id, 'expected_last_entry': last, 'decision': decision,
                                  **({'replaces': replaces} if replaces else {})})
@@ -41,17 +42,17 @@ def post(client, key, request_id, last, decision, replaces=None, status=200):
     return response.json().get('last_entry')
 
 
-def authors(workspace, study):
+def authors(workspace: Path, study: str) -> dict:
     return next(d for r, d in fixture.decisions(workspace) if r == 'bias-' + study)
 
 
-def read(client, key):
+def read(client: httpx.Client, key: str) -> dict:
     response = client.get(f'/api/runs/{key}/assessments')
     assert response.status_code == 200, response.json()
     return response.json()
 
 
-def by_study(body):
+def by_study(body: dict) -> dict:
     return {s['study_id']: s for s in body['studies']}
 
 
@@ -257,12 +258,13 @@ def test_changing_a_claims_uncertainty_grade_leaves_the_assessments_intact(tmp_p
     assert all(s['assessed'] for s in before['studies'])
 
 
-def entry(identifier, decision, replaces=None):
+def entry(identifier: str, decision: dict, replaces: str | None = None) -> dict:
     return {'id': identifier, 'recorded_at': '2026-12-05T12:00:00+00:00', 'replaces': replaces,
             'subject_id': decision['subject_id'], 'decision': decision}
 
 
-def synthetic_decision(study='S1', result='R1', edition='a', judgement='Low', decided_by=PERSON):
+def synthetic_decision(study: str = 'S1', result: str = 'R1', edition: str | None = 'a', judgement: str = 'Low',
+                       decided_by: dict = PERSON) -> dict:
     domain = {'id': 'D1', 'name': 'Bias arising from the randomization process', 'questions': [],
               'judgement': judgement, 'reasons': [], 'evidence': []}
     return {'subject': 'Synthetic', 'subject_id': f'bias:{study}/result:{result}', 'judgement': judgement,
@@ -394,3 +396,45 @@ assert.match(html,/data-qa="no-reason">No reason given by the assessor/);
 assert.match(html,/risk of bias high/);
 assert.match(html,/auditor’s uncertainty grade/);
 ''')
+
+
+def test_a_malformed_or_strayed_assessment_is_listed_and_the_rest_still_read(tmp_path):
+    good = entry('e1', synthetic_decision())
+    broken = entry('e2', dict(synthetic_decision(study='S2', result='R2'), assessment={'method': 'RoB 2'}))
+    stray = entry('e3', synthetic_decision(study='S9', result='R9', edition=None))
+    graph = {'studies': [{'id': 'S1', 'reports': []}, {'id': 'S2', 'reports': []}]}
+    view = assessments.review(graph, [good, broken, stray])
+    assert view['studies'][0]['assessed'] and not view['studies'][1]['assessed']
+    assert [u['entry_id'] for u in view['unreadable']] == ['e2'] and 'Invalid' in view['unreadable'][0]['problem']
+    assert [a['study_id'] for a in view['unattached']] == ['S9']
+    html = '\n'.join(assessments.html(view))
+    assert 'Assessment of S9, a study not in the study table' in html and 'Entry e2 (bias:S2/result:R2) could not be read' in html
+    run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(view) + r''';
+const html=studyTableHtml(graph);
+assert.match(html,/Assessments of studies not in the table \(1\)/);
+assert.match(html,/Assessments that could not be read \(1\)<\/p><ul><li>Entry e2 · bias:S2\/result:R2/);
+''')
+
+
+def test_a_bias_correction_names_its_subject_and_a_check_flags_nothing_downstream():
+    from canary import review_decisions
+    correction = synthetic_decision()
+    del correction['subject_id']
+    correction['subject'] = 'Synthetic trial · pain'
+    with pytest.raises(ValueError, match='names its subject in subject_id, a correction included'):
+        review_decisions.validate(correction)
+    graph = {'studies': [{'id': 'S1', 'reports': []}], 'study_results': [{'id': 'R1', 'study_id': 'S1'}],
+             'claims': [{'id': 'C1', 'study_result_ids': ['R1']}]}
+    checked = dict(synthetic_decision(edition=None), checked_by=CHECKER)
+    view = assessments.review(graph, [entry('e1', synthetic_decision(edition=None)), entry('e2', checked, 'e1')])
+    assert view['flags'] == [] and view['studies'][0]['assessments'][0]['dependents_to_recheck'] == []
+
+
+def test_a_missing_overall_reason_leaves_the_justification_element_partial():
+    decision = synthetic_decision()
+    decision['assessment']['domains'][0]['reasons'] = [{'source': 'assessor', 'text': 'Sealed envelopes.', 'location': 'Methods'}]
+    view = assessments.review({'studies': [{'id': 'S1', 'reports': []}]}, [entry('e1', decision)])
+    assert assessments.checklist_answers(view)['18:2'][0] == 'partial'
+    decision['assessment']['overall']['reasons'] = [{'source': 'assessor', 'text': 'Only domain.', 'location': 'Methods'}]
+    view = assessments.review({'studies': [{'id': 'S1', 'reports': []}]}, [entry('e1', decision)])
+    assert assessments.checklist_answers(view)['18:2'][0] == 'complete'

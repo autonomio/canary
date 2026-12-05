@@ -111,7 +111,7 @@ def evaluation_input(workspace, part):
     return (read(workspace)['method_metadata'].get('evaluation_inputs') or {}).get(part)
 
 
-def _durable(path, body):
+def _durable(path: Path, body: bytes) -> Path:
     import os
     temporary = path.with_name(path.name + '.tmp')
     with temporary.open('wb') as stream:
