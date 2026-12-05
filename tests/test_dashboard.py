@@ -1,6 +1,7 @@
 """Dashboard daemon: validation, supervision, API, and log merge."""
 import json
 import os
+from collections import Counter
 from pathlib import Path
 import shlex
 import shutil
@@ -98,6 +99,77 @@ def server(tmp_path, monkeypatch):
     httpd.shutdown()
     httpd.server_close()
     thread.join(timeout=5)
+
+
+@pytest.fixture()
+def native_answers(server, monkeypatch):
+    from canary import processes
+
+    for key, status, worker in (
+            ('current', 'in_progress', {'pid': os.getpid(), 'identity': processes.identity(os.getpid())}),
+            ('previous', 'partial', {'pid': -1, 'identity': None})):
+        bundle = server['root'] / key
+        bundle.mkdir()
+        (bundle / 'run.json').write_text(json.dumps({
+            'kind': 'question', 'status': status, 'execution_mode': 'coverage-guided full-paper research',
+            'question': 'A synthetic question', 'llm_calls': 1, 'receipts': [{'usage': {'total_tokens': 42}}]}))
+        (bundle / 'answer.json').write_text(json.dumps({
+            'claims': [{'text': 'Synthetic finding', 'evidence_ids': ['E1']}],
+            'executive_summary': [{'text': '**Synthetic** summary.'}]}))
+        runs.register_start(key, key, '', kind='question', bundle=str(bundle),
+                            path=server['registry'], status=status, worker=worker)
+
+    reads = Counter()
+    read_text = Path.read_text
+
+    def track(path, *args, **kwargs):
+        if path.name == 'answer.json':
+            reads[path.parent.name] += 1
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', track)
+    return reads
+
+
+def test_native_run_detail_reads_only_the_requested_answer(server, native_answers):
+    row = server['client'].get('/api/runs/current').raise_for_status().json()
+    assert row['live'] and row['answered']
+    assert native_answers == {'current': 1}
+
+
+def test_native_run_list_reuses_summaries_and_observes_replaced_answer(server, native_answers):
+    def summaries():
+        rows = server['client'].get('/api/runs').raise_for_status().json()['runs']
+        return {row['key']: row['research_summary'] for row in rows}
+
+    initial = summaries()
+    assert set(initial) == {'current', 'previous'}
+    assert initial['current'] == initial['previous']
+    assert initial['current']['claims_count'] == 1
+    assert initial['current']['supported_claims_count'] == 1
+    assert initial['current']['synthesis_excerpt'] == 'Synthetic summary.'
+    assert summaries() == initial
+    assert native_answers == {'current': 1, 'previous': 1}
+
+    bundle = server['root'] / 'current'
+    replacement = bundle / 'answer.tmp'
+    replacement.write_text(json.dumps({'claims': [{'text': 'One'}, {'text': 'Two'}]}))
+    replacement.replace(bundle / 'answer.json')
+    updated = summaries()
+    assert updated['current']['claims_count'] == 2
+    assert updated['current']['supported_claims_count'] == 0
+    assert updated['previous'] == initial['previous']
+    assert native_answers == {'current': 2, 'previous': 1}
+
+
+@pytest.mark.parametrize('resource', ['research', 'bundle'])
+def test_native_full_research_decodes_the_answer_once(server, native_answers, resource):
+    result = server['client'].get(f'/api/runs/current/{resource}').raise_for_status().json()
+    assert result['live']
+    assert result['research']['answer']['claims'] == [
+        {'text': 'Synthetic finding', 'evidence_ids': ['E1']}]
+    assert result['research']['usage']['tokens'] == 42
+    assert native_answers == {'current': 1}
 
 
 def _stub_launcher(root, rc=0, manifest_extra=None):
