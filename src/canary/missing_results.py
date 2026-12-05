@@ -75,6 +75,14 @@ def _study_problem(study: dict) -> str | None:
     cited = [o['record'] for o in [*study['planned'], *study['reported']]]
     if any(r not in records for r in cited):
         return 'names an outcome from a record it does not list'
+    for planned_outcome in study['planned']:
+        if records[planned_outcome['record']]['kind'] not in PLANS:
+            return (f"names planned outcome {planned_outcome['outcome']} from "
+                    f"{records[planned_outcome['record']]['document']}, which is not a protocol or registration")
+    for reported_outcome in study['reported']:
+        if records[reported_outcome['record']]['kind'] != 'report':
+            return (f"names reported outcome {reported_outcome['outcome']} from "
+                    f"{records[reported_outcome['record']]['document']}, which is not a report")
     planned = {normalised_label(o['outcome']) for o in study['planned']}
     reported = {normalised_label(o['outcome']) for o in study['reported']}
     status = study['status']
@@ -86,6 +94,9 @@ def _study_problem(study: dict) -> str | None:
         for name in study['omitted']:
             if normalised_label(name) not in planned or normalised_label(name) in reported:
                 return f'omits {name}, which must be planned and absent from the report'
+            plans_of = [records[o['record']] for o in study['planned'] if normalised_label(o['outcome']) == normalised_label(name)]
+            if not any(r['accessible'] for r in plans_of):
+                return f'omits {name}, so it cites an accessible protocol or registration that plans it'
     elif study['omitted']:
         return 'names omitted outcomes but is not marked as omitting one'
     if status == 'protocol_inaccessible' and not any(not r['accessible'] for r in plans):
@@ -144,7 +155,8 @@ def describe(study: dict) -> str:
         parts = []
         for name in study['omitted']:
             plan = next(o['record'] for o in study['planned'] if normalised_label(o['outcome']) == normalised_label(name))
-            report = next((r['id'] for r in study['records'] if r['kind'] == 'report'), None)
+            report = next((o['record'] for o in study['reported']),
+                          next((r['id'] for r in study['records'] if r['kind'] == 'report'), None))
             parts.append(f"{name} was planned in {where(plan)} and is absent from "
                          f"{where(report) if report else 'the published report'}")
         return 'Outcome omitted: ' + '; '.join(parts) + '.'

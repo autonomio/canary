@@ -148,6 +148,12 @@ def test_a_completed_study_without_results_an_ongoing_one_and_a_reported_zero_ar
     (lambda d: d['missing_results']['studies'][1].update(status='ongoing'), 'cites its registration'),
     (lambda d: d['missing_results']['studies'][1].update(status='reported_zero'), 'records the reported value'),
     (lambda d: d['missing_results']['studies'][1]['reported'][0].update(record='Z9'), 'does not list'),
+    (lambda d: d['missing_results']['studies'][0]['planned'][1].update(record='A1'), 'not a protocol or registration'),
+    (lambda d: d['missing_results']['studies'][0]['reported'][0].update(record='P1'), 'is not a report'),
+    (lambda d: d['missing_results']['studies'][0].update(
+        records=[PROTOCOL, dict(PROTOCOL, id='P2', accessible=False), REPORT],
+        planned=[{'outcome': 'Pain', 'record': 'P1'}, {'outcome': 'Sleep quality', 'record': 'P2'}]),
+     'accessible protocol or registration that plans it'),
     (lambda d: d['missing_results'].update(evidence=[]), r'Invalid missing-results assessment at \$\.evidence'),
 ])
 def test_an_assessment_that_does_not_match_its_records_or_deciders_is_refused(change, message):
