@@ -83,6 +83,13 @@ algorithm's judgement shows beside the recorded one. A report Canary holds no te
 **No text held by Canary** with the reason and who read it.
 [Risk-of-bias assessments](API.md#risk-of-bias-assessments)
 
+Each synthesis shows its certainty rating with the domains, the levels each one moved the rating,
+the reasons and the evidence. The executive summary names the rating beside each paragraph that
+states the finding. **Certainty and discussion** holds the evidence summary table, the recorded
+interpretation and implications, and the limitations of the evidence and of the review kept
+apart. A changed input shows **Look again** on the rating and on what carries the finding.
+[Certainty of the evidence by outcome](API.md#certainty-of-the-evidence-by-outcome)
+
 The workspace menu opens the operational log and local footprint. The
 footprint describes the configured server-side directories and missing
 bundles. [Local footprint](LOCAL_FOOTPRINT.md)

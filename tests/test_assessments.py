@@ -100,15 +100,17 @@ def test_every_included_study_has_the_review_authors_result_level_assessment(tmp
     assert bundle_connectors.resolvent(workspace) == before
     graph = research_bundle(workspace)['answer']
     for study_id, reference in (('S1', 'W2468681641'), ('S2', 'W2517044150')):
-        found = [i for i in graph['binding_issues'] if i.get('study_id') == study_id]
+        found = [i for i in graph['binding_issues'] if i.get('study_id') == study_id and 'study_result_id' not in i
+                 and i['kind'] != 'missing_planned_outcome']
         assert {(i['kind'], i.get('field')) for i in found} == {('missing_study_report', None),
                                                                 ('lacks_study_passage', 'report ' + reference)}
         assert studies[study_id]['status_replaces'] == found
     assert all(not studies[s]['status_replaces'] for s in ('S3', 'S4', 'S5', 'S6'))
     run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(body) + r''';
 const html=studyTableHtml(graph);
-assert.doesNotMatch(html,/role="alert"/);
-assert.doesNotMatch(html,/cites no source passage|is not a committed source/);
+assert.doesNotMatch(html,/role="alert">[^<]*(Report W|report W)/);
+assert.doesNotMatch(html,/Report W[^<]*cites no source passage|is not a committed source/);
+assert.match(html,/Result itt_eradication-Islek estimate cites no source passage/);
 assert.equal((html.match(/<strong>No text held by Canary<\/strong>/g) || []).length, 2);
 ''')
 

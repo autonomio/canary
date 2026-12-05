@@ -334,7 +334,7 @@ def _entry_view(row: dict, computed: dict) -> dict:
             'basis': assessment['basis'], 'algorithm_rule': computed['rule'] if computed['applies'] else None}
 
 
-def _subjects(entries: list[dict]) -> tuple[list[dict], list[dict]]:
+def _subjects(entries: list[dict], prefix: str = 'bias:') -> tuple[list[dict], list[dict]]:
     from .review_decisions import validate as decision_valid
     from .review_history import subject_id
     found, unreadable, subjects = [], [], {}
@@ -343,7 +343,7 @@ def _subjects(entries: list[dict]) -> tuple[list[dict], list[dict]]:
             subjects[row['id']] = subject = subject_id(row, subjects.get(row.get('replaces'), row['id']))
         except (KeyError, TypeError, AttributeError):
             continue
-        if not subject.startswith('bias:'):
+        if not subject.startswith(prefix):
             continue
         try:
             decision_valid(dict(row['decision'], subject_id=subject))
@@ -354,8 +354,9 @@ def _subjects(entries: list[dict]) -> tuple[list[dict], list[dict]]:
     return found, unreadable
 
 
-def _current(history: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
-    """Split one subject's entries into standing decisions, open proposals and the entries settled since."""
+def _current(history: list[dict], field: str = 'assessment') -> tuple[list[dict], list[dict], list[dict]]:
+    """Split one subject's entries into standing decisions, open proposals and the entries settled since; `field` names
+    the part of the decision that carries any resolution."""
     replaced = {row['replaces']: row['id'] for row in history if row.get('replaces')}
     proposals = {row['id'] for row in history if row['decision']['status'] == 'proposed'}
 
@@ -370,8 +371,8 @@ def _current(history: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
         return False
     standing = [row for row in history if row['id'] not in proposals and not superseded(row['id'])
                 and row['decision']['status'] != 'rejected']
-    resolved = {identifier for row in standing if row['decision']['assessment']['resolution']
-                for identifier in row['decision']['assessment']['resolution']['resolves']}
+    resolved = {identifier for row in standing if (row['decision'][field].get('resolution'))
+                for identifier in row['decision'][field]['resolution']['resolves']}
     decided = [row for row in standing if row['id'] not in resolved]
     open_proposals = [row for row in history if row['id'] in proposals and not superseded(row['id'])
                       and row['id'] not in resolved]

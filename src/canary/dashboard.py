@@ -1703,7 +1703,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(201 if created else 200, imported)
 
     def _assessments(self, path: str) -> None:
-        from . import assessments
+        from . import assessments, certainty
         key = unquote(path.split('/')[3])
         row = runs.get(key, self.supervisor.registry)
         if not row:
@@ -1721,9 +1721,12 @@ class Handler(BaseHTTPRequestHandler):
         edition = review_history.edition(workspace, store=store)
         if appendix is not None:
             appendix = methods.with_history(appendix, edition['entries'])
-        self._send(200, dict(key=key, **assessments.review(view.get('answer') or {}, edition['entries'],
-                                                           (appendix or {}).get('records'), edition['last_entry'])),
-                   headers={'Cache-Control': 'no-store'})
+        ledger = (appendix or {}).get('records')
+        if path.endswith('/certainty'):
+            found = certainty.read(view, edition['entries'], ledger, edition['last_entry'])
+        else:
+            found = assessments.review(view.get('answer') or {}, edition['entries'], ledger, edition['last_entry'])
+        self._send(200, dict(key=key, **found), headers={'Cache-Control': 'no-store'})
 
     def _submit_review_decision(self, path: str) -> None:
         if 'Content-Length' not in self.headers or self.headers.get('Transfer-Encoding'):
@@ -1927,13 +1930,15 @@ class Handler(BaseHTTPRequestHandler):
                 result = prisma.report(view, edition, appendix)
                 if representation == 'report':
                     from .assessments import review as assessed
+                    from .certainty import read as rated
                     reviewed = assessed(view.get('answer') or {}, edition['entries'], appendix.get('records'),
                                         edition['last_entry'])
-                    self._send(200, prisma.html(result, edition['entries'], reviewed).encode('utf-8'),
+                    certain = rated(view, edition['entries'], appendix.get('records'), edition['last_entry'])
+                    self._send(200, prisma.html(result, edition['entries'], reviewed, certain).encode('utf-8'),
                                'text/html; charset=utf-8')
                 else:
                     self._send(200, result)
-            elif re.fullmatch(r"/api/runs/[^/]+/assessments", parsed.path):
+            elif re.fullmatch(r"/api/runs/[^/]+/(assessments|certainty)", parsed.path):
                 self._assessments(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/review-decisions", parsed.path):
                 self._review_decisions(parsed.path, edition=query.get('last_entry', [None])[0])

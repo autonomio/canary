@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from canary import coverage_export, coverage_runtime, evaluation, research_bundle, research_spec, review_history
+from canary import coverage_export, coverage_runtime, evaluation, research_bundle, research_spec, review_history, review_protocol
 from canary.claim_freshness import unknown
 
 HERE = Path(__file__).parent / 'fixtures' / 'romyasamit-review'
@@ -21,6 +21,9 @@ AUTHORS = {'kind': 'person', 'name': 'The authors of Romyasamit et al. 2026', 'r
            'identity': 'self_declared'}
 OUTCOME = 'H. pylori eradication (ITT)'
 RESULT_KEY = evaluation.normalised_label(OUTCOME)
+SYNTHESES = ('itt_eradication', 'overall_adverse_events')
+COMPARISON = 'Synbiotic added to eradication therapy, against eradication therapy alone'
+GRADE_STEPS = {'serious': 1, 'very_serious': 2}
 LOOKED_FOR = 'Europe PMC full-text XML'
 
 
@@ -61,6 +64,60 @@ def _unheld(trial: dict) -> dict:
             'looked': trial['looked']}
 
 
+def _figure(location: str) -> str:
+    return next(part.strip() for part in location.removeprefix('Article, ').split(';') if part.strip().startswith('Figure'))
+
+
+def _value(text: str) -> dict:
+    return {'text': text, 'passage_ids': []}
+
+
+def _results(labels: dict, ids: dict[str, str]) -> list[dict]:
+    """Each trial's result in the review authors' forest plots, as the review reports it."""
+    found = []
+    for synthesis in (s for s in labels['syntheses'] if s['key'] in SYNTHESES):
+        figure = _figure(synthesis['location'])
+        for row in synthesis['study_results']:
+            given, control = row['intervention'], row['control']
+            found.append({
+                'id': f"{synthesis['key']}-{row['study']}", 'reference_ids': [], 'result_type': 'secondary_report',
+                'fields': {'system': None, 'intervention': None, 'comparator': None, 'conditions': None, 'endpoint': None,
+                           'value': _value(f"{given['events']}/{given['total']} with the synbiotic, "
+                                          f"{control['events']}/{control['total']} without"),
+                           'units': None, 'sample_size': _value(str(given['total'] + control['total'])),
+                           'reported_uncertainty': _value(f"RR {row['estimate']} (95% CI {row['lower']}–{row['upper']})")},
+                'version_or_cohort_note': f"From {REVIEW}, {figure}, as the review authors extracted it. Canary did not "
+                                          'read this value in the trial report.',
+                'study_id': ids[row['study']], 'outcome': synthesis['outcome'],
+                'outcome_result': {
+                    'availability': {'status': 'reported', 'basis': f"Reported in {REVIEW}, {figure}.", 'passage_ids': []},
+                    'protocol_agreement': {'time_point': 'not_reported', 'effect_measure': 'same',
+                                           'explanation': 'Taken from the review, which pooled risk ratios.'},
+                    'qualitative': None, 'time_point': None, 'effect_measure': _value('Risk ratio'), 'groups': [],
+                    'estimate': dict(_value(f"RR {row['estimate']} (95% CI {row['lower']}–{row['upper']})"), origin='reported'),
+                    'precision': None, 'larger_value_favours': None}})
+    return found
+
+
+def _syntheses(labels: dict, results: list[dict], claims: dict[str, list[str]]) -> list[dict]:
+    found = []
+    for synthesis in (s for s in labels['syntheses'] if s['key'] in SYNTHESES):
+        found.append({
+            'id': synthesis['key'], 'outcome': synthesis['outcome'], 'comparison': COMPARISON,
+            'study_result_ids': [r['id'] for r in results if r['id'].startswith(synthesis['key'] + '-')],
+            'grouping': {'decision': 'combined', 'reason': f"Pooled by the review authors ({REVIEW}, "
+                                                           f"{synthesis['model']['location'].removeprefix('Article, ')}).",
+                         'kept_apart_from': []},
+            'time_points': 'As each trial reported them', 'effect_measure': 'Risk ratio',
+            'missing_values': 'None recorded by the review authors.',
+            'method': {'kind': 'imported', 'description': f"{synthesis['model']['text']}, as run by the review authors: "
+                                                         f"RR {synthesis['estimate']} ({synthesis['interval']} "
+                                                         f"{synthesis['lower']}–{synthesis['upper']})."},
+            'explanation': None, 'swim': None, 'statistics': None,
+            'display': f"{REVIEW}, {synthesis['location'].removeprefix('Article, ')}", 'claim_ids': claims.get(synthesis['key'], [])})
+    return found
+
+
 def _study(trial: dict, number: int, passage: str | None) -> dict:
     return {'id': f'S{number}', 'citation': trial['citation'], 'subject': 'participants', 'subject_count': None,
             'reports': [{'reference_id': trial['openalex'], 'kind': 'primary', 'status': 'confirmed',
@@ -97,21 +154,38 @@ def build(workspace: Path) -> dict:
     claim = {'id': 'C1', 'text': f"The review authors included {cited['citation']}",
              'kind': 'source_record', 'uncertainty': {'class': 'moderate', 'score': 2, 'rationale': 'Fixture scope.'},
              'freshness': unknown(), 'evidence_ids': ['E1'], 'study_result_ids': []}
-    raw = {'executive_summary': [{'text': 'Six trials included by the review authors.', 'claim_ids': ['C1']}],
-           'claims': [claim], 'evidence': [evidence], 'studies': studies, 'study_results': [], 'claim_links': [],
+    sirvan = next(t for t in SOURCES['trials'] if t['key'] == 'Sirvan')
+    sirvan_rows = coverage_runtime.canonical_passages((HERE / sirvan['text']).read_text(encoding='utf-8'), sirvan['openalex'])
+    counted = next(r for r in sirvan_rows if 'achieved in 44 of 50 patients' in r['text'])
+    eradication = {'id': 'E2', 'passage_ids': [counted['id']], 'relation': 'supports',
+                   'interpretation': 'Şirvan et al. report eradication in 44 of 50 children given the synbiotic and 36 of 50 '
+                                     'given eradication therapy alone.'}
+    labels, ids = reference_set(), study_ids()
+    results = _results(labels, ids)
+    finding = {'id': 'C2', 'text': 'In Şirvan et al., H. pylori was eradicated in 44 of 50 children given the synbiotic '
+                                   'and 36 of 50 given eradication therapy alone.',
+               'kind': 'source_record', 'uncertainty': {'class': 'low', 'score': 1, 'rationale': 'Counts stated in the trial report.'},
+               'freshness': unknown(), 'evidence_ids': ['E2'], 'study_result_ids': ['itt_eradication-Sirvan']}
+    raw = {'executive_summary': [{'text': 'Six trials included by the review authors.', 'claim_ids': ['C1']},
+                                 {'text': 'In one held trial, eradication was higher with the synbiotic (44 of 50 against '
+                                          '36 of 50).', 'claim_ids': ['C2']}],
+           'claims': [claim, finding], 'evidence': [evidence, eradication], 'studies': studies, 'study_results': results,
+           'syntheses': _syntheses(labels, results, {'itt_eradication': ['C2']}), 'claim_links': [],
            'clarification': None, 'contradictions': [], 'gaps': [], 'residue': [], 'next_questions': [],
            'caveats': ['A fixture built from a published review; it is not a Canary research run.'],
            'scope_note': 'The six randomized trials included by Romyasamit et al. 2026.'}
     payload = dict(raw, references=references,
                    evidence=[dict(evidence, verbatims=[next(r for r in rows if r['id'] == passage)],
-                                  reference_ids=[reference['id']])],
-                   question_plan={'question': DECLARATION.split('question: ')[1].split('\n')[0]},
+                                  reference_ids=[reference['id']]),
+                             dict(eradication, verbatims=[counted], reference_ids=[sirvan['openalex']])],
+                   question_plan={'question': DECLARATION.split('question: ')[1].split('\n')[0],
+                                  'outcomes': [{'name': s['outcome']} for s in labels['syntheses'] if s['key'] in SYNTHESES]},
                    independent_audit={'audit_complete': False})
-    for name, value in [('investigation.json', raw), ('payload.json', payload),
-                        ('question-plan.json', payload['question_plan']), ('reviewed-papers.json', []),
+    review_protocol.save_plan(workspace, payload['question_plan'])
+    for name, value in [('investigation.json', raw), ('payload.json', payload), ('reviewed-papers.json', []),
                         ('run.json', {'kind': 'question', 'question': payload['question_plan']['question'],
                                       'execution_mode': 'coverage-guided full-paper research', 'status': 'complete',
-                                      'answered': True, 'study_table_version': 1})]:
+                                      'answered': True, 'study_table_version': 1, 'synthesis_version': 1})]:
         research_bundle.write_json(workspace / name, value)
     research_bundle.seal(workspace)
     (workspace / '.run-reservation').touch()
@@ -179,7 +253,48 @@ def decisions(workspace: Path) -> list[tuple[str, dict]]:
                        f'Two reviewers assessed each trial independently. {process}'),
             'evidence': [f'{REVIEW}, Supplementary Table S2', f'{REVIEW}, Section 2.5'],
             'proposed_by': None, 'decided_by': AUTHORS, 'checked_by': None, 'assessment': judged}))
+    for synthesis in SYNTHESES:
+        rated = certainty_assessment(labels, synthesis, edition)
+        found.append(('certainty-' + synthesis, {
+            'subject': f"Certainty · {rated['outcome']}", 'subject_id': f'certainty:{synthesis}',
+            'judgement': rated['rating']['level'], 'status': 'accepted',
+            'reason': ("The review authors' GRADE rating, recorded as published in Table 4. The direction and number of "
+                       "levels for each domain follow GRADE's definitions of serious (one level) and very serious "
+                       '(two levels); the review states no starting level.'),
+            'evidence': [f'{REVIEW}, Table 4', f'{REVIEW}, Section 3.7'], 'proposed_by': None, 'decided_by': AUTHORS,
+            'checked_by': None, 'certainty': rated}))
     return found
+
+
+def certainty_assessment(labels: dict, synthesis: str, edition: str | None) -> dict:
+    """The review authors' GRADE rating of one outcome, from the reference set."""
+    row = next(c for c in labels['certainty'] if c['synthesis'] == synthesis)
+    pooled = next(s for s in labels['syntheses'] if s['key'] == synthesis)
+    ids = study_ids()
+    names = {'risk_of_bias': 'Risk of bias', 'inconsistency': 'Inconsistency', 'indirectness': 'Indirectness',
+             'imprecision': 'Imprecision', 'publication_bias': 'Publication bias'}
+    return {'method': {'name': 'GRADE', 'version': 'as applied by the review authors',
+                       'reference': 'Guyatt GH et al. GRADE: an emerging consensus on rating quality of evidence and '
+                                    'strength of recommendations. BMJ 2008;336:924–926.'},
+            'synthesis_id': synthesis, 'outcome': row['outcome'], 'study_ids': [ids[name] for name in pooled['studies']],
+            'starting_level': None,
+            'domains': [{'id': key, 'name': names[key], 'judgement': judged['text'],
+                         'direction': 'down' if judged['value'] in GRADE_STEPS else 'none',
+                         'steps': GRADE_STEPS.get(judged['value'], 0), 'reasons': [],
+                         'evidence': [{'source': 'review', 'document': REVIEW, 'location': row['location'].removeprefix('Article, '),
+                                       'text': None}]}
+                        for key, judged in row['domains'].items()],
+            'rating': {'level': row['certainty']['text'],
+                       'rule': {'name': 'GRADE overall rating as applied by the review authors', 'version': 'not stated'},
+                       'reasons': [{'source': 'review', 'text': r['text'],
+                                    'location': f"{REVIEW}, {r['location'].removeprefix('Article, ')}"} for r in row['reasons']]},
+            'levels': [], 'phrases': [],
+            'summary': {'studies': row['studies'], 'participants': row['participants'],
+                        'relative_effect': row['relative_effect'], 'absolute_effect': row['absolute_effect']},
+            'method_changes': [],
+            'evidence': [{'source': 'review', 'document': REVIEW, 'location': row['location'].removeprefix('Article, '),
+                          'text': None}],
+            'resolution': None, 'basis': {'study_table_edition': edition}}
 
 
 def record(workspace: Path, store: Path | None = None) -> list[str]:
