@@ -218,9 +218,12 @@ def synthesis(identifier, outcome='Recall', comparison='Training vs none', estim
             'estimate': dict(zip(('estimate', 'lower', 'upper'), estimate)) if estimate else None}
 
 
-def modes(guided_kept, everything_kept, guided_syntheses, everything_syntheses):
-    return {'coverage-guided': {'screening': {'retained': [{'id': i} for i in guided_kept]}, 'syntheses': guided_syntheses},
-            'screen-all': {'screening': {'retained': [{'id': i} for i in everything_kept]}, 'syntheses': everything_syntheses}}
+def modes(guided_kept, everything_kept, guided_syntheses, everything_syntheses, only_screen_all_retrieved=()):
+    def stage(kept, other, retrieved=()):
+        return {'retained': [{'id': i} for i in kept], 'excluded': [],
+                'unscreened': [{'id': i} for i in [*other, *retrieved] if i not in kept]}
+    return {'coverage-guided': {'screening': stage(guided_kept, everything_kept), 'syntheses': guided_syntheses},
+            'screen-all': {'screening': stage([*everything_kept, *only_screen_all_retrieved], guided_kept), 'syntheses': everything_syntheses}}
 
 
 RULE = {'conclusion_rule': 'frozen rule'}
@@ -331,3 +334,10 @@ def test_an_estimate_counts_only_on_the_analysis_scale_its_effect_measure_implie
                      ('Events per patient', -0.3): None, (None, -0.3): None}
     assert [screening.measure_family(m) for m in ('Hazard ratio', 'relative risk', 'SMD', 'risk difference', 'median', '')] == [
         'ratio', 'ratio', 'difference', 'difference', None, None]
+
+
+def test_a_study_only_screen_all_retrieved_cannot_decide_the_conclusion():
+    everything = [synthesis('S1', estimate=(-0.4, -0.6, -0.2), studies=['w3'])]
+    found = screening.conclusion(RULE, modes(['w1'], ['w1'], [synthesis('G1', estimate=(0.4, 0.2, 0.6), studies=['w1'])], everything,
+                                             only_screen_all_retrieved=['w3']))
+    assert (found['material'], found['added']) == (False, [])

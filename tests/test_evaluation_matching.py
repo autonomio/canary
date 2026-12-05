@@ -98,3 +98,19 @@ def test_a_pairing_session_that_runs_out_of_time_is_a_scoring_error(monkeypatch,
     monkeypatch.setattr(matching.subprocess, 'run', slow)
     with pytest.raises(ValueError, match='did not finish within 1800 seconds'):
         matching.codex('prompt', matching.SCHEMA, {'model': 'm', 'effort': 'high'})
+
+
+def test_the_pairing_session_can_write_only_its_answer_and_has_no_network(monkeypatch, tmp_path):
+    monkeypatch.setenv('CANARY_CODEX_EXECUTABLE', str(tmp_path / 'codex'))
+    seen = []
+
+    def run(command, **kwargs):
+        seen.append(command)
+        output = command[command.index('-o') + 1]
+        with open(output, 'w', encoding='utf-8') as stream:
+            stream.write('{"pairings": []}')
+        return subprocess.CompletedProcess(command, 0, '', '')
+    monkeypatch.setattr(matching.subprocess, 'run', run)
+    assert matching.codex('prompt', matching.SCHEMA, {'model': 'm', 'effort': 'high'}) == {'pairings': []}
+    options = ' '.join(seen[0])
+    assert 'network={enabled=false}' in options and 'network_access=true' not in options and 'web_search="disabled"' in options

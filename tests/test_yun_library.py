@@ -57,3 +57,17 @@ def test_the_library_is_written_by_split_from_saved_downloads_and_reports_abstra
                       'abstract_only': [{'pmcid': '2', 'split': 'DEV'}]}
     assert (tmp_path / 'library' / 'test' / 'PMC1.txt').read_text().startswith('A trial')
     assert json.loads((tmp_path / 'library' / 'test-metadata.jsonl').read_text())['file'] == 'PMC1.txt'
+
+
+def test_a_malformed_article_is_reported_as_failed_and_the_rest_are_still_written(tmp_path):
+    reference = tmp_path / 'reference.json'
+    reference.write_text(json.dumps([{'pmcid': 1, 'split': 'TEST'}, {'pmcid': 3, 'split': 'TEST'}]))
+    raw = tmp_path / 'library' / 'raw'
+    raw.mkdir(parents=True)
+    (raw / 'PMC1.xml').write_bytes(ARTICLE)
+    (raw / 'PMC3.xml').write_bytes(b'<article><front>')
+    report = library.build(reference, tmp_path / 'library')
+    assert report['splits'] == {'TEST': {'articles': 2, 'written': 1}}
+    assert [(f['pmcid'], f['error'].startswith('Malformed XML')) for f in report['failed']] == [('3', True)]
+    with pytest.raises(ValueError, match='Malformed XML'):
+        library.convert(b'not xml')

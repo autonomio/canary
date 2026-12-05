@@ -56,7 +56,7 @@ def codex(prompt: str, schema: dict, matcher: dict) -> dict:
         output.parent.mkdir()
         shape.write_text(json.dumps(schema), encoding='utf-8')
         command = command_line(executable, matcher['model'], matcher['effort'], folder, shape, output,
-                               writable_output_directory=output.parent)
+                               writable_output_directory=output.parent, network=False)
         try:
             finished = subprocess.run(command, input=prompt, text=True, cwd=folder, capture_output=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired as error:

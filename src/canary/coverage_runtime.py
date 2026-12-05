@@ -1159,7 +1159,8 @@ def native_error(thread_id, codex_home, *, phase=None):
                                   (category == "response_stream_interruption" and phase == "correction")}
 
 
-def command_line(executable, model, effort, workspace, shape, output, *, store=None, resume_thread_id=None, writable_output_directory=None):
+def command_line(executable, model, effort, workspace, shape, output, *, store=None, resume_thread_id=None, writable_output_directory=None,
+                 network=True):
     from .codex_auth import credential_store
     store = credential_store(store or os.environ.get('CANARY_CODEX_CREDENTIALS_STORE', 'file'))
     command = [executable, "exec", "--ignore-user-config",
@@ -1173,7 +1174,7 @@ def command_line(executable, model, effort, workspace, shape, output, *, store=N
         command.extend(["-c", 'sandbox_workspace_write.network_access=true'])
         approvals = ["--approve-for-me"]
     else:
-        command.extend(verification_cli_options(writable_output_directory))
+        command.extend(verification_cli_options(writable_output_directory, network=network))
     if resume_thread_id:
         return [executable, "exec", *approvals, "resume", *command[2:], resume_thread_id, "-"]
     return command + approvals + ["-"]

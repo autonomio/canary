@@ -257,12 +257,17 @@ def same_comparison(a: dict, b: dict) -> bool:
     return bool(a['outcome'] or a['comparison']) and (_words(a['outcome']), _words(a['comparison'])) == (_words(b['outcome']), _words(b['comparison']))
 
 
+def _included(score: dict) -> set[str]:
+    return {c['id'] for name in ('retained', 'excluded', 'unscreened') for c in score['screening'][name]}
+
+
 def changed_syntheses(scores: dict[str, dict]) -> tuple[list[str], list[dict], list[dict]] | None:
-    """Included studies only screen-all retained, the screen-all syntheses that use them, and the coverage-guided
-    syntheses; None when either run kept no syntheses."""
+    """Included studies both runs retrieved that only screen-all retained, the screen-all syntheses that use them, and
+    the coverage-guided syntheses; None when either run kept no syntheses."""
     if any(scores[m].get('syntheses') is None for m in MODES):
         return None
-    kept = {m: {c['id'] for c in scores[m]['screening']['retained']} for m in MODES}
+    both = set.intersection(*(_included(scores[m]) for m in MODES))
+    kept = {m: {c['id'] for c in scores[m]['screening']['retained']} & both for m in MODES}
     added = sorted(kept['screen-all'] - kept['coverage-guided'])
     using = [s for s in scores['screen-all']['syntheses'] if set(s['reference_ids']) & set(added)]
     return added, using, scores['coverage-guided']['syntheses']
@@ -354,7 +359,7 @@ def compare(record: dict, scores: list[dict], pairings: list[dict] | None = None
     if len({(s['freeze_id'], s['review']) for s in modes.values()}) != 1:
         raise ValueError('The modes were not scored against the same frozen review')
     retrieved = {m: set(s['retrieved_reference_ids']) for m, s in modes.items()}
-    included = {m: {c['id'] for name in ('retained', 'excluded', 'unscreened') for c in s['screening'][name]} for m, s in modes.items()}
+    included = {m: _included(s) for m, s in modes.items()}
     both = set.intersection(*included.values())
     kept = {m: {c['id'] for c in s['screening']['retained']} & both for m, s in modes.items()}
     shared = set.intersection(*retrieved.values())

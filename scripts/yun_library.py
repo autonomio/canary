@@ -63,7 +63,10 @@ def author(contrib: ET.Element) -> str:
 
 def convert(raw: bytes) -> tuple[str, dict]:
     """The article's text and its metadata: title, DOI, year, authors and abstract."""
-    root = ET.fromstring(raw)
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as error:
+        raise ValueError(f'Malformed XML: {error}') from error
     root = root.find('article') if root.tag == 'pmc-articleset' else root
     if root is None or root.find('front/article-meta') is None:
         raise ValueError('No article metadata')
