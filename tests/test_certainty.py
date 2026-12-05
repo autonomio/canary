@@ -302,6 +302,8 @@ assert.match(panel,/Only English reports were sought\. Impact: Trials in other l
 assert.match(panel,/Research: A blinded trial with longer follow-up\./);
 assert.equal(certaintyStatements(S.certainty.k,1),'<span class="hint" data-qa="summary-certainty">Certainty of the evidence for Pain (GRADE): Low</span>');
 assert.equal(certaintyStatements(S.certainty.k,2),'');
+assert.equal(claimCertainty('C1'),'<p data-qa="claim-certainty"><span class="hint" data-qa="summary-certainty">Certainty of the evidence for Pain (GRADE): Low</span></p>');
+assert.equal(claimCertainty('C3'),'');
 ''')
 
 
@@ -369,3 +371,21 @@ def test_a_corrected_bias_assessment_flags_the_rating_even_when_no_claim_uses_it
                                   [entry('b1', first)])
     assert unpinned['studies'][0]['assessments'][0]['changed'] is False
     assert certainty.review(graph(), [entry('e1', rating())], unpinned)['flags'] == []
+
+
+def test_a_review_without_syntheses_still_shows_its_discussion_and_a_typed_entry(tmp_path):
+    entries = [entry('d1', noted())]
+    rated = certainty.review({'syntheses': []}, entries)
+    rated['discussion'] = discussion.review(entries, rated, {'studies': []}, {}, None)
+    jsonschema.validate(rated['discussion'], discussion.response_schema())
+    broken = json.loads(json.dumps(rated['discussion']))
+    broken['current'][0]['implications'] = 'Offer it.'
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(broken, discussion.response_schema())
+    run_dashboard(tmp_path, {'syntheses': [], 'binding_issues': [], 'studies': []}, 'S.selected="k";S.certainty.k='
+                  + json.dumps(rated) + r''';
+const panel=evidenceSummaryHtml(S.certainty.k);
+assert.match(panel,/0 of 0 outcomes rated/);
+assert.match(panel,/Pain may fall a little\./);
+assert.equal(evidenceSummaryHtml({syntheses:[],unattached:[],discussion:{current:[],limitations:{evidence:[],review:[]}}}),'');
+''')
