@@ -444,13 +444,13 @@ def _bound(assessment: dict, study: str, known: dict[str, list[dict]],
     return set(matches), []
 
 
-def unpinned(editions: list[dict], since: str | None) -> str | None:
+def unpinned(editions: list[dict], since: str | None, noun: str = 'assessment') -> str | None:
     """Why later changes cannot be checked against an assessment's edition, or None when they can."""
     if since is None:
-        return 'This assessment names no study table edition, so later changes to its study cannot be checked.' \
+        return f'This {noun} names no study table edition, so later changes to its study cannot be checked.' \
             if editions else None
     if since not in [e.get('sha256') for e in editions]:
-        return f'The study table edition {since[:12]} this assessment was made against is not in the saved history.'
+        return f'The study table edition {since[:12]} this {noun} was made against is not in the saved history.'
     return None
 
 

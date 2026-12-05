@@ -195,9 +195,8 @@ def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entr
             for study in row['decision']['certainty']['study_ids']:
                 changes.extend(_edition_changes(editions, pinned, study,
                                                 set(synthesis.get('study_result_ids') or []) if synthesis else None))
-            note = unpinned(editions, pinned)
-            notes.extend([note.replace('This assessment', 'This rating').replace('this assessment', 'this rating')]
-                         if note else [])
+            note = unpinned(editions, pinned, 'rating')
+            notes.extend([note] if note else [])
         changes = list(dict.fromkeys(changes))
         look_again = list(dict.fromkeys([*notes, *changes]))
         binding = []
