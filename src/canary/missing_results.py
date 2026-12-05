@@ -49,7 +49,11 @@ def schema() -> dict[str, Any]:
         {'if': {'properties': {'status': {'const': 'reported_zero'}}},
          'then': {'properties': {'reported': {'contains': {'properties': {'value': text}, 'required': ['value']}}}}},
         {'if': {'properties': {'status': {'const': 'reported'}}},
-         'then': {'properties': {'reported': {'minItems': 1}}}}]
+         'then': {'properties': {'reported': {'minItems': 1}}}},
+        {'if': {'properties': {'status': enum('reported', 'reported_zero')}},
+         'then': {'properties': {'records': {'contains': {'properties': {'kind': {'const': 'report'},
+                                                                         'accessible': {'const': True}},
+                                                          'required': ['kind', 'accessible']}}}}}]
     return obj({
         'method': obj({'name': text, 'version': text, 'reference': optional}),
         'synthesis_id': text,
@@ -278,7 +282,7 @@ def review(graph: dict, entries: list[dict], last_entry: str | None = None) -> d
             'dispute': 'The current missing-results assessments disagree. No resolution was recorded.' if disputed else None,
             'resolutions': [_entry_view(row) for row in decided if row['decision']['missing_results']['resolution']],
             'look_again': [*notes, *changes], 'binding': binding, 'dependents_to_recheck': dependents,
-            'changed': bool(changed or changes)}
+            'changed': bool(changed or changes or binding)}
     rows = []
     for identifier, synthesis in syntheses.items():
         found = views.pop(identifier, None)

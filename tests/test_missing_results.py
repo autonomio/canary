@@ -263,3 +263,19 @@ def test_completed_and_ongoing_studies_cite_a_registration_and_omissions_rest_on
             review_decisions.validate(decision)
     for decision, _ in cases[:3]:
         assert not check.is_valid(decision)
+
+
+def test_a_reported_study_lists_an_open_report_in_the_schema_and_an_unconsidered_study_reaches_the_rating():
+    check = jsonschema.Draft202012Validator(review_decisions.schema())
+    closed = dict(REPORT, accessible=False)
+    for status, value in (('reported', None), ('reported_zero', 'MD 0.0')):
+        decision = gap(studies=[study('S2', status, records=[closed],
+                                     reported=[{'outcome': 'Pain', 'record': 'A1', 'value': value}])])
+        assert not check.is_valid(decision)
+    partial = gap(studies=[omitted()])
+    missing = missing_results.review(graph(), [entry('e1', partial)])
+    [subject] = [r['missing_results'] for r in missing['syntheses'] if r['missing_results']]
+    assert [b['study_id'] for b in subject['binding']] == ['S2'] and subject['changed'] is True
+    rated = certainty.review(graph(), [entry('c1', rating())], None, None, missing)
+    assert rated['syntheses'][0]['certainty']['missing_changes'] == [
+        'The missing-results assessment missing:Y1 of this synthesis changed or is disputed.']
