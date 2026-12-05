@@ -2303,8 +2303,16 @@
             <dt>Matched results</dt><dd><p>${esc(evaluationRate(extraction.results?.matched))}</p><p class="hint">${esc(extraction.results?.denominator || "")}</p></dd>
             <dt>Matched by</dt><dd>${evaluationMatching(extraction)}</dd></dl>
             ${fields.length ? `<div class="table-wrap"><table class="run-log"><thead><tr><th scope="col">Field</th><th scope="col">Agree</th><th scope="col">Wrong</th><th scope="col">Missing</th><th scope="col">Reference empty</th></tr></thead><tbody>${fields.map(([name, f]) => `<tr><th scope="row">${esc(name.replaceAll("_", " "))}</th><td>${f.agree}</td><td>${f.wrong}</td><td>${f.missing}</td><td>${f.reference_empty}</td></tr>`).join("")}</tbody></table></div>` : "<p>No fields were compared.</p>"}`;
-        const errors = evaluationList(result.disagreements || [], evaluationIssue);
-        const unresolved = evaluationList(result.unresolved || [], evaluationIssue);
+        const named = new Map((extraction?.judged || []).map(j => [j.reference_id, j]));
+        const withNames = item => {
+          const known = item.reference_id != null && named.get(item.reference_id);
+          if (!known) return item;
+          const outcome = known.reference?.outcome;
+          return {...item, paper: item.paper || known.paper,
+            ...(item.kind === "ambiguous_match" ? {outcome: item.outcome || outcome} : item.kind?.startsWith("extraction_") ? {reference_outcome: item.reference_outcome || outcome} : {})};
+        };
+        const errors = evaluationList((result.disagreements || []).map(withNames), evaluationIssue);
+        const unresolved = evaluationList((result.unresolved || []).map(withNames), evaluationIssue);
         const limits = evaluationList(result.limits || [], esc);
         return `<h2>Evaluation <code>${esc(result.id)}</code></h2>
           <section class="evaluation-view">${[

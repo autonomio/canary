@@ -852,3 +852,20 @@ test("evaluation errors name the paper, the Canary result and the selection mode
   assert.match(html, /Ambiguous extraction match<\/strong><br>Reference result <code>101<\/code> on PMC4188762<br><span class="hint">Mean blood pressure · Canary results <code>S15R006<\/code><\/span>/);
   assert.match(html, /Reference result not matched<\/strong> · Heart rate · no Canary result named both arms<br>Reference result <code>106<\/code> on PMC4188762<br><span class="hint">Remifentanil vs Saline<\/span>/);
 });
+test("evaluation errors recorded without an outcome name take it from the model pairing of the same reference result", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported" },
+    extraction: { fields: {}, results: { matched: null, matched_by: { name: 0, judge: 1 }, unmatched: [] },
+      judged: [{ reference_id: 332, paper: "pmc5617873", accepted: true, reason: "Same scale.",
+        reference: { outcome: "CGI-I score", intervention: "Aripiprazole", comparator: "Placebo" }, canary: null },
+        { reference_id: 101, paper: "pmc4188762", accepted: true, reason: "Same.", reference: { outcome: "Mean blood pressure" }, canary: null }] },
+    disagreements: [{ kind: "extraction_wrong", field: "mean", arm: "intervention", reference_id: 332, paper: "pmc5617873",
+      study_result_id: "S03R009", group_id: "S03G2", matched_by: "judge", reference: "2.4", canary: "2.7 (SE 0.1)" }],
+    unresolved: [{ kind: "ambiguous_match", reference_id: 101, study_result_ids: ["S15R006"] }] }, "/api/evaluations/EV-0123456789ab");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /Reference result <code>332<\/code> on PMC5617873<br><span class="hint">CGI-I score · Canary result <code>S03R009<\/code>/);
+  assert.match(html, /Ambiguous extraction match<\/strong><br>Reference result <code>101<\/code> on PMC4188762<br><span class="hint">Mean blood pressure · Canary results <code>S15R006<\/code>/);
+});
