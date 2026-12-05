@@ -10,8 +10,9 @@ from .methods_search import private_query_key
 
 Record = TypeVar('Record', dict, list)
 
-ROLES = {'research': 'Screening and extraction', 'audit': 'Audit of claims and evidence',
+ROLES = {'research': 'Screening, extraction and grouping of studies into syntheses', 'audit': 'Audit of claims and evidence',
          'correction': 'Correction of disputed findings'}
+EARLIER_RESEARCH_LABELS = ('Screening and extraction',)
 
 
 def evaluation_url(value: object) -> str | None:

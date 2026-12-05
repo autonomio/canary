@@ -1702,6 +1702,29 @@ class Handler(BaseHTTPRequestHandler):
                          if i.get('id') == record['id']), record)
         self._send(201 if created else 200, imported)
 
+    def _assessments(self, path: str) -> None:
+        from . import assessments
+        key = unquote(path.split('/')[3])
+        row = runs.get(key, self.supervisor.registry)
+        if not row:
+            self._send(404, {'error': 'Unknown research run', 'code': 'unknown_run'})
+            return
+        if not row.get('bundle') or not Path(row['bundle']).is_dir():
+            self._send(409, {'error': 'Assessments are recorded against a saved review bundle',
+                             'code': 'assessments_unavailable'})
+            return
+        workspace, store = self._decision_paths(row)
+        with review_history.reading(workspace):
+            manifest = bundle_store.read(workspace)
+            view = research_bundle(workspace)
+            appendix = methods.for_bundle(workspace, manifest, store, view) if manifest['state'] == 'finished' else None
+        edition = review_history.edition(workspace, store=store)
+        if appendix is not None:
+            appendix = methods.with_history(appendix, edition['entries'])
+        self._send(200, dict(key=key, **assessments.review(view.get('answer') or {}, edition['entries'],
+                                                           (appendix or {}).get('records'), edition['last_entry'])),
+                   headers={'Cache-Control': 'no-store'})
+
     def _submit_review_decision(self, path: str) -> None:
         if 'Content-Length' not in self.headers or self.headers.get('Transfer-Encoding'):
             self._send(411, {'error': 'Send the JSON byte count in Content-Length', 'code': 'length_required'})
@@ -1900,11 +1923,18 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(409, unavailable)
                     return
                 edition = review_history.edition(workspace, store=store)
-                result = prisma.report(view, edition, methods.with_history(appendix, edition['entries']))
+                appendix = methods.with_history(appendix, edition['entries'])
+                result = prisma.report(view, edition, appendix)
                 if representation == 'report':
-                    self._send(200, prisma.html(result, edition['entries']).encode('utf-8'), 'text/html; charset=utf-8')
+                    from .assessments import review as assessed
+                    reviewed = assessed(view.get('answer') or {}, edition['entries'], appendix.get('records'),
+                                        edition['last_entry'])
+                    self._send(200, prisma.html(result, edition['entries'], reviewed).encode('utf-8'),
+                               'text/html; charset=utf-8')
                 else:
                     self._send(200, result)
+            elif re.fullmatch(r"/api/runs/[^/]+/assessments", parsed.path):
+                self._assessments(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/review-decisions", parsed.path):
                 self._review_decisions(parsed.path, edition=query.get('last_entry', [None])[0])
             elif re.fullmatch(r"/api/runs/[^/]+/revisions/[0-9]+/(research|audit|correction)", parsed.path):

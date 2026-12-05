@@ -1,0 +1,130 @@
+{
+ "review": {
+  "citation": "Romyasamit C, Duangchan T, Leepromma Y, et al. Adjunctive Synbiotic Therapy for Helicobacter pylori Eradication: An Updated Systematic Review and Meta-Analysis of Randomized Controlled Trials. Life (Basel) 2026;16(9):1409.",
+  "doi": "10.3390/life16091409"
+ },
+ "trials": [
+  {
+   "key": "Islek",
+   "label": "Islek, A. (2015)",
+   "citation": "Islek A., Sayar E., Yilmaz A., Artan R. Bifidobacterium lactis B94 plus inulin for Treatment of Helicobacter pylori infection in children: Does it increase eradication rate and patient compliance? Acta Gastroenterol. Belg. 2015;78:282–286.",
+   "citation_location": "Romyasamit et al. 2026, References, entry 25",
+   "doi": null,
+   "pmid": "26448408",
+   "pmcid": null,
+   "openalex": "W2468681641",
+   "held": false,
+   "reason": "closed access",
+   "looked": [
+    {
+     "where": "Europe PMC",
+     "url": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:26448408%20AND%20SRC:MED&resultType=core",
+     "when": "2026-12-05T12:29:31Z",
+     "found": "PubMed record only: not open access, no full text in Europe PMC"
+    },
+    {
+     "where": "OpenAlex",
+     "url": "https://api.openalex.org/works/W2468681641",
+     "when": "2026-12-05T12:29:31Z",
+     "found": "Closed access; no open copy in any repository"
+    }
+   ]
+  },
+  {
+   "key": "Shafaghi",
+   "label": "Shafaghi, A. (2016)",
+   "citation": "Shafaghi A., Pourkazemi A., Khosravani M., Fakhrie Asl S., Amir Maafi A., Atrkar Roshan Z., Abaspour Rahimabad J. The Effect of Probiotic Plus Prebiotic Supplementation on the Tolerance and Efficacy of Helicobacter Pylori Eradication Quadruple Therapy: A Randomized Prospective Double Blind Controlled Trial. Middle East. J. Dig. Dis. 2016;8:179–188. doi: 10.15171/mejdd.2016.30.",
+   "citation_location": "Romyasamit et al. 2026, References, entry 26",
+   "doi": "10.15171/mejdd.2016.30",
+   "pmid": "27698967",
+   "pmcid": "PMC5045670",
+   "openalex": "W2517044150",
+   "held": false,
+   "reason": "its licence (CC BY-NC-SA) doesn't allow this repo to hold it",
+   "looked": [
+    {
+     "where": "Europe PMC",
+     "url": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID:PMC5045670&resultType=core",
+     "when": "2026-12-05T12:30:00Z",
+     "found": "Open access full text under CC BY-NC-SA"
+    }
+   ]
+  },
+  {
+   "key": "Sirvan",
+   "label": "Şirvan, B.N. (2017)",
+   "citation": "Şirvan B.N., Usta M.K., Kizilkan N.U., Urganci N. Are Synbiotics added to the Standard Therapy to eradicate Helicobacter pylori in Children Beneficial? A Randomized Controlled Study. Euroasian J. Hepatogastroenterol. 2017;7:17–22. doi: 10.5005/jp-journals-10018-1205.",
+   "citation_location": "Romyasamit et al. 2026, References, entry 27",
+   "doi": "10.5005/jp-journals-10018-1205",
+   "pmid": "29201766",
+   "pmcid": "PMC5663768",
+   "openalex": "W2611829002",
+   "held": true,
+   "text": "texts/PMC5663768.txt",
+   "text_sha256": "b7a73be0056a09e37f4a1b82ae3712085977d519aab0dd3fc3340b2e5372345b",
+   "source_url": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC5663768/fullTextXML",
+   "source_sha256": "19b97ebd1a2edacaa00756ced7d6e806d5408d998f8ae06e985a4b4946f3a72b",
+   "licence": "CC-BY-3.0",
+   "licence_statement": "https://creativecommons.org/licenses/by/3.0/ This work is licensed under a Creative Commons Attribution 3.0 Unported License. To view a copy of this license, visit http://creativecommons.org/licenses/by/3.0/",
+   "licence_url": "http://creativecommons.org/licenses/by/3.0/",
+   "changes": "converted from JATS XML to text: title, abstract, body, tables and back matter, without the reference list"
+  },
+  {
+   "key": "Tolone",
+   "label": "Tolone, S. (2012)",
+   "citation": "Tolone S., Pellino V., Vitaliti G., Lanzafame A., Tolone C. Evaluation of Helicobacter Pylori eradication in pediatric patients by triple therapy plus lactoferrin and probiotics compared to triple therapy alone. Ital. J. Pediatr. 2012;38:63. doi: 10.1186/1824-7288-38-63.",
+   "citation_location": "Romyasamit et al. 2026, References, entry 24",
+   "doi": "10.1186/1824-7288-38-63",
+   "pmid": "23114016",
+   "pmcid": "PMC3502296",
+   "openalex": "W2109386334",
+   "held": true,
+   "text": "texts/PMC3502296.txt",
+   "text_sha256": "bb9d4510a9528f2a3119af0d498feeee5d5e4ce23f0a6e329614d741f7d335c5",
+   "source_url": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC3502296/fullTextXML",
+   "source_sha256": "5916df133f9270fe9f2a42e9f58332e7e1262293070a78fa2a56284e045bbb72",
+   "licence": "CC-BY-2.0",
+   "licence_statement": "https://creativecommons.org/licenses/by/2.0/ This is an Open Access article distributed under the terms of the Creative Commons Attribution License ( http://creativecommons.org/licenses/by/2.0 ), which permits unrestricted use, distribution, and reproduction in any medium, provided the original work is properly cited.",
+   "licence_url": "http://creativecommons.org/licenses/by/2.0",
+   "changes": "converted from JATS XML to text: title, abstract, body, tables and back matter, without the reference list"
+  },
+  {
+   "key": "Ustundag",
+   "label": "Ustundag, G.H. (2017)",
+   "citation": "Ustundag G.H., Altuntas H., Soysal Y.D., Kokturk F. The Effects of Synbiotic “Bifidobacterium lactis B94 plus Inulin” Addition on Standard Triple Therapy of Helicobacter pylori Eradication in Children. Can. J. Gastroenterol. Hepatol. 2017;2017:8130596. doi: 10.1155/2017/8130596.",
+   "citation_location": "Romyasamit et al. 2026, References, entry 28",
+   "doi": "10.1155/2017/8130596",
+   "pmid": "28656129",
+   "pmcid": "PMC5471574",
+   "openalex": "W2620644795",
+   "held": true,
+   "text": "texts/PMC5471574.txt",
+   "text_sha256": "2dcdcc7bf637920969f99cdafb5febaad0c56e222730dd5bf80ce3fbe187cd1b",
+   "source_url": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC5471574/fullTextXML",
+   "source_sha256": "bdb6e3a8f15fa488080381e40224b11f1b4c46b2165e94c8742346e814652b1f",
+   "licence": "CC-BY",
+   "licence_statement": "This is an open access article distributed under the Creative Commons Attribution License, which permits unrestricted use, distribution, and reproduction in any medium, provided the original work is properly cited.",
+   "licence_url": null,
+   "changes": "converted from JATS XML to text: title, abstract, body, tables and back matter, without the reference list"
+  },
+  {
+   "key": "Wang",
+   "label": "Wang, H. (2024)",
+   "citation": "Wang H., Wei W., Liu F., Wang M., Zhang Y., Du S. Effects of fucoidan and synbiotics supplementation during bismuth quadruple therapy of Helicobacter pylori infection on gut microbial homeostasis: An open-label, randomized clinical trial. Front. Nutr. 2024;11:1407736. doi: 10.3389/fnut.2024.1407736.",
+   "citation_location": "Romyasamit et al. 2026, References, entry 20",
+   "doi": "10.3389/fnut.2024.1407736",
+   "pmid": "39010853",
+   "pmcid": "PMC11246856",
+   "openalex": "W4400218571",
+   "held": true,
+   "text": "texts/PMC11246856.txt",
+   "text_sha256": "be05aac95e6d71778250e0f2e87851d8eb82e36ce74ac4a9dfbe1875bf2576a2",
+   "source_url": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC11246856/fullTextXML",
+   "source_sha256": "79f73ddd3ef0af530b430a813488496318190a5f9abcefcab36cf1d878fd7b3f",
+   "licence": "CC-BY",
+   "licence_statement": "This is an open-access article distributed under the terms of the Creative Commons Attribution License (CC BY). The use, distribution or reproduction in other forums is permitted, provided the original author(s) and the copyright owner(s) are credited and that the original publication in this journal is cited, in accordance with accepted academic practice. No use, distribution or reproduction is permitted which does not comply with these terms.",
+   "licence_url": null,
+   "changes": "converted from JATS XML to text: title, abstract, body, tables and back matter, without the reference list"
+  }
+ ]
+}

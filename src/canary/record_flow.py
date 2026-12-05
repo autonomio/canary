@@ -22,14 +22,23 @@ class Screening(TypedDict):
     history: list[dict]
 
 
-class Retrieval(TypedDict):
+class _Looked(TypedDict, total=False):
+    looked: list[dict]
+
+
+class Retrieval(_Looked):
     status: str | None
     reason: str | None
     attempted_at: str | None
     attempts: int
 
 
-class FullText(TypedDict):
+class _Readers(TypedDict, total=False):
+    read_by: list[str]
+    read_by_canary: bool
+
+
+class FullText(_Readers):
     eligibility: str | None
     reason: str | None
     studies: list[str]
@@ -68,6 +77,16 @@ class Unread(TypedDict):
     attempts: int
 
 
+class Unheld(TypedDict):
+    id: str
+    citation: str
+    eligibility: str | None
+    reason: str | None
+    attempted_at: str | None
+    looked: list[dict]
+    decided_by: str | None
+
+
 class Excluded(TypedDict):
     id: str
     citation: str
@@ -98,6 +117,7 @@ class Previous(TypedDict):
 
 class _Earlier(TypedDict, total=False):
     previous: Previous | None
+    unheld: list[Unheld]
 
 
 class Ledger(_Earlier):
@@ -218,7 +238,8 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
     """Account for every retrieved record: where it was found, how it was screened, fetched and read."""
     if workspace is None:
         return Ledger(retrieved=retrieved, retrieved_partial=partial, unique=None, records=[], unscreened=[],
-                      method=method(None, selection), excluded_after_reading=[], not_retrieved=[], studies=studies([]))
+                      method=method(None, selection), excluded_after_reading=[], not_retrieved=[], unheld=[],
+                      studies=studies([]))
     log: dict[str, list[dict]] = {}
     for line in _lines(working_file(workspace, LOG)):
         log.setdefault(line['work_id'], []).append({k: line.get(k) for k in (*FIELDS, 'recorded_at')})
@@ -248,7 +269,8 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
         if attempts:
             last = max(attempts, key=lambda r: str(r.get('started_at') or ''))
             retrieval = Retrieval(status=last.get('status'), reason=last.get('reason'),
-                                  attempted_at=last.get('started_at'), attempts=len(attempts))
+                                  attempted_at=last.get('started_at'), attempts=len(attempts),
+                                  **({'looked': _dicts(last['looked'])} if _dicts(last.get('looked')) else {}))
         review = reviews.get(identifier)
         full_text = FullText(eligibility=review.get('eligibility'), reason=review.get('reason'),
                              studies=[i for i in review.get('related_study_ids') or [] if isinstance(i, str)],
@@ -263,10 +285,22 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
                   **outcomes(records))
 
 
-class Outcomes(TypedDict):
+class _Unheld(TypedDict, total=False):
+    unheld: list[Unheld]
+
+
+class Outcomes(_Unheld):
     excluded_after_reading: list[Excluded]
     not_retrieved: list[Unread]
     studies: Studies
+
+
+def held(record: Record) -> bool:
+    """Whether Canary holds a text of the record. People's full-text decision on a report the research session never
+    read, and Canary never retrieved, means people read it without Canary."""
+    retrieval, full_text = record.get('retrieval'), record.get('full_text') or {}
+    unread = full_text.get('read_by_canary') is False
+    return not (unread and (retrieval is None or retrieval.get('status') not in RETRIEVED))
 
 
 def outcomes(records: list[Record]) -> Outcomes:
@@ -278,6 +312,13 @@ def outcomes(records: list[Record]) -> Outcomes:
         not_retrieved=[Unread(id=r['id'], citation=r['citation'], status=r['retrieval']['status'],
                               reason=r['retrieval']['reason'], attempts=r['retrieval']['attempts'])
                        for r in records if r['retrieval'] and r['retrieval']['status'] not in RETRIEVED and not r['full_text']],
+        unheld=[Unheld(id=r['id'], citation=r['citation'], eligibility=r['full_text']['eligibility'],
+                       reason=(r['retrieval'] or {}).get('reason') if r['retrieval']
+                       else 'Canary has no record of trying to retrieve it',
+                       attempted_at=(r['retrieval'] or {}).get('attempted_at'),
+                       looked=(r['retrieval'] or {}).get('looked') or [],
+                       decided_by=r['full_text'].get('decided_by') or '; '.join(r['full_text'].get('read_by') or []))
+                for r in records if not held(r)],
         studies=studies(records))
 
 
@@ -337,14 +378,22 @@ class Screened(TypedDict):
     disagreeing: int
 
 
-class Sought(TypedDict):
+class _NotHeld(TypedDict, total=False):
+    not_held: int
+
+
+class Sought(_NotHeld):
     sought: int
     not_retrieved: int
     awaiting: int
     without_decision: int
 
 
-class Assessed(TypedDict):
+class _IncludedUnheld(TypedDict, total=False):
+    included_unheld: int
+
+
+class Assessed(_IncludedUnheld):
     assessed: int
     excluded: int
     undecided: int
@@ -450,13 +499,16 @@ def _table(counts: Flow, groups: dict[str, set[str]] | None, distinct: int | Non
     add('Screening', 'Awaiting screening', str(screened['awaiting']) + (f' ({held})' if held else ''), True)
     add('Retrieval', 'Reports sought', str(sought['sought']))
     add('Retrieval', 'Not retrieved', str(sought['not_retrieved']), True)
+    if sought.get('not_held'):
+        add('Retrieval', 'No text held by Canary; assessed by people', str(sought['not_held']), True)
     add('Retrieval', 'Awaiting retrieval or full-text review', str(sought['awaiting']), True)
     if sought['without_decision']:
         add('Retrieval', 'Fetched without a recorded screening decision', str(sought['without_decision']), True)
     add('Eligibility', 'Reports assessed', str(read['assessed']))
     add('Eligibility', 'Excluded after full-text review', str(read['excluded']), True)
     add('Eligibility', 'Assessed without a decision', str(read['undecided']), True)
-    add('Included', 'Reports included', str(read['included']))
+    add('Included', 'Reports included', str(read['included']) + (
+        f" ({read['included_unheld']} without a text held by Canary)" if read.get('included_unheld') else ''))
     add('Included', 'Distinct studies', _value(distinct) if groups is not None else
         f"{studies['core'] + studies['background']} ({studies['core']} core evidence, {studies['background']} background)")
     update = counts['update']
@@ -505,7 +557,7 @@ def flow(searches: list[dict], accounted: Ledger, groups: dict[str, set[str]] | 
     retrieved, unique = accounted['retrieved'], accounted['unique']
     screened = excluded = awaiting = deferred = disagreeing = sought = assessed = not_retrieved = without_decision = 0
     by: dict[str, int] = {}
-    assessed_excluded = included = undecided = 0
+    assessed_excluded = included = undecided = not_held = included_unheld = 0
     for record in accounted['records']:
         decision, full_text, retrieval = _decision(record), record['full_text'], record['retrieval']
         tried = retrieval is not None or full_text is not None
@@ -518,6 +570,8 @@ def flow(searches: list[dict], accounted: Ledger, groups: dict[str, set[str]] | 
             eligibility = full_text['eligibility']
             assessed_excluded += eligibility == 'irrelevant'
             included += eligibility in ('core', 'supporting')
+            not_held += not held(record)
+            included_unheld += eligibility in ('core', 'supporting') and not held(record)
             undecided += eligibility not in ('irrelevant', 'core', 'supporting')
         elif decision == 'exclude':
             screened += 1
@@ -542,8 +596,9 @@ def flow(searches: list[dict], accounted: Ledger, groups: dict[str, set[str]] | 
         screening=Screened(screened=screened, excluded=excluded, excluded_by={k: by[k] for k in ('person', 'software', 'session') if k in by}, awaiting=awaiting, deferred=deferred,
                            disagreeing=disagreeing),
         retrieval=Sought(sought=sought, not_retrieved=not_retrieved, awaiting=sought - assessed - not_retrieved,
-                         without_decision=without_decision),
-        eligibility=Assessed(assessed=assessed, excluded=assessed_excluded, undecided=undecided, included=included),
+                         without_decision=without_decision, **({'not_held': not_held} if not_held else {})),
+        eligibility=Assessed(assessed=assessed, excluded=assessed_excluded, undecided=undecided, included=included,
+                             **({'included_unheld': included_unheld} if included_unheld else {})),
         studies=studies(accounted['records']),
         cutoffs=[Cutoff(query_id=row['query_id'], source=row['source'], search=row['search'], round=row.get('round'),
                         last_search=row.get('last_search'), page_limit=row.get('page_limit'),

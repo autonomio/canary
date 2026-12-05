@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import TypedDict
 from urllib.parse import parse_qsl, urlsplit
 
-from .methods_automation import ROLES, sessions
+from .assessments import read_references
+from .methods_automation import EARLIER_RESEARCH_LABELS, ROLES, sessions
 from .methods_search import routes, searches, working_file
 from .record_flow import BOUNDS, Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record, waiting
 from .disclosures import PREFIX, Disclosure, Statement, collect as collect_disclosures, declared, statement_lines
@@ -48,6 +49,7 @@ class _ProtocolRecord(TypedDict, total=False):
     disclosures: list[Disclosure]
     declaration: str
     planned: dict
+    read_by_canary: list[str]
 
 
 class Appendix(_ProtocolRecord):
@@ -256,7 +258,45 @@ def outcome_entries(accounted: Ledger) -> list[Entry]:
                         f"{row['citation']}\nRetrieval: {row['status'] or 'status not recorded'} after "
                         f"{_count(row['attempts'], 'attempt', 'attempts')}." + (f" {row['reason']}" if row['reason'] else ''))
                   for row in accounted['not_retrieved'])
+    result.extend(entry(f"{row['id']} · no text held by Canary", unheld_text(row)) for row in accounted.get('unheld') or [])
     return result
+
+
+UNHELD = 'No text held by Canary'
+
+
+def unheld_text(row: dict) -> str:
+    """Say why Canary holds no text of a report people assessed, where Canary looked and when, and who read it."""
+    lines = [row['citation'], f"{UNHELD}: {row['reason'] or 'no reason was recorded'}."]
+    looked = row.get('looked') or []
+    lines.extend(f"Canary looked at {place.get('where') or 'an unrecorded source'}"
+                 + (f" ({place['url']})" if place.get('url') else '')
+                 + f" on {place.get('when') or 'an unrecorded date'}: {place.get('found') or 'no finding recorded'}."
+                 for place in looked)
+    if not looked:
+        lines.append('Where Canary looked was not recorded'
+                     + (f"; it last tried on {row['attempted_at']}." if row.get('attempted_at') else '.'))
+    lines.append(f"Read and assessed by {row.get('decided_by') or 'people not named in the record'}, not by Canary. "
+                 'Canary has no extraction or passages of its own from this report.')
+    return '\n'.join(lines)
+
+
+def mark_unheld(appendix: Appendix) -> None:
+    """Show beside each study which of its reports Canary holds no text of."""
+    unheld = {row['id']: row for row in (appendix.get('records') or {}).get('unheld') or []}
+    if not unheld:
+        return
+    for section in appendix['sections']:
+        if section['title'] != 'Reports and studies':
+            continue
+        for row in section['entries']:
+            if not row['label'].endswith(' · study'):
+                continue
+            row['text'] = '\n'.join(
+                line + (f" · {UNHELD} ({unheld[found]['reason'] or 'no reason recorded'}); read by "
+                        f"{unheld[found].get('decided_by') or 'people not named in the record'}, not by Canary")
+                if (found := line.split(' ', 2)[1] if line.startswith('Report ') else None) in unheld else line
+                for line in row['text'].split('\n'))
 
 
 METHODS = {'coverage-guided': 'coverage-guided selection', 'citation-guided': 'coverage-guided selection with citation leads',
@@ -665,7 +705,8 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
         lines = []
         for row in history:
             decision = row['decision']
-            parts = [f"Entry {row['id']}: {decision['judgement']} ({decision['status']}), recorded {row['recorded_at']}"]
+            status = 'proposed, not checked' if decision['status'] == 'proposed' else decision['status']
+            parts = [f"Entry {row['id']}: {decision['judgement']} ({status}), recorded {row['recorded_at']}"]
             parts.extend(f'{label} {_actor(decision.get(key))}' for key, label in
                          [('proposed_by', 'proposed by'), ('decided_by', 'decided by'), ('checked_by', 'checked by')]
                          if _actor(decision.get(key)))
@@ -900,6 +941,7 @@ FULL_REPORT = {'exclude': 'irrelevant', 'irrelevant': 'irrelevant', 'core': 'cor
 
 def _reread(appendix: Appendix, accounted: Ledger, by_subject: dict[str, list[dict]], replaced: dict[str, str],
             proposals: set[str]) -> None:
+    read = set(appendix.get('read_by_canary') or [])
     changed = False
     for record in accounted['records']:
         standing = [row for row in by_subject.get('full-report:' + record['id'], []) if row['id'] not in proposals
@@ -917,7 +959,8 @@ def _reread(appendix: Appendix, accounted: Ledger, by_subject: dict[str, list[di
         else:
             eligibility, reason, decided_by = roles[-1], standing[-1]['decision']['reason'], actors[-1]
         record['full_text'] = FullText(eligibility=eligibility, reason=reason, studies=saved.get('studies') or [],
-                                       decided_by=decided_by)
+                                       decided_by=decided_by, read_by=list(dict.fromkeys(actors)),
+                                       **({} if saved or record['id'] in read else {'read_by_canary': False}))
         changed = True
     if changed:
         accounted.update(outcomes(accounted['records']))
@@ -948,6 +991,7 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
     settle(appendix, entries)
     match(appendix, entries)
     recount(appendix)
+    mark_unheld(appendix)
     if appendix.get('records'):
         groups = {study['id']: {m['reference_id'] for m in study['reports']} for study in appendix['studies'].values()} \
             if 'studies' in appendix else None
@@ -1108,7 +1152,7 @@ def planned_searches(plan: dict, progress: dict) -> dict:
     return dict(recorded=bool(states), queries=queries, sources=sources)
 
 
-def report(view: dict, workspace: Path | None, inventory: list[dict] | None = None) -> Appendix:
+def report(view: dict, workspace: Path | None, inventory: list[dict] | None = None, engine: dict | None = None) -> Appendix:
     """Assemble the appendix from the projection and available working records."""
     graph = view.get('answer') or {}
     plan = view.get('query_net') or {}
@@ -1201,6 +1245,7 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows, planned=planned_searches(plan, progress),
                 records=accounted, reports=linked, studies=grouped, study_count=counted,
+                read_by_canary=sorted(read_references(graph)),
                 disclosed=declared(spec, versions) if workspace is not None else None, declaration=declaration,
                 sections=([dict(title='Limits of the saved record', entries=missing)] if missing else []) +
                          protocol_sections +
@@ -1212,20 +1257,76 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
                           dict(title='Reviewer roles', entries=role_entries(view, selection)),
                           dict(title='Automation and checks', entries=automation_entries(view, selection, workspace)),
                           dict(title='Reports and studies', entries=[count_entry(counted), *report_entries(linked, grouped)]),
+                          dict(title=SYNTHESES, entries=synthesis_entries(graph, engine if engine is not None else _engine(workspace))),
                           dict(title='Claims and supporting passages', entries=claim_entries(graph, linked))])
+
+
+SYNTHESES = 'Syntheses'
+CHECKED_MODELS = {'inverse_variance_fixed': 'inverse-variance fixed-effect', 'dersimonian_laird_random': 'DerSimonian–Laird random-effects',
+                  'other': 'other-model'}
+REPRODUCTION = {'reproduced': 'Canary recomputed the {} analysis, and its result matches the recorded one.',
+                'differs': 'Canary recomputed the {} analysis, and its result differs from the recorded one.',
+                'incomplete': 'Canary recomputed the {} analysis, and its result matches; the record leaves out some of its figures.',
+                'not_recomputed': 'Canary did not recompute the {} analysis.'}
+
+
+def synthesis_entries(graph: dict, engine: dict | None) -> list[Entry]:
+    """Say who grouped the studies into each synthesis, and how each statistical synthesis was computed and checked."""
+    syntheses = rows(graph.get('syntheses'))
+    if not syntheses:
+        return [entry('Syntheses', 'No synthesis was recorded.')]
+    code = ((engine or {}).get('sources') or {}).get('meta_analysis.py')
+    pooling = (f"Canary's own pooling code, meta_analysis.py SHA-256 {code}, as recorded when the run was compiled."
+               if code else "The version of Canary's pooling code was not recorded for this run.")
+    imported = {}
+    for record in rows(graph.get('analysis_imports')):
+        imported.setdefault(record.get('synthesis_id'), []).append(record)
+    result = [entry('Grouping of studies', 'The research session grouped the studies into syntheses and recorded '
+                                           'why each group was combined or kept apart.')]
+    for synthesis in syntheses:
+        method = synthesis.get('method') or {}
+        grouping = synthesis.get('grouping') or {}
+        lines = [f"Grouping: {grouping.get('decision') or 'not recorded'}, by the research session. "
+                 f"Reason: {grouping.get('reason') or 'none recorded'}",
+                 f"Method: {method.get('kind') or 'not recorded'}." + (f" {method['description']}" if method.get('description') else '')]
+        statistics = synthesis.get('statistics')
+        if isinstance(statistics, dict):
+            lines.append(f"Computed by the research session with {statistics.get('software') or 'unrecorded software'} "
+                         f"{statistics.get('software_version') or '(version not recorded)'}.")
+            for check in rows(synthesis.get('reproduction')):
+                name = CHECKED_MODELS.get(check.get('model'), str(check.get('model')))
+                lines.append(REPRODUCTION.get(check.get('status'), 'Canary checked the {} analysis: ' + str(check.get('status')) + '.').format(name))
+            if rows(synthesis.get('reproduction')):
+                lines.append(pooling)
+        for record in imported.get(synthesis.get('id'), []):
+            lines.append(f"Imported analysis {record.get('id')}, {record.get('file_name') or 'file name not recorded'} "
+                         f"(SHA-256 {record.get('file_sha256')}), kept as recorded: computed with "
+                         f"{record.get('software') or 'unrecorded software'} {record.get('software_version') or ''}".rstrip() + '.')
+        result.append(entry(f"{synthesis.get('id')} · {synthesis.get('outcome') or 'Outside the planned outcomes'}", '\n'.join(lines)))
+    return result
+
+
+def _engine(workspace: Path | None) -> dict | None:
+    path = working_file(workspace, 'compile-report.json') if workspace is not None else None
+    try:
+        value = json.loads(path.read_bytes()) if path is not None else None
+    except (OSError, ValueError):
+        return None
+    return value.get('engine') if isinstance(value, dict) else None
 
 
 def recited(appendix: Appendix, kept: dict | None) -> Appendix:
     """A saved appendix without session prompts, whose research session states the evaluations published since,
     from the settings the run kept, and whose translation entry names the same evaluation."""
-    research = next((r for s in appendix['sections'] for r in s['entries'] if r['label'] == ROLES['research']), None)
+    labels = (ROLES['research'], *EARLIER_RESEARCH_LABELS)
+    research = next((r for s in appendix['sections'] for r in s['entries'] if r['label'] in labels), None)
     for section in appendix['sections']:
         for record in section['entries']:
             record['passages'] = [p for p in record['passages'] if p.get('source') != 'Saved prompt']
             record.setdefault('evaluation', None)
             if record['label'] == 'Translation' and not isinstance(record['text'], str):
                 record['text'] = translation_text(record['text'])
-            if record['label'] != ROLES['research'] or not isinstance(record['text'], str):
+            if record['label'] not in labels or not isinstance(record['text'], str):
                 continue
             lines = record['text'].split('\n')
             checked = next((i for i, line in enumerate(lines) if line in (CHECKED, AUDITED, PARTLY_AUDITED, UNAUDITED, EARLIER_AUDITED)), None)
@@ -1262,8 +1363,12 @@ def for_bundle(workspace: Path, manifest: dict, store: Path | None = None, view:
             if 'planned' not in result:
                 shown = view if view is not None else compact_bundle.projection(workspace)
                 result['planned'] = planned_searches(shown.get('query_net') or {}, (shown.get('coverage') or {}).get('search_progress') or {})
+            if not any(section['title'] == SYNTHESES for section in result['sections']):
+                shown = view if view is not None else compact_bundle.projection(workspace)
+                result['sections'].append(dict(title=SYNTHESES, entries=synthesis_entries(
+                    shown.get('answer') or {}, (manifest.get('specification') or {}).get('engine'))))
             return result
-        result = report(compact_bundle.projection(workspace), None)
+        result = report(compact_bundle.projection(workspace), None, engine=(manifest.get('specification') or {}).get('engine'))
         result['sections'].insert(0, dict(title='Limits of the saved record', entries=[
             entry('Older bundle', 'Detailed search receipts, access decisions and session prompts were not retained.')]))
         return result

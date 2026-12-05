@@ -1,17 +1,19 @@
 """Reference sets Canary is measured against, frozen with the scoring rules before any run is scored."""
 import csv
+import hashlib
 from datetime import date, datetime, timezone
 from importlib.resources import files
 import json
 from pathlib import Path
 import random
 import re
+import unicodedata
 
 from .research_bundle import INPUT_FILES, file_hash
 from .research_spec import digest
 from .runtime_paths import data_root
 
-MANIFESTS = ('synergy-plus-3.0.json', 'yun-2024-rct-extraction.json')
+MANIFESTS = ('synergy-plus-3.0.json', 'yun-2024-rct-extraction.json', 'romyasamit-2026-assessments.json')
 PURPOSES = {'development': 'development', 'reported': 'held_out'}
 SPLITS = {'development': 'DEV', 'reported': 'TEST'}
 FREEZE = 'freeze.json'
@@ -86,6 +88,21 @@ def reference_files(manifest: dict) -> list[dict]:
     for review in manifest.get('reviews', []):
         entries.extend(dict(f, review=review['key']) for f in review['files'])
     return entries
+
+
+def normalised_label(text: str) -> str:
+    """A published label's words in lower case joined by underscores, for matching; the published text is kept
+    alongside it unchanged."""
+    return '_'.join(re.findall(r'[^\W_]+', unicodedata.normalize('NFKC', text).casefold()))
+
+
+def shipped_labels(manifest: dict) -> dict:
+    """The labels a manifest ships inside Canary, refused when they differ from their pinned hash."""
+    pin = manifest['labels']
+    content = files('canary').joinpath('evaluations', pin['path']).read_bytes()
+    if len(content) != pin['bytes'] or hashlib.sha256(content).hexdigest() != pin['sha256']:
+        raise ValueError(f"Shipped labels of {manifest['id']} do not match their pinned hash")
+    return json.loads(content.decode('utf-8'))
 
 
 def _inside(path: str | Path, folder: str | Path) -> bool:

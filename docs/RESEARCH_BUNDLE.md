@@ -122,6 +122,12 @@ audit scope and usage, plus the existing researcher-facing projection. No new
 model call or scientific reinterpretation is performed during packaging. The
 projection lets the dashboard read the same bundle as downstream consumers.
 
+A retained bundle keeps `resolvent.json` with its checksum, the review decision history and
+`evaluation-inputs.json` with its own checksum. The evaluation inputs hold what Canary needs to
+score the run against a reference set: the screening record, study results, papers read and
+research configuration. They are not exported to Resolvent. The archive download includes them;
+runs retained before 0.13.0 keep them inside `resolvent.json`. [Evaluation](EVALUATION.md#results)
+
 `retention.mode: bundle_only` and `source_bytes_retained: false` make the boundary
 explicit in the API, CLI/MCP responses and frontend. Exact cited excerpts and
 source locators/hashes are retained. Original full-paper bytes and complete text
@@ -146,6 +152,10 @@ under its permanent ID. In the downloaded JSON, `base_sha256` gives the
 verified checksum of `resolvent.json` for a compact copy. The full copy has
 no such file, so the field is null. The archived SQLite database keeps the
 compact checksum once Canary has recorded it, whichever copy you download.
+
+[Risk-of-bias assessments](API.md#risk-of-bias-assessments) are review decisions too, stored in
+the same history with their method, answers, judgements, rules and evidence. They are not part
+of `resolvent.json`.
 
 The Canary archive includes the database and a copy you can read as JSON
 (`review-decisions.json`). You can download the history even when the research
@@ -417,6 +427,16 @@ study does not report its count or when studies share subjects. Defects in the s
 such as an included report with no study, are listed with the table and in the mechanical
 audit. They do not withhold claims.
 
+A report Canary holds no text of can still belong to an included study when people read it and
+recorded its inclusion, through `screening:` and `full-report:` decisions. Its download receipt
+gives the reason, such as closed access or a licence that does not let Canary keep the text, and
+may list in `looked` where Canary looked, when, and what it found. The study table, the methods
+appendix, the dashboard and the HTML report show **No text held by Canary** beside the study,
+with that reason and who read the report. The report is never shown as a defect, dropped or
+counted as read by Canary. The record flow counts it as assessed and included, adds a line for
+reports with no text held by Canary, and notes how many included reports have none. Canary's own
+extraction and passages are unavailable for that study.
+
 Each study result names its study. A result for a planned outcome also names the outcome as the
 latest protocol version words it. Canary links that name to the outcome ID and the SHA-256 of that
 protocol version when it checks, records and exports the table; the saved investigation keeps the
@@ -473,7 +493,11 @@ words explains the direction of the findings, their size where results report it
 differences between studies and how design or bias affects interpretation. SWiM, used to summarise
 quantitative intervention effects without meta-analysis, also names its technique, how results
 were prioritised and its limitations. The research model makes the grouping decision; the export
-names each contributing study once. Canary checks that the results exist and report the synthesis
+names each contributing study once. The methods appendix names this among the research session's
+jobs, and its **Syntheses** section says, for each synthesis, who grouped it, the software and
+version the research session recorded, whether Canary's own recomputation matched, the SHA-256 of
+Canary's pooling code recorded when the run was compiled, and each imported analysis kept as
+recorded. Canary checks that the results exist and report the synthesis
 outcome, that a combined synthesis uses each study once, that named syntheses and claims exist,
 that every grouping gives a reason and that a synthesis in words carries each part of its
 explanation. A SWiM summary of effect estimates needs at least one result that reports one; vote

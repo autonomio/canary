@@ -75,6 +75,14 @@ or correction. Inspect audit results and **Run issue** when it appears for
 withheld claims, incomplete checks, and limits on coverage.
 [Findings and source reconstruction](API.md#findings-and-exact-source-reconstruction)
 
+Each study under **Studies** shows its **Risk of bias**: each recorded assessment with its
+method, the result and outcomes it covers, who decided and checked it, each domain's judgement
+and reasons, and the signalling answers. A proposal reads **proposed, not checked**. Where a
+RoB 2 assessment's answers lead to a different judgement under the RoB 2 algorithm, the
+algorithm's judgement shows beside the recorded one. A report Canary holds no text of shows
+**No text held by Canary** with the reason and who read it.
+[Risk-of-bias assessments](API.md#risk-of-bias-assessments)
+
 The workspace menu opens the operational log and local footprint. The
 footprint describes the configured server-side directories and missing
 bundles. [Local footprint](LOCAL_FOOTPRINT.md)

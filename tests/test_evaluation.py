@@ -1,6 +1,7 @@
 import json
 import shutil
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -53,12 +54,102 @@ def test_the_shipped_references_are_pinned_and_hold_out_only_test_split_reviews(
         'Hanlon_2022': '2021-04-08', 'Abgaz_2023': '2021-10-28', 'Theobald_2021': '2021-01', 'Toffalini_2021': '2020-06',
         'Tumkaya_2018': '2017-04-08'}
     files = [f for m in shipped.values() for f in evaluation.reference_files(m)]
-    assert len(files) == 16 and all(len(f['sha256']) == 64 and f['bytes'] > 0 for f in files)
+    assert len(files) == 18 and all(len(f['sha256']) == 64 and f['bytes'] > 0 for f in files)
     assert set(yun['fields']['unevaluated']) == {'unit', 'time_point'}
     assert [(r['key'], r['included'], r['stated_included']) for r in synergy['reviews'] if r['included'] != r['stated_included']] == [
         ('Abgaz_2023', 33, 34)]
     assert {r['key']: r['review_published'] for r in synergy['reviews']}['Tumkaya_2018'] == '2018-08-02'
     assert yun['answers_public_since'] == '2024-03-18' and yun['source']['pinned_commit_date'] == '2024-09-04'
+
+
+def _labels(node: object) -> list[dict]:
+    if isinstance(node, dict):
+        found = [node] if set(node) == {'text', 'value'} else []
+        return found + [x for v in node.values() for x in _labels(v)]
+    if isinstance(node, list):
+        return [x for v in node for x in _labels(v)]
+    return []
+
+
+def _shape(node: object) -> object:
+    if isinstance(node, dict):
+        return {k: _shape(v) for k, v in node.items() if k != 'reasons'}
+    if isinstance(node, list):
+        return [_shape(v) for v in node]
+    return type(node).__name__
+
+
+def test_the_shipped_assessment_reference_is_pinned_complete_and_consistent():
+    manifest = evaluation.references()['romyasamit-2026-assessments']
+    assert manifest['source']['licence'] == 'CC-BY-4.0' and manifest['answers_public_since'] == '2026-08-25'
+    assert manifest['attribution']['changes'] == 'transcribed; values unchanged'
+    assert manifest['transcription']['agreed'] == 304 and len(manifest['transcription']['disagreements']) == 8
+    assert all(f['url'].startswith('https://') and '/' not in f['path'] for f in manifest['files'])
+    assert len(manifest['known_source_issues']) == 4
+    labels = evaluation.shipped_labels(manifest)
+    studies = [s['key'] for s in labels['studies']]
+    assert studies == ['Islek', 'Shafaghi', 'Sirvan', 'Tolone', 'Ustundag', 'Wang']
+    assert all(s['openalex'].startswith('W') for s in labels['studies'])
+    answers = {'Y', 'PY', 'PN', 'N', 'NI', 'NA', 'Y/PY', 'N/PN', 'Y/NI'}
+    judgements = {'Low', 'Some concerns', 'High'}
+    overall, given = {}, []
+    for assessment in labels['bias']['assessments']:
+        assert [d['domain'] for d in assessment['domains']] == ['D1', 'D2', 'D3', 'D4', 'D5']
+        assert all(q['answer']['text'] in answers and q['evidence']['row'] == q['question']
+                   for d in assessment['domains'] for q in d['signalling'])
+        for judgement in assessment['domains'] + [assessment['overall']]:
+            assert judgement['judgement']['text'] in judgements and judgement['evidence']['page'] in (2, 3)
+            assert judgement['reason_given'] == bool(judgement['reasons'])
+            assert all(r['source'] == 'review' and r['location'].startswith('Article, Section 3.3')
+                       for r in judgement['reasons'])
+            if judgement['reason_given']:
+                given.append((assessment['study'], judgement.get('domain', 'overall')))
+        overall[assessment['study']] = assessment['overall']['judgement']['text']
+    assert overall == {'Islek': 'Some concerns', 'Shafaghi': 'High', 'Sirvan': 'Some concerns',
+                       'Tolone': 'Some concerns', 'Ustundag': 'Some concerns', 'Wang': 'Some concerns'}
+    assert given == [('Islek', 'D3'), ('Shafaghi', 'D3'), ('Shafaghi', 'overall'), ('Ustundag', 'D3'), ('Wang', 'D2')]
+    certainty = {c['synthesis']: c for c in labels['certainty']}
+    for synthesis in labels['syntheses']:
+        rows = synthesis.get('study_results')
+        if rows:
+            events = [sum(r[arm]['events'] for r in rows) for arm in ('intervention', 'control')]
+            totals = [sum(r[arm]['total'] for r in rows) for arm in ('intervention', 'control')]
+            assert certainty[synthesis['key']]['events'] == {'intervention': f'{events[0]}/{totals[0]}',
+                                                              'control': f'{events[1]}/{totals[1]}'}
+            assert synthesis['lower'] < synthesis['estimate'] < synthesis['upper']
+    assert all(m['judgement']['value'] == 'not_downgraded' and len(m['reasons']) == 3
+               for m in labels['missing_results'])
+    assert certainty['itt_eradication']['certainty'] == {'text': '⨁⨁◯◯ Low', 'value': 'low'}
+    assert certainty['nausea_vomiting']['certainty'] == {'text': '⨁◯◯◯ Very Low', 'value': 'very_low'}
+    assert certainty['diarrhea']['domains']['inconsistency'] == {'text': 'Not Serious', 'value': 'not_serious'}
+    assert {s['key']: s['model']['text'] for s in labels['syntheses'] if 'model' in s}['overall_adverse_events'] == \
+        'Fixed-effects Mantel–Haenszel model'
+    assert all(label['value'] == evaluation.normalised_label(label['text']) for label in _labels(labels))
+
+
+def test_normalised_labels_keep_only_the_words_in_lower_case():
+    assert evaluation.normalised_label('⨁◯◯◯ Very Low') == 'very_low'
+    assert evaluation.normalised_label('Not Serious') == evaluation.normalised_label('Not serious') == 'not_serious'
+    assert evaluation.normalised_label('Y/PY') == 'y_py'
+
+
+def test_the_synthetic_assessment_has_the_shipped_shape_and_a_study_passage():
+    shipped = evaluation.shipped_labels(evaluation.references()['romyasamit-2026-assessments'])
+    fixture = json.loads((Path(__file__).parent / 'fixtures/synthetic-assessment.json').read_text(encoding='utf-8'))
+    assessment = fixture['assessment']
+    assert fixture['synthetic'] is True
+    assert _shape(assessment) == _shape(dict(shipped['bias']['assessments'][0], study='Synthetic'))
+    sources = [r['source'] for r in assessment['domains'][0]['reasons']]
+    assert assessment['domains'][0]['reason_given'] and sources == ['study', 'review']
+    assert all(r['text'] and r['location'] for r in assessment['domains'][0]['reasons'])
+    assert all(label['value'] == evaluation.normalised_label(label['text']) for label in _labels(assessment))
+
+
+def test_shipped_labels_that_differ_from_their_pin_are_refused():
+    manifest = evaluation.references()['romyasamit-2026-assessments']
+    altered = dict(manifest, labels=dict(manifest['labels'], sha256='0' * 64))
+    with pytest.raises(ValueError, match='do not match their pinned hash'):
+        evaluation.shipped_labels(altered)
 
 
 def test_a_freeze_is_written_once_and_refuses_reviews_outside_its_purpose(tmp_path, reference):

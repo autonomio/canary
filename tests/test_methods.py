@@ -1,6 +1,7 @@
 import hashlib
 import json
 
+from canary import methods
 from canary.methods_search import searches
 
 
@@ -372,3 +373,44 @@ def test_one_screener_and_a_later_claim_audit_is_one_screening_session():
     view['answer']['audit'] = dict(status='failed')
     roles = {e['label']: e['text'] for e in methods.role_entries(view, dict(decisions=[dict(work_id='W1')]))}
     assert roles['Screening sessions'] == '1: the research session. The claim audit (failed) is not a screening session.'
+
+
+def test_the_appendix_says_who_grouped_each_synthesis_and_how_it_was_computed():
+    graph = {'syntheses': [
+        {'id': 'Y1', 'outcome': 'Pain', 'grouping': {'decision': 'combined', 'reason': 'Same comparison and time point.'},
+         'method': {'kind': 'statistical', 'description': 'Random-effects meta-analysis.'},
+         'statistics': {'software': 'R metafor', 'software_version': '4.6'},
+         'reproduction': [{'model': 'dersimonian_laird_random', 'status': 'reproduced'},
+                          {'model': 'other', 'status': 'not_recomputed'}]},
+        {'id': 'Y2', 'outcome': None, 'grouping': {'decision': 'kept_separate'}, 'method': {'kind': 'narrative'}}],
+        'analysis_imports': [{'id': 'A1', 'synthesis_id': 'Y1', 'file_name': 'pain.json', 'file_sha256': 'f' * 64,
+                              'software': 'Stata', 'software_version': '18'}]}
+    entries = {e['label']: e['text'] for e in methods.synthesis_entries(graph, {'sources': {'meta_analysis.py': 'a' * 64}})}
+    assert entries['Grouping of studies'].startswith('The research session grouped the studies into syntheses')
+    assert entries['Y1 · Pain'].split('\n') == [
+        'Grouping: combined, by the research session. Reason: Same comparison and time point.',
+        'Method: statistical. Random-effects meta-analysis.',
+        'Computed by the research session with R metafor 4.6.',
+        'Canary recomputed the DerSimonian–Laird random-effects analysis, and its result matches the recorded one.',
+        'Canary did not recompute the other-model analysis.',
+        f"Canary's own pooling code, meta_analysis.py SHA-256 {'a' * 64}, as recorded when the run was compiled.",
+        f"Imported analysis A1, pain.json (SHA-256 {'f' * 64}), kept as recorded: computed with Stata 18."]
+    assert entries['Y2 · Outside the planned outcomes'] == ('Grouping: kept_separate, by the research session. '
+                                                            'Reason: none recorded\nMethod: narrative.')
+    unrecorded = {e['label']: e['text'] for e in methods.synthesis_entries(graph, None)}
+    assert "The version of Canary's pooling code was not recorded for this run." in unrecorded['Y1 · Pain']
+    assert methods.synthesis_entries({}, None) == [methods.entry('Syntheses', 'No synthesis was recorded.')]
+    assert methods.ROLES['research'] == 'Screening, extraction and grouping of studies into syntheses'
+
+
+def test_a_report_with_anchored_passages_is_not_marked_unread_when_people_decide_it():
+    from canary import methods
+    person = {'kind': 'person', 'name': 'A. Lee', 'role': 'reviewer', 'identity': 'self_declared'}
+    decision = {'judgement': 'include', 'status': 'accepted', 'reason': 'Included.', 'decided_by': person}
+    records = [dict(id=i, citation=i, retrieval=None, full_text=None) for i in ('W1', 'W2')]
+    accounted = {'records': records}
+    by_subject = {f'full-report:{i}': [{'id': f'e{i}', 'decision': decision}] for i in ('W1', 'W2')}
+    methods._reread({'read_by_canary': ['W2'], 'sections': []}, accounted, by_subject, {}, set())
+    assert records[0]['full_text']['read_by_canary'] is False
+    assert 'read_by_canary' not in records[1]['full_text']
+    assert [row['id'] for row in accounted['unheld']] == ['W1']

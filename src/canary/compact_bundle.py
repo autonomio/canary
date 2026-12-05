@@ -11,6 +11,8 @@ from . import bundle_encoding
 
 NAME = 'resolvent.json'
 CHECKSUM = '.resolvent.sha256'
+INPUTS = 'evaluation-inputs.json'
+INPUTS_CHECKSUM = '.evaluation-inputs.sha256'
 KEPT = ('analysis-imports.json', 'analysis-imports')
 RESEARCH_OUTPUTS = ('investigation.json', 'research-response.json', 'research-saved-investigation.json', 'research-receipt.json')
 LIMITATION = ('Only the research bundle, exact cited excerpts and source locators/hashes are retained. '
@@ -98,8 +100,25 @@ def record(workspace):
 
 
 def evaluation_input(workspace, part):
-    """One evaluation input this run kept when its working files were released, or None when it kept none."""
+    """One evaluation input this run kept when its working files were released, or None when it kept none. Runs
+    retained before the inputs had their own file kept them inside resolvent.json."""
+    workspace = Path(workspace)
+    if (workspace / INPUTS).is_file():
+        body = (workspace / INPUTS).read_bytes()
+        if hashlib.sha256(body).hexdigest() != (workspace / INPUTS_CHECKSUM).read_text().strip():
+            raise ValueError('Retained evaluation inputs changed since completion')
+        return json.loads(body).get(part)
     return (read(workspace)['method_metadata'].get('evaluation_inputs') or {}).get(part)
+
+
+def _durable(path: Path, body: bytes) -> Path:
+    import os
+    temporary = path.with_name(path.name + '.tmp')
+    with temporary.open('wb') as stream:
+        stream.write(body)
+        stream.flush()
+        os.fsync(stream.fileno())
+    return temporary
 
 
 def retain(workspace):
@@ -160,8 +179,8 @@ def _retain(workspace):
         reference['source_retention'] = 'excerpts_only'
     retention = {'mode': 'bundle_only', 'source_bytes_retained': False,
                  'verbatim_retained': True, 'limitation': LIMITATION}
+    kept = (json.dumps(evaluation_results.inputs(workspace), ensure_ascii=False) + '\n').encode()
     contribution['method_metadata'].update(retention=retention, canary_view=saved,
-        evaluation_inputs=evaluation_results.inputs(workspace),
         canary_record=dict(parsed, log_files=[], retention=retention, research_summary=summary))
     contribution['result']['limitations'] = [line for line in contribution['result']['limitations']
         if not line.startswith('Preserve the accompanying neutral bundle archive')]
@@ -174,6 +193,8 @@ def _retain(workspace):
         stream.flush()
         import os
         os.fsync(stream.fileno())
+    (workspace / INPUTS_CHECKSUM).write_text(hashlib.sha256(kept).hexdigest() + '\n')
+    _durable(workspace / INPUTS, kept).replace(workspace / INPUTS)
     (workspace / CHECKSUM).write_text(hashlib.sha256(body).hexdigest() + '\n')
     temporary.replace(workspace / NAME)
     try:
@@ -182,8 +203,8 @@ def _retain(workspace):
                             methods.report(view, workspace, inventory))
     except Exception:
         # Leave the working bundle available for inspection and a corrected retry.
-        (workspace / NAME).unlink()
-        (workspace / CHECKSUM).unlink()
+        for name in (NAME, CHECKSUM, INPUTS, INPUTS_CHECKSUM):
+            (workspace / name).unlink(missing_ok=True)
         raise
     _release(workspace, retained)
     return retained
@@ -192,7 +213,7 @@ def _retain(workspace):
 def _release(workspace, retained):
     from . import review_history
     kept = {a['path'] for a in retained['artifacts']}
-    kept.update((CHECKSUM, '.run-reservation', *KEPT, *review_history.DATABASE_FILES))
+    kept.update((CHECKSUM, INPUTS, INPUTS_CHECKSUM, '.run-reservation', *KEPT, *review_history.DATABASE_FILES))
     for path in workspace.iterdir():
         if path.name in kept:
             continue

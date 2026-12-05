@@ -1,0 +1,3847 @@
+{
+ "review": {
+  "doi": "10.3390/life16091409",
+  "pmcid": "PMC13608589",
+  "openalex": "W7204213493",
+  "published": "2026-08-25"
+ },
+ "studies": [
+  {
+   "key": "Islek",
+   "label": "Islek, A. (2015)",
+   "reference": 25,
+   "year": 2015,
+   "doi": null,
+   "pmid": "26448408",
+   "pmcid": null,
+   "openalex": "W2468681641",
+   "open_access": "closed",
+   "citation": {
+    "text": "Islek A., Sayar E., Yilmaz A., Artan R. Bifidobacterium lactis B94 plus inulin for Treatment of Helicobacter pylori infection in children: Does it increase eradication rate and patient compliance? Acta Gastroenterol. Belg. 2015;78:282–286.",
+    "location": "Article, References, entry 25"
+   }
+  },
+  {
+   "key": "Shafaghi",
+   "label": "Shafaghi, A. (2016)",
+   "reference": 26,
+   "year": 2016,
+   "doi": "10.15171/mejdd.2016.30",
+   "pmid": "27698967",
+   "pmcid": "PMC5045670",
+   "openalex": "W2517044150",
+   "open_access": "diamond",
+   "citation": {
+    "text": "Shafaghi A., Pourkazemi A., Khosravani M., Fakhrie Asl S., Amir Maafi A., Atrkar Roshan Z., Abaspour Rahimabad J. The Effect of Probiotic Plus Prebiotic Supplementation on the Tolerance and Efficacy of Helicobacter Pylori Eradication Quadruple Therapy: A Randomized Prospective Double Blind Controlled Trial. Middle East. J. Dig. Dis. 2016;8:179–188. doi: 10.15171/mejdd.2016.30.",
+    "location": "Article, References, entry 26"
+   }
+  },
+  {
+   "key": "Sirvan",
+   "label": "Şirvan, B.N. (2017)",
+   "reference": 27,
+   "year": 2017,
+   "doi": "10.5005/jp-journals-10018-1205",
+   "pmid": "29201766",
+   "pmcid": "PMC5663768",
+   "openalex": "W2611829002",
+   "open_access": "green",
+   "citation": {
+    "text": "Şirvan B.N., Usta M.K., Kizilkan N.U., Urganci N. Are Synbiotics added to the Standard Therapy to eradicate Helicobacter pylori in Children Beneficial? A Randomized Controlled Study. Euroasian J. Hepatogastroenterol. 2017;7:17–22. doi: 10.5005/jp-journals-10018-1205.",
+    "location": "Article, References, entry 27"
+   }
+  },
+  {
+   "key": "Tolone",
+   "label": "Tolone, S. (2012)",
+   "reference": 24,
+   "year": 2012,
+   "doi": "10.1186/1824-7288-38-63",
+   "pmid": "23114016",
+   "pmcid": "PMC3502296",
+   "openalex": "W2109386334",
+   "open_access": "gold",
+   "citation": {
+    "text": "Tolone S., Pellino V., Vitaliti G., Lanzafame A., Tolone C. Evaluation of Helicobacter Pylori eradication in pediatric patients by triple therapy plus lactoferrin and probiotics compared to triple therapy alone. Ital. J. Pediatr. 2012;38:63. doi: 10.1186/1824-7288-38-63.",
+    "location": "Article, References, entry 24"
+   }
+  },
+  {
+   "key": "Ustundag",
+   "label": "Ustundag, G.H. (2017)",
+   "reference": 28,
+   "year": 2017,
+   "doi": "10.1155/2017/8130596",
+   "pmid": "28656129",
+   "pmcid": "PMC5471574",
+   "openalex": "W2620644795",
+   "open_access": "gold",
+   "citation": {
+    "text": "Ustundag G.H., Altuntas H., Soysal Y.D., Kokturk F. The Effects of Synbiotic “Bifidobacterium lactis B94 plus Inulin” Addition on Standard Triple Therapy of Helicobacter pylori Eradication in Children. Can. J. Gastroenterol. Hepatol. 2017;2017:8130596. doi: 10.1155/2017/8130596.",
+    "location": "Article, References, entry 28"
+   }
+  },
+  {
+   "key": "Wang",
+   "label": "Wang, H. (2024)",
+   "reference": 20,
+   "year": 2024,
+   "doi": "10.3389/fnut.2024.1407736",
+   "pmid": "39010853",
+   "pmcid": "PMC11246856",
+   "openalex": "W4400218571",
+   "open_access": "gold",
+   "note": {
+    "text": "Wang et al. randomized 80 participants across four arms; only the QT ( n = 20) and QS ( n = 20) arms were included in the present meta-analysis.",
+    "location": "Article, Table 1, footnote"
+   },
+   "citation": {
+    "text": "Wang H., Wei W., Liu F., Wang M., Zhang Y., Du S. Effects of fucoidan and synbiotics supplementation during bismuth quadruple therapy of Helicobacter pylori infection on gut microbial homeostasis: An open-label, randomized clinical trial. Front. Nutr. 2024;11:1407736. doi: 10.3389/fnut.2024.1407736.",
+    "location": "Article, References, entry 20"
+   }
+  }
+ ],
+ "bias": {
+  "tool": "RoB 2",
+  "tool_reference": "Sterne JAC et al. RoB 2: a revised tool for assessing risk of bias in randomised trials. BMJ 2019;366:l4898.",
+  "answers": {
+   "text": "Y, yes; PY, probably yes; PN, probably no; N, no; NI, no information; NA, not applicable.",
+   "location": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2, footnote"
+  },
+  "scope": {
+   "text": "The assessment focused on the ITT H. pylori eradication outcome and evaluated the effect of assignment to the intervention.",
+   "location": "Article, Section 2.5 \"Risk of Bias Assessment\""
+  },
+  "process": {
+   "text": "Disagreements were resolved through discussion and adjudication by a third reviewer (T.D.).",
+   "location": "Article, Section 2.5 \"Risk of Bias Assessment\""
+  },
+  "review_statements": [
+   {
+    "domains": [
+     "D1",
+     "D5"
+    ],
+    "text": "The most frequent concerns involved insufficient reporting of the randomization process, allocation concealment procedures, and the absence of an accessible prespecified analysis plan.",
+    "location": "Article, Section 3.3 \"Risk of Bias Assessment of Included Studies\""
+   },
+   {
+    "domains": [
+     "D2",
+     "D4"
+    ],
+    "text": "Bias due to deviations from intended interventions and bias in the measurement of the outcome were judged to be at low risk in all studies.",
+    "location": "Article, Section 3.3 \"Risk of Bias Assessment of Included Studies\""
+   },
+   {
+    "domains": [
+     "D4"
+    ],
+    "text": "Eradication was based on objective diagnostic tests that were applied similarly to both treatment groups in each trial. There was no evidence of differential outcome ascertainment for Domain 4.",
+    "location": "Article, Section 3.3 \"Risk of Bias Assessment of Included Studies\""
+   }
+  ],
+  "assessments": [
+   {
+    "study": "Islek",
+    "tool": "RoB 2",
+    "result": "itt_eradication",
+    "effect": "assignment to intervention",
+    "domains": [
+     {
+      "domain": "D1",
+      "name": "Bias arising from the randomization process",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 1 judgment",
+       "column": "Islek et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "1.1",
+        "text": "Was the allocation sequence random?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.1",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "1.2",
+        "text": "Was the allocation sequence concealed until participants were enrolled and assigned?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.2",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "1.3",
+        "text": "Did baseline differences between intervention groups suggest a problem with randomization?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.3",
+         "column": "Islek et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D2",
+      "name": "Bias due to deviations from intended interventions",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 2 judgment",
+       "column": "Islek et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "2.1",
+        "text": "Were participants aware of their assigned intervention?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.1",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "2.2",
+        "text": "Were carers/people delivering the intervention aware?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.2",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "2.3",
+        "text": "Were there deviations from intended intervention because of the trial context?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.3",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "2.4",
+        "text": "Were such deviations likely to have affected the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.4",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "2.5",
+        "text": "Were such deviations balanced between groups?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.5",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "2.6",
+        "text": "Was an appropriate analysis used to estimate the effect of assignment to intervention?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.6",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "2.7",
+        "text": "Could failure to analyse participants in their randomized groups substantially affect the result?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.7",
+         "column": "Islek et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D3",
+      "name": "Bias due to missing outcome data",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 3 judgment",
+       "column": "Islek et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": true,
+      "reasons": [
+       {
+        "source": "review",
+        "text": "Some concerns regarding missing outcome data were also identified in the Islek et al. [25] and Ustundag et al. [28] trials.",
+        "location": "Article, Section 3.3 \"Risk of Bias Assessment of Included Studies\""
+       }
+      ],
+      "signalling": [
+       {
+        "question": "3.1",
+        "text": "Were outcome data available for all, or nearly all, randomized participants?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.1",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "3.2",
+        "text": "Is there evidence that the result was not biased by missing outcome data?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.2",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "3.3",
+        "text": "Could missingness depend on the true value of the outcome?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.3",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "3.4",
+        "text": "Is it likely that missingness depended on the true value of the outcome?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "3.4",
+         "column": "Islek et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D4",
+      "name": "Bias in measurement of the outcome",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 4 judgment",
+       "column": "Islek et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "4.1",
+        "text": "Was the method of measuring the outcome inappropriate?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.1",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "4.2",
+        "text": "Could measurement or ascertainment have differed between intervention groups?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.2",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "4.3",
+        "text": "Were outcome assessors aware of the intervention received?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.3",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "4.4",
+        "text": "Could assessment of the outcome have been influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.4",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "4.5",
+        "text": "Is it likely that assessment was influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.5",
+         "column": "Islek et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D5",
+      "name": "Bias in selection of the reported result",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 5 judgment",
+       "column": "Islek et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "5.1",
+        "text": "Were the data analysed according to a prespecified analysis plan finalized before unblinded outcome data were available?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.1",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "5.2",
+        "text": "Is the numerical result likely to have been selected from multiple eligible outcome measurements?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.2",
+         "column": "Islek et al."
+        }
+       },
+       {
+        "question": "5.3",
+        "text": "Is the numerical result likely to have been selected from multiple eligible analyses?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.3",
+         "column": "Islek et al."
+        }
+       }
+      ]
+     }
+    ],
+    "overall": {
+     "judgement": {
+      "text": "Some concerns",
+      "value": "some_concerns"
+     },
+     "evidence": {
+      "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+      "page": 3,
+      "row": "Overall risk of bias",
+      "column": "Islek et al.",
+      "also": "Article, Figure 2"
+     },
+     "reason_given": false,
+     "reasons": []
+    }
+   },
+   {
+    "study": "Shafaghi",
+    "tool": "RoB 2",
+    "result": "itt_eradication",
+    "effect": "assignment to intervention",
+    "domains": [
+     {
+      "domain": "D1",
+      "name": "Bias arising from the randomization process",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 1 judgment",
+       "column": "Shafaghi et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "1.1",
+        "text": "Was the allocation sequence random?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.1",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "1.2",
+        "text": "Was the allocation sequence concealed until participants were enrolled and assigned?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.2",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "1.3",
+        "text": "Did baseline differences between intervention groups suggest a problem with randomization?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.3",
+         "column": "Shafaghi et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D2",
+      "name": "Bias due to deviations from intended interventions",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 2 judgment",
+       "column": "Shafaghi et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "2.1",
+        "text": "Were participants aware of their assigned intervention?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.1",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "2.2",
+        "text": "Were carers/people delivering the intervention aware?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.2",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "2.3",
+        "text": "Were there deviations from intended intervention because of the trial context?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.3",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "2.4",
+        "text": "Were such deviations likely to have affected the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.4",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "2.5",
+        "text": "Were such deviations balanced between groups?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.5",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "2.6",
+        "text": "Was an appropriate analysis used to estimate the effect of assignment to intervention?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.6",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "2.7",
+        "text": "Could failure to analyse participants in their randomized groups substantially affect the result?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.7",
+         "column": "Shafaghi et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D3",
+      "name": "Bias due to missing outcome data",
+      "judgement": {
+       "text": "High",
+       "value": "high"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 3 judgment",
+       "column": "Shafaghi et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": true,
+      "reasons": [
+       {
+        "source": "review",
+        "text": "The high-risk judgment for Shafaghi et al. [26] was driven by substantial and differential missing outcome data.",
+        "location": "Article, Section 3.3 \"Risk of Bias Assessment of Included Studies\""
+       }
+      ],
+      "signalling": [
+       {
+        "question": "3.1",
+        "text": "Were outcome data available for all, or nearly all, randomized participants?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.1",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "3.2",
+        "text": "Is there evidence that the result was not biased by missing outcome data?",
+        "answer": {
+         "text": "N/PN",
+         "value": "n_pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.2",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "3.3",
+        "text": "Could missingness depend on the true value of the outcome?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.3",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "3.4",
+        "text": "Is it likely that missingness depended on the true value of the outcome?",
+        "answer": {
+         "text": "Y/PY",
+         "value": "y_py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "3.4",
+         "column": "Shafaghi et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D4",
+      "name": "Bias in measurement of the outcome",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 4 judgment",
+       "column": "Shafaghi et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "4.1",
+        "text": "Was the method of measuring the outcome inappropriate?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.1",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "4.2",
+        "text": "Could measurement or ascertainment have differed between intervention groups?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.2",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "4.3",
+        "text": "Were outcome assessors aware of the intervention received?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.3",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "4.4",
+        "text": "Could assessment of the outcome have been influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.4",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "4.5",
+        "text": "Is it likely that assessment was influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.5",
+         "column": "Shafaghi et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D5",
+      "name": "Bias in selection of the reported result",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 5 judgment",
+       "column": "Shafaghi et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "5.1",
+        "text": "Were the data analysed according to a prespecified analysis plan finalized before unblinded outcome data were available?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.1",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "5.2",
+        "text": "Is the numerical result likely to have been selected from multiple eligible outcome measurements?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.2",
+         "column": "Shafaghi et al."
+        }
+       },
+       {
+        "question": "5.3",
+        "text": "Is the numerical result likely to have been selected from multiple eligible analyses?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.3",
+         "column": "Shafaghi et al."
+        }
+       }
+      ]
+     }
+    ],
+    "overall": {
+     "judgement": {
+      "text": "High",
+      "value": "high"
+     },
+     "evidence": {
+      "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+      "page": 3,
+      "row": "Overall risk of bias",
+      "column": "Shafaghi et al.",
+      "also": "Article, Figure 2"
+     },
+     "reason_given": true,
+     "reasons": [
+      {
+       "source": "review",
+       "text": "The high-risk judgment for Shafaghi et al. [26] was driven by substantial and differential missing outcome data.",
+       "location": "Article, Section 3.3 \"Risk of Bias Assessment of Included Studies\""
+      }
+     ]
+    }
+   },
+   {
+    "study": "Sirvan",
+    "tool": "RoB 2",
+    "result": "itt_eradication",
+    "effect": "assignment to intervention",
+    "domains": [
+     {
+      "domain": "D1",
+      "name": "Bias arising from the randomization process",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 1 judgment",
+       "column": "Şirvan et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "1.1",
+        "text": "Was the allocation sequence random?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.1",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "1.2",
+        "text": "Was the allocation sequence concealed until participants were enrolled and assigned?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.2",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "1.3",
+        "text": "Did baseline differences between intervention groups suggest a problem with randomization?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.3",
+         "column": "Şirvan et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D2",
+      "name": "Bias due to deviations from intended interventions",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 2 judgment",
+       "column": "Şirvan et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "2.1",
+        "text": "Were participants aware of their assigned intervention?",
+        "answer": {
+         "text": "Y/PY",
+         "value": "y_py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.1",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "2.2",
+        "text": "Were carers/people delivering the intervention aware?",
+        "answer": {
+         "text": "Y/PY",
+         "value": "y_py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.2",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "2.3",
+        "text": "Were there deviations from intended intervention because of the trial context?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.3",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "2.4",
+        "text": "Were such deviations likely to have affected the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.4",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "2.5",
+        "text": "Were such deviations balanced between groups?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.5",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "2.6",
+        "text": "Was an appropriate analysis used to estimate the effect of assignment to intervention?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.6",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "2.7",
+        "text": "Could failure to analyse participants in their randomized groups substantially affect the result?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.7",
+         "column": "Şirvan et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D3",
+      "name": "Bias due to missing outcome data",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 3 judgment",
+       "column": "Şirvan et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "3.1",
+        "text": "Were outcome data available for all, or nearly all, randomized participants?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.1",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "3.2",
+        "text": "Is there evidence that the result was not biased by missing outcome data?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.2",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "3.3",
+        "text": "Could missingness depend on the true value of the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.3",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "3.4",
+        "text": "Is it likely that missingness depended on the true value of the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "3.4",
+         "column": "Şirvan et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D4",
+      "name": "Bias in measurement of the outcome",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 4 judgment",
+       "column": "Şirvan et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "4.1",
+        "text": "Was the method of measuring the outcome inappropriate?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.1",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "4.2",
+        "text": "Could measurement or ascertainment have differed between intervention groups?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.2",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "4.3",
+        "text": "Were outcome assessors aware of the intervention received?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.3",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "4.4",
+        "text": "Could assessment of the outcome have been influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.4",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "4.5",
+        "text": "Is it likely that assessment was influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.5",
+         "column": "Şirvan et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D5",
+      "name": "Bias in selection of the reported result",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 5 judgment",
+       "column": "Şirvan et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "5.1",
+        "text": "Were the data analysed according to a prespecified analysis plan finalized before unblinded outcome data were available?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.1",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "5.2",
+        "text": "Is the numerical result likely to have been selected from multiple eligible outcome measurements?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.2",
+         "column": "Şirvan et al."
+        }
+       },
+       {
+        "question": "5.3",
+        "text": "Is the numerical result likely to have been selected from multiple eligible analyses?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.3",
+         "column": "Şirvan et al."
+        }
+       }
+      ]
+     }
+    ],
+    "overall": {
+     "judgement": {
+      "text": "Some concerns",
+      "value": "some_concerns"
+     },
+     "evidence": {
+      "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+      "page": 3,
+      "row": "Overall risk of bias",
+      "column": "Şirvan et al.",
+      "also": "Article, Figure 2"
+     },
+     "reason_given": false,
+     "reasons": []
+    }
+   },
+   {
+    "study": "Tolone",
+    "tool": "RoB 2",
+    "result": "itt_eradication",
+    "effect": "assignment to intervention",
+    "domains": [
+     {
+      "domain": "D1",
+      "name": "Bias arising from the randomization process",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 1 judgment",
+       "column": "Tolone et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "1.1",
+        "text": "Was the allocation sequence random?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.1",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "1.2",
+        "text": "Was the allocation sequence concealed until participants were enrolled and assigned?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.2",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "1.3",
+        "text": "Did baseline differences between intervention groups suggest a problem with randomization?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.3",
+         "column": "Tolone et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D2",
+      "name": "Bias due to deviations from intended interventions",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 2 judgment",
+       "column": "Tolone et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "2.1",
+        "text": "Were participants aware of their assigned intervention?",
+        "answer": {
+         "text": "Y/PY",
+         "value": "y_py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.1",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "2.2",
+        "text": "Were carers/people delivering the intervention aware?",
+        "answer": {
+         "text": "Y/PY",
+         "value": "y_py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.2",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "2.3",
+        "text": "Were there deviations from intended intervention because of the trial context?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.3",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "2.4",
+        "text": "Were such deviations likely to have affected the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.4",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "2.5",
+        "text": "Were such deviations balanced between groups?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.5",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "2.6",
+        "text": "Was an appropriate analysis used to estimate the effect of assignment to intervention?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.6",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "2.7",
+        "text": "Could failure to analyse participants in their randomized groups substantially affect the result?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.7",
+         "column": "Tolone et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D3",
+      "name": "Bias due to missing outcome data",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 3 judgment",
+       "column": "Tolone et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "3.1",
+        "text": "Were outcome data available for all, or nearly all, randomized participants?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.1",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "3.2",
+        "text": "Is there evidence that the result was not biased by missing outcome data?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.2",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "3.3",
+        "text": "Could missingness depend on the true value of the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.3",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "3.4",
+        "text": "Is it likely that missingness depended on the true value of the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "3.4",
+         "column": "Tolone et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D4",
+      "name": "Bias in measurement of the outcome",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 4 judgment",
+       "column": "Tolone et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "4.1",
+        "text": "Was the method of measuring the outcome inappropriate?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.1",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "4.2",
+        "text": "Could measurement or ascertainment have differed between intervention groups?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.2",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "4.3",
+        "text": "Were outcome assessors aware of the intervention received?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.3",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "4.4",
+        "text": "Could assessment of the outcome have been influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.4",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "4.5",
+        "text": "Is it likely that assessment was influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.5",
+         "column": "Tolone et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D5",
+      "name": "Bias in selection of the reported result",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 5 judgment",
+       "column": "Tolone et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "5.1",
+        "text": "Were the data analysed according to a prespecified analysis plan finalized before unblinded outcome data were available?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.1",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "5.2",
+        "text": "Is the numerical result likely to have been selected from multiple eligible outcome measurements?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.2",
+         "column": "Tolone et al."
+        }
+       },
+       {
+        "question": "5.3",
+        "text": "Is the numerical result likely to have been selected from multiple eligible analyses?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.3",
+         "column": "Tolone et al."
+        }
+       }
+      ]
+     }
+    ],
+    "overall": {
+     "judgement": {
+      "text": "Some concerns",
+      "value": "some_concerns"
+     },
+     "evidence": {
+      "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+      "page": 3,
+      "row": "Overall risk of bias",
+      "column": "Tolone et al.",
+      "also": "Article, Figure 2"
+     },
+     "reason_given": false,
+     "reasons": []
+    }
+   },
+   {
+    "study": "Ustundag",
+    "tool": "RoB 2",
+    "result": "itt_eradication",
+    "effect": "assignment to intervention",
+    "domains": [
+     {
+      "domain": "D1",
+      "name": "Bias arising from the randomization process",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 1 judgment",
+       "column": "Ustundag et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "1.1",
+        "text": "Was the allocation sequence random?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.1",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "1.2",
+        "text": "Was the allocation sequence concealed until participants were enrolled and assigned?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.2",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "1.3",
+        "text": "Did baseline differences between intervention groups suggest a problem with randomization?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.3",
+         "column": "Ustundag et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D2",
+      "name": "Bias due to deviations from intended interventions",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 2 judgment",
+       "column": "Ustundag et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "2.1",
+        "text": "Were participants aware of their assigned intervention?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.1",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "2.2",
+        "text": "Were carers/people delivering the intervention aware?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.2",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "2.3",
+        "text": "Were there deviations from intended intervention because of the trial context?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.3",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "2.4",
+        "text": "Were such deviations likely to have affected the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.4",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "2.5",
+        "text": "Were such deviations balanced between groups?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.5",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "2.6",
+        "text": "Was an appropriate analysis used to estimate the effect of assignment to intervention?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.6",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "2.7",
+        "text": "Could failure to analyse participants in their randomized groups substantially affect the result?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.7",
+         "column": "Ustundag et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D3",
+      "name": "Bias due to missing outcome data",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 3 judgment",
+       "column": "Ustundag et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": true,
+      "reasons": [
+       {
+        "source": "review",
+        "text": "Some concerns regarding missing outcome data were also identified in the Islek et al. [25] and Ustundag et al. [28] trials.",
+        "location": "Article, Section 3.3 \"Risk of Bias Assessment of Included Studies\""
+       }
+      ],
+      "signalling": [
+       {
+        "question": "3.1",
+        "text": "Were outcome data available for all, or nearly all, randomized participants?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.1",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "3.2",
+        "text": "Is there evidence that the result was not biased by missing outcome data?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.2",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "3.3",
+        "text": "Could missingness depend on the true value of the outcome?",
+        "answer": {
+         "text": "PY",
+         "value": "py"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.3",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "3.4",
+        "text": "Is it likely that missingness depended on the true value of the outcome?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "3.4",
+         "column": "Ustundag et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D4",
+      "name": "Bias in measurement of the outcome",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 4 judgment",
+       "column": "Ustundag et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "4.1",
+        "text": "Was the method of measuring the outcome inappropriate?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.1",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "4.2",
+        "text": "Could measurement or ascertainment have differed between intervention groups?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.2",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "4.3",
+        "text": "Were outcome assessors aware of the intervention received?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.3",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "4.4",
+        "text": "Could assessment of the outcome have been influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.4",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "4.5",
+        "text": "Is it likely that assessment was influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.5",
+         "column": "Ustundag et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D5",
+      "name": "Bias in selection of the reported result",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 5 judgment",
+       "column": "Ustundag et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "5.1",
+        "text": "Were the data analysed according to a prespecified analysis plan finalized before unblinded outcome data were available?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.1",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "5.2",
+        "text": "Is the numerical result likely to have been selected from multiple eligible outcome measurements?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.2",
+         "column": "Ustundag et al."
+        }
+       },
+       {
+        "question": "5.3",
+        "text": "Is the numerical result likely to have been selected from multiple eligible analyses?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.3",
+         "column": "Ustundag et al."
+        }
+       }
+      ]
+     }
+    ],
+    "overall": {
+     "judgement": {
+      "text": "Some concerns",
+      "value": "some_concerns"
+     },
+     "evidence": {
+      "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+      "page": 3,
+      "row": "Overall risk of bias",
+      "column": "Ustundag et al.",
+      "also": "Article, Figure 2"
+     },
+     "reason_given": false,
+     "reasons": []
+    }
+   },
+   {
+    "study": "Wang",
+    "tool": "RoB 2",
+    "result": "itt_eradication",
+    "effect": "assignment to intervention",
+    "domains": [
+     {
+      "domain": "D1",
+      "name": "Bias arising from the randomization process",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 1 judgment",
+       "column": "Wang et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "1.1",
+        "text": "Was the allocation sequence random?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.1",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "1.2",
+        "text": "Was the allocation sequence concealed until participants were enrolled and assigned?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.2",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "1.3",
+        "text": "Did baseline differences between intervention groups suggest a problem with randomization?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "1.3",
+         "column": "Wang et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D2",
+      "name": "Bias due to deviations from intended interventions",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 2,
+       "row": "Domain 2 judgment",
+       "column": "Wang et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": true,
+      "reasons": [
+       {
+        "source": "review",
+        "text": "For Domain 2, low risk judgments were based on the effect of assignment to intervention; despite the open-label nature of Wang et al. [20], all participants took their assigned therapies and no significant deviations from the intended interventions were noted.",
+        "location": "Article, Section 3.3 \"Risk of Bias Assessment of Included Studies\""
+       }
+      ],
+      "signalling": [
+       {
+        "question": "2.1",
+        "text": "Were participants aware of their assigned intervention?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.1",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "2.2",
+        "text": "Were carers/people delivering the intervention aware?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.2",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "2.3",
+        "text": "Were there deviations from intended intervention because of the trial context?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.3",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "2.4",
+        "text": "Were such deviations likely to have affected the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.4",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "2.5",
+        "text": "Were such deviations balanced between groups?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.5",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "2.6",
+        "text": "Was an appropriate analysis used to estimate the effect of assignment to intervention?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.6",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "2.7",
+        "text": "Could failure to analyse participants in their randomized groups substantially affect the result?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "2.7",
+         "column": "Wang et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D3",
+      "name": "Bias due to missing outcome data",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 3 judgment",
+       "column": "Wang et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "3.1",
+        "text": "Were outcome data available for all, or nearly all, randomized participants?",
+        "answer": {
+         "text": "Y",
+         "value": "y"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.1",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "3.2",
+        "text": "Is there evidence that the result was not biased by missing outcome data?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.2",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "3.3",
+        "text": "Could missingness depend on the true value of the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 2,
+         "row": "3.3",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "3.4",
+        "text": "Is it likely that missingness depended on the true value of the outcome?",
+        "answer": {
+         "text": "NA",
+         "value": "na"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "3.4",
+         "column": "Wang et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D4",
+      "name": "Bias in measurement of the outcome",
+      "judgement": {
+       "text": "Low",
+       "value": "low"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 4 judgment",
+       "column": "Wang et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "4.1",
+        "text": "Was the method of measuring the outcome inappropriate?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.1",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "4.2",
+        "text": "Could measurement or ascertainment have differed between intervention groups?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.2",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "4.3",
+        "text": "Were outcome assessors aware of the intervention received?",
+        "answer": {
+         "text": "Y/NI",
+         "value": "y_ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.3",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "4.4",
+        "text": "Could assessment of the outcome have been influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.4",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "4.5",
+        "text": "Is it likely that assessment was influenced by knowledge of intervention received?",
+        "answer": {
+         "text": "N",
+         "value": "n"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "4.5",
+         "column": "Wang et al."
+        }
+       }
+      ]
+     },
+     {
+      "domain": "D5",
+      "name": "Bias in selection of the reported result",
+      "judgement": {
+       "text": "Some concerns",
+       "value": "some_concerns"
+      },
+      "evidence": {
+       "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+       "page": 3,
+       "row": "Domain 5 judgment",
+       "column": "Wang et al.",
+       "also": "Article, Figure 2"
+      },
+      "reason_given": false,
+      "reasons": [],
+      "signalling": [
+       {
+        "question": "5.1",
+        "text": "Were the data analysed according to a prespecified analysis plan finalized before unblinded outcome data were available?",
+        "answer": {
+         "text": "NI",
+         "value": "ni"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.1",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "5.2",
+        "text": "Is the numerical result likely to have been selected from multiple eligible outcome measurements?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.2",
+         "column": "Wang et al."
+        }
+       },
+       {
+        "question": "5.3",
+        "text": "Is the numerical result likely to have been selected from multiple eligible analyses?",
+        "answer": {
+         "text": "PN",
+         "value": "pn"
+        },
+        "evidence": {
+         "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+         "page": 3,
+         "row": "5.3",
+         "column": "Wang et al."
+        }
+       }
+      ]
+     }
+    ],
+    "overall": {
+     "judgement": {
+      "text": "Some concerns",
+      "value": "some_concerns"
+     },
+     "evidence": {
+      "document": "Supplementary Materials (life-16-01409-s001.zip), \"20260818 Supplementary Table .pdf\", Supplementary Table S2",
+      "page": 3,
+      "row": "Overall risk of bias",
+      "column": "Wang et al.",
+      "also": "Article, Figure 2"
+     },
+     "reason_given": false,
+     "reasons": []
+    }
+   }
+  ]
+ },
+ "missing_results": [
+  {
+   "synthesis": "itt_eradication",
+   "approach": "GRADE publication-bias domain",
+   "formal_assessment": false,
+   "judgement": {
+    "text": "Not downgraded",
+    "value": "not_downgraded"
+   },
+   "reasons": [
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment; therefore, this judgment should not be interpreted as evidence of absence of publication bias.",
+     "location": "Article, Table 4, footnote"
+    },
+    {
+     "text": "Publication bias could not be reliably assessed because fewer than 10 studies were available for each outcome.",
+     "location": "Article, Section 2.7 \"Statistical Analysis\""
+    },
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    }
+   ],
+   "location": "Article, Table 4, column \"Publication Bias\""
+  },
+  {
+   "synthesis": "pp_eradication",
+   "approach": "GRADE publication-bias domain",
+   "formal_assessment": false,
+   "judgement": {
+    "text": "Not downgraded",
+    "value": "not_downgraded"
+   },
+   "reasons": [
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment; therefore, this judgment should not be interpreted as evidence of absence of publication bias.",
+     "location": "Article, Table 4, footnote"
+    },
+    {
+     "text": "Publication bias could not be reliably assessed because fewer than 10 studies were available for each outcome.",
+     "location": "Article, Section 2.7 \"Statistical Analysis\""
+    },
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    }
+   ],
+   "location": "Article, Table 4, column \"Publication Bias\""
+  },
+  {
+   "synthesis": "overall_adverse_events",
+   "approach": "GRADE publication-bias domain",
+   "formal_assessment": false,
+   "judgement": {
+    "text": "Not downgraded",
+    "value": "not_downgraded"
+   },
+   "reasons": [
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment; therefore, this judgment should not be interpreted as evidence of absence of publication bias.",
+     "location": "Article, Table 4, footnote"
+    },
+    {
+     "text": "Publication bias could not be reliably assessed because fewer than 10 studies were available for each outcome.",
+     "location": "Article, Section 2.7 \"Statistical Analysis\""
+    },
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    }
+   ],
+   "location": "Article, Table 4, column \"Publication Bias\""
+  },
+  {
+   "synthesis": "diarrhea",
+   "approach": "GRADE publication-bias domain",
+   "formal_assessment": false,
+   "judgement": {
+    "text": "Not downgraded",
+    "value": "not_downgraded"
+   },
+   "reasons": [
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment; therefore, this judgment should not be interpreted as evidence of absence of publication bias.",
+     "location": "Article, Table 4, footnote"
+    },
+    {
+     "text": "Publication bias could not be reliably assessed because fewer than 10 studies were available for each outcome.",
+     "location": "Article, Section 2.7 \"Statistical Analysis\""
+    },
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    }
+   ],
+   "location": "Article, Table 4, column \"Publication Bias\""
+  },
+  {
+   "synthesis": "nausea_vomiting",
+   "approach": "GRADE publication-bias domain",
+   "formal_assessment": false,
+   "judgement": {
+    "text": "Not downgraded",
+    "value": "not_downgraded"
+   },
+   "reasons": [
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment; therefore, this judgment should not be interpreted as evidence of absence of publication bias.",
+     "location": "Article, Table 4, footnote"
+    },
+    {
+     "text": "Publication bias could not be reliably assessed because fewer than 10 studies were available for each outcome.",
+     "location": "Article, Section 2.7 \"Statistical Analysis\""
+    },
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    }
+   ],
+   "location": "Article, Table 4, column \"Publication Bias\""
+  }
+ ],
+ "certainty": [
+  {
+   "synthesis": "itt_eradication",
+   "outcome": "H. pylori eradication (ITT)",
+   "system": "GRADE",
+   "studies": 6,
+   "participants": 446,
+   "events": {
+    "intervention": "192/224",
+    "control": "156/222"
+   },
+   "relative_effect": "RR 1.18 (1.04–1.34)",
+   "absolute_effect": "126 more eradications (27 to 239 more)",
+   "domains": {
+    "risk_of_bias": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "inconsistency": {
+     "text": "Not serious",
+     "value": "not_serious"
+    },
+    "indirectness": {
+     "text": "Not serious",
+     "value": "not_serious"
+    },
+    "imprecision": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "publication_bias": {
+     "text": "Not downgraded",
+     "value": "not_downgraded"
+    }
+   },
+   "certainty": {
+    "text": "⨁⨁◯◯ Low",
+    "value": "low"
+   },
+   "reasons": [
+    {
+     "text": "The ITT eradication outcome was downgraded for risk of bias and imprecision.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    },
+    {
+     "text": "Although the pooled confidence interval excluded the null value, imprecision was considered serious because of the limited sample size and the borderline robustness in the leave-one-out sensitivity analysis.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    },
+    {
+     "text": "Indirectness was not downgraded because the included populations and eradication regimens were consistent with the prespecified review question, although their applicability to contemporary clinical practice may be limited.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    },
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment; therefore, this judgment should not be interpreted as evidence of absence of publication bias.",
+     "location": "Article, Table 4, footnote"
+    }
+   ],
+   "location": "Article, Table 4"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "outcome": "H. pylori eradication (PP)",
+   "system": "GRADE",
+   "studies": 6,
+   "participants": 416,
+   "events": {
+    "intervention": "192/219",
+    "control": "156/197"
+   },
+   "relative_effect": "RR 1.06 (0.95–1.18)",
+   "absolute_effect": "48 more eradications (40 fewer to 143 more)",
+   "domains": {
+    "risk_of_bias": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "inconsistency": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "indirectness": {
+     "text": "Not serious",
+     "value": "not_serious"
+    },
+    "imprecision": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "publication_bias": {
+     "text": "Not downgraded",
+     "value": "not_downgraded"
+    }
+   },
+   "certainty": {
+    "text": "⨁◯◯◯ Very low",
+    "value": "very_low"
+   },
+   "reasons": [
+    {
+     "text": "The PP outcome was downgraded for risk of bias, inconsistency, and imprecision because of heterogeneity and a confidence interval crossing the null value.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    },
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment; therefore, this judgment should not be interpreted as evidence of absence of publication bias.",
+     "location": "Article, Table 4, footnote"
+    }
+   ],
+   "location": "Article, Table 4"
+  },
+  {
+   "synthesis": "overall_adverse_events",
+   "outcome": "Overall adverse event",
+   "system": "GRADE",
+   "studies": 3,
+   "participants": 230,
+   "events": {
+    "intervention": "14/116",
+    "control": "51/114"
+   },
+   "relative_effect": "RR 0.27 (0.16–0.45)",
+   "absolute_effect": "327 fewer adverse events (376 to 246 fewer)",
+   "domains": {
+    "risk_of_bias": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "inconsistency": {
+     "text": "Not serious",
+     "value": "not_serious"
+    },
+    "indirectness": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "imprecision": {
+     "text": "Not serious",
+     "value": "not_serious"
+    },
+    "publication_bias": {
+     "text": "Not downgraded",
+     "value": "not_downgraded"
+    }
+   },
+   "certainty": {
+    "text": "⨁⨁◯◯ Low",
+    "value": "low"
+   },
+   "reasons": [
+    {
+     "text": "Overall adverse events were downgraded for risk of bias because of variability in adverse-event reporting and lack of blinding in some trials, and for indirectness because most safety data were derived from pediatric populations.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    },
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment; therefore, this judgment should not be interpreted as evidence of absence of publication bias.",
+     "location": "Article, Table 4, footnote"
+    }
+   ],
+   "location": "Article, Table 4"
+  },
+  {
+   "synthesis": "diarrhea",
+   "outcome": "Diarrhea",
+   "system": "GRADE",
+   "studies": 3,
+   "participants": 230,
+   "events": {
+    "intervention": "1/116",
+    "control": "13/114"
+   },
+   "relative_effect": "Not pooled",
+   "absolute_effect": "Not estimated",
+   "domains": {
+    "risk_of_bias": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "inconsistency": {
+     "text": "Not Serious",
+     "value": "not_serious"
+    },
+    "indirectness": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "imprecision": {
+     "text": "Very serious",
+     "value": "very_serious"
+    },
+    "publication_bias": {
+     "text": "Not downgraded",
+     "value": "not_downgraded"
+    }
+   },
+   "certainty": {
+    "text": "⨁◯◯◯ Very low",
+    "value": "very_low"
+   },
+   "reasons": [
+    {
+     "text": "Diarrhea and nausea and/or vomiting were downgraded for risk of bias, indirectness, and very serious imprecision because events were sparse, some trials reported zero events in one treatment arm, and pooled relative effects were not calculated.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    },
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment; therefore, this judgment should not be interpreted as evidence of absence of publication bias.",
+     "location": "Article, Table 4, footnote"
+    }
+   ],
+   "location": "Article, Table 4"
+  },
+  {
+   "synthesis": "nausea_vomiting",
+   "outcome": "Nausea and/or vomiting",
+   "system": "GRADE",
+   "studies": 3,
+   "participants": 230,
+   "events": {
+    "intervention": "3/116",
+    "control": "20/114"
+   },
+   "relative_effect": "Not pooled",
+   "absolute_effect": "Not estimated",
+   "domains": {
+    "risk_of_bias": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "inconsistency": {
+     "text": "Not serious",
+     "value": "not_serious"
+    },
+    "indirectness": {
+     "text": "Serious",
+     "value": "serious"
+    },
+    "imprecision": {
+     "text": "Very serious",
+     "value": "very_serious"
+    },
+    "publication_bias": {
+     "text": "Not downgraded",
+     "value": "not_downgraded"
+    }
+   },
+   "certainty": {
+    "text": "⨁◯◯◯ Very Low",
+    "value": "very_low"
+   },
+   "reasons": [
+    {
+     "text": "Diarrhea and nausea and/or vomiting were downgraded for risk of bias, indirectness, and very serious imprecision because events were sparse, some trials reported zero events in one treatment arm, and pooled relative effects were not calculated.",
+     "location": "Article, Section 3.7 \"GRADE Assessment\""
+    },
+    {
+     "text": "Publication bias was not downgraded because the small number of included studies precluded reliable assessment; therefore, this judgment should not be interpreted as evidence of absence of publication bias.",
+     "location": "Article, Table 4, footnote"
+    }
+   ],
+   "location": "Article, Table 4"
+  }
+ ],
+ "syntheses": [
+  {
+   "key": "itt_eradication",
+   "outcome": "H. pylori eradication (ITT)",
+   "outcome_location": "Article, Table 4",
+   "studies": [
+    "Islek",
+    "Shafaghi",
+    "Sirvan",
+    "Tolone",
+    "Ustundag",
+    "Wang"
+   ],
+   "participants": 446,
+   "effect_measure": "risk ratio",
+   "model": {
+    "text": "Random-effects REML model",
+    "location": "Article, Figure 3"
+   },
+   "estimate": 1.18,
+   "lower": 1.04,
+   "upper": 1.34,
+   "interval": "95% CI",
+   "heterogeneity": {
+    "tau2": 0.01,
+    "i2_percent": 44.53,
+    "h2": 1.8,
+    "q": 8.83,
+    "q_df": 5,
+    "q_p": 0.12
+   },
+   "test": {
+    "z": 2.55,
+    "p": 0.01
+   },
+   "additional": [
+    {
+     "method": "Hartung–Knapp adjusted confidence interval",
+     "estimate": 1.18,
+     "lower": 1.01,
+     "upper": 1.38
+    },
+    {
+     "method": "95% prediction interval (PI)",
+     "lower": 0.84,
+     "upper": 1.65
+    }
+   ],
+   "additional_text": {
+    "text": "As an additional robustness assessment for the primary ITT outcome, the Hartung–Knapp adjusted confidence interval remained statistically significant but close to the null (RR 1.18, 95% CI 1.01–1.38), whereas the 95% prediction interval (PI) was wide and crossed the null (0.84–1.65).",
+    "location": "Article, Section 3.4.1"
+   },
+   "location": "Article, Section 3.4.1; Figure 3; Table 4",
+   "study_results": [
+    {
+     "study": "Islek",
+     "intervention": {
+      "events": 38,
+      "total": 47
+     },
+     "control": {
+      "events": 31,
+      "total": 46
+     },
+     "estimate": 1.2,
+     "lower": 0.94,
+     "upper": 1.53,
+     "weight_percent": 15.83
+    },
+    {
+     "study": "Shafaghi",
+     "intervention": {
+      "events": 35,
+      "total": 38
+     },
+     "control": {
+      "events": 24,
+      "total": 38
+     },
+     "estimate": 1.46,
+     "lower": 1.12,
+     "upper": 1.89,
+     "weight_percent": 14.69
+    },
+    {
+     "study": "Sirvan",
+     "intervention": {
+      "events": 44,
+      "total": 50
+     },
+     "control": {
+      "events": 36,
+      "total": 50
+     },
+     "estimate": 1.22,
+     "lower": 1.0,
+     "upper": 1.49,
+     "weight_percent": 19.54
+    },
+    {
+     "study": "Tolone",
+     "intervention": {
+      "events": 30,
+      "total": 34
+     },
+     "control": {
+      "events": 26,
+      "total": 34
+     },
+     "estimate": 1.15,
+     "lower": 0.92,
+     "upper": 1.44,
+     "weight_percent": 17.53
+    },
+    {
+     "study": "Ustundag",
+     "intervention": {
+      "events": 27,
+      "total": 35
+     },
+     "control": {
+      "events": 20,
+      "total": 34
+     },
+     "estimate": 1.31,
+     "lower": 0.94,
+     "upper": 1.83,
+     "weight_percent": 10.5
+    },
+    {
+     "study": "Wang",
+     "intervention": {
+      "events": 18,
+      "total": 20
+     },
+     "control": {
+      "events": 19,
+      "total": 20
+     },
+     "estimate": 0.95,
+     "lower": 0.79,
+     "upper": 1.13,
+     "weight_percent": 21.9
+    }
+   ]
+  },
+  {
+   "key": "pp_eradication",
+   "outcome": "H. pylori eradication (PP)",
+   "outcome_location": "Article, Table 4",
+   "studies": [
+    "Islek",
+    "Shafaghi",
+    "Sirvan",
+    "Tolone",
+    "Ustundag",
+    "Wang"
+   ],
+   "participants": 416,
+   "effect_measure": "risk ratio",
+   "model": {
+    "text": "Random-effects REML model",
+    "location": "Article, Figure 4"
+   },
+   "estimate": 1.06,
+   "lower": 0.95,
+   "upper": 1.18,
+   "interval": "95% CI",
+   "heterogeneity": {
+    "tau2": 0.01,
+    "i2_percent": 48.4,
+    "h2": 1.94,
+    "q": 9.65,
+    "q_df": 5,
+    "q_p": 0.09
+   },
+   "test": {
+    "z": 1.0,
+    "p": 0.32
+   },
+   "note": {
+    "text": "Shafaghi et al. had a zero non-eradication cell in the control-arm PP population; Stata’s default 0.5 continuity correction was applied for study-level RR estimation.",
+    "location": "Article, Section 3.4.2"
+   },
+   "location": "Article, Section 3.4.2; Figure 4; Table 4",
+   "study_results": [
+    {
+     "study": "Islek",
+     "intervention": {
+      "events": 38,
+      "total": 44
+     },
+     "control": {
+      "events": 31,
+      "total": 38
+     },
+     "estimate": 1.06,
+     "lower": 0.87,
+     "upper": 1.28,
+     "weight_percent": 16.83
+    },
+    {
+     "study": "Shafaghi",
+     "intervention": {
+      "events": 35,
+      "total": 38
+     },
+     "control": {
+      "events": 24,
+      "total": 24
+     },
+     "estimate": 0.93,
+     "lower": 0.83,
+     "upper": 1.04,
+     "weight_percent": 25.72
+    },
+    {
+     "study": "Sirvan",
+     "intervention": {
+      "events": 44,
+      "total": 50
+     },
+     "control": {
+      "events": 36,
+      "total": 50
+     },
+     "estimate": 1.22,
+     "lower": 1.0,
+     "upper": 1.49,
+     "weight_percent": 15.96
+    },
+    {
+     "study": "Tolone",
+     "intervention": {
+      "events": 30,
+      "total": 34
+     },
+     "control": {
+      "events": 26,
+      "total": 34
+     },
+     "estimate": 1.15,
+     "lower": 0.92,
+     "upper": 1.44,
+     "weight_percent": 14.12
+    },
+    {
+     "study": "Ustundag",
+     "intervention": {
+      "events": 27,
+      "total": 33
+     },
+     "control": {
+      "events": 20,
+      "total": 31
+     },
+     "estimate": 1.27,
+     "lower": 0.93,
+     "upper": 1.72,
+     "weight_percent": 9.17
+    },
+    {
+     "study": "Wang",
+     "intervention": {
+      "events": 18,
+      "total": 20
+     },
+     "control": {
+      "events": 19,
+      "total": 20
+     },
+     "estimate": 0.95,
+     "lower": 0.79,
+     "upper": 1.13,
+     "weight_percent": 18.2
+    }
+   ]
+  },
+  {
+   "key": "overall_adverse_events",
+   "outcome": "Overall adverse event",
+   "outcome_location": "Article, Table 4",
+   "studies": [
+    "Islek",
+    "Tolone",
+    "Ustundag"
+   ],
+   "participants": 230,
+   "effect_measure": "risk ratio",
+   "model": {
+    "text": "Fixed-effects Mantel–Haenszel model",
+    "location": "Article, Figure 5"
+   },
+   "estimate": 0.27,
+   "lower": 0.16,
+   "upper": 0.45,
+   "interval": "95% CI",
+   "heterogeneity": {
+    "i2_percent": 0.0,
+    "h2": 1.0,
+    "q": 0.93,
+    "q_df": 2,
+    "q_p": 0.63
+   },
+   "test": {
+    "z": -5.0,
+    "p": 0.0
+   },
+   "location": "Article, Section 3.5; Figure 5; Table 4",
+   "study_results": [
+    {
+     "study": "Islek",
+     "intervention": {
+      "events": 8,
+      "total": 47
+     },
+     "control": {
+      "events": 29,
+      "total": 46
+     },
+     "estimate": 0.27,
+     "lower": 0.14,
+     "upper": 0.53,
+     "weight_percent": 57.11
+    },
+    {
+     "study": "Tolone",
+     "intervention": {
+      "events": 5,
+      "total": 34
+     },
+     "control": {
+      "events": 21,
+      "total": 34
+     },
+     "estimate": 0.24,
+     "lower": 0.1,
+     "upper": 0.56,
+     "weight_percent": 40.91
+    },
+    {
+     "study": "Ustundag",
+     "intervention": {
+      "events": 1,
+      "total": 35
+     },
+     "control": {
+      "events": 1,
+      "total": 34
+     },
+     "estimate": 0.97,
+     "lower": 0.06,
+     "upper": 14.91,
+     "weight_percent": 1.98
+    }
+   ]
+  },
+  {
+   "key": "diarrhea",
+   "outcome": "Diarrhea",
+   "outcome_location": "Article, Table 4",
+   "studies": [
+    "Islek",
+    "Tolone",
+    "Ustundag"
+   ],
+   "participants": 230,
+   "effect_measure": "risk ratio",
+   "pooled": false,
+   "events": {
+    "intervention": "1/116",
+    "control": "13/114"
+   },
+   "location": "Article, Section 3.5; Table 4; Supplementary Dataset S1, sheet \"Diarrhea\""
+  },
+  {
+   "key": "nausea_vomiting",
+   "outcome": "Nausea and/or vomiting",
+   "outcome_location": "Article, Table 4",
+   "studies": [
+    "Islek",
+    "Tolone",
+    "Ustundag"
+   ],
+   "participants": 230,
+   "effect_measure": "risk ratio",
+   "pooled": false,
+   "events": {
+    "intervention": "3/116",
+    "control": "20/114"
+   },
+   "location": "Article, Section 3.5; Table 4; Supplementary Dataset S1, sheet \"Nausea_Vomitting\""
+  }
+ ],
+ "subgroups": [
+  {
+   "synthesis": "itt_eradication",
+   "category": "Publication period",
+   "subgroup": "2005–2015",
+   "studies": 2,
+   "participants": 161,
+   "effect_measure": "risk ratio",
+   "estimate": 1.17,
+   "lower": 1.0,
+   "upper": 1.38,
+   "i2_percent": 0.0,
+   "p_interaction": 0.893,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Publication period",
+   "subgroup": "2016–2024",
+   "studies": 4,
+   "participants": 285,
+   "effect_measure": "risk ratio",
+   "estimate": 1.2,
+   "lower": 0.98,
+   "upper": 1.45,
+   "i2_percent": 64.26,
+   "p_interaction": null,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Age group",
+   "subgroup": "Adult",
+   "studies": 2,
+   "participants": 116,
+   "effect_measure": "risk ratio",
+   "estimate": 1.16,
+   "lower": 0.76,
+   "upper": 1.77,
+   "i2_percent": 86.14,
+   "p_interaction": 0.865,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Age group",
+   "subgroup": "Children",
+   "studies": 4,
+   "participants": 330,
+   "effect_measure": "risk ratio",
+   "estimate": 1.21,
+   "lower": 1.07,
+   "upper": 1.36,
+   "i2_percent": 0.0,
+   "p_interaction": null,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Probiotic composition",
+   "subgroup": "Mixed",
+   "studies": 3,
+   "participants": 184,
+   "effect_measure": "risk ratio",
+   "estimate": 1.15,
+   "lower": 0.9,
+   "upper": 1.47,
+   "i2_percent": 73.09,
+   "p_interaction": 0.644,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Probiotic composition",
+   "subgroup": "Single",
+   "studies": 3,
+   "participants": 262,
+   "effect_measure": "risk ratio",
+   "estimate": 1.23,
+   "lower": 1.07,
+   "upper": 1.42,
+   "i2_percent": 0.0,
+   "p_interaction": null,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Prebiotic composition",
+   "subgroup": "Inulin-only",
+   "studies": 4,
+   "participants": 330,
+   "effect_measure": "risk ratio",
+   "estimate": 1.21,
+   "lower": 1.07,
+   "upper": 1.36,
+   "i2_percent": 0.0,
+   "p_interaction": 0.865,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Prebiotic composition",
+   "subgroup": "Other",
+   "studies": 2,
+   "participants": 116,
+   "effect_measure": "risk ratio",
+   "estimate": 1.16,
+   "lower": 0.76,
+   "upper": 1.77,
+   "i2_percent": 86.14,
+   "p_interaction": null,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Synbiotic duration",
+   "subgroup": "1 wk",
+   "studies": 2,
+   "participants": 161,
+   "effect_measure": "risk ratio",
+   "estimate": 1.17,
+   "lower": 1.0,
+   "upper": 1.38,
+   "i2_percent": 0.0,
+   "p_interaction": 0.893,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Synbiotic duration",
+   "subgroup": "≥2 wks",
+   "studies": 4,
+   "participants": 285,
+   "effect_measure": "risk ratio",
+   "estimate": 1.2,
+   "lower": 0.98,
+   "upper": 1.45,
+   "i2_percent": 64.26,
+   "p_interaction": null,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Eradication regimen",
+   "subgroup": "Quadruple therapy",
+   "studies": 2,
+   "participants": 116,
+   "effect_measure": "risk ratio",
+   "estimate": 1.16,
+   "lower": 0.76,
+   "upper": 1.77,
+   "i2_percent": 86.14,
+   "p_interaction": 0.865,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "itt_eradication",
+   "category": "Eradication regimen",
+   "subgroup": "Triple therapy",
+   "studies": 4,
+   "participants": 330,
+   "effect_measure": "risk ratio",
+   "estimate": 1.21,
+   "lower": 1.07,
+   "upper": 1.36,
+   "i2_percent": 0.0,
+   "p_interaction": null,
+   "location": "Article, Table 2"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Publication period",
+   "subgroup": "2005–2015",
+   "studies": 2,
+   "participants": 150,
+   "effect_measure": "risk ratio",
+   "estimate": 1.1,
+   "lower": 0.95,
+   "upper": 1.27,
+   "i2_percent": 0.0,
+   "p_interaction": 0.67,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Publication period",
+   "subgroup": "2016–2024",
+   "studies": 4,
+   "participants": 266,
+   "effect_measure": "risk ratio",
+   "estimate": 1.05,
+   "lower": 0.9,
+   "upper": 1.23,
+   "i2_percent": 64.58,
+   "p_interaction": null,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Age group",
+   "subgroup": "Adult",
+   "studies": 2,
+   "participants": 102,
+   "effect_measure": "risk ratio",
+   "estimate": 0.93,
+   "lower": 0.85,
+   "upper": 1.03,
+   "i2_percent": 0.0,
+   "p_interaction": 0.004,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Age group",
+   "subgroup": "Children",
+   "studies": 4,
+   "participants": 314,
+   "effect_measure": "risk ratio",
+   "estimate": 1.15,
+   "lower": 1.03,
+   "upper": 1.29,
+   "i2_percent": 0.0,
+   "p_interaction": null,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Probiotic composition",
+   "subgroup": "Mixed",
+   "studies": 3,
+   "participants": 170,
+   "effect_measure": "risk ratio",
+   "estimate": 0.97,
+   "lower": 0.88,
+   "upper": 1.08,
+   "i2_percent": 21.67,
+   "p_interaction": 0.04,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Probiotic composition",
+   "subgroup": "Single",
+   "studies": 3,
+   "participants": 246,
+   "effect_measure": "risk ratio",
+   "estimate": 1.16,
+   "lower": 1.02,
+   "upper": 1.31,
+   "i2_percent": 0.0,
+   "p_interaction": null,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Prebiotic composition",
+   "subgroup": "Inulin-only",
+   "studies": 4,
+   "participants": 314,
+   "effect_measure": "risk ratio",
+   "estimate": 1.15,
+   "lower": 1.03,
+   "upper": 1.29,
+   "i2_percent": 0.0,
+   "p_interaction": 0.004,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Prebiotic composition",
+   "subgroup": "Other",
+   "studies": 2,
+   "participants": 102,
+   "effect_measure": "risk ratio",
+   "estimate": 0.93,
+   "lower": 0.85,
+   "upper": 1.03,
+   "i2_percent": 0.0,
+   "p_interaction": null,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Synbiotic duration",
+   "subgroup": "1 wk",
+   "studies": 2,
+   "participants": 150,
+   "effect_measure": "risk ratio",
+   "estimate": 1.1,
+   "lower": 0.95,
+   "upper": 1.27,
+   "i2_percent": 0.0,
+   "p_interaction": 0.67,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Synbiotic duration",
+   "subgroup": "≥2 wks",
+   "studies": 4,
+   "participants": 266,
+   "effect_measure": "risk ratio",
+   "estimate": 1.05,
+   "lower": 0.9,
+   "upper": 1.23,
+   "i2_percent": 64.58,
+   "p_interaction": null,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Eradication regimen",
+   "subgroup": "Quadruple therapy",
+   "studies": 2,
+   "participants": 102,
+   "effect_measure": "risk ratio",
+   "estimate": 0.93,
+   "lower": 0.85,
+   "upper": 1.03,
+   "i2_percent": 0.0,
+   "p_interaction": 0.004,
+   "location": "Article, Table 3"
+  },
+  {
+   "synthesis": "pp_eradication",
+   "category": "Eradication regimen",
+   "subgroup": "Triple therapy",
+   "studies": 4,
+   "participants": 314,
+   "effect_measure": "risk ratio",
+   "estimate": 1.15,
+   "lower": 1.03,
+   "upper": 1.29,
+   "i2_percent": 0.0,
+   "p_interaction": null,
+   "location": "Article, Table 3"
+  }
+ ]
+}

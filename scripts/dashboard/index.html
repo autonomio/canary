@@ -1350,6 +1350,7 @@
         selected: null,
         tab: "overview",
         research: {},
+        assessments: {},
         errors: {},
         loading: {},
         refreshQueued: {},
@@ -2038,6 +2039,7 @@
           const d = await api(`/api/runs/${encodeURIComponent(key)}/bundle`);
           S.research[key] = {...(d.research || {}), compiled_bundle:d.bundle, protocol_available:d.protocol_available};
           delete S.errors[key];
+          if (d.bundle?.id) loadAssessments(key);
           if (S.selected === key) renderDetail();
           renderLibrary();
         } catch (e) {
@@ -2050,6 +2052,14 @@
             await loadResearch(key);
           }
         }
+      }
+      async function loadAssessments(key) {
+        try {
+          S.assessments[key] = await api(`/api/runs/${encodeURIComponent(key)}/assessments`);
+        } catch (e) {
+          S.assessments[key] = {error: e.message};
+        }
+        if (S.selected === key) renderDetail();
       }
       function bundleEncodingHtml(b) {
         const e=b.encoding;
@@ -2552,6 +2562,7 @@
         const sig = JSON.stringify([
           r,
           d,
+          S.assessments[key],
           S.tab,
           S.errors[key],
           S.tab === "issue"
@@ -3939,30 +3950,57 @@
     const change=c=>`<li class="edition-change"><p class="edition-change-title">${c.study_result_id!=null ? esc(c.study_result_id) : c.synthesis_id!=null ? `Synthesis ${esc(c.synthesis_id)}` : `Study ${esc(c.study_id)}`} · ${c.added ? 'added' : c.removed ? 'removed' : esc((c.fields || []).map(label).join(', '))}</p>${diff(c)}${used(c)}</li>`;
     return editions.length>1 ? `<details data-detail="study-editions"><summary>Editions and changes · ${esc(editions.length)} versions, last changed ${esc(when(current.recorded_at))}</summary>${editions.slice().reverse().map(e=>`<section class="study-edition"><h4>Version ${esc(e.number)} · <code>${esc(String(e.sha256 || '').slice(0,12))}</code> <span class="hint">${esc(when(e.recorded_at))}</span></h4>${(e.changes || []).length ? `<ul class="edition-changes">${e.changes.map(change).join('')}</ul>` : `<p class="hint">${e.number===1 ? 'First recorded edition.' : 'No result or study count changed.'}</p>`}<details><summary>Values in this version</summary><pre class="search-query">${esc(JSON.stringify({results:e.results,studies:e.studies,...(e.syntheses ? {syntheses:e.syntheses} : {})},null,2))}</pre></details></section>`).join('')}</details>` : `<p class="hint">Saved ${esc(when(current.recorded_at))}, unchanged since</p>`;
   }
+  function unheldReportHtml(r) {
+    const looked=(r.looked || []).map(x=>`Canary looked at ${esc(x.where || 'an unrecorded source')} on ${esc(x.when || 'an unrecorded date')}: ${esc(x.found || 'no finding recorded')}.`).join(' ') || (r.attempted_at ? `Canary tried to retrieve it on ${esc(r.attempted_at)}; where it looked was not recorded.` : 'Where and when Canary looked was not recorded.');
+    return `<p>${esc(r.reference_id)} · <strong>${esc(r.status)}</strong></p><p class="hint">${esc(r.reason || 'No reason recorded')}. ${looked} Read by ${esc(r.read_by)}, not by Canary.</p>`;
+  }
+  function biasJudgedHtml(part,label) {
+    const algorithm=part.algorithm && part.algorithm.differs ? `<p class="hint" data-qa="rob2-differs">RoB 2 algorithm from the recorded answers: ${esc(part.algorithm.judgement.text)}. The recorded judgement stands.</p>` : '';
+    const reasons=(part.reasons || []).map(r=>`<p>${esc(r.text)} <span class="hint">${esc(r.location)}${r.source ? ` · from the ${esc(r.source)}` : ''}</span></p>`).join('') || `<p class="muted" data-qa="no-reason">${esc(part.reason_text)}</p>`;
+    const cited=(part.evidence || []).map(x=>`${esc(x.document)}, ${esc(x.location)}`).join('; ') || '<span class="muted">None recorded</span>';
+    return `<tr><td>${esc(label)}</td><td>${esc(part.judgement.text)}${algorithm}</td><td>${reasons}</td><td>${cited}</td></tr>`;
+  }
+  function biasEntryHtml(e) {
+    const result=e.result ? [e.result.outcome, e.result.study_result_id ? `result ${e.result.study_result_id}` : null, e.result.description].filter(Boolean).join(' · ') : 'Whole study';
+    const evidence=(e.evidence || []).map(x=>`${esc(x.document)}, ${esc(x.location)}`).join('; ');
+    const questions=d=>(d.questions || []).length ? `<details><summary>Signalling questions (${d.questions.length})</summary><ul>${d.questions.map(q=>`<li>${esc(q.id)} ${esc(q.text)} · <strong>${esc(q.answer.text)}</strong>${(q.evidence || []).length ? ` <span class="hint">${q.evidence.map(x=>`${esc(x.document)}, ${esc(x.location)}`).join('; ')}</span>` : ''}</li>`).join('')}</ul></details>` : '';
+    return `<div class="bias-assessment" data-qa="bias-${esc(e.entry_id)}"><p><strong>${esc(e.method.name)} ${esc(e.method.version)}</strong> · ${esc(e.level==='result' ? 'result' : 'study')} · ${esc(result)} · <span class="${e.status==='proposed' ? 'notice' : 'hint'}">${esc(e.standing)}</span></p>${e.proposer ? `<p class="hint" data-qa="proposer">Proposed by ${esc(e.proposer)}</p>` : ''}<p class="hint">Affects ${esc((e.outcomes || []).join(', '))}${e.effect ? ` · effect of ${esc(e.effect)}` : ''} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p><table class="bias-table"><thead><tr><th>Domain</th><th>Judgement</th><th>Reasons</th><th>Evidence</th></tr></thead><tbody>${e.domains.map(d=>biasJudgedHtml(d,`${d.id} ${d.name}`)).join('')}${e.overall ? biasJudgedHtml(e.overall,`Overall · ${e.overall.rule.name} (version ${e.overall.rule.version})`) : ''}</tbody></table>${e.domains.map(questions).join('')}<p class="hint">Evidence: ${evidence}</p>${(e.method_changes || []).length ? `<p class="hint">Changes to the method: ${esc(e.method_changes.join('; '))}</p>` : ''}${e.resolution ? `<p>Resolves ${esc(e.resolution.resolves.join(', '))}: ${esc(e.resolution.how)}</p>` : ''}<p class="hint">${esc(e.reason)}</p></div>`;
+  }
+  function biasHtml(found) {
+    if(!found) return '<span class="muted">Assessments are loading</span>';
+    if(!found.assessments.length) return '<span class="muted">No risk-of-bias assessment recorded</span>';
+    return found.assessments.map(a=>`${a.dispute ? `<p role="alert">${esc(a.dispute)}</p>` : ''}${(a.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(a.binding || []).map(x=>['unknown_result','other_study'].includes(x.kind) ? `<p role="alert">${esc(x.text)}</p>` : `<p class="hint">${esc(x.text)}</p>`).join('')}${(a.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(a.dependents_to_recheck.map(x=>`${x.kind} ${x.id}`).join(', '))}: they were written before this assessment changed or while it is disputed.</p>` : ''}${a.current.map(biasEntryHtml).join('')}${a.proposals.map(biasEntryHtml).join('')}${a.earlier.length ? `<details><summary>Earlier entries (${a.earlier.length})</summary>${a.earlier.map(biasEntryHtml).join('')}</details>` : ''}`).join('') + '<p class="hint">The auditor\u2019s uncertainty grade for each claim is a separate judgement and does not change these assessments.</p>';
+  }
   function studyTableHtml(g) {
     if(!Array.isArray(g?.studies)) return '';
+    const assessed=S.assessments[S.selected], byStudy=Object.fromEntries((assessed?.studies || []).map(x=>[x.study_id,x]));
     const studies=g.studies, summary=g.study_summary || {}, issues=(g.binding_issues || []).filter(i=>i.section==='studies');
     const sources=ids=>(Array.isArray(ids) ? ids : []).filter(id=>(g.passages || []).some(p=>p.id===id)).map((id,i)=>qaButton('data-qa-passage',id,`Source ${i+1}`)).join(' ');
     const cell=f=>f?.value!=null && f.value!=='' ? `<p>${esc(f.value)}</p><div class="source-actions">${sources(f.paragraph_ids)}</div>` : '<span class="muted">Not reported</span>';
     const totals=(summary.subjects || []).map(x=>`<div class="study-total"><p>${x.total==null ? `Total ${esc(x.subject)} unknown` : `${esc(fmt(x.total))} ${esc(x.subject)}`} <span class="hint">across ${esc(x.studies)} ${x.studies===1 ? 'study' : 'studies'}</span></p>${(x.reasons || []).length ? `<details data-detail="study-total-${esc(x.subject)}"><summary>Why the total is unknown (${x.reasons.length})</summary><ul>${x.reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></details>` : ''}</div>`).join('');
     const columns=[['design','Design'],['setting','Setting'],['population','Population'],['sample_size','Sample size'],['follow_up','Follow-up'],['funding','Funding']];
     const rows=studies.map(st=>{
-      const reports=(st.reports || []).map(r=>`<p>${esc(r.reference_id)} · ${esc(r.status)}</p><p class="hint">${esc(r.basis || '')}</p><div class="source-actions">${sources(r.passage_ids)}</div>`).join('');
+      const reading=byStudy[st.id], unheld=Object.fromEntries((reading?.reports || []).filter(r=>r.held===false).map(r=>[r.reference_id,r]));
+      const reports=(st.reports || []).map(r=>unheld[r.reference_id] ? `${unheldReportHtml(unheld[r.reference_id])}${r.basis ? `<p class="hint">${esc(r.basis)}</p>` : ''}` : `<p>${esc(r.reference_id)} · ${esc(r.status)}</p><p class="hint">${esc(r.basis || '')}</p><div class="source-actions">${sources(r.passage_ids)}</div>`).join('');
       const groups=(st.groups || []).map(x=>`<p>${esc(x.id)}</p>${x.description ? cell(x.description) : ''}${x.sample_size ? `<p class="hint">Sample size</p>${cell(x.sample_size)}` : ''}`).join('') || '<span class="muted">None recorded</span>';
       const variables=(st.planned_variables || []).map(v=>`<p>${esc(v.name)}</p>${cell(v.value)}`).join('') || '<span class="muted">None planned</span>';
       const shared=(st.shared_with || []).map(x=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}</div>`).join('') || '<span class="muted">None recorded</span>';
-      const flagged=issues.filter(i=>i.study_id===st.id), alerts=flagged.map(i=>`<p role="alert">${esc(studyIssueText(i))}</p>`).join('');
+      const replaced=new Set((reading?.status_replaces || []).map(i=>JSON.stringify(i)));
+      const flagged=issues.filter(i=>i.study_id===st.id && !replaced.has(JSON.stringify(i))), alerts=flagged.map(i=>`<p role="alert">${esc(studyIssueText(i))}</p>`).join('');
       const linked=(g.study_results || []).filter(x=>x.study_id===st.id), results=linked.map(x=>studyResultButton(x.id,'')).join(' ') || '<span class="muted">None recorded</span>';
-      const copies=(st.document_versions || []).map(v=>`${esc(v.reference_id)} <code>${esc((v.text_sha256 || 'unrecorded').slice(0,12))}</code>`).join(' · ');
+      const copies=(st.document_versions || []).filter(v=>!unheld[v.reference_id]).map(v=>`${esc(v.reference_id)} <code>${esc((v.text_sha256 || 'unrecorded').slice(0,12))}</code>`).join(' · ');
       const plural=(n,word)=>`${n} ${word}${n===1 ? '' : 's'}`, subjects=Number.isInteger(st.subject_count) ? `${fmt(st.subject_count)} ${st.subject || ''}` : `${st.subject || 'subjects'} not counted`;
-      const facts=[subjects,plural((st.reports || []).length,'report'),plural(linked.length,'result'),...(flagged.length ? [plural(flagged.length,'flag')] : [])];
-      return `<details class="study-record" data-detail="study-${esc(st.id)}"><summary>${esc(st.id)} · ${esc(st.citation || st.id)} <span class="hint">${facts.map(esc).join(' · ')}</span></summary>${alerts}${copies ? `<p class="hint">Read from ${copies}</p>` : ''}<dl class="study-fields"><dt>Reports</dt><dd>${reports || '<span class="muted">No reports recorded</span>'}</dd><dt>Subjects</dt><dd>${Number.isInteger(st.subject_count) ? `<p>${esc(fmt(st.subject_count))} ${esc(st.subject || '')}</p>` : `<span class="muted">Not counted</span>`}</dd>${columns.map(([k,label])=>`<dt>${label}</dt><dd>${cell(st.characteristics?.[k])}</dd>`).join('')}<dt>Groups</dt><dd>${groups}</dd><dt>Planned variables</dt><dd>${variables}</dd><dt>Shared with</dt><dd>${shared}</dd><dt>Results</dt><dd><div class="source-actions">${results}</div></dd></dl></details>`;
+      const overall=(reading?.assessments || []).flatMap(a=>a.current).map(e=>e.overall?.judgement.text).filter(Boolean);
+      const facts=[subjects,plural((st.reports || []).length,'report'),plural(linked.length,'result'),...(Object.keys(unheld).length ? ['No text held by Canary'] : []),...(overall.length ? [`risk of bias ${overall.join(' / ').toLowerCase()}`] : []),...(flagged.length ? [plural(flagged.length,'flag')] : [])];
+      return `<details class="study-record" data-detail="study-${esc(st.id)}"><summary>${esc(st.id)} · ${esc(st.citation || st.id)} <span class="hint">${facts.map(esc).join(' · ')}</span></summary>${alerts}${copies ? `<p class="hint">Read from ${copies}</p>` : ''}<dl class="study-fields"><dt>Reports</dt><dd>${reports || '<span class="muted">No reports recorded</span>'}</dd><dt>Subjects</dt><dd>${Number.isInteger(st.subject_count) ? `<p>${esc(fmt(st.subject_count))} ${esc(st.subject || '')}</p>` : `<span class="muted">Not counted</span>`}</dd>${columns.map(([k,label])=>`<dt>${label}</dt><dd>${cell(st.characteristics?.[k])}</dd>`).join('')}<dt>Groups</dt><dd>${groups}</dd><dt>Planned variables</dt><dd>${variables}</dd><dt>Shared with</dt><dd>${shared}</dd><dt>Results</dt><dd>${reading?.canary_reading_note ? `<p class="muted">${esc(reading.canary_reading_note)}</p>` : ''}<div class="source-actions">${results}</div></dd><dt>Risk of bias</dt><dd>${assessed?.error ? `<p role="alert">${esc(assessed.error)}</p>` : biasHtml(assessed ? reading || {assessments:[]} : null)}</dd></dl></details>`;
     }).join('');
     const rowIds=new Set(studies.map(st=>st.id)), loose=issues.filter(i=>!rowIds.has(i.study_id));
     const callout=(title,found)=>found.length ? `<div class="study-callout" role="alert"><p>${title} (${found.length})</p><ul>${found.map(i=>`<li>${esc(studyIssueText(i))}</li>`).join('')}</ul></div>` : '';
     const unassigned=callout('Claims not revised after a result they use changed',loose.filter(i=>i.kind==='claim_uses_changed_value'))+callout('Study table issues',loose.filter(i=>i.kind!=='claim_uses_changed_value'));
+    const strays=(assessed?.unattached || []).length ? `<div class="study-callout" role="alert"><p>Assessments of studies not in the table (${assessed.unattached.length})</p>${assessed.unattached.map(a=>`<p>${esc(a.study_id)}</p>${biasHtml({assessments:[a]})}`).join('')}</div>` : '';
+    const unreadable=(assessed?.unreadable || []).length ? `<div class="study-callout" role="alert"><p>Assessments that could not be read (${assessed.unreadable.length})</p><ul>${assessed.unreadable.map(u=>`<li>Entry ${esc(u.entry_id)} · ${esc(u.subject_id)}: ${esc(u.problem)}</li>`).join('')}</ul></div>` : '';
     const orphans=(g.study_results || []).filter(x=>x.study_id!=null && !rowIds.has(x.study_id)).map(x=>studyResultButton(x.id,'')).join(' ');
-    return `<details class="coverage" data-detail="study-table"><summary>Studies · ${esc(summary.studies ?? studies.length)} from ${esc(summary.reports ?? 0)} reports</summary><p class="hint">Model-recorded study identity and characteristics.</p>${totals ? `<div class="study-overview">${totals}</div>` : ''}${unassigned}${orphans ? `<p>Results naming an unrecorded study</p><div class="source-actions">${orphans}</div>` : ''}<div class="study-records">${rows}</div><div class="study-history">${studyEditionsHtml(g)}</div></details>`;
+    return `<details class="coverage" data-detail="study-table"><summary>Studies · ${esc(summary.studies ?? studies.length)} from ${esc(summary.reports ?? 0)} reports</summary><p class="hint">Model-recorded study identity and characteristics.</p>${totals ? `<div class="study-overview">${totals}</div>` : ''}${unassigned}${strays}${unreadable}${orphans ? `<p>Results naming an unrecorded study</p><div class="source-actions">${orphans}</div>` : ''}<div class="study-records">${rows}</div><div class="study-history">${studyEditionsHtml(g)}</div></details>`;
   }
   function synthesisIssueText(i) {
     return ({duplicate_synthesis_id:()=>`Synthesis ${i.synthesis_id} is recorded more than once.`,

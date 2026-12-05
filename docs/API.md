@@ -179,6 +179,109 @@ shown above. The corresponding MCP tools are `canary_review_edition` and
 `canary_record_review_decision`. For the original research and audit rounds,
 use `GET /api/runs/{key}/revisions/{round}/{kind}`.
 
+## Risk-of-bias assessments
+
+A risk-of-bias assessment is a review decision whose subject ID begins with `bias:` and
+which carries an `assessment` object: the judgement of whether a flaw in a study could have
+distorted its result, with the method, the answers and the evidence behind it. It lives in the
+same decision history as every other review decision, so it has editions, corrections,
+independent entries and checks in the same way.
+
+The subject ID names what was judged. Every bias decision gives it in `subject_id`, a correction
+included; the inherited subject described under [Review decisions](#review-decisions) is not used
+for assessments.
+
+| Subject ID | What it judges |
+| --- | --- |
+| `bias:S1` | The whole study S1 |
+| `bias:S1/result:R4` | Result R4 of study S1, by its study result ID |
+| `bias:S1/result:h_pylori_eradication_itt` | A result named by its outcome, when Canary holds no extraction of it |
+| `bias:S1/result:R4/domain:D3` | One domain of that result, without an overall judgement |
+
+The `assessment` object records:
+
+- `method`: the tool's name, version and reference, such as RoB 2, version 2019.
+- `level`: `study` or `result`, with `result` giving the outcome and, when Canary extracted it,
+  the study result ID. `outcomes` lists the outcomes the judgement affects.
+- `effect`: the effect assessed, such as assignment to intervention.
+- `domains`: each domain's questions and answers, its judgement, its reasons and its evidence.
+  A reason names its source: the study, the review or the assessor.
+- `overall`: the overall judgement, the versioned rule that produced it, and its reasons.
+- `method_changes`: any change to the method, in the assessors' words.
+- `evidence`: where the judgement can be checked, by document and location.
+- `resolution`: for an entry that settles a disagreement, the entries it settles and how.
+- `basis`: the study table edition the assessment was made against.
+
+The decision's `judgement` is the overall judgement, or the domain's judgement for a domain
+subject. Software may propose an assessment, with status `proposed`, `proposed_by` naming the
+software, model version and prompt reference, and `decided_by` null. Software cannot decide
+one: a person decides it by recording an entry that replaces the proposal. A second person's
+check is its own entry, which replaces the decided one and names the checker in `checked_by`.
+Canary has no step in which its research or audit model drafts or decides an assessment.
+
+To read every assessment beside its study, run `canary assessments RUN_KEY`, call
+`GET /api/runs/{key}/assessments` or use the MCP tool `canary_review_assessments`. For each
+study the response gives:
+
+- whether Canary read a text of each report. A report counts as read when the study table records
+  a kept copy of it, or when an anchored passage comes from it, which still holds after a retained
+  run keeps only excerpts; `retained` says which. A reference with metadata alone does not count,
+  and a study with no report known to be read or unheld reads `unknown`. A report Canary holds no text of shows
+  **No text held by Canary**, the reason, where Canary looked and when, and who read it instead.
+  Canary's own extraction and passages are unavailable for that study; the assessments people
+  recorded still show, attributed to them.
+  `status_replaces` lists the study-table issues this status covers, such as the report not
+  being a saved source or citing no passage, so the study is not shown with a defect.
+- the current assessments, open proposals and earlier entries for each subject. Every
+  proposal reads **proposed, not checked** and never counts as the review's assessment.
+  `counts_as_review_assessment` is true only for an accepted or modified entry a person decided.
+  `proposer` names whoever proposed the entry, software with its model and prompt or a person.
+  `second_person_check` is true only for an entry that replaces an earlier one and whose checker
+  is a person other than the decider; otherwise `standing` says why a recorded check is not counted.
+  A proposal replaced by any later entry is closed, and a proposal never counts as checked.
+- each judgement's reasons, or "No reason given by the review authors" when the review authors
+  recorded none. Canary never writes a reason for them.
+- for a RoB 2 assessment whose `effect` names the effect of assignment, the judgement the RoB 2 algorithm reaches
+  from the recorded answers, beside each domain and the overall judgement, with `differs` true
+  where the two disagree. The recorded judgement stands. Only the domain's own signalling questions
+  are read. Combined answers such as `Y/PY` count only when every reading leads to the same
+  judgement. With no effect recorded, or another effect, no algorithmic judgement is shown.
+- disputes: current entries that disagree on any domain or overall, until a standing accepted or
+  modified entry whose `resolution` names them settles them. A rejected or replaced resolution
+  settles nothing.
+- `binding`: how a result-level assessment's result was found in the study table. A result
+  named by `study_result_id` must belong to the assessed study in the assessment's edition, and a
+  later move to another study shows in `look_again`; an outcome is matched against
+  the study's results in every saved edition, so added and removed results count. Each note has
+  a `kind`: `unknown_result` or `other_study` for a result the table does not give to this study,
+  `no_result` when no result of the study has the outcome, and `several_results` when the outcome
+  matches more than one. The assessment is shown either way.
+- `look_again`: study table editions that changed the study, one of the assessment's results, or
+  for a whole-study assessment any result of the study, after the assessment's edition. When an assessment's content changes, or its current entries
+  disagree, `dependents_to_recheck` names the claims and syntheses that use the assessed result,
+  or any of the study's results for a whole-study assessment. Canary flags them and changes
+  nothing itself.
+
+`unattached` lists assessments of a study that is not in the study table, and `unreadable` lists
+any `bias:` entry that cannot be read as an assessment, with the reason. Both are shown in the
+dashboard and the HTML report; neither stops the other assessments from being read. Replacing an
+entry with the same assessment, such as a second person's check against a later edition, flags
+nothing downstream.
+
+The decision schema states the same rules as the endpoint: a `bias:` subject needs `subject_id`
+and an `assessment`, and an `assessment` needs a `bias:` subject. A result-level assessment's
+subject names its result, as `bias:STUDY/result:RESULT`; a study-level one does not.
+
+The auditor's uncertainty grade for a claim is a separate judgement. Changing it leaves every
+assessment and its links intact, and no assessment is derived from it.
+
+The PRISMA checklist answers items 11 and 18, and adds the overall judgements to the abstract's
+limitations, from decided assessments only. The abstract counts each assessed result once and names
+results whose current assessments disagree. The HTML report shows each study's assessments with
+their proposer, each domain's evidence, the signalling answers and their evidence, the overall
+rule with its version, the notices above, earlier entries in a collapsible history, and the status
+of its reports with where and when Canary looked. Assessments are not part of the Resolvent export.
+
 ## Findings and exact source reconstruction
 
 `research.answer` is the researcher-facing graph. Follow these IDs:
@@ -513,7 +616,7 @@ is unknown. Older exports may contain the legacy field alone.
 extracted data and assessed bias, and whether anyone tried to confirm missing data with
 study authors. To record a person's part in one of these steps, submit a review decision
 whose subject ID names the step and the item: `screening:W123`, `full-report:W123`,
-`extraction:S1`, `bias:S1` or `author-contact:S1`. The appendix lists every decision
+`extraction:S1`, `bias:S1` ([with its assessment](#risk-of-bias-assessments)) or `author-contact:S1`. The appendix lists every decision
 for that subject with who proposed, decided and checked it. Two reviewers who decide
 the same subject independently keep separate entries. A decision that settles their
 disagreement replaces one of them, and the appendix notes current decisions that

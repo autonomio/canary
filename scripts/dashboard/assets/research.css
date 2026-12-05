@@ -586,6 +586,10 @@ th, td { padding: 8px; }
 .study-fields dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .study-fields dd p { margin: 0; }
 .study-fields .source-actions { margin: 3px 0 0; gap: 4px 12px; }
+.bias-assessment { margin: 0 0 14px; }
+.bias-table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 14px; }
+.bias-table td:first-child { width: 34%; }
+.bias-table th, .bias-table td { text-align: left; vertical-align: top; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line, #ddd); }
 .study-fields .text-action, .study-fields .hint { font-size: 13px; }
 .study-overview { display: grid; gap: 6px; margin: 12px 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--paper); color: var(--ink); }
 .study-overview p { margin: 0; }
