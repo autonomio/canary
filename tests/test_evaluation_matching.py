@@ -1,6 +1,8 @@
 import json
+import subprocess
 
 import jsonschema
+import pytest
 
 from canary import evaluation_matching as matching
 
@@ -76,3 +78,23 @@ def test_each_screen_all_synthesis_gets_one_pairing_to_a_known_coverage_guided_s
     silent = matching.judge_syntheses('Held_2021', using[:1], guided, {'model': 'm', 'effort': 'high'}, lambda *_: {'pairings': []})
     assert silent['pairings'] == [{'synthesis_id': 'S1', 'coverage_synthesis_id': None, 'orientation': 'unclear', 'direction': 'unclear',
                                    'reason': 'The model returned no pairing for this synthesis.'}]
+
+
+def test_an_answer_that_is_not_an_object_leaves_every_record_without_a_pairing():
+    for answer in ([], 'pairings', {'pairings': 'none'}):
+        judged = matching.judge(matching.requests(UNMATCHED[:1], RESULTS), {'model': 'm', 'effort': 'high'}, lambda *_: answer)
+        assert [p['study_result_id'] for p in judged['pairings']] == [None]
+        silent = matching.judge_syntheses('Held_2021', [{'id': 'S1', 'outcome': 'Recall', 'comparison': None, 'method': None,
+                                                          'effect_measure': None, 'direction': None}], [],
+                                          {'model': 'm', 'effort': 'high'}, lambda *_: answer)
+        assert silent['pairings'][0]['coverage_synthesis_id'] is None
+
+
+def test_a_pairing_session_that_runs_out_of_time_is_a_scoring_error(monkeypatch, tmp_path):
+    monkeypatch.setenv('CANARY_CODEX_EXECUTABLE', str(tmp_path / 'codex'))
+
+    def slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], kwargs['timeout'])
+    monkeypatch.setattr(matching.subprocess, 'run', slow)
+    with pytest.raises(ValueError, match='did not finish within 1800 seconds'):
+        matching.codex('prompt', matching.SCHEMA, {'model': 'm', 'effort': 'high'})

@@ -150,6 +150,8 @@ def freeze(folder: str | Path, purpose: str, reviews: list[str], roots: dict[str
         raise ValueError('Each search end date needs the source it was taken from')
     sample = None
     if extraction_sample is not None:
+        if not isinstance(extraction_sample, dict):
+            raise ValueError('An extraction sample needs a positive whole-number size and a whole-number seed')
         size, seed = extraction_sample.get('size'), extraction_sample.get('seed')
         if set(extraction_sample) != {'size', 'seed'} or any(type(v) is not int for v in (size, seed)) or size < 1:
             raise ValueError('An extraction sample needs a positive whole-number size and a whole-number seed')

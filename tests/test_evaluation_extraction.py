@@ -244,6 +244,6 @@ def test_a_frozen_sample_limits_scoring_to_the_articles_drawn(frozen, tmp_path):
     assert kept and {r['paper'] for r in kept} == set(drawn)
     scored = extraction.score(folder, roots, [], papers_read=drawn)
     assert (scored['papers'], scored['reference_records'], scored['not_read']) == (drawn, len(kept), 0)
-    for wrong in ({'size': 5, 'seed': 7}, {'size': 0, 'seed': 7}, {'size': 2}, {'size': 2.0, 'seed': 7}, {'size': True, 'seed': 7}):
+    for wrong in ({'size': 5, 'seed': 7}, {'size': 0, 'seed': 7}, {'size': 2}, {'size': 2.0, 'seed': 7}, {'size': True, 'seed': 7}, [5, 7]):
         with pytest.raises(ValueError, match='sample'):
             evaluation.freeze(tmp_path / 'wrong', 'reported', ['Held_2021'], roots, extraction_sample=wrong, now=NOW)

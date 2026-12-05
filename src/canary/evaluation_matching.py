@@ -26,6 +26,7 @@ SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['pairing
                                               'comparator_group_id': {'type': ['string', 'null']},
                                               'reason': {'type': 'string'}}}}}}
 Runner = Callable[[str, dict, dict], dict]
+TIMEOUT = 1800
 
 
 def requests(unmatched: list[dict], results: list[dict]) -> list[dict]:
@@ -56,10 +57,18 @@ def codex(prompt: str, schema: dict, matcher: dict) -> dict:
         shape.write_text(json.dumps(schema), encoding='utf-8')
         command = command_line(executable, matcher['model'], matcher['effort'], folder, shape, output,
                                writable_output_directory=output.parent)
-        finished = subprocess.run(command, input=prompt, text=True, cwd=folder, capture_output=True, timeout=1800)
+        try:
+            finished = subprocess.run(command, input=prompt, text=True, cwd=folder, capture_output=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError(f'Name pairing did not finish within {TIMEOUT} seconds') from error
         if finished.returncode or not output.is_file():
             raise ValueError(f'Name pairing failed: {(finished.stderr or finished.stdout).strip()[-500:]}')
         return json.loads(output.read_text(encoding='utf-8'))
+
+
+def _pairings(answer: object) -> list:
+    pairings = answer.get('pairings') if isinstance(answer, dict) else None
+    return pairings if isinstance(pairings, list) else []
 
 
 def judge(pending: list[dict], matcher: dict, runner: Runner | None = None) -> dict:
@@ -69,7 +78,7 @@ def judge(pending: list[dict], matcher: dict, runner: Runner | None = None) -> d
     for request in pending:
         asked = {str(r['reference_id']): r['reference_id'] for r in request['reference']}
         answered = {}
-        for pairing in runner(PROMPT + json.dumps(request, ensure_ascii=False, indent=1), SCHEMA, matcher).get('pairings', []):
+        for pairing in _pairings(runner(PROMPT + json.dumps(request, ensure_ascii=False, indent=1), SCHEMA, matcher)):
             if isinstance(pairing, dict) and str(pairing.get('reference_id')) in asked:
                 answered.setdefault(str(pairing['reference_id']), pairing)
         for key, reference_id in asked.items():
@@ -107,7 +116,7 @@ def judge_syntheses(review: str, using: list[dict], guided: list[dict], matcher:
     asked = {str(s['id']): s['id'] for s in using}
     known = {str(s['id']): s['id'] for s in guided}
     answered = {}
-    for pairing in runner(SYNTHESIS_PROMPT + json.dumps(request, ensure_ascii=False, indent=1), SYNTHESIS_SCHEMA, matcher).get('pairings', []):
+    for pairing in _pairings(runner(SYNTHESIS_PROMPT + json.dumps(request, ensure_ascii=False, indent=1), SYNTHESIS_SCHEMA, matcher)):
         if isinstance(pairing, dict) and str(pairing.get('synthesis_id')) in asked:
             answered.setdefault(str(pairing['synthesis_id']), pairing)
     pairings = []
