@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import random
 import re
+import unicodedata
 
 from .research_bundle import INPUT_FILES, file_hash
 from .research_spec import digest
@@ -92,7 +93,7 @@ def reference_files(manifest: dict) -> list[dict]:
 def normalised_label(text: str) -> str:
     """A published label's words in lower case joined by underscores, for matching; the published text is kept
     alongside it unchanged."""
-    return '_'.join(re.findall(r'[a-z0-9]+', text.lower()))
+    return '_'.join(re.findall(r'[^\W_]+', unicodedata.normalize('NFKC', text).casefold()))
 
 
 def shipped_labels(manifest: dict) -> dict:

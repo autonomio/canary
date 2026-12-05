@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TypedDict
 from urllib.parse import parse_qsl, urlsplit
 
+from .assessments import read_references
 from .methods_automation import EARLIER_RESEARCH_LABELS, ROLES, sessions
 from .methods_search import routes, searches, working_file
 from .record_flow import BOUNDS, Final, Flow, FullText, Ledger, flow, ledger, outcomes, unscreened_record, waiting
@@ -48,6 +49,7 @@ class _ProtocolRecord(TypedDict, total=False):
     disclosures: list[Disclosure]
     declaration: str
     planned: dict
+    read_by_canary: list[str]
 
 
 class Appendix(_ProtocolRecord):
@@ -939,6 +941,7 @@ FULL_REPORT = {'exclude': 'irrelevant', 'irrelevant': 'irrelevant', 'core': 'cor
 
 def _reread(appendix: Appendix, accounted: Ledger, by_subject: dict[str, list[dict]], replaced: dict[str, str],
             proposals: set[str]) -> None:
+    read = set(appendix.get('read_by_canary') or [])
     changed = False
     for record in accounted['records']:
         standing = [row for row in by_subject.get('full-report:' + record['id'], []) if row['id'] not in proposals
@@ -957,7 +960,7 @@ def _reread(appendix: Appendix, accounted: Ledger, by_subject: dict[str, list[di
             eligibility, reason, decided_by = roles[-1], standing[-1]['decision']['reason'], actors[-1]
         record['full_text'] = FullText(eligibility=eligibility, reason=reason, studies=saved.get('studies') or [],
                                        decided_by=decided_by, read_by=list(dict.fromkeys(actors)),
-                                       **({} if saved else {'read_by_canary': False}))
+                                       **({} if saved or record['id'] in read else {'read_by_canary': False}))
         changed = True
     if changed:
         accounted.update(outcomes(accounted['records']))
@@ -1242,6 +1245,7 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
     return dict(question=graph.get('question') or plan.get('question') or view.get('seed') or '',
                 protocol_versions=versions, searches=query_rows, planned=planned_searches(plan, progress),
                 records=accounted, reports=linked, studies=grouped, study_count=counted,
+                read_by_canary=sorted(read_references(graph)),
                 disclosed=declared(spec, versions) if workspace is not None else None, declaration=declaration,
                 sections=([dict(title='Limits of the saved record', entries=missing)] if missing else []) +
                          protocol_sections +

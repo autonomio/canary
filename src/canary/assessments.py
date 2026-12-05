@@ -266,6 +266,8 @@ def second_check(row: dict) -> str | None:
     """Why an entry's checker is not counted as a second person's check, or None when it is counted."""
     decision = row['decision']
     checker = decision.get('checked_by')
+    if decision.get('status') == 'proposed':
+        return 'not decided yet, so not checked'
     if (checker or {}).get('kind') != 'person':
         return 'not checked by a second person'
     if _same(checker, decision.get('decided_by')):
@@ -443,7 +445,9 @@ def _edition_changes(editions: list[dict], since: str | None, study: str, bound:
     found = []
     for edition in editions[numbers.index(since) + 1:]:
         for change in edition.get('changes') or []:
-            if change.get('study_id') == study or (bound and change.get('study_result_id') in bound):
+            owners = {(change.get(side) or {}).get('study_id') for side in ('before', 'after')}
+            if change.get('study_id') == study or (bound and change.get('study_result_id') in bound) or (
+                    bound is None and change.get('study_result_id') is not None and study in owners):
                 found.append(f"Study table edition {edition.get('number')} changed "
                              f"{'study ' + study if change.get('study_id') == study else 'result ' + str(change['study_result_id'])} "
                              f"({', '.join(change.get('fields') or []) or 'its record'}).")
@@ -457,24 +461,28 @@ def replaced(issue: dict, study: str, unheld: set[str]) -> bool:
         or (issue.get('kind') == 'missing_study_report' and issue.get('reference_id') in unheld))
 
 
-def _retained(reference: dict | None, read: set[str]) -> str | None:
-    """What Canary keeps of a report it read: the full text, or the excerpts left after compaction. None when nothing
-    records that Canary read a text of it."""
-    if reference is None:
-        return None
-    paper = reference.get('paper') if isinstance(reference.get('paper'), dict) else {}
-    extra = paper.get('extra') if isinstance(paper.get('extra'), dict) else {}
-    if extra.get('local_file'):
-        return 'full_text'
-    return 'excerpts_only' if reference.get('id') in read else None
+def read_references(graph: dict) -> dict[str, str]:
+    """Each report Canary read a text of, with what it keeps: the full text, or the excerpts left after compaction.
+    A kept file or an anchored passage from the report is the evidence; a reference with metadata alone is not."""
+    anchored = {p.get('source_id') for p in graph.get('passages') or [] if isinstance(p, dict) and p.get('anchored') is True}
+    found = {}
+    for reference in graph.get('references') or []:
+        if not isinstance(reference, dict) or not isinstance(reference.get('id'), str):
+            continue
+        paper = reference.get('paper') if isinstance(reference.get('paper'), dict) else {}
+        extra = paper.get('extra') if isinstance(paper.get('extra'), dict) else {}
+        if extra.get('local_file'):
+            found[reference['id']] = 'full_text'
+        elif reference['id'] in anchored:
+            found[reference['id']] = 'excerpts_only'
+    return found
 
 
-def _reading(study: dict, references: dict[str, dict], read: set[str], unheld: dict[str, dict],
-             issues: list[dict]) -> dict:
+def _reading(study: dict, read: dict[str, str], unheld: dict[str, dict], issues: list[dict]) -> dict:
     reports = []
     for report in study.get('reports') or []:
         identifier = report.get('reference_id')
-        retained = _retained(references.get(identifier), read)
+        retained = read.get(identifier)
         if retained:
             reports.append({'reference_id': identifier, 'held': True, 'read_by': 'Canary', 'retained': retained})
         elif identifier in unheld:
@@ -500,9 +508,8 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
     """Every recorded bias assessment beside its study, with proposals, disputes and inputs changed since."""
     studies = [s for s in graph.get('studies') or [] if isinstance(s, dict) and isinstance(s.get('id'), str)]
     results = {r['id']: r for r in graph.get('study_results') or [] if isinstance(r, dict) and isinstance(r.get('id'), str)}
-    references = {r['id']: r for r in graph.get('references') or [] if isinstance(r, dict) and isinstance(r.get('id'), str)}
     unheld = {r['id']: r for r in (ledger or {}).get('unheld') or [] if isinstance(r, dict)}
-    read = {p.get('source_id') for p in graph.get('passages') or [] if isinstance(p, dict) and p.get('anchored') is True}
+    read = read_references(graph)
     editions = [e for e in graph.get('study_table_editions') or [] if isinstance(e, dict)]
     known = _known(results, editions)
     issues = [i for i in graph.get('binding_issues') or [] if isinstance(i, dict) and i.get('section') == 'studies']
@@ -556,7 +563,7 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
     rows = []
     for study in studies:
         found = views.pop(study['id'], [])
-        rows.append({'study_id': study['id'], 'citation': study.get('citation'), **_reading(study, references, read, unheld, issues),
+        rows.append({'study_id': study['id'], 'citation': study.get('citation'), **_reading(study, read, unheld, issues),
                      'assessments': found, 'assessed': any(a['current'] for a in found)})
     return {'last_entry': last_entry, 'separate_from': 'The auditor\'s uncertainty grade for each claim is a separate '
                                                       'judgement, kept in the claim and never read from or written to '
@@ -657,8 +664,12 @@ def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
                 for d in [*e['domains'], *([dict(e['overall'], id='Overall')] if e['overall'] else [])]:
                     why = ' '.join(r['text'] for r in d['reasons']) or d['reason_text']
                     reasons.append(f"{study['study_id']} {d['id']} ({d['judgement']['text']}): {why}")
-    levels = [e['overall']['judgement']['text'] for e in decided if e['overall']]
+    settled = [found for s in reviewed['studies'] for found in s['assessments']
+               if not found['disputed'] and any(e['counts_as_review_assessment'] and e['overall'] for e in found['current'])]
+    levels = [next(e for e in found['current'] if e['counts_as_review_assessment'] and e['overall'])['overall']['judgement']['text']
+              for found in settled]
     summary = ', '.join(f"{levels.count(level)} {level.lower()}" for level in dict.fromkeys(levels))
+    open_disputes = [found['subject_id'] for s in reviewed['studies'] for found in s['assessments'] if found['disputed']]
     answers = {
         '11:1': ('complete', [passage('; '.join(tools), ids)]),
         '11:2': ('complete', [passage('\n'.join(domains), ids)]),
@@ -677,10 +688,23 @@ def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
                  else 'partial',
                  [passage('\n'.join(reasons), ids)]),
     }
-    if levels:
-        answers['abstract-9:1'] = ('partial', [passage(f"Risk of bias ({', '.join(sorted({e['method']['name'] for e in decided}))}), "
-                                                       f"overall: {summary} of {len(levels)} assessed results.", ids)])
+    if levels or open_disputes:
+        text = f"Risk of bias ({', '.join(sorted({e['method']['name'] for e in decided}))})"
+        text += f", overall: {summary} of {len(levels)} assessed results." if levels else '.'
+        if open_disputes:
+            text += (f" {len(open_disputes)} {'result has' if len(open_disputes) == 1 else 'results have'} disagreeing "
+                     f"assessments with no recorded resolution ({', '.join(open_disputes)}).")
+        answers['abstract-9:1'] = ('partial', [passage(text, ids)])
     return answers
+
+
+def result_label(result: dict | None) -> str:
+    """The assessed result as readers can tell it apart: its outcome, its ID and its recorded description."""
+    if result is None:
+        return 'whole study'
+    parts = [result['outcome'], f"result {result['study_result_id']}" if result['study_result_id'] else None,
+             result['description']]
+    return ' · '.join(part for part in parts if part)
 
 
 def html(reviewed: dict) -> list[str]:
@@ -695,7 +719,8 @@ def html(reviewed: dict) -> list[str]:
         algorithmic = part.get('algorithm')
         if algorithmic and algorithmic['differs']:
             line += f"RoB 2 algorithm from the recorded answers: {escape(algorithmic['judgement']['text'])}. The recorded judgement stands."
-        line += '</td><td>' + ('<br>'.join(escape(f"{r['text']} ({r['location']})") for r in part['reasons'])
+        line += '</td><td>' + ('<br>'.join(escape(f"{r['text']} ({r['location']}; from the {r['source']})")
+                                           for r in part['reasons'])
                                or escape(part['reason_text'] or '')) + '</td><td>' + where(part.get('evidence') or []) + '</td></tr>'
         return line
 
@@ -710,7 +735,7 @@ def html(reviewed: dict) -> list[str]:
     def entry(e: dict) -> list[str]:
         result = e['result']
         lines = [f"<h4>{escape(e['method']['name'])} {escape(e['method']['version'])} · "
-                 f"{escape(result['outcome'] if result else 'whole study')} · {escape(e['standing'])}</h4>"]
+                 f"{escape(result_label(result))} · {escape(e['standing'])}</h4>"]
         if e['proposer']:
             lines.append(f"<p>Proposed by {escape(e['proposer'])}.</p>")
         lines.append(f"<p>Affects {escape(', '.join(e['outcomes']))}"

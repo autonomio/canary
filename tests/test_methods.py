@@ -401,3 +401,16 @@ def test_the_appendix_says_who_grouped_each_synthesis_and_how_it_was_computed():
     assert "The version of Canary's pooling code was not recorded for this run." in unrecorded['Y1 · Pain']
     assert methods.synthesis_entries({}, None) == [methods.entry('Syntheses', 'No synthesis was recorded.')]
     assert methods.ROLES['research'] == 'Screening, extraction and grouping of studies into syntheses'
+
+
+def test_a_report_with_anchored_passages_is_not_marked_unread_when_people_decide_it():
+    from canary import methods
+    person = {'kind': 'person', 'name': 'A. Lee', 'role': 'reviewer', 'identity': 'self_declared'}
+    decision = {'judgement': 'include', 'status': 'accepted', 'reason': 'Included.', 'decided_by': person}
+    records = [dict(id=i, citation=i, retrieval=None, full_text=None) for i in ('W1', 'W2')]
+    accounted = {'records': records}
+    by_subject = {f'full-report:{i}': [{'id': f'e{i}', 'decision': decision}] for i in ('W1', 'W2')}
+    methods._reread({'read_by_canary': ['W2'], 'sections': []}, accounted, by_subject, {}, set())
+    assert records[0]['full_text']['read_by_canary'] is False
+    assert 'read_by_canary' not in records[1]['full_text']
+    assert [row['id'] for row in accounted['unheld']] == ['W1']

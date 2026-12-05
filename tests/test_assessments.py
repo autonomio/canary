@@ -629,3 +629,62 @@ def test_both_renderers_name_the_overall_rule_version_and_the_report_keeps_earli
     run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(view) + r''';
 assert.match(studyTableHtml(graph),/<td>Overall · Worst domain \(version 1\)<\/td>/);
 ''')
+
+
+def test_labels_keep_letters_from_any_script():
+    from canary.evaluation import normalised_label
+    assert normalised_label('Éclair') == 'éclair' != normalised_label('clair')
+    assert normalised_label('痛み (ITT)') == '痛み_itt'
+    assert normalised_label('H. pylori eradication (ITT)') == 'h_pylori_eradication_itt'
+
+
+def test_a_checked_proposal_is_not_a_second_check_and_software_cannot_decide_in_the_schema():
+    import jsonschema
+    from canary import review_decisions
+    proposal = dict(synthetic_decision(edition=None), status='proposed', proposed_by=SOFTWARE, decided_by=None,
+                    checked_by=CHECKER)
+    view = assessments.review({'studies': [{'id': 'S1', 'reports': []}]}, [entry('p1', proposal), entry('p2', proposal, 'p1')])
+    [open_proposal] = view['studies'][0]['assessments'][0]['proposals']
+    assert open_proposal['second_person_check'] is False and open_proposal['standing'] == 'proposed, not checked'
+    check = jsonschema.Draft202012Validator(review_decisions.schema())
+    assert not check.is_valid(dict(synthetic_decision(), decided_by=SOFTWARE))
+
+
+def test_a_whole_study_assessment_is_flagged_when_one_of_its_results_changes():
+    decision = synthetic_decision(edition='a')
+    decision['subject_id'] = 'bias:S1'
+    decision['assessment'].update(level='study', result=None)
+    graph = {'studies': [{'id': 'S1', 'reports': []}],
+             'study_table_editions': [{'number': 1, 'sha256': 'a', 'changes': []},
+                                      {'number': 2, 'sha256': 'b', 'changes': [
+                                          {'study_result_id': 'R7', 'added': True, 'fields': [], 'before': None,
+                                           'after': {'study_id': 'S1'}},
+                                          {'study_result_id': 'R8', 'fields': ['value'], 'before': {'study_id': 'S2'},
+                                           'after': {'study_id': 'S2'}}]}]}
+    [subject] = assessments.review(graph, [entry('e1', decision)])['studies'][0]['assessments']
+    assert subject['look_again'] == ['Study table edition 2 changed result R7 (its record).']
+
+
+def test_the_abstract_counts_each_result_once_and_names_open_disagreements():
+    graph = {'studies': [{'id': 'S1', 'reports': []}, {'id': 'S2', 'reports': []}]}
+    view = assessments.review(graph, [entry('e1', synthetic_decision(edition=None)),
+                                      entry('e2', synthetic_decision(edition=None, judgement='High')),
+                                      entry('e3', synthetic_decision(study='S2', result='R2', edition=None))])
+    text = assessments.checklist_answers(view)['abstract-9:1'][1][0]['text']
+    assert 'overall: 1 low of 1 assessed results.' in text
+    assert '1 result has disagreeing assessments with no recorded resolution (bias:S1/result:R1).' in text
+
+
+def test_reasons_name_their_source_and_headings_tell_results_apart(tmp_path):
+    decision = synthetic_decision(edition=None)
+    decision['assessment']['result']['description'] = 'at 12 weeks'
+    decision['assessment']['domains'][0]['reasons'] = [{'source': 'assessor', 'text': 'Sealed envelopes.', 'location': 'Methods'}]
+    graph = {'studies': [{'id': 'S1', 'reports': []}]}
+    view = assessments.review(graph, [entry('e1', decision)])
+    html = '\n'.join(assessments.html(view))
+    assert 'Sealed envelopes. (Methods; from the assessor)' in html and 'Pain · result R1 · at 12 weeks' in html
+    run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(view) + r''';
+const html=studyTableHtml(graph);
+assert.match(html,/Methods · from the assessor/);
+assert.match(html,/Pain · result R1 · at 12 weeks/);
+''')

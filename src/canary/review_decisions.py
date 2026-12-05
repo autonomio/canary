@@ -31,7 +31,9 @@ def schema() -> dict[str, Any]:
                              {'if': {'properties': {'subject_id': bias}, 'required': ['subject_id']},
                               'then': {'required': ['assessment'], 'properties': {'subject_id': named}}},
                              {'if': {'required': ['assessment']},
-                              'then': {'required': ['subject_id'], 'properties': {'subject_id': named}}}]})
+                              'then': {'required': ['subject_id'], 'properties': {'subject_id': named}}},
+                             {'if': {'required': ['assessment'], 'not': {'properties': {'status': {'const': 'proposed'}}}},
+                              'then': {'properties': {'decided_by': person}}}]})
     return result
 
 

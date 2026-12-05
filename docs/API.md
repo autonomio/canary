@@ -238,7 +238,7 @@ study the response gives:
   `proposer` names whoever proposed the entry, software with its model and prompt or a person.
   `second_person_check` is true only for an entry that replaces an earlier one and whose checker
   is a person other than the decider; otherwise `standing` says why a recorded check is not counted.
-  A proposal replaced by any later entry is closed.
+  A proposal replaced by any later entry is closed, and a proposal never counts as checked.
 - each judgement's reasons, or "No reason given by the review authors" when the review authors
   recorded none. Canary never writes a reason for them.
 - for a RoB 2 assessment whose `effect` names the effect of assignment, the judgement the RoB 2 algorithm reaches
@@ -256,8 +256,8 @@ study the response gives:
   a `kind`: `unknown_result` or `other_study` for a result the table does not give to this study,
   `no_result` when no result of the study has the outcome, and `several_results` when the outcome
   matches more than one. The assessment is shown either way.
-- `look_again`: study table editions that changed the study, or one of the assessment's results,
-  after the assessment's edition. When an assessment's content changes, or its current entries
+- `look_again`: study table editions that changed the study, one of the assessment's results, or
+  for a whole-study assessment any result of the study, after the assessment's edition. When an assessment's content changes, or its current entries
   disagree, `dependents_to_recheck` names the claims and syntheses that use the assessed result,
   or any of the study's results for a whole-study assessment. Canary flags them and changes
   nothing itself.
@@ -276,7 +276,8 @@ The auditor's uncertainty grade for a claim is a separate judgement. Changing it
 assessment and its links intact, and no assessment is derived from it.
 
 The PRISMA checklist answers items 11 and 18, and adds the overall judgements to the abstract's
-limitations, from decided assessments only. The HTML report shows each study's assessments with
+limitations, from decided assessments only. The abstract counts each assessed result once and names
+results whose current assessments disagree. The HTML report shows each study's assessments with
 their proposer, each domain's evidence, the signalling answers and their evidence, the overall
 rule with its version, the notices above, earlier entries in a collapsible history, and the status
 of its reports with where and when Canary looked. Assessments are not part of the Resolvent export.
