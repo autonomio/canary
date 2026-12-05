@@ -57,6 +57,10 @@ def current(payload, claim, check, *, original=None, audit=None):
             check.get('claim_snapshot_sha256') == claim_hash(payload, claim, audit=audit))
 
 
+def passage_issues(payload):
+    return (payload.get('mechanical_audit') or {}).get('passage_issues', {})
+
+
 def bind_premise_checks(payload, audit, pending, raw, *, passages=()):
     """Keep each valid independent judgment and bind it to its original claim and missing premises."""
     from .coverage_protocol import premise_audit_schema
@@ -66,6 +70,7 @@ def bind_premise_checks(payload, audit, pending, raw, *, passages=()):
     evidence = {row['id']: row for row in payload.get('evidence', [])}
     known_passages = {p['id'] for p in passages}
     known_passages.update(p for row in evidence.values() for p in row.get('passage_ids', []))
+    known_passages.difference_update(passage_issues(payload))
     checks = {row['claim_id']: row for row in audit['claim_checks']}
     bound, unbound = [], []
     for claim in payload.get('claims', []):
@@ -256,6 +261,10 @@ def bind(payload, raw, *, passages=()):
             'reason': 'No unique persisted independence assessment', 'reference_ids': [], 'passage_ids': [],
             'study_family_ids': [], 'family_basis': ''}
         refs, ids = check.get('reference_ids', []), check.get('passage_ids', [])
+        mismatched = passage_issues(payload).keys() & ids
+        if mismatched:
+            check.update(assessment='unknown', validation_issue='Independence cites mismatched passages: '
+                         + ', '.join(sorted(mismatched)))
         eligible = (check.get('assessment') in ('independent', 'same_study_family', 'unknown') and
             bool(check.get('reason', '').strip()) and bool(check.get('family_basis', '').strip()) and
             bool(refs) and bool(ids) and all(r in reviewed for r in refs) and

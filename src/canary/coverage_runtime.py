@@ -833,7 +833,7 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     for reference in catalog(workspace):
         validate_record(reference)
         references[reference['id']] = reference
-    passages, issues = {}, []
+    passages, issues, passage_issues, scoped = {}, [], {}, set()
     texts = {identifier: (workspace / reference["text_file"]).read_text(encoding="utf-8")
              for identifier, reference in references.items()}
     for path in (workspace / "passages").glob("*.jsonl"):
@@ -842,8 +842,14 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
             if reference is None:
                 issues.append("Passage lacks committed source: " + row["id"]); continue
             text = texts[row["reference_id"]]
-            if text[row["start"]:row["end"]] != row["text"]:
-                issues.append("Verbatim slice mismatch: " + row["id"])
+            start, end = row.get("start"), row.get("end")
+            anchored = (type(start) is int and type(end) is int and 0 <= start < end <= len(text)
+                        and text[start:end] == row.get("text"))
+            if not anchored and row["id"] not in passage_issues:
+                issue = "Verbatim slice mismatch: " + row["id"]
+                passage_issues[row["id"]] = issue
+                scoped.add(len(issues))
+                issues.append(issue)
             passages[row["id"]] = row
     for identifier, reference in references.items():
         if hashlib.sha256((workspace / reference["file"]).read_bytes()).hexdigest() != reference["body_sha256"]:
@@ -861,7 +867,7 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
         if len(rows) != len(indexed):
             issues.append("Duplicate " + kind + " ID")
     # A claim's own record failures withhold that claim only; shared failures withhold every claim.
-    claim_issues, scoped = {}, set()
+    claim_issues = {}
     for claim in raw.get("claims", []):
         start = len(issues)
         require(claim.get("evidence_ids", []), evidence, "evidence", claim["id"])
@@ -891,21 +897,32 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
         require(item.get("passage_ids", []), passages, "passage", item["id"])
         item["verbatims"] = [passages[p] for p in item.get("passage_ids", []) if p in passages]
         item["reference_ids"] = list(dict.fromkeys(p["reference_id"] for p in item["verbatims"]))
+        mismatched = passage_issues.keys() & item.get("passage_ids", [])
         if not item.get("passage_ids"):
             issue = "Evidence lacks verbatim: " + item["id"]
             scoped.add(len(issues))
             issues.append(issue)
             evidence_issues[item["id"]] = issue
+        elif mismatched:
+            evidence_issues[item["id"]] = f"Evidence {item['id']} cites mismatched passages: " + ", ".join(sorted(mismatched))
+    from .study_table import result_passage_ids
+    study_result_issues = {}
     for result in payload.get("study_results", []):
         require(result.get("reference_ids", []), references, "reference", result["id"])
+        cited = set(result_passage_ids([result]))
         for name, field in result.get("fields", {}).items():
             if field is not None:
+                cited.update(field.get("passage_ids", []))
                 field["verbatims"] = [passages[p] for p in field.get("passage_ids", []) if p in passages]
                 require(field.get("passage_ids", []), passages, "passage", result["id"] + "." + name)
                 if not field.get("passage_ids"):
                     issues.append("Result field lacks passage: " + result["id"] + "." + name)
                 if any(passages.get(p, {}).get("reference_id") not in result.get("reference_ids", []) for p in field.get("passage_ids", [])):
                     issues.append("Result field uses undeclared reference: " + result["id"] + "." + name)
+        mismatched = passage_issues.keys() & cited
+        if mismatched:
+            study_result_issues[result["id"]] = (
+                f"Study result {result['id']} cites mismatched passages: " + ", ".join(sorted(mismatched)))
     link_ids = set()
     for link in raw.get("claim_links", []):
         if link["id"] in link_ids:
@@ -925,6 +942,19 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     for question in raw.get("next_questions", []):
         require(question.get("gap_ids", []), {r["id"] for r in raw.get("gaps", [])}, "gap", question["id"])
         require(question.get("residue_ids", []), {r["id"] for r in raw.get("residue", [])}, "residue", question["id"])
+    if study_result_issues:
+        for claim in claims.values():
+            for identifier in dict.fromkeys(claim.get("study_result_ids", [])):
+                if identifier in study_result_issues:
+                    claim_issues[claim["id"]].append(study_result_issues[identifier])
+        for synthesis_record in raw.get("syntheses", []):
+            cited = study_result_issues.keys() & synthesis_record.get("study_result_ids", [])
+            if cited:
+                issue = f"Synthesis {synthesis_record['id']} uses results with source binding failures. "
+                issue += ". ".join(study_result_issues[identifier] for identifier in sorted(cited))
+                for claim_id in dict.fromkeys(synthesis_record.get("claim_ids", [])):
+                    if claim_id in claims:
+                        claim_issues[claim_id].append(issue)
     if evidence_issues:
         # Dependency links supply provenance for the dependent claim as well as direct evidence bindings.
         bindings = [(claim["id"], claim.get("evidence_ids", [])) for claim in claims.values()]
@@ -1016,7 +1046,9 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     mechanical = {"at": now(), "pass": not issues, "issues": issues,
                   "claim_blocking_issues": claim_blocking_issues,
                   "claim_issues": {identifier: found for identifier, found in claim_issues.items() if found},
+                  **({"passage_issues": passage_issues} if passage_issues else {}),
                   **({"evidence_issues": evidence_issues} if evidence_issues else {}),
+                  **({"study_result_issues": study_result_issues} if study_result_issues else {}),
                   "scope": "Identity/span/hash/graph/record checks; does not certify scientific interpretation, relevance or population coverage."}
     payload["raw_investigation_sha256"] = hashlib.sha256((workspace / "investigation.json").read_bytes()).hexdigest()
     payload["mechanical_audit"] = mechanical
@@ -1244,7 +1276,7 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
                        execution=None, run_key=None, execution_environment=None, round_index=None,
                        resume_thread_id=None, expected_backend=None, resume_archived=True, review=None,
                        correction_seconds=DEFAULT_CORRECTION_SECONDS, capacity_resume=None, continuation_receipt=None,
-                       saved_result_shape=None):
+                       saved_result_shape=None, network=True):
     """review(response) names why a typed final response cannot be accepted, or returns None.
     A named problem returns the response to the same session once (response_retry)."""
     if execution is None:
@@ -1287,7 +1319,7 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
             executable=executable, audit_timeout=audit_timeout, execution=execution, run_key=run_key, environment=execution_environment,
             round_index=round_index, resume_thread_id=resume_thread_id, expected_backend=expected_backend,
             resume_archived=resume_archived, review=review, correction=correction, prior=prior,
-            continuation_receipt=continuation_receipt, saved_result_shape=saved_result_shape)
+            continuation_receipt=continuation_receipt, saved_result_shape=saved_result_shape, network=network)
 
 
 UNCITED_SUMMARY = "had an executive summary paragraph without claim IDs"
@@ -1484,8 +1516,10 @@ def _raise_correction_stop(workspace, role, status):
 
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
-                        review=None, correction=None, prior=None, continuation_receipt=None, saved_result_shape=None):
+                        review=None, correction=None, prior=None, continuation_receipt=None,
+                        saved_result_shape=None, network=True):
     prior = prior or {}
+    network_options = {} if network else {"network": False}
     session = None
     workspace = workspace.resolve()
     directory = workspace if round_index is None else workspace / "rounds" / f"{round_index:03d}"
@@ -1528,10 +1562,10 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             executable = context['CANARY_CODEX_EXECUTABLE']
             command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                    store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id,
-                                   writable_output_directory=writable)
+                                   writable_output_directory=writable, **network_options)
             session = execution.open(run_key, role, workspace, model, effort, completion_shape, completion_path, None, command, environment,
                 resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived,
-                writable_output_directory=writable)
+                writable_output_directory=writable, **network_options)
         except Exception as error:
             status = execution.seal_correction(correction) if correction is not None else None
             stop = status['stop_reason'] if status else None
@@ -1689,11 +1723,11 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                             + completion_state["problem"])[:1600])
                         command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                                store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
-                                               writable_output_directory=writable)
+                                               writable_output_directory=writable, **network_options)
                         rejected_session, session = session, execution.open(run_key, role, workspace, model, effort,
                             completion_shape, completion_path, stderr, command, environment, resume_thread_id=thread_id,
                             expected_backend=session.backend, resume_archived=cleanup.get("archived", True), replacing=session,
-                            writable_output_directory=writable)
+                            writable_output_directory=writable, **network_options)
                         rejected_session.close()
                         resuming, resume_thread_id = completion_retry, thread_id
                         prompt = protocol.completion_retry_prompt(relative, completion_state["problem"]) + instruction
@@ -1718,11 +1752,11 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                             "Canary could not accept the response and returns it once to the same session. " + problem)[:1600])
                         command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                                store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
-                                               writable_output_directory=writable)
+                                               writable_output_directory=writable, **network_options)
                         rejected_session, session = session, execution.open(run_key, role, workspace, model, effort, completion_shape,
                             completion_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
                             resume_archived=cleanup.get("archived", True), replacing=session,
-                            writable_output_directory=writable)
+                            writable_output_directory=writable, **network_options)
                         rejected_session.close()
                         task_prompt = protocol.correction_retry_prompt(round_index, problem) + instruction
                         resuming, resume_thread_id, prompt = retry, thread_id, task_prompt
@@ -1771,11 +1805,11 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     completion_path.unlink(missing_ok=True)
                     command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                            store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
-                                           writable_output_directory=writable)
+                                           writable_output_directory=writable, **network_options)
                     previous_session, session = session, execution.open(run_key, role, workspace, model, effort, completion_shape,
                         completion_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
                         resume_archived=cleanup.get("archived", True), replacing=session,
-                        writable_output_directory=writable)
+                        writable_output_directory=writable, **network_options)
                     previous_session.close()
                     resume_thread_id = thread_id
             finally:

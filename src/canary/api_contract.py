@@ -58,7 +58,7 @@ def typed(annotation):
 
 
 def schemas():
-    from . import corrections
+    from . import claim_recheck, corrections
     fixed = lambda value: {'type':'string','const':value}
     retrieval_fields = {'selection':fixed('coverage'),'target_papers':dict(I,minimum=1,default=50),
                         'access':fixed('open_full_text')}
@@ -330,6 +330,28 @@ def schemas():
                 'reference_ids':arr(S),'passage_ids':arr(S)},['severity','description'],closed=False)),
                 description='Material audit findings that name no current claim. They are disclosed for the run, '
                     'leave its status partial and withhold no claim; each claim keeps its own source check.')}),
+        'RecheckRequest':obj({'input_id':dict(S,pattern='^[a-f0-9]{32}$'),
+                              'claim_ids':dict(arr(dict(S,pattern=r'\S')),minItems=1)}, ['input_id','claim_ids']),
+        'RecheckStarted':obj({'id':S}, ['id']),
+        'RecheckOriginal':obj({'claim':ref('RecordedClaim'),'withheld_reason':S,'last_check':nullable(O),
+            'statement_sha256':S,'claim_snapshot_sha256':S,'excluded_premise_ids':arr(S)},
+            ['claim','withheld_reason','last_check','statement_sha256','claim_snapshot_sha256','excluded_premise_ids']),
+        'RecheckSource':obj({'passage_id':S,'reference_id':nullable(S),'start':nullable(I),'end':nullable(I),
+            'page':nullable(I),'excerpt':nullable(S),'original_file':nullable(S),'original_sha256':nullable(S),
+            'text_file':nullable(S),'text_sha256':nullable(S),'title':nullable(S),'url':nullable(S),
+            'doi':nullable(S),'status':protocol.enum('verified','unavailable')},
+            ['passage_id','reference_id','start','end','page','excerpt','original_file','original_sha256',
+             'text_file','text_sha256','status']),
+        'RecheckedClaim':obj({**claim_recheck.CHECK['properties'],'original':nullable(ref('RecheckOriginal')),
+            'sources':arr(ref('RecheckSource'))}, [*claim_recheck.CHECK['properties'],'original','sources']),
+        'RecheckSnapshot':obj({'bundle_id':S,'archive_sha256':S,'payload_sha256':S,
+            'scope':obj({'question':S,'retrieval':nullable(O),'question_plan':nullable(O),
+                'reviewed_papers':nullable(arr(O)),'coverage':nullable(O),'scope_note':nullable(S)}, ['question','retrieval','question_plan',
+                'reviewed_papers','coverage'])}, ['bundle_id','archive_sha256','payload_sha256','scope']),
+        'RecheckReceipt':obj({'id':S,'version':{'const':1},'status':protocol.enum('pending','complete','rejected','interrupted'),
+            'created_at':S,'updated_at':S,'claim_ids':arr(S),'claims':arr(ref('RecheckedClaim')),
+            'snapshot':ref('RecheckSnapshot'),'audit':O,'error':S},
+            ['id','version','status','created_at','updated_at','claim_ids','claims']),
         'WithheldClaim':obj({'evidence':arr(O),'claim':ref('RecordedClaim'),'status':S,'reason':S,'final_check':O}, ['claim','status','reason'],closed=False),
         'ClaimRevision':obj({'round':I,'kind':{'enum':['research','audit','correction']},
             'investigation':O,'payload':O,'audit':O,'responses':arr(O),
@@ -575,6 +597,10 @@ def document():
     result['paths']['/api/runs/import']['post']['responses']['500'] = deepcopy(result['paths'][decisions]['get']['responses']['500'])
     op('action','post','/api/actions','Run a retained compatibility workflow','RunStarted',body='ActionRequest',status=201)
     result['paths']['/api/actions']['post']['responses']['200'] = {'description':'Synchronous inspection result','content':{'application/json':{'schema':ref('Object')}}}
+    op('start_claim_recheck','post','/api/rechecks','Recheck explicitly selected withheld claims from a previously uploaded Canary ZIP archive',
+       'RecheckStarted',body='RecheckRequest',status=202,mcp=True)
+    op('claim_recheck','get','/api/rechecks/{id}','Read a source-bound withheld claim recheck receipt and its current status',
+       'RecheckReceipt',params=[('id','path',S,True)],mcp=True)
     op('input','post','/api/inputs','Upload an input body; returned ID is used by actions','InputReceipt',status=201)
     result['paths']['/api/inputs']['post']['requestBody'] = {'required':True,'content':{'application/octet-stream':{'schema':{'type':'string','format':'binary'}}}}
     result['paths']['/api/inputs']['post']['parameters'] = [{'in':'header','name':'Content-Length','required':True,'schema':dict(I,minimum=1)}]
