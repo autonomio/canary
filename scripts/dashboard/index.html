@@ -4060,7 +4060,14 @@
     return `${certaintyNoticesHtml(c)}${c.current.map(certaintyEntryHtml).join('')}${c.proposals.map(certaintyEntryHtml).join('')}${c.earlier.length ? `<details><summary>Earlier entries (${c.earlier.length})</summary>${c.earlier.map(certaintyEntryHtml).join('')}</details>` : ''}<p class="hint">${esc(rated.separate_from)}</p>`;
   }
   function certaintyStatements(rated, paragraph) {
-    return (rated?.syntheses || []).filter(r=>r.rated && r.summary_paragraphs.includes(paragraph)).map(r=>{
+    return certaintyFor(rated, r=>r.summary_paragraphs.includes(paragraph));
+  }
+  function claimCertainty(id) {
+    const found=certaintyFor(S.certainty[S.selected], r=>r.claim_ids.includes(id));
+    return found ? `<p data-qa="claim-certainty">${found}</p>` : '';
+  }
+  function certaintyFor(rated, test) {
+    return (rated?.syntheses || []).filter(r=>r.rated && test(r)).map(r=>{
       const e=r.certainty.current.filter(x=>x.counts_as_review_assessment).at(-1);
       return e ? `<span class="hint" data-qa="summary-certainty">Certainty of the evidence for ${esc(e.outcome)} (${esc(e.method.name)}): ${esc(e.rating.level.text)}</span>` : '';
     }).join(' ');
@@ -4347,7 +4354,7 @@
     return `<h2 tabindex="-1">${esc(id)} · Ambiguous claim ID</h2><p role="alert">${records.length} recorded claims share this ID. ID-only links and audit judgments cannot identify one occurrence.</p>${records.map((c,i)=>`<section data-claim-occurrence="${esc(c.claim_occurrence || i+1)}">${claimRecordHtml(g,c,`<h3>Recorded claim ${esc(c.claim_occurrence || i+1)}</h3>`)}</section>`).join('')}`;
   }
   function claimRecordHtml(g,c,heading) {
-    return `${heading}${uncertaintyGauge(c)}${freshnessHtml(c,true)}${c.kind ? `<p class="hint">Record kind: ${esc(c.kind.replaceAll("_"," "))}</p>` : ""}<p class="finding-text">${esc(c.text)}</p>${qaProvenanceDetails(g,c)}${sourceCheckHtml(g,c)}${uncertaintyReviewHtml(g,c)}${claimLinksHtml(g,c.id)}<h3>Why this uncertainty?</h3><p>${esc(c.uncertainty_rationale || "Rationale not recorded.")}</p>${claimStudyResults(g,c).length ? `<h3>Study results</h3><div class="finding-links">${claimStudyResults(g,c).map(r=>studyResultButton(r.id,c.id)).join('')}</div>` : ''}<h3>Evidence packets</h3>${qaEvidencePackets(g,c.evidence_ids).map(packet => {
+    return `${heading}${uncertaintyGauge(c)}${freshnessHtml(c,true)}${c.kind ? `<p class="hint">Record kind: ${esc(c.kind.replaceAll("_"," "))}</p>` : ""}<p class="finding-text">${esc(c.text)}</p>${claimCertainty(c.id)}${qaProvenanceDetails(g,c)}${sourceCheckHtml(g,c)}${uncertaintyReviewHtml(g,c)}${claimLinksHtml(g,c.id)}<h3>Why this uncertainty?</h3><p>${esc(c.uncertainty_rationale || "Rationale not recorded.")}</p>${claimStudyResults(g,c).length ? `<h3>Study results</h3><div class="finding-links">${claimStudyResults(g,c).map(r=>studyResultButton(r.id,c.id)).join('')}</div>` : ''}<h3>Evidence packets</h3>${qaEvidencePackets(g,c.evidence_ids).map(packet => {
       const x = qaLinks(g,packet.id);
       return `<div class="inspector-quote">${qaEvidencePacketButton(packet)}<p class="hint">${esc(x.reference?.paper?.title || "Evidence")} · ${esc(x.reference?.paper?.year || "")} · ${x.passage ? (x.passage.kind === "abstract" ? "Abstract passage" : x.reference?.paper?.extra?.source_kind ? "Source record passage" : "Full paper passage") : packet.ambiguous ? "Ambiguous packet" : "No verbatim recorded"}</p></div>`;
     }).join("")}`;
@@ -4376,7 +4383,7 @@
   }
   function findingHtml(g,c) {
     const refs = new Set((c.evidence_ids || []).map(id=>qaLinks(g,id).reference?.id).filter(Boolean));
-    return `<article class="finding" id="claim-${esc(c.id)}${qaClaimOccurrence(g,c) ? `-${qaClaimOccurrence(g,c)}` : ''}"><div class="finding-meta">${qaButton("data-qa-claim",c.id,c.id)}${uncertaintyGauge(c)}${freshnessHtml(c)}${qaProvenanceNotice(g,c)}</div>${c.kind ? `<p class="hint">Record kind: ${esc(c.kind.replaceAll("_"," "))}</p>` : ""}<p class="finding-text">${esc(c.text)}</p><div class="finding-links">${qaButton("data-qa-claim",c.id,"Why this uncertainty?")}${qaSourceCheck(g,c.id) ? qaButton("data-qa-claim",c.id,"Source check") : ""}${claimStudyResults(g,c).map(r=>studyResultButton(r.id,c.id)).join('')}${qaEvidencePackets(g,c.evidence_ids).map(qaEvidencePacketButton).join("")}<span class="hint">${refs.size} ${refs.size === 1 ? "source" : "sources"}</span></div></article>`;
+    return `<article class="finding" id="claim-${esc(c.id)}${qaClaimOccurrence(g,c) ? `-${qaClaimOccurrence(g,c)}` : ''}"><div class="finding-meta">${qaButton("data-qa-claim",c.id,c.id)}${uncertaintyGauge(c)}${freshnessHtml(c)}${qaProvenanceNotice(g,c)}</div>${c.kind ? `<p class="hint">Record kind: ${esc(c.kind.replaceAll("_"," "))}</p>` : ""}<p class="finding-text">${esc(c.text)}</p>${claimCertainty(c.id)}<div class="finding-links">${qaButton("data-qa-claim",c.id,"Why this uncertainty?")}${qaSourceCheck(g,c.id) ? qaButton("data-qa-claim",c.id,"Source check") : ""}${claimStudyResults(g,c).map(r=>studyResultButton(r.id,c.id)).join('')}${qaEvidencePackets(g,c.evidence_ids).map(qaEvidencePacketButton).join("")}<span class="hint">${refs.size} ${refs.size === 1 ? "source" : "sources"}</span></div></article>`;
   }
   function cliResearch(d) {
     return d?.run?.execution_mode==='coverage-guided full-paper research' || d?.run?.execution_mode==='saved full-paper Codex CLI research'  || (Number.isInteger(d?.run?.available_unique_sources) && d.run.keyword_requests===0 && typeof d.run.replay_of==='string');

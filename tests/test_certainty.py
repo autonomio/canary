@@ -302,6 +302,8 @@ assert.match(panel,/Only English reports were sought\. Impact: Trials in other l
 assert.match(panel,/Research: A blinded trial with longer follow-up\./);
 assert.equal(certaintyStatements(S.certainty.k,1),'<span class="hint" data-qa="summary-certainty">Certainty of the evidence for Pain (GRADE): Low</span>');
 assert.equal(certaintyStatements(S.certainty.k,2),'');
+assert.equal(claimCertainty('C1'),'<p data-qa="claim-certainty"><span class="hint" data-qa="summary-certainty">Certainty of the evidence for Pain (GRADE): Low</span></p>');
+assert.equal(claimCertainty('C3'),'');
 ''')
 
 
