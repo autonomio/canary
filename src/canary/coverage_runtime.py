@@ -1243,7 +1243,7 @@ class CapacityExhausted(ScientificPause):
 def scientific_session(workspace, role, model, effort, prompt, shape, *, executable=None, audit_timeout=None,
                        execution=None, run_key=None, execution_environment=None, round_index=None,
                        resume_thread_id=None, expected_backend=None, resume_archived=True, review=None,
-                       correction_seconds=DEFAULT_CORRECTION_SECONDS, capacity_resume=None, continuation_receipt=None):
+                       correction_seconds=DEFAULT_CORRECTION_SECONDS, capacity_resume=None, continuation_receipt=None, network=True):
     """review(response) names why a typed final response cannot be accepted, or returns None.
     A named problem returns the response to the same session once (response_retry)."""
     if execution is None:
@@ -1286,7 +1286,7 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
             executable=executable, audit_timeout=audit_timeout, execution=execution, run_key=run_key, environment=execution_environment,
             round_index=round_index, resume_thread_id=resume_thread_id, expected_backend=expected_backend,
             resume_archived=resume_archived, review=review, correction=correction, prior=prior,
-            continuation_receipt=continuation_receipt)
+            continuation_receipt=continuation_receipt, network=network)
 
 
 UNCITED_SUMMARY = "had an executive summary paragraph without claim IDs"
@@ -1483,8 +1483,9 @@ def _raise_correction_stop(workspace, role, status):
 
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
-                        review=None, correction=None, prior=None, continuation_receipt=None):
+                        review=None, correction=None, prior=None, continuation_receipt=None, network=True):
     prior = prior or {}
+    network_options = {} if network else {"network": False}
     session = None
     workspace = workspace.resolve()
     directory = workspace if round_index is None else workspace / "rounds" / f"{round_index:03d}"
@@ -1527,10 +1528,10 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             executable = context['CANARY_CODEX_EXECUTABLE']
             command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                    store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=resume_thread_id,
-                                   writable_output_directory=writable)
+                                   writable_output_directory=writable, **network_options)
             session = execution.open(run_key, role, workspace, model, effort, completion_shape, completion_path, None, command, environment,
                 resume_thread_id=resume_thread_id, expected_backend=expected_backend, resume_archived=resume_archived,
-                writable_output_directory=writable)
+                writable_output_directory=writable, **network_options)
         except Exception as error:
             status = execution.seal_correction(correction) if correction is not None else None
             stop = status['stop_reason'] if status else None
@@ -1688,11 +1689,11 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                             + completion_state["problem"])[:1600])
                         command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                                store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
-                                               writable_output_directory=writable)
+                                               writable_output_directory=writable, **network_options)
                         rejected_session, session = session, execution.open(run_key, role, workspace, model, effort,
                             completion_shape, completion_path, stderr, command, environment, resume_thread_id=thread_id,
                             expected_backend=session.backend, resume_archived=cleanup.get("archived", True), replacing=session,
-                            writable_output_directory=writable)
+                            writable_output_directory=writable, **network_options)
                         rejected_session.close()
                         resuming, resume_thread_id = completion_retry, thread_id
                         prompt = protocol.completion_retry_prompt(relative, completion_state["problem"]) + instruction
@@ -1717,11 +1718,11 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                             "Canary could not accept the response and returns it once to the same session. " + problem)[:1600])
                         command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                                store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
-                                               writable_output_directory=writable)
+                                               writable_output_directory=writable, **network_options)
                         rejected_session, session = session, execution.open(run_key, role, workspace, model, effort, completion_shape,
                             completion_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
                             resume_archived=cleanup.get("archived", True), replacing=session,
-                            writable_output_directory=writable)
+                            writable_output_directory=writable, **network_options)
                         rejected_session.close()
                         task_prompt = protocol.correction_retry_prompt(round_index, problem) + instruction
                         resuming, resume_thread_id, prompt = retry, thread_id, task_prompt
@@ -1770,11 +1771,11 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     completion_path.unlink(missing_ok=True)
                     command = command_line(executable, model, effort, workspace, completion_schema_path, completion_path,
                                            store=context['CANARY_CODEX_CREDENTIALS_STORE'], resume_thread_id=thread_id,
-                                           writable_output_directory=writable)
+                                           writable_output_directory=writable, **network_options)
                     previous_session, session = session, execution.open(run_key, role, workspace, model, effort, completion_shape,
                         completion_path, stderr, command, environment, resume_thread_id=thread_id, expected_backend=session.backend,
                         resume_archived=cleanup.get("archived", True), replacing=session,
-                        writable_output_directory=writable)
+                        writable_output_directory=writable, **network_options)
                     previous_session.close()
                     resume_thread_id = thread_id
             finally:

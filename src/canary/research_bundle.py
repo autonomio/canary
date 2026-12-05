@@ -67,12 +67,16 @@ def write_json(path, value):
     temporary.replace(path)
 
 
-def file_hash(path):
+def stream_hash(stream):
     value = hashlib.sha256()
-    with Path(path).open('rb') as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-            value.update(chunk)
+    for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+        value.update(chunk)
     return value.hexdigest()
+
+
+def file_hash(path):
+    with Path(path).open('rb') as stream:
+        return stream_hash(stream)
 
 
 def initialize(workspace, packet):
@@ -157,7 +161,25 @@ def read(workspace) -> ResearchBundle:
         return {'format': 'canary.research-bundle', 'version': BUNDLE_VERSION, 'id': '', 'created_at': None, 'execution': {'status': None, 'answered': None, 'audit_complete': None}, 'state': 'legacy_unversioned',
                 'specification': None, 'artifacts': [],
                 'limitations': ['No compiled bundle manifest was recorded for this run. Existing research remains available.']}
-    value = json.loads(path.read_text(encoding='utf-8'))
+    value = validate_manifest(json.loads(path.read_text(encoding='utf-8')))
+    spec = value['specification']
+    records = {r['path']: r for r in value['artifacts']}
+    for name in INPUT_FILES:
+        target = Path(workspace) / name
+        if name not in records or not target.is_file() or file_hash(target) != records[name]['sha256']:
+            raise ValueError('Compiled bundle input changed: ' + name)
+    if spec['resolved'].get('research_state') is not None:
+        state_path = Path(workspace) / 'research-state.json'
+        if not state_path.is_file() or json.loads(state_path.read_text()) != spec['resolved']['research_state']:
+            raise ValueError('Compiled bundle input changed: research-state.json')
+    actual = json.loads((Path(workspace) / 'run-spec.json').read_text(encoding='utf-8'))
+    if (digest(actual) != spec['spec_sha256'] or actual != spec['resolved'] or
+            (Path(workspace) / 'research.yaml').read_text(encoding='utf-8') != spec['source_yaml']):
+        raise ValueError('Bundle specification disagrees with the saved inputs')
+    return value
+
+
+def validate_manifest(value):
     if not isinstance(value, dict):
         raise ValueError('Bundle manifest must be an object')
     missing = ResearchBundle.__required_keys__ - value.keys()
@@ -176,20 +198,6 @@ def read(workspace) -> ResearchBundle:
     spec = value.get('specification')
     if not isinstance(spec, dict) or not isinstance(spec.get('resolved'), dict) or not isinstance(spec.get('source_yaml'), str) or not isinstance(spec.get('spec_sha256'), str):
         raise ValueError('Malformed bundle specification')
-    if spec:
-        records = {r['path']: r for r in value['artifacts']}
-        for name in INPUT_FILES:
-            target = Path(workspace) / name
-            if name not in records or not target.is_file() or file_hash(target) != records[name]['sha256']:
-                raise ValueError('Compiled bundle input changed: ' + name)
-        if spec['resolved'].get('research_state') is not None:
-            state_path = Path(workspace) / 'research-state.json'
-            if not state_path.is_file() or json.loads(state_path.read_text()) != spec['resolved']['research_state']:
-                raise ValueError('Compiled bundle input changed: research-state.json')
-        actual = json.loads((Path(workspace) / 'run-spec.json').read_text(encoding='utf-8'))
-        if (digest(actual) != spec['spec_sha256'] or actual != spec['resolved'] or
-                (Path(workspace) / 'research.yaml').read_text(encoding='utf-8') != spec['source_yaml']):
-            raise ValueError('Bundle specification disagrees with the saved inputs')
     return value
 
 

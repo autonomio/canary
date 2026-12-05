@@ -247,7 +247,7 @@ class CodexExecution:
                     'active_shared_sessions': sum(s.backend == SHARED for s in self.sessions.values()),
                     'active_exec_sessions': sum(s.backend == LEGACY for s in self.sessions.values())}
 
-    def open(self, key, role, workspace, model, effort, shape, output, stderr, command, environment=None, *, resume_thread_id=None, expected_backend=None, resume_archived=True, replacing=None, writable_output_directory=None):
+    def open(self, key, role, workspace, model, effort, shape, output, stderr, command, environment=None, *, resume_thread_id=None, expected_backend=None, resume_archived=True, replacing=None, writable_output_directory=None, network=True):
         with self.lock:
             correction = self.corrections.get(key) if role == 'correction' else None
         stop = correction.stopped if correction is not None else None
@@ -285,7 +285,7 @@ class CodexExecution:
                 self.version = subprocess.run([executable, '--version'], capture_output=True,
                     text=True, check=True, timeout=5).stdout.strip()
             session = Session(self, key, role, workspace, model, effort, shape, output,
-                              stderr, command, shared, generation, store, environment or {}, writable_output_directory)
+                              stderr, command, shared, generation, store, environment or {}, writable_output_directory, network)
             session.correction = correction
             session.resume_thread_id = resume_thread_id
             session.resume_archived = resume_archived
@@ -397,7 +397,7 @@ class CodexExecution:
 
 class Session:
     def __init__(self, owner, key, role, workspace, model, effort, shape, output, stderr,
-                 command, shared, generation, store, environment, writable_output_directory=None):
+                 command, shared, generation, store, environment, writable_output_directory=None, network=True):
         self.owner, self.auth, self.key = owner, owner.auth, key
         self.role, self.workspace, self.model, self.effort = role, Path(workspace), model, effort
         self.shape, self.output, self.stderr, self.command = shape, Path(output), stderr, command
@@ -405,6 +405,7 @@ class Session:
         self.generation, self.store, self.environment = generation, store, environment
         self.home = self.auth.home
         self.writable_output_directory = writable_output_directory
+        self.network = network
         self.messages = queue.Queue()
         self.cancelled, self.finished = threading.Event(), threading.Event()
         self.thread_id, self.turn_id, self.process = None, None, None
@@ -530,7 +531,7 @@ class Session:
             config = {'cli_auth_credentials_store': self.store, 'model_reasoning_effort': self.effort,
                 'agents.enabled': False, 'features.multi_agent': False, 'features.multi_agent_v2': False,
                 'features.memories': False, 'features.plugins': False, 'features.apps': False,
-                'web_search': 'disabled', 'sandbox_workspace_write.network_access': True,
+                'web_search': 'disabled', 'sandbox_workspace_write.network_access': self.network,
                 'shell_environment_policy.set': self.environment}
             params = {'cwd': str(self.workspace), 'model': self.model,
                 'approvalPolicy': 'on-request', 'approvalsReviewer': 'auto_review',
@@ -540,7 +541,7 @@ class Session:
                 params.pop('sandbox')
                 params.update(approvalPolicy='never')
                 config.update(default_permissions=VERIFICATION_PROFILE, permissions={VERIFICATION_PROFILE: {
-                    'filesystem': verification_filesystem(self.writable_output_directory), 'network': {'enabled': True}}})
+                    'filesystem': verification_filesystem(self.writable_output_directory), 'network': {'enabled': self.network}}})
             if self.resume_thread_id:
                 if self.resume_archived:
                     self._rpc('thread/unarchive', {'threadId': self.resume_thread_id}, startup=True,
