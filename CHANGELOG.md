@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.12.0 on 5th of December, 2026
+
+- Add the first reported evaluation, `EV-dcd68a5b48ba`. It tests gpt-6.1-sol at reasoning effort xhigh on the held-out review Theobald_2021 with coverage-guided and with screen-all selection, and on 20 of the 110 TEST articles of the Yun et al. extraction reference, drawn at random with a seed fixed when the evaluation was frozen. Coverage-guided selection retrieved 17 of the 35 included studies and retained 10 of the 17 it retrieved; screen-all retrieved 11 and retained 5; 66 of 101 reference results were matched. The methods appendix cites it for each selection mode, with the extraction figure.
+- Add the comparison of selection modes on the included studies both runs retrieved, and the frozen rule that decides whether screen-all changed a review's answer.
+- Add pairing of differently worded extraction outcomes and arms by a language model frozen with the evaluation, which sees names only, never values.
+- Add a random sample of the extraction split, drawn when the evaluation is frozen, and score only its articles.
+- Add `scripts/yun_library.py`, which builds the extraction reference's local text library from PubMed Central.
+- Fix screening scores so a record Canary tried and failed to obtain counts as selected for full-text review.
+- Fix extraction scores so a value is read as the number it starts with, such as `61.07 (95% CI 55.42–66.71)`, and so a result's outcome is the one its study table row names.
+- Fix the evaluation view's error lists to name the paper, the Canary result and the selection mode.
+
 ## v0.11.0 on 3rd of December, 2026
 
 - Add author disclosures to a review. Authors record the review's description, rationale, registration, protocol location, amendments and their reasons, financial and other support, the role of funders and sponsors, competing interests and how they were managed, and where each kind of material can be found, from the dashboard's Review decisions form or as `disclosure:FIELD` decisions. Canary also reads the registration, rationale and amendments the review already supplied. The methods appendix lists every field, keeps an unanswered one visible and shows statements that disagree. Only an HTTPS address on a public host counts as a public link; a local path is kept as a location readers cannot open. Material shared on request is flagged until a contact is given. Checklist items 24 to 27 are answered from the disclosures.
