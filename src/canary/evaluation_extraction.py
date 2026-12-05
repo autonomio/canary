@@ -152,10 +152,16 @@ def reference_records(record: dict, roots: dict[str, str | Path]) -> list[dict]:
     return found
 
 
+LEADING_NUMBER = re.compile(r'\s*([-+\u2212\u2013]?)\s*(\d[\d,]*(?:\.\d+)?|\.\d+)(?=$|[\s(;,])')
+
+
 def _number(text: object) -> Decimal | None:
+    found = LEADING_NUMBER.match(str(text))
+    if not found:
+        return None
     try:
-        value = Decimal(str(text).strip().replace(',', ''))
-    except (InvalidOperation, ValueError):
+        value = Decimal(('-' if found.group(1) in ('-', '\u2212', '\u2013') else '') + found.group(2).replace(',', ''))
+    except InvalidOperation:
         return None
     return value if value.is_finite() else None
 

@@ -114,6 +114,17 @@ def test_measures_agree_at_the_precision_the_reference_reports_and_counts_exactl
     assert fields['events']['examples'][0]['canary'] == '5.4' and fields['events']['examples'][1]['outcome'] == 'reference_empty'
 
 
+def test_a_recorded_value_is_read_as_the_number_it_starts_with(frozen):
+    folder, roots = frozen
+    stated = [result('SR2', 'pmc1', 'Pain score', [('Drug A', '3.45 (95% CI 2.1\u20134.8)', '40 randomised'), ('Placebo', '\u22124.1 (SE 0.3)', '40')])]
+    fields = extraction.score(folder, roots, stated)['fields']
+    assert (fields['mean']['agree'], fields['mean']['wrong'], fields['group_size']['agree']) == (1, 1, 2)
+    assert fields['mean']['examples'][0]['canary'] == '\u22124.1 (SE 0.3)'
+    worded = [result('SR1', 'pmc1', 'Mortality', [('Drug A', '5%', '50'), ('Placebo', 'proportion 0.1; count unreported', '51')])]
+    fields = extraction.score(folder, roots, worded)['fields']
+    assert (fields['events']['agree'], fields['events']['wrong']) == (0, 1)
+
+
 def test_the_reference_split_follows_the_freeze_and_a_changed_file_is_refused(frozen):
     folder, roots = frozen
     assert [r['id'] for r in extraction.reference_records(evaluation.read_freeze(folder), roots)] == [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12]
