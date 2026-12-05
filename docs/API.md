@@ -282,6 +282,36 @@ their proposer, each domain's evidence, the signalling answers and their evidenc
 rule with its version, the notices above, earlier entries in a collapsible history, and the status
 of its reports with where and when Canary looked. Assessments are not part of the Resolvent export.
 
+## Bias from missing results
+
+An assessment of bias from missing results is a review decision whose subject ID is
+`missing:SYNTHESIS`. It carries a `missing_results` object: whether results missing from the
+studies could change the synthesis, with the method and version, whether a formal tool was used
+and its answers, the judgement with its reasons, what was searched for missing results, the
+records that could not be opened, other explanations for the gap, how the gap might affect the
+synthesis, the evidence and the study table edition it was made against. Proposals, corrections,
+disputes, resolutions and checks work as for the other assessments; software only proposes.
+
+Each study the assessment considers has one status, and the records it cites:
+
+- `outcome_omitted`: an outcome planned in an accessible protocol or registration is absent from
+  the published report. Both records are cited and the omitted outcome is named.
+- `protocol_inaccessible`: the protocol or registration could not be opened, so whether any
+  planned outcome went unreported is unknown.
+- `completed_no_results` and `ongoing`: a registered study with no located results, told apart
+  by whether it has finished. Each cites its registration and records no result.
+- `reported_zero`: the report gives a result of zero, with the reported value.
+- `reported` and `unclear`.
+
+To read them, run `canary missing-results RUN_KEY`, call `GET /api/runs/{key}/missing-results`
+or use the MCP tool `canary_review_missing_results`. Each study carries a `description` that
+keeps these cases apart in words. A study contributing to the synthesis that the assessment
+does not consider is listed under `binding`. A correction, a disagreement or a change to the
+synthesis flags the certainty rating of that synthesis, the evidence summary table and the
+abstract; each certainty rating names the missing-results assessment it rests on under
+`missing_results`. The PRISMA checklist answers items 14 and 21 from decided assessments, and the
+HTML report shows each synthesis's assessment. They are not part of the Resolvent export.
+
 ## Certainty of the evidence by outcome
 
 A certainty rating is a review decision whose subject ID is `certainty:SYNTHESIS`. It carries a

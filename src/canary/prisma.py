@@ -194,14 +194,16 @@ def _status(statuses: list[Status]) -> Status:
 def report(view: dict, edition: dict, appendix: dict | None = None) -> Report:
     """Build the checklist from a saved review, its methods appendix with the disclosures, and its decision history."""
     from .assessments import checklist_answers as assessed, review
-    from . import certainty, discussion
+    from . import certainty, discussion, missing_results
     from .disclosures import checklist_answers
     data = catalogue()
     reviewed = review(view.get('answer') or {}, edition['entries'], (appendix or {}).get('records'), edition['last_entry'])
     answers = {**_run_answers(view), **prisma_abstract.answers(view, appendix),
                **checklist_answers((appendix or {}).get('disclosures') or [])}
     rated = certainty.read(view, edition['entries'], (appendix or {}).get('records'), edition['last_entry'])
-    for found in (assessed(reviewed), certainty.checklist_answers(rated), discussion.checklist_answers(rated['discussion'])):
+    missing = missing_results.review(view.get('answer') or {}, edition['entries'], edition['last_entry'])
+    for found in (assessed(reviewed), missing_results.checklist_answers(missing), certainty.checklist_answers(rated),
+                  discussion.checklist_answers(rated['discussion'])):
         for key, (status, passages) in found.items():
             answers[key] = (answers[key][0], [*answers[key][1], *passages]) if key in answers else (status, passages)
     declarations = _declarations(edition['entries'])
@@ -291,7 +293,8 @@ def validate(result: Report) -> None:
                 raise ChecklistValidationError(f"Missing or incorrect answer location for PRISMA item {row['id']}")
 
 
-def html(result: Report, entries: list[dict] | None = None, assessed: dict | None = None, rated: dict | None = None) -> str:
+def html(result: Report, entries: list[dict] | None = None, assessed: dict | None = None, rated: dict | None = None,
+         missing: dict | None = None) -> str:
     """Render a standalone checklist with the cited reviewer decisions."""
     lines = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
              '<title>PRISMA checklist</title><style>body{font:1rem/1.5 system-ui;max-width:68rem;margin:2rem auto;padding:0 1rem}'
@@ -353,6 +356,9 @@ def html(result: Report, entries: list[dict] | None = None, assessed: dict | Non
     if assessed is not None:
         from .assessments import html as assessment_sections
         sections.extend(assessment_sections(assessed))
+    if missing is not None:
+        from .missing_results import html as missing_sections
+        sections.extend(missing_sections(missing))
     if rated is not None:
         from . import certainty, discussion
         sections.extend(certainty.html(rated))

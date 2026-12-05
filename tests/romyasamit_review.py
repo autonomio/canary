@@ -263,7 +263,33 @@ def decisions(workspace: Path) -> list[tuple[str, dict]]:
                        '(two levels); the review states no starting level.'),
             'evidence': [f'{REVIEW}, Table 4', f'{REVIEW}, Section 3.7'], 'proposed_by': None, 'decided_by': AUTHORS,
             'checked_by': None, 'certainty': rated}))
+    for synthesis in SYNTHESES:
+        gap = missing_assessment(labels, synthesis, edition)
+        found.append(('missing-' + synthesis, {
+            'subject': f"Missing results · {gap['outcome']}", 'subject_id': f'missing:{synthesis}',
+            'judgement': gap['judgement']['text'], 'status': 'accepted',
+            'reason': ("The review authors' judgement of publication bias in the GRADE assessment, recorded as published "
+                       'in Table 4. They made no formal assessment of missing results.'),
+            'evidence': [f'{REVIEW}, Table 4', f'{REVIEW}, Section 2.7'], 'proposed_by': None, 'decided_by': AUTHORS,
+            'checked_by': None, 'missing_results': gap}))
     return found
+
+
+def missing_assessment(labels: dict, synthesis: str, edition: str | None) -> dict:
+    """The review authors' judgement of bias from missing results in one synthesis, from the reference set."""
+    row = next(m for m in labels['missing_results'] if m['synthesis'] == synthesis)
+    outcome = next(s['outcome'] for s in labels['syntheses'] if s['key'] == synthesis)
+    return {'method': {'name': row['approach'], 'version': 'as applied by the review authors', 'reference': None},
+            'synthesis_id': synthesis, 'outcome': outcome, 'formal_assessment': row['formal_assessment'],
+            'judgement': {'text': row['judgement']['text'],
+                          'reasons': [{'source': 'review', 'text': r['text'],
+                                       'location': f"{REVIEW}, {r['location'].removeprefix('Article, ')}"}
+                                      for r in row['reasons']]},
+            'answers': [], 'studies': [], 'search': None, 'access_limits': [], 'alternatives': [], 'impact': None,
+            'method_changes': [],
+            'evidence': [{'source': 'review', 'document': REVIEW, 'location': row['location'].removeprefix('Article, '),
+                          'text': None}],
+            'resolution': None, 'basis': {'study_table_edition': edition}}
 
 
 def certainty_assessment(labels: dict, synthesis: str, edition: str | None) -> dict:

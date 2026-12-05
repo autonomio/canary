@@ -168,7 +168,8 @@ def _synthesis_changes(editions: list[dict], since: str | None, synthesis: str) 
             if change.get('synthesis_id') == synthesis]
 
 
-def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entry: str | None = None) -> dict:
+def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entry: str | None = None,
+           missing: dict | None = None) -> dict:
     """Every recorded certainty rating beside its synthesis, with where the finding appears and inputs changed since."""
     syntheses = {s['id']: s for s in graph.get('syntheses') or [] if isinstance(s, dict) and isinstance(s.get('id'), str)}
     editions = [e for e in graph.get('study_table_editions') or [] if isinstance(e, dict)]
@@ -211,6 +212,10 @@ def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entr
                            for s in sorted(contributing - rated))
         bias_notes = [f"The bias assessment {name} of study {s}, which supports this rating, changed or is disputed."
                       for s in latest['study_ids'] for name in bias_changed.get(s, [])]
+        from .missing_results import link
+        gap = link(missing, identifier)
+        if gap and (gap['changed'] or gap['disputed']):
+            bias_notes.append(f"The missing-results assessment {gap['subject_id']} of this synthesis changed or is disputed.")
         disputed = len({_judged(row['decision']['certainty']) for row in decided}) > 1
         standing_now = {_substance(row['decision']['certainty']) for row in decided}
         changed = [row for row in earlier if row['decision']['status'] not in ('proposed', 'rejected')
@@ -242,7 +247,7 @@ def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entr
             'earlier': [_entry_view(row) for row in earlier], 'disputed': disputed,
             'dispute': 'The current certainty ratings disagree. No resolution was recorded.' if disputed else None,
             'resolutions': [_entry_view(row) for row in decided if row['decision']['certainty']['resolution']],
-            'look_again': look_again, 'binding': binding, 'bias_changes': bias_notes,
+            'look_again': look_again, 'binding': binding, 'bias_changes': bias_notes, 'missing_results': gap,
             'dependents_to_recheck': dependents, 'claim_ids': claims, 'summary_paragraphs': summary}
     rows = []
     for identifier, synthesis in syntheses.items():
@@ -304,7 +309,8 @@ def response_schema() -> dict[str, Any]:
     subject = obj({'subject_id': text, 'synthesis_id': text, 'outcome': text, 'current': arr(entry),
                    'proposals': arr(entry), 'earlier': arr(entry), 'disputed': {'type': 'boolean'}, 'dispute': optional,
                    'resolutions': arr(entry), 'look_again': arr(text), 'binding': arr(binding),
-                   'bias_changes': arr(text), 'dependents_to_recheck': arr(target), 'claim_ids': arr(text),
+                   'bias_changes': arr(text), 'missing_results': {'type': ['object', 'null']},
+                   'dependents_to_recheck': arr(target), 'claim_ids': arr(text),
                    'summary_paragraphs': arr({'type': 'integer'})})
     synthesis = obj({'synthesis_id': text, 'outcome': optional, 'study_ids': arr(text),
                      'certainty': {'anyOf': [subject, {'type': 'null'}]}, 'rated': {'type': 'boolean'},
@@ -499,9 +505,10 @@ def html(reviewed: dict) -> list[str]:
 
 def read(view: dict, entries: list[dict], ledger: dict | None, last_entry: str | None) -> dict:
     """Certainty by outcome with the review's discussion, from a saved review and its decision history."""
-    from . import assessments, discussion
+    from . import assessments, discussion, missing_results
     graph = view.get('answer') or {}
     bias = assessments.review(graph, entries, ledger, last_entry)
-    found = review(graph, entries, bias, last_entry)
+    missing = missing_results.review(graph, entries, last_entry)
+    found = review(graph, entries, bias, last_entry, missing)
     found['discussion'] = discussion.review(entries, found, bias, view, ledger)
     return found

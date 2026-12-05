@@ -123,6 +123,8 @@ def argument_parser():
     assessments.add_argument("key", help="research run key")
     certainty = sub.add_parser("certainty", help="read the recorded certainty of the evidence for each outcome and the discussion")
     certainty.add_argument("key", help="research run key")
+    missing = sub.add_parser("missing-results", help="read the recorded assessments of bias from missing results for each synthesis")
+    missing.add_argument("key", help="research run key")
     analyses = sub.add_parser("analyses", help="read or import analyses run outside Canary for a review's syntheses")
     analyses.add_argument("key", help="research run key")
     analyses.add_argument("--import", dest="import_file", help="analysis file (JSON) to import")
