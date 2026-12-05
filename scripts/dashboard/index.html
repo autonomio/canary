@@ -4073,7 +4073,10 @@
     }).join(' ');
   }
   function evidenceSummaryHtml(rated) {
-    if(!rated || rated.error || !(rated.syntheses || []).length && !(rated.unattached || []).length) return '';
+    const said=rated?.discussion || {};
+    const content=[rated?.syntheses, rated?.unattached, rated?.unreadable, said.current, said.proposals, said.look_again,
+                   said.limitations?.evidence, said.limitations?.review].some(x=>(x || []).length);
+    if(!rated || rated.error || !content) return '';
     const rows=rated.syntheses.filter(r=>r.rated).map(r=>{
       const e=r.certainty.current.filter(x=>x.counts_as_review_assessment).at(-1), m=e.summary || {};
       const cell=v=>v==null ? '<span class="muted">Not recorded</span>' : esc(v);

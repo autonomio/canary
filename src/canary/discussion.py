@@ -115,8 +115,14 @@ def response_schema() -> dict[str, Any]:
     limit = {'type': 'object', 'required': ['text', 'source', 'entry_id'], 'additionalProperties': False,
              'properties': {'text': text, 'source': enum('discussion', 'recorded', 'canary_record'), 'entry_id': optional,
                             'path': text}}
-    entry = {'type': 'object', 'required': ['entry_id', 'status', 'standing', 'interpretation', 'limitations',
-                                            'implications'], 'properties': {'entry_id': text}}
+    evidence = obj({'source': text, 'document': text, 'location': text, 'text': optional})
+    entry = obj({'entry_id': text, 'recorded_at': text, 'replaces': optional, 'status': text, 'standing': text,
+                 'proposer': optional, 'decided_by': {'type': ['object', 'null']}, 'reason': text,
+                 'interpretation': {'anyOf': [obj({'text': text, 'other_evidence': arr(evidence)}), {'type': 'null'}]},
+                 'limitations': arr(obj({'kind': enum('evidence', 'review'), 'text': text, 'impact': optional,
+                                         'evidence': arr(evidence)})),
+                 'implications': obj({'practice': optional, 'policy': optional, 'research': optional}),
+                 'resolution': {'anyOf': [obj({'resolves': arr(text), 'how': text}), {'type': 'null'}]}})
     unreadable = obj({'entry_id': text, 'subject_id': text, 'problem': text})
     return obj({'subject_id': text, 'current': arr(entry), 'proposals': arr(entry), 'earlier': arr(entry),
                 'disputed': {'type': 'boolean'}, 'unreadable': arr(unreadable),
