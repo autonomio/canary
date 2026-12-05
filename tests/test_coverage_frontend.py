@@ -174,7 +174,8 @@ def test_real_dashboard_renders_committed_claims_without_an_executive_summary(tm
 const assert=require('node:assert/strict');
 const esc=String, cliResearch=()=>true, acquisitionHtml=()=>'', coverageAuditHtml=()=>'<p>Audit pending</p>',
       sourceEfficiencyHtml=()=>'<p>Recorded denominator limits</p>', studyTableHtml=()=>'', synthesesHtml=()=>'', peerReviewHtml=()=>'',
-      researchStructureHtml=()=>'', findingHtml=(g,c)=>'<p>'+c.text+'</p>';
+      researchStructureHtml=()=>'', findingHtml=(g,c)=>'<p>'+c.text+'</p>', evidenceSummaryHtml=()=>'',
+      certaintyStatements=()=>'', claimCertainty=()=>'', S={selected:null, certainty:{}};
 const data={run:{status:'researching'},answer:{claims:[{id:'C1',text:'Committed attributed finding'}],executive_summary:[],gaps:[],caveats:[],next_questions:[]}};
 assert.equal(qaGraph(data),data.answer);
 assert.equal(qaGraph({answer:{claims:[],executive_summary:[]}}),null);

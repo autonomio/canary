@@ -153,9 +153,10 @@ verified checksum of `resolvent.json` for a compact copy. The full copy has
 no such file, so the field is null. The archived SQLite database keeps the
 compact checksum once Canary has recorded it, whichever copy you download.
 
-[Risk-of-bias assessments](API.md#risk-of-bias-assessments) are review decisions too, stored in
-the same history with their method, answers, judgements, rules and evidence. They are not part
-of `resolvent.json`.
+[Risk-of-bias assessments](API.md#risk-of-bias-assessments), [certainty ratings and the
+discussion](API.md#certainty-of-the-evidence-by-outcome) are review decisions too, stored in the
+same history with their method, answers, judgements, rules and evidence. They are not part of
+`resolvent.json`.
 
 The Canary archive includes the database and a copy you can read as JSON
 (`review-decisions.json`). You can download the history even when the research

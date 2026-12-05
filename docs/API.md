@@ -282,6 +282,61 @@ their proposer, each domain's evidence, the signalling answers and their evidenc
 rule with its version, the notices above, earlier entries in a collapsible history, and the status
 of its reports with where and when Canary looked. Assessments are not part of the Resolvent export.
 
+## Certainty of the evidence by outcome
+
+A certainty rating is a review decision whose subject ID is `certainty:SYNTHESIS`. It carries a
+`certainty` object: how much confidence to place in the body of evidence for that synthesis's
+outcome, with the method and version, the supporting studies, the starting level and its
+reasons, each domain's judgement with its direction (`down`, `up` or `none`), the number of
+levels it moves the rating, its reasons and evidence, the rating with the versioned rule that
+produced it, the definition of each level and any stock phrases used in the report, the
+evidence summary (studies, participants, relative and absolute effect), any change to the
+method, and the study table edition it was made against. It lives in the same decision history
+as the bias assessments, with the same proposals, corrections, disputes, resolutions and
+checks: software can only propose a rating, a proposal reads **proposed, not checked** and
+never counts, and a check counts only when a different person records it in a later entry.
+
+To read every rating beside its synthesis, run `canary certainty RUN_KEY`, call
+`GET /api/runs/{key}/certainty` or use the MCP tool `canary_review_certainty`. For each
+synthesis the response gives:
+
+- the current ratings, open proposals and earlier entries, with each reason or "No reason given
+  by the review authors" when the authors recorded none.
+- for GRADE with a recorded starting level, the level the starting level and the recorded steps
+  reach, beside the rating with `differs` true where they disagree. The recorded rating stands.
+- where the finding appears: the claims that state it (`claim_ids`) and the executive summary
+  paragraphs that cite them (`summary_paragraphs`).
+- `binding`: a supporting study that does not contribute to the synthesis (`study_left`), or a
+  contributing study the rating does not name (`study_added`).
+- `look_again`: study table editions that changed the synthesis, one of its results or a
+  supporting study after the rating's edition, and `bias_changes` for a bias assessment of a
+  supporting study that changed or is disputed.
+- `dependents_to_recheck`: when an input changes, the rating is corrected, or its current
+  entries disagree, the claims, summary paragraphs, evidence summary table, abstract and
+  discussion that carry the finding. Canary flags them and changes nothing itself.
+
+`unattached` lists ratings for a synthesis that is not in the review, and `unreadable` lists any
+`certainty:` entry that cannot be read, with the reason.
+
+No rating is derived from the auditor's uncertainty grades for claims or from the number of
+papers: a review with claim grades and no certainty decision has no outcome rating. The claim
+grade stays a separate judgement about one claim.
+
+The response's `discussion` holds the review's discussion, a decision with subject ID
+`discussion:review` carrying a `discussion` object: the interpretation with the other evidence
+it is read against, the limitations the authors record, each marked `evidence` or `review`, and
+the implications for practice, policy and research. Beside the recorded limitations it lists the
+ones Canary can name, kept apart by where they lie: limitations of the evidence from the
+domains each decided rating was rated down for and from studies at more than low risk of bias,
+and limitations of the review from Canary's own record, such as records found but not
+assessed, searches that did not run to completion and included reports Canary holds no text of.
+When a rating is flagged, the discussion reads that it was recorded before the change.
+
+The PRISMA checklist answers items 15, 22 and 23 and adds each rating to the abstract's
+limitations, from decided entries only. The HTML report carries an evidence summary table with
+the reasons beside each rating, each outcome's rating in full, and the discussion. Ratings and
+the discussion are not part of the Resolvent export.
+
 ## Findings and exact source reconstruction
 
 `research.answer` is the researcher-facing graph. Follow these IDs:

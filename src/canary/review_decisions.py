@@ -19,30 +19,42 @@ def schema() -> dict[str, Any]:
                   'reason': text, 'evidence': dict(arr(text), minItems=1),
                   'proposed_by': optional_actor, 'decided_by': optional_actor, 'checked_by': optional_checker})
     result['properties']['subject_id'] = text
-    from .assessments import SUBJECT_SCHEMA_PATTERN, schema as assessment
-    result['properties']['assessment'] = assessment()
-    bias, named = {'pattern': '^bias:'}, {'type': 'string', 'pattern': SUBJECT_SCHEMA_PATTERN}
+    rules = []
+    for prefix, field, pattern, carried, _ in _assessed():
+        result['properties'][field] = carried()
+        named = {'type': 'string', 'pattern': pattern}
+        rules.extend([{'if': {'properties': {'subject': {'pattern': '^' + prefix}}, 'required': ['subject'],
+                              'not': {'required': ['subject_id']}},
+                       'then': {'required': ['subject_id']}},
+                      {'if': {'properties': {'subject_id': {'pattern': '^' + prefix}}, 'required': ['subject_id']},
+                       'then': {'required': [field], 'properties': {'subject_id': named}}},
+                      {'if': {'required': [field]},
+                       'then': {'required': ['subject_id'], 'properties': {'subject_id': named}}},
+                      {'if': {'required': [field], 'not': {'properties': {'status': {'const': 'proposed'}}}},
+                       'then': {'properties': {'decided_by': person}}}])
     result.update({'if': {'properties': {'status': {'const': 'proposed'}}},
                    'then': {'properties': {'proposed_by': actor, 'decided_by': empty}},
                    'else': {'properties': {'decided_by': actor}},
-                   'allOf': [{'if': {'properties': {'subject': bias}, 'required': ['subject'],
-                                     'not': {'required': ['subject_id']}},
-                              'then': {'required': ['subject_id']}},
-                             {'if': {'properties': {'subject_id': bias}, 'required': ['subject_id']},
-                              'then': {'required': ['assessment'], 'properties': {'subject_id': named}}},
-                             {'if': {'required': ['assessment']},
-                              'then': {'required': ['subject_id'], 'properties': {'subject_id': named}}},
-                             {'if': {'required': ['assessment'], 'not': {'properties': {'status': {'const': 'proposed'}}}},
-                              'then': {'properties': {'decided_by': person}}}]})
+                   'allOf': rules})
     return result
+
+
+def _assessed() -> list[tuple]:
+    """Each kind of recorded assessment: its subject prefix, the field that carries it, its subject pattern, its
+    schema and its validator."""
+    from . import assessments, certainty, discussion
+    return [('bias:', 'assessment', assessments.SUBJECT_SCHEMA_PATTERN, assessments.schema, assessments.validate),
+            ('certainty:', 'certainty', certainty.SUBJECT_SCHEMA_PATTERN, certainty.schema, certainty.validate),
+            ('discussion:', 'discussion', '^' + discussion.SUBJECT + '$', discussion.schema, discussion.validate)]
 
 
 def validate(decision: object) -> None:
     """Raise ValueError if a decision cannot be recorded under the shared schema."""
-    if isinstance(decision, dict) and (str(decision.get('subject_id') or decision.get('subject') or '').startswith('bias:')
-                                       or 'assessment' in decision):
-        from .assessments import validate as assessment
-        assessment(decision)
+    if isinstance(decision, dict):
+        subject = str(decision.get('subject_id') or decision.get('subject') or '')
+        for prefix, field, _, _, check in _assessed():
+            if subject.startswith(prefix) or field in decision:
+                check(decision)
     error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema()).iter_errors(decision))
     if error is not None:
         raise ValueError('Invalid review decision at ' + error.json_path + ': ' + error.message[:160])
