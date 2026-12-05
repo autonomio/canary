@@ -3,7 +3,7 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import TypedDict
 
 from . import jsonl
 from .candidate_index import CandidateIndex, Unscreened
@@ -22,21 +22,27 @@ class Screening(TypedDict):
     history: list[dict]
 
 
-class Retrieval(TypedDict):
+class _Looked(TypedDict, total=False):
+    looked: list[dict]
+
+
+class Retrieval(_Looked):
     status: str | None
     reason: str | None
     attempted_at: str | None
     attempts: int
-    looked: NotRequired[list[dict]]
 
 
-class FullText(TypedDict):
+class _Readers(TypedDict, total=False):
+    read_by: list[str]
+    read_by_canary: bool
+
+
+class FullText(_Readers):
     eligibility: str | None
     reason: str | None
     studies: list[str]
     decided_by: str | None
-    read_by: NotRequired[list[str]]
-    read_by_canary: NotRequired[bool]
 
 
 class Final(TypedDict):
@@ -111,6 +117,7 @@ class Previous(TypedDict):
 
 class _Earlier(TypedDict, total=False):
     previous: Previous | None
+    unheld: list[Unheld]
 
 
 class Ledger(_Earlier):
@@ -122,7 +129,6 @@ class Ledger(_Earlier):
     method: Method
     excluded_after_reading: list[Excluded]
     not_retrieved: list[Unread]
-    unheld: NotRequired[list[Unheld]]
     studies: Studies
 
 
@@ -279,10 +285,13 @@ def ledger(workspace: Path | None, selection: dict, reviewed: list[dict], retrie
                   **outcomes(records))
 
 
-class Outcomes(TypedDict):
+class _Unheld(TypedDict, total=False):
+    unheld: list[Unheld]
+
+
+class Outcomes(_Unheld):
     excluded_after_reading: list[Excluded]
     not_retrieved: list[Unread]
-    unheld: NotRequired[list[Unheld]]
     studies: Studies
 
 
@@ -369,20 +378,26 @@ class Screened(TypedDict):
     disagreeing: int
 
 
-class Sought(TypedDict):
+class _NotHeld(TypedDict, total=False):
+    not_held: int
+
+
+class Sought(_NotHeld):
     sought: int
     not_retrieved: int
-    not_held: NotRequired[int]
     awaiting: int
     without_decision: int
 
 
-class Assessed(TypedDict):
+class _IncludedUnheld(TypedDict, total=False):
+    included_unheld: int
+
+
+class Assessed(_IncludedUnheld):
     assessed: int
     excluded: int
     undecided: int
     included: int
-    included_unheld: NotRequired[int]
 
 
 class Cutoff(TypedDict):
