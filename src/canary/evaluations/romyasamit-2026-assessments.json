@@ -1,0 +1,146 @@
+{
+  "id": "romyasamit-2026-assessments",
+  "version": "2026-08-25",
+  "kind": "assessment",
+  "name": "Romyasamit et al. 2026 risk-of-bias, missing-results and certainty assessments",
+  "source": {
+    "citation": "Romyasamit C, Duangchan T, Leepromma Y, et al. Adjunctive Synbiotic Therapy for Helicobacter pylori Eradication: An Updated Systematic Review and Meta-Analysis of Randomized Controlled Trials. Life (Basel) 2026;16(9):1409.",
+    "doi": "10.3390/life16091409",
+    "pmcid": "PMC13608589",
+    "openalex": "W7204213493",
+    "published": "2026-08-25",
+    "licence": "CC-BY-4.0",
+    "licence_statement": "© 2026 by the authors. Licensee MDPI, Basel, Switzerland. This article is an open access article distributed under the terms and conditions of the Creative Commons Attribution (CC BY) license.",
+    "licence_source": "The printed licence notice on the article page, https://www.mdpi.com/2075-1729/16/9/1409, whose link names CC BY 4.0. The page metadata (dc.rights) names CC BY 3.0; the printed notice is taken.",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "attribution": {
+    "citation": "Romyasamit C, Duangchan T, Leepromma Y, et al. Adjunctive Synbiotic Therapy for Helicobacter pylori Eradication: An Updated Systematic Review and Meta-Analysis of Randomized Controlled Trials. Life (Basel) 2026;16(9):1409.",
+    "doi": "https://doi.org/10.3390/life16091409",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "changes": "transcribed; values unchanged"
+  },
+  "assembled": "The review's authors assessed six randomized trials with RoB 2 for the intention-to-treat eradication result and the effect of assignment to intervention: two reviewers independently, a third settling disagreements. Supplementary Table S2 gives the answer to every signalling question and each domain and overall judgement, without free-text rationale. Each judgement's evidence is its Table S2 row; a reason is attached only where the review's Section 3.3 names that study and domain, and every other judgement is recorded as having no reason given by the review authors. Certainty is the review's GRADE Summary of findings (Table 4), with the reasons stated in Section 3.7 and the table footnote. Missing results were judged in GRADE's publication-bias domain: not downgraded, with no formal assessment because fewer than 10 studies contributed to each outcome. Published text is stored verbatim, with a normalised value beside each label for matching.",
+  "transcription": {
+    "pass_a": "A model reading of the rendered pages: Table S2, Figure 2, Tables 2 to 4 and the forest plots in Figures 3 to 5.",
+    "pass_b": "A machine reading: the PDF text layer of Table S2, the cell colours of Figure 2, the JATS XML cells of Tables 2 to 4 and OCR of Figures 3 to 5.",
+    "agreed": 304,
+    "disagreements": [
+      {
+        "location": "Figure 3 (ITT forest plot), row \"Ustundag, G.H. (2017)\": risk ratio, 95% CI and weight",
+        "pass_a": "27 8 20 14 1.31 0.94 1.83 10.50",
+        "pass_b": "27 8 20 14 unreadable unreadable unreadable unreadable",
+        "settled": "Pass A"
+      },
+      {
+        "location": "Figure 3, heterogeneity and test lines below \"Overall\"",
+        "pass_a": "0.01 44.53 1.80 8.83 0.12 2.55 0.01",
+        "pass_b": "0.01 44.53 1.80 8 8 8.83 0.12 6 0 2.55 0.01",
+        "settled": "Pass A"
+      },
+      {
+        "location": "Figure 4 (PP forest plot), heterogeneity and test lines below \"Overall\"",
+        "pass_a": "0.01 48.40 1.94 9.65 0.09 1.00 0.32",
+        "pass_b": "0.01 48.40 1.94 8 8 9.65 0.09 8 0 1.00 0.32",
+        "settled": "Pass A"
+      },
+      {
+        "location": "Figure 5 (adverse-event forest plot), row \"Ustundag, G.H. (2017)\": risk ratio",
+        "pass_a": "1 34 1 33 0.97 0.06 14.91 1.98",
+        "pass_b": "1 34 1 33 097 0.06 14.91 1.98",
+        "settled": "Pass A"
+      },
+      {
+        "location": "Figure 5, heterogeneity and test lines below \"Overall\"",
+        "pass_a": "0.00 1.00 0.93 0.63 -5.00 0.00",
+        "pass_b": "0.00 1.00 4 6 8 0.93 0.63 0 -5.00 0.00",
+        "settled": "Pass A"
+      },
+      {
+        "location": "Figure 5, model line \"Fixed-effects Mantel–Haenszel model\"",
+        "pass_a": "Fixed-effects Mantel–Haenszel model",
+        "pass_b": "Fixed-effects Mantel-Haenszel model",
+        "settled": "The dash as Figure 5 prints it: an en dash (pass A)"
+      },
+      {
+        "location": "Table 4, row \"Diarrhea\", column \"Inconsistency\"",
+        "pass_a": "Not serious",
+        "pass_b": "Not Serious",
+        "settled": "The source's capitals (pass B)"
+      },
+      {
+        "location": "Table 4, row \"Nausea and/or vomiting\", column \"Certainty of Evidence\"",
+        "pass_a": "Very low",
+        "pass_b": "Very Low",
+        "settled": "The source's capitals (pass B)"
+      }
+    ],
+    "settled_by": "The Canary maintainer settled every disagreement against the source."
+  },
+  "known_source_issues": [
+    {
+      "issue": "Islek et al. and Ustundag et al. answer 3.2 \"PY\", which under the RoB 2 algorithm makes domain 3 low risk, but domain 3 is judged \"Some concerns\"; questions 3.3 and 3.4 are answered as well.",
+      "location": "Supplementary Table S2, page 2 row 3.2, page 2 row 3.3, page 3 rows 3.4 and \"Domain 3 judgment\"",
+      "studies": [
+        "Islek",
+        "Ustundag"
+      ]
+    },
+    {
+      "issue": "Question 4.5 is answered \"N\" although 4.4 is \"N\", where the RoB 2 algorithm expects \"NA\".",
+      "location": "Supplementary Table S2, page 3, rows 4.4 and 4.5",
+      "studies": [
+        "Shafaghi",
+        "Sirvan",
+        "Tolone",
+        "Ustundag",
+        "Wang"
+      ]
+    },
+    {
+      "issue": "Section 3.4.1 cites \"Tolone et al. (25)\" and Section 3.4.2 cites \"Şirvan et al. (24)\"; in the reference list Tolone et al. is entry 24 and Şirvan et al. is entry 27. Both are linked by their reference-list entries; the printed numbers are kept here.",
+      "location": "Article, Sections 3.4.1 and 3.4.2",
+      "citations": [
+        {
+          "printed": "Tolone et al. (25)",
+          "study": "Tolone",
+          "reference": 24,
+          "location": "Article, Section 3.4.1"
+        },
+        {
+          "printed": "Şirvan et al. (24)",
+          "study": "Sirvan",
+          "reference": 27,
+          "location": "Article, Section 3.4.2"
+        }
+      ]
+    },
+    {
+      "issue": "Section 2.5 says Table S2 provides \"supporting rationales for each domain-level judgment\"; Table S2 has signalling answers and judgements only.",
+      "location": "Article, Section 2.5; Supplementary Table S2",
+      "studies": null
+    }
+  ],
+  "inspect": "https://europepmc.org/article/PMC/PMC13608589",
+  "files": [
+    {
+      "path": "PMC13608589.xml",
+      "url": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC13608589/fullTextXML",
+      "sha256": "1b2c93d92abee44375d798740d40bf5ca280f708be4b4012003f53cd5df72f8a",
+      "bytes": 181958
+    },
+    {
+      "path": "life-16-01409-s001.zip",
+      "url": "https://www.mdpi.com/article/10.3390/life16091409/s1",
+      "sha256": "283e130c1e1f52182db4af1468d9950d45daf9c798107dc70cf572117427d9dc",
+      "bytes": 1823685
+    }
+  ],
+  "labels": {
+    "path": "romyasamit-2026/reference.json",
+    "sha256": "b84d856723557f77c91934cde2e2ac1903957d4b773b4eacdba2a3de8f959759",
+    "bytes": 116815
+  },
+  "exposure": "The judgements are public from the review's publication on 2026-08-25. The research and audit model, gpt-6.1-sol, has a training cutoff of 2026-04-30 (OpenAI model documentation), so the answers postdate its training data.",
+  "answers_public_since": "2026-08-25"
+}
