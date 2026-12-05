@@ -766,9 +766,13 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
                                                for issue in stale_claims(graph["study_table_editions"], investigation))
             if run.get("synthesis_version"):
                 from . import synthesis
-                graph["syntheses"] = synthesis.export(investigation.get("syntheses"), raw_study_results)
+                from .corrections import study_result_issues
+                invalid_results = study_result_issues(payload).keys()
+                syntheses = [row for row in _rows(investigation.get("syntheses"))
+                              if invalid_results.isdisjoint(row.get("study_result_ids", []))]
+                graph["syntheses"] = synthesis.export(syntheses, raw_study_results)
                 graph["binding_issues"].extend(dict(issue, section="syntheses") for issue in synthesis.issues(
-                    investigation.get("syntheses"), raw_study_results, investigation.get("claims"),
+                    syntheses, raw_study_results, investigation.get("claims"),
                     None if unreadable else recorded))
                 graph["binding_issues"].extend(dict(issue, section="syntheses")
                                                for issue in synthesis.stale(graph["study_table_editions"], investigation))
@@ -819,6 +823,9 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     used_passages.update(p for f in audit_case.get("findings", []) for p in f.get("passage_ids", []))
     used_passages.update(p for batch in payload.get("verification", {}).get("premise_audits", [])
                          for check in batch["checks"] for p in check["passage_ids"])
+    from .audit_validation import passage_issues
+    mismatches = passage_issues(payload)
+    used_passages.update(mismatches)
     check_rows = _rows(audit_case.get("claim_checks"))
     check_counts = Counter(c.get("claim_id") for c in check_rows)
     checks = {c.get("claim_id"): c for c in check_rows if check_counts[c.get("claim_id")] == 1}
@@ -885,7 +892,7 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
                 source_texts[sid] = None
         text = source_texts[sid]
         a, z = span.get("start"), span.get("end")
-        anchored = (isinstance(text, str) and type(a) is int and type(z) is int
+        anchored = (pid not in mismatches and isinstance(text, str) and type(a) is int and type(z) is int
                     and 0 <= a < z <= len(text) and text[a:z] == span.get("text"))
         if not anchored:
             graph["binding_issues"].append({"kind": "span_mismatch", "passage_id": pid})
