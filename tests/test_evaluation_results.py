@@ -248,7 +248,7 @@ def test_the_appendix_cites_a_reported_evaluation_only_for_the_configuration_it_
     line, cited = methods.evaluation_line(config, same)
     url = cited['url']
     assert cited['id'] == saved['id'] and line == (f"Evaluated in {saved['id']} on held-out reviews (synergy-plus 3.0, yun-2024-rct-extraction 1bc768d): "
-                    'Held_2021 retrieval not scored, screening 1/2.')
+                    'Held_2021 coverage-guided, retrieval not scored, screening 1/2.')
     assert url == f"https://github.com/autonomio/canary/blob/main/src/canary/evaluations/results/{saved['id']}.json"
     newer = receipts(tmp_path / 'newer-engine', engine={**ENGINE, 'sources': {**ENGINE['sources'], 'coverage_runtime.py': 'c' * 64}})
     assert methods.evaluation_line(config, newer)[0].endswith("screening 1/2. This run's other engine files differ from that evaluation.")
@@ -325,6 +325,7 @@ def test_a_saved_appendix_cites_an_evaluation_published_after_the_run_finished(t
             {'label': label, 'text': text, 'passages': [], 'url': None} for label, text in texts]}]}
 
     before = saved(('Screening and extraction', head + '\nNo matching evaluation was recorded.'))
+    monkeypatch.setattr(results, 'files', lambda package: tmp_path / 'unpublished')
     assert methods.recited(before, kept)['sections'][0]['entries'][0]['text'] == head + '\nThis configuration has not been evaluated.'
     published, _ = published_result(tmp_path, frozen, monkeypatch)
     audit = 'Tool: Codex CLI\nNo separate check of this step was recorded.\nNo matching evaluation was recorded.'

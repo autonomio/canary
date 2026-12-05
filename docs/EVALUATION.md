@@ -85,6 +85,14 @@ The methods appendix cites every reported result whose research configuration ma
 
 In the dashboard, the citation opens the result inside the review's PRISMA view, at `#research/<key>/evaluation/<id>`. The view shows what was tested, the reference data and its versions, the Canary version and engine, model, reasoning effort, prompt hashes and evaluation ID, each rate with its denominator and 95% interval, each review's search end date with the source it was taken from, the reference results on papers the run read and on papers it did not read, the records Canary retained that the reference does not list, the errors and unresolved cases, and the limits.
 
+### Published results
+
+`EV-dcd68a5b48ba` is the first reported result. It tests Codex CLI with gpt-6.1-sol at reasoning effort xhigh on the held-out review Theobald_2021, once with coverage-guided selection and once with screen-all, and on 20 of the 110 TEST articles of the extraction reference, drawn with seed 20261204. The evaluation was frozen on 2026-12-04 before any of the three runs started.
+
+The same runs were first recorded as `EV-aa9d6901597a`, which is kept in the evaluation's folder and not shipped. That recording read a recorded value only when it was a bare number, so means written with their interval or standard error, such as `61.07 (95% CI 55.42–66.71)`, were scored as wrong: 2 means agreed and 24 were wrong. The reader was corrected to take the number a value starts with, and the runs were scored again without any other change to the freeze, the runs or the rules. The language model that pairs differently named results gave slightly different pairings the second time, so 101 reference results were scored instead of 99, with 66 matched both times.
+
+Checked against the articles, some disagreements are errors in the reference. In PMC5617873 the reference gives the aripiprazole group 45 patients and the placebo group 47, where the article randomised 47 to aripiprazole and 45 to placebo, swaps the two groups' changes in social withdrawal and compulsion scores, and gives the aripiprazole group's mean CGI-I score as 2.4 where the article reports 2.7. Canary's values match the article, so 8 of the 16 wrong group sizes and 5 of the 6 wrong means in this result are reference errors.
+
 ## Keeping the answers out of the run
 
 `canary.evaluation.isolation` lists the ways reference answers could reach a run:

@@ -464,7 +464,10 @@ def cite(configuration: dict) -> tuple[str, dict | None]:
     if found['status'] == 'tested':
         lines = []
         for result in found['results']:
-            figures = '; '.join(f"{s['review']} retrieval {_rate(s['retrieval'])}, screening {_rate(s['screening'])}" for s in result['screening'])
+            figures = [f"{s['review']} {s['mode']}, retrieval {_rate(s['retrieval'])}, screening {_rate(s['screening'])}" for s in result['screening']]
+            if result['extraction']:
+                figures.append(f"extraction matched {_rate(result['extraction']['matched'])} reference results")
+            figures = '; '.join(figures)
             references = ', '.join(f"{r['id']} {r['version']}" for r in result['references'])
             line = f"Evaluated in {result['id']} on held-out reviews ({references}): {figures or 'no screening scored'}."
             changed = found['engine_differences'][result['id']]
