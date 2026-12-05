@@ -377,7 +377,8 @@ def test_one_screener_and_a_later_claim_audit_is_one_screening_session():
 
 def test_the_appendix_says_who_grouped_each_synthesis_and_how_it_was_computed():
     graph = {'syntheses': [
-        {'id': 'Y1', 'outcome': 'Pain', 'grouping': {'decision': 'combined'}, 'method': {'kind': 'statistical'},
+        {'id': 'Y1', 'outcome': 'Pain', 'grouping': {'decision': 'combined', 'reason': 'Same comparison and time point.'},
+         'method': {'kind': 'statistical', 'description': 'Random-effects meta-analysis.'},
          'statistics': {'software': 'R metafor', 'software_version': '4.6'},
          'reproduction': [{'model': 'dersimonian_laird_random', 'status': 'reproduced'},
                           {'model': 'other', 'status': 'not_recomputed'}]},
@@ -387,13 +388,15 @@ def test_the_appendix_says_who_grouped_each_synthesis_and_how_it_was_computed():
     entries = {e['label']: e['text'] for e in methods.synthesis_entries(graph, {'sources': {'meta_analysis.py': 'a' * 64}})}
     assert entries['Grouping of studies'].startswith('The research session grouped the studies into syntheses')
     assert entries['Y1 · Pain'].split('\n') == [
-        'Grouping: combined, by the research session.', 'Method: statistical.',
+        'Grouping: combined, by the research session. Reason: Same comparison and time point.',
+        'Method: statistical. Random-effects meta-analysis.',
         'Computed by the research session with R metafor 4.6.',
-        'Canary recomputed the DerSimonian–Laird random-effects analysis: it matches the recorded result.',
-        'Canary recomputed the other analysis: it was not recomputed.',
+        'Canary recomputed the DerSimonian–Laird random-effects analysis, and its result matches the recorded one.',
+        'Canary did not recompute the other-model analysis.',
         f"Canary's own pooling code, meta_analysis.py SHA-256 {'a' * 64}, as recorded when the run was compiled.",
         f"Imported analysis A1, pain.json (SHA-256 {'f' * 64}), kept as recorded: computed with Stata 18."]
-    assert entries['Y2 · Outside the planned outcomes'] == 'Grouping: kept_separate, by the research session.\nMethod: narrative.'
+    assert entries['Y2 · Outside the planned outcomes'] == ('Grouping: kept_separate, by the research session. '
+                                                            'Reason: none recorded\nMethod: narrative.')
     unrecorded = {e['label']: e['text'] for e in methods.synthesis_entries(graph, None)}
     assert "The version of Canary's pooling code was not recorded for this run." in unrecorded['Y1 · Pain']
     assert methods.synthesis_entries({}, None) == [methods.entry('Syntheses', 'No synthesis was recorded.')]

@@ -1257,10 +1257,12 @@ def report(view: dict, workspace: Path | None, inventory: list[dict] | None = No
 
 
 SYNTHESES = 'Syntheses'
-CHECKED_MODELS = {'inverse_variance_fixed': 'inverse-variance fixed-effect', 'dersimonian_laird_random': 'DerSimonian–Laird random-effects'}
-REPRODUCTION = {'reproduced': 'matches the recorded result', 'differs': 'differs from the recorded result',
-                'incomplete': 'matches, but the record leaves out some of its figures',
-                'not_recomputed': 'was not recomputed'}
+CHECKED_MODELS = {'inverse_variance_fixed': 'inverse-variance fixed-effect', 'dersimonian_laird_random': 'DerSimonian–Laird random-effects',
+                  'other': 'other-model'}
+REPRODUCTION = {'reproduced': 'Canary recomputed the {} analysis, and its result matches the recorded one.',
+                'differs': 'Canary recomputed the {} analysis, and its result differs from the recorded one.',
+                'incomplete': 'Canary recomputed the {} analysis, and its result matches; the record leaves out some of its figures.',
+                'not_recomputed': 'Canary did not recompute the {} analysis.'}
 
 
 def synthesis_entries(graph: dict, engine: dict | None) -> list[Entry]:
@@ -1278,15 +1280,17 @@ def synthesis_entries(graph: dict, engine: dict | None) -> list[Entry]:
                                            'why each group was combined or kept apart.')]
     for synthesis in syntheses:
         method = synthesis.get('method') or {}
-        lines = [f"Grouping: {((synthesis.get('grouping') or {}).get('decision')) or 'not recorded'}, by the research session.",
-                 f"Method: {method.get('kind') or 'not recorded'}."]
+        grouping = synthesis.get('grouping') or {}
+        lines = [f"Grouping: {grouping.get('decision') or 'not recorded'}, by the research session. "
+                 f"Reason: {grouping.get('reason') or 'none recorded'}",
+                 f"Method: {method.get('kind') or 'not recorded'}." + (f" {method['description']}" if method.get('description') else '')]
         statistics = synthesis.get('statistics')
         if isinstance(statistics, dict):
             lines.append(f"Computed by the research session with {statistics.get('software') or 'unrecorded software'} "
                          f"{statistics.get('software_version') or '(version not recorded)'}.")
             for check in rows(synthesis.get('reproduction')):
                 name = CHECKED_MODELS.get(check.get('model'), str(check.get('model')))
-                lines.append(f"Canary recomputed the {name} analysis: it {REPRODUCTION.get(check.get('status'), check.get('status'))}.")
+                lines.append(REPRODUCTION.get(check.get('status'), 'Canary checked the {} analysis: ' + str(check.get('status')) + '.').format(name))
             if rows(synthesis.get('reproduction')):
                 lines.append(pooling)
         for record in imported.get(synthesis.get('id'), []):
