@@ -178,7 +178,8 @@ def test_the_checklist_and_html_report_show_each_assessment_beside_its_study(tmp
     assert 'Risk of bias (RoB 2), overall: 5 some concerns, 1 high of 6 assessed results.' in text['abstract-9:1']
     html = client.get(f'/api/runs/{key}/prisma/report').content.decode()
     assert '<h2>Risk of bias in individual studies</h2>' in html
-    assert 'No text held by Canary for report W2468681641: closed access. Read by The authors' in html
+    assert 'No text held by Canary for report W2468681641: closed access. Canary looked at ' in html
+    assert 'Read by The authors' in html
     assert 'RoB 2 algorithm from the recorded answers: Low. The recorded judgement stands.' in html
     assert NO_REASON in html and 'auditor&#x27;s uncertainty grade' in html
 
@@ -313,8 +314,9 @@ def test_a_changed_input_or_assessment_is_flagged_for_another_look_and_nothing_c
     (lambda d: d.update(subject_id='bias:'), 'A bias subject is'),
     (lambda d: d['assessment'].update(level='study'), 'names its result, and only it does'),
     (lambda d: d['assessment']['domains'].append(d['assessment']['domains'][0]), 'assessed once'),
-    (lambda d: d['assessment'].update(evidence=[]), r'Invalid review decision at \$\.assessment\.evidence'),
+    (lambda d: d['assessment'].update(evidence=[]), r'Invalid assessment at \$\.evidence'),
     (lambda d: d.update(decided_by=SOFTWARE), 'Software may only propose'),
+    (lambda d: d.update(subject_id='bias:S1'), 'a study-level one names no result'),
 ])
 def test_an_assessment_that_does_not_match_its_subject_or_deciders_is_refused(change, message):
     from canary import review_decisions
@@ -359,6 +361,9 @@ def test_the_algorithm_is_not_applied_to_other_tools_or_to_adherence():
     rob2 = dict(decision['assessment'], method={'name': 'RoB 2', 'version': '2019', 'reference': None},
                 effect='adhering to intervention')
     assert assessments.algorithm(rob2)['applies'] is False
+    for effect in (None, 'per protocol', 'adhering to the assigned intervention'):
+        assert assessments.algorithm(dict(rob2, effect=effect))['applies'] is False
+    assert assessments.algorithm(dict(rob2, effect='assignment to intervention'))['applies'] is True
     assert assessments.rob2_overall(['Low', 'Some concerns', 'Low', 'Low', 'High']) == 'High'
     assert assessments.rob2_overall(['Low'] * 5) == 'Low'
 
@@ -438,3 +443,124 @@ def test_a_missing_overall_reason_leaves_the_justification_element_partial():
     decision['assessment']['overall']['reasons'] = [{'source': 'assessor', 'text': 'Only domain.', 'location': 'Methods'}]
     view = assessments.review({'studies': [{'id': 'S1', 'reports': []}]}, [entry('e1', decision)])
     assert assessments.checklist_answers(view)['18:2'][0] == 'complete'
+
+
+def test_the_algorithm_reads_only_the_domains_own_questions_and_stops_at_a_second_outcome():
+    extra = {f'9.{n}': 'Y/PY/PN' for n in range(40)}
+    assert assessments.rob2_domain('D1', {'1.1': 'Y', '1.2': 'Y', '1.3': 'N', **extra}) == 'Low'
+    assert assessments.rob2_domain('D2', {f'2.{n}': 'Y/PY/PN/N/NI' for n in range(1, 8)}) is None
+    assert assessments.rob2_domain('D1', {'1.1': 'Y', '1.2': 'maybe', '1.3': 'N'}) is None
+
+
+def test_the_published_decision_schema_carries_the_bias_rules():
+    import jsonschema
+    from canary import review_decisions
+    check = jsonschema.Draft202012Validator(review_decisions.schema())
+    assert '(?P' not in json.dumps(review_decisions.schema())
+    decision = synthetic_decision()
+    assert check.is_valid(decision)
+    assert not check.is_valid({k: v for k, v in decision.items() if k != 'assessment'})
+    assert not check.is_valid(dict(decision, subject_id='screening:W1'))
+    assert not check.is_valid({k: v for k, v in decision.items() if k != 'subject_id'} | {'subject': 'bias:S1'})
+    assert not check.is_valid(dict(decision, subject_id='bias:S1/x'))
+
+
+def test_a_report_counts_as_held_only_when_its_text_was_kept():
+    graph = {'studies': [{'id': 'S1', 'reports': [{'reference_id': 'W1'}, {'reference_id': 'W2'}]}],
+             'references': [{'id': 'W1', 'paper': {'extra': {'local_file': 'papers/W1.pdf'}}},
+                            {'id': 'W2', 'paper': {'extra': {'local_file': None}}}]}
+    view = assessments.review(graph, [])
+    assert [(r['reference_id'], r['held'], r['read_by']) for r in view['studies'][0]['reports']] == [
+        ('W1', True, 'Canary'), ('W2', None, None)]
+
+
+def test_a_disagreement_on_one_domain_is_a_dispute_and_flags_what_depends_on_it():
+    graph = {'studies': [{'id': 'S1', 'reports': []}], 'study_results': [{'id': 'R1', 'study_id': 'S1'}],
+             'claims': [{'id': 'C1', 'study_result_ids': ['R1']}]}
+    other = synthetic_decision(edition=None)
+    other['assessment']['domains'].append(dict(other['assessment']['domains'][0], id='D2', judgement='High'))
+    view = assessments.review(graph, [entry('e1', synthetic_decision(edition=None)), entry('e2', other)])
+    [subject] = view['studies'][0]['assessments']
+    assert subject['disputed'] and subject['dependents_to_recheck'] == [{'kind': 'claim', 'id': 'C1'}]
+    assert 'disagreeing current decisions' in view['flags'][0]['reason']
+
+
+def test_a_correction_of_answers_or_evidence_flags_dependents_and_a_check_does_not():
+    graph = {'studies': [{'id': 'S1', 'reports': []}], 'study_results': [{'id': 'R1', 'study_id': 'S1'}],
+             'claims': [{'id': 'C1', 'study_result_ids': ['R1']}]}
+    corrected = synthetic_decision(edition=None)
+    corrected['assessment']['evidence'][0]['location'] = 'Results, table 2'
+    view = assessments.review(graph, [entry('e1', synthetic_decision(edition=None)), entry('e2', corrected, 'e1')])
+    assert view['studies'][0]['assessments'][0]['dependents_to_recheck'] == [{'kind': 'claim', 'id': 'C1'}]
+    graph['study_table_editions'] = [{'number': 1, 'sha256': 'a', 'changes': []}, {'number': 2, 'sha256': 'b', 'changes': []}]
+    rechecked = dict(synthetic_decision(edition='b'), checked_by=CHECKER)
+    view = assessments.review(graph, [entry('e1', synthetic_decision(edition='a')), entry('e2', rechecked, 'e1')])
+    assert view['flags'] == []
+
+
+def test_a_result_level_assessment_is_bound_to_its_own_result(tmp_path):
+    graph = {'studies': [{'id': 'S1', 'reports': []}, {'id': 'S2', 'reports': []}],
+             'study_results': [{'id': 'R1', 'study_id': 'S1', 'outcome': 'Pain'}, {'id': 'R3', 'study_id': 'S1', 'outcome': 'Sleep'},
+                               {'id': 'R2', 'study_id': 'S2', 'outcome': 'Pain'}],
+             'claims': [{'id': 'C1', 'study_result_ids': ['R1']}, {'id': 'C3', 'study_result_ids': ['R3']},
+                        {'id': 'C2', 'study_result_ids': ['R2']}],
+             'syntheses': [{'id': 'Y1', 'study_ids': ['S1'], 'study_result_ids': ['R3']}],
+             'study_table_editions': [{'number': 1, 'sha256': 'a', 'changes': [], 'results': {'R1': {'study_id': 'S1'}}},
+                                      {'number': 2, 'sha256': 'b', 'results': {},
+                                       'changes': [{'study_result_id': 'R4', 'removed': True, 'fields': []}]}]}
+    first, changed = synthetic_decision(edition=None), synthetic_decision(edition=None, judgement='High')
+    view = assessments.review(graph, [entry('e1', first), entry('e2', changed, 'e1')])
+    assert [f['target'] for f in view['flags'] if f['target']['kind'] != 'assessment'] == [{'kind': 'claim', 'id': 'C1'}]
+    stray = synthetic_decision(result='R2', edition=None)
+    view = assessments.review(graph, [entry('e1', stray), entry('e2', synthetic_decision(result='R2', edition=None,
+                                                                                        judgement='High'), 'e1')])
+    [subject] = view['studies'][0]['assessments']
+    assert subject['binding'] == [{'kind': 'other_study', 'text': 'The assessment names result R2, which the study table '
+                                   'gives to study S2, not S1. Changes to that result are not checked against this assessment.'}]
+    assert [f for f in view['flags'] if f['target']['kind'] != 'assessment'] == [] and len(subject['earlier']) == 1
+    run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(view) + r''';
+assert.match(studyTableHtml(graph),/role="alert">The assessment names result R2, which the study table gives to study S2/);
+''')
+    by_outcome = synthetic_decision(result='pain', edition='a')
+    by_outcome['assessment']['result']['study_result_id'] = None
+    graph['study_table_editions'][0]['results']['R4'] = {'study_id': 'S1', 'outcome': 'Pain'}
+    view = assessments.review(graph, [entry('e1', by_outcome)])
+    [subject] = view['studies'][0]['assessments']
+    assert subject['binding'] == [{'kind': 'several_results', 'text': 'The outcome Pain matches 2 results of study S1 '
+                                   '(R1, R4); a change to any of them is checked against this assessment.'}]
+    assert subject['look_again'] == ['Study table edition 2 changed result R4 (its record).']
+    by_outcome['assessment']['result']['outcome'] = 'Nausea'
+    by_outcome['subject_id'] = 'bias:S1/result:nausea'
+    [subject] = assessments.review(graph, [entry('e1', by_outcome)])['studies'][0]['assessments']
+    assert subject['binding'][0]['kind'] == 'no_result'
+    assert subject['binding'][0]['text'].startswith('No result of study S1 in the study table has the outcome Nausea')
+
+
+def test_both_renderers_show_proposer_evidence_answers_and_notices(tmp_path):
+    proposal = synthetic_decision(edition=None)
+    proposal.update(status='proposed', proposed_by=SOFTWARE, decided_by=None)
+    domain = proposal['assessment']['domains'][0]
+    domain['evidence'] = [{'source': 'study', 'document': 'Synthetic trial', 'location': 'Table 1', 'text': None}]
+    domain['questions'] = [{'id': '1.1', 'text': 'Was the allocation sequence random?', 'answer': 'Y',
+                            'evidence': [{'source': 'study', 'document': 'Synthetic trial', 'location': 'Methods, para 2',
+                                          'text': None}]}]
+    graph = {'studies': [{'id': 'S1', 'reports': [{'reference_id': 'W9'}]}]}
+    ledger = {'unheld': [{'id': 'W9', 'reason': 'closed access', 'looked': [], 'attempted_at': '2026-12-01T10:00:00Z'}]}
+    disputed = [entry('e2', synthetic_decision(study='S9', result='R9', edition=None)),
+                entry('e3', synthetic_decision(study='S9', result='R9', edition=None, judgement='High'))]
+    view = assessments.review(graph, [entry('e1', proposal), *disputed], ledger)
+    html = '\n'.join(assessments.html(view))
+    for text in ('Proposed by software Fixture proposer (fixture-1, prompt', 'Synthetic trial, Table 1',
+                 '1.1 Was the allocation sequence random?: Y (Synthetic trial, Methods, para 2)',
+                 'Canary tried to retrieve it on 2026-12-01T10:00:00Z', 'Affects Pain.'):
+        assert text in html
+    stray = html.split('Assessment of S9, a study not in the study table')[1]
+    assert 'The current assessments disagree. No resolution was recorded.' in stray
+    run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(view) + r''';
+const html=studyTableHtml(graph);
+assert.match(html,/data-qa="proposer">Proposed by software Fixture proposer/);
+assert.match(html,/<td>Synthetic trial, Table 1<\/td>/);
+assert.match(html,/Methods, para 2/);
+assert.match(html,/Canary tried to retrieve it on 2026-12-01T10:00:00Z/);
+assert.match(html,/The current assessments disagree/);
+''')

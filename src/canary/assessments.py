@@ -1,5 +1,6 @@
 """Recorded assessments of study bias, kept as review decisions and read beside the studies they judge."""
 from itertools import product
+import json
 import re
 from typing import Any
 
@@ -8,7 +9,9 @@ import jsonschema
 from .coverage_protocol import arr, enum, obj
 from .evaluation import normalised_label
 
-SUBJECT = re.compile(r'bias:(?P<study>[^/\s]+)(?:/result:(?P<result>[^/\s]+))?(?:/domain:(?P<domain>[^/\s]+))?')
+SUBJECT_PATTERN = r'bias:(?P<study>[^/\s]+)(?:/result:(?P<result>[^/\s]+))?(?:/domain:(?P<domain>[^/\s]+))?'
+SUBJECT = re.compile(SUBJECT_PATTERN)
+SUBJECT_SCHEMA_PATTERN = r'^bias:[^/\s]+(?:/result:[^/\s]+)?(?:/domain:[^/\s]+)?$'
 PROPOSED = 'proposed, not checked'
 NO_REASON = {'review author': 'No reason given by the review authors'}
 NO_REASON_DEFAULT = 'No reason given by the assessor'
@@ -51,7 +54,7 @@ def schema() -> dict[str, Any]:
 
 def validate(decision: dict) -> None:
     """Raise ValueError unless a bias decision carries an assessment that matches its subject and its deciders."""
-    if not decision.get('subject_id'):
+    if not isinstance(decision.get('subject_id'), str) or not decision['subject_id']:
         raise ValueError('A bias decision names its subject in subject_id, a correction included')
     found = SUBJECT.fullmatch(decision['subject_id'])
     if found is None:
@@ -69,8 +72,10 @@ def validate(decision: dict) -> None:
     result = assessment['result']
     if (assessment['level'] == 'result') != (result is not None):
         raise ValueError('A result-level assessment names its result, and only it does')
-    if found['result'] is not None and (result is None or found['result'] not in (
-            result['study_result_id'], normalised_label(result['outcome']))):
+    if (assessment['level'] == 'result') != (found['result'] is not None):
+        raise ValueError('A result-level assessment has a subject of the form bias:STUDY/result:RESULT, '
+                         'and a study-level one names no result')
+    if result is not None and found['result'] not in (result['study_result_id'], normalised_label(result['outcome'])):
         raise ValueError('The assessment names a different result from its subject')
     ids = [d['id'] for d in assessment['domains']]
     if len(set(ids)) != len(ids):
@@ -87,7 +92,7 @@ def validate(decision: dict) -> None:
         if assessment['overall'] is None:
             raise ValueError('An assessment of a study or result gives its overall judgement and the rule behind it')
         judgement = assessment['overall']['judgement']
-    if decision['judgement'] != judgement:
+    if decision.get('judgement') != judgement:
         raise ValueError('The decision judgement must be the assessment\'s judgement')
 
 
@@ -186,6 +191,8 @@ def _d5(a: dict) -> str | None:
 
 
 RULES = {'D1': _d1, 'D2': _d2, 'D3': _d3, 'D4': _d4, 'D5': _d5}
+QUESTIONS = {domain: tuple(f'{domain[1]}.{n}' for n in range(1, count + 1))
+             for domain, count in (('D1', 3), ('D2', 7), ('D3', 4), ('D4', 5), ('D5', 3))}
 
 
 def rob2_domain(domain: str, answers: dict[str, str]) -> str | None:
@@ -194,14 +201,19 @@ def rob2_domain(domain: str, answers: dict[str, str]) -> str | None:
     if rule is None:
         return None
     choices = {}
-    for question, answer in answers.items():
-        options = _options(answer)
+    for question in QUESTIONS[domain]:
+        if question not in answers:
+            continue
+        options = _options(answers[question])
         if options is None:
             return None
         choices[question] = sorted(options)
-    keys = list(choices)
-    found = {rule(dict(zip(keys, combination))) for combination in product(*(choices[k] for k in keys))}
-    return found.pop() if len(found) == 1 and None not in found else None
+    found: set[str | None] = set()
+    for combination in product(*choices.values()):
+        found.add(rule(dict(zip(choices, combination))))
+        if len(found) > 1 or None in found:
+            return None
+    return found.pop() if found else None
 
 
 def rob2_overall(judgements: list[str | None]) -> str | None:
@@ -212,10 +224,10 @@ def rob2_overall(judgements: list[str | None]) -> str | None:
 
 
 def applies(assessment: dict) -> bool:
-    """Whether Canary's RoB 2 algorithm applies: RoB 2, D1 to D5, and the effect of assignment."""
+    """Whether Canary's RoB 2 algorithm applies: RoB 2, D1 to D5, and an effect stated as the effect of assignment."""
     effect = (assessment.get('effect') or '').lower()
     return (normalised_label(assessment['method']['name']) == 'rob_2'
-            and {d['id'] for d in assessment['domains']} <= set(RULES) and 'adher' not in effect)
+            and {d['id'] for d in assessment['domains']} <= set(RULES) and 'assign' in effect and 'adher' not in effect)
 
 
 def algorithm(assessment: dict) -> dict:
@@ -287,7 +299,8 @@ def _entry_view(row: dict, computed: dict) -> dict:
             'replaces': row.get('replaces'), 'status': decision['status'], 'standing': standing(decision),
             'counts_as_review_assessment': decision['status'] in ('accepted', 'modified')
                                            and (decision.get('decided_by') or {}).get('kind') == 'person',
-            'proposed_by': decision.get('proposed_by'), 'decided_by': decision.get('decided_by'),
+            'proposed_by': decision.get('proposed_by'), 'proposer': _actor(decision.get('proposed_by')),
+            'decided_by': decision.get('decided_by'),
             'checked_by': decision.get('checked_by'), 'reason': decision['reason'], 'decision_evidence': decision['evidence'],
             'method': assessment['method'], 'level': assessment['level'], 'study_id': assessment['study_id'],
             'result': assessment['result'], 'outcomes': assessment['outcomes'], 'effect': assessment['effect'],
@@ -350,7 +363,54 @@ def _judged(assessment: dict) -> tuple:
             tuple((d['id'], normalised_label(d['judgement'])) for d in assessment['domains']))
 
 
-def _edition_changes(editions: list[dict], since: str | None, study: str, result: str | None) -> list[str]:
+def _substance(assessment: dict) -> str:
+    return json.dumps({k: v for k, v in assessment.items() if k not in ('basis', 'resolution')}, sort_keys=True)
+
+
+def _known(results: dict[str, dict], editions: list[dict]) -> dict[str, list[dict]]:
+    known: dict[str, list[dict]] = {}
+    for edition in editions:
+        for identifier, record in (edition.get('results') or {}).items():
+            if isinstance(record, dict):
+                known.setdefault(identifier, []).append(record)
+    for identifier, record in results.items():
+        known.setdefault(identifier, []).append(record)
+    return known
+
+
+def _bound(assessment: dict, study: str, known: dict[str, list[dict]]) -> tuple[set[str] | None, list[dict]]:
+    """The results a result-level assessment judges, from every edition and the current table, with any binding notes."""
+    if assessment['level'] != 'result':
+        return None, []
+    result = assessment['result']
+    named = result['study_result_id']
+    if named is not None:
+        records = known.get(named)
+        if not records:
+            return {named}, [{'kind': 'unknown_result',
+                              'text': f'The assessment names result {named}, which no edition of the study table records.'}]
+        owner = records[-1].get('study_id')
+        if owner != study:
+            return set(), [{'kind': 'other_study',
+                            'text': f'The assessment names result {named}, which the study table gives to study {owner}, '
+                                    f'not {study}. Changes to that result are not checked against this assessment.'}]
+        return {named}, []
+    label = normalised_label(result['outcome'])
+    matches = sorted(identifier for identifier, records in known.items()
+                     if any(r.get('study_id') == study and isinstance(r.get('outcome'), str)
+                            and normalised_label(r['outcome']) == label for r in records))
+    if not matches:
+        return set(), [{'kind': 'no_result',
+                        'text': f"No result of study {study} in the study table has the outcome {result['outcome']}, so "
+                                'only changes to the study itself are checked against this assessment.'}]
+    if len(matches) > 1:
+        return set(matches), [{'kind': 'several_results',
+                               'text': f"The outcome {result['outcome']} matches {len(matches)} results of study {study} "
+                                       f"({', '.join(matches)}); a change to any of them is checked against this assessment."}]
+    return set(matches), []
+
+
+def _edition_changes(editions: list[dict], since: str | None, study: str, bound: set[str] | None) -> list[str]:
     if since is None:
         return ['This assessment names no study table edition, so later changes to its study cannot be checked.'] \
             if editions else []
@@ -360,9 +420,9 @@ def _edition_changes(editions: list[dict], since: str | None, study: str, result
     found = []
     for edition in editions[numbers.index(since) + 1:]:
         for change in edition.get('changes') or []:
-            if change.get('study_id') == study or (result is not None and change.get('study_result_id') == result):
+            if change.get('study_id') == study or (bound and change.get('study_result_id') in bound):
                 found.append(f"Study table edition {edition.get('number')} changed "
-                             f"{'study ' + study if change.get('study_id') == study else 'result ' + str(result)} "
+                             f"{'study ' + study if change.get('study_id') == study else 'result ' + str(change['study_result_id'])} "
                              f"({', '.join(change.get('fields') or []) or 'its record'}).")
     return found
 
@@ -374,11 +434,17 @@ def replaced(issue: dict, study: str, unheld: set[str]) -> bool:
         or (issue.get('kind') == 'missing_study_report' and issue.get('reference_id') in unheld))
 
 
-def _reading(study: dict, references: set[str], unheld: dict[str, dict], issues: list[dict]) -> dict:
+def _kept(reference: dict) -> bool:
+    paper = reference.get('paper') if isinstance(reference.get('paper'), dict) else {}
+    extra = paper.get('extra') if isinstance(paper.get('extra'), dict) else {}
+    return bool(extra.get('local_file'))
+
+
+def _reading(study: dict, references: dict[str, dict], unheld: dict[str, dict], issues: list[dict]) -> dict:
     reports = []
     for report in study.get('reports') or []:
         identifier = report.get('reference_id')
-        if identifier in references:
+        if identifier in references and _kept(references[identifier]):
             reports.append({'reference_id': identifier, 'held': True, 'read_by': 'Canary'})
         elif identifier in unheld:
             row = unheld[identifier]
@@ -400,9 +466,10 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
     """Every recorded bias assessment beside its study, with proposals, disputes and inputs changed since."""
     studies = [s for s in graph.get('studies') or [] if isinstance(s, dict) and isinstance(s.get('id'), str)]
     results = {r['id']: r for r in graph.get('study_results') or [] if isinstance(r, dict) and isinstance(r.get('id'), str)}
-    references = {r['id'] for r in graph.get('references') or [] if isinstance(r, dict) and isinstance(r.get('id'), str)}
+    references = {r['id']: r for r in graph.get('references') or [] if isinstance(r, dict) and isinstance(r.get('id'), str)}
     unheld = {r['id']: r for r in (ledger or {}).get('unheld') or [] if isinstance(r, dict)}
     editions = [e for e in graph.get('study_table_editions') or [] if isinstance(e, dict)]
+    known = _known(results, editions)
     issues = [i for i in graph.get('binding_issues') or [] if isinstance(i, dict) and i.get('section') == 'studies']
     claims = [c for c in graph.get('claims') or [] if isinstance(c, dict)]
     syntheses = [s for s in graph.get('syntheses') or [] if isinstance(s, dict)]
@@ -417,33 +484,36 @@ def review(graph: dict, entries: list[dict], ledger: dict | None = None, last_en
         def view(row: dict) -> dict:
             return _entry_view(row, algorithm(row['decision']['assessment']))
         current = [view(row) for row in decided]
-        study = current[0]['study_id'] if current else view(history[-1])['study_id']
-        judgements = {(c['overall'] or c['domains'][0])['judgement']['value'] for c in current}
-        result_id = (history[-1]['decision']['assessment']['result'] or {}).get('study_result_id')
+        latest = (decided or history)[-1]['decision']['assessment']
+        study = latest['study_id']
+        bound, binding = _bound(latest, study, known)
         look_again = []
         for row in decided:
             look_again.extend(_edition_changes(editions, row['decision']['assessment']['basis']['study_table_edition'],
-                                               study, result_id))
-        standing_now = {_judged(row['decision']['assessment']) for row in decided}
+                                               study, bound))
+        disputed = len({_judged(row['decision']['assessment']) for row in decided}) > 1
+        standing_now = {_substance(row['decision']['assessment']) for row in decided}
         changed = [row for row in earlier if row['decision']['status'] not in ('proposed', 'rejected')
-                   and _judged(row['decision']['assessment']) not in standing_now]
+                   and _substance(row['decision']['assessment']) not in standing_now]
         dependents = []
-        if changed:
-            own = {r for r, value in results.items() if value.get('study_id') == study} | ({result_id} - {None})
+        if changed or disputed:
+            own = bound if bound is not None else {r for r, value in results.items() if value.get('study_id') == study}
             dependents = ([{'kind': 'claim', 'id': c['id']} for c in claims if own & set(c.get('study_result_ids') or [])]
                           + [{'kind': 'synthesis', 'id': s['id']} for s in syntheses
-                             if own & set(s.get('study_result_ids') or []) or study in (s.get('study_ids') or [])])
+                             if own & set(s.get('study_result_ids') or [])
+                             or (bound is None and study in (s.get('study_ids') or []))])
             for item in dependents:
                 flags.append({'kind': 'look_again', 'target': item, 'subject_id': subject_name,
-                              'reason': f"The bias assessment {subject_name} changed after this {item['kind']} was written."})
+                              'reason': f"The bias assessment {subject_name} changed after this {item['kind']} was written."
+                              if changed else f"The bias assessment {subject_name} has disagreeing current decisions "
+                                              f"and no recorded resolution, so this {item['kind']} rests on a disputed judgement."})
         record = {'subject_id': subject_name, 'study_id': study, 'current': current,
                   'proposals': [view(row) for row in proposals], 'earlier': [view(row) for row in earlier],
-                  'disputed': len(judgements) > 1,
-                  'dispute': None if len(judgements) <= 1 else
-                  'The current assessments disagree. No resolution was recorded.',
+                  'disputed': disputed,
+                  'dispute': 'The current assessments disagree. No resolution was recorded.' if disputed else None,
                   'resolutions': [view(row) for row in history if row['decision']['assessment']['resolution']
                                   and row['decision']['status'] != 'proposed'],
-                  'look_again': look_again, 'dependents_to_recheck': dependents}
+                  'look_again': look_again, 'binding': binding, 'dependents_to_recheck': dependents}
         if look_again:
             flags.append({'kind': 'look_again', 'target': {'kind': 'assessment', 'id': subject_name},
                           'subject_id': subject_name, 'reason': ' '.join(look_again)})
@@ -476,6 +546,7 @@ def response_schema() -> dict[str, Any]:
                          {'type': 'null'}]}
     entry = obj({'entry_id': text, 'subject_id': text, 'recorded_at': text, 'replaces': optional, 'status': text,
                  'standing': text, 'counts_as_review_assessment': {'type': 'boolean'}, 'proposed_by': actor,
+                 'proposer': optional,
                  'decided_by': actor, 'checked_by': actor, 'reason': text, 'decision_evidence': arr(text),
                  'method': {'type': 'object'}, 'level': text, 'study_id': text, 'result': {'type': ['object', 'null']},
                  'outcomes': arr(text), 'effect': optional, 'domains': arr(domain), 'overall': overall,
@@ -485,7 +556,10 @@ def response_schema() -> dict[str, Any]:
     target = obj({'kind': text, 'id': text})
     subject_view = obj({'subject_id': text, 'study_id': text, 'current': arr(entry), 'proposals': arr(entry),
                         'earlier': arr(entry), 'disputed': {'type': 'boolean'}, 'dispute': optional,
-                        'resolutions': arr(entry), 'look_again': arr(text), 'dependents_to_recheck': arr(target)})
+                        'resolutions': arr(entry), 'look_again': arr(text),
+                        'binding': arr(obj({'kind': enum('unknown_result', 'other_study', 'no_result', 'several_results'),
+                                            'text': text})),
+                        'dependents_to_recheck': arr(target)})
     report = {'type': 'object', 'required': ['reference_id', 'held', 'read_by'],
               'properties': {'reference_id': optional, 'held': {'type': ['boolean', 'null']}, 'read_by': optional,
                              'status': text, 'reason': optional, 'looked': arr({'type': 'object'}),
@@ -585,25 +659,67 @@ def html(reviewed: dict) -> list[str]:
         if algorithmic and algorithmic['differs']:
             line += f"RoB 2 algorithm from the recorded answers: {escape(algorithmic['judgement']['text'])}. The recorded judgement stands."
         line += '</td><td>' + ('<br>'.join(escape(f"{r['text']} ({r['location']})") for r in part['reasons'])
-                               or escape(part['reason_text'] or '')) + '</td></tr>'
+                               or escape(part['reason_text'] or '')) + '</td><td>' + where(part.get('evidence') or []) + '</td></tr>'
         return line
+
+    def questions(domain: dict) -> list[str]:
+        if not domain['questions']:
+            return []
+        return ([f"<p>Signalling questions for {escape(domain['id'])} {escape(domain['name'])}</p><ul>"]
+                + [f"<li>{escape(q['id'])} {escape(q['text'])}: {escape(q['answer']['text'])}"
+                   + (f" ({where(q['evidence'])})" if q.get('evidence') else '') + '</li>' for q in domain['questions']]
+                + ['</ul>'])
 
     def entry(e: dict) -> list[str]:
         result = e['result']
         lines = [f"<h4>{escape(e['method']['name'])} {escape(e['method']['version'])} · "
-                 f"{escape(result['outcome'] if result else 'whole study')} · {escape(e['standing'])}</h4>",
-                 f"<p>Entry {escape(e['entry_id'])}, recorded {escape(e['recorded_at'])}. {escape(e['reason'])}</p>",
-                 '<table><thead><tr><th>Domain</th><th>Judgement</th><th>RoB 2 algorithm</th><th>Reasons</th></tr></thead><tbody>']
+                 f"{escape(result['outcome'] if result else 'whole study')} · {escape(e['standing'])}</h4>"]
+        if e['proposer']:
+            lines.append(f"<p>Proposed by {escape(e['proposer'])}.</p>")
+        lines.append(f"<p>Affects {escape(', '.join(e['outcomes']))}"
+                     + (f"; effect of {escape(e['effect'])}" if e['effect'] else '') + '.</p>')
+        lines.extend([f"<p>Entry {escape(e['entry_id'])}, recorded {escape(e['recorded_at'])}. {escape(e['reason'])}</p>",
+                      '<table><thead><tr><th>Domain</th><th>Judgement</th><th>RoB 2 algorithm</th><th>Reasons</th>'
+                      '<th>Evidence</th></tr></thead><tbody>'])
         lines.extend(judged(d, f"{d['id']} {d['name']}") for d in e['domains'])
         if e['overall']:
             lines.append(judged(e['overall'], 'Overall · ' + e['overall']['rule']['name']))
         lines.append('</tbody></table>')
+        for domain in e['domains']:
+            lines.extend(questions(domain))
         lines.append('<p>Evidence: ' + where(e['evidence']) + '</p>')
         if e['method_changes']:
             lines.append('<p>Changes to the method: ' + escape('; '.join(e['method_changes'])) + '</p>')
         if e['resolution']:
             lines.append(f"<p>Resolves {escape(', '.join(e['resolution']['resolves']))}: {escape(e['resolution']['how'])}</p>")
         return lines
+
+    def notices(found: dict) -> list[str]:
+        lines = ['<p>' + escape(found['dispute']) + '</p>'] if found['dispute'] else []
+        lines.extend('<p>Look again: ' + escape(note) + '</p>' for note in found['look_again'])
+        lines.extend('<p>' + escape(note['text']) + '</p>' for note in found['binding'])
+        if found['dependents_to_recheck']:
+            lines.append('<p>Look again at ' + escape(', '.join(f"{d['kind']} {d['id']}" for d in found['dependents_to_recheck']))
+                         + ': they were written before this assessment changed or while it is disputed.</p>')
+        return lines
+
+    def assessed(found: dict) -> list[str]:
+        lines = notices(found)
+        for e in [*found['current'], *found['proposals']]:
+            lines.extend(entry(e))
+        if found['earlier']:
+            lines.append(f"<p>{len(found['earlier'])} earlier entries for {escape(found['subject_id'])} are kept in the "
+                         'decision history.</p>')
+        return lines
+
+    def looked(report: dict) -> str:
+        found = '; '.join(escape(f"{x.get('where') or 'an unrecorded source'} on {x.get('when') or 'an unrecorded date'}: "
+                                 f"{x.get('found') or 'no finding recorded'}") for x in report['looked'])
+        if found:
+            return f" Canary looked at {found}."
+        if report['attempted_at']:
+            return f" Canary tried to retrieve it on {escape(report['attempted_at'])}; where it looked was not recorded."
+        return ' Where and when Canary looked was not recorded.'
 
     lines = ['<section id="risk-of-bias"><h2>Risk of bias in individual studies</h2>',
              '<p>' + escape(reviewed['separate_from']) + '</p>']
@@ -613,26 +729,18 @@ def html(reviewed: dict) -> list[str]:
         for report in study['reports']:
             if report['held'] is False:
                 lines.append(f"<p>{escape(report['status'])} for report {escape(report['reference_id'])}: "
-                             f"{escape(report['reason'] or 'no reason recorded')}. Read by {escape(report['read_by'])}, "
-                             'not by Canary.</p>')
+                             f"{escape(report['reason'] or 'no reason recorded')}.{looked(report)} "
+                             f"Read by {escape(report['read_by'])}, not by Canary.</p>")
         if study['canary_reading_note']:
             lines.append('<p>' + escape(study['canary_reading_note']) + '</p>')
         if not study['assessments']:
             lines.append('<p>No assessment was recorded for this study.</p>')
         for found in study['assessments']:
-            if found['dispute']:
-                lines.append('<p>' + escape(found['dispute']) + '</p>')
-            for note in found['look_again']:
-                lines.append('<p>Look again: ' + escape(note) + '</p>')
-            for e in found['current']:
-                lines.extend(entry(e))
-            for e in found['proposals']:
-                lines.extend(entry(e))
+            lines.extend(assessed(found))
         lines.append('</article>')
     for found in reviewed['unattached']:
         lines.append(f"<article><h3>Assessment of {escape(found['study_id'])}, a study not in the study table</h3>")
-        for e in [*found['current'], *found['proposals']]:
-            lines.extend(entry(e))
+        lines.extend(assessed(found))
         lines.append('</article>')
     for row in reviewed['unreadable']:
         lines.append(f"<p>Entry {escape(row['entry_id'])} ({escape(row['subject_id'])}) could not be read as an "

@@ -223,7 +223,8 @@ To read every assessment beside its study, run `canary assessments RUN_KEY`, cal
 `GET /api/runs/{key}/assessments` or use the MCP tool `canary_review_assessments`. For each
 study the response gives:
 
-- whether Canary holds a text of each report. A report Canary holds no text of shows
+- whether Canary holds a text of each report. A report counts as held when the study table
+  records a kept copy of it; a reference with metadata alone does not. A report Canary holds no text of shows
   **No text held by Canary**, the reason, where Canary looked and when, and who read it instead.
   Canary's own extraction and passages are unavailable for that study; the assessments people
   recorded still show, attributed to them.
@@ -232,29 +233,45 @@ study the response gives:
 - the current assessments, open proposals and earlier entries for each subject. Every
   proposal reads **proposed, not checked** and never counts as the review's assessment.
   `counts_as_review_assessment` is true only for an accepted or modified entry a person decided.
+  `proposer` names whoever proposed the entry, software with its model and prompt or a person.
 - each judgement's reasons, or "No reason given by the review authors" when the review authors
   recorded none. Canary never writes a reason for them.
-- for a RoB 2 assessment of the effect of assignment, the judgement the RoB 2 algorithm reaches
+- for a RoB 2 assessment whose `effect` names the effect of assignment, the judgement the RoB 2 algorithm reaches
   from the recorded answers, beside each domain and the overall judgement, with `differs` true
-  where the two disagree. The recorded judgement stands. Combined answers such as `Y/PY` count
-  only when every reading leads to the same judgement.
-- disputes: current entries that disagree, until an entry whose `resolution` names them
-  settles them.
-- `look_again`: study table editions that changed the study or result after the assessment's
-  edition. When an assessment changes, `dependents_to_recheck` names the claims and syntheses
-  that use the study's results. Canary flags them and changes nothing itself.
+  where the two disagree. The recorded judgement stands. Only the domain's own signalling questions
+  are read. Combined answers such as `Y/PY` count only when every reading leads to the same
+  judgement. With no effect recorded, or another effect, no algorithmic judgement is shown.
+- disputes: current entries that disagree on any domain or overall, until an entry whose
+  `resolution` names them settles them.
+- `binding`: how a result-level assessment's result was found in the study table. A result
+  named by `study_result_id` must belong to the assessed study; an outcome is matched against
+  the study's results in every saved edition, so added and removed results count. Each note has
+  a `kind`: `unknown_result` or `other_study` for a result the table does not give to this study,
+  `no_result` when no result of the study has the outcome, and `several_results` when the outcome
+  matches more than one. The assessment is shown either way.
+- `look_again`: study table editions that changed the study, or one of the assessment's results,
+  after the assessment's edition. When an assessment's content changes, or its current entries
+  disagree, `dependents_to_recheck` names the claims and syntheses that use the assessed result,
+  or any of the study's results for a whole-study assessment. Canary flags them and changes
+  nothing itself.
 
 `unattached` lists assessments of a study that is not in the study table, and `unreadable` lists
 any `bias:` entry that cannot be read as an assessment, with the reason. Both are shown in the
 dashboard and the HTML report; neither stops the other assessments from being read. Replacing an
-entry with the same judgements, such as a second person's check, flags nothing downstream.
+entry with the same assessment, such as a second person's check against a later edition, flags
+nothing downstream.
+
+The decision schema states the same rules as the endpoint: a `bias:` subject needs `subject_id`
+and an `assessment`, and an `assessment` needs a `bias:` subject. A result-level assessment's
+subject names its result, as `bias:STUDY/result:RESULT`; a study-level one does not.
 
 The auditor's uncertainty grade for a claim is a separate judgement. Changing it leaves every
 assessment and its links intact, and no assessment is derived from it.
 
 The PRISMA checklist answers items 11 and 18, and adds the overall judgements to the abstract's
-limitations, from decided assessments only. The HTML report shows each study's assessments and
-the status of its reports. Assessments are not part of the Resolvent export.
+limitations, from decided assessments only. The HTML report shows each study's assessments with
+their proposer, each domain's evidence, the signalling answers and their evidence, the notices
+above, and the status of its reports with where and when Canary looked. Assessments are not part of the Resolvent export.
 
 ## Findings and exact source reconstruction
 
