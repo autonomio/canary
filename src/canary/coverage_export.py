@@ -825,7 +825,6 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
                          for check in batch["checks"] for p in check["passage_ids"])
     from .audit_validation import passage_issues
     mismatches = passage_issues(payload)
-    used_passages.update(mismatches)
     check_rows = _rows(audit_case.get("claim_checks"))
     check_counts = Counter(c.get("claim_id") for c in check_rows)
     checks = {c.get("claim_id"): c for c in check_rows if check_counts[c.get("claim_id")] == 1}
@@ -877,7 +876,8 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         graph["source_checks"].append(bound_check)
     used_sources = set(admitted) | {sid for result in raw_study_results for sid in _unique(result.get("reference_ids", []))}
     source_texts = {}
-    for pid in sorted(used_passages):
+    # Keep unreferenced mismatches inspectable without counting them as research citations.
+    for pid in sorted(used_passages | mismatches.keys()):
         span = spans.get(pid)
         if not span:
             graph["binding_issues"].append({"kind": "missing_linked_passage", "passage_id": pid})
@@ -943,7 +943,7 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     study_count = _study_count(investigation, reviewed)
     coverage = {"selection_method": run.get("selection_method", "coverage-guided"), "target_papers": target, "reviewed_papers": covered,
                 "core_papers": roles.get("core", 0), "supporting_papers": roles.get("supporting", 0),
-                "cited_sources": len({p["source_id"] for p in graph["passages"]}),
+                "cited_sources": len({p["source_id"] for p in graph["passages"] if p["id"] in used_passages}),
                 "available_papers": len(refs) - preview_count, "retrieved_sources": len(refs),
                 "preview_suspected_sources": preview_count, "discovered_candidates": candidate_count,
                 "assessed_candidates": len(set(selection.get("assessed_candidate_ids", []))),

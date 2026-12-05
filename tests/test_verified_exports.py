@@ -567,6 +567,28 @@ assert.match(withheldClaimsHtml(graph), /W1-p0002/);
     assert not corrections.finalize(damaged_source, audit, [])['claims']
 
 
+def test_unreferenced_slice_mismatch_does_not_count_as_an_evidence_source(tmp_path):
+    _, manifest = prepared(tmp_path)
+    raw = engine.read(tmp_path / 'investigation.json')
+    raw.update(claims=[], evidence=[], executive_summary=[], gaps=[], residue=[])
+    engine.write(tmp_path / 'investigation.json', raw)
+    path = tmp_path / 'passages/W1.jsonl'
+    passage = json.loads(path.read_text())
+    passage['text'] = 'Corrupted passage text.'
+    path.write_text(json.dumps(passage) + '\n')
+    payload = engine.bind_payload(tmp_path)
+    audit = audit_validation.bind(payload, audit_for(payload))
+    final = corrections.finalize(payload, audit, [])
+    engine.write(tmp_path / 'payload.json', final)
+    engine.write(tmp_path / 'run.json', dict(manifest, status='complete'))
+
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path / 'answer.json')
+    assert {'kind': 'span_mismatch', 'passage_id': passage['id']} in graph['binding_issues']
+    assert [row['anchored'] for row in graph['passages']] == [False]
+    assert graph['coverage']['cited_sources'] == 0
+
+
 def test_missing_passage_retires_evidence_on_dropped_coupling_and_shows_verdict(tmp_path):
     prepared(tmp_path)
     raw = engine.read(tmp_path / 'investigation.json')
