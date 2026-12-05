@@ -688,3 +688,12 @@ const html=studyTableHtml(graph);
 assert.match(html,/Methods · from the assessor/);
 assert.match(html,/Pain · result R1 · at 12 weeks/);
 ''')
+
+
+def test_an_outcome_recorded_as_a_protocol_outcome_still_binds_its_assessment():
+    decision = synthetic_decision(result='pain', edition=None)
+    decision['assessment']['result']['study_result_id'] = None
+    graph = {'studies': [{'id': 'S1', 'reports': []}],
+             'study_results': [{'id': 'R1', 'study_id': 'S1', 'outcome': {'id': 'O1', 'protocol_version': 'V1', 'name': 'Pain'}}]}
+    [subject] = assessments.review(graph, [entry('e1', decision)])['studies'][0]['assessments']
+    assert subject['binding'] == []

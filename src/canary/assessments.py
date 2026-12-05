@@ -400,6 +400,14 @@ def _known(results: dict[str, dict], editions: list[dict]) -> dict[str, list[dic
     return known
 
 
+def _outcome(record: dict) -> str | None:
+    """A result's outcome name, recorded as words or as a protocol outcome with its name."""
+    outcome = record.get('outcome')
+    if isinstance(outcome, dict):
+        outcome = outcome.get('name')
+    return outcome if isinstance(outcome, str) else None
+
+
 def _bound(assessment: dict, study: str, known: dict[str, list[dict]],
            basis: dict | None) -> tuple[set[str] | None, list[dict]]:
     """The results a result-level assessment judges, owned as at its basis edition when that edition holds them, with
@@ -422,8 +430,8 @@ def _bound(assessment: dict, study: str, known: dict[str, list[dict]],
         return {named}, []
     label = normalised_label(result['outcome'])
     matches = sorted(identifier for identifier, records in known.items()
-                     if any(r.get('study_id') == study and isinstance(r.get('outcome'), str)
-                            and normalised_label(r['outcome']) == label for r in records))
+                     if any(r.get('study_id') == study and _outcome(r) is not None and normalised_label(_outcome(r)) == label
+                            for r in records))
     if not matches:
         return set(), [{'kind': 'no_result',
                         'text': f"No result of study {study} in the study table has the outcome {result['outcome']}, so "
