@@ -11,7 +11,6 @@ restart never leaves phantom "running" rows.
 """
 from __future__ import annotations
 
-import html
 import json
 import os
 import re
@@ -348,9 +347,11 @@ class Supervisor:
         self._inspect_cache[container] = (now, state)
         return state
 
-    def reconcile(self) -> list[dict]:
+    def reconcile(self, key: str | None = None) -> list[dict]:
         """Fold live truth over registry rows; finish stale launch rows."""
         rows = runs.load(self.registry)
+        if key is not None:
+            rows = [row for row in rows if row.get('key') == key]
         for row in rows:
             if row.get('bundle'):
                 location = Path(row['bundle'])
@@ -873,7 +874,6 @@ RESEARCH_DETAIL_CHARS = 300
 SUMMARY_READ_CHARS = 4 * 1024 * 1024
 SUMMARY_FILE_CHARS = 1024 * 1024
 SUMMARY_DIRECTORY_ENTRIES_CAP = 300
-SUMMARY_EXCERPT_CHARS = 420
 
 
 def _read_capped(path: Path, limit: int) -> tuple[str | None, bool]:
@@ -911,25 +911,6 @@ def _launch_question(row: dict) -> str:
     return ""
 
 
-def _synthesis_excerpt(markdown: str) -> str:
-    # The cycle report wraps the answer in execution metadata and a trail.
-    text = re.split(r"(?m)^## (?:Trail|Unanswered)\b", markdown, maxsplit=1)[0]
-    text = re.sub(r"(?m)^# Unattended run:.*$", "", text)
-    text = re.sub(r"(?m)^\*\*Final Report:.*\*\*\s*$", "", text)
-    text = re.sub(r"(?m)^_(?:Iterations:|model calls:).*_$", "", text)
-    text = text.replace(
-        "_No final synthesis: see stopped reason and unanswered questions._", "")
-    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
-    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"<[^>]*>", "", text)
-    text = re.sub(r"(?m)^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)", "", text)
-    text = re.sub(r"[*_`~]", "", text)
-    text = " ".join(html.unescape(text).split())
-    if len(text) > SUMMARY_EXCERPT_CHARS:
-        return text[:SUMMARY_EXCERPT_CHARS].rsplit(" ", 1)[0] + "…"
-    return text
-
-
 def research_summary(row: dict) -> dict:
     """Small host-bundle summary; never snapshot workers or mutate registry.
 
@@ -946,19 +927,15 @@ def research_summary(row: dict) -> dict:
     if native_path is not None:
         native_run = _load_json_file(native_path / "run.json", {})
         if isinstance(native_run, dict) and native_run.get("kind") == "question":
-            graph = _load_json_file(native_path / "answer.json", {})
-            graph = graph if isinstance(graph, dict) else {}
-            claims = [c for c in graph.get("claims", []) if isinstance(c, dict) and isinstance(c.get("text"), str) and c["text"].strip()]
+            answer = runs.answer_metadata(native_path)
             access = _load_json_file(native_path / "access.json", {})
             access = access if isinstance(access, dict) else {}
-            prose = " ".join(text for p in graph.get("executive_summary", [])
-                             for text in [p.get("text") if isinstance(p, dict) else p] if isinstance(text, str)).strip()
-            summary.update(question=native_run.get("question", graph.get("question", "")),
-                           synthesis_excerpt=_synthesis_excerpt(prose), has_synthesis=bool(prose),
+            summary.update(question=native_run.get("question", answer.question),
+                           synthesis_excerpt=answer.synthesis_excerpt, has_synthesis=answer.has_synthesis,
                            papers_count=native_run.get("discovered", len(access.get("accepted", []))),
-                           claims_count=len(claims), supported_claims_count=sum(bool(c.get("evidence_ids")) for c in claims if isinstance(c, dict)),
-                           unanswered_count=len(graph.get("unanswered", [])),
-                           gaps_count=len(graph.get("gaps", [])), residue_count=len(graph.get("residue", [])))
+                           claims_count=answer.claims_count, supported_claims_count=answer.supported_claims_count,
+                           unanswered_count=answer.unanswered_count,
+                           gaps_count=answer.gaps_count, residue_count=answer.residue_count)
             if native_run.get('additional_sources'):
                 summary['papers_count_scope'] = 'source_candidates'
             return summary
@@ -991,7 +968,7 @@ def research_summary(row: dict) -> dict:
         if isinstance(question, str) and question.strip() not in ("", "?"):
             summary["question"] = question.strip()
             break
-    summary["synthesis_excerpt"] = _synthesis_excerpt(read("synthesis.md", 16000))
+    summary["synthesis_excerpt"] = runs.synthesis_excerpt(read("synthesis.md", 16000))
     summary["has_synthesis"] = bool(summary["synthesis_excerpt"])
     unanswered = run.get("unanswered")
     summary["unanswered_count"] = len(unanswered) if isinstance(unanswered, list) else 0
@@ -1281,7 +1258,6 @@ def question_research_bundle(bundle: Path, run: dict) -> dict:
         markdown = (bundle / "answer.md").read_text(encoding="utf-8")
     except OSError:
         markdown = None
-    parsed = runs.parse_bundle(bundle)
     receipt = load('research-receipt.json', {})
     startup_error = None
     if receipt.get('exit_code') and not receipt.get('thread_id'):
@@ -1294,7 +1270,7 @@ def question_research_bundle(bundle: Path, run: dict) -> dict:
             "profile": load("profile.json", {}), "source_efficiency": load("source-efficiency.json", {}),
             "seed": run.get("question", graph.get("question", "?")),
             "stopped": run.get("status", "?"), "model": run.get("model", graph.get("model", "?")),
-            "usage": parsed.get("usage", {}), "unanswered": graph.get("unanswered", []),
+            "usage": runs.question_usage(run), "unanswered": graph.get("unanswered", []),
             "synthesis_md": markdown, "synthesis_truncated": False,
             "papers": papers, "papers_total": run.get("discovered", len(papers)), "papers_truncated": False,
             "iterations": [], "assessments": [], "decisions": merged_timeline(bundle)}
@@ -2015,8 +1991,7 @@ class Handler(BaseHTTPRequestHandler):
                                      "research": research})
             elif parsed.path.startswith("/api/runs/"):
                 key = parsed.path[len("/api/runs/"):]
-                row = next((r for r in self.supervisor.reconcile()
-                            if r.get("key") == key), None)
+                row = next(iter(self.supervisor.reconcile(key)), None)
                 if row is None:
                     self._send(404, {"error": f"unknown run {key}"})
                 else:

@@ -11,14 +11,17 @@ from __future__ import annotations
 import glob
 import fcntl
 import hashlib
+import html
 import json
 import math
 import os
 import re
 import tempfile
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Lock
 
 from . import jsonl
 from .processes import FINALIZATION_TIMEOUT_SECONDS
@@ -345,16 +348,10 @@ def parse_bundle(bundle: str | Path) -> dict:
                       if (bundle / name).exists()],
     }
     if native_question:
-        receipts = run.get("receipts") if isinstance(run.get("receipts"), list) else []
-        totals = [r.get("usage", {}).get("total_tokens") if isinstance(r, dict) and isinstance(r.get("usage"), dict) else None
-                  for r in receipts]
-        tokens = sum(totals) if totals and all(type(value) is int and value >= 0 for value in totals) else None
         record.update(run_id=run.get("run_id", bundle.name), kind="question",
                       seed=run.get("question", "?"), started_at=run.get("generated_at"),
                       profile="question", maintenance=False,
-                      usage={"model_calls": _count(run.get("llm_calls")), "tokens": tokens,
-                             "keyword_requests": run.get("keyword_requests", 0),
-                             "receipts_available": len(receipts)},
+                      usage=question_usage(run),
                       source_usage_before=run.get("usage_before", {}),
                       source_usage_after=run.get("usage_after", {}))
         research = _load_json(bundle / "research-receipt.json", {})
@@ -408,6 +405,15 @@ def _timestamp(value) -> datetime | None:
 
 def _count(value) -> int | None:
     return value if type(value) is int and value >= 0 else None
+
+
+def question_usage(run: dict) -> dict:
+    receipts = run.get("receipts") if isinstance(run.get("receipts"), list) else []
+    totals = [r.get("usage", {}).get("total_tokens") if isinstance(r, dict) and isinstance(r.get("usage"), dict) else None
+              for r in receipts]
+    tokens = sum(totals) if totals and all(type(value) is int and value >= 0 for value in totals) else None
+    return {"model_calls": _count(run.get("llm_calls")), "tokens": tokens,
+            "keyword_requests": run.get("keyword_requests", 0), "receipts_available": len(receipts)}
 
 
 def _seconds(value) -> float | None:
@@ -497,13 +503,120 @@ def answers_question(answer, status) -> bool:
     Clarification and safety declines do not answer the question. A stopped run's claim-free summary
     is unbound prose, not a finding; claims it committed remain available.
     """
-    if status in ("needs_clarification", "declined") or not has_native_findings(answer):
-        return False
+    return _answers_question(status, bool(_text_claims(answer)), has_native_findings(answer))
+
+
+def _answers_question(status, has_claims, has_findings) -> bool:
     if status in _FAILURE_STATUS or str(status).startswith("failed"):
-        claims = answer.get("claims", [])
-        return any(isinstance(c, dict) and isinstance(c.get("text"), str) and c["text"].strip()
-                   for c in (claims if isinstance(claims, list) else []))
-    return True
+        return has_claims
+    return status not in ("needs_clarification", "declined") and has_findings
+
+
+def _text_claims(answer):
+    claims = answer.get("claims") if isinstance(answer, dict) else None
+    return [c for c in claims if isinstance(c, dict) and isinstance(c.get("text"), str)
+            and c["text"].strip()] if isinstance(claims, list) else []
+
+
+SUMMARY_EXCERPT_CHARS = 420
+
+
+def synthesis_excerpt(markdown: str) -> str:
+    # The cycle report wraps the answer in execution metadata and a trail.
+    text = re.split(r"(?m)^## (?:Trail|Unanswered)\b", markdown, maxsplit=1)[0]
+    text = re.sub(r"(?m)^# Unattended run:.*$", "", text)
+    text = re.sub(r"(?m)^\*\*Final Report:.*\*\*\s*$", "", text)
+    text = re.sub(r"(?m)^_(?:Iterations:|model calls:).*_$", "", text)
+    text = text.replace("_No final synthesis: see stopped reason and unanswered questions._", "")
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"<[^>]*>", "", text)
+    text = re.sub(r"(?m)^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)", "", text)
+    text = re.sub(r"[*_`~]", "", text)
+    text = " ".join(html.unescape(text).split())
+    if len(text) > SUMMARY_EXCERPT_CHARS:
+        return text[:SUMMARY_EXCERPT_CHARS].rsplit(" ", 1)[0] + "…"
+    return text
+
+
+@dataclass(frozen=True)
+class AnswerMetadata:
+    question: str = ""
+    synthesis_excerpt: str = ""
+    has_synthesis: bool = False
+    claims_count: int = 0
+    supported_claims_count: int = 0
+    unanswered_count: int = 0
+    gaps_count: int = 0
+    residue_count: int = 0
+    fulltext_references: int | None = None
+
+    @property
+    def has_findings(self) -> bool:
+        return bool(self.claims_count or self.has_synthesis)
+
+
+def _answer_metadata(graph) -> AnswerMetadata:
+    if not isinstance(graph, dict):
+        return AnswerMetadata()
+
+    def rows(name):
+        value = graph.get(name)
+        return value if isinstance(value, list) else []
+
+    claims = _text_claims(graph)
+    prose = " ".join(text for p in rows("executive_summary")
+                     for text in [p.get("text") if isinstance(p, dict) else p] if isinstance(text, str)).strip()
+    references = graph.get("references")
+    # The legacy estimate counts distinct reviewed full-text sources when all reference types are known.
+    fulltext_references = None
+    if (isinstance(references, list) and (graph.get("executive_summary") or graph.get("claims"))
+            and all(isinstance(ref, dict) and isinstance(ref.get("id"), str)
+                    and ref["id"] and ref.get("kind") in ("fulltext", "abstract") for ref in references)):
+        fulltext_references = len({ref["id"] for ref in references if ref["kind"] == "fulltext"})
+    return AnswerMetadata(
+        question=graph.get("question") if isinstance(graph.get("question"), str) else "",
+        synthesis_excerpt=synthesis_excerpt(prose), has_synthesis=bool(prose), claims_count=len(claims),
+        supported_claims_count=sum(bool(c.get("evidence_ids")) for c in claims),
+        unanswered_count=len(rows("unanswered")), gaps_count=len(rows("gaps")),
+        residue_count=len(rows("residue")), fulltext_references=fulltext_references)
+
+
+@dataclass
+class _AnswerCacheEntry:
+    lock: Lock = field(default_factory=Lock)
+    version: tuple | None = None
+    metadata: AnswerMetadata = field(default_factory=AnswerMetadata)
+
+
+_answer_cache: dict[Path, _AnswerCacheEntry] = {}
+_answer_cache_lock = Lock()
+
+
+def answer_metadata(bundle: Path) -> AnswerMetadata:
+    """Share only derived fields across polls, with one decoder per changed answer."""
+    path = (bundle / "answer.json").absolute()
+    with _answer_cache_lock:
+        entry = _answer_cache.get(path)
+        if entry is None:
+            entry = _answer_cache[path] = _AnswerCacheEntry()
+
+    def version():
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+    with entry.lock:
+        try:
+            before = version()
+            if entry.version == before:
+                return entry.metadata
+            metadata = _answer_metadata(json.loads(path.read_text(encoding="utf-8")))
+            # A writer can replace the answer while a request is decoding it.
+            if before == version():
+                entry.version, entry.metadata = before, metadata
+        except (OSError, ValueError):
+            return AnswerMetadata()
+        return metadata
 
 
 def settled_audit_status(status, audit_status):
@@ -513,16 +626,16 @@ def settled_audit_status(status, audit_status):
     return audit_status
 
 
-def _has_answer(bundle: Path, run: dict, status: str) -> bool:
+def _has_answer(bundle: Path, run: dict, status: str, answer: AnswerMetadata | None = None) -> bool:
     if run.get("execution_mode") == "coverage-guided full-paper research":
-        answer = _load_json(bundle / "answer.json", {})
         # Answer availability is independent of coverage target or audit status.
-        return answers_question(answer, status)
+        answer = answer if answer is not None else answer_metadata(bundle)
+        return _answers_question(status, bool(answer.claims_count), answer.has_findings)
     if status in _FAILURE_STATUS or str(status).startswith("failed"):
         return False
     if run.get("kind") == "question":
-        answer = _load_json(bundle / "answer.json", {})
-        return run.get("status") == "answered" and has_native_findings(answer)
+        answer = answer if answer is not None else answer_metadata(bundle)
+        return run.get("status") == "answered" and answer.has_findings
     try:
         text = (bundle / "synthesis.md").read_text(encoding="utf-8").strip()
     except OSError:
@@ -536,6 +649,8 @@ def _bundle_log_metrics(bundle: Path, run: dict, manifest: dict,
     if not isinstance(profile, dict):
         profile = {}
     native = run.get("kind") == "question"
+    coverage_guided = run.get("execution_mode") == "coverage-guided full-paper research"
+    answer = answer_metadata(bundle) if native or coverage_guided else AnswerMetadata()
     profile_start = _timestamp(profile.get("started_at"))
     profile_end = _timestamp(profile.get("ended_at", profile.get("finished_at")))
     start = profile_start or _timestamp(record.get("started_at"))
@@ -583,19 +698,12 @@ def _bundle_log_metrics(bundle: Path, run: dict, manifest: dict,
             accepted = access.get("accepted") if isinstance(access, dict) else None
             if isinstance(accepted, list):
                 acquired = len(accepted)
-        graph = _load_json(bundle / "answer.json", {})
-        references = graph.get("references") if isinstance(graph, dict) else None
         # Final full-answer assembly follows processing of every source. A
         # failed extraction or source-review-only replay does not establish that
         # all acquired copies were read. Duplicate source copies count once.
-        if (run.get("execution_mode") != "saved source-review replay"
-                and isinstance(references, list) and
-                (graph.get("executive_summary") or graph.get("claims"))
-                and all(isinstance(ref, dict) and isinstance(ref.get("id"), str)
-                        and ref["id"] and ref.get("kind") in ("fulltext", "abstract")
-                        for ref in references)):
-            papers = len({ref["id"] for ref in references if ref["kind"] == "fulltext"})
-    if run.get("execution_mode") == "coverage-guided full-paper research":
+        if run.get("execution_mode") != "saved source-review replay":
+            papers = answer.fulltext_references
+    if coverage_guided:
         # Source graph includes reviewed and cited context; only committed substantive
         # review records establish a reviewed-paper count.
         papers = _count(run.get("papers_reviewed"))
@@ -605,7 +713,7 @@ def _bundle_log_metrics(bundle: Path, run: dict, manifest: dict,
             "ended_at": end.isoformat() if end else None,
             "duration_seconds": duration, "timing_source": timing_source if start or end or duration is not None else None,
             "ended_at_estimated": estimated, "papers_covered": papers, "papers_acquired": acquired,
-            "answered": _has_answer(bundle, run, record.get("status", "unknown")),
+            "answered": _has_answer(bundle, run, record.get("status", "unknown"), answer),
             "papers_core": _count(run.get("papers_core")),
             "papers_supporting": _count(run.get("papers_supporting")),
             "target_papers": _count(run.get("target_papers")), "audit_status": run.get("audit_status"),
