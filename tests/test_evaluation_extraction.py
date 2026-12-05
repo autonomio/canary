@@ -1,4 +1,5 @@
 import json
+import random
 from datetime import datetime, timezone
 
 import pytest
@@ -77,13 +78,13 @@ def test_a_wrong_unit_and_an_omitted_value_are_separate_errors_after_matching(fr
     fields = scored['fields']
     assert {name: (f['agree'], f['wrong'], f['missing'], f['reference_empty']) for name, f in fields.items()} == {
         'events': (1, 0, 0, 1), 'group_size': (4, 0, 0, 0), 'mean': (1, 0, 1, 0), 'unit': (0, 1, 0, 0)}
-    assert fields['unit']['examples'] == [{'outcome': 'wrong', 'reference_id': 2, 'paper': 'pmc1', 'study_result_id': 'SR2',
-                                           'reference': 'mm', 'canary': 'cm', 'passage_ids': []}]
-    assert fields['mean']['examples'] == [{'outcome': 'missing', 'reference_id': 2, 'paper': 'pmc1', 'study_result_id': 'SR2',
-                                           'arm': 'intervention', 'group_id': 'G1', 'reference': '3.45', 'canary': None,
+    assert fields['unit']['examples'] == [{'outcome': 'wrong', 'reference_id': 2, 'paper': 'pmc1', 'reference_outcome': 'Pain score', 'study_result_id': 'SR2',
+                                           'matched_by': 'name', 'reference': 'mm', 'canary': 'cm', 'passage_ids': []}]
+    assert fields['mean']['examples'] == [{'outcome': 'missing', 'reference_id': 2, 'paper': 'pmc1', 'reference_outcome': 'Pain score', 'study_result_id': 'SR2',
+                                           'matched_by': 'name', 'arm': 'intervention', 'group_id': 'G1', 'reference': '3.45', 'canary': None,
                                            'passage_ids': ['P1']}]
     assert fields['events']['examples'][0] | {'passage_ids': None} == {
-        'outcome': 'reference_empty', 'reference_id': 1, 'paper': 'pmc1', 'study_result_id': 'SR1', 'arm': 'comparator',
+        'outcome': 'reference_empty', 'reference_id': 1, 'paper': 'pmc1', 'reference_outcome': 'Mortality', 'study_result_id': 'SR1', 'matched_by': 'name', 'arm': 'comparator',
         'group_id': 'G2', 'reference': None, 'canary': '4', 'passage_ids': None}
     assert set(scored['unevaluated']) == {'time_point', 'standard_deviation'}
 
@@ -92,11 +93,13 @@ def test_results_are_matched_by_paper_outcome_and_arm_before_numbers(frozen):
     folder, roots = frozen
     scored = extraction.score(folder, roots, RESULTS)
     assert scored['duplicates'] == [3, 4]
-    assert scored['ambiguous'] == [{'reference_id': 5, 'study_result_ids': ['SR4', 'SR5']},
-                                   {'reference_id': 11, 'study_result_ids': ['SR8']}, {'reference_id': 12, 'study_result_ids': ['SR8']}]
+    assert scored['ambiguous'] == [{'reference_id': 5, 'paper': 'pmc2', 'outcome': 'Survival', 'study_result_ids': ['SR4', 'SR5']},
+                                   {'reference_id': 11, 'paper': 'pmc5', 'outcome': 'Headache', 'study_result_ids': ['SR8']},
+                                   {'reference_id': 12, 'paper': 'pmc5', 'outcome': 'Headache', 'study_result_ids': ['SR8']}]
     assert scored['results']['unmatched'] == [
-        {'reference_id': 6, 'paper': 'pmc2', 'outcome': 'Relapse', 'reason': 'outcome'},
-        {'reference_id': 7, 'paper': 'pmc2', 'outcome': 'Fatigue', 'reason': 'arm'}]
+        {'reference_id': 6, 'paper': 'pmc2', 'outcome': 'Relapse', 'intervention': 'Drug A', 'comparator': 'Placebo', 'reason': 'outcome'},
+        {'reference_id': 7, 'paper': 'pmc2', 'outcome': 'Fatigue', 'intervention': 'Drug B', 'comparator': 'Placebo', 'reason': 'arm'}]
+    assert scored['results']['matched_by'] == {'name': 2, 'judge': 0}
     assert (scored['results']['matched']['found'], scored['results']['matched']['total']) == (2, 4)
     assert scored['results']['denominator'] == '4 reference results on papers this run read, excluding duplicates and ambiguous matches'
 
@@ -112,6 +115,17 @@ def test_measures_agree_at_the_precision_the_reference_reports_and_counts_exactl
     assert fields['events']['examples'][0]['canary'] == '5.4' and fields['events']['examples'][1]['outcome'] == 'reference_empty'
 
 
+def test_a_recorded_value_is_read_as_the_number_it_starts_with(frozen):
+    folder, roots = frozen
+    stated = [result('SR2', 'pmc1', 'Pain score', [('Drug A', '3.45 (95% CI 2.1\u20134.8)', '40 randomised'), ('Placebo', '\u22124.1 (SE 0.3)', '40')])]
+    fields = extraction.score(folder, roots, stated)['fields']
+    assert (fields['mean']['agree'], fields['mean']['wrong'], fields['group_size']['agree']) == (1, 1, 2)
+    assert fields['mean']['examples'][0]['canary'] == '\u22124.1 (SE 0.3)'
+    worded = [result('SR1', 'pmc1', 'Mortality', [('Drug A', '5%', '50'), ('Placebo', 'proportion 0.1; count unreported', '51')])]
+    fields = extraction.score(folder, roots, worded)['fields']
+    assert (fields['events']['agree'], fields['events']['wrong']) == (0, 1)
+
+
 def test_the_reference_split_follows_the_freeze_and_a_changed_file_is_refused(frozen):
     folder, roots = frozen
     assert [r['id'] for r in extraction.reference_records(evaluation.read_freeze(folder), roots)] == [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12]
@@ -125,8 +139,8 @@ def test_a_reference_count_of_zero_is_a_value_to_match(frozen):
     zeros = [result('SR7', 'pmc4', 'Stroke', [('Drug A', '0', '30'), ('Placebo', None, '30')])]
     fields = extraction.score(folder, roots, zeros)['fields']
     assert (fields['events']['agree'], fields['events']['missing'], fields['group_size']['agree']) == (1, 1, 2)
-    assert fields['events']['examples'] == [{'outcome': 'missing', 'reference_id': 10, 'paper': 'pmc4', 'study_result_id': 'SR7',
-                                             'arm': 'comparator', 'group_id': 'G2', 'reference': '0', 'canary': None,
+    assert fields['events']['examples'] == [{'outcome': 'missing', 'reference_id': 10, 'paper': 'pmc4', 'reference_outcome': 'Stroke', 'study_result_id': 'SR7',
+                                             'matched_by': 'name', 'arm': 'comparator', 'group_id': 'G2', 'reference': '0', 'canary': None,
                                              'passage_ids': ['P2']}]
 
 
@@ -147,8 +161,11 @@ def test_saved_results_are_read_from_the_exported_answer(tmp_path):
                             {'id': 'W77', 'paper': {'url': 'https://openalex.org/W77', 'extra': {'local_source': 'lib/PMC9.txt'}}}],
              'protocol_outcomes': [{'id': 'O1', 'name': 'Mortality'}], 'studies': study_table.export(studies), 'study_results': [exported]}
     (tmp_path / 'answer.json').write_text(json.dumps(graph))
+    assert extraction.run_results(tmp_path)[0]['outcome'] == 'Mortality'
+    graph['study_results'][0]['fields']['outcome'] = {'value': 'Death within 30 days', 'paragraph_ids': ['R1-p3']}
+    (tmp_path / 'answer.json').write_text(json.dumps(graph))
     assert extraction.run_results(tmp_path) == [{
-        'id': 'SR1', 'study_id': 'S1', 'papers': ['10.1/x', 'pmc57750', 'pmc9', 'r1', 'w77'], 'outcome': 'Mortality',
+        'id': 'SR1', 'study_id': 'S1', 'papers': ['10.1/x', 'pmc57750', 'pmc9', 'r1', 'w77'], 'outcome': 'Death within 30 days',
         'unit': 'deaths', 'time_point': '30 days', 'unit_passage_ids': ['R1-p4'], 'time_point_passage_ids': ['R1-p3'],
         'groups': [{'group_id': 'G1', 'name': 'Drug A', 'value': '5', 'denominator': '50', 'passage_ids': ['R1-p1', 'R1-p2']},
                    {'group_id': 'G2', 'name': 'Placebo', 'value': None, 'denominator': None, 'passage_ids': []}]}]
@@ -158,7 +175,8 @@ def test_a_paper_read_without_results_counts_its_reference_results_as_unmatched(
     folder, roots = frozen
     scored = extraction.score(folder, roots, RESULTS, papers_read=['pmc3'])
     assert (scored['on_papers_read'], scored['not_read']) == (10, 1)
-    assert {'reference_id': 8, 'paper': 'pmc3', 'outcome': 'Mortality', 'reason': 'paper'} in scored['results']['unmatched']
+    assert {'reference_id': 8, 'paper': 'pmc3', 'outcome': 'Mortality', 'intervention': 'Drug A', 'comparator': 'Placebo',
+            'reason': 'paper'} in scored['results']['unmatched']
     assert (scored['results']['matched']['found'], scored['results']['matched']['total']) == (2, 5)
 
 
@@ -178,3 +196,54 @@ def test_papers_read_come_from_review_records_of_obtained_papers(tmp_path):
     (tmp_path / 'paper-selection.json').unlink()
     with pytest.raises(ValueError, match='papers it read are unknown'):
         extraction.papers_read(tmp_path)
+
+
+def pairing(reference_id, result_id, intervention, comparator, reason='Same outcome and groups.'):
+    return {'reference_id': reference_id, 'study_result_id': result_id, 'intervention_group_id': intervention,
+            'comparator_group_id': comparator, 'reason': reason}
+
+
+def test_a_differently_worded_outcome_is_scored_through_the_pairing_the_model_gave(frozen):
+    folder, roots = frozen
+    worded = [*RESULTS, result('SR9', 'pmc2', 'Disease relapse at 1 year', [('Treatment A', '4', '20'), ('Control', '3', '20')])]
+    scored = extraction.score(folder, roots, worded, judged=[pairing(6, 'SR9', 'G1', 'G2'),
+                                                             pairing(7, None, None, None, 'No result names Drug B.')])
+    assert scored['results']['matched_by'] == {'name': 2, 'judge': 1}
+    assert (scored['results']['matched']['found'], scored['results']['matched']['total']) == (3, 4)
+    assert scored['fields']['events']['agree'] == 2
+    assert scored['results']['unmatched'] == [{'reference_id': 7, 'paper': 'pmc2', 'outcome': 'Fatigue', 'intervention': 'Drug B',
+                                               'comparator': 'Placebo', 'reason': 'arm', 'judged': 'No result names Drug B.',
+                                               'judged_accepted': False}]
+    assert [p['accepted'] for p in scored['judged']] == [True, False]
+
+
+def test_a_pairing_outside_the_paper_or_its_groups_is_not_used(frozen):
+    folder, roots = frozen
+    for wrong in (pairing(6, 'SR1', 'G1', 'G2'), pairing(6, 'SR6', 'G1', 'G1'), pairing(6, 'SR6', 'G1', 'G9'), pairing(6, 'SR404', 'G1', 'G2')):
+        scored = extraction.score(folder, roots, RESULTS, judged=[wrong])
+        assert scored['results']['matched_by'] == {'name': 2, 'judge': 0}
+        assert scored['results']['unmatched'][0]['judged_accepted'] is False
+        assert scored['judged'][0]['accepted'] is False
+
+
+def test_a_model_pairing_never_overrides_a_name_match_and_a_shared_result_is_ambiguous(frozen):
+    folder, roots = frozen
+    scored = extraction.score(folder, roots, RESULTS, judged=[pairing(1, 'SR3', 'G1', 'G2'), pairing(6, 'SR4', 'G1', 'G2')])
+    assert scored['results']['matched_by'] == {'name': 2, 'judge': 0}
+    assert {'reference_id': 6, 'paper': 'pmc2', 'outcome': 'Relapse', 'study_result_ids': ['SR4']} in scored['ambiguous']
+    assert scored['judged'][0]['accepted'] is False
+
+
+def test_a_frozen_sample_limits_scoring_to_the_articles_drawn(frozen, tmp_path):
+    _, roots = frozen
+    folder = tmp_path / 'sample'
+    record = evaluation.freeze(folder, 'reported', ['Held_2021'], roots, extraction_sample={'size': 2, 'seed': 7}, now=NOW)
+    drawn = sorted(random.Random(7).sample(['pmc1', 'pmc2', 'pmc3', 'pmc4', 'pmc5'], 2), key=lambda p: int(p[3:]))
+    assert record['extraction_sample'] == {'size': 2, 'seed': 7, 'of': 5, 'method': evaluation.SAMPLE_METHOD, 'papers': drawn}
+    kept = extraction.reference_records(evaluation.read_freeze(folder), roots)
+    assert kept and {r['paper'] for r in kept} == set(drawn)
+    scored = extraction.score(folder, roots, [], papers_read=drawn)
+    assert (scored['papers'], scored['reference_records'], scored['not_read']) == (drawn, len(kept), 0)
+    for wrong in ({'size': 5, 'seed': 7}, {'size': 0, 'seed': 7}, {'size': 2}, {'size': 2.0, 'seed': 7}, {'size': True, 'seed': 7}, [5, 7]):
+        with pytest.raises(ValueError, match='sample'):
+            evaluation.freeze(tmp_path / 'wrong', 'reported', ['Held_2021'], roots, extraction_sample=wrong, now=NOW)

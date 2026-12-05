@@ -2184,9 +2184,20 @@
       }
 
       function evaluationCase(c) {
-        const name = c.title ? esc(c.title) : `<code>${esc(c.id || c.reference_id || "")}</code>`;
+        if (c.reference_id != null) return evaluationReferenceResult(c);
+        const work = /^w\d+$/i.test(c.id || "") ? `<a href="https://openalex.org/${esc(c.id.toUpperCase())}" target="_blank" rel="noopener">OpenAlex ${esc(c.id.toUpperCase())}</a>` : `<code>${esc(c.id || "")}</code>`;
+        const name = c.title ? esc(c.title) : work;
         const facts = [c.doi && `DOI ${esc(c.doi)}`, c.decision && `recorded ${esc(c.decision)}`, c.reason && esc(c.reason)].filter(Boolean);
         return `${name}${facts.length ? `<br><span class="hint">${facts.join(" · ")}</span>` : ""}`;
+      }
+
+      function evaluationReferenceResult(c) {
+        const paper = c.paper ? ` on ${esc(c.paper.toUpperCase())}` : "";
+        const arms = c.intervention || c.comparator ? `${esc(c.intervention || "—")} vs ${esc(c.comparator || "—")}` : "";
+        const canary = c.study_result_id ? `Canary result <code>${esc(c.study_result_id)}</code>${c.group_id ? `, group <code>${esc(c.group_id)}</code>` : ""}${c.matched_by === "judge" ? ", paired by the model" : c.matched_by === "name" ? ", matched by name" : ""}`
+          : (c.study_result_ids || []).length ? `Canary results ${c.study_result_ids.map(id => `<code>${esc(id)}</code>`).join(", ")}` : "";
+        const facts = [c.reference_outcome ? esc(c.reference_outcome) : c.kind === "ambiguous_match" && c.outcome && esc(c.outcome), arms, canary].filter(Boolean);
+        return `Reference result <code>${esc(String(c.reference_id))}</code>${paper}${facts.length ? `<br><span class="hint">${facts.join(" · ")}</span>` : ""}`;
       }
 
       function evaluationIssue(item) {
@@ -2200,10 +2211,56 @@
         };
         const reasons = {paper: "Canary read this paper and extracted no result from it", outcome: "no Canary result for this outcome",
           arm: "no Canary result named both arms"};
-        const where = [item.review, item.kind === "unmatched_result" && item.outcome, item.kind === "unmatched_result" && reasons[item.reason],
+        const where = [item.review, item.mode, item.kind === "unmatched_result" && item.outcome, item.kind === "unmatched_result" && reasons[item.reason],
           item.field && `field ${item.field}`, item.arm && `${item.arm} arm`].filter(Boolean).map(esc);
+        const judged = item.judged ? `<br><span class="hint">Model: ${esc(item.judged)}</span>` : "";
         const values = "reference" in item ? `<br><span class="hint">Reference ${esc(String(item.reference ?? "—"))} · Canary ${esc(String(item.canary ?? "—"))}</span>` : "";
-        return `<strong>${esc(kinds[item.kind] || item.kind)}</strong>${where.length ? ` · ${where.join(" · ")}` : ""}<br>${evaluationCase(item)}${values}`;
+        return `<strong>${esc(kinds[item.kind] || item.kind)}</strong>${where.length ? ` · ${where.join(" · ")}` : ""}<br>${evaluationCase(item)}${values}${judged}`;
+      }
+
+      function evaluationConclusion(conclusion, study) {
+        const rows = conclusion.syntheses || [];
+        if (!rows.length) return "";
+        const value = v => v && typeof v === "object" ? `${v.estimate} (95% CI ${v.lower} to ${v.upper})` : v || "not stated";
+        const answer = flag => flag === true ? "changed" : flag === false ? "unchanged" : "not determined";
+        const row = d => `<strong>${esc([d.outcome, d.comparison].filter(Boolean).join(" · ") || d.synthesis_id)}</strong>
+          <br><span class="hint">Uses ${d.studies_only_screen_all_kept.length === 1 ? "a study" : "studies"} only screen-all kept:</span>${evaluationList(d.studies_only_screen_all_kept || [], study)}
+          ${d.counterpart_id ? `<p>${esc(`Coverage-guided synthesis ${d.counterpart_id}, paired by ${d.paired_by === "model" ? "the model" : "name"} · compared by ${d.compared_by}`)}</p>
+          <p class="hint">${esc(`Screen-all ${value(d.screen_all)} · coverage-guided ${value(d.coverage_guided)}`)}</p>
+          <p>${esc(`Direction ${answer(d.direction_changed)} · significance ${d.compared_by === "estimates" ? answer(d.significance_changed) : "not compared"}`)}</p>` : `<p>${esc(d.note || "No coverage-guided counterpart.")}</p>`}
+          ${d.reason ? `<p class="hint">Model: ${esc(d.reason)}</p>` : ""}`;
+        const matcher = conclusion.matcher ? `<p class="hint">${esc(`Syntheses paired by ${conclusion.matcher.model} · effort ${conclusion.matcher.effort}`)}</p>` : "";
+        return `${evaluationList(rows, row)}${matcher}`;
+      }
+
+      function evaluationComparisons(result) {
+        const modes = ["coverage-guided", "screen-all"];
+        const rows = Object.entries(result.comparisons || {}).map(([review, c]) => {
+          const cases = new Map((result.screening || []).filter(s => s.review === review)
+            .flatMap(s => ["retained", "excluded", "unscreened"].flatMap(name => (s.screening || {})[name] || [])).map(c => [c.id, c]));
+          const study = id => cases.has(id) ? evaluationCase({...cases.get(id), decision: null, reason: null}) : `<code>${esc(id)}</code>`;
+          if (c.status !== "scored") return `<h4>${esc(review)}</h4><p>Pending: ${esc(c.reason || "not scored")}</p>`;
+          const records = c.records || {};
+          const conclusion = c.conclusion || {};
+          return `<h4>${esc(review)}</h4><dl class="study-fields">
+            ${modes.map(m => `<dt>${esc(m === "screen-all" ? "Screen-all" : "Coverage-guided")}</dt><dd><p>${esc(evaluationRate((c.modes || {})[m]))}</p></dd>`).join("")}
+            <dt>Compared on</dt><dd><p>${esc(c.denominator || "")}</p><p class="hint">${esc(`${records.retrieved_by_both ?? 0} records both runs retrieved · ${records["retrieved_only_by_coverage-guided"] ?? 0} only the coverage-guided run · ${records["retrieved_only_by_screen-all"] ?? 0} only the screen-all run`)}</p></dd>
+            <dt>Kept only by screen-all</dt><dd>${evaluationList(c.only_screen_all || [], study)}</dd>
+            <dt>Kept only by coverage-guided</dt><dd>${evaluationList(c.only_coverage_guided || [], study)}</dd>
+            ${modes.map(m => `<dt>Retrieved only by ${esc(m)}</dt><dd>${evaluationList((c.retrieved_by_one || {})[m] || [], study)}</dd>`).join("")}
+            <dt>Conclusion</dt><dd><p>${esc(conclusion.status === "scored" ? conclusion.verdict || "" : `Pending: ${conclusion.reason || "not compared"}`)}</p>${evaluationConclusion(conclusion, study)}${conclusion.rule ? `<p class="hint">Rule frozen before the runs: ${esc(typeof conclusion.rule === "string" ? conclusion.rule : JSON.stringify(conclusion.rule))}</p>` : ""}</dd></dl>`;
+        }).join("");
+        return rows || "<p>No selection modes were compared.</p>";
+      }
+
+      function evaluationMatching(extraction) {
+        const by = extraction.results?.matched_by || {}, matcher = extraction.matcher, judged = extraction.judged || [];
+        const counts = `<p>${esc(`${by.name ?? 0} by name · ${by.judge ?? 0} paired by a language model`)}</p>`;
+        if (!matcher) return `${counts}<p class="hint">Names were matched exactly; no model paired differently worded names.</p>`;
+        const side = (names, label) => names ? `${label}: ${esc(names.outcome || "—")} (${esc(names.intervention || "—")} vs ${esc(names.comparator || "—")})` : `${label}: no result`;
+        const pairing = p => `<strong>${p.accepted ? "Used" : "Not used"}</strong> · <code>${esc(String(p.reference_id))}</code> · ${esc(p.paper || "")}<br>${side(p.reference, "Reference")}<br>${side(p.canary, "Canary")}<br><span class="hint">${esc(p.reason || "")}</span>`;
+        return `${counts}<p class="hint">${esc(`${matcher.model} · effort ${matcher.effort} · ${matcher.requests} ${matcher.requests === 1 ? "paper" : "papers"} asked`)} · prompt <code title="${esc(matcher.prompt_sha256 || "")}">${esc((matcher.prompt_sha256 || "").slice(0, 12))}</code></p>
+          ${judged.length ? `<details><summary>${esc(`${judged.length} model pairings`)}</summary>${evaluationList(judged, pairing)}</details>` : ""}`;
       }
 
       function evaluationHtml(result) {
@@ -2214,7 +2271,7 @@
         const tested = `<dl class="study-fields"><dt>Purpose</dt><dd>${esc(purpose)}</dd>
           <dt>Reviews</dt><dd>${esc((scope.reviews || []).join(", ") || "None")}</dd>
           <dt>Selection</dt><dd>${esc((scope.modes || []).join(", ") || "Not scored")}</dd>
-          <dt>Extraction</dt><dd>${esc(scope.extraction_split ? `${scope.extraction_split} split` : "Not scored")}</dd>
+          <dt>Extraction</dt><dd>${esc(scope.extraction_split ? `${scope.extraction_split} split${scope.extraction_sample ? ` · ${scope.extraction_sample.size} of ${scope.extraction_sample.of} articles, drawn at random with seed ${scope.extraction_sample.seed}` : ""}` : "Not scored")}</dd>
           <dt>Recorded</dt><dd>${esc(result.recorded_at)}</dd>
           <dt>Frozen rules</dt><dd>${short(result.freeze?.id)} · frozen ${esc(result.freeze?.frozen_at || "")}</dd></dl>`;
         const datasets = evaluationList(result.references || [], r => `${esc(r.id)} ${esc(r.version)} · commit ${short(r.commit)}`);
@@ -2243,10 +2300,19 @@
         const fields = Object.entries(extraction?.fields || {});
         const extractionHtml = !extraction ? "<p>No extraction was scored.</p>"
           : `<dl class="study-fields"><dt>Reference results</dt><dd><p>${esc(`${extraction.reference_records ?? 0} in the ${extraction.split || ""} split`)}</p><p class="hint">${esc(`${extraction.on_papers_read ?? 0} on papers this run read · ${extraction.not_read ?? 0} on papers it did not read, not scored`)}</p></dd>
-            <dt>Matched results</dt><dd><p>${esc(evaluationRate(extraction.results?.matched))}</p><p class="hint">${esc(extraction.results?.denominator || "")}</p></dd></dl>
+            <dt>Matched results</dt><dd><p>${esc(evaluationRate(extraction.results?.matched))}</p><p class="hint">${esc(extraction.results?.denominator || "")}</p></dd>
+            <dt>Matched by</dt><dd>${evaluationMatching(extraction)}</dd></dl>
             ${fields.length ? `<div class="table-wrap"><table class="run-log"><thead><tr><th scope="col">Field</th><th scope="col">Agree</th><th scope="col">Wrong</th><th scope="col">Missing</th><th scope="col">Reference empty</th></tr></thead><tbody>${fields.map(([name, f]) => `<tr><th scope="row">${esc(name.replaceAll("_", " "))}</th><td>${f.agree}</td><td>${f.wrong}</td><td>${f.missing}</td><td>${f.reference_empty}</td></tr>`).join("")}</tbody></table></div>` : "<p>No fields were compared.</p>"}`;
-        const errors = evaluationList(result.disagreements || [], evaluationIssue);
-        const unresolved = evaluationList(result.unresolved || [], evaluationIssue);
+        const named = new Map((extraction?.judged || []).map(j => [j.reference_id, j]));
+        const withNames = item => {
+          const known = item.reference_id != null && named.get(item.reference_id);
+          if (!known) return item;
+          const outcome = known.reference?.outcome;
+          return {...item, paper: item.paper || known.paper,
+            ...(item.kind === "ambiguous_match" ? {outcome: item.outcome || outcome} : item.kind?.startsWith("extraction_") ? {reference_outcome: item.reference_outcome || outcome} : {})};
+        };
+        const errors = evaluationList((result.disagreements || []).map(withNames), evaluationIssue);
+        const unresolved = evaluationList((result.unresolved || []).map(withNames), evaluationIssue);
         const limits = evaluationList(result.limits || [], esc);
         return `<h2>Evaluation <code>${esc(result.id)}</code></h2>
           <section class="evaluation-view">${[
@@ -2254,6 +2320,7 @@
             evaluationGroup("Reference data", datasets),
             evaluationGroup("Configuration", configuration),
             evaluationGroup("Screening scores", screening),
+            evaluationGroup("Selection modes compared", evaluationComparisons(result)),
             evaluationGroup("Extraction scores", extractionHtml),
             evaluationGroup("Errors", errors),
             evaluationGroup("Unresolved cases", unresolved),

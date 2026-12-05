@@ -1235,7 +1235,7 @@ def test_interrupted_premise_audit_keeps_pre_audit_claims_and_resumes(native, in
                     supervisor.owned[key].send_signal(signal.SIGKILL)
             finished()
             if interruption == 'worker-stopped':
-                assert state()['can_resume_finalization']
+                assert eventually(lambda: state().get('can_resume_finalization'), timeout=25)
                 client.post(route+'/resume-finalization', json={}).raise_for_status()
                 finished()
             stopped = state()

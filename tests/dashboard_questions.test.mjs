@@ -739,3 +739,133 @@ test("methods appendix without a saved flow draws no diagram", async () => {
   await respond(200, {question:"Lake water", sections:[]}, "/api/runs/lake/prisma/methods");
   assert.doesNotMatch(elements.get("checklist-content").innerHTML, /record-flow/);
 });
+
+test("evaluation view compares the selection modes on the studies both runs retrieved", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  const rate = (found, total) => ({ found, total, rate: found / total, lower: 0.1, upper: 0.9 });
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported", reviews: ["Held_2021", "Other_2020"], modes: ["coverage-guided", "screen-all"] },
+    screening: [{ review: "Held_2021", mode: "screen-all", screening: { retained: [{ id: "w3", title: "Study <three>" }], excluded: [], unscreened: [] } }],
+    comparisons: {
+      Held_2021: { status: "scored", denominator: "3 studies the reference review included that both runs retrieved",
+        records: { retrieved_by_both: 3, "retrieved_only_by_coverage-guided": 2, "retrieved_only_by_screen-all": 1 },
+        modes: { "coverage-guided": rate(1, 3), "screen-all": rate(3, 3) }, only_screen_all: ["w3", "w4"], only_coverage_guided: [],
+        retrieved_by_one: { "coverage-guided": ["w1"], "screen-all": [] },
+        conclusion: { status: "pending", rule: "A study only screen-all kept changes a synthesis.", reason: "Conclusions are compared once both modes have saved syntheses." } },
+      Other_2020: { status: "pending", reason: "Screen-all selection has not been scored on this review." } } },
+    "/api/evaluations/EV-0123456789ab");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<h3>Selection modes compared<\/h3>/);
+  assert.match(html, /<dt>Coverage-guided<\/dt><dd><p>1 of 3 · 33\.3%/);
+  assert.match(html, /<dt>Screen-all<\/dt><dd><p>3 of 3 · 100\.0%/);
+  assert.match(html, /3 records both runs retrieved · 2 only the coverage-guided run · 1 only the screen-all run/);
+  assert.match(html, /Kept only by screen-all<\/dt><dd><ul><li>Study &lt;three&gt;<\/li><li><code>w4<\/code><\/li><\/ul>/);
+  assert.match(html, /Retrieved only by coverage-guided<\/dt><dd><ul><li><code>w1<\/code>/);
+  assert.match(html, /Pending: Conclusions are compared once both modes have saved syntheses\.<\/p><p class="hint">Rule frozen before the runs: A study only screen-all kept changes a synthesis\./);
+  assert.match(html, /<h4>Other_2020<\/h4><p>Pending: Screen-all selection has not been scored on this review\.<\/p>/);
+});
+
+test("evaluation view shows which extraction matches a model paired and why", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported", extraction_split: "TEST" },
+    extraction: { reference_records: 2, on_papers_read: 2, not_read: 0, split: "TEST", fields: {},
+      results: { matched: { found: 1, total: 2, rate: 0.5, lower: 0.1, upper: 0.9 }, matched_by: { name: 0, judge: 1 }, unmatched: [] },
+      matcher: { model: "judge-model", effort: "high", requests: 1, prompt_sha256: "abcdef0123456789" },
+      judged: [{ reference_id: 1, paper: "pmc1", accepted: true, reason: "Death <is> mortality.",
+        reference: { outcome: "Mortality", intervention: "Drug A", comparator: "Placebo" },
+        canary: { outcome: "Death", intervention: "Drug A", comparator: "Placebo" } },
+        { reference_id: 2, paper: "pmc1", accepted: false, reason: "No result names Drug B.",
+          reference: { outcome: "Death", intervention: "Drug B", comparator: "Placebo" }, canary: null }] },
+    unresolved: [{ kind: "unmatched_result", reference_id: 2, paper: "pmc1", outcome: "Death", reason: "arm", judged: "No result names Drug B." }] },
+    "/api/evaluations/EV-0123456789ab");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<dt>Matched by<\/dt><dd><p>0 by name · 1 paired by a language model<\/p><p class="hint">judge-model · effort high · 1 paper asked · prompt <code title="abcdef0123456789">abcdef012345<\/code>/);
+  assert.match(html, /<summary>2 model pairings<\/summary>/);
+  assert.match(html, /<strong>Used<\/strong> · <code>1<\/code> · pmc1<br>Reference: Mortality \(Drug A vs Placebo\)<br>Canary: Death \(Drug A vs Placebo\)<br><span class="hint">Death &lt;is&gt; mortality\.<\/span>/);
+  assert.match(html, /<strong>Not used<\/strong> · <code>2<\/code> · pmc1<br>Reference: Death \(Drug B vs Placebo\)<br>Canary: no result/);
+  assert.match(html, /Reference result not matched<\/strong>.*<span class="hint">Model: No result names Drug B\.<\/span>/s);
+});
+
+test("evaluation view explains a real difference with the syntheses it rests on", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  const rate = { found: 1, total: 1, rate: 1, lower: 0.2, upper: 1 };
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported" },
+    screening: [{ review: "Held_2021", mode: "screen-all", screening: { retained: [{ id: "w2", title: "Study two" }], excluded: [], unscreened: [] } }],
+    comparisons: { Held_2021: { status: "scored", denominator: "1 study", records: {}, modes: { "coverage-guided": rate, "screen-all": rate },
+      only_screen_all: [], only_coverage_guided: [], retrieved_by_one: {},
+      conclusion: { status: "scored", material: true, rule: "Frozen rule.", added: ["w2"],
+        verdict: "Real difference: a synthesis using a study only screen-all kept differs from coverage-guided in direction or significance.",
+        matcher: { model: "judge-model", effort: "high" },
+        syntheses: [{ synthesis_id: "S1", outcome: "Recall", comparison: "Training vs none", studies_only_screen_all_kept: ["w2"],
+          counterpart_id: "G1", paired_by: "model", compared_by: "estimates", reason: "Recall is <memory>.",
+          screen_all: { estimate: -0.2, lower: -0.4, upper: -0.1 }, coverage_guided: { estimate: 0.3, lower: 0.1, upper: 0.5 },
+          direction_changed: true, significance_changed: false, changed: true },
+          { synthesis_id: "S2", outcome: "Speed", comparison: null, studies_only_screen_all_kept: ["w2"], counterpart_id: null,
+            note: "The coverage-guided run recorded no synthesis of this comparison.", changed: null }] } } } },
+    "/api/evaluations/EV-0123456789ab");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /<p>Real difference: a synthesis using a study only screen-all kept differs/);
+  assert.match(html, /<strong>Recall · Training vs none<\/strong>\s*<br><span class="hint">Uses a study only screen-all kept:<\/span><ul><li>Study two<\/li><\/ul>/);
+  assert.match(html, /Coverage-guided synthesis G1, paired by the model · compared by estimates/);
+  assert.match(html, /Screen-all -0\.2 \(95% CI -0\.4 to -0\.1\) · coverage-guided 0\.3 \(95% CI 0\.1 to 0\.5\)/);
+  assert.match(html, /Direction changed · significance unchanged/);
+  assert.match(html, /Model: Recall is &lt;memory&gt;\./);
+  assert.match(html, /<strong>Speed<\/strong>.*The coverage-guided run recorded no synthesis of this comparison\./s);
+  assert.match(html, /Syntheses paired by judge-model · effort high/);
+});
+
+test("evaluation view states how a frozen extraction sample was drawn", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported", extraction_split: "TEST",
+    extraction_sample: { size: 20, of: 110, seed: 20261204 } } }, "/api/evaluations/EV-0123456789ab");
+  assert.match(elements.get("checklist-content").innerHTML,
+    /<dt>Extraction<\/dt><dd>TEST split · 20 of 110 articles, drawn at random with seed 20261204<\/dd>/);
+});
+test("evaluation errors name the paper, the Canary result and the selection mode", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported" },
+    disagreements: [
+      { kind: "extraction_wrong", field: "events", arm: "intervention", reference_id: 379, paper: "pmc1475568", reference_outcome: "Readmission",
+        study_result_id: "S08R004", group_id: "S08G2", matched_by: "judge", reference: "25", canary: "42%" },
+      { kind: "canary_include_reference_exclude", review: "Held_2021", mode: "screen-all", id: "w1960118502" }],
+    unresolved: [
+      { kind: "ambiguous_match", reference_id: 101, paper: "pmc4188762", outcome: "Mean blood pressure", study_result_ids: ["S15R006"] },
+      { kind: "unmatched_result", reference_id: 106, paper: "pmc4188762", outcome: "Heart rate", intervention: "Remifentanil",
+        comparator: "Saline", reason: "arm" }] }, "/api/evaluations/EV-0123456789ab");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /Wrong extracted value<\/strong> · field events · intervention arm<br>Reference result <code>379<\/code> on PMC1475568<br><span class="hint">Readmission · Canary result <code>S08R004<\/code>, group <code>S08G2<\/code>, paired by the model<\/span><br><span class="hint">Reference 25 · Canary 42%<\/span>/);
+  assert.match(html, /Canary included at title and abstract; the reference excluded<\/strong> · Held_2021 · screen-all<br><a href="https:\/\/openalex.org\/W1960118502" target="_blank" rel="noopener">OpenAlex W1960118502<\/a>/);
+  assert.match(html, /Ambiguous extraction match<\/strong><br>Reference result <code>101<\/code> on PMC4188762<br><span class="hint">Mean blood pressure · Canary results <code>S15R006<\/code><\/span>/);
+  assert.match(html, /Reference result not matched<\/strong> · Heart rate · no Canary result named both arms<br>Reference result <code>106<\/code> on PMC4188762<br><span class="hint">Remifentanil vs Saline<\/span>/);
+});
+test("evaluation errors recorded without an outcome name take it from the model pairing of the same reference result", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/evaluation/EV-0123456789ab";
+  route();
+  await respond(200, { id: "EV-0123456789ab", scope: { purpose: "reported" },
+    extraction: { fields: {}, results: { matched: null, matched_by: { name: 0, judge: 1 }, unmatched: [] },
+      judged: [{ reference_id: 332, paper: "pmc5617873", accepted: true, reason: "Same scale.",
+        reference: { outcome: "CGI-I score", intervention: "Aripiprazole", comparator: "Placebo" }, canary: null },
+        { reference_id: 101, paper: "pmc4188762", accepted: true, reason: "Same.", reference: { outcome: "Mean blood pressure" }, canary: null }] },
+    disagreements: [{ kind: "extraction_wrong", field: "mean", arm: "intervention", reference_id: 332, paper: "pmc5617873",
+      study_result_id: "S03R009", group_id: "S03G2", matched_by: "judge", reference: "2.4", canary: "2.7 (SE 0.1)" }],
+    unresolved: [{ kind: "ambiguous_match", reference_id: 101, study_result_ids: ["S15R006"] }] }, "/api/evaluations/EV-0123456789ab");
+  const html = elements.get("checklist-content").innerHTML;
+  assert.match(html, /Reference result <code>332<\/code> on PMC5617873<br><span class="hint">CGI-I score · Canary result <code>S03R009<\/code>/);
+  assert.match(html, /Ambiguous extraction match<\/strong><br>Reference result <code>101<\/code> on PMC4188762<br><span class="hint">Mean blood pressure · Canary results <code>S15R006<\/code>/);
+});

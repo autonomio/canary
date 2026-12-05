@@ -6,10 +6,10 @@ from importlib.resources import files
 import json
 from pathlib import Path
 
-from . import compact_bundle
+from . import compact_bundle, evaluation_matching
 from .evaluation import read_freeze
 from .evaluation_extraction import papers_read, run_results, score as extraction_score
-from .evaluation_screening import compare, run_record, score as screening_score
+from .evaluation_screening import MODES, changed_syntheses, compare, needs_model, run_record, score as screening_score
 from .methods_automation import sessions
 from .research_spec import digest
 
@@ -77,19 +77,29 @@ def inputs(bundle: str | Path) -> dict:
             'research': kept(research, 'compile-report.json')}
 
 
-def _limits(record: dict, screening: list[dict], comparisons: dict) -> list[str]:
+def _limits(record: dict, screening: list[dict], comparisons: dict, extraction: dict | None) -> list[str]:
     found = []
     if record['purpose'] == 'development':
         found.append('Development evaluation on the development review and split; it is not a reported result.')
     for name, reason in next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction').get('fields', {}).get('unevaluated', {}).items():
         found.append(f'{name.replace("_", " ").capitalize()} is not evaluated: {reason}')
     found.append("Standard deviations are not evaluated: Canary's study table records one value and one denominator per group.")
+    sample = record.get('extraction_sample')
+    if extraction is not None and sample:
+        found.append(f"Extraction is scored on {sample['size']} of the {sample['of']} articles in the {record['extraction_split']} "
+                     f"split, drawn at random with seed {sample['seed']} when the evaluation was frozen.")
+    if extraction is not None and not record.get('matcher'):
+        found.append('Extraction names are matched exactly; differently worded outcomes and groups count as unmatched.')
     for score in screening:
         if score['retrieval']['status'] == 'pending':
             found.append(f"Retrieval for {score['review']} is pending: {score['retrieval']['reason']}")
     for review, comparison in comparisons.items():
         if comparison['status'] == 'pending':
             found.append(f'The comparison of selection modes for {review} is pending: {comparison["reason"]}')
+        elif comparison['conclusion']['status'] == 'pending':
+            found.append(f"Whether screen-all changed the answer for {review} is pending: {comparison['conclusion']['reason']}")
+        elif comparison['conclusion']['material'] is None:
+            found.append(f"{review}: {comparison['conclusion']['verdict']}")
     reviews = {r['key']: r for r in next(m for m in record['references'] if m['id'] == 'synergy-plus')['reviews']}
     for review in record['reviews']:
         published = reviews.get(review['key'], {}).get('review_published')
@@ -102,8 +112,22 @@ def _limits(record: dict, screening: list[dict], comparisons: dict) -> list[str]
     return found
 
 
-def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *, now: datetime | None = None) -> dict:
-    """Score each run against the frozen evaluation and save the result once under its content identifier."""
+def _comparison(frozen: dict, review: str, scores: list[dict], runner: evaluation_matching.Runner | None) -> dict:
+    modes = {s['mode']: s for s in scores}
+    found = changed_syntheses(modes) if set(MODES) <= set(modes) and frozen.get('matcher') else None
+    asked = [s for s in found[1] if needs_model(s, found[2])] if found else []
+    if not (asked and found[2]):
+        return compare(frozen, scores)
+    judged = evaluation_matching.judge_syntheses(review, asked, found[2], frozen['matcher'], runner)
+    compared = compare(frozen, scores, judged['pairings'])
+    compared['conclusion']['matcher'] = judged['matcher']
+    return compared
+
+
+def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *, now: datetime | None = None,
+           runner: evaluation_matching.Runner | None = None) -> dict:
+    """Score each run against the frozen evaluation and save the result once under its content identifier, pairing
+    differently worded extraction names with the language model the evaluation froze."""
     frozen = read_freeze(folder)
     if not runs:
         raise ValueError('No runs to score')
@@ -122,10 +146,17 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
         elif run['kind'] == 'extraction':
             if extraction is not None:
                 raise ValueError('Only one extraction run can be scored per result')
-            extraction = extraction_score(folder, roots, run_results(run['bundle']), papers_read=papers_read(run['bundle']))
+            results, read = run_results(run['bundle']), papers_read(run['bundle'])
+            extraction = extraction_score(folder, roots, results, papers_read=read)
+            if frozen.get('matcher'):
+                pending = evaluation_matching.requests(extraction['results']['unmatched'], results)
+                judged = evaluation_matching.judge(pending, frozen['matcher'], runner)
+                extraction = dict(extraction_score(folder, roots, results, papers_read=read, judged=judged['pairings']),
+                                  matcher=judged['matcher'])
         else:
             raise ValueError(f"Unknown run kind: {run['kind']}")
-    comparisons = {key: compare(frozen, [s for s in screening if s['review'] == key]) for key in sorted({s['review'] for s in screening})}
+    comparisons = {key: _comparison(frozen, key, [s for s in screening if s['review'] == key], runner)
+                   for key in sorted({s['review'] for s in screening})}
     disagreements = [*({'kind': 'wrongly_excluded', 'review': s['review'], 'mode': s['mode'], **c} for s in screening for c in s['screening']['excluded']),
                      *({'kind': kind, 'review': s['review'], 'mode': s['mode'], 'id': i} for s in screening
                        for kind in ('canary_include_reference_exclude', 'canary_exclude_reference_include') for i in s['abstract_screening'][kind]),
@@ -139,12 +170,14 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
               'freeze': {k: frozen[k] for k in ('id', 'sha256', 'purpose', 'frozen_at')},
               'references': [{'id': m['id'], 'version': m['version'], 'commit': m['source']['commit']} for m in frozen['references']],
               'scope': {'purpose': frozen['purpose'], 'reviews': sorted({s['review'] for s in screening}),
-                        'modes': sorted({s['mode'] for s in screening}), 'extraction_split': frozen['extraction_split'] if extraction else None},
+                        'modes': sorted({s['mode'] for s in screening}), 'extraction_split': frozen['extraction_split'] if extraction else None,
+                        'extraction_sample': {k: v for k, v in frozen['extraction_sample'].items() if k != 'papers'}
+                        if extraction and frozen.get('extraction_sample') else None},
               'configuration': tested, 'canary_version': _package(), 'prompt_sha256': prompts,
               'screening': screening, 'comparisons': comparisons, 'extraction': extraction,
               'disagreements': disagreements, 'resolutions': [], 'unresolved': unresolved,
               'outside_reference': [{'review': s['review'], 'mode': s['mode'], 'retained': s['outside_reference']['retained']} for s in screening],
-              'limits': _limits(frozen, screening, comparisons)}
+              'limits': _limits(frozen, screening, comparisons, extraction)}
     result = {'id': 'EV-' + digest(result)[:12], **result}
     result['sha256'] = digest(result)
     target = Path(folder) / RESULTS

@@ -79,7 +79,7 @@ def run_results(bundle: str | Path) -> list[dict]:
         names = groups.get(result.get('study_id'), {})
         found.append({'id': result.get('id'), 'study_id': result.get('study_id'),
                       'papers': sorted({k for rid in result.get('reference_ids', []) for k in _keys(references.get(rid) or {'id': rid})}),
-                      'outcome': linked.get('name') or outcomes.get(linked.get('id')),
+                      'outcome': _text(fields.get('outcome')) or linked.get('name') or outcomes.get(linked.get('id')),
                       'unit': _text(fields.get('units')), 'time_point': _text(recorded.get('time_point')),
                       'unit_passage_ids': _passages(fields.get('units')),
                       'time_point_passage_ids': _passages(recorded.get('time_point')),
@@ -132,14 +132,16 @@ def papers_read(bundle: str | Path) -> list[str]:
 
 
 def reference_records(record: dict, roots: dict[str, str | Path]) -> list[dict]:
-    """The frozen split of the extraction reference, read only from the file pinned with the evaluation."""
+    """The frozen split of the extraction reference, or the articles sampled from it when the freeze drew a sample, read
+    only from the file pinned with the evaluation."""
     manifest = next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction')
     if verify(manifest, roots['yun-2024-rct-extraction']):
         raise ValueError('Reference yun-2024-rct-extraction no longer matches the files frozen with this evaluation')
     rows = json.loads((Path(roots['yun-2024-rct-extraction']) / REFERENCE_FILE).read_text(encoding='utf-8'))
+    sample = set((record.get('extraction_sample') or {}).get('papers') or ())
     found = []
     for row in rows:
-        if row.get('split') != record['extraction_split']:
+        if row.get('split') != record['extraction_split'] or (sample and f"pmc{row.get('pmcid')}" not in sample):
             continue
         kind = row.get('outcome_type')
         found.append({'id': row.get('id'), 'paper': f"pmc{row.get('pmcid')}", 'outcome': row.get('outcome'), 'type': kind,
@@ -150,10 +152,16 @@ def reference_records(record: dict, roots: dict[str, str | Path]) -> list[dict]:
     return found
 
 
+LEADING_NUMBER = re.compile(r'\s*([-+\u2212\u2013]?)\s*(\d[\d,]*(?:\.\d+)?|\.\d+)(?=$|[\s(;,])')
+
+
 def _number(text: object) -> Decimal | None:
+    found = LEADING_NUMBER.match(str(text))
+    if not found:
+        return None
     try:
-        value = Decimal(str(text).strip().replace(',', ''))
-    except (InvalidOperation, ValueError):
+        value = Decimal(('-' if found.group(1) in ('-', '\u2212', '\u2013') else '') + found.group(2).replace(',', ''))
+    except InvalidOperation:
         return None
     return value if value.is_finite() else None
 
@@ -168,8 +176,19 @@ def _agrees(name: str, reference: str, recorded: object) -> bool:
     return abs(expected - given) <= Decimal(5) * Decimal(10) ** (exponent - 1) if isinstance(exponent, int) else False
 
 
-def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict], *, papers_read: list[str] | None = None) -> dict:
-    """Matched results, then agreement, wrong values and missing values by field, for one run against the frozen split."""
+def _judged(pairing: dict, row: dict | None, results: list[dict], accepted: bool) -> dict:
+    result = next((r for r in results if r['id'] == pairing.get('study_result_id')), None)
+    groups = {g['group_id']: g['name'] for g in (result or {}).get('groups', [])}
+    return dict(pairing, accepted=accepted, reference={k: (row or {}).get(k) for k in ('outcome', 'intervention', 'comparator')},
+                canary={'outcome': result['outcome'], 'intervention': groups.get(pairing.get('intervention_group_id')),
+                        'comparator': groups.get(pairing.get('comparator_group_id'))} if result else None)
+
+
+def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict], *, papers_read: list[str] | None = None,
+          judged: list[dict] | None = None) -> dict:
+    """Matched results, then agreement, wrong values and missing values by field, for one run against the frozen split.
+    A reference record no result matches by name takes the pairing a language model gave it, when that pairing names one
+    result on the same paper and two of its groups."""
     record = read_freeze(folder)
     reference = reference_records(record, roots)
     unevaluated = dict(next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction').get('fields', {}).get('unevaluated', {}))
@@ -187,7 +206,18 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
                 continue
             arms = [[g for g in result['groups'] if _name(g['name']) == _name(row[arm])] for arm in ARMS]
             options.extend((result, a, b) for a in arms[0] for b in arms[1] if a['group_id'] != b['group_id'])
-        candidates[row['id']] = options
+        candidates[row['id']] = [(*option, 'name') for option in options]
+    pairings = {p['reference_id']: p for p in judged or []}
+    accepted = {}
+    for row in on_read:
+        pairing = pairings.get(row['id'])
+        if row['id'] in duplicates or candidates[row['id']] or not pairing or not pairing.get('study_result_id'):
+            continue
+        result = next((r for r in results if r['id'] == pairing['study_result_id'] and row['paper'] in r['papers']), None)
+        arms = [next((g for g in (result or {}).get('groups', []) if g['group_id'] == pairing.get(f'{arm}_group_id')), None) for arm in ARMS]
+        accepted[row['id']] = bool(result and all(arms) and arms[0]['group_id'] != arms[1]['group_id'])
+        if accepted[row['id']]:
+            candidates[row['id']] = [(result, *arms, 'judge')]
     claimed = Counter(r['id'] for options in candidates.values() for r in {o[0]['id']: o[0] for o in options}.values())
     matched, ambiguous, unmatched = [], [], []
     for row in on_read:
@@ -197,10 +227,14 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
         if not options:
             on_paper = [r for r in results if row['paper'] in r['papers']]
             outcome = any(_name(r['outcome']) == _name(row['outcome']) for r in on_paper)
+            pairing = pairings.get(row['id'])
             unmatched.append({'reference_id': row['id'], 'paper': row['paper'], 'outcome': row['outcome'],
-                              'reason': 'arm' if outcome else 'outcome' if on_paper else 'paper'})
+                              'intervention': row['intervention'], 'comparator': row['comparator'],
+                              'reason': 'arm' if outcome else 'outcome' if on_paper else 'paper',
+                              **({'judged': pairing['reason'], 'judged_accepted': accepted.get(row['id'], False)} if pairing else {})})
         elif len(options) > 1 or claimed[options[0][0]['id']] > 1:
-            ambiguous.append({'reference_id': row['id'], 'study_result_ids': sorted({r['id'] for r, _, _ in options})})
+            ambiguous.append({'reference_id': row['id'], 'paper': row['paper'], 'outcome': row['outcome'],
+                              'study_result_ids': sorted({o[0]['id'] for o in options})})
         else:
             matched.append((row, *options[0]))
     fields = {}
@@ -211,8 +245,9 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
         if outcome != 'agree':
             entry['examples'].append({'outcome': outcome, **example})
 
-    for row, result, *groups in matched:
-        owner = {'reference_id': row['id'], 'paper': row['paper'], 'study_result_id': result['id']}
+    for row, result, *groups, how in matched:
+        owner = {'reference_id': row['id'], 'paper': row['paper'], 'reference_outcome': row['outcome'], 'study_result_id': result['id'],
+                 'matched_by': how}
         for arm, group in zip(ARMS, groups):
             for name, slot in FIELDS.get(row['type'], {}).items():
                 if slot is None:
@@ -236,9 +271,12 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
         if name in fields:
             unevaluated.pop(name, None)
     scored = len(matched) + len(unmatched)
+    rows = {r['id']: r for r in on_read}
     return {'freeze_id': record['id'], 'freeze_sha256': record['sha256'], 'split': record['extraction_split'],
-            'saved_sha256': digest(results), 'reference_records': len(reference), 'on_papers_read': len(on_read),
+            'papers': (record.get('extraction_sample') or {}).get('papers'), 'saved_sha256': digest(results), 'reference_records': len(reference), 'on_papers_read': len(on_read),
             'not_read': len(reference) - len(on_read), 'duplicates': duplicates, 'ambiguous': ambiguous,
             'results': {'denominator': f'{scored} reference results on papers this run read, excluding duplicates and '
-                                       'ambiguous matches', 'matched': wilson(len(matched), scored), 'unmatched': unmatched},
+                                       'ambiguous matches', 'matched': wilson(len(matched), scored),
+                        'matched_by': {how: sum(m[-1] == how for m in matched) for how in ('name', 'judge')}, 'unmatched': unmatched},
+            'judged': [_judged(p, rows.get(p['reference_id']), results, accepted.get(p['reference_id'], False)) for p in judged or []],
             'fields': fields, 'unevaluated': {**unevaluated, **NOT_RECORDED}}

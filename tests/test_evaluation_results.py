@@ -12,6 +12,7 @@ from canary import api_contract, cli, dashboard, evaluation, evaluation_results 
 from canary.research_bundle import file_hash
 
 NOW = datetime(2026, 11, 29, tzinfo=timezone.utc)
+SEED = 1
 ENGINE = {'python': '3.12.1', 'sources': {'coverage_protocol.py': 'a' * 64, 'coverage_runtime.py': 'b' * 64}}
 YUN = [{'id': 1, 'pmcid': 1, 'outcome': 'Mortality', 'intervention': 'Drug A', 'comparator': 'Placebo', 'outcome_type': 'binary',
         'split': 'TEST', 'intervention_events': '5', 'intervention_group_size': '50', 'comparator_events': '3',
@@ -69,11 +70,11 @@ def screening_run(tmp_path, name='screen', **settings):
     return bundle
 
 
-def extraction_run(tmp_path, **settings):
+def extraction_run(tmp_path, outcome='Mortality', **settings):
     bundle = receipts(tmp_path / 'extract', **settings)
     (bundle / 'answer.json').write_text(json.dumps({
         'references': [{'id': 'R1', 'paper': {'url': 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC1/'}}],
-        'protocol_outcomes': [{'id': 'O1', 'name': 'Mortality'}],
+        'protocol_outcomes': [{'id': 'O1', 'name': outcome}],
         'studies': [{'id': 'S1', 'groups': [{'id': 'G1', 'description': {'value': 'Drug A', 'paragraph_ids': []}},
                                             {'id': 'G2', 'description': {'value': 'Placebo', 'paragraph_ids': []}}]}],
         'study_results': [{'id': 'SR1', 'study_id': 'S1', 'reference_ids': ['R1'], 'outcome': {'id': 'O1'},
@@ -97,7 +98,8 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
                                       'engine_sources_sha256': results.digest({'coverage_runtime.py': 'b' * 64}),
                                       'python': '3.12.1', 'dependency_lock_sha256': None}
     assert len(saved['prompt_sha256']) == 2 and saved['prompt_sha256'][0] != saved['prompt_sha256'][1]
-    assert saved['scope'] == {'purpose': 'reported', 'reviews': ['Held_2021'], 'modes': ['coverage-guided'], 'extraction_split': 'TEST'}
+    assert saved['scope'] == {'purpose': 'reported', 'reviews': ['Held_2021'], 'modes': ['coverage-guided'], 'extraction_split': 'TEST',
+                              'extraction_sample': None}
     assert saved['references'] == [{'id': 'synergy-plus', 'version': '3.0', 'commit': 'd6c46f3'},
                                    {'id': 'yun-2024-rct-extraction', 'version': '1bc768d', 'commit': '1bc768d'}]
     assert (saved['screening'][0]['screening']['rate']['found'], saved['screening'][0]['screening']['rate']['total']) == (1, 2)
@@ -106,13 +108,15 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
     assert (saved['extraction']['on_papers_read'], saved['extraction']['results']['matched']['total']) == (2, 2)
     assert saved['outside_reference'] == [{'review': 'Held_2021', 'mode': 'coverage-guided', 'retained': ['w9']}]
     assert saved['resolutions'] == [] and saved['unresolved'] == [
-        {'kind': 'unmatched_result', 'reference_id': 2, 'paper': 'pmc2', 'outcome': 'Mortality', 'reason': 'paper'}]
+        {'kind': 'unmatched_result', 'reference_id': 2, 'paper': 'pmc2', 'outcome': 'Mortality', 'intervention': 'Drug A',
+         'comparator': 'Placebo', 'reason': 'paper'}]
     assert saved['limits'] == [
         'Unit is not evaluated: The reference records no units.',
         'Time point is not evaluated: The reference records no time point.',
         "Standard deviations are not evaluated: Canary's study table records one value and one denominator per group.",
+        'Extraction names are matched exactly; differently worded outcomes and groups count as unmatched.',
         'Retrieval for Held_2021 is pending: The reference review has no documented search end date in this freeze.',
-        'The comparison of selection modes for Held_2021 is pending: Screen-all selection has not been scored on these records (#223).',
+        'The comparison of selection modes for Held_2021 is pending: Screen-all selection has not been scored on this review.',
         "Held_2021's included studies are public from 2021-03-10, when the review was published.",
         'The extraction annotations are public from 2024-03-18.',
         'Publication dates show when the answers became public; whether a model saw them in training is unknown.']
@@ -120,6 +124,96 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
     with pytest.raises(FileExistsError):
         results.record(folder, roots, [{'bundle': screening_run(tmp_path), 'kind': 'screening', 'review': 'Held_2021'},
                                        {'bundle': extraction_run(tmp_path), 'kind': 'extraction'}], now=NOW)
+
+
+def test_differently_worded_names_are_paired_by_the_frozen_model_without_values(tmp_path, frozen):
+    _, roots = frozen
+    folder = tmp_path / 'matched'
+    evaluation.freeze(folder, 'reported', ['Held_2021'], roots, matcher={'model': 'judge-model', 'effort': 'high'}, now=NOW)
+    asked = []
+
+    def runner(prompt, schema, matcher):
+        asked.append((prompt, matcher))
+        return {'pairings': [{'reference_id': 1, 'study_result_id': 'SR1', 'intervention_group_id': 'G1',
+                              'comparator_group_id': 'G2', 'reason': 'Death is mortality.'}]}
+    saved = results.record(folder, roots, [{'bundle': extraction_run(tmp_path, outcome='Death'), 'kind': 'extraction'}],
+                           now=NOW, runner=runner)
+    prompt, matcher = asked[0]
+    assert len(asked) == 1 and matcher == {'model': 'judge-model', 'effort': 'high'}
+    assert '"Death"' in prompt and '"Mortality"' in prompt and '"value"' not in prompt and '"denominator"' not in prompt
+    extraction = saved['extraction']
+    assert extraction['results']['matched_by'] == {'name': 0, 'judge': 1}
+    assert extraction['judged'] == [{'reference_id': 1, 'study_result_id': 'SR1', 'intervention_group_id': 'G1',
+                                     'comparator_group_id': 'G2', 'reason': 'Death is mortality.', 'paper': 'pmc1', 'accepted': True,
+                                     'reference': {'outcome': 'Mortality', 'intervention': 'Drug A', 'comparator': 'Placebo'},
+                                     'canary': {'outcome': 'Death', 'intervention': 'Drug A', 'comparator': 'Placebo'}}]
+    assert extraction['matcher'] == {'model': 'judge-model', 'effort': 'high', 'prompt_sha256': results.digest(results.evaluation_matching.PROMPT),
+                                     'schema_sha256': results.digest(results.evaluation_matching.SCHEMA), 'requests': 1}
+    assert extraction['fields']['events']['agree'] == 1
+    assert not any(line.startswith('Extraction names are matched exactly') for line in saved['limits'])
+
+
+def analysis(estimate, lower, upper):
+    return {'analyses': [{'primary': True, 'estimate': estimate, 'lower': lower, 'upper': upper}]}
+
+
+def mode_run(tmp_path, name, included, synthesis):
+    bundle = screening_run(tmp_path, name)
+    (bundle / 'paper-selection.json').write_text(json.dumps({'selection': {'decisions': [
+        {'work_id': w, 'decision': 'include'} for w in included], 'selected_for_review_ids': []}}))
+    (bundle / 'answer.json').write_text(json.dumps({'references': [{'id': w, 'paper': {'url': f'https://openalex.org/{w}'}} for w in included],
+                                                   'study_results': [{'id': 'R1', 'reference_ids': included}], 'syntheses': [synthesis]}))
+    return bundle
+
+
+def test_a_real_difference_is_decided_by_the_frozen_rule_with_differently_named_syntheses_paired_by_the_model(tmp_path, frozen):
+    _, roots = frozen
+    folder = tmp_path / 'modes'
+    evaluation.freeze(folder, 'reported', ['Held_2021'], roots, matcher={'model': 'judge-model', 'effort': 'high'}, now=NOW)
+    guided = mode_run(tmp_path, 'guided', ['W1'], {'id': 'G1', 'outcome': 'Memory', 'comparison': 'Training vs none',
+                                                   'study_result_ids': ['R1'], 'statistics': analysis(0.3, 0.1, 0.5), 'effect_measure': 'Standardised mean difference'})
+    everything = mode_run(tmp_path, 'all', ['W1', 'W2'], {'id': 'S1', 'outcome': 'Recall', 'comparison': 'Training vs none',
+                                                          'study_result_ids': ['R1'], 'statistics': analysis(-0.2, -0.4, -0.1), 'effect_measure': 'Standardised mean difference'})
+    asked = []
+
+    def runner(prompt, schema, matcher):
+        asked.append(prompt)
+        return {'pairings': [{'synthesis_id': 'S1', 'coverage_synthesis_id': 'G1', 'orientation': 'same', 'direction': 'opposite',
+                              'reason': 'Recall is memory.'}]}
+    saved = results.record(folder, roots, [{'bundle': guided, 'kind': 'screening', 'review': 'Held_2021'},
+                                           {'bundle': everything, 'kind': 'screening', 'review': 'Held_2021', 'mode': 'screen-all'}],
+                           now=NOW, runner=runner)
+    conclusion = saved['comparisons']['Held_2021']['conclusion']
+    assert len(asked) == 1 and (conclusion['material'], conclusion['added']) == (True, ['w2'])
+    assert conclusion['rule'] == evaluation.CONCLUSION_RULE and conclusion['matcher']['model'] == 'judge-model'
+    assert {k: conclusion['syntheses'][0][k] for k in ('counterpart_id', 'paired_by', 'compared_by', 'direction_changed', 'significance_changed')} == {
+        'counterpart_id': 'G1', 'paired_by': 'model', 'compared_by': 'estimates', 'direction_changed': True, 'significance_changed': False}
+
+
+def test_the_model_judges_stated_directions_of_syntheses_matched_by_name(tmp_path, frozen):
+    _, roots = frozen
+    folder = tmp_path / 'stated'
+    evaluation.freeze(folder, 'reported', ['Held_2021'], roots, matcher={'model': 'judge-model', 'effort': 'high'}, now=NOW)
+    named = {'outcome': 'Recall', 'comparison': 'Training vs none', 'study_result_ids': ['R1']}
+    guided = mode_run(tmp_path, 'guided', ['W1'], dict(named, id='G1', explanation={'direction': 'Favours training'}))
+    everything = mode_run(tmp_path, 'all', ['W1', 'W2'], dict(named, id='S1', explanation={'direction': 'No benefit'}))
+    asked = []
+
+    def runner(prompt, schema, matcher):
+        asked.append(prompt)
+        return {'pairings': [{'synthesis_id': 'S1', 'coverage_synthesis_id': 'G1', 'orientation': 'same', 'direction': 'opposite',
+                              'reason': 'Opposite findings.'}]}
+    saved = results.record(folder, roots, [{'bundle': guided, 'kind': 'screening', 'review': 'Held_2021'},
+                                           {'bundle': everything, 'kind': 'screening', 'review': 'Held_2021', 'mode': 'screen-all'}],
+                           now=NOW, runner=runner)
+    entry = saved['comparisons']['Held_2021']['conclusion']['syntheses'][0]
+    assert len(asked) == 1 and (entry['paired_by'], entry['compared_by'], entry['direction_changed']) == ('name', 'stated directions', True)
+
+
+def test_a_matcher_needs_a_model_and_an_effort(tmp_path, frozen):
+    _, roots = frozen
+    with pytest.raises(ValueError, match='model and a reasoning effort'):
+        evaluation.freeze(tmp_path / 'bad', 'reported', ['Held_2021'], roots, matcher={'model': 'judge-model'}, now=NOW)
 
 
 def test_runs_with_different_configurations_or_missing_settings_are_refused(tmp_path, frozen):
@@ -154,7 +248,7 @@ def test_the_appendix_cites_a_reported_evaluation_only_for_the_configuration_it_
     line, cited = methods.evaluation_line(config, same)
     url = cited['url']
     assert cited['id'] == saved['id'] and line == (f"Evaluated in {saved['id']} on held-out reviews (synergy-plus 3.0, yun-2024-rct-extraction 1bc768d): "
-                    'Held_2021 retrieval not scored, screening 1/2.')
+                    'Held_2021 coverage-guided, retrieval not scored, screening 1/2.')
     assert url == f"https://github.com/autonomio/canary/blob/main/src/canary/evaluations/results/{saved['id']}.json"
     newer = receipts(tmp_path / 'newer-engine', engine={**ENGINE, 'sources': {**ENGINE['sources'], 'coverage_runtime.py': 'c' * 64}})
     assert methods.evaluation_line(config, newer)[0].endswith("screening 1/2. This run's other engine files differ from that evaluation.")
@@ -231,6 +325,7 @@ def test_a_saved_appendix_cites_an_evaluation_published_after_the_run_finished(t
             {'label': label, 'text': text, 'passages': [], 'url': None} for label, text in texts]}]}
 
     before = saved(('Screening and extraction', head + '\nNo matching evaluation was recorded.'))
+    monkeypatch.setattr(results, 'files', lambda package: tmp_path / 'unpublished')
     assert methods.recited(before, kept)['sections'][0]['entries'][0]['text'] == head + '\nThis configuration has not been evaluated.'
     published, _ = published_result(tmp_path, frozen, monkeypatch)
     audit = 'Tool: Codex CLI\nNo separate check of this step was recorded.\nNo matching evaluation was recorded.'
@@ -262,3 +357,14 @@ def test_an_unverified_shipped_result_leaves_the_rest_of_the_appendix_readable(m
     config = {'role': 'research', 'tool': 'Codex CLI', 'version': '0.9.1', 'model': 'gpt-6.1-sol', 'effort': 'xhigh'}
     assert methods.cite(results.configuration_from(config, {'engine': ENGINE})) == (
         'This configuration has not been evaluated. Evaluation result EV-1.json does not match its identifier.', None)
+
+
+def test_a_result_scored_on_a_frozen_sample_says_how_the_articles_were_drawn(tmp_path, frozen):
+    _, roots = frozen
+    folder = tmp_path / 'sampled'
+    evaluation.freeze(folder, 'reported', ['Held_2021'], roots, extraction_sample={'size': 1, 'seed': SEED}, now=NOW)
+    saved = results.record(folder, roots, [{'bundle': extraction_run(tmp_path), 'kind': 'extraction'}], now=NOW)
+    assert saved['scope']['extraction_sample'] == {'size': 1, 'seed': SEED, 'of': 2, 'method': evaluation.SAMPLE_METHOD}
+    assert saved['extraction']['papers'] == ['pmc1'] and saved['extraction']['reference_records'] == 1
+    assert ('Extraction is scored on 1 of the 2 articles in the TEST split, drawn at random with seed '
+            f'{SEED} when the evaluation was frozen.') in saved['limits']

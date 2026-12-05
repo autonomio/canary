@@ -33,11 +33,11 @@ def verification_filesystem(output_directory):
     return {':root': 'read', str(output_directory): 'write'}
 
 
-def verification_cli_options(output_directory):
+def verification_cli_options(output_directory, *, network=True):
     filesystem = ', '.join(f'{json.dumps(path, ensure_ascii=False)} = "{mode}"'
                            for path, mode in verification_filesystem(output_directory).items())
     return ['-c', f'default_permissions="{VERIFICATION_PROFILE}"',
-            '-c', f'permissions.{VERIFICATION_PROFILE}={{filesystem={{{filesystem}}}, network={{enabled=true}}}}',
+            '-c', f'permissions.{VERIFICATION_PROFILE}={{filesystem={{{filesystem}}}, network={{enabled={str(network).lower()}}}}}',
             '-c', 'approval_policy="never"']
 
 class ScientificRole(TypedDict):

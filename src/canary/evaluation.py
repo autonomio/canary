@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 from importlib.resources import files
 import json
 from pathlib import Path
+import random
 import re
 
 from .research_bundle import INPUT_FILES, file_hash
@@ -14,8 +15,18 @@ MANIFESTS = ('synergy-plus-3.0.json', 'yun-2024-rct-extraction.json')
 PURPOSES = {'development': 'development', 'reported': 'held_out'}
 SPLITS = {'development': 'DEV', 'reported': 'TEST'}
 FREEZE = 'freeze.json'
+EXTRACTION_FILE = 'evaluation/data/annotated_rct_dataset.json'
+CONCLUSION_RULE = ('Screen-all selection makes a real difference to a review only when it retains a study the reference review '
+                   'included that coverage-guided selection did not retain, and a screen-all synthesis using that study differs '
+                   'from the coverage-guided synthesis of the same comparison in direction, or in statistical significance '
+                   '(whether its 95% interval excludes no effect). Direction and significance come from the primary estimates '
+                   'on the analysis scale when both syntheses record one; otherwise the directions the two syntheses state are '
+                   'compared and significance is not. A study whose synthesis has no coverage-guided counterpart leaves the '
+                   'answer undetermined.')
 LABEL_COLUMNS = re.compile(rb'(?<![0-9a-z_])(label_included|label_abstract_included|intervention_events|comparator_group_size)'
                            rb'(?![0-9a-z_])"?[ \t]*[,:\t\r\n]')
+SAMPLE_METHOD = ('The articles of the split, as PubMed Central numbers in ascending order, drawn without replacement by '
+                 "Python's random.Random(seed).sample.")
 TEXT_SUFFIXES = {'.json', '.jsonl', '.csv', '.tsv', '.txt', '.md', '.yaml', '.yml'}
 RULES = {
     'screening': {
@@ -40,6 +51,12 @@ RULES = {
         'paper': 'The same PubMed Central article, DOI or OpenAlex work.',
         'outcome': 'Outcome names equal after case folding and removing punctuation and repeated spaces.',
         'arm': 'Intervention and comparator names equal after the same normalisation as outcomes.',
+        'judged': 'A reference record no Canary result matches by name, on a paper Canary extracted results from, is put to '
+                  'the language model frozen with the evaluation together with the outcome, unit, time point and group '
+                  'names of every Canary result on that paper, without any values. The model pairs it with one result and '
+                  'two of its groups, or with none, and gives a reason. A pairing is used only when the result is on the '
+                  'same paper and names two different groups of that result. Every pairing is published with the model, '
+                  'reasoning effort and prompt; values are compared only by these rules.',
         'ambiguous': 'When one reference record matches more than one Canary result, or one Canary result matches '
                      'more than one reference record, each such record is listed as ambiguous and not scored.',
         'duplicates': 'Reference records repeating the same article, outcome, intervention and comparator are listed '
@@ -100,8 +117,9 @@ def _date(value: object) -> str:
 
 def freeze(folder: str | Path, purpose: str, reviews: list[str], roots: dict[str, str | Path], *,
            search_end_dates: dict[str, dict] | None = None, conclusion_rule: object = None,
-           now: datetime | None = None) -> dict:
-    """Write the frozen scope, rules and reference versions once, before any run is scored."""
+           matcher: dict | None = None, extraction_sample: dict | None = None, now: datetime | None = None) -> dict:
+    """Write the frozen scope, rules and reference versions once, before any run is scored. Given a sample size and
+    seed, the articles of the extraction split to score are drawn here, from the pinned reference, and frozen by name."""
     if purpose not in PURPOSES:
         raise ValueError(f'Purpose must be one of {", ".join(PURPOSES)}')
     known = references()
@@ -126,11 +144,27 @@ def freeze(folder: str | Path, purpose: str, reviews: list[str], roots: dict[str
                        'search_end_date': _date(given['date']) if given.get('date') else None,
                        'search_end_source': given.get('source') if given.get('date') else None,
                        'search_end_note': given.get('note') if given.get('date') else None})
+    if matcher is not None and (set(matcher) != {'model', 'effort'} or not all(isinstance(v, str) and v.strip() for v in matcher.values())):
+        raise ValueError('The name matcher needs a model and a reasoning effort')
     if any(r['search_end_date'] and not r['search_end_source'] for r in chosen):
         raise ValueError('Each search end date needs the source it was taken from')
+    sample = None
+    if extraction_sample is not None:
+        if not isinstance(extraction_sample, dict):
+            raise ValueError('An extraction sample needs a positive whole-number size and a whole-number seed')
+        size, seed = extraction_sample.get('size'), extraction_sample.get('seed')
+        if set(extraction_sample) != {'size', 'seed'} or any(type(v) is not int for v in (size, seed)) or size < 1:
+            raise ValueError('An extraction sample needs a positive whole-number size and a whole-number seed')
+        rows = json.loads((Path(roots[extraction['id']]) / EXTRACTION_FILE).read_text(encoding='utf-8'))
+        papers = sorted({f"pmc{row['pmcid']}" for row in rows if row.get('split') == SPLITS[purpose]}, key=lambda p: int(p[3:]))
+        if size >= len(papers):
+            raise ValueError(f'The {SPLITS[purpose]} split has {len(papers)} articles; a sample must be smaller')
+        sample = {'size': size, 'seed': seed, 'of': len(papers), 'method': SAMPLE_METHOD,
+                  'papers': sorted(random.Random(seed).sample(papers, size), key=lambda p: int(p[3:]))}
     record = {'purpose': purpose, 'frozen_at': (now or datetime.now(timezone.utc)).isoformat(timespec='seconds'),
               'references': [screening, extraction], 'reviews': chosen, 'extraction_split': SPLITS[purpose],
-              'rules': RULES, 'conclusion_rule': conclusion_rule}
+              'rules': RULES, 'conclusion_rule': CONCLUSION_RULE if conclusion_rule is None else conclusion_rule, 'matcher': matcher,
+              'extraction_sample': sample}
     record = {'id': digest(record)[:12], **record}
     record['sha256'] = digest(record)
     target = Path(folder) / FREEZE
@@ -162,7 +196,7 @@ def answers(record: dict, roots: dict[str, str | Path]) -> set[str]:
             for row in csv.DictReader(stream):
                 if '1' in (row.get('label_included'), row.get('label_abstract_included')):
                     found.update(v.strip().lower() for v in (row.get('openalex_id'), row.get('doi')) if v and v.strip())
-    path = Path(roots['yun-2024-rct-extraction']) / 'evaluation/data/annotated_rct_dataset.json'
+    path = Path(roots['yun-2024-rct-extraction']) / EXTRACTION_FILE
     found.update(f"pmc{row['pmcid']}" for row in json.loads(path.read_text(encoding='utf-8'))
                  if row.get('split') == record['extraction_split'])
     return found
