@@ -1275,7 +1275,8 @@ class CapacityExhausted(ScientificPause):
 def scientific_session(workspace, role, model, effort, prompt, shape, *, executable=None, audit_timeout=None,
                        execution=None, run_key=None, execution_environment=None, round_index=None,
                        resume_thread_id=None, expected_backend=None, resume_archived=True, review=None,
-                       correction_seconds=DEFAULT_CORRECTION_SECONDS, capacity_resume=None, continuation_receipt=None, network=True):
+                       correction_seconds=DEFAULT_CORRECTION_SECONDS, capacity_resume=None, continuation_receipt=None,
+                       saved_result_shape=None, network=True):
     """review(response) names why a typed final response cannot be accepted, or returns None.
     A named problem returns the response to the same session once (response_retry)."""
     if execution is None:
@@ -1318,7 +1319,7 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
             executable=executable, audit_timeout=audit_timeout, execution=execution, run_key=run_key, environment=execution_environment,
             round_index=round_index, resume_thread_id=resume_thread_id, expected_backend=expected_backend,
             resume_archived=resume_archived, review=review, correction=correction, prior=prior,
-            continuation_receipt=continuation_receipt, network=network)
+            continuation_receipt=continuation_receipt, saved_result_shape=saved_result_shape, network=network)
 
 
 UNCITED_SUMMARY = "had an executive summary paragraph without claim IDs"
@@ -1515,7 +1516,8 @@ def _raise_correction_stop(workspace, role, status):
 
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
-                        review=None, correction=None, prior=None, continuation_receipt=None, network=True):
+                        review=None, correction=None, prior=None, continuation_receipt=None,
+                        saved_result_shape=None, network=True):
     prior = prior or {}
     network_options = {} if network else {"network": False}
     session = None
@@ -1706,7 +1708,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                             completion_state["problem"] = f"{relative} must be a regular file"
                         else:
                             completion_state = _accept_completion(completion_path, native_result_path, output_path,
-                                                                  relative, shape, validate=review is None)
+                                                                  relative, saved_result_shape or shape, validate=review is None)
                     if completion_state["problem"] and completion_retry is None and thread_id:
                         # One receipt retry in the same session, naming the problem; the unverified reply is kept.
                         cleanup = session.archive()

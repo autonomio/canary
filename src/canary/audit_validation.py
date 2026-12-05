@@ -72,7 +72,7 @@ def bind_premise_checks(payload, audit, pending, raw, *, passages=()):
     known_passages.update(p for row in evidence.values() for p in row.get('passage_ids', []))
     known_passages.difference_update(passage_issues(payload))
     checks = {row['claim_id']: row for row in audit['claim_checks']}
-    bound = []
+    bound, unbound = [], []
     for claim in payload.get('claims', []):
         identifier = claim['id']
         if identifier not in pending:
@@ -81,18 +81,25 @@ def bind_premise_checks(payload, audit, pending, raw, *, passages=()):
         linked_passages = {p for e in claim['evidence_ids'] for p in evidence.get(e, {}).get('passage_ids', [])}
         matching = [row for row in candidates if row.get('claim_id') == identifier]
         check = matching[0] if len(matching) == 1 else {}
-        if (not validator.is_valid(check) or sorted(check['excluded_premise_ids']) != missing
+        binding = dict(claim_id=identifier, excluded_premise_ids=missing,
+                       claim_snapshot_sha256=checks[identifier]['claim_snapshot_sha256'],
+                       statement_sha256=checks[identifier]['statement_sha256'])
+        if not matching:
+            reason = 'The reply omitted this claim.'
+        elif len(matching) > 1:
+            reason = 'The reply included multiple decisions for this claim.'
+        elif (not validator.is_valid(check) or sorted(check['excluded_premise_ids']) != missing
                 or not check['reason'].strip() or not set(check['passage_ids']) <= known_passages
                 or (check['assessment'] == 'supported'
                     and (not check['passage_ids'] or not set(check['passage_ids']) <= linked_passages))):
-            check = {'claim_id': identifier, 'assessment': 'not_checked', 'excluded_premise_ids': missing,
-                     'reason': 'No unique judgment matched the requested premises and linked source passages.',
-                     'passage_ids': []}
-        check = dict(check, excluded_premise_ids=missing,
-                     claim_snapshot_sha256=checks[identifier]['claim_snapshot_sha256'],
-                     statement_sha256=checks[identifier]['statement_sha256'])
-        bound.append(dict(check, judgment_sha256=digest(check)))
-    return bound
+            reason = 'The decision failed validation against the requested premises and source passages.'
+        else:
+            check = dict(check, **binding)
+            bound.append(dict(check, judgment_sha256=digest(check)))
+            continue
+        unbound.append(dict(binding, reason=reason, evidence_ids=claim['evidence_ids'],
+                            linked_passage_ids=sorted(linked_passages)))
+    return bound, unbound
 
 
 def current_premise_check(check, claim_check, missing):

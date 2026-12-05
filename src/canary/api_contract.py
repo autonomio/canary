@@ -300,7 +300,12 @@ def schemas():
                 'assessment':protocol.enum('supported','needs_premise','unresolved','not_checked'),
                 'reason':S,'passage_ids':arr(S),'statement_sha256':S,'claim_snapshot_sha256':S,'judgment_sha256':S},
                 ['claim_id','excluded_premise_ids','assessment','reason','passage_ids','statement_sha256',
-                 'claim_snapshot_sha256','judgment_sha256']))},['round','receipt','checks'])),
+                 'claim_snapshot_sha256','judgment_sha256'])),
+                'pending_checks':dict(arr(protocol.obj({'claim_id':S,'excluded_premise_ids':arr(S),
+                    'reason':S,'evidence_ids':arr(S),'linked_passage_ids':arr(S),
+                    'statement_sha256':S,'claim_snapshot_sha256':S})),
+                    description='Unbound decisions from this attempt. Resume requests the remaining checks '
+                        'against their original snapshot, excluded premises and linked evidence.')},['round','receipt','checks'])),
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),

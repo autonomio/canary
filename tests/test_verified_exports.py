@@ -400,6 +400,10 @@ def test_evidence_without_passage_withholds_only_affected_claims(api, tmp_path, 
     def scientific(workspace, role, *args, round_index, **kwargs):
         if role == 'correction':
             return correction, {}
+        if dependency == 'premise' and round_index == 2:
+            return {'checks': [{'claim_id': 'C3', 'excluded_premise_ids': ['C2'], 'assessment': 'needs_premise',
+                                'reason': 'The cited passage does not establish C3 without C2.',
+                                'passage_ids': ['W1-p0001']}]}, {}
         subject = engine.read(workspace / 'audit-input.json')
         report = audit_for(subject)
         report['evidence_checks'].extend(
@@ -423,7 +427,7 @@ def test_evidence_without_passage_withholds_only_affected_claims(api, tmp_path, 
     assert issue in withheld['C2']['reason']
     assert set(withheld) == ({'C2', 'C3'} if dependency == 'premise' else {'C2'})
     if dependency == 'premise':
-        assert 'No valid independent audit established support without premise claims C2' in withheld['C3']['reason']
+        assert 'Independent audit judged the claim to need premise claims C2' in withheld['C3']['reason']
     mechanical = engine.read(workspace / 'mechanical-audit.json')
     assert issue in mechanical['issues']
     assert mechanical['claim_blocking_issues'] == []
@@ -504,10 +508,16 @@ def test_slice_mismatch_withholds_only_its_dependents_in_verified_exports(tmp_pa
     review['claim_checks'][3]['passage_ids'] = [bad_id]
     review['evidence_checks'].append(dict(review['evidence_checks'][0], evidence_id='E2', passage_ids=[bad_id]))
 
+    resumed_check = {'claim_id': 'C5', 'assessment': 'needs_premise', 'excluded_premise_ids': ['C2'],
+                     'passage_ids': [valid['id']], 'reason': 'The remaining source does not establish support without C2.'}
+
     def scientific(_workspace, role, *args, round_index, **kwargs):
         assert role == 'audit'
         if round_index == 0:
             return review, {}
+        if round_index == 2:
+            return {'checks': [resumed_check]}, {}
+        assert round_index == 1
         return {'checks': [
             {'claim_id': identifier, 'assessment': 'supported', 'excluded_premise_ids': ['C2'],
              'passage_ids': [pid], 'reason': 'Synthetic independent check without C2.'}
@@ -515,7 +525,27 @@ def test_slice_mismatch_withholds_only_its_dependents_in_verified_exports(tmp_pa
         ]}, {}
 
     monkeypatch.setattr(engine, 'scientific_session', scientific)
-    final = correction_runtime.verify(workspace, payload, manifest, 'tools', 'synthetic')
+    checkpoint = tmp_path / 'capacity.json'
+    with pytest.raises(engine.ScientificPause) as paused:
+        correction_runtime.verify(workspace, payload, manifest, 'tools', 'synthetic',
+                                  capacity_checkpoint=checkpoint)
+    assert paused.value.hold['reason'] == 'premise_audit_interrupted'
+    partial = engine.read(workspace / 'payload.json')
+    assert [claim['id'] for claim in partial['claims']] == ['C1', 'C6']
+    [attempt] = partial['verification']['premise_audits']
+    [pending] = attempt['pending_checks']
+    assert (pending['claim_id'], pending['excluded_premise_ids']) == ('C5', ['C2'])
+
+    final = correction_runtime.verify(workspace, payload, manifest, 'tools', 'synthetic',
+                                      capacity_checkpoint=checkpoint, resume_capacity=True)
+    first_request = engine.read(workspace / 'rounds/001/premise-audit-input.json')
+    resumed_request = engine.read(workspace / 'rounds/002/premise-audit-input.json')
+    assert resumed_request == dict(first_request, excluded_premises={'C5': ['C2']})
+    first_audit, resumed_audit = final['verification']['premise_audits']
+    assert first_audit == attempt
+    [resolved] = resumed_audit['checks']
+    assert resolved['claim_snapshot_sha256'] == pending['claim_snapshot_sha256']
+    assert 'pending_checks' not in resumed_audit
     assert [claim['id'] for claim in final['claims']] == ['C1', 'C6']
     assert final['claims'][0]['uncertainty'] == first['uncertainty']
     assert [row['id'] for row in final['evidence']] == ['E1']
@@ -529,7 +559,7 @@ def test_slice_mismatch_withholds_only_its_dependents_in_verified_exports(tmp_pa
     for identifier in ('C2', 'C3', 'C4', 'C7', 'C8'):
         assert bad_id in withheld[identifier]['reason']
         assert withheld[identifier]['final_check']['assessment'] == 'supported'
-    assert 'No valid independent audit established support without premise claims C2' in withheld['C5']['reason']
+    assert 'Independent audit judged the claim to need premise claims C2' in withheld['C5']['reason']
     assert final['verification']['run_issues'] == []
 
     engine.write(workspace / 'run.json', dict(manifest, status='complete', answered=True))
@@ -551,6 +581,9 @@ def test_slice_mismatch_withholds_only_its_dependents_in_verified_exports(tmp_pa
 
     run_dashboard(tmp_path, graph, """
 assert.match(verificationHtml(graph), /2 supported claims/);
+assert.match(verificationHtml({...graph, verification: {...graph.verification,
+  premise_audits: graph.verification.premise_audits.slice(0, 1)}}), /Premise verification pending.*C5/);
+assert.doesNotMatch(verificationHtml(graph), /Premise verification pending/);
 assert.match(verificationHtml(graph), /Passages with mismatched source text/);
 assert.match(verificationHtml(graph), /data-qa-passage="W1-p0002"/);
 assert.doesNotMatch(verificationHtml(graph), /Run-level record check/);
