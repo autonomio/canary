@@ -417,18 +417,24 @@ def claim_projection(payload, checks, flagged, *, audit, blocked=False, premise_
                    and premises - eligible_ids != set(decisions.get(identifier, {}).get('excluded_premise_ids', []))}
         if not pending:
             break
-        batch = next(batches, None)
-        if batch is None and not close:
-            break
-        for identifier, missing in pending.items():
-            check = next((c for c in (batch or {}).get('checks', []) if c['claim_id'] == identifier), {})
-            if audit_validation.current_premise_check(check, checks[identifier], missing):
-                decisions[identifier] = check
-                if check['assessment'] == 'supported':
-                    continue
-            else:
+        requested = pending.copy()
+        # A partial reply keeps this set of premise exclusions fixed for the next attempt.
+        for batch in batches:
+            for identifier, missing in list(pending.items()):
+                check = next((c for c in batch['checks'] if c['claim_id'] == identifier), {})
+                if audit_validation.current_premise_check(check, checks[identifier], missing):
+                    decisions[identifier] = check
+                    del pending[identifier]
+            if not batch.get('pending_checks'):
+                break
+        else:
+            if not close:
+                break
+        for identifier in requested:
+            if identifier in pending:
                 decisions.pop(identifier, None)
-            eligible_ids.remove(identifier)
+            if decisions.get(identifier, {}).get('assessment') != 'supported':
+                eligible_ids.remove(identifier)
     return eligible_ids, dependencies, decisions, pending
 
 
@@ -550,6 +556,8 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     eligible_ids, dependencies, premise_checks, _ = claim_projection(
         payload, checks, flagged, audit=audit, blocked=bool(mechanical_issues or changed), premise_audits=premise_audits)
     rule = PREMISE_PROJECTION if premise_audits else PROJECTION
+    pending_premises = {check['claim_id']: check['reason']
+                        for check in (premise_audits[-1].get('pending_checks', []) if premise_audits else [])}
     for claim in payload.get('claims', []):
         check = checks.get(claim['id'], {})
         eligible = claim['id'] in eligible_ids
@@ -563,6 +571,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
                 or ('Claim record checks failed: ' + '; '.join(scoped_issues[claim['id']]) if scoped_issues.get(claim['id']) else None)
                 or ('Material finding remains: ' + '; '.join(material) if material else None)
                 or (premise_reason(premise_checks[claim['id']]) if claim['id'] in premise_checks else None)
+                or ('Premise verification pending. ' + pending_premises[claim['id']] if claim['id'] in pending_premises else None)
                 or (check.get('reason') if rule >= PREMISE_PROJECTION and check.get('assessment') != 'supported' else None)
                 or ('Depends on withheld or unknown premise claims: ' + ', '.join(sorted(dependencies[claim['id']] - eligible_ids)) if dependencies[claim['id']] - eligible_ids else None)
                 or (check.get('reason') if check.get('assessment') != 'supported' else None)

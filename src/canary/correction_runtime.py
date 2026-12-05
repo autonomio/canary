@@ -660,11 +660,16 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
             problem = type(error).__name__ + ': ' + str(error) if error else 'No structured premise audit reply was received'
             pause(('audit', number + 1), restart=True)
             raise premise_audit_interruption(number, problem) from error
-        verdicts = audit_validation.bind_premise_checks(payload, audit, questions, raw, passages=source_passages(workspace))
-        premise_audits.append({'round': number, 'checks': verdicts, 'receipt': receipt})
+        verdicts, unbound = audit_validation.bind_premise_checks(
+            payload, audit, questions, raw, passages=source_passages(workspace))
+        premise_audits.append({'round': number, 'checks': verdicts, 'receipt': receipt,
+                              **({'pending_checks': unbound} if unbound else {})})
         if not failure and audited_round is not None:
             finalization.commit_audit(audited_round, payload, audit, history, withdrawn, manifest,
                                       premise_audits=premise_audits)
+        if unbound:
+            pause(('audit', number + 1), restart=True)
+            raise premise_audit_interruption(number, 'The reply omitted or failed validation for one or more premise checks.')
         number += 1
     manifest.pop('premise_audit_round', None)
     if not failure:

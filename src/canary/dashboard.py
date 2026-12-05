@@ -670,6 +670,8 @@ class Supervisor:
         try:
             _, receipt = engine.scientific_session(workspace, role, model, effort, prompt, shape,
                 audit_timeout=None, review=review, capacity_resume=capacity_resume,
+                # The worker binds each premise decision after the envelope and receipt are verified.
+                saved_result_shape=protocol.obj({'checks': protocol.arr({})}) if premise_audit else None,
                 correction_seconds=audit_settings.get('correction_seconds', DEFAULT_CORRECTION_SECONDS),
                 execution=self.execution, run_key=key, round_index=round_index,
                 continuation_receipt=resume if not capacity_resume else None,
