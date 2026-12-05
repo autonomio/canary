@@ -869,3 +869,42 @@ test("evaluation errors recorded without an outcome name take it from the model 
   assert.match(html, /Reference result <code>332<\/code> on PMC5617873<br><span class="hint">CGI-I score · Canary result <code>S03R009<\/code>/);
   assert.match(html, /Ambiguous extraction match<\/strong><br>Reference result <code>101<\/code> on PMC4188762<br><span class="hint">Mean blood pressure · Canary results <code>S15R006<\/code>/);
 });
+
+test("the dashboard submits a portable claim selection and displays its receipt", async () => {
+  const ui = openQuestions();
+  await ui.respond(200, {runs: []});
+  const el = id => ui.elements.get(id);
+  const form = el("recheck-form");
+  el("recheck-file").files = ["fixture archive"];
+  el("recheck-claims").value = "C1, C3";
+  const submission = form.listeners.get("submit")({preventDefault() {}});
+  const upload = ui.requests.shift();
+  assert.equal(upload.path, "/api/inputs");
+  assert.equal(upload.method, "POST");
+  assert.equal(upload.body, "fixture archive");
+  upload.resolve({ok: true, json: async () => ({id: "archive-input"})});
+  await new Promise(setImmediate);
+  assert.deepEqual(await ui.respond(202, {id: "receipt-1"}, "/api/rechecks", "POST"),
+    {input_id: "archive-input", claim_ids: ["C1", "C3"]});
+  await ui.respond(200, {
+    id: "receipt-1", status: "complete", snapshot: {scope: {question: "Frozen corpus scope"}},
+    claims: [
+      {claim_id: "C1", verdict: "materially_narrower", uncertainty: "moderate", passage_ids: ["P1"],
+       sources: [{passage_id: "P1", status: "verified", excerpt: "Exact historical quotation"}],
+       original: {claim: {text: "<frozen statement>"}, last_check: {assessment: "correction_needed"},
+         excluded_premise_ids: ["C2"]}, narrower_statement: "Narrower observation", required_premise_ids: []},
+      {claim_id: "C3", verdict: "unassessed", reason: "Historical source unavailable",
+       sources: [], passage_ids: [], required_premise_ids: []}
+    ]
+  }, "/api/rechecks/receipt-1");
+  await submission;
+  const receipt = el("recheck-result").innerHTML;
+  assert.match(receipt, /Frozen corpus scope/);
+  assert.match(receipt, /&lt;frozen statement&gt;/);
+  assert.match(receipt, /correction needed/);
+  assert.match(receipt, /2\/3 Moderate/);
+  assert.match(receipt, /Narrower observation/);
+  assert.match(receipt, /Exact historical quotation/);
+  assert.match(receipt, /Historical source unavailable/);
+  assert.match(receipt, /\/api\/rechecks\/receipt-1/);
+});

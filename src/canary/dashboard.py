@@ -111,6 +111,8 @@ class Supervisor:
         self._inspect_cache: dict[str, tuple[float, dict]] = {}
         self.findings_cache: dict = {"at": 0.0, "data": None}
         self.export_cache = bundle_connectors.ExportCache()
+        from .claim_recheck import Rechecks
+        self.rechecks = Rechecks(self.root, self.execution)
 
     def footprint(self, *, refresh=False):
         from . import footprint
@@ -525,6 +527,8 @@ class Supervisor:
         return self.execution.interrupt_correction(key, body['round'])
 
     def _can_execute(self, key):
+        if self.rechecks.running(key):
+            return True
         with self.lock:
             row = runs.get(key, self.registry)
             return bool(row and row.get('status') in runs._ACTIVE_STATUS and
@@ -670,6 +674,8 @@ class Supervisor:
         try:
             _, receipt = engine.scientific_session(workspace, role, model, effort, prompt, shape,
                 audit_timeout=None, review=review, capacity_resume=capacity_resume,
+                # The worker binds each premise decision after the envelope and receipt are verified.
+                saved_result_shape=protocol.obj({'checks': protocol.arr({})}) if premise_audit else None,
                 correction_seconds=audit_settings.get('correction_seconds', DEFAULT_CORRECTION_SECONDS),
                 execution=self.execution, run_key=key, round_index=round_index,
                 continuation_receipt=resume if not capacity_resume else None,
@@ -1783,6 +1789,12 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == '/api/connection':
                 from .connection import connection_status
                 self._send(200, connection_status(self.supervisor.auth), headers={'Cache-Control': 'no-store'})
+            elif re.fullmatch(r'/api/rechecks/[^/]+', parsed.path):
+                try:
+                    self._send(200, self.supervisor.rechecks.receipt(parsed.path.split('/')[-1]),
+                               headers={'Cache-Control': 'no-store'})
+                except KeyError:
+                    self._send(404, {'error': 'Unknown claim recheck', 'code': 'unknown_recheck'})
             elif parsed.path == '/api/footprint':
                 self._send(200,self.supervisor.footprint())
             elif parsed.path == '/api/evaluations' or re.fullmatch(r'/api/evaluations/[^/]+', parsed.path):
@@ -2060,6 +2072,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == '/api/inputs':
             self._upload_input()
+            return
+        if parsed.path == '/api/rechecks':
+            try:
+                self._send(202, self.supervisor.rechecks.start(self._read_json()))
+            except ValueError as error:
+                self._send(400, {'error': str(error), 'code': 'invalid_recheck'})
+            except OSError:
+                self._send(500, {'error': 'Could not save claim recheck', 'code': 'recheck_storage_error'})
             return
         try:
             if re.fullmatch(r'/api/runs/[^/]+/review-decisions', parsed.path):

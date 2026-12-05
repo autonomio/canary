@@ -400,6 +400,10 @@ def test_evidence_without_passage_withholds_only_affected_claims(api, tmp_path, 
     def scientific(workspace, role, *args, round_index, **kwargs):
         if role == 'correction':
             return correction, {}
+        if dependency == 'premise' and round_index == 2:
+            return {'checks': [{'claim_id': 'C3', 'excluded_premise_ids': ['C2'], 'assessment': 'needs_premise',
+                                'reason': 'The cited passage does not establish C3 without C2.',
+                                'passage_ids': ['W1-p0001']}]}, {}
         subject = engine.read(workspace / 'audit-input.json')
         report = audit_for(subject)
         report['evidence_checks'].extend(
@@ -423,7 +427,7 @@ def test_evidence_without_passage_withholds_only_affected_claims(api, tmp_path, 
     assert issue in withheld['C2']['reason']
     assert set(withheld) == ({'C2', 'C3'} if dependency == 'premise' else {'C2'})
     if dependency == 'premise':
-        assert 'No valid independent audit established support without premise claims C2' in withheld['C3']['reason']
+        assert 'Independent audit judged the claim to need premise claims C2' in withheld['C3']['reason']
     mechanical = engine.read(workspace / 'mechanical-audit.json')
     assert issue in mechanical['issues']
     assert mechanical['claim_blocking_issues'] == []
@@ -456,6 +460,166 @@ assert.match(withheldClaimsHtml(graph), /Evidence lacks verbatim: E2/);
 assert.match(withheldClaimsHtml(graph), /Recorded audit verdict · supported/);
 assert.doesNotMatch(verificationHtml(graph), /Evidence lacks verbatim: E2/);
 """)
+
+
+def test_slice_mismatch_withholds_only_its_dependents_in_verified_exports(tmp_path, monkeypatch, api):
+    from canary import bundle_encoding, runs
+
+    server, client, _ = api
+    workspace = tmp_path / 'slice-mismatch'
+    workspace.mkdir()
+    _, manifest = prepared(workspace, rounds=0)
+    raw = engine.read(workspace / 'investigation.json')
+    passage_path = workspace / 'passages/W1.jsonl'
+    valid = json.loads(passage_path.read_text())
+    split = valid['text'].index(' This is')
+    bad_id = 'W1-p0002'
+    damaged = dict(valid, id=bad_id, start=split + 1, text='Corrupted passage text.')
+    passage_path.write_text(json.dumps(dict(valid, end=split, text=valid['text'][:split])) + '\n')
+    engine.append(passage_path, damaged)
+
+    first = raw['claims'][0]
+    raw['claims'].extend([
+        dict(first, id='C2', text='Uses the damaged evidence.', evidence_ids=['E2']),
+        dict(first, id='C3', text='Uses the damaged study result.', study_result_ids=['S1']),
+        dict(first, id='C4', text='The audit cites the damaged passage.'),
+        dict(first, id='C5', text='Depends on a claim with damaged evidence.'),
+        dict(first, id='C6', text='Can stand without the withheld premise.'),
+        dict(first, id='C7', text='Its dependency link uses the damaged evidence.'),
+        dict(first, id='C8', text='Uses a synthesis with a damaged result.'),
+    ])
+    raw['evidence'].append(dict(raw['evidence'][0], id='E2', passage_ids=[valid['id'], bad_id]))
+    raw['study_results'] = [
+        {'id': identifier, 'reference_ids': ['W1'], 'result_type': 'measured',
+         'fields': {'value': {'text': 'Synthetic value', 'passage_ids': [pid]}}}
+        for identifier, pid in [('S1', bad_id), ('S2', valid['id']), ('S3', valid['id'])]
+    ]
+    raw['study_results'][2]['outcome_result'] = {'availability': {'passage_ids': [bad_id]}}
+    raw['syntheses'] = [{'id': 'Y1', 'study_result_ids': ['S3'], 'claim_ids': ['C8']}]
+    first['study_result_ids'] = ['S2']
+    raw['claim_links'] = [dict(link('C2', target), id='L' + target) for target in ('C5', 'C6')]
+    raw['claim_links'].append(dict(link('C1', 'C7'), id='LC7', evidence_ids=['E2']))
+    engine.write(workspace / 'investigation.json', raw)
+    payload = engine.bind_payload(workspace)
+    assert payload['mechanical_audit']['claim_blocking_issues'] == []
+    assert not payload['mechanical_audit']['pass']
+
+    review = audit_for(payload)
+    review['claim_checks'][3]['passage_ids'] = [bad_id]
+    review['evidence_checks'].append(dict(review['evidence_checks'][0], evidence_id='E2', passage_ids=[bad_id]))
+
+    resumed_check = {'claim_id': 'C5', 'assessment': 'needs_premise', 'excluded_premise_ids': ['C2'],
+                     'passage_ids': [valid['id']], 'reason': 'The remaining source does not establish support without C2.'}
+
+    def scientific(_workspace, role, *args, round_index, **kwargs):
+        assert role == 'audit'
+        if round_index == 0:
+            return review, {}
+        if round_index == 2:
+            return {'checks': [resumed_check]}, {}
+        assert round_index == 1
+        return {'checks': [
+            {'claim_id': identifier, 'assessment': 'supported', 'excluded_premise_ids': ['C2'],
+             'passage_ids': [pid], 'reason': 'Synthetic independent check without C2.'}
+            for identifier, pid in [('C5', bad_id), ('C6', valid['id'])]
+        ]}, {}
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    checkpoint = tmp_path / 'capacity.json'
+    with pytest.raises(engine.ScientificPause) as paused:
+        correction_runtime.verify(workspace, payload, manifest, 'tools', 'synthetic',
+                                  capacity_checkpoint=checkpoint)
+    assert paused.value.hold['reason'] == 'premise_audit_interrupted'
+    partial = engine.read(workspace / 'payload.json')
+    assert [claim['id'] for claim in partial['claims']] == ['C1', 'C6']
+    [attempt] = partial['verification']['premise_audits']
+    [pending] = attempt['pending_checks']
+    assert (pending['claim_id'], pending['excluded_premise_ids']) == ('C5', ['C2'])
+
+    final = correction_runtime.verify(workspace, payload, manifest, 'tools', 'synthetic',
+                                      capacity_checkpoint=checkpoint, resume_capacity=True)
+    first_request = engine.read(workspace / 'rounds/001/premise-audit-input.json')
+    resumed_request = engine.read(workspace / 'rounds/002/premise-audit-input.json')
+    assert resumed_request == dict(first_request, excluded_premises={'C5': ['C2']})
+    first_audit, resumed_audit = final['verification']['premise_audits']
+    assert first_audit == attempt
+    [resolved] = resumed_audit['checks']
+    assert resolved['claim_snapshot_sha256'] == pending['claim_snapshot_sha256']
+    assert 'pending_checks' not in resumed_audit
+    assert [claim['id'] for claim in final['claims']] == ['C1', 'C6']
+    assert final['claims'][0]['uncertainty'] == first['uncertainty']
+    assert [row['id'] for row in final['evidence']] == ['E1']
+    independence = final['independent_audit']['evidence_checks'][1]
+    assert independence['assessment'] == 'unknown'
+    assert bad_id in independence['validation_issue']
+    assert [row['id'] for row in final['study_results']] == ['S2']
+    assert {row['id'] for row in final['withheld_study_results']} == {'S1', 'S3'}
+    withheld = {record['claim']['id']: record for record in final['withheld_claims']}
+    assert set(withheld) == {'C2', 'C3', 'C4', 'C5', 'C7', 'C8'}
+    for identifier in ('C2', 'C3', 'C4', 'C7', 'C8'):
+        assert bad_id in withheld[identifier]['reason']
+        assert withheld[identifier]['final_check']['assessment'] == 'supported'
+    assert 'Independent audit judged the claim to need premise claims C2' in withheld['C5']['reason']
+    assert final['verification']['run_issues'] == []
+
+    engine.write(workspace / 'run.json', dict(manifest, status='complete', answered=True))
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    runs.register_start('slice-mismatch', 'Synthetic slice mismatch', '', kind='question',
+                        bundle=str(workspace), status='done', path=server.RequestHandlerClass.supervisor.registry)
+    api_path = '/api/runs/slice-mismatch'
+    graph = client.get(api_path + '/research').raise_for_status().json()['research']['answer']
+    assert [claim['id'] for claim in graph['claims']] == ['C1', 'C6']
+    assert [row['id'] for row in graph['study_results']] == ['S2']
+    assert {'kind': 'span_mismatch', 'passage_id': bad_id} in graph['binding_issues']
+    assert {p['id']: p['anchored'] for p in graph['passages']} == {valid['id']: True, bad_id: False}
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    exported = bundle_encoding.expand(client.get(f'{api_path}/exports/{connector}').raise_for_status().json())
+    assert len(exported['claims']) == 2
+    assert len(exported['evidence']) == 1
+    assert {row['id'] for row in exported['method_metadata']['withheld_study_results']} == {'S1', 'S3'}
+
+    run_dashboard(tmp_path, graph, """
+assert.match(verificationHtml(graph), /2 supported claims/);
+assert.match(verificationHtml({...graph, verification: {...graph.verification,
+  premise_audits: graph.verification.premise_audits.slice(0, 1)}}), /Premise verification pending.*C5/);
+assert.doesNotMatch(verificationHtml(graph), /Premise verification pending/);
+assert.match(verificationHtml(graph), /Passages with mismatched source text/);
+assert.match(verificationHtml(graph), /data-qa-passage="W1-p0002"/);
+assert.doesNotMatch(verificationHtml(graph), /Run-level record check/);
+assert.match(withheldClaimsHtml(graph), /W1-p0002/);
+""")
+
+    canonical = workspace / 'texts/W1.txt'
+    replacement = canonical.with_suffix('.tmp')
+    replacement.write_bytes(canonical.read_bytes() + b'Changed canonical source bytes.')
+    replacement.replace(canonical)
+    damaged_source = engine.bind_payload(workspace)
+    audit = audit_validation.bind(damaged_source, review)
+    assert damaged_source['mechanical_audit']['claim_blocking_issues'] == ['Canonical source hash mismatch: W1']
+    assert not corrections.finalize(damaged_source, audit, [])['claims']
+
+
+def test_unreferenced_slice_mismatch_does_not_count_as_an_evidence_source(tmp_path):
+    _, manifest = prepared(tmp_path)
+    raw = engine.read(tmp_path / 'investigation.json')
+    raw.update(claims=[], evidence=[], executive_summary=[], gaps=[], residue=[])
+    engine.write(tmp_path / 'investigation.json', raw)
+    path = tmp_path / 'passages/W1.jsonl'
+    passage = json.loads(path.read_text())
+    passage['text'] = 'Corrupted passage text.'
+    path.write_text(json.dumps(passage) + '\n')
+    payload = engine.bind_payload(tmp_path)
+    audit = audit_validation.bind(payload, audit_for(payload))
+    final = corrections.finalize(payload, audit, [])
+    engine.write(tmp_path / 'payload.json', final)
+    engine.write(tmp_path / 'run.json', dict(manifest, status='complete'))
+
+    coverage_export.export_bundle(tmp_path)
+    graph = engine.read(tmp_path / 'answer.json')
+    assert {'kind': 'span_mismatch', 'passage_id': passage['id']} in graph['binding_issues']
+    assert [row['anchored'] for row in graph['passages']] == [False]
+    assert graph['coverage']['cited_sources'] == 0
 
 
 def test_missing_passage_retires_evidence_on_dropped_coupling_and_shows_verdict(tmp_path):
