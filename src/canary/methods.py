@@ -256,7 +256,45 @@ def outcome_entries(accounted: Ledger) -> list[Entry]:
                         f"{row['citation']}\nRetrieval: {row['status'] or 'status not recorded'} after "
                         f"{_count(row['attempts'], 'attempt', 'attempts')}." + (f" {row['reason']}" if row['reason'] else ''))
                   for row in accounted['not_retrieved'])
+    result.extend(entry(f"{row['id']} · no text held by Canary", unheld_text(row)) for row in accounted.get('unheld') or [])
     return result
+
+
+UNHELD = 'No text held by Canary'
+
+
+def unheld_text(row: dict) -> str:
+    """Say why Canary holds no text of a report people assessed, where Canary looked and when, and who read it."""
+    lines = [row['citation'], f"{UNHELD}: {row['reason'] or 'no reason was recorded'}."]
+    looked = row.get('looked') or []
+    lines.extend(f"Canary looked at {place.get('where') or 'an unrecorded source'}"
+                 + (f" ({place['url']})" if place.get('url') else '')
+                 + f" on {place.get('when') or 'an unrecorded date'}: {place.get('found') or 'no finding recorded'}."
+                 for place in looked)
+    if not looked:
+        lines.append('Where Canary looked was not recorded'
+                     + (f"; it last tried on {row['attempted_at']}." if row.get('attempted_at') else '.'))
+    lines.append(f"Read and assessed by {row.get('decided_by') or 'people not named in the record'}, not by Canary. "
+                 'Canary has no extraction or passages of its own from this report.')
+    return '\n'.join(lines)
+
+
+def mark_unheld(appendix: Appendix) -> None:
+    """Show beside each study which of its reports Canary holds no text of."""
+    unheld = {row['id']: row for row in (appendix.get('records') or {}).get('unheld') or []}
+    if not unheld:
+        return
+    for section in appendix['sections']:
+        if section['title'] != 'Reports and studies':
+            continue
+        for row in section['entries']:
+            if not row['label'].endswith(' · study'):
+                continue
+            row['text'] = '\n'.join(
+                line + (f" · {UNHELD} ({unheld[found]['reason'] or 'no reason recorded'}); read by "
+                        f"{unheld[found].get('decided_by') or 'people not named in the record'}, not by Canary")
+                if (found := line.split(' ', 2)[1] if line.startswith('Report ') else None) in unheld else line
+                for line in row['text'].split('\n'))
 
 
 METHODS = {'coverage-guided': 'coverage-guided selection', 'citation-guided': 'coverage-guided selection with citation leads',
@@ -665,7 +703,8 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
         lines = []
         for row in history:
             decision = row['decision']
-            parts = [f"Entry {row['id']}: {decision['judgement']} ({decision['status']}), recorded {row['recorded_at']}"]
+            status = 'proposed, not checked' if decision['status'] == 'proposed' else decision['status']
+            parts = [f"Entry {row['id']}: {decision['judgement']} ({status}), recorded {row['recorded_at']}"]
             parts.extend(f'{label} {_actor(decision.get(key))}' for key, label in
                          [('proposed_by', 'proposed by'), ('decided_by', 'decided by'), ('checked_by', 'checked by')]
                          if _actor(decision.get(key)))
@@ -917,7 +956,7 @@ def _reread(appendix: Appendix, accounted: Ledger, by_subject: dict[str, list[di
         else:
             eligibility, reason, decided_by = roles[-1], standing[-1]['decision']['reason'], actors[-1]
         record['full_text'] = FullText(eligibility=eligibility, reason=reason, studies=saved.get('studies') or [],
-                                       decided_by=decided_by)
+                                       decided_by=decided_by, read_by=list(dict.fromkeys(actors)))
         changed = True
     if changed:
         accounted.update(outcomes(accounted['records']))
@@ -948,6 +987,7 @@ def with_history(appendix: Appendix, entries: list[dict]) -> Appendix:
     settle(appendix, entries)
     match(appendix, entries)
     recount(appendix)
+    mark_unheld(appendix)
     if appendix.get('records'):
         groups = {study['id']: {m['reference_id'] for m in study['reports']} for study in appendix['studies'].values()} \
             if 'studies' in appendix else None

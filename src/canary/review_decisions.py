@@ -19,6 +19,8 @@ def schema() -> dict[str, Any]:
                   'reason': text, 'evidence': dict(arr(text), minItems=1),
                   'proposed_by': optional_actor, 'decided_by': optional_actor, 'checked_by': optional_checker})
     result['properties']['subject_id'] = text
+    from .assessments import schema as assessment
+    result['properties']['assessment'] = assessment()
     result.update({'if': {'properties': {'status': {'const': 'proposed'}}},
                    'then': {'properties': {'proposed_by': actor, 'decided_by': empty}},
                    'else': {'properties': {'decided_by': actor}}})
@@ -32,3 +34,6 @@ def validate(decision: object) -> None:
         raise ValueError('Invalid review decision at ' + error.json_path + ': ' + error.message[:160])
     from .disclosures import validate as disclosure
     disclosure(decision)
+    if (decision.get('subject_id') or decision['subject']).startswith('bias:') or 'assessment' in decision:
+        from .assessments import validate as assessment
+        assessment(decision)

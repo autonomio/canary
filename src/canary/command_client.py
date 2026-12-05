@@ -34,7 +34,7 @@ def run(args, port):
                     value = request(client, 'GET', path)
             elif args.cmd == 'evaluations':
                 value = request(client, 'GET', '/api/evaluations' + ('/' + quote(args.evaluation_id, safe='') if args.evaluation_id else ''))
-            elif args.cmd in ('studies', 'syntheses'):
+            elif args.cmd in ('studies', 'syntheses', 'assessments'):
                 value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/' + args.cmd)
             elif args.cmd in ('checklist', 'methods', 'protocol'):
                 value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/prisma/' + args.cmd)

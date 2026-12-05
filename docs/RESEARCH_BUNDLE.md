@@ -147,6 +147,10 @@ verified checksum of `resolvent.json` for a compact copy. The full copy has
 no such file, so the field is null. The archived SQLite database keeps the
 compact checksum once Canary has recorded it, whichever copy you download.
 
+[Risk-of-bias assessments](API.md#risk-of-bias-assessments) are review decisions too, stored in
+the same history with their method, answers, judgements, rules and evidence. They are not part
+of `resolvent.json`.
+
 The Canary archive includes the database and a copy you can read as JSON
 (`review-decisions.json`). You can download the history even when the research
 exceeds Resolvent’s 10 MiB export limit. [How to read or correct a decision](API.md#review-decisions).
@@ -416,6 +420,16 @@ the table. A subject total counts each study once. It stays unknown when a
 study does not report its count or when studies share subjects. Defects in the study records,
 such as an included report with no study, are listed with the table and in the mechanical
 audit. They do not withhold claims.
+
+A report Canary holds no text of can still belong to an included study when people read it and
+recorded its inclusion, through `screening:` and `full-report:` decisions. Its download receipt
+gives the reason, such as closed access or a licence that does not let Canary keep the text, and
+may list in `looked` where Canary looked, when, and what it found. The study table, the methods
+appendix, the dashboard and the HTML report show **No text held by Canary** beside the study,
+with that reason and who read the report. The report is never shown as a defect, dropped or
+counted as read by Canary. The record flow counts it as assessed and included, adds a line for
+reports with no text held by Canary, and notes how many included reports have none. Canary's own
+extraction and passages are unavailable for that study.
 
 Each study result names its study. A result for a planned outcome also names the outcome as the
 latest protocol version words it. Canary links that name to the outcome ID and the SHA-256 of that

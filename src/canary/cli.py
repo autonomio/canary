@@ -119,6 +119,8 @@ def argument_parser():
     studies.add_argument("key", help="research run key")
     syntheses = sub.add_parser("syntheses", help="read how a review's studies were combined into findings")
     syntheses.add_argument("key", help="research run key")
+    assessments = sub.add_parser("assessments", help="read the recorded bias assessments beside a review's studies")
+    assessments.add_argument("key", help="research run key")
     analyses = sub.add_parser("analyses", help="read or import analyses run outside Canary for a review's syntheses")
     analyses.add_argument("key", help="research run key")
     analyses.add_argument("--import", dest="import_file", help="analysis file (JSON) to import")

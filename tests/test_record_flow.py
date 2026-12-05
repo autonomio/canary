@@ -329,7 +329,8 @@ def test_full_report_decisions_change_the_presented_full_text_outcomes(tmp_path)
                               full_report('e4', 'W3', 'include')])
     records = {r['id']: r for r in appendix['records']['records']}
     assert records['W1']['full_text'] == dict(eligibility='irrelevant', reason='No outcome data.', studies=['S1'],
-                                              decided_by='A. Lee, screener (self-declared)')
+                                              decided_by='A. Lee, screener (self-declared)',
+                                              read_by=['A. Lee, screener (self-declared)'])
     assert records['W2']['full_text']['eligibility'] == 'uncertain'
     assert records['W2']['full_text']['reason'].startswith('The current full-report decisions disagree: include by A. Lee')
     assert records['W3']['full_text']['eligibility'] == 'core'
