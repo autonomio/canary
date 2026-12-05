@@ -31,15 +31,26 @@ def blocking_issues(payload):
         if mechanical.get("pass") is not True else [])
 
 
-def claim_issues(payload):
-    """Record failures of one claim, by claim ID; each withholds only its own claim."""
+def claim_issues(payload, audit):
+    """Source-binding failures of each claim and its recorded audit check."""
     mechanical = payload.get("mechanical_audit") or {}
-    return {} if mechanical.get("pass") is True else mechanical.get("claim_issues") or {}
+    found = {} if mechanical.get("pass") is True else deepcopy(mechanical.get("claim_issues") or {})
+    mismatches = audit_validation.passage_issues(payload)
+    if mismatches:
+        for check in audit.get("claim_checks", []):
+            for passage_id in dict.fromkeys(check.get("passage_ids", [])):
+                if passage_id in mismatches:
+                    found.setdefault(check["claim_id"], []).append("Audit cites a mismatched passage: " + passage_id)
+    return found
 
 
 def evidence_issues(payload):
     """Mechanical source-binding failures by evidence ID."""
     return (payload.get('mechanical_audit') or {}).get('evidence_issues', {})
+
+
+def study_result_issues(payload):
+    return (payload.get('mechanical_audit') or {}).get('study_result_issues', {})
 
 
 def run_findings(payload, audit):
@@ -100,6 +111,7 @@ def projected_evidence(payload, active, withdrawn=(), rule=PROJECTION, *, premis
 
 def projected_results(payload, active, withdrawn=()):
     _, hidden = withheld_only(payload, active, withdrawn)
+    hidden.update(study_result_issues(payload))
     return [r for r in payload.get('study_results') or [] if r['id'] not in hidden]
 
 
@@ -261,7 +273,7 @@ def targets(payload, audit):
             selected.update(set(finding.get('claim_ids') or []) & known)
     if blocking_issues(payload):
         selected.update(known)
-    selected.update(identifier for identifier, issues in claim_issues(payload).items() if issues)
+    selected.update(identifier for identifier, issues in claim_issues(payload, audit).items() if issues)
     selected.update(i for r in (payload.get('claim_review_checks') or []) if r.get('blocking') for i in r['claim_ids'])
     return [c['id'] for c in payload.get('claims', []) if c['id'] in selected]
 
@@ -550,7 +562,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     flagged = set(targets(payload, audit))
     accepted, withheld = [], deepcopy(list(withdrawn))
     mechanical_issues = blocking_issues(payload)
-    scoped_issues = claim_issues(payload)
+    scoped_issues = claim_issues(payload, audit)
     changed = stopped.get('changed_inputs') if failure and stopped and not stopped.get('inputs_restored') else None
     eligible_ids, dependencies, premise_checks, _ = claim_projection(
         payload, checks, flagged, audit=audit, blocked=bool(mechanical_issues or changed), premise_audits=premise_audits)
@@ -581,6 +593,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
                 'study_results': [deepcopy(r) for r in payload.get('study_results', []) if r['id'] in claim.get('study_result_ids', [])]})
     active = {c['id'] for c in accepted}
     scoped = {issue for issues in scoped_issues.values() for issue in issues}
+    scoped.update(audit_validation.passage_issues(payload).values())
     # Entire shared snapshots were audited. Keep the basis for verifiable hashes after filtering.
     final = deepcopy(payload)
     final.update(claims=accepted, withheld_claims=withheld, claim_revisions=deepcopy(history),
@@ -724,6 +737,8 @@ def verify_final(payload):
             raise ValueError('Final executive summary differs from its audited projection')
     if evidence.keys() & evidence_issues(basis).keys():
         raise ValueError('Active output retains evidence that failed source binding')
+    if results & study_result_issues(basis).keys():
+        raise ValueError('Active output retains study results that failed source binding')
     if any(not set(e.get('premise_claim_ids', [])) <= active for e in evidence.values()):
         raise ValueError('Active evidence refers to a withheld premise')
     rule = projection(payload)
