@@ -400,6 +400,10 @@ def test_evidence_without_passage_withholds_only_affected_claims(api, tmp_path, 
     def scientific(workspace, role, *args, round_index, **kwargs):
         if role == 'correction':
             return correction, {}
+        if dependency == 'premise' and round_index == 2:
+            return {'checks': [{'claim_id': 'C3', 'excluded_premise_ids': ['C2'], 'assessment': 'needs_premise',
+                                'reason': 'The cited passage does not establish C3 without C2.',
+                                'passage_ids': ['W1-p0001']}]}, {}
         subject = engine.read(workspace / 'audit-input.json')
         report = audit_for(subject)
         report['evidence_checks'].extend(
@@ -423,7 +427,7 @@ def test_evidence_without_passage_withholds_only_affected_claims(api, tmp_path, 
     assert issue in withheld['C2']['reason']
     assert set(withheld) == ({'C2', 'C3'} if dependency == 'premise' else {'C2'})
     if dependency == 'premise':
-        assert 'No valid independent audit established support without premise claims C2' in withheld['C3']['reason']
+        assert 'Independent audit judged the claim to need premise claims C2' in withheld['C3']['reason']
     mechanical = engine.read(workspace / 'mechanical-audit.json')
     assert issue in mechanical['issues']
     assert mechanical['claim_blocking_issues'] == []
