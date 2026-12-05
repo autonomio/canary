@@ -30,18 +30,19 @@ def schema() -> dict[str, Any]:
     study = obj({'study_id': text, 'status': enum(*STATUSES), 'records': arr(record), 'planned': arr(outcome),
                  'reported': arr(obj({'outcome': text, 'record': text, 'value': optional})), 'omitted': arr(text),
                  'explanation': optional})
-    plan = {'contains': {'properties': {'kind': enum(*PLANS)}, 'required': ['kind']}}
+    registered = {'contains': {'properties': {'kind': {'const': 'registration'}}, 'required': ['kind']}}
     study['allOf'] = [
         {'if': {'properties': {'status': {'const': 'outcome_omitted'}}},
          'then': {'properties': {'omitted': {'minItems': 1},
                                  'records': {'allOf': [{'contains': {'properties': {'kind': enum(*PLANS),
                                                                                     'accessible': {'const': True}},
                                                                      'required': ['kind', 'accessible']}},
-                                                       {'contains': {'properties': {'kind': {'const': 'report'}},
-                                                                     'required': ['kind']}}]}}},
+                                                       {'contains': {'properties': {'kind': {'const': 'report'},
+                                                                                    'accessible': {'const': True}},
+                                                                     'required': ['kind', 'accessible']}}]}}},
          'else': {'properties': {'omitted': {'maxItems': 0}}}},
         {'if': {'properties': {'status': enum('completed_no_results', 'ongoing')}},
-         'then': {'properties': {'records': plan, 'reported': {'maxItems': 0}}}},
+         'then': {'properties': {'records': registered, 'reported': {'maxItems': 0}}}},
         {'if': {'properties': {'status': {'const': 'protocol_inaccessible'}}},
          'then': {'properties': {'records': {'contains': {'properties': {'kind': enum(*PLANS), 'accessible': {'const': False}},
                                                           'required': ['kind', 'accessible']}}}}},
@@ -80,17 +81,20 @@ def _study_problem(study: dict) -> str | None:
             return (f"names planned outcome {planned_outcome['outcome']} from "
                     f"{records[planned_outcome['record']]['document']}, which is not a protocol or registration")
     for reported_outcome in study['reported']:
-        if records[reported_outcome['record']]['kind'] != 'report':
-            return (f"names reported outcome {reported_outcome['outcome']} from "
-                    f"{records[reported_outcome['record']]['document']}, which is not a report")
+        record = records[reported_outcome['record']]
+        if record['kind'] != 'report':
+            return f"names reported outcome {reported_outcome['outcome']} from {record['document']}, which is not a report"
+        if not record['accessible']:
+            return (f"names reported outcome {reported_outcome['outcome']} from {record['document']}, which could not be "
+                    'opened')
     planned = {normalised_label(o['outcome']) for o in study['planned']}
     reported = {normalised_label(o['outcome']) for o in study['reported']}
     status = study['status']
     if status == 'outcome_omitted':
         if not study['omitted']:
             return 'is marked as omitting an outcome but names none'
-        if not any(r['accessible'] for r in plans) or not reports:
-            return 'omits an outcome, so it cites both an accessible protocol or registration and the report'
+        if not any(r['accessible'] for r in plans) or not any(r['accessible'] for r in reports):
+            return 'omits an outcome, so it cites both an accessible protocol or registration and an accessible report'
         for name in study['omitted']:
             if normalised_label(name) not in planned or normalised_label(name) in reported:
                 return f'omits {name}, which must be planned and absent from the report'
@@ -102,8 +106,8 @@ def _study_problem(study: dict) -> str | None:
     if status == 'protocol_inaccessible' and not any(not r['accessible'] for r in plans):
         return 'has an inaccessible protocol, so it cites the protocol or registration it could not open'
     if status in ('completed_no_results', 'ongoing'):
-        if not plans:
-            return f"is {status.replace('_', ' ')}, so it cites its registration or protocol"
+        if not any(r['kind'] == 'registration' for r in study['records']):
+            return f"is {status.replace('_', ' ')}, so it cites its registration"
         if study['reported']:
             return f"is {status.replace('_', ' ')}, so it reports no result"
     if status == 'reported_zero' and not any(o['value'] for o in study['reported']):
@@ -161,10 +165,10 @@ def describe(study: dict) -> str:
                          f"{where(report) if report else 'the published report'}")
         return 'Outcome omitted: ' + '; '.join(parts) + '.'
     if status == 'completed_no_results':
-        plan = next(r for r in study['records'] if r['kind'] in PLANS)
+        plan = next(r for r in study['records'] if r['kind'] == 'registration')
         return f"Completed; no results located ({plan['document']}, {plan['location']})."
     if status == 'ongoing':
-        plan = next(r for r in study['records'] if r['kind'] in PLANS)
+        plan = next(r for r in study['records'] if r['kind'] == 'registration')
         return f"Ongoing; no results yet ({plan['document']}, {plan['location']})."
     if status == 'reported_zero':
         value = next(o for o in study['reported'] if o['value'])

@@ -247,3 +247,19 @@ const card=synthesesHtml(graph);
 assert.match(card,/Were all planned results available\? · <strong>No<\/strong> <span class="hint">Lee 2021, Appendix<\/span>/);
 assert.match(card,/Changes to the method: Registries searched only from 2015\./);
 ''')
+
+
+def test_completed_and_ongoing_studies_cite_a_registration_and_omissions_rest_on_an_open_report():
+    check = jsonschema.Draft202012Validator(review_decisions.schema())
+    protocol_only = dict(PROTOCOL, id='R3', kind='protocol')
+    closed = dict(REPORT, accessible=False)
+    cases = [(gap(studies=[study('S3', 'completed_no_results', records=[protocol_only])]), 'cites its registration'),
+             (gap(studies=[study('S4', 'ongoing', records=[protocol_only])]), 'cites its registration'),
+             (gap(studies=[dict(omitted(), records=[PROTOCOL, closed], reported=[])]), 'accessible report'),
+             (gap(studies=[study('S2', 'reported', records=[closed],
+                                 reported=[{'outcome': 'Pain', 'record': 'A1', 'value': None}])]), 'could not be opened')]
+    for decision, message in cases:
+        with pytest.raises(ValueError, match=message):
+            review_decisions.validate(decision)
+    for decision, _ in cases[:3]:
+        assert not check.is_valid(decision)
