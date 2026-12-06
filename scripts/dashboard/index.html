@@ -1352,6 +1352,7 @@
         research: {},
         assessments: {},
         certainty: {},
+        missing: {},
         errors: {},
         loading: {},
         refreshQueued: {},
@@ -2059,7 +2060,7 @@
           try { store[key] = await api(`/api/runs/${encodeURIComponent(key)}/${path}`); }
           catch (e) { store[key] = {error: e.message}; }
         };
-        await Promise.all([read('assessments',S.assessments), read('certainty',S.certainty)]);
+        await Promise.all([read('assessments',S.assessments), read('certainty',S.certainty), read('missing-results',S.missing)]);
         if (S.selected === key) renderDetail();
       }
       function bundleEncodingHtml(b) {
@@ -2565,6 +2566,7 @@
           d,
           S.assessments[key],
           S.certainty[key],
+          S.missing[key],
           S.tab,
           S.errors[key],
           S.tab === "issue"
@@ -4049,15 +4051,29 @@
     const summary=e.summary ? `<p class="hint">${[e.summary.studies!=null ? `${esc(e.summary.studies)} studies` : null, e.summary.participants!=null ? `${esc(e.summary.participants)} participants` : null, e.summary.relative_effect ? `relative effect ${esc(e.summary.relative_effect)}` : null, e.summary.absolute_effect ? `absolute effect ${esc(e.summary.absolute_effect)}` : null].filter(Boolean).join(' · ')}</p>` : '';
     return `<div class="bias-assessment" data-qa="certainty-${esc(e.entry_id)}"><p><strong>${esc(e.rating.level.text)}</strong> · ${esc(e.method.name)} ${esc(e.method.version)} · <span class="${e.status==='proposed' ? 'notice' : 'hint'}">${esc(e.standing)}</span></p>${e.proposer ? `<p class="hint" data-qa="proposer">Proposed by ${esc(e.proposer)}</p>` : ''}<p class="hint">Supporting studies ${esc(e.study_ids.join(', '))} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p>${summary}${e.starting_level ? `<p class="hint">Starting level ${esc(e.starting_level.level.text)}</p>${why(e.starting_level)}` : ''}<table class="bias-table"><thead><tr><th>Domain</th><th>Judgement</th><th>Effect on the rating</th><th>Reasons</th><th>Evidence</th></tr></thead><tbody>${e.domains.map(d=>`<tr><td>${esc(d.name)}</td><td>${esc(d.judgement.text)}</td><td>${esc(moved(d))}</td><td>${why(d)}</td><td>${cited(d.evidence)}</td></tr>`).join('')}<tr><td>Rating · ${esc(e.rating.rule.name)} (version ${esc(e.rating.rule.version)})</td><td>${esc(e.rating.level.text)}${algorithm}</td><td></td><td>${why(e.rating)}</td><td></td></tr></tbody></table>${(e.levels || []).length ? `<p class="hint">Levels: ${esc(e.levels.map(l=>`${l.level}: ${l.meaning}`).join('; '))}</p>` : ''}${(e.phrases || []).length ? `<p class="hint">Phrases: ${esc(e.phrases.map(x=>`“${x.phrase}”: ${x.meaning}`).join('; '))}</p>` : ''}<p class="hint">Evidence: ${cited(e.evidence)}</p>${(e.method_changes || []).length ? `<p class="hint">Changes to the method: ${esc(e.method_changes.join('; '))}</p>` : ''}${e.resolution ? `<p>Resolves ${esc(e.resolution.resolves.join(', '))}: ${esc(e.resolution.how)}</p>` : ''}<p class="hint">${esc(e.reason)}</p></div>`;
   }
+  function missingEntryHtml(e) {
+    const cited=items=>(items || []).map(x=>`${esc(x.document)}, ${esc(x.location)}`).join('; ');
+    const why=(e.judgement.reasons || []).map(r=>`<p>${esc(r.text)} <span class="hint">${esc(r.location)}${r.source ? ` · from the ${esc(r.source)}` : ''}</span></p>`).join('') || `<p class="muted" data-qa="no-reason">${esc(e.judgement.reason_text)}</p>`;
+    const statuses={reported:'Reported',outcome_omitted:'Outcome omitted',completed_no_results:'Completed, no results located',ongoing:'Ongoing',reported_zero:'Reported zero',protocol_inaccessible:'Protocol inaccessible',unclear:'Unclear'};
+    return `<div class="bias-assessment" data-qa="missing-${esc(e.entry_id)}"><p><strong>${esc(e.judgement.text)}</strong> · ${esc(e.method.name)} ${esc(e.method.version)}${e.formal_assessment ? '' : ' · no formal tool'} · <span class="${e.status==='proposed' ? 'notice' : 'hint'}">${esc(e.standing)}</span></p>${e.proposer ? `<p class="hint" data-qa="proposer">Proposed by ${esc(e.proposer)}</p>` : ''}${why}${(e.studies || []).length ? `<table class="bias-table"><thead><tr><th>Study</th><th>Status</th><th>What Canary knows</th></tr></thead><tbody>${e.studies.map(x=>`<tr><td>${esc(x.study_id)}</td><td>${esc(statuses[x.status] || x.status)}</td><td>${esc(x.description)}${x.explanation ? `<p class="hint">${esc(x.explanation)}</p>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}${(e.answers || []).length ? `<ul>${e.answers.map(a=>`<li>${esc(a.id)} ${esc(a.text)} · <strong>${esc(a.answer)}</strong>${(a.evidence || []).length ? ` <span class="hint">${cited(a.evidence)}</span>` : ''}</li>`).join('')}</ul>` : ''}${e.search ? `<p class="hint">Searched: ${esc(e.search.description)}${e.search.sources.length ? ` (${esc(e.search.sources.join(', '))})` : ''}</p>` : ''}${(e.access_limits || []).map(a=>`<p class="hint">Access limit · ${esc(a.record)}: ${esc(a.limit)}</p>`).join('')}${(e.alternatives || []).map(a=>`<p class="hint">Other explanation: ${esc(a)}</p>`).join('')}${e.impact ? `<p class="hint">Effect on the synthesis: ${esc(e.impact)}</p>` : ''}<p class="hint">Evidence: ${cited(e.evidence)}</p>${(e.method_changes || []).length ? `<p class="hint">Changes to the method: ${esc(e.method_changes.join('; '))}</p>` : ''}${e.resolution ? `<p>Resolves ${esc(e.resolution.resolves.join(', '))}: ${esc(e.resolution.how)}</p>` : ''}<p class="hint">${esc(e.reason)}</p></div>`;
+  }
+  function missingHtml(gaps, id) {
+    if(!gaps) return '<span class="muted">Missing-results assessments are loading</span>';
+    if(gaps.error) return `<p role="alert">${esc(gaps.error)}</p>`;
+    const m=(gaps.syntheses || []).find(x=>x.synthesis_id===id)?.missing_results;
+    if(!m) return '<span class="muted">No assessment of bias from missing results recorded</span>';
+    return `${m.dispute ? `<p role="alert">${esc(m.dispute)}</p>` : ''}${(m.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(m.binding || []).map(x=>`<p role="alert">${esc(x.text)}</p>`).join('')}${(m.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(m.dependents_to_recheck.map(x=>`${x.kind.replaceAll('_',' ')} ${x.id}`).join(', '))}.</p>` : ''}${m.current.map(missingEntryHtml).join('')}${m.proposals.map(missingEntryHtml).join('')}${m.earlier.length ? `<details><summary>Earlier entries (${m.earlier.length})</summary>${m.earlier.map(missingEntryHtml).join('')}</details>` : ''}`;
+  }
   function certaintyNoticesHtml(c) {
-    return `${c.dispute ? `<p role="alert">${esc(c.dispute)}</p>` : ''}${(c.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(c.binding || []).map(x=>`<p role="alert">${esc(x.text)}</p>`).join('')}${(c.bias_changes || []).map(x=>`<p role="alert">${esc(x)}</p>`).join('')}${(c.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(c.dependents_to_recheck.map(x=>`${x.kind.replaceAll('_',' ')} ${x.id}`).join(', '))}.</p>` : ''}`;
+    return `${c.dispute ? `<p role="alert">${esc(c.dispute)}</p>` : ''}${(c.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(c.binding || []).map(x=>`<p role="alert">${esc(x.text)}</p>`).join('')}${[...(c.bias_changes || []), ...(c.missing_changes || [])].map(x=>`<p role="alert">${esc(x)}</p>`).join('')}${(c.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(c.dependents_to_recheck.map(x=>`${x.kind.replaceAll('_',' ')} ${x.id}`).join(', '))}.</p>` : ''}`;
   }
   function certaintyHtml(rated, id) {
     if(!rated) return '<span class="muted">Certainty is loading</span>';
     if(rated.error) return `<p role="alert">${esc(rated.error)}</p>`;
     const row=(rated.syntheses || []).find(x=>x.synthesis_id===id), c=row?.certainty;
     if(!c) return '<span class="muted">No certainty rating recorded</span>';
-    return `${certaintyNoticesHtml(c)}${c.current.map(certaintyEntryHtml).join('')}${c.proposals.map(certaintyEntryHtml).join('')}${c.earlier.length ? `<details><summary>Earlier entries (${c.earlier.length})</summary>${c.earlier.map(certaintyEntryHtml).join('')}</details>` : ''}<p class="hint">${esc(rated.separate_from)}</p>`;
+    const gap=c.missing_results ? `<p class="hint" data-qa="certainty-missing">Missing results: ${c.missing_results.judgement ? esc(c.missing_results.judgement) : c.missing_results.disputed ? 'disputed' : 'not decided'} (${esc(c.missing_results.subject_id)})</p>` : '';
+    return `${certaintyNoticesHtml(c)}${gap}${c.current.map(certaintyEntryHtml).join('')}${c.proposals.map(certaintyEntryHtml).join('')}${c.earlier.length ? `<details><summary>Earlier entries (${c.earlier.length})</summary>${c.earlier.map(certaintyEntryHtml).join('')}</details>` : ''}<p class="hint">${esc(rated.separate_from)}</p>`;
   }
   function certaintyStatements(rated, paragraph) {
     return certaintyFor(rated, r=>r.summary_paragraphs.includes(paragraph));
@@ -4119,7 +4135,7 @@
       const precisions=unchecked.length ? `<p class="hint">Standard errors beside the study table's precision as reported</p>${unchecked.map(u=>`<p class="hint">${esc(u.study_result_id)} · SE ${num(u.imported)} · table: ${esc(u.table ?? 'not reported')}</p>`).join('')}` : '';
       const swimmed=swim ? `<p class="hint">${esc(techniques[swim.technique] || 'Technique not recorded')}</p><p class="hint">Prioritised by</p>${text(swim.prioritisation)}<p class="hint">Limitations</p>${text(swim.limitations)}` : '';
       const facts=[decision.toLowerCase(),`${studies.length} ${studies.length===1 ? 'study' : 'studies'}`,(methods[method.kind] || 'method not recorded').toLowerCase(),...(flagged.length ? [`${flagged.length} flag${flagged.length===1 ? '' : 's'}`] : [])];
-      return `<details class="study-record" data-detail="synthesis-${esc(s.id)}"><summary>${esc(s.id)} · ${esc(s.outcome || 'Outside the planned outcomes')}${s.comparison ? ` — ${esc(s.comparison)}` : ''} <span class="hint">${facts.map(esc).join(' · ')}</span></summary>${alerts}<dl class="study-fields"><dt>Certainty</dt><dd>${certaintyHtml(S.certainty[S.selected], s.id)}</dd><dt>Grouping</dt><dd><p>${decision}</p>${text(grouping.reason)}${apart ? `<p class="hint">Kept apart from ${apart}</p>` : ''}</dd><dt>Studies</dt><dd>${studies.length ? `<p>${studies.map(esc).join(', ')}</p>` : ''}<div class="source-actions">${results}</div></dd><dt>Time points</dt><dd>${text(s.time_points)}</dd><dt>Effect measure</dt><dd>${text(s.effect_measure)}</dd><dt>Missing values</dt><dd>${text(s.missing_values)}</dd><dt>Method</dt><dd><p>${esc(methods[method.kind] || 'Not recorded')}</p>${text(method.description)}${swimmed}</dd>${explained}${statistical}${imported ? `<dt>Imported analyses</dt><dd>${imported}${precisions}</dd>` : ''}<dt>Display</dt><dd>${text(s.display)}</dd><dt>Claims</dt><dd><div class="finding-links">${claims}</div></dd></dl></details>`;
+      return `<details class="study-record" data-detail="synthesis-${esc(s.id)}"><summary>${esc(s.id)} · ${esc(s.outcome || 'Outside the planned outcomes')}${s.comparison ? ` — ${esc(s.comparison)}` : ''} <span class="hint">${facts.map(esc).join(' · ')}</span></summary>${alerts}<dl class="study-fields"><dt>Certainty</dt><dd>${certaintyHtml(S.certainty[S.selected], s.id)}</dd><dt>Missing results</dt><dd>${missingHtml(S.missing[S.selected], s.id)}</dd><dt>Grouping</dt><dd><p>${decision}</p>${text(grouping.reason)}${apart ? `<p class="hint">Kept apart from ${apart}</p>` : ''}</dd><dt>Studies</dt><dd>${studies.length ? `<p>${studies.map(esc).join(', ')}</p>` : ''}<div class="source-actions">${results}</div></dd><dt>Time points</dt><dd>${text(s.time_points)}</dd><dt>Effect measure</dt><dd>${text(s.effect_measure)}</dd><dt>Missing values</dt><dd>${text(s.missing_values)}</dd><dt>Method</dt><dd><p>${esc(methods[method.kind] || 'Not recorded')}</p>${text(method.description)}${swimmed}</dd>${explained}${statistical}${imported ? `<dt>Imported analyses</dt><dd>${imported}${precisions}</dd>` : ''}<dt>Display</dt><dd>${text(s.display)}</dd><dt>Claims</dt><dd><div class="finding-links">${claims}</div></dd></dl></details>`;
     }).join('');
     const loose=issues.filter(i=>!ids.has(i.synthesis_id)||i.kind==='duplicate_synthesis_id');
     const callout=loose.length ? `<div class="study-callout" role="alert"><p>Synthesis issues (${loose.length})</p><ul>${loose.map(i=>`<li>${esc(synthesisIssueText(i))}</li>`).join('')}</ul></div>` : '';

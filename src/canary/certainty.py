@@ -168,7 +168,8 @@ def _synthesis_changes(editions: list[dict], since: str | None, synthesis: str) 
             if change.get('synthesis_id') == synthesis]
 
 
-def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entry: str | None = None) -> dict:
+def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entry: str | None = None,
+           missing: dict | None = None) -> dict:
     """Every recorded certainty rating beside its synthesis, with where the finding appears and inputs changed since."""
     syntheses = {s['id']: s for s in graph.get('syntheses') or [] if isinstance(s, dict) and isinstance(s.get('id'), str)}
     editions = [e for e in graph.get('study_table_editions') or [] if isinstance(e, dict)]
@@ -211,19 +212,23 @@ def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entr
                            for s in sorted(contributing - rated))
         bias_notes = [f"The bias assessment {name} of study {s}, which supports this rating, changed or is disputed."
                       for s in latest['study_ids'] for name in bias_changed.get(s, [])]
+        from .missing_results import link
+        gap = link(missing, identifier)
+        gap_notes = [f"The missing-results assessment {gap['subject_id']} of this synthesis changed or is disputed."] \
+            if gap and (gap['changed'] or gap['disputed']) else []
         disputed = len({_judged(row['decision']['certainty']) for row in decided}) > 1
         standing_now = {_substance(row['decision']['certainty']) for row in decided}
         changed = [row for row in earlier if row['decision']['status'] not in ('proposed', 'rejected')
                    and _substance(row['decision']['certainty']) not in standing_now]
         claims, summary = _where(graph, synthesis)
         reason = None
-        if notes and not (changes or binding or bias_notes):
+        if notes and not (changes or binding or bias_notes or gap_notes):
             flags.append({'kind': 'look_again', 'target': {'kind': 'certainty', 'id': subject}, 'subject_id': subject,
                           'reason': ' '.join(notes)})
-        if changes or binding or bias_notes:
+        if changes or binding or bias_notes or gap_notes:
             reason = f'An input to the certainty rating of {identifier} changed after it was recorded.'
             flags.append({'kind': 'look_again', 'target': {'kind': 'certainty', 'id': subject}, 'subject_id': subject,
-                          'reason': ' '.join([*notes, *changes, *(b['text'] for b in binding), *bias_notes])})
+                          'reason': ' '.join([*notes, *changes, *(b['text'] for b in binding), *bias_notes, *gap_notes])})
         elif changed:
             reason = f'The certainty rating of {identifier} changed after this was written.'
         elif disputed:
@@ -242,7 +247,8 @@ def review(graph: dict, entries: list[dict], bias: dict | None = None, last_entr
             'earlier': [_entry_view(row) for row in earlier], 'disputed': disputed,
             'dispute': 'The current certainty ratings disagree. No resolution was recorded.' if disputed else None,
             'resolutions': [_entry_view(row) for row in decided if row['decision']['certainty']['resolution']],
-            'look_again': look_again, 'binding': binding, 'bias_changes': bias_notes,
+            'look_again': look_again, 'binding': binding, 'bias_changes': bias_notes, 'missing_results': gap,
+            'missing_changes': gap_notes,
             'dependents_to_recheck': dependents, 'claim_ids': claims, 'summary_paragraphs': summary}
     rows = []
     for identifier, synthesis in syntheses.items():
@@ -304,7 +310,9 @@ def response_schema() -> dict[str, Any]:
     subject = obj({'subject_id': text, 'synthesis_id': text, 'outcome': text, 'current': arr(entry),
                    'proposals': arr(entry), 'earlier': arr(entry), 'disputed': {'type': 'boolean'}, 'dispute': optional,
                    'resolutions': arr(entry), 'look_again': arr(text), 'binding': arr(binding),
-                   'bias_changes': arr(text), 'dependents_to_recheck': arr(target), 'claim_ids': arr(text),
+                   'bias_changes': arr(text), 'missing_results': {'type': ['object', 'null']},
+                   'missing_changes': arr(text),
+                   'dependents_to_recheck': arr(target), 'claim_ids': arr(text),
                    'summary_paragraphs': arr({'type': 'integer'})})
     synthesis = obj({'synthesis_id': text, 'outcome': optional, 'study_ids': arr(text),
                      'certainty': {'anyOf': [subject, {'type': 'null'}]}, 'rated': {'type': 'boolean'},
@@ -416,7 +424,11 @@ def html(reviewed: dict) -> list[str]:
         lines = ['<p>' + escape(found['dispute']) + '</p>'] if found['dispute'] else []
         lines.extend('<p>Look again: ' + escape(note) + '</p>' for note in found['look_again'])
         lines.extend('<p>' + escape(b['text']) + '</p>' for b in found['binding'])
-        lines.extend('<p>' + escape(note) + '</p>' for note in found['bias_changes'])
+        lines.extend('<p>' + escape(note) + '</p>' for note in [*found['bias_changes'], *found['missing_changes']])
+        if found['missing_results']:
+            gap = found['missing_results']
+            lines.append(f"<p>Missing results: {escape(gap['judgement'] or ('disputed' if gap['disputed'] else 'not decided'))} "
+                         f"({escape(gap['subject_id'])}).</p>")
         if found['dependents_to_recheck']:
             lines.append('<p>Look again at ' + escape(', '.join(f"{d['kind'].replace('_', ' ')} {d['id']}"
                                                                 for d in found['dependents_to_recheck'])) + '.</p>')
@@ -499,9 +511,10 @@ def html(reviewed: dict) -> list[str]:
 
 def read(view: dict, entries: list[dict], ledger: dict | None, last_entry: str | None) -> dict:
     """Certainty by outcome with the review's discussion, from a saved review and its decision history."""
-    from . import assessments, discussion
+    from . import assessments, discussion, missing_results
     graph = view.get('answer') or {}
     bias = assessments.review(graph, entries, ledger, last_entry)
-    found = review(graph, entries, bias, last_entry)
+    missing = missing_results.review(graph, entries, last_entry)
+    found = review(graph, entries, bias, last_entry, missing)
     found['discussion'] = discussion.review(entries, found, bias, view, ledger)
     return found

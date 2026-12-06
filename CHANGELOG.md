@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.15.0 on 6th of December, 2026
+
+- Add assessments of bias from missing results to the review decision history. A `missing:` decision carries the method and version, whether a formal tool was used and its answers, the judgement with its reasons, what was searched, access limits, other explanations, how the gap might affect the synthesis and the study table edition. Each study it considers is marked as reporting the outcome, omitting a planned outcome (citing both the protocol or registration and the report), having an inaccessible protocol, completed with no located results, ongoing, reporting zero, or unclear, and is described in words that keep these apart. Software can only propose one.
+- Add `canary missing-results`, `GET /api/runs/{key}/missing-results` and the MCP tool `canary_review_missing_results`, the assessment beside each synthesis in the dashboard, PRISMA items 14 and 21, and the HTML report. Each certainty rating names the missing-results assessment it rests on, and a corrected or disputed one flags the rating, the evidence summary table and the abstract.
+- Add the review authors' publication-bias judgements for ITT eradication and overall adverse events to the acceptance fixture.
+
 ## v0.14.0 on 5th of December, 2026
 
 - Add certainty ratings by outcome to the review decision history. A `certainty:` decision carries the method and version, the supporting studies, the starting level, each domain's judgement with its direction, levels and reasons, the rating with its versioned rule, the meaning of each level, any stock phrases, the evidence summary and the study table edition it was made against. Software can only propose one. `canary certainty`, `GET /api/runs/{key}/certainty` and the MCP tool `canary_review_certainty` show each rating beside its synthesis, the claims and summary paragraphs that state the finding, and, for GRADE, the level the recorded steps reach beside the recorded one. A removed or added study, a changed result or synthesis, a changed bias assessment of a supporting study, or a corrected rating flags the claims, summary paragraphs, evidence summary table, abstract and discussion for another look. No rating is derived from claim grades or paper counts.

@@ -90,6 +90,11 @@ interpretation and implications, and the limitations of the evidence and of the 
 apart. A changed input shows **Look again** on the rating and on what carries the finding.
 [Certainty of the evidence by outcome](API.md#certainty-of-the-evidence-by-outcome)
 
+Each synthesis also shows its assessment of bias from missing results: the judgement and its
+reasons, and each study's status in words, so an omitted outcome, a completed study with no
+located results, an ongoing study and a reported zero read differently. The certainty rating
+names the assessment it rests on. [Bias from missing results](API.md#bias-from-missing-results)
+
 The workspace menu opens the operational log and local footprint. The
 footprint describes the configured server-side directories and missing
 bundles. [Local footprint](LOCAL_FOOTPRINT.md)

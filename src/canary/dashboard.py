@@ -1703,7 +1703,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(201 if created else 200, imported)
 
     def _assessments(self, path: str) -> None:
-        from . import assessments, certainty
+        from . import assessments, certainty, missing_results
         key = unquote(path.split('/')[3])
         row = runs.get(key, self.supervisor.registry)
         if not row:
@@ -1724,6 +1724,8 @@ class Handler(BaseHTTPRequestHandler):
         ledger = (appendix or {}).get('records')
         if path.endswith('/certainty'):
             found = certainty.read(view, edition['entries'], ledger, edition['last_entry'])
+        elif path.endswith('/missing-results'):
+            found = missing_results.review(view.get('answer') or {}, edition['entries'], edition['last_entry'])
         else:
             found = assessments.review(view.get('answer') or {}, edition['entries'], ledger, edition['last_entry'])
         self._send(200, dict(key=key, **found), headers={'Cache-Control': 'no-store'})
@@ -1931,14 +1933,16 @@ class Handler(BaseHTTPRequestHandler):
                 if representation == 'report':
                     from .assessments import review as assessed
                     from .certainty import read as rated
+                    from .missing_results import review as gaps
                     reviewed = assessed(view.get('answer') or {}, edition['entries'], appendix.get('records'),
                                         edition['last_entry'])
                     certain = rated(view, edition['entries'], appendix.get('records'), edition['last_entry'])
-                    self._send(200, prisma.html(result, edition['entries'], reviewed, certain).encode('utf-8'),
+                    missing = gaps(view.get('answer') or {}, edition['entries'], edition['last_entry'])
+                    self._send(200, prisma.html(result, edition['entries'], reviewed, certain, missing).encode('utf-8'),
                                'text/html; charset=utf-8')
                 else:
                     self._send(200, result)
-            elif re.fullmatch(r"/api/runs/[^/]+/(assessments|certainty)", parsed.path):
+            elif re.fullmatch(r"/api/runs/[^/]+/(assessments|certainty|missing-results)", parsed.path):
                 self._assessments(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/review-decisions", parsed.path):
                 self._review_decisions(parsed.path, edition=query.get('last_entry', [None])[0])
