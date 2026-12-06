@@ -2171,10 +2171,24 @@
         const availability = (report.availability || []).map(row => `<div><dt>${esc(row.label)}</dt><dd>${row.text.split("\n").map(line => `<p>${esc(line)}</p>`).join("")}</dd></div>`).join("");
         const materials = availability ? `<details class="checklist-availability"><summary>Materials and what the bundle keeps</summary><dl>${availability}</dl></details>` : "";
         const draft = report.title ? `<section class="checklist-title" data-title-offered="${report.title.systematic ? "yes" : "no"}"><h2>Draft title</h2>${report.title.text ? `<p class="checklist-title-text">${esc(report.title.text)}</p>` : '<p class="muted">No review description was recorded. Record one in Review decisions to draft the title.</p>'}${report.title.systematic ? "" : "<p>The systematic-review label is withheld until the recorded work supports it.</p>"}${report.title.unfinished.length ? `<h3>Unfinished work</h3><ul>${report.title.unfinished.map(line => `<li>${esc(line)}</li>`).join("")}</ul>` : ""}</section>` : "";
-        return `${draft}<dl class="checklist-counts">${counts}</dl>${materials}
+        return `${draft}<dl class="checklist-counts">${counts}</dl>${checklistLinksHtml(report.links, edition)}${materials}
           <div class="checklist-filters" role="group" aria-label="Filter by reporting status">${filters}</div>
           <p id="checklist-empty" class="muted" hidden>No items have this status.</p>${rows}
           <footer class="hint">Checklist adapted from <a href="https://www.prisma-statement.org/prisma-2020-checklist">PRISMA 2020</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>`;
+      }
+
+      function checklistLinksHtml(check, edition) {
+        if (!check) return "";
+        const kinds = {saved_review: "Saved review", methods: "Methods appendix", disclosure: "Disclosure", checklist_item: "Checklist item",
+          decision: "Recorded decision", passage: "Source passage", external: "Public link", statement: "Author’s statement"};
+        const row = link => `<li>${esc(link.item)}, element ${esc(link.element)} · ${esc(kinds[link.kind] || link.kind)} · <code>${esc(link.evidence)}</code></li>`;
+        const cited = `<a href="${edition + encodeURIComponent(check.edition)}">edition ${esc(check.edition.slice(0, 12))}</a>`;
+        const broken = check.unresolved.length
+          ? `<h3>${esc(check.unresolved.length === 1 ? "1 citation does not resolve" : `${check.unresolved.length} citations do not resolve`)}</h3><ul>${check.unresolved.map(row).join("")}</ul>` : "";
+        const unchecked = check.unchecked.length
+          ? `<details><summary>${esc(check.unchecked.length === 1 ? "1 citation outside the saved review is not checked" : `${check.unchecked.length} citations outside the saved review are not checked`)}</summary><ul>${check.unchecked.map(row).join("")}</ul></details>` : "";
+        return `<section class="checklist-links" data-links-unresolved="${check.unresolved.length}"><h2>Citations</h2>
+          <p>${esc(`${check.resolved} of ${check.checked} citations resolve against`)} ${cited}.</p>${broken}${unchecked}</section>`;
       }
 
       const METHODS_STAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
@@ -2378,6 +2392,7 @@
         const datasets = evaluationList(result.references || [], r => `${esc(r.id)} ${esc(r.version)} · commit ${short(r.commit)}`);
         const configuration = `<dl class="study-fields"><dt>Evaluation ID</dt><dd><code>${esc(result.id)}</code>${/^https:\/\//i.test(result.url || "") ? ` · <a href="${esc(result.url)}" target="_blank" rel="noopener">Permanent record</a>` : ""}</dd>
           <dt>Canary</dt><dd>${esc(result.canary_version || "Version not recorded")} · engine ${short(config.engine_sha256)}</dd>
+          <dt>Canary revision</dt><dd>${result.canary_revision ? `${short(result.canary_revision.commit)}${result.canary_revision.modified ? " · with uncommitted changes" : ""}` : "Not recorded"}</dd>
           <dt>Model</dt><dd>${esc(config.model || "Not recorded")}</dd>
           <dt>Reasoning effort</dt><dd>${esc(config.effort || "Not recorded")}</dd>
           <dt>Tool</dt><dd>${esc(config.version || config.tool || "Not recorded")}</dd>
@@ -2414,7 +2429,7 @@
         };
         const errors = evaluationList((result.disagreements || []).map(withNames), evaluationIssue);
         const unresolved = evaluationList((result.unresolved || []).map(withNames), evaluationIssue);
-        const limits = evaluationList(result.limits || [], esc);
+        const limits = evaluationList(result.shown_limits || result.limits || [], esc);
         return `<h2>Evaluation <code>${esc(result.id)}</code></h2>
           <section class="evaluation-view">${[
             evaluationGroup("What was tested", tested),

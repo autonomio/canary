@@ -510,6 +510,9 @@ def cite(configuration: dict) -> tuple[str, dict | None]:
             figures = '; '.join(figures)
             references = ', '.join(f"{r['id']} {r['version']}" for r in result['references'])
             line = f"Evaluated in {result['id']} on held-out reviews ({references}): {figures or 'no screening scored'}."
+            single = evaluation_results.one_review(result['scope'])
+            if single:
+                line += ' ' + single
             changed = found['engine_differences'][result['id']]
             if changed:
                 line += f" This run's {_listed(changed)} {'differs' if len(changed) == 1 and not changed[0].endswith('files') else 'differ'} from that evaluation."

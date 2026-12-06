@@ -1,10 +1,11 @@
 """Evaluation results with a permanent identifier, the configuration they tested, and what they cannot tell readers."""
 from collections.abc import Callable
 from datetime import datetime, timezone
-from importlib.metadata import PackageNotFoundError, version as installed
+from importlib.metadata import PackageNotFoundError, distribution, version as installed
 from importlib.resources import files
 import json
 from pathlib import Path
+import subprocess
 
 from . import compact_bundle, evaluation_matching
 from .evaluation import read_freeze
@@ -25,6 +26,41 @@ def _package() -> str | None:
         return installed('canary')
     except PackageNotFoundError:
         return None
+
+
+def _revision() -> dict | None:
+    try:
+        url = json.loads(distribution('canary').read_text('direct_url.json') or 'null')
+    except PackageNotFoundError:
+        url = None
+    commit = ((url or {}).get('vcs_info') or {}).get('commit_id') if isinstance(url, dict) else None
+    if commit:
+        return {'commit': commit, 'modified': None}
+    source = Path(__file__).resolve().parent
+    try:
+        head = subprocess.run(['git', '-C', str(source), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=10)
+        state = subprocess.run(['git', '-C', str(source), 'status', '--porcelain', '--untracked-files=no'],
+                               capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if head.returncode or state.returncode:
+        return None
+    return {'commit': head.stdout.strip(), 'modified': bool(state.stdout.strip())}
+
+
+def one_review(scope: dict) -> str | None:
+    """The limit a comparison of selection modes on a single review carries, from the scope a result records."""
+    reviews, modes = scope.get('reviews') or [], scope.get('modes') or []
+    if len(reviews) == 1 and set(MODES) <= set(modes):
+        return f'The comparison of selection modes covers one review, {reviews[0]}.'
+    return None
+
+
+def shown_limits(result: dict) -> list[str]:
+    """A result's recorded limits, with the single-review limit its scope implies when the result does not state it."""
+    recorded = list(result.get('limits') or [])
+    derived = one_review(result.get('scope') or {})
+    return recorded if derived is None or derived in recorded else [*recorded, derived]
 
 
 def configuration_from(recorded: dict, report: object) -> dict:
@@ -109,6 +145,9 @@ def _limits(record: dict, screening: list[dict], comparisons: dict, extraction: 
     if extraction.get('answers_public_since'):
         found.append(f"The extraction annotations are public from {extraction['answers_public_since']}.")
     found.append('Publication dates show when the answers became public; whether a model saw them in training is unknown.')
+    single = one_review({'reviews': sorted(comparisons), 'modes': sorted({m for c in comparisons.values() for m in (c.get('modes') or {})})})
+    if single:
+        found.append(single)
     return found
 
 
@@ -173,7 +212,7 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
                         'modes': sorted({s['mode'] for s in screening}), 'extraction_split': frozen['extraction_split'] if extraction else None,
                         'extraction_sample': {k: v for k, v in frozen['extraction_sample'].items() if k != 'papers'}
                         if extraction and frozen.get('extraction_sample') else None},
-              'configuration': tested, 'canary_version': _package(), 'prompt_sha256': prompts,
+              'configuration': tested, 'canary_version': _package(), 'canary_revision': _revision(), 'prompt_sha256': prompts,
               'screening': screening, 'comparisons': comparisons, 'extraction': extraction,
               'disagreements': disagreements, 'resolutions': [], 'unresolved': unresolved,
               'outside_reference': [{'review': s['review'], 'mode': s['mode'], 'retained': s['outside_reference']['retained']} for s in screening],
@@ -204,7 +243,7 @@ def published() -> list[dict]:
                 value = json.loads(item.read_text(encoding='utf-8'))
                 if not _verified(value):
                     raise ValueError(f'Evaluation result {item.name} does not match its identifier')
-                found.append(dict(value, url=PUBLISHED.format(id=value['id'])))
+                found.append(dict(value, url=PUBLISHED.format(id=value['id']), shown_limits=shown_limits(value)))
     return found
 
 
@@ -218,7 +257,8 @@ def summary(result: dict) -> dict:
             'configuration': result['configuration'], 'references': result['references'], 'screening': screening,
             'extraction': {'matched': extraction['results']['matched'],
                            'fields': {n: {k: f[k] for k in ('agree', 'wrong', 'missing', 'reference_empty')} for n, f in extraction['fields'].items()}}
-            if extraction else None, 'limits': result['limits']}
+            if extraction else None, 'limits': result['limits'], 'shown_limits': shown_limits(result),
+            'canary_version': result.get('canary_version'), 'canary_revision': result.get('canary_revision')}
 
 
 def citation(configuration: dict, results: list[dict] | None = None) -> dict:

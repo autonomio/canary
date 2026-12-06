@@ -56,7 +56,7 @@ a synthetic API and MCP test. It also walks through a local dashboard and
 compile-only request. The separate installation receipt records an actual
 research run and its partial audit.
 [Contributor guide](GUIDANCE.md) · [Deployment evidence](docs/DEPLOYMENT_PROOF.md) ·
-[Evaluation against reference reviews](docs/EVALUATION.md)
+[Evaluation against reference reviews](docs/EVALUATION.md) · [PRISMA pilot](docs/PRISMA_PILOT.md)
 
 ## Retained broker workflows
 

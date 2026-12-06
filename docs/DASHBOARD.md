@@ -95,6 +95,13 @@ reasons, and each study's status in words, so an omitted outcome, a completed st
 located results, an ongoing study and a reported zero read differently. The certainty rating
 names the assessment it rests on. [Bias from missing results](API.md#bias-from-missing-results)
 
+The PRISMA checklist opens with **Citations**: how many of the citations behind its answers resolve
+against the edition it names, which links to that edition, each citation that does not resolve with
+its item and element, and the public links and authors' statements left unchecked. An evaluation
+cited by the methods appendix shows the Canary revision it tested and its limits, including the
+single-review limit its scope implies. [PRISMA checklist](API.md#prisma-checklist) ·
+[Evaluation results](EVALUATION.md#results) · [PRISMA pilot](PRISMA_PILOT.md)
+
 The workspace menu opens the operational log and local footprint. The
 footprint describes the configured server-side directories and missing
 bundles. [Local footprint](LOCAL_FOOTPRINT.md)

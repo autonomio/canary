@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.16.0 on 6th of December, 2026
+
+- Add a check of every citation behind the PRISMA checklist's answers. The checklist's `links` field follows each one, in the main and abstract checklists, to the saved review, the methods appendix, a disclosure, another checklist item, a recorded decision in the edition the checklist names, or a source passage. It lists any that do not resolve, and the public links and authors' statements it cannot check. The dashboard checklist and the HTML report show the same counts and lists.
+- Add the Canary revision to new evaluation results: the commit Canary was installed from, and whether the checkout had uncommitted changes. A result comparing both selection modes on one review now states that the comparison covers that review. The API, dashboard and methods appendix show `shown_limits`, which adds that line to results recorded before it, such as `EV-dcd68a5b48ba`, and leaves the stored result and its identifier unchanged.
+- Add the PRISMA pilot: an end-to-end acceptance of the Romyasamit et al. 2026 review through the API, CLI and MCP, with synthetic runs for compaction, amendment, the record flow, shared definitions and unfinished work. Add its dated checklist, `validation/prisma-pilot-20261206.json`, its remaining limitations and instructions for authors recording a review.
+
 ## v0.15.0 on 6th of December, 2026
 
 - Add assessments of bias from missing results to the review decision history. A `missing:` decision carries the method and version, whether a formal tool was used and its answers, the judgement with its reasons, what was searched, access limits, other explanations, how the gap might affect the synthesis and the study table edition. Each study it considers is marked as reporting the outcome, omitting a planned outcome (citing both the protocol or registration and the report), having an inaccessible protocol, completed with no located results, ongoing, reporting zero, or unclear, and is described in words that keep these apart. Software can only propose one.
