@@ -1,17 +1,17 @@
 """Evaluation results with a permanent identifier, the configuration they tested, and what they cannot tell readers."""
 from collections.abc import Callable
 from datetime import datetime, timezone
-from importlib.metadata import PackageNotFoundError, distribution, version as installed
+from importlib.metadata import PackageNotFoundError, version as installed
 from importlib.resources import files
 import json
 from pathlib import Path
-import subprocess
 
 from . import compact_bundle, evaluation_matching
 from .evaluation import read_freeze
 from .evaluation_extraction import papers_read, run_results, score as extraction_score
 from .evaluation_screening import MODES, changed_syntheses, compare, needs_model, run_record, score as screening_score
 from .methods_automation import sessions
+from .research_bundle import canary_revision
 from .research_spec import digest
 
 RESULTS = 'results'
@@ -28,28 +28,17 @@ def _package() -> str | None:
         return None
 
 
-def _revision() -> dict | None:
-    try:
-        url = json.loads(distribution('canary').read_text('direct_url.json') or 'null')
-    except PackageNotFoundError:
-        url = None
-    commit = ((url or {}).get('vcs_info') or {}).get('commit_id') if isinstance(url, dict) else None
-    if commit:
-        return {'commit': commit, 'modified': None}
-    source = Path(__file__).resolve().parent
-    try:
-        tracked = subprocess.run(['git', '-C', str(source), 'ls-files', '--error-unmatch', Path(__file__).name],
-                                 capture_output=True, text=True, timeout=10)
-        if tracked.returncode:
-            return None
-        head = subprocess.run(['git', '-C', str(source), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=10)
-        state = subprocess.run(['git', '-C', str(source), 'status', '--porcelain', '--untracked-files=no'],
-                               capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if head.returncode or state.returncode:
-        return None
-    return {'commit': head.stdout.strip(), 'modified': bool(state.stdout.strip())}
+def run_revision(bundle: str | Path) -> dict | None:
+    """The Canary revision a run recorded when its research started, kept through compaction; None when it recorded none."""
+    bundle = Path(bundle)
+    if (bundle / 'compile-report.json').is_file():
+        report = json.loads((bundle / 'compile-report.json').read_text(encoding='utf-8'))
+        found = report.get('canary_revision') if isinstance(report, dict) else None
+    elif compact_bundle.exists(bundle):
+        found = compact_bundle.evaluation_input(bundle, 'canary_revision')
+    else:
+        found = None
+    return found if isinstance(found, dict) and isinstance(found.get('commit'), str) else None
 
 
 def one_review(scope: dict) -> str | None:
@@ -114,7 +103,7 @@ def inputs(bundle: str | Path) -> dict:
         return {'configuration': found, 'prompt_sha256': prompt}
     return {'version': 1, 'screening': kept(run_record, 'candidates.jsonl', 'paper-selection.json'),
             'extraction': kept(run_results, 'answer.json'), 'papers_read': kept(papers_read, 'paper-selection.json'),
-            'research': kept(research, 'compile-report.json')}
+            'research': kept(research, 'compile-report.json'), 'canary_revision': run_revision(bundle)}
 
 
 def _limits(record: dict, screening: list[dict], comparisons: dict, extraction: dict | None) -> list[str]:
@@ -175,6 +164,9 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
     if not runs:
         raise ValueError('No runs to score')
     tested, prompts, screening, extraction = None, [], [], None
+    revisions = [{'kind': run['kind'], 'review': run.get('review'),
+                  'mode': run.get('mode', 'coverage-guided') if run['kind'] == 'screening' else None,
+                  'revision': run_revision(run['bundle'])} for run in runs]
     pairs = [(run.get('review'), run.get('mode', 'coverage-guided')) for run in runs if run['kind'] == 'screening']
     if len(pairs) != len(set(pairs)):
         raise ValueError('Each review is scored once per selection mode; record further runs separately')
@@ -216,7 +208,8 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
                         'modes': sorted({s['mode'] for s in screening}), 'extraction_split': frozen['extraction_split'] if extraction else None,
                         'extraction_sample': {k: v for k, v in frozen['extraction_sample'].items() if k != 'papers'}
                         if extraction and frozen.get('extraction_sample') else None},
-              'configuration': tested, 'canary_version': _package(), 'canary_revision': _revision(), 'prompt_sha256': prompts,
+              'configuration': tested, 'canary_version': _package(), 'run_revisions': revisions, 'scorer_revision': canary_revision(),
+              'prompt_sha256': prompts,
               'screening': screening, 'comparisons': comparisons, 'extraction': extraction,
               'disagreements': disagreements, 'resolutions': [], 'unresolved': unresolved,
               'outside_reference': [{'review': s['review'], 'mode': s['mode'], 'retained': s['outside_reference']['retained']} for s in screening],
@@ -262,7 +255,8 @@ def summary(result: dict) -> dict:
             'extraction': {'matched': extraction['results']['matched'],
                            'fields': {n: {k: f[k] for k in ('agree', 'wrong', 'missing', 'reference_empty')} for n, f in extraction['fields'].items()}}
             if extraction else None, 'limits': result['limits'], 'shown_limits': shown_limits(result),
-            'canary_version': result.get('canary_version'), 'canary_revision': result.get('canary_revision')}
+            'canary_version': result.get('canary_version'), 'run_revisions': result.get('run_revisions'),
+            'scorer_revision': result.get('scorer_revision')}
 
 
 def citation(configuration: dict, results: list[dict] | None = None) -> dict:

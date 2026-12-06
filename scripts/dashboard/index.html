@@ -2378,6 +2378,15 @@
           ${judged.length ? `<details><summary>${esc(`${judged.length} model pairings`)}</summary>${evaluationList(judged, pairing)}</details>` : ""}`;
       }
 
+      function evaluationRevision(revision, short) {
+        return revision ? `${short(revision.commit)}${revision.modified ? " · with uncommitted changes" : ""}` : "Not recorded";
+      }
+
+      function evaluationRevisions(rows, short) {
+        if (!rows?.length) return "Not recorded";
+        return rows.map(row => `<p>${esc([row.review, row.mode].filter(Boolean).join(" · ") || row.kind)} · ${evaluationRevision(row.revision, short)}</p>`).join("");
+      }
+
       function evaluationHtml(result) {
         const config = result.configuration || {};
         const scope = result.scope || {};
@@ -2392,7 +2401,8 @@
         const datasets = evaluationList(result.references || [], r => `${esc(r.id)} ${esc(r.version)} · commit ${short(r.commit)}`);
         const configuration = `<dl class="study-fields"><dt>Evaluation ID</dt><dd><code>${esc(result.id)}</code>${/^https:\/\//i.test(result.url || "") ? ` · <a href="${esc(result.url)}" target="_blank" rel="noopener">Permanent record</a>` : ""}</dd>
           <dt>Canary</dt><dd>${esc(result.canary_version || "Version not recorded")} · engine ${short(config.engine_sha256)}</dd>
-          <dt>Canary revision</dt><dd>${result.canary_revision ? `${short(result.canary_revision.commit)}${result.canary_revision.modified ? " · with uncommitted changes" : ""}` : "Not recorded"}</dd>
+          <dt>Canary revision of each run</dt><dd>${evaluationRevisions(result.run_revisions, short)}</dd>
+          <dt>Canary revision that scored the runs</dt><dd>${evaluationRevision(result.scorer_revision, short)}</dd>
           <dt>Model</dt><dd>${esc(config.model || "Not recorded")}</dd>
           <dt>Reasoning effort</dt><dd>${esc(config.effort || "Not recorded")}</dd>
           <dt>Tool</dt><dd>${esc(config.version || config.tool || "Not recorded")}</dd>

@@ -307,10 +307,13 @@ def test_the_published_evaluation_compares_both_selection_modes_on_the_same_reco
     assert cited['id'] == EVALUATION and f'Evaluated in {EVALUATION}' in line and line.endswith(single)
     run_dashboard(tmp_path, result, r'''
 const shown=evaluationHtml(graph);
-assert.match(shown,/<dt>Canary revision<\/dt><dd>Not recorded<\/dd>/);
+assert.match(shown,/<dt>Canary revision of each run<\/dt><dd>Not recorded<\/dd>/);
+assert.match(shown,/<dt>Canary revision that scored the runs<\/dt><dd>Not recorded<\/dd>/);
 assert.match(shown,/<li>The comparison of selection modes covers one review, Theobald_2021\.<\/li>/);
-const later=evaluationHtml({...graph,canary_revision:{commit:"0123456789abcdef",modified:true}});
-assert.match(later,/<code title="0123456789abcdef">0123456789ab<\/code> · with uncommitted changes/);
+const later=evaluationHtml({...graph,run_revisions:[{kind:"screening",review:"Theobald_2021",mode:"screen-all",revision:{commit:"0123456789abcdef",modified:false}}],
+  scorer_revision:{commit:"fedcba9876543210",modified:true}});
+assert.match(later,/<p>Theobald_2021 · screen-all · <code title="0123456789abcdef">0123456789ab<\/code><\/p>/);
+assert.match(later,/<code title="fedcba9876543210">fedcba987654<\/code> · with uncommitted changes/);
 ''')
     cli_reads(monkeypatch, dispatch)
     assert cli.main(['evaluations', EVALUATION]) == 0
