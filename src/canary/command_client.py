@@ -34,15 +34,16 @@ def run(args, port):
                     value = request(client, 'GET', path)
             elif args.cmd == 'recheck':
                 if args.recheck_cmd == 'start':
-                    archive = Path(args.archive)
-                    with archive.open('rb') as stream:
+                    source = Path(args.input)
+                    with source.open('rb') as stream:
                         uploaded = request(client, 'POST', '/api/inputs', content=stream,
                             timeout=None, headers={'Content-Type':'application/octet-stream',
-                                                   'Content-Length':str(archive.stat().st_size)})
+                                                   'Content-Length':str(source.stat().st_size)})
                     value = request(client, 'POST', '/api/rechecks',
                                     json={'input_id': uploaded['id'], 'claim_ids': args.claim_ids})
                 else:
-                    value = request(client, 'GET', '/api/rechecks/' + quote(args.id, safe=''))
+                    path = '/api/rechecks/' + quote(args.id, safe='')
+                    value = request(client, 'GET', path + ('/contribution' if args.contribution else ''))
             elif args.cmd == 'evaluations':
                 value = request(client, 'GET', '/api/evaluations' + ('/' + quote(args.evaluation_id, safe='') if args.evaluation_id else ''))
             elif args.cmd in ('studies', 'syntheses', 'assessments', 'certainty', 'missing-results'):

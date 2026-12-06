@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html import escape
 from html.parser import HTMLParser
+import hashlib
 import io
 import ipaddress
 import os
@@ -35,7 +36,7 @@ class PaperCopy(NamedTuple):
     raw: bytes
     kind: str
     url: str
-    extraction: tuple[str, int, list[int], str]
+    extraction: tuple[str, int, list[int], str] | None
 
 
 PUBLIC_DOWNLOAD_TIMEOUT_SECONDS = 10
@@ -339,6 +340,10 @@ def _doi_conflicts(expected, declared, title_matches):
 
 class HTMLAccessError(ValueError):
     """The response requires browser interaction or additional access."""
+
+
+class HistoricalBodyMismatch(ValueError):
+    """No retrieved copy matched the recorded original body."""
 
 
 class PublicationIdentityError(ValueError):
@@ -687,7 +692,8 @@ def _public_retry_after(value):
         return 0
 
 
-def public_download(client, url, resolver, expected=None, discover_pdf=True, *, cancelled=None, pdf_only=False):
+def public_download(client, url, resolver, expected=None, discover_pdf=True, *, cancelled=None, pdf_only=False,
+                    body_sha256=None):
     for _ in range(6):
         _check_copy(cancelled)
         try:
@@ -718,6 +724,8 @@ def public_download(client, url, resolver, expected=None, discover_pdf=True, *, 
                     yield chunk
             raw = b''.join(chunks())
             _check_copy(cancelled)
+            if body_sha256 and hashlib.sha256(raw).hexdigest() == body_sha256:
+                return PaperCopy(raw, content_kind(raw) or "text/html", url, None)
             kind = content_kind(raw)
             if kind is None:
                 failures = _PublicCopyFailures()
@@ -728,13 +736,16 @@ def public_download(client, url, resolver, expected=None, discover_pdf=True, *, 
                     discovered = repository_pdf_urls(raw, expected)
                     for link in dict.fromkeys([*explicit, *discovered]):
                         try:
-                            result = public_download(client, urljoin(url, link), resolver, expected, False, cancelled=cancelled)
-                            if result.kind == "application/pdf" or (link in explicit and not pdf_only):
+                            result = public_download(client, urljoin(url, link), resolver, expected, False,
+                                                     cancelled=cancelled, body_sha256=body_sha256)
+                            if body_sha256 or result.kind == "application/pdf" or (link in explicit and not pdf_only):
                                 return result
                         except _PUBLIC_COPY_FAILURES as error:
                             failures.record(error)
                         except (httpx.HTTPError, ValueError, OSError, AccessFailure):
                             continue
+                if body_sha256:
+                    raise HistoricalBodyMismatch("Original body SHA-256 mismatch.")
                 try:
                     extraction = _validate_paper_copy(raw, "text/html", expected, cancelled=cancelled)
                 except ValueError as exc:
@@ -746,6 +757,8 @@ def public_download(client, url, resolver, expected=None, discover_pdf=True, *, 
                     failures.raise_if_any()
                 kind = "text/html"
             else:
+                if body_sha256:
+                    raise HistoricalBodyMismatch("Original body SHA-256 mismatch.")
                 extraction = _validate_paper_copy(raw, kind, expected, cancelled=cancelled)
             if pdf_only and kind != "application/pdf":
                 raise ValueError("PDF-only location did not yield a PDF")
@@ -915,7 +928,7 @@ class _BorrowedPublicTransport(httpx.BaseTransport):
         return self.transport.handle_request(request)
 
 
-def public_work_download(work, transport, resolver):
+def public_work_download(work, transport, resolver, *, body_sha256=None):
     """Race three free copies plus DOI metadata; only the caller saves a winner."""
     selected, choice = threading.Event(), threading.Lock()
     def client():
@@ -928,7 +941,9 @@ def public_work_download(work, transport, resolver):
         try:
             _check_copy(selected)
             with client() as public:
-                result = public_download(public, url, resolver, work, cancelled=selected, pdf_only=url in raw_hints)
+                options = {"body_sha256": body_sha256} if body_sha256 else {}
+                result = public_download(public, url, resolver, work, cancelled=selected, pdf_only=url in raw_hints,
+                                         **options)
             # Claim only after readability, preview and required identity checks,
             # and after the private client has closed successfully.
             with choice:
@@ -937,7 +952,7 @@ def public_work_download(work, transport, resolver):
             return result
         except CopySuperseded:
             return None
-        except _PUBLIC_COPY_FAILURES:
+        except (*_PUBLIC_COPY_FAILURES, HistoricalBodyMismatch):
             raise
         except (httpx.HTTPError, ValueError, OSError, AccessFailure):
             return None
@@ -951,6 +966,7 @@ def public_work_download(work, transport, resolver):
 
     pending, tried, urls = {}, set(), deque(public_candidates(work))
     failures = _PublicCopyFailures()
+    mismatch = None
 
     def fill():
         while urls and not selected.is_set() and sum(kind == "paper" for kind in pending.values()) < 3:
@@ -973,12 +989,17 @@ def public_work_download(work, transport, resolver):
                 else:
                     try:
                         result = future.result()
+                    except HistoricalBodyMismatch as error:
+                        mismatch = error
+                        continue
                     except _PUBLIC_COPY_FAILURES as error:
                         failures.record(error)
                         continue
                     if result is not None:
                         return result, failures.timed_out
             fill()
+        if mismatch is not None:
+            raise mismatch
         failures.raise_if_any()
         return None, False
     finally:

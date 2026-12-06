@@ -340,19 +340,27 @@ def schemas():
         'RecheckSource':obj({'passage_id':S,'reference_id':nullable(S),'start':nullable(I),'end':nullable(I),
             'page':nullable(I),'excerpt':nullable(S),'original_file':nullable(S),'original_sha256':nullable(S),
             'text_file':nullable(S),'text_sha256':nullable(S),'title':nullable(S),'url':nullable(S),
-            'doi':nullable(S),'status':protocol.enum('verified','unavailable')},
+            'doi':nullable(S),'status':protocol.enum('verified','unavailable'),
+            'material':protocol.enum('archive','reacquired'),'reason':S},
             ['passage_id','reference_id','start','end','page','excerpt','original_file','original_sha256',
              'text_file','text_sha256','status']),
         'RecheckedClaim':obj({**claim_recheck.CHECK['properties'],'original':nullable(ref('RecheckOriginal')),
             'sources':arr(ref('RecheckSource'))}, [*claim_recheck.CHECK['properties'],'original','sources']),
         'RecheckSnapshot':obj({'bundle_id':S,'archive_sha256':S,'payload_sha256':S,
+            'input_kind':protocol.enum('archive','export'),'input_sha256':S,
             'scope':obj({'question':S,'retrieval':nullable(O),'question_plan':nullable(O),
                 'reviewed_papers':nullable(arr(O)),'coverage':nullable(O),'scope_note':nullable(S)}, ['question','retrieval','question_plan',
-                'reviewed_papers','coverage'])}, ['bundle_id','archive_sha256','payload_sha256','scope']),
+                'reviewed_papers','coverage'])}, ['bundle_id','payload_sha256','scope']),
+        'RecheckAudit':obj({'exit_code':I,'process_note':S,'changed_inputs':arr(S)},closed=False),
         'RecheckReceipt':obj({'id':S,'version':{'const':1},'status':protocol.enum('pending','complete','rejected','interrupted'),
             'created_at':S,'updated_at':S,'claim_ids':arr(S),'claims':arr(ref('RecheckedClaim')),
-            'snapshot':ref('RecheckSnapshot'),'audit':O,'error':S},
+            'snapshot':ref('RecheckSnapshot'),'audit':ref('RecheckAudit'),'error':S},
             ['id','version','status','created_at','updated_at','claim_ids','claims']),
+        'RecheckContribution':obj({'schema_version':fixed('1.0'),'id':S,'sources':arr(O),'evidence':arr(O),
+            'claims':arr(O),'result':O,'method_metadata':obj({'verification':obj({'recheck_id':S,
+                'snapshot':ref('RecheckSnapshot'),'checks':arr(ref('RecheckedClaim')),'audit':nullable(ref('RecheckAudit'))},
+                ['recheck_id','snapshot','checks','audit'])}, ['verification'],closed=False)},
+            ['schema_version','id','sources','evidence','claims','result','method_metadata'],closed=False),
         'WithheldClaim':obj({'evidence':arr(O),'claim':ref('RecordedClaim'),'status':S,'reason':S,'final_check':O}, ['claim','status','reason'],closed=False),
         'ClaimRevision':obj({'round':I,'kind':{'enum':['research','audit','correction']},
             'investigation':O,'payload':O,'audit':O,'responses':arr(O),
@@ -613,10 +621,15 @@ def document():
     result['paths']['/api/runs/import']['post']['responses']['500'] = deepcopy(result['paths'][decisions]['get']['responses']['500'])
     op('action','post','/api/actions','Run a retained compatibility workflow','RunStarted',body='ActionRequest',status=201)
     result['paths']['/api/actions']['post']['responses']['200'] = {'description':'Synchronous inspection result','content':{'application/json':{'schema':ref('Object')}}}
-    op('start_claim_recheck','post','/api/rechecks','Recheck explicitly selected withheld claims from a previously uploaded Canary ZIP archive',
+    op('start_claim_recheck','post','/api/rechecks','Recheck selected withheld claims from an uploaded Canary archive or verification export',
        'RecheckStarted',body='RecheckRequest',status=202,mcp=True)
     op('claim_recheck','get','/api/rechecks/{id}','Read a source-bound withheld claim recheck receipt and its current status',
        'RecheckReceipt',params=[('id','path',S,True)],mcp=True)
+    op('claim_recheck_contribution','get','/api/rechecks/{id}/contribution','Export a completed claim recheck as a contribution',
+       'RecheckContribution',params=[('id','path',S,True)],mcp=True)
+    result['paths']['/api/rechecks/{id}/contribution']['get']['responses']['409'] = {
+        'description':'The recheck has no completed contribution',
+        'content':{'application/json':{'schema':ref('Error')}}}
     op('input','post','/api/inputs','Upload an input body; returned ID is used by actions','InputReceipt',status=201)
     result['paths']['/api/inputs']['post']['requestBody'] = {'required':True,'content':{'application/octet-stream':{'schema':{'type':'string','format':'binary'}}}}
     result['paths']['/api/inputs']['post']['parameters'] = [{'in':'header','name':'Content-Length','required':True,'schema':dict(I,minimum=1)}]
