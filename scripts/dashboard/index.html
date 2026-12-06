@@ -1302,9 +1302,9 @@
       <header class="launch-header"><h2 id="recheck-title">Recheck withheld claims</h2></header>
       <div class="keyword-content">
         <form id="recheck-form">
-          <div class="field"><label for="recheck-file">Canary research archive (ZIP)</label><input id="recheck-file" type="file" accept=".zip,application/zip" required /></div>
+          <div class="field"><label for="recheck-file">Canary archive (ZIP) or verification export (JSON)</label><input id="recheck-file" type="file" accept=".zip,.json,application/zip,application/json" required /></div>
           <div class="field"><label for="recheck-claims">Withheld claim IDs</label><input id="recheck-claims" placeholder="C1, C3" required /></div>
-          <p class="hint">Canary checks the original statements on verified historical sources. Missing sources leave a claim unassessed.</p>
+          <p class="hint">For an export, Canary reacquires sources and checks both the original file and canonical text hashes before auditing the claim.</p>
           <button class="btn primary" id="recheck-start" type="submit">Start recheck</button>
         </form>
         <form id="recheck-lookup">
@@ -1773,13 +1773,16 @@
       }
       function recheckReceiptHtml(receipt) {
         const snapshot = receipt.snapshot;
-        return `<p><a download="claim-recheck.json" href="/api/rechecks/${encodeURIComponent(receipt.id)}">Save receipt</a></p>${snapshot ? `<h3>Historical scope</h3><p>${esc(snapshot.scope.question)}</p><details><summary>Bundle, snapshot and recorded scope</summary><pre class="search-query">${esc(JSON.stringify(snapshot,null,2))}</pre></details>` : ""}${receipt.claims.map(check => {
+        const path = "/api/rechecks/" + encodeURIComponent(receipt.id);
+        const download = receipt.status === "complete" ? ` &middot; <a download="claim-recheck-contribution.json" href="${path}/contribution">Save contribution</a>` : "";
+        return `<p><a download="claim-recheck.json" href="${path}">Save receipt</a>${download}</p>${receipt.audit?.process_note ? `<p>${esc(receipt.audit.process_note)}</p>` : ""}${snapshot ? `<h3>Historical scope</h3><p>${esc(snapshot.scope.question)}</p><details><summary>Bundle, snapshot and recorded scope</summary><pre class="search-query">${esc(JSON.stringify(snapshot,null,2))}</pre></details>` : ""}${receipt.claims.map(check => {
           const original = check.original;
           const previous = original?.last_check?.assessment?.replaceAll("_", " ");
           const verdict = receipt.status === "pending" && check.sources.some(source => source.status === "verified")
             ? "Pending audit" : check.verdict.replaceAll("_", " ");
           const uncertainty = check.uncertainty && {low:"1/3 Low", moderate:"2/3 Moderate", high:"3/3 High"}[check.uncertainty];
-          return `<article><h3>${esc(check.claim_id)} &middot; ${esc(verdict)}</h3>${original ? `<p>${esc(original.claim.text)}</p><p>Previously withheld &middot; ${esc(previous || "No prior verdict")}. ${esc(original.withheld_reason)}</p>` : ""}<p>${esc(check.reason)}${uncertainty ? " &middot; " + esc(uncertainty) + " uncertainty" : ""}</p>${check.narrower_statement ? `<p>Narrower statement &middot; ${esc(check.narrower_statement)}</p>` : ""}${original?.excluded_premise_ids.length ? `<p>Excluded premises &middot; ${esc(original.excluded_premise_ids.join(", "))}</p>` : ""}${check.required_premise_ids.length ? `<p>Required premises &middot; ${esc(check.required_premise_ids.join(", "))}</p>` : ""}${check.sources.map(source => `<details><summary>${esc(source.passage_id)} &middot; ${esc(source.status)}${check.passage_ids.includes(source.passage_id) ? " &middot; cited in recheck" : ""}</summary><p>${esc(source.title || source.reference_id || "")}</p><blockquote>${esc(source.excerpt || "")}</blockquote><pre class="search-query">${esc(JSON.stringify(source,null,2))}</pre></details>`).join("")}</article>`;
+          const sources = check.sources.map(source => `<details><summary>${esc(source.passage_id)} &middot; ${esc(source.reason || (source.material === "reacquired" ? "Reacquired, both hashes matched" : source.status))}${check.passage_ids.includes(source.passage_id) ? " &middot; cited in recheck" : ""}</summary><p>${esc(source.title || source.reference_id || "")}</p><blockquote>${esc(source.excerpt || "")}</blockquote><pre class="search-query">${esc(JSON.stringify(source,null,2))}</pre></details>`).join("");
+          return `<article><h3>${esc(check.claim_id)} &middot; ${esc(verdict)}</h3>${original ? `<p>${esc(original.claim.text)}</p><p>Previously withheld &middot; ${esc(previous || "No prior verdict")}. ${esc(original.withheld_reason)}</p>` : ""}<p>${esc(check.reason)}${uncertainty ? " &middot; " + esc(uncertainty) + " uncertainty" : ""}</p>${check.narrower_statement ? `<p>Narrower statement &middot; ${esc(check.narrower_statement)}</p>` : ""}${original?.excluded_premise_ids.length ? `<p>Excluded premises &middot; ${esc(original.excluded_premise_ids.join(", "))}</p>` : ""}${check.required_premise_ids.length ? `<p>Required premises &middot; ${esc(check.required_premise_ids.join(", "))}</p>` : ""}${sources}</article>`;
         }).join("")}`;
       }
 

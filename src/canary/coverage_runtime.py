@@ -664,6 +664,14 @@ def _extract(raw, kind, work):
     raise ValueError("Response is not a supported paper body")
 
 
+def _fetch_record(work, transport, root):
+    from .coverage_sources import _BorrowedPublicTransport
+    from .source_adapters import Client
+    with httpx.Client(transport=_BorrowedPublicTransport(transport) if transport else None,
+                      timeout=35, trust_env=False, follow_redirects=False) as http:
+        return Client(http, root).fetch(work)
+
+
 def catalog(workspace):
     rows = []
     for path in sorted((Path(workspace) / "download-receipts").glob("*.json")):
@@ -715,10 +723,7 @@ def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extra
                 from .source_adapters import validate_record
                 validate_record(work)
                 if work.get('adapter') in ('clinicaltrials', 'epo', 'osf'):
-                    from .source_adapters import Client
-                    from .coverage_sources import _BorrowedPublicTransport
-                    with httpx.Client(transport=_BorrowedPublicTransport(transport), timeout=35, trust_env=False, follow_redirects=False) as http:
-                        result, timeout_seen = Client(http, Path(root) if root else data_root()).fetch(work)
+                    result, timeout_seen = _fetch_record(work, transport, Path(root) if root else data_root())
                 else:
                     result, timeout_seen = fetch(work, transport)
                 if result is None:
@@ -1258,6 +1263,13 @@ def refresh_committed_progress(workspace, role, model, effort, thread_id, starte
 
 
 CAPACITY_PAUSED = 'capacity_paused'
+
+
+class AuditSessionFailed(RuntimeError):
+    def __init__(self, message, receipt, completed_response):
+        super().__init__(message)
+        self.receipt = receipt
+        self.completed_response = completed_response
 
 
 class ScientificPause(RuntimeError):
@@ -1922,7 +1934,9 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
             # Partial verdicts are preserved for inspection; none is accepted as an audit.
             ended = ("stopped at its time budget" if timed_out else f"exited with code {exit_code}" if exit_code
                      else "ended without a final structured response")
-            raise RuntimeError("Audit session " + ended + "; its intermediate audit is preserved and no verdict was accepted" + detail)
+            completed = result if completion_state["kind"] in ("receipt", "response") and output_path.is_file() else None
+            raise AuditSessionFailed("Audit session " + ended + "; its intermediate audit is preserved and no verdict was accepted" + detail,
+                                     receipt, completed)
         refresh_committed_progress(workspace, profile_role, model, effort, thread_id, started, receipt["seconds"], finished=True,
             codex_home=session.home, execution=receipt if prior else invocation, progress_state=progress_state, previous_usage=previous_usage)
         if role == "research" and result is None:

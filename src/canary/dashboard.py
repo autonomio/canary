@@ -1794,10 +1794,18 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == '/api/connection':
                 from .connection import connection_status
                 self._send(200, connection_status(self.supervisor.auth), headers={'Cache-Control': 'no-store'})
-            elif re.fullmatch(r'/api/rechecks/[^/]+', parsed.path):
+            elif re.fullmatch(r'/api/rechecks/[^/]+(?:/contribution)?', parsed.path):
                 try:
-                    self._send(200, self.supervisor.rechecks.receipt(parsed.path.split('/')[-1]),
-                               headers={'Cache-Control': 'no-store'})
+                    parts = parsed.path.split('/')
+                    receipt = self.supervisor.rechecks.receipt(parts[3])
+                    if len(parts) == 5:
+                        if receipt['status'] != 'complete':
+                            self._send(409, {'error': 'The recheck has no completed contribution.',
+                                             'code': 'recheck_contribution_unavailable'})
+                            return
+                        from .claim_recheck import contribution
+                        receipt = contribution(receipt)
+                    self._send(200, receipt, headers={'Cache-Control': 'no-store'})
                 except KeyError:
                     self._send(404, {'error': 'Unknown claim recheck', 'code': 'unknown_recheck'})
             elif parsed.path == '/api/footprint':
