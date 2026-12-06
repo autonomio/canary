@@ -10,12 +10,13 @@ from zipfile import ZipFile
 
 import jsonschema
 import httpx
+import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from canary import audit_validation, cli, compact_bundle, corrections, coverage_export
 from canary import coverage_runtime as engine, coverage_sources, research_bundle
-from test_corrections import audit_for, prepared
+from test_corrections import ScriptedAudit, ScriptedExecution, audit_for, prepared
 from test_research_bundle import api
 
 
@@ -243,18 +244,29 @@ def test_portable_export_reacquires_each_source_and_exports_only_supported_claim
     assert settled(client, archived.json()['id'])['claims'][0]['verdict'] == 'supported'
 
 
-def test_recheck_keeps_completed_check_when_audit_exits_and_changes_another_source(api, tmp_path, monkeypatch):
+@pytest.mark.parametrize('completed', [True, False], ids=['verified-completion', 'uncommitted-response'])
+def test_recheck_keeps_completed_check_when_audit_exits_and_changes_another_source(api, tmp_path, monkeypatch, completed):
     _, client, _ = api
     _, data = exported(tmp_path / 'full', separate_sources=True)
+    scientific_session = engine.scientific_session
 
-    def incomplete_audit(work, *args, **kwargs):
-        assert kwargs['retain_completed_audit']
+    def finish(session, prompt):
+        work = session.output.parent
         frozen = engine.read(work / 'recheck.json')
         source = frozen['claims'][1]['sources'][0]
         (work / source['verified_files']['text']).write_text('Changed during the session.')
         response = {'checks': [supported('C1', 'W1-p0001'), supported('C2', 'W2-p0001')]}
-        return response, {'exit_code': 1}
+        relative = engine.protocol.verification_output('audit', None)
+        saved = work / relative
+        engine.write(saved, response)
+        if completed:
+            engine.write(session.output, {'file': relative.as_posix(),
+                'sha256': hashlib.sha256(saved.read_bytes()).hexdigest()})
 
+    def incomplete_audit(*args, **kwargs):
+        return scientific_session(*args, **dict(kwargs, execution=ScriptedExecution(1, ())))
+
+    monkeypatch.setattr(ScriptedAudit, 'start', finish)
     monkeypatch.setattr(engine, 'scientific_session', incomplete_audit)
     started = submit(client, data, ['C1', 'C2'])
     assert started.status_code == 202
@@ -262,7 +274,7 @@ def test_recheck_keeps_completed_check_when_audit_exits_and_changes_another_sour
     assert receipt['status'] == 'complete', receipt
     verify_contract(client, 'RecheckReceipt', receipt)
     good, changed = receipt['claims']
-    assert good['verdict'] == 'supported'
+    assert good['verdict'] == ('supported' if completed else 'unassessed')
     assert changed['verdict'] == 'unassessed' and 'protected input' in changed['reason']
     assert changed['sources'][0]['status'] == 'unavailable'
     assert receipt['audit']['exit_code'] == 1

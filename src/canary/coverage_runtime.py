@@ -1451,7 +1451,7 @@ def can_resume_research_output(workspace, failure):
 DIGEST = re.compile(r"\s*([0-9A-Fa-f]{64})(?:[ \t]+\*?[^\s].*)?\s*", re.S)
 
 
-def _accept_completion(completion_path, result_path, output_path, relative, shape, *, validate=True):
+def _accept_completion(completion_path, result_path, output_path, relative, shape, *, validate=True, receipt_only=False):
     """Accept a session's final response into output_path, or say why it cannot be accepted.
 
     The final response is a receipt with exactly two fields: the saved result file and the SHA-256 of its bytes.
@@ -1472,6 +1472,8 @@ def _accept_completion(completion_path, result_path, output_path, relative, shap
     if not isinstance(reply, dict):
         return dict(state, problem="The final response is not a JSON completion receipt")
     if not {"file", "sha256"} & set(reply):
+        if receipt_only:
+            return state
         output_path.write_bytes(raw)
         return dict(state, kind="response", sha256=hashlib.sha256(raw).hexdigest())
     if set(reply) != {"file", "sha256"}:
@@ -1709,13 +1711,15 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
                     if resume_thread_id and attempt_thread_id and attempt_thread_id != resume_thread_id:
                         raise RuntimeError("Research continuation did not preserve its native thread")
                     completion_state = {"kind": None, "sha256": None, "problem": None}
-                    if not exit_code and not session.cancelled.is_set():
+                    if not session.cancelled.is_set() and (not exit_code or (role == "audit" and retain_completed_audit)):
                         if saved_path is not None and saved_path.is_symlink() and completion_path.is_file():
                             completion_state["problem"] = f"{relative} must be a regular file"
                         else:
                             completion_state = _accept_completion(completion_path, native_result_path, output_path,
-                                                                  relative, saved_result_shape or shape, validate=review is None)
-                    if completion_state["problem"] and completion_retry is None and thread_id:
+                                relative, saved_result_shape or shape, validate=review is None, receipt_only=bool(exit_code))
+                    if exit_code and completion_state["kind"] == "receipt":
+                        break
+                    if not exit_code and completion_state["problem"] and completion_retry is None and thread_id:
                         # One receipt retry in the same session, naming the problem; the unverified reply is kept.
                         cleanup = session.archive()
                         rejected = completion_path.read_bytes()
@@ -1925,7 +1929,7 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         else:
             raise RuntimeError("Correction produced no final response; staged files and receipts are preserved" + detail)
         if role == "audit" and (exit_code or timed_out or not output_path.exists()):
-            if retain_completed_audit and completion_state["kind"] in ("receipt", "response") and output_path.is_file():
+            if retain_completed_audit and completion_state["kind"] == "receipt" and output_path.is_file():
                 return result, receipt
             # Partial verdicts are preserved for inspection; none is accepted as an audit.
             ended = ("stopped at its time budget" if timed_out else f"exited with code {exit_code}" if exit_code
