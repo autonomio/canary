@@ -10,7 +10,9 @@ import zipfile
 import os
 import shlex
 import shutil
+import subprocess
 import time
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from typing import BinaryIO, TypedDict
 
@@ -99,8 +101,36 @@ def initialize(workspace, packet):
          'processes.py', 'pdf_capacity.py', 'research_tools.py', 'tools_cli.py', 'runtime_paths.py', 'api_client.py', 'redact.py', 'jsonl.py', 'meta_analysis.py', 'synthesis.py')}}
     lock = resource_root() / 'uv.lock'
     report['engine']['dependency_lock_sha256'] = file_hash(lock) if lock.is_file() else None
+    report['canary_revision'] = canary_revision()
     write_json(workspace / 'compile-report.json', report)
     seal(workspace, state='running')
+
+
+def canary_revision() -> dict | None:
+    """The commit this Canary was installed from, from its install record or the Git checkout that tracks its files,
+    and whether that checkout had uncommitted changes; None when neither names a commit."""
+    try:
+        url = json.loads(distribution('canary').read_text('direct_url.json') or 'null')
+    except PackageNotFoundError:
+        url = None
+    commit = ((url or {}).get('vcs_info') or {}).get('commit_id') if isinstance(url, dict) else None
+    if commit:
+        return {'commit': commit, 'modified': None}
+    source = Path(__file__).resolve().parent
+    try:
+        tracked = subprocess.run(['git', '-C', str(source), 'ls-files', '--error-unmatch', Path(__file__).name],
+                                 capture_output=True, text=True, timeout=10)
+        if tracked.returncode:
+            return None
+        head = subprocess.run(['git', '-C', str(source), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=10)
+        state = subprocess.run(['git', '-C', str(source), 'status', '--porcelain', '--untracked-files=no'],
+                               capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if head.returncode or state.returncode:
+        return None
+    return {'commit': head.stdout.strip(), 'modified': bool(state.stdout.strip())}
+
 
 
 def _artifact_paths(workspace):

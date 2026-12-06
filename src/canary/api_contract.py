@@ -59,6 +59,7 @@ def typed(annotation):
 
 def schemas():
     from . import claim_recheck, corrections
+    revision = {'anyOf':[obj({'commit':S,'modified':{'anyOf':[B,{'type':'null'}]}},['commit','modified']),{'type':'null'}]}
     fixed = lambda value: {'type':'string','const':value}
     retrieval_fields = {'selection':fixed('coverage'),'target_papers':dict(I,minimum=1,default=50),
                         'access':fixed('open_full_text')}
@@ -446,12 +447,15 @@ def schemas():
         'EvaluationList':obj({'evaluations':arr(O)},['evaluations']),
         'Evaluation':obj({'id':S,'version':{'type':'integer'},'recorded_at':S,'freeze':O,'references':arr(O),'scope':O,
                           'configuration':O,'canary_version':{'anyOf':[S,{'type':'null'}]},
+                          'run_revisions':arr(obj({'kind':S,'review':{'anyOf':[S,{'type':'null'}]},'mode':{'anyOf':[S,{'type':'null'}]},
+                                                   'revision':revision},['kind','review','mode','revision'])),
+                          'scorer_revision':revision,
                           'prompt_sha256':arr({'anyOf':[S,{'type':'null'}]}),'screening':arr(O),'comparisons':O,'extraction':{'anyOf':[O,{'type':'null'}]},
                           'disagreements':arr(O),'resolutions':arr(O),'unresolved':arr(O),'outside_reference':arr(O),
-                          'limits':arr(S),'sha256':S,'url':S},
+                          'limits':arr(S),'shown_limits':arr(S),'sha256':S,'url':S},
                          ['id','version','recorded_at','freeze','references','scope','configuration','canary_version','prompt_sha256',
                           'screening','comparisons',
-                          'extraction','disagreements','resolutions','unresolved','outside_reference','limits','sha256','url']),
+                          'extraction','disagreements','resolutions','unresolved','outside_reference','limits','shown_limits','sha256','url']),
         'MethodsAppendix':typed(methods.Appendix),
         'PrismaReport':typed(prisma.Report),
         'ReviewDecision':review_decisions.schema(),

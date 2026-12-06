@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 import zipfile
 
 import httpx
@@ -121,6 +122,7 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
         'The extraction annotations are public from 2024-03-18.',
         'Publication dates show when the answers became public; whether a model saw them in training is unknown.']
     assert results._verified(json.loads((folder / 'results' / f"{saved['id']}.json").read_text()))
+    assert results.shown_limits(saved) == saved['limits'] and results.one_review(saved['scope']) is None
     with pytest.raises(FileExistsError):
         results.record(folder, roots, [{'bundle': screening_run(tmp_path), 'kind': 'screening', 'review': 'Held_2021'},
                                        {'bundle': extraction_run(tmp_path), 'kind': 'extraction'}], now=NOW)
@@ -185,6 +187,11 @@ def test_a_real_difference_is_decided_by_the_frozen_rule_with_differently_named_
                            now=NOW, runner=runner)
     conclusion = saved['comparisons']['Held_2021']['conclusion']
     assert len(asked) == 1 and (conclusion['material'], conclusion['added']) == (True, ['w2'])
+    assert saved['limits'][-1] == 'The comparison of selection modes covers one review, Held_2021.'
+    assert results.shown_limits(saved) == saved['limits']
+    assert [(r['kind'], r['review'], r['mode'], r['revision']) for r in saved['run_revisions']] == [
+        ('screening', 'Held_2021', 'coverage-guided', None), ('screening', 'Held_2021', 'screen-all', None)]
+    assert saved['scorer_revision'] is None or set(saved['scorer_revision']) == {'commit', 'modified'}
     assert conclusion['rule'] == evaluation.CONCLUSION_RULE and conclusion['matcher']['model'] == 'judge-model'
     assert {k: conclusion['syntheses'][0][k] for k in ('counterpart_id', 'paired_by', 'compared_by', 'direction_changed', 'significance_changed')} == {
         'counterpart_id': 'G1', 'paired_by': 'model', 'compared_by': 'estimates', 'direction_changed': True, 'significance_changed': False}
@@ -371,3 +378,51 @@ def test_a_result_scored_on_a_frozen_sample_says_how_the_articles_were_drawn(tmp
     assert saved['extraction']['papers'] == ['pmc1'] and saved['extraction']['reference_records'] == 1
     assert ('Extraction is scored on 1 of the 2 articles in the TEST split, drawn at random with seed '
             f'{SEED} when the evaluation was frozen.') in saved['limits']
+
+
+def test_the_recorded_revision_names_the_checkout_and_whether_it_was_modified(monkeypatch):
+    from canary import research_bundle
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command[3])
+        return SimpleNamespace(returncode=0, stdout='abc123\n' if command[-1] == 'HEAD' else ' M src/canary/prisma.py\n')
+    monkeypatch.setattr(research_bundle, 'distribution', lambda name: SimpleNamespace(read_text=lambda file: None))
+    monkeypatch.setattr(research_bundle.subprocess, 'run', run)
+    assert research_bundle.canary_revision() == {'commit': 'abc123', 'modified': True}
+    assert calls == ['ls-files', 'rev-parse', 'status']
+    monkeypatch.setattr(research_bundle.subprocess, 'run', lambda command, **kwargs: SimpleNamespace(
+        returncode=1 if command[3] == 'ls-files' else 0, stdout='abc123\n'))
+    assert research_bundle.canary_revision() is None
+    monkeypatch.setattr(research_bundle, 'distribution', lambda name: SimpleNamespace(
+        read_text=lambda file: json.dumps({'url': 'https://github.com/autonomio/canary', 'vcs_info': {'vcs': 'git', 'commit_id': 'def456'}})))
+    assert research_bundle.canary_revision() == {'commit': 'def456', 'modified': None}
+    monkeypatch.setattr(research_bundle, 'distribution', lambda name: SimpleNamespace(read_text=lambda file: None))
+    monkeypatch.setattr(research_bundle.subprocess, 'run', lambda command, **kwargs: SimpleNamespace(returncode=128, stdout=''))
+    assert research_bundle.canary_revision() is None
+
+
+def test_a_result_names_the_revision_each_run_started_from_apart_from_the_scoring_revision(tmp_path, frozen, monkeypatch):
+    folder, roots = frozen
+    started = {'commit': 'a' * 40, 'modified': False}
+    bundle = screening_run(tmp_path)
+    report = json.loads((bundle / 'compile-report.json').read_text())
+    (bundle / 'compile-report.json').write_text(json.dumps(dict(report, canary_revision=started)))
+    monkeypatch.setattr(results, 'canary_revision', lambda: {'commit': 'b' * 40, 'modified': True})
+    saved = results.record(folder, roots, [{'bundle': bundle, 'kind': 'screening', 'review': 'Held_2021'}], now=NOW)
+    assert saved['run_revisions'] == [{'kind': 'screening', 'review': 'Held_2021', 'mode': 'coverage-guided', 'revision': started}]
+    assert saved['scorer_revision'] == {'commit': 'b' * 40, 'modified': True}
+    assert results.summary(saved)['run_revisions'] == saved['run_revisions']
+    jsonschema.validate(dict(saved, url='https://example.org', shown_limits=[]), api_contract.schemas()['Evaluation'])
+
+
+def test_the_revision_a_run_started_from_survives_compaction(tmp_path):
+    from canary import compact_bundle
+    from test_compact_bundle import prepared
+    prepared(tmp_path)
+    recorded = json.loads((tmp_path / 'compile-report.json').read_text())['canary_revision']
+    assert recorded == results.run_revision(tmp_path)
+    assert recorded is None or set(recorded) == {'commit', 'modified'}
+    compact_bundle.retain(tmp_path)
+    assert not (tmp_path / 'compile-report.json').exists()
+    assert results.run_revision(tmp_path) == recorded

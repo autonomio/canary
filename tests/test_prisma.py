@@ -212,6 +212,14 @@ def test_search_strategy_distinguishes_plans_from_attempts():
         'q/1 · Planned (no recorded attempt) · 0 pages\nfirst', 'q2 · Attempted · 0 pages · HTTP 429\nsecond',
         'q3 · Started · 2 pages · HTTP 429\nthird', 'q4 · Completed · 1 page\nfourth']
     assert element['passages'][0]['evidence'] == ['/coverage/search_progress/queries/q~11']
+    queries['q~5'] = {'search': 'fifth', 'pages': 1, 'complete': True}
+    report = prisma.report(view, {'entries': [], 'last_entry': 'initial'})
+    cited = [e for p in next(row for row in report['items'] if row['id'] == '7')['elements'][0]['passages'] for e in p['evidence']]
+    assert '/coverage/search_progress/queries/q~05' in cited
+    assert report['links']['unresolved'] == [] and report['links']['resolved'] == report['links']['checked'] >= 5
+    del queries['q/1']
+    assert [link['evidence'] for link in prisma.links(dict(report), view, None, [])['unresolved']] == [
+        '/coverage/search_progress/queries/q~11']
 
 
 def test_unused_statistical_methods_do_not_answer_synthesis_rationale():

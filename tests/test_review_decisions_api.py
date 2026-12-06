@@ -26,7 +26,7 @@ def review_client(tmp_path):
 
     def dispatch(request):
         handler = object.__new__(dashboard.Handler)
-        handler.supervisor = SimpleNamespace(registry=registry, root=root)
+        handler.supervisor = SimpleNamespace(registry=registry, root=root, export_cache=None)
         handler.server = SimpleNamespace(server_port=8789)
         handler.path = request.url.raw_path.decode()
         handler.headers = request.headers

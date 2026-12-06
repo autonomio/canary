@@ -49,6 +49,25 @@ class Count(TypedDict):
     evidence: str | None
 
 
+LinkKind = Literal['saved_review', 'methods', 'disclosure', 'checklist_item', 'decision', 'passage', 'external', 'statement']
+
+
+class Link(TypedDict):
+    item: str
+    element: int
+    evidence: str
+    kind: LinkKind
+    resolved: bool | None
+
+
+class LinkCheck(TypedDict):
+    edition: str
+    checked: int
+    resolved: int
+    unresolved: list[Link]
+    unchecked: list[Link]
+
+
 class Report(TypedDict):
     title: Title | None
     availability: list[Availability]
@@ -61,6 +80,7 @@ class Report(TypedDict):
     question: str
     edition: str
     items: list[Item]
+    links: LinkCheck
 
 
 def counts(coverage: dict, known: dict | None = None) -> list[Count]:
@@ -249,8 +269,57 @@ def report(view: dict, edition: dict, appendix: dict | None = None) -> Report:
     result = Report(title=prisma_abstract.title(appendix, view) if appendix is not None else None, availability=prisma_abstract.availability(view, appendix), selection_summary=selection_summary(view),
                     counts=counts(view.get('coverage', {}), known), version=data['version'], citation=data['citation'], license=data['license'], sources=data['sources'],
                 question=view.get('answer', {}).get('question') or 'Research review', edition=edition['last_entry'], items=items)
+    result['links'] = links(result, view, appendix, edition['entries'])
     validate(result)
     return result
+
+
+def _found(value: object, parts: list[str]) -> bool:
+    for part in parts:
+        if isinstance(value, dict) and part in value:
+            value = value[part]
+        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        else:
+            return False
+    return True
+
+
+def links(result: Report, view: dict, appendix: dict | None, entries: list[dict]) -> LinkCheck:
+    """Follow every piece of evidence a populated checklist answer cites to the saved review, its methods appendix,
+    the recorded decisions of the edition the checklist names, or the passages of the saved sources."""
+    decisions = {entry['id'] for entry in entries}
+    items = {item['id'] for item in result['items']}
+    answer = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    passages = {p.get('id') for p in answer.get('passages') or [] if isinstance(p, dict)}
+    disclosed = {d.get('field') for d in (appendix or {}).get('disclosures') or [] if isinstance(d, dict)}
+    found: list[Link] = []
+    for item in result['items']:
+        for number, element in enumerate(item['elements'], 1):
+            for passage in element['passages']:
+                for position, evidence in enumerate(passage['evidence']):
+                    parts = [part.replace('~1', '/').replace('~0', '~') for part in evidence.split('/')[1:]]
+                    if evidence.startswith(('http://', 'https://')):
+                        kind, resolved = 'external', None
+                    elif evidence.startswith('/methods/'):
+                        kind, resolved = 'methods', _found(appendix or {}, parts[1:])
+                    elif evidence.startswith('/disclosures/'):
+                        kind, resolved = 'disclosure', len(parts) == 2 and parts[1] in disclosed
+                    elif evidence.startswith('/'):
+                        kind, resolved = 'saved_review', _found(view, parts)
+                    elif evidence in items:
+                        kind, resolved = 'checklist_item', True
+                    elif evidence in decisions or (passage['supplier'] == 'author' and position == 0):
+                        kind, resolved = 'decision', evidence in decisions
+                    elif passage['supplier'] == 'author':
+                        kind, resolved = 'statement', None
+                    else:
+                        kind, resolved = 'passage', evidence in passages
+                    found.append(Link(item=item['id'], element=number, evidence=evidence, kind=kind, resolved=resolved))
+    return LinkCheck(edition=result['edition'], checked=sum(link['resolved'] is not None for link in found),
+                     resolved=sum(link['resolved'] is True for link in found),
+                     unresolved=[link for link in found if link['resolved'] is False],
+                     unchecked=[link for link in found if link['resolved'] is None])
 
 
 def _declarations(entries: list[dict]) -> dict[str, list[tuple[str, Passage]]]:
@@ -309,6 +378,15 @@ def html(result: Report, entries: list[dict] | None = None, assessed: dict | Non
             lines.append('<p>Unfinished work</p><ul>' + ''.join('<li>' + escape(line) + '</li>' for line in draft['unfinished']) + '</ul>')
     lines.extend(['<h2>Abstract</h2>', '<p>Counts recorded by the run</p>',
                   '<p>' + ' · '.join(escape(count_text(c)) for c in result['counts']) + '</p>'])
+    check = result['links']
+    lines.append('<h2>Citations</h2><p>' + escape(f"{check['resolved']} of {check['checked']} citations resolve against edition "
+                                                   f"{check['edition']}.") + '</p>')
+    for title, rows in (('Citations that do not resolve', check['unresolved']),
+                        ('Citations outside the saved review, not checked', check['unchecked'])):
+        if rows:
+            lines.append('<p>' + escape(title) + '</p><ul>' + ''.join(
+                '<li>' + escape(f"{r['item']}, element {r['element']} · {r['kind'].replace('_', ' ')} · {r['evidence']}") + '</li>'
+                for r in rows) + '</ul>')
     lines.append('<h2>Materials and what the bundle keeps</h2><dl>')
     for row in result['availability']:
         lines.append('<dt>' + escape(row['label']) + '</dt><dd>' + '<br>'.join(escape(line) for line in row['text'].split('\n')) + '</dd>')

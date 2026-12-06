@@ -480,6 +480,16 @@ the same checklist as JSON. The corresponding agent action is
 save the linked HTML report. The saved file includes the cited reviewer decisions and their evidence so readers can follow the links offline. Both views are generated from the saved review
 and its latest decision edition.
 
+The checklist's `links` field follows every piece of evidence a populated answer cites, in the main
+and abstract checklists, against the edition named in `edition`. A path resolves into the saved
+research view, a `/methods/` path into the methods appendix and a `/disclosures/` path to a
+disclosure; an entry ID resolves to a decision in that edition, an item ID to a checklist item and a
+passage ID to a passage of the saved sources. `checked` and `resolved` count them, `unresolved`
+lists each one that does not resolve with its item, element and kind, and `unchecked` lists public
+links and authors' statements, which lie outside the saved review. The dashboard and the HTML report
+show the same counts and lists. Each new decision makes a new edition, and the check runs against it
+when the checklist is next read.
+
 Use an accepted review decision to supply an author’s answer. In `decision`,
 use a subject ID of the form `prisma:24a:1` for the first essential element of
 item 24a. Abstract subjects use the same convention, such as

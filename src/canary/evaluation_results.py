@@ -11,6 +11,7 @@ from .evaluation import read_freeze
 from .evaluation_extraction import papers_read, run_results, score as extraction_score
 from .evaluation_screening import MODES, changed_syntheses, compare, needs_model, run_record, score as screening_score
 from .methods_automation import sessions
+from .research_bundle import canary_revision
 from .research_spec import digest
 
 RESULTS = 'results'
@@ -25,6 +26,34 @@ def _package() -> str | None:
         return installed('canary')
     except PackageNotFoundError:
         return None
+
+
+def run_revision(bundle: str | Path) -> dict | None:
+    """The Canary revision a run recorded when its research started, kept through compaction; None when it recorded none."""
+    bundle = Path(bundle)
+    if (bundle / 'compile-report.json').is_file():
+        report = json.loads((bundle / 'compile-report.json').read_text(encoding='utf-8'))
+        found = report.get('canary_revision') if isinstance(report, dict) else None
+    elif compact_bundle.exists(bundle):
+        found = compact_bundle.evaluation_input(bundle, 'canary_revision')
+    else:
+        found = None
+    return found if isinstance(found, dict) and isinstance(found.get('commit'), str) else None
+
+
+def one_review(scope: dict) -> str | None:
+    """The limit a comparison of selection modes on a single review carries, from the scope a result records."""
+    reviews, modes = scope.get('reviews') or [], scope.get('modes') or []
+    if len(reviews) == 1 and set(MODES) <= set(modes):
+        return f'The comparison of selection modes covers one review, {reviews[0]}.'
+    return None
+
+
+def shown_limits(result: dict) -> list[str]:
+    """A result's recorded limits, with the single-review limit its scope implies when the result does not state it."""
+    recorded = list(result.get('limits') or [])
+    derived = one_review(result.get('scope') or {})
+    return recorded if derived is None or derived in recorded else [*recorded, derived]
 
 
 def configuration_from(recorded: dict, report: object) -> dict:
@@ -74,7 +103,7 @@ def inputs(bundle: str | Path) -> dict:
         return {'configuration': found, 'prompt_sha256': prompt}
     return {'version': 1, 'screening': kept(run_record, 'candidates.jsonl', 'paper-selection.json'),
             'extraction': kept(run_results, 'answer.json'), 'papers_read': kept(papers_read, 'paper-selection.json'),
-            'research': kept(research, 'compile-report.json')}
+            'research': kept(research, 'compile-report.json'), 'canary_revision': run_revision(bundle)}
 
 
 def _limits(record: dict, screening: list[dict], comparisons: dict, extraction: dict | None) -> list[str]:
@@ -109,6 +138,9 @@ def _limits(record: dict, screening: list[dict], comparisons: dict, extraction: 
     if extraction.get('answers_public_since'):
         found.append(f"The extraction annotations are public from {extraction['answers_public_since']}.")
     found.append('Publication dates show when the answers became public; whether a model saw them in training is unknown.')
+    single = one_review({'reviews': sorted(comparisons), 'modes': sorted({m for c in comparisons.values() for m in (c.get('modes') or {})})})
+    if single:
+        found.append(single)
     return found
 
 
@@ -132,6 +164,9 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
     if not runs:
         raise ValueError('No runs to score')
     tested, prompts, screening, extraction = None, [], [], None
+    revisions = [{'kind': run['kind'], 'review': run.get('review'),
+                  'mode': run.get('mode', 'coverage-guided') if run['kind'] == 'screening' else None,
+                  'revision': run_revision(run['bundle'])} for run in runs]
     pairs = [(run.get('review'), run.get('mode', 'coverage-guided')) for run in runs if run['kind'] == 'screening']
     if len(pairs) != len(set(pairs)):
         raise ValueError('Each review is scored once per selection mode; record further runs separately')
@@ -173,7 +208,8 @@ def record(folder: str | Path, roots: dict[str, str | Path], runs: list[dict], *
                         'modes': sorted({s['mode'] for s in screening}), 'extraction_split': frozen['extraction_split'] if extraction else None,
                         'extraction_sample': {k: v for k, v in frozen['extraction_sample'].items() if k != 'papers'}
                         if extraction and frozen.get('extraction_sample') else None},
-              'configuration': tested, 'canary_version': _package(), 'prompt_sha256': prompts,
+              'configuration': tested, 'canary_version': _package(), 'run_revisions': revisions, 'scorer_revision': canary_revision(),
+              'prompt_sha256': prompts,
               'screening': screening, 'comparisons': comparisons, 'extraction': extraction,
               'disagreements': disagreements, 'resolutions': [], 'unresolved': unresolved,
               'outside_reference': [{'review': s['review'], 'mode': s['mode'], 'retained': s['outside_reference']['retained']} for s in screening],
@@ -204,7 +240,7 @@ def published() -> list[dict]:
                 value = json.loads(item.read_text(encoding='utf-8'))
                 if not _verified(value):
                     raise ValueError(f'Evaluation result {item.name} does not match its identifier')
-                found.append(dict(value, url=PUBLISHED.format(id=value['id'])))
+                found.append(dict(value, url=PUBLISHED.format(id=value['id']), shown_limits=shown_limits(value)))
     return found
 
 
@@ -218,7 +254,9 @@ def summary(result: dict) -> dict:
             'configuration': result['configuration'], 'references': result['references'], 'screening': screening,
             'extraction': {'matched': extraction['results']['matched'],
                            'fields': {n: {k: f[k] for k in ('agree', 'wrong', 'missing', 'reference_empty')} for n, f in extraction['fields'].items()}}
-            if extraction else None, 'limits': result['limits']}
+            if extraction else None, 'limits': result['limits'], 'shown_limits': shown_limits(result),
+            'canary_version': result.get('canary_version'), 'run_revisions': result.get('run_revisions'),
+            'scorer_revision': result.get('scorer_revision')}
 
 
 def citation(configuration: dict, results: list[dict] | None = None) -> dict:
