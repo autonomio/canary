@@ -377,19 +377,16 @@ def run(path, claim_ids, directory, execution, save, root):
             # individually below so one malformed check cannot erase its siblings.
             raw, native = engine.scientific_session(workspace, 'audit', protocol.AUDIT_MODEL,
                 protocol.AUDIT_EFFORT, PROMPT, SHAPE, execution=execution,
-                run_key=directory.name, review=lambda _: None, network=False)
+                run_key=directory.name, review=lambda _: None, network=False, retain_completed_audit=True)
         except (RuntimeError, ValueError, OSError) as error:
             process_note = f'The independent audit could not complete ({type(error).__name__}).'
-            if isinstance(error, engine.AuditSessionFailed):
-                native, raw = error.receipt, error.completed_response
-                if native.get('exit_code'):
-                    process_note = f"The independent audit exited with code {native['exit_code']}."
-            else:
-                try:
-                    saved = engine.read(workspace / 'audit-receipt.json', {})
-                    native = saved if isinstance(saved, dict) else {}
-                except (OSError, ValueError):
-                    pass
+            try:
+                saved = engine.read(workspace / 'audit-receipt.json', {})
+                native = saved if isinstance(saved, dict) else {}
+            except (OSError, ValueError):
+                pass
+        if native.get('exit_code'):
+            process_note = f"The independent audit exited with code {native['exit_code']}."
         changed = changed_inputs(workspace, protected)
         altered = changed_subjects(workspace, frozen) if 'recheck.json' in changed else set()
         checks = defaultdict(list)

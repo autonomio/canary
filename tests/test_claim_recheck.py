@@ -248,11 +248,12 @@ def test_recheck_keeps_completed_check_when_audit_exits_and_changes_another_sour
     _, data = exported(tmp_path / 'full', separate_sources=True)
 
     def incomplete_audit(work, *args, **kwargs):
+        assert kwargs['retain_completed_audit']
         frozen = engine.read(work / 'recheck.json')
         source = frozen['claims'][1]['sources'][0]
         (work / source['verified_files']['text']).write_text('Changed during the session.')
         response = {'checks': [supported('C1', 'W1-p0001'), supported('C2', 'W2-p0001')]}
-        raise engine.AuditSessionFailed('Synthetic nonzero exit', {'exit_code': 1}, response)
+        return response, {'exit_code': 1}
 
     monkeypatch.setattr(engine, 'scientific_session', incomplete_audit)
     started = submit(client, data, ['C1', 'C2'])

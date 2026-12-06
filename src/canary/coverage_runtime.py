@@ -1265,13 +1265,6 @@ def refresh_committed_progress(workspace, role, model, effort, thread_id, starte
 CAPACITY_PAUSED = 'capacity_paused'
 
 
-class AuditSessionFailed(RuntimeError):
-    def __init__(self, message, receipt, completed_response):
-        super().__init__(message)
-        self.receipt = receipt
-        self.completed_response = completed_response
-
-
 class ScientificPause(RuntimeError):
     def __init__(self, receipt, message):
         self.receipt = receipt
@@ -1288,7 +1281,7 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
                        execution=None, run_key=None, execution_environment=None, round_index=None,
                        resume_thread_id=None, expected_backend=None, resume_archived=True, review=None,
                        correction_seconds=DEFAULT_CORRECTION_SECONDS, capacity_resume=None, continuation_receipt=None,
-                       saved_result_shape=None, network=True):
+                       saved_result_shape=None, network=True, retain_completed_audit=False):
     """review(response) names why a typed final response cannot be accepted, or returns None.
     A named problem returns the response to the same session once (response_retry)."""
     if execution is None:
@@ -1331,7 +1324,8 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
             executable=executable, audit_timeout=audit_timeout, execution=execution, run_key=run_key, environment=execution_environment,
             round_index=round_index, resume_thread_id=resume_thread_id, expected_backend=expected_backend,
             resume_archived=resume_archived, review=review, correction=correction, prior=prior,
-            continuation_receipt=continuation_receipt, saved_result_shape=saved_result_shape, network=network)
+            continuation_receipt=continuation_receipt, saved_result_shape=saved_result_shape, network=network,
+            retain_completed_audit=retain_completed_audit)
 
 
 UNCITED_SUMMARY = "had an executive summary paragraph without claim IDs"
@@ -1529,7 +1523,7 @@ def _raise_correction_stop(workspace, role, status):
 def _scientific_session(workspace, role, model, effort, prompt, shape, *, executable,
                         audit_timeout, execution, run_key, environment, round_index, resume_thread_id, expected_backend, resume_archived,
                         review=None, correction=None, prior=None, continuation_receipt=None,
-                        saved_result_shape=None, network=True):
+                        saved_result_shape=None, network=True, retain_completed_audit=False):
     prior = prior or {}
     network_options = {} if network else {"network": False}
     session = None
@@ -1931,12 +1925,12 @@ def _scientific_session(workspace, role, model, effort, prompt, shape, *, execut
         else:
             raise RuntimeError("Correction produced no final response; staged files and receipts are preserved" + detail)
         if role == "audit" and (exit_code or timed_out or not output_path.exists()):
+            if retain_completed_audit and completion_state["kind"] in ("receipt", "response") and output_path.is_file():
+                return result, receipt
             # Partial verdicts are preserved for inspection; none is accepted as an audit.
             ended = ("stopped at its time budget" if timed_out else f"exited with code {exit_code}" if exit_code
                      else "ended without a final structured response")
-            completed = result if completion_state["kind"] in ("receipt", "response") and output_path.is_file() else None
-            raise AuditSessionFailed("Audit session " + ended + "; its intermediate audit is preserved and no verdict was accepted" + detail,
-                                     receipt, completed)
+            raise RuntimeError("Audit session " + ended + "; its intermediate audit is preserved and no verdict was accepted" + detail)
         refresh_committed_progress(workspace, profile_role, model, effort, thread_id, started, receipt["seconds"], finished=True,
             codex_home=session.home, execution=receipt if prior else invocation, progress_state=progress_state, previous_usage=previous_usage)
         if role == "research" and result is None:
