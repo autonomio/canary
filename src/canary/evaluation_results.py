@@ -38,6 +38,10 @@ def _revision() -> dict | None:
         return {'commit': commit, 'modified': None}
     source = Path(__file__).resolve().parent
     try:
+        tracked = subprocess.run(['git', '-C', str(source), 'ls-files', '--error-unmatch', Path(__file__).name],
+                                 capture_output=True, text=True, timeout=10)
+        if tracked.returncode:
+            return None
         head = subprocess.run(['git', '-C', str(source), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=10)
         state = subprocess.run(['git', '-C', str(source), 'status', '--porcelain', '--untracked-files=no'],
                                capture_output=True, text=True, timeout=10)

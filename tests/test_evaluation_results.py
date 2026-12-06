@@ -382,11 +382,15 @@ def test_the_recorded_revision_names_the_checkout_and_whether_it_was_modified(mo
     calls = []
 
     def run(command, **kwargs):
-        calls.append(command[-1])
+        calls.append(command[3])
         return SimpleNamespace(returncode=0, stdout='abc123\n' if command[-1] == 'HEAD' else ' M src/canary/prisma.py\n')
     monkeypatch.setattr(results, 'distribution', lambda name: SimpleNamespace(read_text=lambda file: None))
     monkeypatch.setattr(results.subprocess, 'run', run)
     assert results._revision() == {'commit': 'abc123', 'modified': True}
+    assert calls == ['ls-files', 'rev-parse', 'status']
+    monkeypatch.setattr(results.subprocess, 'run', lambda command, **kwargs: SimpleNamespace(
+        returncode=1 if command[3] == 'ls-files' else 0, stdout='abc123\n'))
+    assert results._revision() is None
     monkeypatch.setattr(results, 'distribution', lambda name: SimpleNamespace(
         read_text=lambda file: json.dumps({'url': 'https://github.com/autonomio/canary', 'vcs_info': {'vcs': 'git', 'commit_id': 'def456'}})))
     assert results._revision() == {'commit': 'def456', 'modified': None}
