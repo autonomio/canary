@@ -245,7 +245,9 @@ def effect_measures(view: dict) -> dict[str, Answer]:
             evidence.append(f'/answer/syntheses/{index}')
     if not syntheses:
         lines.append('No synthesis was recorded, so no effect measure used in one can be given.')
-    status = 'complete' if syntheses and used == len(syntheses) else 'partial'
+    measured = {_text(synthesis.get('outcome')) for _, synthesis in syntheses if _said(synthesis.get('effect_measure'))}
+    defined = all(_said(outcome.get('effect_measure')) or outcome['name'] in measured for _, outcome in planned)
+    status = 'complete' if syntheses and used == len(syntheses) and defined else 'partial'
     return {'12:1': (status, [_passage('\n'.join(lines), *evidence)])}
 
 
@@ -322,10 +324,14 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
         found = _per_synthesis(field, syntheses, read, missing)
         if found:
             answers[key] = found
-    if '13c:1' in answers and _rows(graph.get('study_results')):
-        status, passages = answers['13c:1']
-        passages[0]['text'] += '\nCanary also lists every result in its study table, with the passage each value came from.'
-        passages[0]['evidence'].append('/answer/study_results')
+    if '13c:1' in answers:
+        shown = answers['13c:1'][1][0]
+        answers['13c:2'] = ('partial', [_passage(shown['text'] + '\nEach synthesis records one display; the record does not '
+                                                 'separate graphical from tabular display. Canary draws no plot of its own.',
+                                                 *shown['evidence'])])
+        if _rows(graph.get('study_results')):
+            shown['text'] += '\nCanary also lists every result in its study table, with the passage each value came from.'
+            shown['evidence'].append('/answer/study_results')
     in_words = [(i, s) for i, s in syntheses if _dict(s.get('method')).get('kind') in ('swim', 'narrative')]
 
     def summary(synthesis):
@@ -588,7 +594,7 @@ NO_SYNTHESIS = 'The saved review records no synthesis.'
 NO_RESULT = 'The saved review records no study result.'
 ABSENT = {'10b:1': (False, 'The saved review records no study table and its protocol names no other variables.'),
           '12:1': (False, 'The saved review records no outcome definition and no synthesis.'),
-          '13a:1': (False, NO_SYNTHESIS), '13b:1': (False, NO_SYNTHESIS), '13c:1': (False, NO_SYNTHESIS),
+          '13a:1': (False, NO_SYNTHESIS), '13b:1': (False, NO_SYNTHESIS), '13c:1': (False, NO_SYNTHESIS), '13c:2': (False, NO_SYNTHESIS),
           '13d:11': (False, NO_SYNTHESIS), '20a:1': (False, NO_SYNTHESIS), '20a:2': (False, NO_SYNTHESIS),
           '20b:6': (False, NO_SYNTHESIS), '17:1': (False, 'The saved review records no included study.'),
           '19:2': (False, NO_RESULT), '19:4': (False, NO_RESULT), '19:5': (False, NO_RESULT),

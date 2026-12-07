@@ -188,6 +188,10 @@ def test_each_outcome_gives_its_planned_effect_measure_and_each_synthesis_the_on
     assert found['12:1']['passages'][0]['evidence'] == ['/answer/protocol_outcomes/1', '/answer/protocol_outcomes/2',
                                                         '/answer/syntheses/0/effect_measure', '/answer/syntheses/1/effect_measure']
     assert [link for link in report['links']['unresolved'] if link['item'] == '12'] == []
+    assert found['12:1']['status'] == 'complete'
+    outcomes.append({'name': 'Attendance', 'effect_measure': None, 'protocol_version_number': 1})
+    assert prisma_records.effect_measures(view)['12:1'][0] == 'partial'
+    outcomes.pop()
     syntheses[1]['effect_measure'] = None
     assert prisma_records.effect_measures(view)['12:1'][0] == 'partial'
     alone = prisma_records.effect_measures({'answer': {'protocol_outcomes': outcomes[:1]}})['12:1']
@@ -660,3 +664,14 @@ def test_punctuation_alone_is_not_a_recorded_value_and_a_zero_estimate_or_bound_
                                                     '0 (95% interval -1.2 to 0).',
                                             'evidence': ['/answer/syntheses/1/statistics'], 'supplier': 'run'}])
     assert found['20b:3'][1][0]['text'] == "Y2 · Grades, computed in the review, fixed-effect, inverse-variance: Cochran's Q 0, I² 0."
+
+
+def test_the_graphical_display_is_answered_from_the_recorded_display_and_stays_partial():
+    found = prisma_records.synthesis_methods(syntheses())
+    assert found['13c:2'][0] == 'partial'
+    assert found['13c:2'][1][0]['text'].splitlines() == [
+        'Y1 · Recall: A table of each study result.', 'Y2 · Grades: A forest plot.',
+        'Each synthesis records one display; the record does not separate graphical from tabular display. '
+        'Canary draws no plot of its own.']
+    assert found['13c:2'][1][0]['evidence'] == ['/answer/syntheses/0/display', '/answer/syntheses/1/display']
+    assert 'study table' not in found['13c:2'][1][0]['text'] and 'study table' in found['13c:1'][1][0]['text']
