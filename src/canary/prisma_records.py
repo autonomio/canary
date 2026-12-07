@@ -390,7 +390,77 @@ def record_flow(appendix: dict | None) -> dict[str, Answer]:
     return answers
 
 
+REPORT_KINDS = {'registration': 'registration', 'protocol': 'protocol', 'interim': 'interim report', 'primary': 'primary report',
+                'follow_up': 'follow-up report', 'secondary_analysis': 'secondary analysis', 'other': 'other report'}
+VALUES = ('estimate', 'precision')
+
+
+def _status(found: int, total: int) -> str:
+    return 'complete' if found == total else 'partial' if found else 'missing'
+
+
+def _result_name(result: dict) -> str:
+    outcome = result.get('outcome') if isinstance(result.get('outcome'), dict) else {}
+    named = _text(outcome.get('name')) or _text(result.get('outcome'))
+    return ' · '.join(filter(None, [_text(result.get('id')) or 'Unnamed result', _text(result.get('study_id')), named]))
+
+
+def studies_and_results(view: dict) -> dict[str, Answer]:
+    """Items 17:1 and 19: each included study's citation, and each result's estimate, precision, source and any computed value."""
+    graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    answers: dict[str, Answer] = {}
+    studies = _rows(graph.get('studies'))
+    if studies:
+        cited = [(s, _text(s.get('citation'))) for s in studies]
+        answers['17:1'] = (_status(sum(c is not None for _, c in cited), len(cited)), [_passage('\n'.join(
+            f"{_text(s.get('id')) or 'Unnamed study'}: {c or 'no citation recorded'}" for s, c in cited), '/answer/studies')])
+    results = list(enumerate(_rows(graph.get('study_results'))))
+    if not results:
+        return answers
+    lines, evidence, complete = [], [], 0
+    for index, result in results:
+        found = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        values = {key: _said(found.get(key)) for key in VALUES}
+        complete += all(values.values())
+        lines.append(f"{_result_name(result)}: estimate {values['estimate'] or 'not recorded'}; "
+                     f"precision {values['precision'] or 'not recorded'}.")
+        evidence.extend(f'/answer/study_results/{index}/outcome_result/{key}' for key in VALUES if values[key])
+    answers['19:2'] = (_status(complete, len(results)), [_passage('\n'.join(lines), *(evidence or ['/answer/study_results']))])
+    kinds = {r.get('reference_id'): r.get('kind') for s in studies for r in _rows(s.get('reports'))}
+    lines, sourced = [], 0
+    for index, result in results:
+        references = [str(r) for r in result.get('reference_ids') or [] if r] if isinstance(result.get('reference_ids'), list) else []
+        if not references and _text(result.get('source_id')):
+            references = [result['source_id']]
+        described = ', '.join(f"{r} ({REPORT_KINDS.get(kinds.get(r), 'report')})" for r in references)
+        secondary = result.get('result_type') == 'secondary_report'
+        if secondary and not described:
+            described = _said(result.get('version_or_cohort_note')) or ''
+        sourced += bool(described)
+        lead = 'taken from another publication: ' if secondary else 'from '
+        lines.append(f"{_result_name(result)}: " + (lead + described if described else 'no source recorded') + '.')
+    answers['19:4'] = (_status(sourced, len(results)), [_passage('\n'.join(lines), '/answer/study_results')])
+    computed, evidence, explained = [], [], 0
+    for index, result in results:
+        found = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        places = [(key, found.get(key)) for key in VALUES]
+        places += [(f'groups/{g}/{key}', group.get(key)) for g, group in enumerate(_rows(found.get('groups'))) for key in ('value', 'denominator')]
+        for key, value in places:
+            if isinstance(value, dict) and value.get('origin') == 'calculated':
+                calculation = value.get('calculation') if isinstance(value.get('calculation'), dict) else {}
+                formula = _said(calculation.get('formula'))
+                explained += formula is not None
+                computed.append(f"{_result_name(result)}, {key.replace('/', ' ')}: {_said(value) or 'value'}"
+                                + (f', computed as {formula}.' if formula else ', computed by a method not recorded.'))
+                evidence.append(f'/answer/study_results/{index}/outcome_result/{key}')
+    answers['19:5'] = (('complete' if explained == len(computed) else 'partial') if computed else 'complete',
+                       [_passage('\n'.join(computed) if computed else 'Every recorded value is reported by its source; none was computed.',
+                                 *(evidence or ['/answer/study_results']))])
+    return answers
+
+
 def answers(view: dict, appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
     """Every checklist answer Canary can give from its own records and the review's decision history."""
     return {**searches(view, appendix), **selection(appendix, entries), **variables(view), **effect_measures(view),
-            **synthesis_methods(view), **record_flow(appendix)}
+            **synthesis_methods(view), **record_flow(appendix),
+            **studies_and_results(view)}

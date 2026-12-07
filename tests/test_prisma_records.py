@@ -291,3 +291,61 @@ def test_an_unknown_count_or_disagreeing_stages_leave_the_flow_partial_and_no_ex
     found = prisma_records.record_flow(appendix)
     assert found['16a:1'][0] == 'partial' and found['16a:1'][1][0]['evidence'] == ['/methods/flow/table', '/methods/flow/differences']
     assert prisma_records.record_flow(None) == {} and prisma_records.record_flow({}) == {}
+
+
+def reported(text):
+    return {'value': text, 'paragraph_ids': [], 'origin': 'reported'} if text else None
+
+
+def result(identifier, study, estimate=None, precision=None, **changes):
+    value = reported
+    return dict({'id': identifier, 'study_id': study, 'outcome': {'name': 'Recall'}, 'reference_ids': ['W1'], 'result_type': 'measured',
+                 'outcome_result': {'estimate': value(estimate), 'precision': value(precision), 'groups': []}}, **changes)
+
+
+def test_each_study_is_cited_and_each_result_gives_its_estimate_precision_source_and_any_computed_value():
+    computed = {'value': '0.4', 'paragraph_ids': [], 'origin': 'calculated',
+                'calculation': {'inputs': [], 'formula': '(m1 - m2) / sd', 'assumptions': []}}
+    group = {'group_id': 'G1', 'value': {'value': '12', 'origin': 'calculated', 'calculation': None}, 'denominator': None}
+    view = {'answer': {'studies': [{'id': 'S1', 'citation': 'Lee A (2020).', 'reports': [{'reference_id': 'W1', 'kind': 'primary'}]},
+                                   {'id': 'S2', 'citation': None}],
+                       'study_results': [result('R1', 'S1', 'MD 2.1', '95% CI 0.4 to 3.8'), result('R2', 'S2', 'MD 1.0'),
+                                         result('R3', 'S2', reference_ids=[], result_type='secondary_report',
+                                                version_or_cohort_note='From Kim 2024, Figure 2.'),
+                                         dict(result('R4', 'S1', precision='SE 0.2'),
+                                              outcome_result={'estimate': computed, 'precision': None, 'groups': [group]}),
+                                         'malformed']}}
+    report, found = answered(view, {})
+    text = {key: found[key]['passages'][0]['text'] for key in ('17:1', '19:2', '19:4', '19:5')}
+    assert (found['17:1']['status'], text['17:1']) == ('partial', 'S1: Lee A (2020).\nS2: no citation recorded')
+    assert found['19:2']['status'] == 'partial'
+    assert text['19:2'].splitlines()[:2] == ['R1 · S1 · Recall: estimate MD 2.1; precision 95% CI 0.4 to 3.8.',
+                                             'R2 · S2 · Recall: estimate MD 1.0; precision not recorded.']
+    assert found['19:4']['status'] == 'complete'
+    assert text['19:4'].splitlines()[:3] == ['R1 · S1 · Recall: from W1 (primary report).', 'R2 · S2 · Recall: from W1 (primary report).',
+                                             'R3 · S2 · Recall: taken from another publication: From Kim 2024, Figure 2.']
+    assert found['19:5']['status'] == 'partial'
+    assert text['19:5'].splitlines() == ['R4 · S1 · Recall, estimate: 0.4, computed as (m1 - m2) / sd.',
+                                         'R4 · S1 · Recall, groups 0 value: 12, computed by a method not recorded.']
+    assert found['19:5']['passages'][0]['evidence'] == ['/answer/study_results/3/outcome_result/estimate',
+                                                        '/answer/study_results/3/outcome_result/groups/0/value']
+    assert [link for link in report['links']['unresolved'] if link['item'] in ('17', '19')] == []
+
+
+def test_results_reported_directly_say_so_and_a_review_without_results_gets_no_result_answers():
+    found = prisma_records.studies_and_results({'answer': {'study_results': [result('R1', 'S1', 'MD 2', 'SE 1')]}})
+    assert found['19:5'] == ('complete', [{'text': 'Every recorded value is reported by its source; none was computed.',
+                                           'evidence': ['/answer/study_results'], 'supplier': 'run'}])
+    assert found['19:2'][0] == 'complete' and '17:1' not in found
+    assert prisma_records.studies_and_results({}) == {}
+
+
+def test_the_pilot_review_names_its_forest_plots_as_the_source_of_each_result(tmp_path):
+    import romyasamit_review as fixture
+    from canary.dashboard import research_bundle
+    fixture.build(tmp_path)
+    found = prisma_records.studies_and_results(research_bundle(tmp_path))
+    assert found['19:4'][0] == 'complete'
+    lines = found['19:4'][1][0]['text'].splitlines()
+    assert len(lines) == 9 and all('taken from another publication: From Romyasamit et al. 2026' in line and 'Figure' in line
+                                   for line in lines)
