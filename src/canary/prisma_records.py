@@ -167,7 +167,7 @@ def selection(appendix: dict | None, entries: Sequence[dict] = ()) -> dict[str, 
         answers['8:5'] = ('complete' if named and tested else 'partial', [_passage('\n'.join(text), *evidence)])
         text = ['The same language model collected the data: ' + decided[0], *setting,
                 'Canary prompts the model with the template above; it does not train it.', *tested]
-        answers['9:3'] = ('complete' if tested else 'partial', [_passage('\n'.join(text), path)])
+        answers['9:3'] = ('complete' if named and tested else 'partial', [_passage('\n'.join(text), path)])
     return answers
 
 

@@ -625,13 +625,15 @@ assert.equal(overviewCounts(undefined), "0 claims · 0 evidence items · 0 passa
 ''')
 
 
-def test_the_model_s_screening_answer_is_complete_only_with_its_tool_version_and_model():
+def test_the_model_s_screening_and_extraction_answers_are_complete_only_with_its_tool_version_and_model():
     research = dict(RESEARCH, text=RESEARCH['text'].replace('Version: codex-cli 0.164.0\n', ''))
     found = prisma_records.selection(automated(roles(), research=research))
-    assert found['8:5'][0] == 'partial' and prisma_records.selection(automated(roles()))['8:5'][0] == 'complete'
+    named = prisma_records.selection(automated(roles()))
+    assert found['8:5'][0] == found['9:3'][0] == 'partial' and named['8:5'][0] == named['9:3'][0] == 'complete'
     for line in ('Tool: Codex CLI', 'Version: codex-cli 0.164.0', 'Model: gpt-6.1-sol'):
         placeholder = dict(RESEARCH, text=RESEARCH['text'].replace(line, line.split(': ')[0] + ': not recorded'))
-        assert prisma_records.selection(automated(roles(), research=placeholder))['8:5'][0] == 'partial'
+        found = prisma_records.selection(automated(roles(), research=placeholder))
+        assert found['8:5'][0] == found['9:3'][0] == 'partial'
 
 
 def test_a_value_with_no_recorded_origin_keeps_19_5_partial_instead_of_claiming_it_was_reported():
