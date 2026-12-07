@@ -110,9 +110,12 @@ def _limits(record: dict, screening: list[dict], comparisons: dict, extraction: 
     found = []
     if record['purpose'] == 'development':
         found.append('Development evaluation on the development review and split; it is not a reported result.')
-    for name, reason in next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction').get('fields', {}).get('unevaluated', {}).items():
+    declared = next(m for m in record['references'] if m['id'] == 'yun-2024-rct-extraction').get('fields', {}).get('unevaluated', {})
+    for name, reason in declared.items():
         found.append(f'{name.replace("_", " ").capitalize()} is not evaluated: {reason}')
-    found.append("Standard deviations are not evaluated: Canary's study table records one value and one denominator per group.")
+    for name, reason in ((extraction or {}).get('unevaluated') or {}).items():
+        if name not in declared:
+            found.append(f'{name.replace("_", " ").capitalize()}s are not evaluated: {reason}')
     sample = record.get('extraction_sample')
     if extraction is not None and sample:
         found.append(f"Extraction is scored on {sample['size']} of the {sample['of']} articles in the {record['extraction_split']} "

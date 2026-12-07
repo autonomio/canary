@@ -443,8 +443,10 @@ Each study result names its study. A result for a planned outcome also names the
 latest protocol version words it. Canary links that name to the outcome ID and the SHA-256 of that
 protocol version when it checks, records and exports the table; the saved investigation keeps the
 name. A name that matches no outcome, or more than one, is listed with the table. The result records the time point, effect measure,
-each group's value and denominator, the effect estimate and its precision as reported, and which
-group a larger value favours. Where that protocol version defines a unit, Canary compares the
+each group's value, standard deviation (for a continuous outcome) and denominator, the effect estimate and its
+precision as reported, and which group a larger value favours. A standard deviation the study gives only as a group's
+standard error or confidence interval is calculated from it and the group size, and Canary re-runs that calculation like
+any other. Where that protocol version defines a unit, Canary compares the
 result's unit with it, treating equivalent units such as N/mm² and MPa as the same, and lists a
 different or missing unit with the study table. For the time point and effect measure, each
 result states whether the study's matches the protocol, differs or is not reported, and explains
@@ -512,6 +514,16 @@ using each study once, and flags a reported figure it cannot reproduce. Further 
 with the same values are left out and named; reports of one study with different values stop the
 rerun. Fixed-effect analyses must report Q and I², random-effects analyses also τ². The export
 carries Canary's result as `reproduction`.
+
+Each result also records what its estimate compares (`estimate_basis`): independent groups compared without
+adjustment, the same participants (paired, crossover or repeated measures), an adjusted estimate, another comparison, or
+not reported. When the synthesis pools a mean difference (or difference in means) or a standardised mean difference,
+Canary also computes each input whose result compares independent groups from that result's two groups, wherever both record a numeric mean, a positive standard deviation and
+a size of at least two: the mean difference with the standard error √(SD₁²/n₁ + SD₂²/n₂); Cohen's d, the difference over
+the pooled standard deviation; or Hedges' g, d corrected by 1 − 3/(4(n₁ + n₂) − 9), each with the standard error
+√((n₁ + n₂)/(n₁n₂) + effect²/(2(n₁ + n₂))). A synthesis naming Cohen's d or Hedges' g is checked against that one; a
+standardised mean difference that names neither stands if it matches either. An input whose estimate, taken either way round, or whose standard error differs
+from that is flagged as `statistics_input_differs_from_groups`, with the value recorded and the value computed.
 
 An analysis run outside Canary is imported for a synthesis with `POST /api/runs/{key}/analyses`
 or `canary analyses RUN_KEY --import FILE`. The file is JSON naming the synthesis, outcome, unit,

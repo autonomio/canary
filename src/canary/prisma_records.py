@@ -1,6 +1,8 @@
 """PRISMA checklist answers taken from what Canary itself records: its searches, roles, study table and syntheses."""
 from collections.abc import Sequence
 
+from . import effect_sizes
+
 from .methods import UNEVALUATED
 from .methods_automation import EARLIER_RESEARCH_LABELS, ROLES
 from .review_history import subject_id
@@ -436,8 +438,33 @@ def _result_name(result: dict) -> str:
     return ' · '.join(filter(None, [_text(result.get('id')) or 'Unnamed result', _text(result.get('study_id')), named]))
 
 
+def _group_statistics(index: int, result: dict) -> tuple[str, list[str], bool]:
+    """A result's summary statistics for each group, the paths it cites and whether every group has what its outcome
+    needs: a value and a size, and for a continuous outcome a standard deviation too."""
+    found = _dict(result.get('outcome_result'))
+    groups = _indexed(found.get('groups'))
+    measure = _said(found.get('effect_measure'))
+    continuous = effect_sizes.continuous(measure) or (not effect_sizes.counted(measure) and any(
+        _said(_dict(g).get('standard_deviation')) for _, g in groups))
+    needed = ('value', 'standard_deviation', 'denominator') if continuous else ('value', 'denominator')
+    labels = {'value': 'mean' if continuous else 'value', 'standard_deviation': 'SD', 'denominator': 'n'}
+    parts, evidence, complete = [], [], bool(groups)
+    for g, group in groups:
+        said = {key: _said(group.get(key)) for key in ('value', 'standard_deviation', 'denominator')}
+        complete = complete and all(said[key] for key in needed)
+        stated = [f"{labels[key]} {said[key]}" for key in ('value', 'standard_deviation', 'denominator') if said[key]]
+        missing = [labels[key] for key in needed if not said[key]]
+        parts.append(f"{_text(group.get('group_id')) or 'unnamed group'} " + ', '.join(
+            stated + ([f"{', '.join(missing[:-1]) + ' and ' + missing[-1] if len(missing) > 1 else missing[0]} not recorded"]
+                      if missing else [])))
+        evidence.extend(f'/answer/study_results/{index}/outcome_result/groups/{g}/{key}' for key in said if said[key])
+    text = f"{_result_name(result)}: " + ('; '.join(parts) if parts else 'no group statistics recorded') + '.'
+    return text, evidence, complete
+
+
 def studies_and_results(view: dict) -> dict[str, Answer]:
-    """Items 17:1 and 19: each included study's citation, and each result's estimate, precision, source and any computed value."""
+    """Items 17:1 and 19: each included study's citation, and each result's group statistics, estimate, precision, source
+    and any computed value."""
     graph = _dict(view.get('answer'))
     answers: dict[str, Answer] = {}
     studies = _rows(graph.get('studies'))
@@ -448,6 +475,9 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
     results = _indexed(graph.get('study_results'))
     if not results:
         return answers
+    statistics = [_group_statistics(index, result) for index, result in results]
+    answers['19:1'] = (_status(sum(done for _, _, done in statistics), len(results)), [_passage(
+        '\n'.join(text for text, _, _ in statistics), *([e for _, cited, _ in statistics for e in cited] or ['/answer/study_results']))])
     lines: list[str] = []
     evidence: list[str] = []
     complete = 0
@@ -481,7 +511,7 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
     for index, result in results:
         found = _dict(result.get('outcome_result'))
         places = [(key, found.get(key)) for key in VALUES]
-        places += [(f'groups/{g}/{key}', group.get(key)) for g, group in _indexed(found.get('groups')) for key in ('value', 'denominator')]
+        places += [(f'groups/{g}/{key}', group.get(key)) for g, group in _indexed(found.get('groups')) for key in ('value', 'standard_deviation', 'denominator')]
         for key, value in places:
             if not isinstance(value, dict) or _said(value) is None:
                 continue
@@ -597,7 +627,7 @@ ABSENT = {'10b:1': (False, 'The saved review records no study table and its prot
           '13a:1': (False, NO_SYNTHESIS), '13b:1': (False, NO_SYNTHESIS), '13c:1': (False, NO_SYNTHESIS), '13c:2': (False, NO_SYNTHESIS),
           '13d:11': (False, NO_SYNTHESIS), '20a:1': (False, NO_SYNTHESIS), '20a:2': (False, NO_SYNTHESIS),
           '20b:6': (False, NO_SYNTHESIS), '17:1': (False, 'The saved review records no included study.'),
-          '19:2': (False, NO_RESULT), '19:4': (False, NO_RESULT), '19:5': (False, NO_RESULT),
+          '19:1': (False, NO_RESULT), '19:2': (False, NO_RESULT), '19:4': (False, NO_RESULT), '19:5': (False, NO_RESULT),
           '8:1': (True, 'The methods appendix records no reviewer role for screening.'),
           '9:1': (True, 'The methods appendix records no reviewer role for data extraction.'),
           '16a:1': (True, 'The methods appendix records no record flow.'),

@@ -104,6 +104,7 @@ def _values(result):
         yield name, recorded.get(name)
     for group in _rows(recorded.get('groups')):
         yield 'group ' + str(group.get('group_id')) + ' value', group.get('value')
+        yield 'group ' + str(group.get('group_id')) + ' standard deviation', group.get('standard_deviation')
         yield 'group ' + str(group.get('group_id')) + ' denominator', group.get('denominator')
 
 
@@ -313,7 +314,9 @@ def export_result(result, owners=None, references=None):
                                                 ('qualitative', 'time_point', 'effect_measure', 'estimate', 'precision')},
                                    availability=dict(availability, paragraph_ids=list(availability.get('passage_ids', [])))
                                    if isinstance(availability, dict) else None,
-                                   groups=[dict(g, value=bound(g.get('value')), denominator=bound(g.get('denominator')))
+                                   groups=[dict(g, value=bound(g.get('value')), denominator=bound(g.get('denominator')),
+                                                **({'standard_deviation': bound(g.get('standard_deviation'))}
+                                                   if 'standard_deviation' in g else {}))
                                            for g in _rows(recorded.get('groups'))],
                                    larger_value_favours=dict(favours, paragraph_ids=list(favours.get('passage_ids', [])))
                                    if isinstance(favours, dict) else None)}

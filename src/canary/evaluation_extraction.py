@@ -14,10 +14,10 @@ from .study_table import _unit
 
 ARMS = ('intervention', 'comparator')
 FIELDS = {'binary': {'events': 'value', 'group_size': 'denominator'},
-          'continuous': {'mean': 'value', 'standard_deviation': None, 'group_size': 'denominator'}}
+          'continuous': {'mean': 'value', 'standard_deviation': 'standard_deviation', 'group_size': 'denominator'}}
 COUNTS = ('events', 'group_size')
-NOT_RECORDED = {'standard_deviation': "Canary's study table records one value and one denominator per group, so it has "
-                                      'no standard deviation to compare.'}
+NOT_RECORDED = {'standard_deviation': "This run's study table predates group standard deviations, so it has none to "
+                                      'compare.'}
 REFERENCE_FILE = 'evaluation/data/annotated_rct_dataset.json'
 
 
@@ -85,9 +85,22 @@ def run_results(bundle: str | Path) -> list[dict]:
                       'time_point_passage_ids': _passages(recorded.get('time_point')),
                       'groups': [{'group_id': g.get('group_id'), 'name': names.get(g.get('group_id')),
                                   'value': _text(g.get('value')), 'denominator': _text(g.get('denominator')),
-                                  'passage_ids': sorted({*_passages(g.get('value')), *_passages(g.get('denominator'))})}
+                                  **({'standard_deviation': _text(g.get('standard_deviation'))}
+                                     if 'standard_deviation' in g else {}),
+                                  'passage_ids': sorted({*_passages(g.get('value')), *_passages(g.get('denominator')),
+                                                         *_passages(g.get('standard_deviation'))})}
                                  for g in _rows(recorded.get('groups'))]})
     return found
+
+
+def _predating(name: str, reason: str, predating: set[tuple[str, str]], scored: bool) -> str:
+    """Why a field is not compared for results recorded before Canary recorded it: for the whole run, or for those
+    results only when later results were scored."""
+    if not scored:
+        return reason
+    count = len({result for found, result in predating if found == name})
+    return (f"{count} matched {'result was' if count == 1 else 'results were'} recorded before group standard "
+            'deviations, so theirs are not compared.')
 
 
 def _load(path: Path, default: Any) -> Any:
@@ -238,6 +251,7 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
         else:
             matched.append((row, *options[0]))
     fields = {}
+    predating = set()
 
     def tally(name: str, outcome: str, example: dict) -> None:
         entry = fields.setdefault(name, {'agree': 0, 'wrong': 0, 'missing': 0, 'reference_empty': 0, 'examples': []})
@@ -246,11 +260,13 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
             entry['examples'].append({'outcome': outcome, **example})
 
     for row, result, *groups, how in matched:
+        records = {slot for g in result['groups'] for slot in ('value', 'standard_deviation', 'denominator') if slot in g}
         owner = {'reference_id': row['id'], 'paper': row['paper'], 'reference_outcome': row['outcome'], 'study_result_id': result['id'],
                  'matched_by': how}
         for arm, group in zip(ARMS, groups):
             for name, slot in FIELDS.get(row['type'], {}).items():
-                if slot is None:
+                if slot not in records:
+                    predating.add((name, result['id']))
                     continue
                 expected, given = row['values'][arm][name], group.get(slot)
                 example = {**owner, 'arm': arm, 'group_id': group['group_id'], 'reference': expected or None,
@@ -279,4 +295,8 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
                                        'ambiguous matches', 'matched': wilson(len(matched), scored),
                         'matched_by': {how: sum(m[-1] == how for m in matched) for how in ('name', 'judge')}, 'unmatched': unmatched},
             'judged': [_judged(p, rows.get(p['reference_id']), results, accepted.get(p['reference_id'], False)) for p in judged or []],
-            'fields': fields, 'unevaluated': {**unevaluated, **NOT_RECORDED}}
+            'fields': fields, 'unevaluated': {**unevaluated, **{name: _predating(name, reason, predating, name in fields)
+                                                                for name, reason in NOT_RECORDED.items()
+                                                                if any(found == name for found, _ in predating)
+                                                                or (name not in fields and not any(
+                                                                    name in g for r in results for g in r['groups']))}}}

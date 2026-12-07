@@ -64,8 +64,9 @@ RULES = {
         'duplicates': 'Reference records repeating the same article, outcome, intervention and comparator are listed '
                       'as duplicates and not scored.',
         'counts': 'Events and group sizes agree when the integers are equal.',
-        'measures': 'Means agree within half a unit in the last decimal the reference reports.',
-        'not_compared': 'Standard deviations are not compared: Canary records one value and one denominator per group.',
+        'measures': 'Means and standard deviations agree within half a unit in the last decimal the reference reports.',
+        'not_compared': 'Standard deviations are not compared for a run whose study table predates group standard '
+                        'deviations.',
         'reference_empty': 'A field the reference leaves empty is not scored; a value Canary gives for it is listed.',
         'missing': 'A field the reference gives and Canary does not is a missing value, counted apart from wrong '
                    'values.',

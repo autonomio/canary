@@ -409,7 +409,7 @@ def test_calculated_values_are_re_run_and_mismatches_listed():
                                 availability={'status': 'reported', 'basis': 'Table 2.', 'passage_ids': ['R1-p1']},
                                 protocol_agreement={'time_point': 'same', 'effect_measure': 'same', 'explanation': ''},
                                 precision={'text': '0.1', 'passage_ids': ['R1-p1'], 'origin': 'reported', 'calculation': None},
-                                larger_value_favours=None)))
+                                larger_value_favours=None, estimate_basis='not_reported')))
         assert result_kinds([record]) == kinds_found
 
 
@@ -587,3 +587,52 @@ def test_a_named_outcome_is_linked_when_the_run_is_saved_and_exported(tmp_path):
     assert study_editions.history(tmp_path)[-1]['results']['SR1']['outcome'] == linked
     assert coverage_export.export_bundle(tmp_path)['answer']['study_results'][0]['outcome'] == linked
     assert json.loads((tmp_path / 'investigation.json').read_text())['study_results'][0]['outcome'] == 'breaking force'
+
+
+def deviation(text='6.0', formula='se * sqrt(n)'):
+    return {'text': text, 'passage_ids': [], 'origin': 'calculated',
+            'calculation': {'inputs': [{'name': 'se', 'value': '1.2', 'unit': 'N', 'passage_ids': ['R1-p1']},
+                                       {'name': 'n', 'value': '25', 'unit': 'participants', 'passage_ids': ['R1-p1']}],
+                            'formula': formula, 'assumptions': ['The standard error is of the group mean.']}}
+
+
+def test_each_group_records_its_standard_deviation_and_a_calculated_one_is_re_run():
+    from canary import coverage_protocol
+    group = coverage_protocol.investigation_schema()['properties']['study_results']['items']['properties']['outcome_result'][
+        'anyOf'][0]['properties']['groups']['items']
+    assert group['required'] == ['group_id', 'value', 'standard_deviation', 'denominator']
+    prompt = coverage_protocol.research_prompt('Q', 'tools')
+    assert "each group's value, standard deviation and denominator" in prompt
+    assert 'within_participants for paired, crossover or repeated measurements on the same participants' in prompt
+    basis = coverage_protocol.investigation_schema()['properties']['study_results']['items']['properties']['outcome_result'][
+        'anyOf'][0]['properties']['estimate_basis']
+    assert basis['enum'] == list(coverage_protocol.ESTIMATE_BASES)
+    assert 'calculate the standard deviation from it and its group size, with origin calculated' in prompt
+    for value, found in ((deviation(), []), (deviation('7.5'), [('calculation_not_reproduced', 'group G1 standard deviation')])):
+        groups = [{'group_id': 'G1', 'value': field('R1-p1'), 'standard_deviation': value, 'denominator': field('R1-p1')}]
+        assert result_kinds([result(outcome_result=dict(result()['outcome_result'], groups=groups))]) == found
+    groups = [{'group_id': 'G1', 'value': field('R1-p1'), 'standard_deviation': field('R1-p1') | {'text': '4.1'},
+               'denominator': field('R1-p1')}]
+    exported = study_table.export_result(result(outcome_result=dict(result()['outcome_result'], groups=groups)))
+    assert exported['outcome_result']['groups'][0]['standard_deviation'] == {'value': '4.1', 'paragraph_ids': ['R1-p1']}
+    older = study_table.export_result(result())
+    assert 'standard_deviation' not in older['outcome_result']['groups'][0]
+
+
+def test_the_dashboard_shows_a_group_s_standard_deviation_only_where_it_was_recorded(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    groups = [{'group_id': 'G1', 'value': field('R1-p1'), 'standard_deviation': deviation(), 'denominator': field('R1-p1')},
+              {'group_id': 'G2', 'value': field('R1-p1'), 'standard_deviation': None, 'denominator': field('R1-p1')}]
+    record = result(outcome_result=dict(result()['outcome_result'], groups=groups))
+    exported = dict(record, fields={}, **study_table.export_result(record))
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'study_results': [exported], 'protocol_outcomes': [],
+             'binding_issues': []}
+    run_dashboard(tmp_path, graph, r'''
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/<dt>G1 standard deviation<\/dt><dd><p>6\.0 <span class="hint">Calculated<\/span>/);
+assert.doesNotMatch(html,/G2 standard deviation/);
+assert.ok(html.indexOf('G1 value')<html.indexOf('G1 standard deviation') && html.indexOf('G1 standard deviation')<html.indexOf('G1 denominator'));
+assert.doesNotMatch(html,/Estimate compares/);
+const paired=outcomeResultHtml(graph,{...graph.study_results[0],outcome_result:{...graph.study_results[0].outcome_result,estimate_basis:'within_participants'}});
+assert.match(paired,/<dt>Estimate compares<\/dt><dd><p>The same participants: paired, crossover or repeated measures<\/p><\/dd>/);
+''')
