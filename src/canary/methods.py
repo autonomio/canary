@@ -325,13 +325,15 @@ def flow_entries(counts: Flow) -> list[Entry]:
         f"Recorded by the research session: {METHODS.get(chosen['recorded'], chosen['recorded'] or 'not recorded')}",
         f"Resumed after {_count(chosen['budget_stops'], 'stop', 'stops')} for model usage."
         if chosen['budget_stops'] and not chosen['interrupted'] else None]))))
+    never = found['not_fetched']
+    never = BOUNDS[found['not_fetched_bound']].format(f'{never:,}' if type(never) is int else never)
     result.append(entry('What ended the work', '\n'.join(filter(None, [
         ENDINGS.get(stop, f'Recorded as {stop}.' if stop else 'No ending was recorded.'),
         chosen['stopping_reason'],
-        f"Remaining: {screened['awaiting']} retrieved records awaiting screening"
+        f"Remaining: {screened['awaiting']:,} retrieved records awaiting screening"
         + (f" ({held})" if held else '')
-        + f", {sought['awaiting']} reports awaiting retrieval or full-text review"
-        + f", {BOUNDS[found['not_fetched_bound']].format(found['not_fetched'])} matches never fetched."]))))
+        + f", {sought['awaiting']:,} reports awaiting retrieval or full-text review"
+        + f", {never} matches never fetched."]))))
     for cut in counts['cutoffs']:
         lines = [cut['search'], f"Last search: {cut['last_search'] or 'not recorded'}"]
         if cut['page_limit'] is not None:

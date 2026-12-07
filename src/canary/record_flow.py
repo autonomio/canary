@@ -454,8 +454,12 @@ def waiting(screened: Screened) -> str:
     return ' and '.join(parts)
 
 
+def _count(number: int) -> str:
+    return f'{number:,}'
+
+
 def _value(number: int | None, partial: bool = False) -> str:
-    return 'not known' if number is None else f'at least {number}' if partial else str(number)
+    return 'not known' if number is None else f'at least {_count(number)}' if partial else _count(number)
 
 
 def previous(workspace: Path | None) -> Previous | None:
@@ -487,34 +491,35 @@ def _table(counts: Flow, groups: dict[str, set[str]] | None, distinct: int | Non
     add('Identification', 'Matches reported by the sources', _value(found['matched'], found['matched_partial']))
     for name, number in counts['sources'].items():
         if number is not None:
-            add('Identification', f'From {name}', str(number))
+            add('Identification', f'From {name}', _count(number))
     add('Identification', 'Records fetched', _value(found['retrieved'], found['retrieved_partial']))
-    add('Identification', 'Matches never fetched', BOUNDS[found['not_fetched_bound']].format(found['not_fetched']), True)
+    add('Identification', 'Matches never fetched', BOUNDS[found['not_fetched_bound']].format(
+        _count(found['not_fetched']) if type(found['not_fetched']) is int else found['not_fetched']), True)
     add('Identification', 'Duplicates removed', _value(found['duplicates'], found['retrieved_partial']), True)
     add('Identification', 'Unique records', _value(found['unique']))
     by = '; '.join(f"{n} by {DECIDERS.get(k, k)}" for k, n in screened['excluded_by'].items())
     held = waiting(screened)
-    add('Screening', 'Records screened', str(screened['screened']))
-    add('Screening', 'Excluded at screening', str(screened['excluded']) + (f' ({by})' if by else ''), True)
-    add('Screening', 'Awaiting screening', str(screened['awaiting']) + (f' ({held})' if held else ''), True)
-    add('Retrieval', 'Reports sought', str(sought['sought']))
-    add('Retrieval', 'Not retrieved', str(sought['not_retrieved']), True)
+    add('Screening', 'Records screened', _count(screened['screened']))
+    add('Screening', 'Excluded at screening', _count(screened['excluded']) + (f' ({by})' if by else ''), True)
+    add('Screening', 'Awaiting screening', _count(screened['awaiting']) + (f' ({held})' if held else ''), True)
+    add('Retrieval', 'Reports sought', _count(sought['sought']))
+    add('Retrieval', 'Not retrieved', _count(sought['not_retrieved']), True)
     if sought.get('not_held'):
-        add('Retrieval', 'No text held by Canary; assessed by people', str(sought['not_held']), True)
-    add('Retrieval', 'Awaiting retrieval or full-text review', str(sought['awaiting']), True)
+        add('Retrieval', 'No text held by Canary; assessed by people', _count(sought['not_held']), True)
+    add('Retrieval', 'Awaiting retrieval or full-text review', _count(sought['awaiting']), True)
     if sought['without_decision']:
-        add('Retrieval', 'Fetched without a recorded screening decision', str(sought['without_decision']), True)
-    add('Eligibility', 'Reports assessed', str(read['assessed']))
-    add('Eligibility', 'Excluded after full-text review', str(read['excluded']), True)
-    add('Eligibility', 'Assessed without a decision', str(read['undecided']), True)
-    add('Included', 'Reports included', str(read['included']) + (
+        add('Retrieval', 'Fetched without a recorded screening decision', _count(sought['without_decision']), True)
+    add('Eligibility', 'Reports assessed', _count(read['assessed']))
+    add('Eligibility', 'Excluded after full-text review', _count(read['excluded']), True)
+    add('Eligibility', 'Assessed without a decision', _count(read['undecided']), True)
+    add('Included', 'Reports included', _count(read['included']) + (
         f" ({read['included_unheld']} without a text held by Canary)" if read.get('included_unheld') else ''))
     add('Included', 'Distinct studies', _value(distinct) if groups is not None else
         f"{studies['core'] + studies['background']} ({studies['core']} core evidence, {studies['background']} background)")
     update = counts['update']
     if update is not None:
-        add('Included', 'Reports from the earlier review', str(update['earlier_reports']))
-        add('Included', 'Newly found reports', str(update['new_reports']))
+        add('Included', 'Reports from the earlier review', _count(update['earlier_reports']))
+        add('Included', 'Newly found reports', _count(update['new_reports']))
         add('Included', 'Studies from the earlier review', _value(update['earlier_studies']))
         add('Included', 'Newly found studies', _value(update['new_studies']))
     differences = []

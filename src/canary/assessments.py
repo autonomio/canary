@@ -708,10 +708,16 @@ def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
                  else 'partial',
                  [passage('\n'.join(reasons), ids)]),
     }
-    assessed = sum(1 for s in reviewed['studies'] if s['assessed'])
-    answers['abstract-5:1'] = ('complete' if assessed == len(reviewed['studies']) else 'partial', [passage(
-        f"Risk of bias was assessed with {'; '.join(tools)}, for {assessed} of the {len(reviewed['studies'])} included "
-        f"{'study' if len(reviewed['studies']) == 1 else 'studies'}.", ids)])
+    standing = [any(not found['disputed'] and any(e['counts_as_review_assessment'] for e in found['current'])
+                    for found in s['assessments']) for s in reviewed['studies']]
+    settled_studies = sum(standing)
+    contested = sum(1 for s, counted in zip(reviewed['studies'], standing)
+                    if not counted and any(found['disputed'] for found in s['assessments']))
+    answers['abstract-5:1'] = ('complete' if settled_studies == len(reviewed['studies']) else 'partial', [passage(
+        f"Risk of bias was assessed with {'; '.join(tools)}, for {settled_studies} of the {len(reviewed['studies'])} included "
+        f"{'study' if len(reviewed['studies']) == 1 else 'studies'}."
+        + (f" {contested} {'study has' if contested == 1 else 'studies have'} disagreeing assessments with no recorded "
+           'resolution and {} not counted.'.format('is' if contested == 1 else 'are') if contested else ''), ids)])
     if levels or open_disputes:
         text = f"Risk of bias ({', '.join(sorted({e['method']['name'] for e in decided}))})"
         text += f", overall: {summary} of {len(levels)} assessed results." if levels else '.'

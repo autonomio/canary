@@ -492,7 +492,8 @@ Canary answers the elements its own records cover, each citing the record it com
 
 An answer is complete only when the record covers everything the element asks; otherwise it is partial and says what is
 not recorded. When the record is absent, an element that is not conditional stays missing and names the absent record,
-with nothing to cite. An answer that runs past six lines shows its first six, with the rest one click away.
+with nothing to cite; an element that applies only in some reviews gets no such note. In the dashboard, an answer of
+more than eight lines shows its first six, with the rest one click away; the HTML report shows every line.
 
 The checklist's `links` field follows every piece of evidence a populated answer cites, in the main
 and abstract checklists, against the edition named in `edition`. A path resolves into the saved

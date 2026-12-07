@@ -567,3 +567,36 @@ def test_a_report_shared_by_two_studies_takes_its_kind_from_the_result_s_own_stu
                                                            'R3 · S3 · Recall: from W1 (report).']
     assert found['19:5'][0] == 'partial'
     assert found['19:5'][1][0]['text'] == 'R4 · S1 · Recall, estimate: 0.4, computed by a method not recorded.'
+
+
+def test_a_study_whose_bias_assessments_disagree_is_not_counted_as_assessed_in_the_abstract(tmp_path, review_client):
+    import copy as copying
+    from test_assessments import authors, post, read, saved
+    client, registry, _, _ = review_client
+    workspace, key, last, _ = saved(tmp_path, client, registry)
+    second = copying.deepcopy(authors(workspace, 'Sirvan'))
+    second['assessment']['overall']['judgement'] = 'Low'
+    second.update(judgement='Low', decided_by={'kind': 'person', 'name': 'B. Checker', 'role': 'reviewer', 'identity': 'self_declared'},
+                  reason='A second reviewer judged it differently.')
+    post(client, key, 'second', last, second)
+    assert next(s for s in read(client, key)['studies'] if s['study_id'] == 'S3')['assessments'][0]['disputed']
+    items = {i['id']: i for i in client.get(f'/api/runs/{key}/prisma/checklist').json()['items']}
+    [method] = items['abstract-5']['elements']
+    assert method['status'] == 'partial'
+    assert method['passages'][0]['text'].endswith('for 5 of the 6 included studies. 1 study has disagreeing assessments with no '
+                                                  'recorded resolution and is not counted.')
+
+
+def test_the_flow_table_and_remaining_work_show_counts_with_thousands_separators():
+    from canary.record_flow import _table
+    found = {'matched': 5888449, 'matched_partial': False, 'retrieved': 16125, 'retrieved_partial': False, 'not_fetched': 5872324,
+             'not_fetched_bound': 'exact', 'duplicates': 4600, 'unique': 11525}
+    counts = {'identification': found, 'sources': {'databases': 5888449},
+              'screening': {'screened': 67, 'excluded': 11, 'excluded_by': {'session': 11}, 'awaiting': 11458, 'deferred': 0, 'disagreeing': 0},
+              'retrieval': {'sought': 110, 'not_retrieved': 54, 'awaiting': 0, 'without_decision': 0},
+              'eligibility': {'assessed': 56, 'excluded': 4, 'undecided': 1, 'included': 51},
+              'studies': {'core': 21, 'background': 31}, 'update': None}
+    rows, _ = _table(counts, None, None)
+    values = {row['label']: row['value'] for row in rows}
+    assert (values['Matches reported by the sources'], values['From databases'], values['Matches never fetched'],
+            values['Unique records'], values['Awaiting screening']) == ('5,888,449', '5,888,449', '5,872,324', '11,525', '11,458')
