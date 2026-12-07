@@ -187,6 +187,49 @@ def variables(view: dict) -> dict[str, Answer]:
     return {'10b:1': ('partial', [_passage('\n'.join(lines), *evidence)])}
 
 
+def _said(value: object) -> str | None:
+    found = (_text(value.get('value')) or _text(value.get('text'))) if isinstance(value, dict) else _text(value)
+    return found.rstrip('.') if found else None
+
+
+def _latest_outcomes(graph: dict) -> list[tuple[int, dict]]:
+    latest: dict[str, tuple[int, dict]] = {}
+    for index, outcome in enumerate(_rows(graph.get('protocol_outcomes'))):
+        name = _text(outcome.get('name'))
+        number = outcome.get('protocol_version_number')
+        if name and (name not in latest or (type(number) is int and number >= (latest[name][1].get('protocol_version_number') or 0))):
+            latest[name] = (index, outcome)
+    return list(latest.values())
+
+
+def effect_measures(view: dict) -> dict[str, Answer]:
+    """Item 12:1: the effect measure the protocol defines for each outcome and the one each synthesis used."""
+    graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    planned = _latest_outcomes(graph)
+    syntheses = list(enumerate(_rows(graph.get('syntheses'))))
+    if not planned and not syntheses:
+        return {}
+    lines, evidence = [], []
+    for index, outcome in planned:
+        measure = _said(outcome.get('effect_measure'))
+        lines.append(f"Protocol · {outcome['name']}: {measure or 'no effect measure defined'}.")
+        evidence.append(f'/answer/protocol_outcomes/{index}')
+    used = 0
+    for index, synthesis in syntheses:
+        measure = _said(synthesis.get('effect_measure'))
+        used += measure is not None
+        name = ' · '.join(filter(None, [_text(synthesis.get('id')), _text(synthesis.get('outcome'))])) or f'Synthesis {index + 1}'
+        lines.append(f"Synthesis {name}: {measure or 'no effect measure recorded'}.")
+        if measure:
+            evidence.append(f'/answer/syntheses/{index}/effect_measure')
+        else:
+            evidence.append(f'/answer/syntheses/{index}')
+    if not syntheses:
+        lines.append('No synthesis was recorded, so no effect measure used in one can be given.')
+    status = 'complete' if syntheses and used == len(syntheses) else 'partial'
+    return {'12:1': (status, [_passage('\n'.join(lines), *evidence)])}
+
+
 def answers(view: dict, appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
     """Every checklist answer Canary can give from its own records and the review's decision history."""
-    return {**searches(view, appendix), **selection(appendix, entries), **variables(view)}
+    return {**searches(view, appendix), **selection(appendix, entries), **variables(view), **effect_measures(view)}

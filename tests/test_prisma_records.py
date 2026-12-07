@@ -166,3 +166,27 @@ def test_the_other_variables_sought_come_from_the_protocol_and_each_study_report
     assert prisma_records.variables({'query_net': {'other_variables': ['attrition']}})['10b:1'][1][0]['text'].splitlines()[0] == (
         'Other variables the protocol names: attrition.')
     assert prisma_records.variables({}) == {} and prisma_records.variables({'query_net': {'other_variables': 'attrition'}}) == {}
+
+
+def test_each_outcome_gives_its_planned_effect_measure_and_each_synthesis_the_one_it_used():
+    outcomes = [{'name': 'Recall', 'effect_measure': 'Mean difference', 'protocol_version_number': 1},
+                {'name': 'Recall', 'effect_measure': 'Standardised mean difference.', 'protocol_version_number': 2},
+                {'name': 'Grades', 'effect_measure': None, 'protocol_version_number': 1}, 'malformed']
+    syntheses = [{'id': 'Y1', 'outcome': 'Recall', 'effect_measure': 'Hedges g.'},
+                 {'id': 'Y2', 'outcome': 'Grades', 'effect_measure': {'text': 'Odds ratio'}}]
+    view = {'answer': {'protocol_outcomes': outcomes, 'syntheses': syntheses}}
+    report, found = answered(view, {})
+    assert found['12:1']['status'] == 'complete'
+    assert found['12:1']['passages'][0]['text'] == ('Protocol · Recall: Standardised mean difference.\n'
+                                                     'Protocol · Grades: no effect measure defined.\n'
+                                                     'Synthesis Y1 · Recall: Hedges g.\n'
+                                                     'Synthesis Y2 · Grades: Odds ratio.')
+    assert found['12:1']['passages'][0]['evidence'] == ['/answer/protocol_outcomes/1', '/answer/protocol_outcomes/2',
+                                                        '/answer/syntheses/0/effect_measure', '/answer/syntheses/1/effect_measure']
+    assert [link for link in report['links']['unresolved'] if link['item'] == '12'] == []
+    syntheses[1]['effect_measure'] = None
+    assert prisma_records.effect_measures(view)['12:1'][0] == 'partial'
+    alone = prisma_records.effect_measures({'answer': {'protocol_outcomes': outcomes[:1]}})['12:1']
+    assert alone[0] == 'partial' and alone[1][0]['text'].endswith(
+        'No synthesis was recorded, so no effect measure used in one can be given.')
+    assert prisma_records.effect_measures({}) == {}
