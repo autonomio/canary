@@ -220,7 +220,7 @@ def report(view: dict, edition: dict, appendix: dict | None = None) -> Report:
     reviewed = review(view.get('answer') or {}, edition['entries'], (appendix or {}).get('records'), edition['last_entry'])
     answers = {**_run_answers(view), **prisma_abstract.answers(view, appendix),
                **checklist_answers((appendix or {}).get('disclosures') or [])}
-    for key, found in prisma_records.answers(view, appendix).items():
+    for key, found in prisma_records.answers(view, appendix, edition['entries']).items():
         answers[key] = (found[0], [*answers[key][1], *found[1]]) if key in answers else found
     rated = certainty.read(view, edition['entries'], (appendix or {}).get('records'), edition['last_entry'])
     missing = missing_results.review(view.get('answer') or {}, edition['entries'], edition['last_entry'])

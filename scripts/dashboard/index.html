@@ -2117,7 +2117,8 @@
           "/answer/caveats":"Caveats in the review", "/answer/syntheses":"Syntheses recorded in the review",
           "/coverage/citation_leads":"The citation search"
         };
-        const sourcePrefixes = [["/methods/searches/", "Search records in the methods appendix"], ["/answer/study_results/", "Results recorded for an individual study"],
+        const sourcePrefixes = [["/methods/searches/", "Search records in the methods appendix"], ["/methods/sections/", "The methods appendix"],
+          ["/methods/flow/", "Record flow in the methods appendix"], ["/answer/study_results/", "Results recorded for an individual study"],
           ["/answer/syntheses/", "A synthesis recorded in the review"], ["/disclosures/", "The authors’ disclosures"]];
         function answersHtml(item, inline = false) {
           const missing = [];

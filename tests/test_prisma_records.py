@@ -14,9 +14,10 @@ def mine(report):
     return [link for link in report['links']['unresolved'] if link['item'] == '6']
 
 
-def answered(view, appendix):
+def answered(view, appendix, entries=()):
     appendix = dict({'question': 'Q', 'sections': []}, **json.loads(json.dumps(appendix)))
-    report = prisma.report(view, EDITION, methods.with_history(appendix, []))
+    report = prisma.report(view, dict(entries=list(entries), last_entry=entries[-1]['id'] if entries else 'initial'),
+                           methods.with_history(appendix, list(entries)))
     found = {f"{item['id']}:{n}": element for item in report['items'] for n, element in enumerate(item['elements'], 1)}
     return report, found
 
@@ -69,3 +70,73 @@ def test_a_citation_search_without_a_ranking_date_says_so_in_full():
     assert found['6:8'][0] == 'partial' and found['6:1'][0] == 'missing'
     assert passage['text'].splitlines()[0] == ('Citation search over the reference lists of the OpenAlex records the searches '
                                                'returned, ranked on an unrecorded date.')
+
+
+def roles(*extra, screened=True):
+    return [{'label': 'Screening', 'text': 'Screened by the research session (gpt-6.1-sol, reasoning effort xhigh): 12 records.'
+             if screened else 'No screening decision was recorded.'},
+            {'label': 'Screening sessions', 'text': '1: the research session.'},
+            {'label': 'Full-report check', 'text': 'Checked by the research session (gpt-6.1-sol, reasoning effort xhigh): 4 reports.'},
+            {'label': 'Data extraction', 'text': 'Extracted by the research session (gpt-6.1-sol, reasoning effort xhigh): 6 results from 3 studies.'},
+            *extra]
+
+
+RESEARCH = {'label': 'Screening, extraction and grouping of studies into syntheses', 'evaluation': None, 'text': '\n'.join([
+    'Tool: Codex CLI', 'Version: codex-cli 0.164.0', 'Model: gpt-6.1-sol', 'Reasoning effort: xhigh', 'Prompt SHA-256: ' + 'a' * 64,
+    'Prompt template SHA-256: ' + 'b' * 64, 'Session completed.',
+    'Software made the screening, full-report and extraction decisions in this session.',
+    'This configuration has not been evaluated.'])}
+
+
+def automated(role_entries, research=RESEARCH, excluded=None):
+    appendix = {'question': 'Q', 'sections': [{'title': 'Reviewer roles', 'entries': role_entries},
+                                              {'title': 'Automation and checks', 'entries': [research] if research else []}]}
+    if excluded is not None:
+        appendix['flow'] = {'screening': {'excluded_by': excluded, 'disagreeing': 1}}
+    return appendix
+
+
+def test_who_screened_and_extracted_and_the_model_that_did_it_come_from_the_roles_and_automation_records():
+    report, found = answered({}, automated(roles(), excluded={'session': 3, 'person': 1}))
+    assert found['8:1']['status'] == 'complete'
+    assert found['8:1']['passages'][0]['text'].splitlines()[-1] == (
+        'Records whose current screening decisions disagree: 1. A record with disagreeing decisions has no final decision until one is resolved.')
+    assert found['9:1']['status'] == 'complete' and found['9:1']['passages'][0]['evidence'] == ['/methods/sections/0/entries/3']
+    model = found['8:5']['passages'][0]['text'].splitlines()
+    assert found['8:5']['status'] == 'complete'
+    assert model[0] == ('A language model replaced a single screener: '
+                        'Software made the screening, full-report and extraction decisions in this session.')
+    assert 'Records it excluded at screening: 3.' in model and model[-1] == 'This configuration has not been evaluated.'
+    assert 'Canary prompts the model with the template above; it does not train it.' in found['9:3']['passages'][0]['text']
+    assert [link for link in report['links']['unresolved'] if link['item'] in ('8', '9')] == []
+
+
+def decided(identifier, kind, status='accepted', replaces=None):
+    decider = ({'kind': 'person', 'name': 'A. Lee', 'role': 'screener', 'identity': 'self_declared'} if kind == 'person'
+               else {'kind': 'software', 'name': 'Screener', 'model_version': 'm-1', 'prompt_reference': 'p'})
+    return {'id': identifier, 'replaces': replaces, 'recorded_at': '2026-12-02T09:00:00+00:00', 'decision': {
+        'subject': 'W1', 'subject_id': 'screening:W1', 'judgement': 'exclude', 'status': status, 'reason': 'Read the abstract.',
+        'evidence': ['Abstract'], 'proposed_by': None, 'decided_by': decider if status != 'proposed' else None,
+        'checked_by': None, **({'proposed_by': decider} if status == 'proposed' else {})}}
+
+
+def lead(found):
+    return found['8:5']['passages'][0]['text'].split(': ')[0]
+
+
+def test_only_a_person_s_screening_decision_makes_the_model_screen_alongside_people():
+    _, found = answered({}, automated(roles(screened=False)), [decided('e1', 'person')])
+    assert found['8:1']['status'] == 'complete'
+    assert 'Screening · W1: ' in found['8:1']['passages'][0]['text']
+    assert lead(found) == 'A language model screened alongside people, whose decisions 8:1 lists'
+    for history in ([decided('e1', 'software')], [decided('e1', 'person', status='proposed')], []):
+        _, found = answered({}, automated(roles()), history)
+        assert lead(found) == 'A language model replaced a single screener'
+    _, found = answered({}, automated(roles()), [decided('e1', 'software'), decided('e2', 'person', replaces='e1')])
+    assert lead(found) == 'A language model screened alongside people, whose decisions 8:1 lists'
+
+
+def test_a_review_without_a_research_session_gets_no_model_answer():
+    _, found = answered({}, automated(roles(), research=None))
+    assert not found['8:5']['passages'] and not found['9:3']['passages']
+    assert prisma_records.selection(None) == {} and prisma_records.selection({'sections': ['malformed']}) == {}

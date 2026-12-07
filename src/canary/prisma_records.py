@@ -1,4 +1,7 @@
 """PRISMA checklist answers taken from what Canary itself records: its searches, roles, study table and syntheses."""
+from .methods import UNEVALUATED
+from .methods_automation import EARLIER_RESEARCH_LABELS, ROLES
+from .review_history import subject_id
 from .source_adapters import LABELS, NAMES
 
 SOURCES = {'openalex': 'OpenAlex', 'local_text': 'Local text library', **LABELS}
@@ -72,6 +75,85 @@ def searches(view: dict, appendix: dict | None) -> dict[str, Answer]:
     return answers
 
 
-def answers(view: dict, appendix: dict | None) -> dict[str, Answer]:
-    """Every checklist answer Canary can give from its own records."""
-    return {**searches(view, appendix)}
+def _entries(appendix: dict, title: str) -> list[tuple[str, dict]]:
+    for number, section in enumerate(_rows(appendix.get('sections'))):
+        if section.get('title') == title:
+            return [(f'/methods/sections/{number}/entries/{index}', entry) for index, entry in enumerate(_rows(section.get('entries')))
+                    if _text(entry.get('label')) and _text(entry.get('text'))]
+    return []
+
+
+def _recorded(entry: tuple[str, dict] | None) -> bool:
+    return entry is not None and not entry[1]['text'].startswith('No ')
+
+
+def _step(entries: list[tuple[str, dict]], name: str) -> tuple[str, dict] | None:
+    return next((found for found in entries if found[1]['label'] == name), None)
+
+
+def _history(entries: list[tuple[str, dict]], name: str) -> list[tuple[str, dict]]:
+    return [found for found in entries if found[1]['label'].startswith(name + ' · ')]
+
+
+def _screened_by_people(entries: list[dict]) -> bool:
+    subjects: dict[str, str] = {}
+    for row in entries:
+        subject = subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces'), row['id']))
+        decision = row['decision']
+        if (subject.partition(':')[0] in ('screening', 'full-report') and decision.get('status') in ('accepted', 'modified')
+                and (decision.get('decided_by') or {}).get('kind') == 'person'):
+            return True
+    return False
+
+
+def selection(appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
+    """Items 8 and 9: who screened and extracted, and the language model that did so with its evaluation."""
+    if appendix is None:
+        return {}
+    roles = _entries(appendix, 'Reviewer roles')
+    answers: dict[str, Answer] = {}
+    screening = [_step(roles, 'Screening'), _step(roles, 'Screening sessions'), _step(roles, 'Full-report check')]
+    shown = [found for found in screening if found is not None] + _history(roles, 'Screening') + _history(roles, 'Full-report check')
+    if shown:
+        lines = [f"{entry['label']}: {entry['text']}" for _, entry in shown]
+        evidence = [path for path, _ in shown]
+        disagreeing = ((appendix.get('flow') or {}).get('screening') or {}).get('disagreeing')
+        if type(disagreeing) is int:
+            lines.append(f'Records whose current screening decisions disagree: {disagreeing}. '
+                         'A record with disagreeing decisions has no final decision until one is resolved.')
+            evidence.append('/methods/flow/screening/disagreeing')
+        status = ('complete' if all(_recorded(found) for found in screening) else
+                  'partial' if any(_recorded(found) for found in shown) else 'missing')
+        answers['8:1'] = (status, [_passage('\n'.join(lines), *evidence)])
+    extraction = [found for found in [_step(roles, 'Data extraction')] if found is not None] + _history(roles, 'Data extraction')
+    if extraction:
+        answers['9:1'] = ('complete' if any(_recorded(found) for found in extraction) else 'missing',
+                          [_passage('\n'.join(f"{entry['label']}: {entry['text']}" for _, entry in extraction),
+                                    *(path for path, _ in extraction))])
+    research = next((found for found in _entries(appendix, 'Automation and checks')
+                     if found[1]['label'].startswith((ROLES['research'], *EARLIER_RESEARCH_LABELS))), None)
+    if research is None:
+        return answers
+    path, entry = research
+    lines = entry['text'].split('\n')
+    setting = [line for line in lines if line.startswith(('Tool: ', 'Version: ', 'Model: ', 'Reasoning effort: ', 'Prompt template SHA-256: '))]
+    tested = [line for line in lines if line.startswith(('Evaluated in ', UNEVALUATED))]
+    decided = [line for line in lines if line.startswith('Software made ')]
+    excluded = ((appendix.get('flow') or {}).get('screening') or {}).get('excluded_by') or {}
+    by_software = sum(count for actor, count in excluded.items() if actor != 'person' and type(count) is int)
+    evidence = [path, *(['/methods/flow/screening/excluded_by'] if excluded else [])]
+    if setting and decided:
+        lead = ('A language model screened alongside people, whose decisions 8:1 lists: ' if _screened_by_people(entries)
+                else 'A language model replaced a single screener: ')
+        text = [lead + decided[0], *setting,
+                *([f'Records it excluded at screening: {by_software}.'] if excluded else []), *tested]
+        answers['8:5'] = ('complete' if len(setting) >= 3 and tested else 'partial', [_passage('\n'.join(text), *evidence)])
+        text = ['The same language model collected the data: ' + decided[0], *setting,
+                'Canary prompts the model with the template above; it does not train it.', *tested]
+        answers['9:3'] = ('complete' if tested else 'partial', [_passage('\n'.join(text), path)])
+    return answers
+
+
+def answers(view: dict, appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
+    """Every checklist answer Canary can give from its own records and the review's decision history."""
+    return {**searches(view, appendix), **selection(appendix, entries)}
