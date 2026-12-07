@@ -89,9 +89,11 @@ def _close(recorded: float, value: float, tolerance: float) -> bool:
 
 def differences(kind: str, entry: dict, result: dict) -> list[dict]:
     """Where a pooled input's estimate or standard error differs from the value computed from its result's groups by
-    the formula its measure names; a standardised mean difference that names neither g nor d stands if it matches
+    the formula its measure names, for a result whose estimate compares independent groups without adjustment, the only
+    design these formulas fit; a standardised mean difference that names neither g nor d stands if it matches
     either. The estimate may run either way round, as the groups' order does not say which is the intervention."""
-    found = computed(result)
+    recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+    found = computed(result) if recorded.get('estimate_basis') == 'independent_groups' else None
     if found is None or kind not in CANDIDATES:
         return []
     estimate, error = entry.get('estimate'), entry.get('standard_error')

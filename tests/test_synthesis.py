@@ -298,9 +298,9 @@ assert.ok(qaGraph({answer:{syntheses:graph.syntheses}}));
 ''')
 
 
-def grouped(identifier, study, groups):
+def grouped(identifier, study, groups, basis='independent_groups'):
     record = result(id=identifier, study_id=study)
-    return dict(record, outcome_result=dict(record['outcome_result'], groups=[
+    return dict(record, outcome_result=dict(record['outcome_result'], estimate_basis=basis, groups=[
         {'group_id': name, 'value': {'text': mean, 'passage_ids': ['R1-p1']},
          'standard_deviation': None if sd is None else {'text': sd, 'passage_ids': ['R1-p1']},
          'denominator': {'text': size, 'passage_ids': ['R1-p1']}} for name, mean, sd, size in groups]))
@@ -362,3 +362,21 @@ def test_each_standardised_measure_is_checked_by_its_own_formula_and_a_differenc
     assert flagged('Standardised mean difference', 3.0, 0.4743, second=(0.544, 0.2307)) == [('SR1', 'estimate', 0.9577, 'hedges_g')]
     assert flagged('Difference in means', 99, 1, second=(2.2, 0.91)) == [('SR1', 'estimate', 2.0, 'md'), ('SR1', 'standard_error', 0.8944, 'md')]
     assert flagged('Ratio of means', 99, 1) == []
+
+
+def test_only_an_estimate_comparing_independent_groups_is_checked_against_them():
+    def flagged(basis):
+        results = [grouped('SR1', 'S1', [('G1', '12', '2', '2'), ('G2', '10', '2', '2')], basis=basis),
+                   grouped('SR2', 'S2', [('G1', '11.0', '3.0', '30'), ('G2', '10.0', '3.0', '30')])]
+        record = statistical(inputs=[{'study_result_id': 'SR1', 'estimate': 2.0, 'standard_error': 0.447},
+                                     {'study_result_id': 'SR2', 'estimate': 1.0, 'standard_error': 0.77}])
+        return [(i['study_result_id'], i['field'], i['computed'])
+                for i in synthesis.issues([dict(record, effect_measure='Mean difference')], results, CLAIMS, VERSIONS)
+                if i['kind'] == 'statistics_input_differs_from_groups']
+    assert flagged('independent_groups') == [('SR1', 'standard_error', 2.0)]
+    for basis in ('within_participants', 'adjusted', 'other', 'not_reported', None):
+        assert flagged(basis) == [], basis
+    older = grouped('SR1', 'S1', [('G1', '12', '2', '2'), ('G2', '10', '2', '2')])
+    del older['outcome_result']['estimate_basis']
+    from canary import effect_sizes
+    assert effect_sizes.differences('md', {'estimate': 9.0, 'standard_error': 9.0}, older) == []

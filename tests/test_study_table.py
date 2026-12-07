@@ -409,7 +409,7 @@ def test_calculated_values_are_re_run_and_mismatches_listed():
                                 availability={'status': 'reported', 'basis': 'Table 2.', 'passage_ids': ['R1-p1']},
                                 protocol_agreement={'time_point': 'same', 'effect_measure': 'same', 'explanation': ''},
                                 precision={'text': '0.1', 'passage_ids': ['R1-p1'], 'origin': 'reported', 'calculation': None},
-                                larger_value_favours=None)))
+                                larger_value_favours=None, estimate_basis='not_reported')))
         assert result_kinds([record]) == kinds_found
 
 
@@ -603,6 +603,10 @@ def test_each_group_records_its_standard_deviation_and_a_calculated_one_is_re_ru
     assert group['required'] == ['group_id', 'value', 'standard_deviation', 'denominator']
     prompt = coverage_protocol.research_prompt('Q', 'tools')
     assert "each group's value, standard deviation and denominator" in prompt
+    assert 'within_participants for paired, crossover or repeated measurements on the same participants' in prompt
+    basis = coverage_protocol.investigation_schema()['properties']['study_results']['items']['properties']['outcome_result'][
+        'anyOf'][0]['properties']['estimate_basis']
+    assert basis['enum'] == list(coverage_protocol.ESTIMATE_BASES)
     assert 'calculate the standard deviation from it and its group size, with origin calculated' in prompt
     for value, found in ((deviation(), []), (deviation('7.5'), [('calculation_not_reproduced', 'group G1 standard deviation')])):
         groups = [{'group_id': 'G1', 'value': field('R1-p1'), 'standard_deviation': value, 'denominator': field('R1-p1')}]
@@ -628,4 +632,7 @@ const html=outcomeResultHtml(graph,graph.study_results[0]);
 assert.match(html,/<dt>G1 standard deviation<\/dt><dd><p>6\.0 <span class="hint">Calculated<\/span>/);
 assert.doesNotMatch(html,/G2 standard deviation/);
 assert.ok(html.indexOf('G1 value')<html.indexOf('G1 standard deviation') && html.indexOf('G1 standard deviation')<html.indexOf('G1 denominator'));
+assert.doesNotMatch(html,/Estimate compares/);
+const paired=outcomeResultHtml(graph,{...graph.study_results[0],outcome_result:{...graph.study_results[0].outcome_result,estimate_basis:'within_participants'}});
+assert.match(paired,/<dt>Estimate compares<\/dt><dd><p>The same participants: paired, crossover or repeated measures<\/p><\/dd>/);
 ''')
