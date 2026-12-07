@@ -452,15 +452,17 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
                      f"precision {values['precision'] or 'not recorded'}.")
         evidence.extend(f'/answer/study_results/{index}/outcome_result/{key}' for key in VALUES if values[key])
     answers['19:2'] = (_status(complete, len(results)), [_passage('\n'.join(lines), *(evidence or ['/answer/study_results']))])
-    kinds: dict[str | None, str | None] = {}
-    for report in (r for s in studies for r in _rows(s.get('reports'))):
-        kinds.setdefault(_key(report.get('reference_id')), _key(report.get('kind')))
+    kinds: dict[tuple[str | None, str | None], str | None] = {}
+    for study in studies:
+        for report in _rows(study.get('reports')):
+            kinds.setdefault((_text(study.get('id')), _key(report.get('reference_id'))), _key(report.get('kind')))
     lines, sourced = [], 0
     for index, result in results:
         references = [str(r) for r in result.get('reference_ids') or [] if r] if isinstance(result.get('reference_ids'), list) else []
         if not references and _text(result.get('source_id')):
             references = [result['source_id']]
-        described = ', '.join(f"{r} ({REPORT_KINDS.get(kinds.get(r), 'report')})" for r in references)
+        own = _text(result.get('study_id'))
+        described = ', '.join(f"{r} ({REPORT_KINDS.get(kinds.get((own, r)), 'report')})" for r in references)
         secondary = result.get('result_type') == 'secondary_report'
         if secondary and not described:
             described = _said(result.get('version_or_cohort_note')) or ''

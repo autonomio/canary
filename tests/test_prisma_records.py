@@ -326,7 +326,7 @@ def test_each_study_is_cited_and_each_result_gives_its_estimate_precision_source
     assert text['19:2'].splitlines()[:2] == ['R1 · S1 · Recall: estimate MD 2.1; precision 95% CI 0.4 to 3.8.',
                                              'R2 · S2 · Recall: estimate MD 1.0; precision not recorded.']
     assert found['19:4']['status'] == 'complete'
-    assert text['19:4'].splitlines()[:3] == ['R1 · S1 · Recall: from W1 (primary report).', 'R2 · S2 · Recall: from W1 (primary report).',
+    assert text['19:4'].splitlines()[:3] == ['R1 · S1 · Recall: from W1 (primary report).', 'R2 · S2 · Recall: from W1 (report).',
                                              'R3 · S2 · Recall: taken from another publication: From Kim 2024, Figure 2.']
     assert found['19:5']['status'] == 'partial'
     assert text['19:5'].splitlines() == ['R4 · S1 · Recall, estimate: 0.4, computed as (m1 - m2) / sd.',
@@ -551,3 +551,18 @@ assert.match(shown,/The saved review records no study result\.<\/p><p class="hin
 ''')
     page = prisma.html(prisma.report({}, EDITION))
     assert '<blockquote>The saved review records no synthesis.</blockquote><p>Run · nothing recorded to cite</p>' in page
+
+
+def test_a_report_shared_by_two_studies_takes_its_kind_from_the_result_s_own_study_and_a_full_stop_formula_is_absent():
+    studies = [{'id': 'S1', 'reports': [{'reference_id': 'W1', 'kind': 'primary'}]},
+               {'id': 'S2', 'reports': [{'reference_id': 'W1', 'kind': 'follow_up'}]}]
+    formula = {'value': '0.4', 'origin': 'calculated', 'calculation': {'formula': '.', 'inputs': []}}
+    view = {'answer': {'studies': studies, 'study_results': [
+        result('R1', 'S1', 'MD 2', 'SE 1'), result('R2', 'S2', 'MD 1', 'SE 1'), result('R3', 'S3', 'MD 1', 'SE 1'),
+        dict(result('R4', 'S1'), outcome_result={'estimate': formula, 'precision': None, 'groups': []})]}}
+    found = prisma_records.studies_and_results(view)
+    assert found['19:4'][1][0]['text'].splitlines()[:3] == ['R1 · S1 · Recall: from W1 (primary report).',
+                                                           'R2 · S2 · Recall: from W1 (follow-up report).',
+                                                           'R3 · S3 · Recall: from W1 (report).']
+    assert found['19:5'][0] == 'partial'
+    assert found['19:5'][1][0]['text'] == 'R4 · S1 · Recall, estimate: 0.4, computed by a method not recorded.'
