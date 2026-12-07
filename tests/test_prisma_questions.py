@@ -354,3 +354,36 @@ assert.match(shown,/data-guided-start>Answer the gaps/);
 assert.match(shown,/<h4>Not reported<\/h4>.*Automation\./s);
 assert.doesNotMatch(checklistHtml(graph.report,"review"),/checklist-author|data-answer-element/);
 ''')
+
+
+def test_a_shared_correction_replaces_each_element_answer_s_latest_correction(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    saved(tmp_path, registry)
+    route = '/api/runs/review/prisma/answers'
+
+    def post(request_id, last, by, answers):
+        return client.post(route, json={'request_id': request_id, 'expected_last_entry': last, 'by': {'name': by, 'role': 'author'},
+                                        'interface': 'dashboard', 'answers': answers}).json()
+    first = post('a', 'initial', 'A. Lee', [{'question': 'translation', 'judgement': 'reported', 'text': 'DeepL for every table.'},
+                                            {'question': 'tools', 'judgement': 'not_used', 'text': 'RoB 2 as published.'}])
+    translation, _, element_93 = first['results'][0]['entries']
+    tools = first['results'][1]['entries']
+    alone = post('b', first['last_entry'], 'A. Lee', [
+        {'element': '8:3', 'judgement': 'reported', 'replaces': element_93, 'text': 'A native speaker translated every table.'}])
+    other = post('c', alone['last_entry'], 'B. Ortiz', [
+        {'element': '11:5', 'judgement': 'reported', 'replaces': tools[1], 'text': 'We adapted the extraction form.'},
+        {'element': '14:4', 'judgement': 'reported', 'text': 'A new tool, in Supplement S4.'}])
+    corrected = post('d', other['last_entry'], 'A. Lee', [
+        {'question': 'translation', 'judgement': 'reported', 'replaces': translation,
+         'text': 'DeepL, then a native speaker checked every table.'},
+        {'question': 'tools', 'judgement': 'reported', 'replaces': tools[0], 'text': 'We adapted RoB 2 for crossover trials.'}])
+    assert corrected['saved'] == 2, corrected
+    found = checklist(client)
+    for element, text in (('8:3', 'DeepL, then a native speaker checked every table.'),
+                          ('9:4', 'DeepL, then a native speaker checked every table.'),
+                          ('11:5', 'We adapted RoB 2 for crossover trials.'), ('14:3', 'We adapted RoB 2 for crossover trials.')):
+        assert [p['text'] for p in found[element]['passages'] if p['supplier'] == 'author'] == [text], element
+        assert found[element]['basis'] == 'reported'
+    assert [p['text'] for p in found['14:4']['passages'] if p['supplier'] == 'author'] == [
+        'A new tool, in Supplement S4.', 'We adapted RoB 2 for crossover trials.']
+    assert found['14:4']['basis'] == 'unresolved_decisions'

@@ -292,15 +292,22 @@ def _element_answer(answer: dict, person: dict, batch) -> list[str]:
 
 
 def _derived(entries: list[dict], shared: str) -> dict[str, str]:
-    """The standing answer each element took from a shared answer, by element."""
-    from .methods import _history, _superseded
+    """The standing answer each element took from a shared answer, by element: the latest correction of the element
+    answer that cited the statement, whoever made it and whatever it cites."""
+    from .methods import _history
     by_subject, replaced, proposals = _history(entries)
+    rows = {row['id']: row for row in entries}
     found = {}
-    for subject, rows in by_subject.items():
-        for row in rows:
-            if (subject.startswith('prisma:') and row['decision']['evidence'][:1] == [shared]
-                    and row['id'] not in proposals and not _superseded(row['id'], replaced, proposals)):
-                found[subject.removeprefix('prisma:')] = row['id']
+    for subject, history in by_subject.items():
+        for row in history:
+            if (not subject.startswith('prisma:') or row['id'] in proposals
+                    or row['decision']['evidence'][:1] != [shared]):
+                continue
+            current = row['id']
+            while replaced.get(current) and replaced[current] not in proposals:
+                current = replaced[current]
+            if rows[current]['decision']['status'] != 'rejected':
+                found[subject.removeprefix('prisma:')] = current
     return found
 
 
