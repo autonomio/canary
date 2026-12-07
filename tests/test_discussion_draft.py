@@ -145,3 +145,19 @@ def test_a_failed_session_is_reported_and_an_agent_can_request_and_read_a_draft(
     catalog = mcp_server.tool_catalog(api_contract.document())
     assert catalog['canary_draft_discussion']['path'] == '/api/runs/{key}/discussion/drafts'
     assert catalog['canary_discussion_draft']['tool'].annotations.readOnlyHint
+
+
+def test_the_cli_drafts_the_discussion_and_waits_for_it(drafting, monkeypatch, capsys):
+    from canary import cli, command_client
+    client, replies, _ = drafting
+    transport = client._transport
+    real = httpx.Client
+    monkeypatch.setattr(command_client.httpx, 'Client', lambda **kwargs: real(transport=transport, **kwargs))
+    monkeypatch.setattr(command_client, 'DRAFT_POLL_SECONDS', 0.01)
+    replies.append(reply(['/answer/executive_summary/0']))
+    assert cli.main(['discussion', 'review', '--draft']) == 0
+    captured = capsys.readouterr()
+    found = json.loads(captured.out)
+    assert found['status'] == 'complete' and found['entry'] and 'can take several minutes' in captured.err
+    assert cli.main(['discussion', 'review', '--read', found['id']]) == 0
+    assert json.loads(capsys.readouterr().out) == found

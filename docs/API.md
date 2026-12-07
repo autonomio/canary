@@ -376,6 +376,9 @@ prompt reference, never the prompt text. It answers nothing until a person decid
 a receipt at once; read it with `GET /api/runs/{key}/discussion/drafts/{draft_id}` (MCP
 `canary_discussion_draft`): `status` is `pending`, `complete`, `failed` or `interrupted`, `edition` is the
 edition it drew on, `inputs` counts what it was given, and `entry` is the proposal it recorded.
+`canary discussion KEY --draft` requests a draft and waits for it, printing the receipt, and
+`canary discussion KEY --read DRAFT_ID` reads one. Other clients, such as Galley for its review papers,
+request a draft through the same action.
 
 The PRISMA checklist answers items 15, 22 and 23 and adds each rating to the abstract's
 limitations, from decided entries only. The HTML report carries an evidence summary table with
