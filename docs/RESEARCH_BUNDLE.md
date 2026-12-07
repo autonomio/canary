@@ -443,8 +443,10 @@ Each study result names its study. A result for a planned outcome also names the
 latest protocol version words it. Canary links that name to the outcome ID and the SHA-256 of that
 protocol version when it checks, records and exports the table; the saved investigation keeps the
 name. A name that matches no outcome, or more than one, is listed with the table. The result records the time point, effect measure,
-each group's value and denominator, the effect estimate and its precision as reported, and which
-group a larger value favours. Where that protocol version defines a unit, Canary compares the
+each group's value, standard deviation (for a continuous outcome) and denominator, the effect estimate and its
+precision as reported, and which group a larger value favours. A standard deviation the study gives only as a group's
+standard error or confidence interval is calculated from it and the group size, and Canary re-runs that calculation like
+any other. Where that protocol version defines a unit, Canary compares the
 result's unit with it, treating equivalent units such as N/mm² and MPa as the same, and lists a
 different or missing unit with the study table. For the time point and effect measure, each
 result states whether the study's matches the protocol, differs or is not reported, and explains

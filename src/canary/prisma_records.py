@@ -481,7 +481,7 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
     for index, result in results:
         found = _dict(result.get('outcome_result'))
         places = [(key, found.get(key)) for key in VALUES]
-        places += [(f'groups/{g}/{key}', group.get(key)) for g, group in _indexed(found.get('groups')) for key in ('value', 'denominator')]
+        places += [(f'groups/{g}/{key}', group.get(key)) for g, group in _indexed(found.get('groups')) for key in ('value', 'standard_deviation', 'denominator')]
         for key, value in places:
             if not isinstance(value, dict) or _said(value) is None:
                 continue
