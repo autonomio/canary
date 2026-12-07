@@ -1,4 +1,6 @@
 """Persist native worker ownership and stop its descendants, including new sessions."""
+from collections.abc import Iterator
+from contextlib import contextmanager
 import os
 import json
 from pathlib import Path
@@ -16,6 +18,26 @@ def finalization_marker(staged):
 
 class RunCancelled(RuntimeError):
     pass
+
+
+_shielded = 0
+
+
+@contextmanager
+def shielded() -> Iterator[None]:
+    """Keep the service's stop signal from interrupting the worker while it writes the result of a cancellation it
+    has already seen; the worker stops on its own when the block ends."""
+    global _shielded
+    _shielded += 1
+    try:
+        yield
+    finally:
+        _shielded -= 1
+
+
+def is_shielded() -> bool:
+    """Whether the worker is writing the result of a cancellation it has already seen."""
+    return _shielded > 0
 
 
 def identity(pid):
