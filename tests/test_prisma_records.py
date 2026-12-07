@@ -140,3 +140,29 @@ def test_a_review_without_a_research_session_gets_no_model_answer():
     _, found = answered({}, automated(roles(), research=None))
     assert not found['8:5']['passages'] and not found['9:3']['passages']
     assert prisma_records.selection(None) == {} and prisma_records.selection({'sections': ['malformed']}) == {}
+
+
+def study(identifier, funding=None, variable=None):
+    characteristics = {key: {'value': key.replace('_', ' ').capitalize(), 'paragraph_ids': []}
+                       for key in ('design', 'setting', 'population', 'sample_size', 'follow_up')}
+    characteristics['funding'] = {'value': funding, 'paragraph_ids': []} if funding else None
+    return {'id': identifier, 'characteristics': characteristics,
+            'planned_variables': [{'name': 'training duration', 'value': {'value': variable, 'paragraph_ids': []} if variable else None},
+                                  'malformed']}
+
+
+def test_the_other_variables_sought_come_from_the_protocol_and_each_study_reports_how_many_gave_them():
+    view = {'query_net': {'other_variables': ['training duration', 'attrition', ' ']},
+            'answer': {'studies': [study('S1', 'Grant A', '6 weeks'), study('S2'), 'malformed']}}
+    report, found = answered(view, {})
+    assert found['10b:1']['status'] == 'partial'
+    assert found['10b:1']['passages'][0]['text'] == (
+        'Study characteristics sought for each of the 2 studies, with the number reporting each: '
+        'design (2), setting (2), population (2), sample size (2), follow-up (2), funding (1).\n'
+        'Other variables the protocol names: training duration (1); attrition (0).\n'
+        'The protocol names these variables without defining them.')
+    assert found['10b:1']['passages'][0]['evidence'] == ['/answer/studies', '/query_net/other_variables']
+    assert [link for link in report['links']['unresolved'] if link['item'] == '10b'] == []
+    assert prisma_records.variables({'query_net': {'other_variables': ['attrition']}})['10b:1'][1][0]['text'].splitlines()[0] == (
+        'Other variables the protocol names: attrition.')
+    assert prisma_records.variables({}) == {} and prisma_records.variables({'query_net': {'other_variables': 'attrition'}}) == {}

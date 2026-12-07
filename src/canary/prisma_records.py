@@ -154,6 +154,39 @@ def selection(appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answ
     return answers
 
 
+CHARACTERISTICS = {'design': 'design', 'setting': 'setting', 'population': 'population', 'sample_size': 'sample size',
+                   'follow_up': 'follow-up', 'funding': 'funding'}
+
+
+def _reported(value: object) -> bool:
+    return isinstance(value, dict) and _text(value.get('value')) is not None
+
+
+def variables(view: dict) -> dict[str, Answer]:
+    """Item 10b:1: the study characteristics and the protocol's other variables Canary sought for every study."""
+    graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    studies = _rows(graph.get('studies'))
+    planned = (view.get('query_net') or {}).get('other_variables')
+    named = [name for name in map(_text, planned if isinstance(planned, list) else []) if name]
+    if not studies and not named:
+        return {}
+    lines, evidence = [], []
+    if studies:
+        found = [f"{label} ({sum(_reported((s.get('characteristics') or {}).get(key)) for s in studies)})"
+                 for key, label in CHARACTERISTICS.items()]
+        lines.append(f'Study characteristics sought for each of the {len(studies)} studies, with the number reporting each: '
+                     + ', '.join(found) + '.')
+        evidence.append('/answer/studies')
+    if named:
+        reported = {name: sum(any(v.get('name') == name and _reported(v.get('value')) for v in _rows(s.get('planned_variables')))
+                              for s in studies) for name in named}
+        lines.append('Other variables the protocol names: ' + '; '.join(
+            f'{name} ({reported[name]})' if studies else name for name in named) + '.')
+        lines.append('The protocol names these variables without defining them.')
+        evidence.append('/query_net/other_variables')
+    return {'10b:1': ('partial', [_passage('\n'.join(lines), *evidence)])}
+
+
 def answers(view: dict, appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
     """Every checklist answer Canary can give from its own records and the review's decision history."""
-    return {**searches(view, appendix), **selection(appendix, entries)}
+    return {**searches(view, appendix), **selection(appendix, entries), **variables(view)}
