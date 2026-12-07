@@ -443,8 +443,9 @@ def _group_statistics(index: int, result: dict) -> tuple[str, list[str], bool]:
     needs: a value and a size, and for a continuous outcome a standard deviation too."""
     found = _dict(result.get('outcome_result'))
     groups = _indexed(found.get('groups'))
-    continuous = effect_sizes.continuous(_said(found.get('effect_measure'))) or any(
-        _said(_dict(g).get('standard_deviation')) for _, g in groups)
+    measure = _said(found.get('effect_measure'))
+    continuous = effect_sizes.continuous(measure) or (not effect_sizes.counted(measure) and any(
+        _said(_dict(g).get('standard_deviation')) for _, g in groups))
     needed = ('value', 'standard_deviation', 'denominator') if continuous else ('value', 'denominator')
     labels = {'value': 'mean' if continuous else 'value', 'standard_deviation': 'SD', 'denominator': 'n'}
     parts, evidence, complete = [], [], bool(groups)

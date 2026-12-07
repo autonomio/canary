@@ -723,3 +723,17 @@ def test_19_1_reads_a_ratio_s_groups_as_values_and_needs_standard_deviations_for
         status, [passage] = prisma_records.studies_and_results({'answer': {'study_results': [measured('R1', measure)]}})['19:1']
         assert (status, passage['text']) == ('missing', 'R1 · S1 · Recall: G1 mean 10, n 20, SD not recorded; '
                                                         'G2 mean 10, n 20, SD not recorded.'), measure
+
+
+def test_a_standard_deviation_recorded_on_a_ratio_or_count_result_does_not_make_it_continuous():
+    def measured(measure):
+        found = result('R1', 'S1', 'RR 1.2')
+        groups = [{'group_id': 'G1', 'value': reported('12'), 'denominator': reported('45'), 'standard_deviation': reported('3.1')},
+                  {'group_id': 'G2', 'value': reported('20'), 'denominator': reported('44'), 'standard_deviation': None}]
+        return dict(found, outcome_result=dict(found['outcome_result'], effect_measure=reported(measure), groups=groups))
+    for measure in ('Risk ratio', 'Odds ratio', 'Risk difference', 'Incidence rate difference', 'Proportion of events'):
+        status, [passage] = prisma_records.studies_and_results({'answer': {'study_results': [measured(measure)]}})['19:1']
+        assert status == 'complete', measure
+        assert passage['text'] == 'R1 · S1 · Recall: G1 value 12, SD 3.1, n 45; G2 value 20, n 44.', measure
+    status, [passage] = prisma_records.studies_and_results({'answer': {'study_results': [measured(None)]}})['19:1']
+    assert status == 'missing' and 'G2 mean 20, n 44, SD not recorded' in passage['text']

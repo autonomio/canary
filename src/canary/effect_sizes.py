@@ -32,6 +32,15 @@ def measure(text: object) -> str | None:
     return 'md' if any(f' {term} ' in words for term in MEAN_DIFFERENCE) else None
 
 
+COUNTED = ('risk', 'rate', 'rates', 'proportion', 'proportions', 'percentage', 'percent', 'events', 'count', 'counts',
+           'incidence', 'prevalence')
+
+
+def counted(text: object) -> bool:
+    """Whether an effect measure is a ratio or compares counts of events, whose groups record no standard deviation."""
+    return measure(text) == 'ratio' or any(f' {word} ' in _words(text) for word in COUNTED)
+
+
 def continuous(text: object) -> bool:
     """Whether an effect measure is on a continuous outcome summarised by group means: a mean difference or a
     standardised one, or one that names means and is not a ratio."""
