@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.20.0 on 7th of December, 2026
+
+- Add each group's standard deviation to the study table. For a continuous outcome the session records it as reported, or calculates it from a group's standard error or confidence interval and size, with the calculation Canary re-runs. The dashboard shows it beside each group's value and size. Runs started on an earlier release keep the schema they started with.
+- Add PRISMA 19:1 from each result's group statistics: each group's value and size, and for a continuous outcome its mean, standard deviation and size, citing each value. A continuous result is complete only with every group's standard deviation.
+- Add a check of each input a mean-difference or standardised-mean-difference synthesis pools against the mean difference or Hedges' g, with its standard error, computed from the result's two groups. An input that differs is flagged with the recorded and computed values.
+- Add standard deviations to extraction evaluations of runs that record them, compared like means. Evaluations of earlier runs list them as not compared.
+
 ## v0.18.0 on 7th of December, 2026
 
 - Add `GET /api/runs/{key}/prisma/questions`, `canary checklist KEY --questions` and the MCP tool `canary_prisma_questions`: the 42 checklist elements only an author can answer, in six groups, each with whether it is conditional, the judgements it takes, its current answers labelled Author, Canary record or Software proposal with the person behind each, the shared question it belongs to and any prefill.
