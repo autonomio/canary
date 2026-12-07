@@ -449,8 +449,8 @@ BOUNDS = {'exact': '{}', 'lower': 'at least {}', 'upper': 'at most {}', 'unknown
 
 def waiting(screened: Screened) -> str:
     """Say how many records awaiting screening were deferred or have disagreeing decisions, or nothing."""
-    parts = [text for number, text in ((screened['deferred'], f"{screened['deferred']} deferred"),
-                                       (screened['disagreeing'], f"{screened['disagreeing']} with disagreeing decisions")) if number]
+    parts = [text for number, text in ((screened['deferred'], f"{screened['deferred']:,} deferred"),
+                                       (screened['disagreeing'], f"{screened['disagreeing']:,} with disagreeing decisions")) if number]
     return ' and '.join(parts)
 
 
@@ -497,7 +497,7 @@ def _table(counts: Flow, groups: dict[str, set[str]] | None, distinct: int | Non
         _count(found['not_fetched']) if type(found['not_fetched']) is int else found['not_fetched']), True)
     add('Identification', 'Duplicates removed', _value(found['duplicates'], found['retrieved_partial']), True)
     add('Identification', 'Unique records', _value(found['unique']))
-    by = '; '.join(f"{n} by {DECIDERS.get(k, k)}" for k, n in screened['excluded_by'].items())
+    by = '; '.join(f"{n:,} by {DECIDERS.get(k, k)}" for k, n in screened['excluded_by'].items())
     held = waiting(screened)
     add('Screening', 'Records screened', _count(screened['screened']))
     add('Screening', 'Excluded at screening', _count(screened['excluded']) + (f' ({by})' if by else ''), True)
@@ -513,9 +513,9 @@ def _table(counts: Flow, groups: dict[str, set[str]] | None, distinct: int | Non
     add('Eligibility', 'Excluded after full-text review', _count(read['excluded']), True)
     add('Eligibility', 'Assessed without a decision', _count(read['undecided']), True)
     add('Included', 'Reports included', _count(read['included']) + (
-        f" ({read['included_unheld']} without a text held by Canary)" if read.get('included_unheld') else ''))
+        f" ({read['included_unheld']:,} without a text held by Canary)" if read.get('included_unheld') else ''))
     add('Included', 'Distinct studies', _value(distinct) if groups is not None else
-        f"{studies['core'] + studies['background']} ({studies['core']} core evidence, {studies['background']} background)")
+        f"{studies['core'] + studies['background']:,} ({studies['core']:,} core evidence, {studies['background']:,} background)")
     update = counts['update']
     if update is not None:
         add('Included', 'Reports from the earlier review', _count(update['earlier_reports']))

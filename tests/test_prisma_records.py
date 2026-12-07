@@ -596,10 +596,16 @@ def test_the_flow_table_and_remaining_work_show_counts_with_thousands_separators
               'retrieval': {'sought': 110, 'not_retrieved': 54, 'awaiting': 0, 'without_decision': 0},
               'eligibility': {'assessed': 56, 'excluded': 4, 'undecided': 1, 'included': 51},
               'studies': {'core': 21, 'background': 31}, 'update': None}
+    counts['screening'].update(excluded=2500, excluded_by={'session': 2500, 'person': 1000}, deferred=1000, disagreeing=2)
+    counts['eligibility'].update(included=51, included_unheld=2000)
+    counts['studies'].update(core=2100, background=3100)
     rows, _ = _table(counts, None, None)
     values = {row['label']: row['value'] for row in rows}
+    assert (values['Excluded at screening'], values['Awaiting screening'], values['Reports included'], values['Distinct studies']) == (
+        '2,500 (2,500 by the research session; 1,000 by people)', '11,458 (1,000 deferred and 2 with disagreeing decisions)',
+        '51 (2,000 without a text held by Canary)', '5,200 (2,100 core evidence, 3,100 background)')
     assert (values['Matches reported by the sources'], values['From databases'], values['Matches never fetched'],
-            values['Unique records'], values['Awaiting screening']) == ('5,888,449', '5,888,449', '5,872,324', '11,525', '11,458')
+            values['Unique records']) == ('5,888,449', '5,888,449', '5,872,324', '11,525')
 
 
 def test_the_overview_names_evidence_items_and_the_passages_kept_as_the_prisma_materials_panel_counts_them(tmp_path):
