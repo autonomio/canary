@@ -2144,9 +2144,10 @@
                 const link = line.match(/^(Public link: )(https:\/\/\S+)$/);
                 return link ? `${esc(link[1])}<a href="${esc(link[2])}" target="_blank" rel="noopener noreferrer">${esc(link[2])}</a>` : esc(line);
               });
+              const block = part => part.length > 1 ? part.map(line => `<span class="checklist-line">${line}</span>`).join("") : part.join("");
               const shown = lines.length > CHECKLIST_LINES + 2
-                ? `<p class="checklist-passage">${lines.slice(0, CHECKLIST_LINES).join("\n")}</p><details class="checklist-more"><summary>Show all ${lines.length} lines</summary><p class="checklist-passage">${lines.slice(CHECKLIST_LINES).join("\n")}</p></details>`
-                : `<p class="checklist-passage">${lines.join("\n")}</p>`;
+                ? `<p class="checklist-passage">${block(lines.slice(0, CHECKLIST_LINES))}</p><details class="checklist-more"><summary>Show all ${lines.length} lines</summary><p class="checklist-passage">${block(lines.slice(CHECKLIST_LINES))}</p></details>`
+                : `<p class="checklist-passage">${block(lines)}</p>`;
               return `${shown}<p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
             }).join("");
             const target = answer && !inline ? ` id="checklist-${esc(answer)}" tabindex="-1"` : "";
@@ -2499,7 +2500,11 @@
           const target = document.getElementById("checklist-" + fragment);
           if (!target || !content.contains(target)) return;
           for (let section = target.closest("details"); section; section = section.parentElement.closest("details")) section.open = true;
-          (target.matches("details") ? target.querySelector("summary") : target).focus();
+          const landed = target.matches("details") ? target.querySelector("summary") : target;
+          target.dataset.landed = "";
+          landed.dataset.landed = "";
+          landed.addEventListener("blur", () => { delete landed.dataset.landed; delete target.dataset.landed; }, { once: true });
+          landed.focus();
         } catch (error) {
           if (request === checklistRequest && PRISMA_TABS.includes(S.tab) && S.selected === key) {
             content.innerHTML = `<p role="alert">${esc(error.message)}</p><button class="btn" data-action="retry-checklist">Try again</button>`;

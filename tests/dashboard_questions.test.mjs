@@ -537,7 +537,7 @@ test("checklist shows where materials are, what the bundle keeps and where each 
   const html = elements.get("checklist-content").innerHTML;
   assert.match(html, /<summary>Materials and what the bundle keeps<\/summary>/);
   assert.match(html, /Funding was not disclosed./);
-  assert.match(html, /Analytic code · Publicly available: Scripts.\nPublic link: <a href="https:\/\/github.com\/lab\/code" target="_blank" rel="noopener noreferrer">https:\/\/github.com\/lab\/code<\/a><\/p>/);
+  assert.match(html, /<span class="checklist-line">Analytic code · Publicly available: Scripts.<\/span><span class="checklist-line">Public link: <a href="https:\/\/github.com\/lab\/code" target="_blank" rel="noopener noreferrer">https:\/\/github.com\/lab\/code<\/a><\/span><\/p>/);
   assert.match(html, /<dt>Analytic code<\/dt><dd><p>Publicly available: Scripts.<\/p><p>Public link: https:\/\/github.com\/lab\/code<\/p>/);
   assert.match(html, /Full papers: not retained. &lt;kept&gt;/);
   assert.match(html, /Funding was not disclosed.<\/p><p class="hint" title="\/disclosures\/support">Source · The authors’ disclosures/);

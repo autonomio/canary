@@ -545,7 +545,8 @@ def test_the_dashboard_folds_a_long_answer_and_says_when_nothing_is_cited(tmp_pa
               'links': {'edition': 'initial', 'checked': 1, 'resolved': 1, 'unresolved': [], 'unchecked': []}}
     run_dashboard(tmp_path, report, r'''
 const shown=checklistHtml(graph,"review");
-assert.match(shown,/R6 · S1 · Recall: from W1 \(primary report\)\.<\/p><details class="checklist-more"><summary>Show all 9 lines<\/summary><p class="checklist-passage">R7/);
+assert.match(shown,/R6 · S1 · Recall: from W1 \(primary report\)\.<\/span><\/p><details class="checklist-more"><summary>Show all 9 lines<\/summary><p class="checklist-passage"><span class="checklist-line">R7/);
+assert.equal((shown.match(/class="checklist-line"/g) || []).length, 9);
 assert.match(shown,/Source · Results recorded for each study/);
 assert.match(shown,/The saved review records no study result\.<\/p><p class="hint" title="">Source · Nothing recorded to cite<\/p>/);
 ''')
