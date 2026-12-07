@@ -166,7 +166,11 @@ def draft(read: Reader, execution: Any, directory: Path, save: Callable[..., Non
         save(status='failed', error='The draft was not proposed. ' + reason)
         return
     decision = proposal(response)
-    latest = review_history.edition(workspace, store=store)
+    _, _, view_now, rated_now, latest = read()
+    if inputs(view_now, rated_now) != material:
+        save(status='failed', error='The ratings, assessments or limitations it draws on changed while it was being written, '
+                                    'so it was not proposed. Draft again from the current record.')
+        return
     if _decided_since(latest['entries'], edition['last_entry']):
         save(status='failed', error='A person decided the discussion while this draft was being written, so it was not proposed.')
         return

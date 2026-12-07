@@ -101,12 +101,22 @@ INPUTS = {'certainty:': 'certainty rating', 'bias:': 'bias assessment'}
 
 
 def _changed_since(entries: list[dict], decided: list[dict]) -> list[tuple[str, str]]:
-    """Ratings and bias assessments recorded after the last decided discussion entry, as (entry, reason)."""
+    """Ratings and bias assessments recorded after the material the decided discussion rests on, as (entry, reason): after
+    the draft it accepts or edits was written, or else after the decision."""
     from .review_history import subject_id
     if not decided:
         return []
     position = {row['id']: n for n, row in enumerate(entries)}
-    since = max(position.get(row['id'], -1) for row in decided)
+    rows = {row['id']: row for row in entries}
+
+    def basis(row: dict) -> tuple[int, bool]:
+        drafted = rows.get(row.get('replaces') or '')
+        if drafted is not None and drafted['decision'].get('status') == 'proposed':
+            return position[drafted['id']], True
+        return position.get(row['id'], -1), False
+    since, drafted = max(basis(row) for row in decided)
+    moment = 'the discussion draft was written' if drafted else 'the discussion was decided'
+
     subjects: dict[str, str] = {}
     found = []
     for n, row in enumerate(entries):
@@ -117,7 +127,7 @@ def _changed_since(entries: list[dict], decided: list[dict]) -> list[tuple[str, 
             continue
         kind = next((name for prefix, name in INPUTS.items() if isinstance(subject, str) and subject.startswith(prefix)), None)
         if n > since and kind and status not in ('proposed', 'rejected'):
-            found.append((row['id'], f"The {kind} {subject.partition(':')[2]} was recorded after the discussion was decided "
+            found.append((row['id'], f"The {kind} {subject.partition(':')[2]} was recorded after {moment} "
                                      f"(entry {row['id'][:12]})."))
     return found
 

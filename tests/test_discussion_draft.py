@@ -263,7 +263,7 @@ def test_a_rating_recorded_after_the_discussion_was_decided_flags_it_and_abstrac
     after = client.post('/api/runs/review/review-decisions', json={'request_id': 'rating-after', 'expected_last_entry': decided,
                                                                    'decision': rating('Y1', level='Very low'), }).json()['last_entry']
     rated = client.get('/api/runs/review/certainty').json()['discussion']
-    reason = f'The certainty rating Y1 was recorded after the discussion was decided (entry {after[:12]}).'
+    reason = f'The certainty rating Y1 was recorded after the discussion draft was written (entry {after[:12]}).'
     assert f'The discussion was recorded before this changed: {reason}' in rated['look_again']
     assert rated['changed_inputs'] == [after]
     found = checklist(client)['abstract-10:1']
@@ -377,3 +377,35 @@ const rejected=discussionDecision({...form("reject","p1",[]), elements:{...form(
 assert.equal(rejected.decision.discussion.resolution,null);
 assert.equal(rejected.replaces,"p1");
 ''')
+
+
+def test_a_draft_whose_material_changes_while_it_is_written_is_not_proposed(drafting, monkeypatch):
+    client, replies, _ = drafting
+    original, reads = discussion_draft.inputs, []
+
+    def changing(view, rated):
+        found = original(view, rated)
+        reads.append(found)
+        if len(reads) > 1:
+            found = dict(found, certainty=[{'id': 'E-new', 'outcome': 'Pain', 'rating': {'level': 'Low'}}])
+        return found
+    monkeypatch.setattr(discussion_draft, 'inputs', changing)
+    replies.append(reply(['/answer/executive_summary/0']))
+    found = finish(client, client.post('/api/runs/review/discussion/drafts', json={}).json())
+    assert len(reads) == 2
+    assert found['status'] == 'failed' and found['error'].startswith('The ratings, assessments or limitations it draws on changed')
+    assert client.get('/api/runs/review/review-decisions').json()['entries'] == []
+
+
+def test_accepting_a_draft_after_its_ratings_changed_flags_the_discussion(drafting):
+    from test_certainty import rating
+    client, replies, _ = drafting
+    proposal, last = drafted(client, replies)
+    changed = client.post('/api/runs/review/review-decisions', json={'request_id': 'rated', 'expected_last_entry': last,
+                                                                    'decision': rating('Y1')}).json()['last_entry']
+    assert decide(client, proposal, 'accepted', changed).status_code == 200
+    rated = client.get('/api/runs/review/certainty').json()['discussion']
+    assert rated['changed_inputs'] == [changed]
+    assert rated['look_again'] == [f'The discussion was recorded before this changed: The certainty rating Y1 was recorded '
+                                   f'after the discussion draft was written (entry {changed[:12]}).']
+    assert checklist(client)['abstract-10:1']['status'] == 'partial'
