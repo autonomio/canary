@@ -364,7 +364,10 @@ ones Canary can name, kept apart by where they lie: limitations of the evidence 
 domains each decided rating was rated down for and from studies at more than low risk of bias,
 and limitations of the review from Canary's own record, such as records found but not
 assessed, searches that did not run to completion and included reports Canary holds no text of.
-When a rating is flagged, the discussion reads that it was recorded before the change.
+When a rating is flagged, the discussion reads that it was recorded before the change. A certainty
+rating or bias assessment recorded after the discussion was decided flags it the same way, and
+`changed_inputs` lists those entries; abstract item 10 then turns partial and shows the same note, citing
+them.
 
 `POST /api/runs/{key}/discussion/drafts` with an empty object asks Canary to draft the discussion
 (MCP `canary_draft_discussion`). The draft draws only on the review's recorded certainty ratings and

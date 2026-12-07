@@ -247,3 +247,28 @@ def test_rejecting_the_draft_leaves_the_discussion_unanswered(drafting):
     assert {found[k]['status'] for k in ('23a:1', '23d:1', '23d:2', 'abstract-10:1')} == {'missing'}
     rated = client.get('/api/runs/review/certainty').json()['discussion']
     assert rated['current'] == [] and rated['proposals'] == [] and [e['status'] for e in rated['earlier']] == ['proposed', 'rejected']
+
+
+def test_a_rating_recorded_after_the_discussion_was_decided_flags_it_and_abstract_10(drafting):
+    from test_certainty import rating
+    client, replies, _ = drafting
+    before = client.post('/api/runs/review/review-decisions', json={'request_id': 'rating-before', 'expected_last_entry': 'initial',
+                                                                    'decision': rating('Y1')}).json()['last_entry']
+    proposal, last = drafted(client, replies)
+    decided = decide(client, proposal, 'accepted', last).json()['last_entry']
+    assert before != decided
+    rated = client.get('/api/runs/review/certainty').json()['discussion']
+    assert rated['look_again'] == [] and rated['changed_inputs'] == []
+    assert checklist(client)['abstract-10:1']['status'] == 'complete'
+    after = client.post('/api/runs/review/review-decisions', json={'request_id': 'rating-after', 'expected_last_entry': decided,
+                                                                   'decision': rating('Y1', level='Very low'), }).json()['last_entry']
+    rated = client.get('/api/runs/review/certainty').json()['discussion']
+    reason = f'The certainty rating Y1 was recorded after the discussion was decided (entry {after[:12]}).'
+    assert f'The discussion was recorded before this changed: {reason}' in rated['look_again']
+    assert rated['changed_inputs'] == [after]
+    found = checklist(client)['abstract-10:1']
+    assert found['status'] == 'partial'
+    assert found['passages'][-1]['supplier'] == 'run' and found['passages'][-1]['evidence'] == [after]
+    assert reason in found['passages'][-1]['text']
+    report = client.get('/api/runs/review/prisma/checklist').json()
+    assert not [link for link in report['links']['unresolved'] if link['item'] == 'abstract-10']
