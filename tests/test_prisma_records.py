@@ -1,3 +1,4 @@
+import copy
 import json
 
 from canary import methods, prisma, prisma_records
@@ -379,3 +380,88 @@ def test_each_synthesis_gives_its_studies_their_differences_its_result_and_direc
         '20a:1': 'partial', '20a:2': 'partial', '20b:2': 'partial', '20b:4': 'complete', '20b:6': 'complete', '20b:7': 'partial'}
     assert [link for link in report['links']['unresolved'] if link['item'].startswith('20')] == []
     assert prisma_records.synthesis_results({}) == {}
+
+
+def rich():
+    view = syntheses()
+    view['answer'].update(
+        studies=[{'id': 'S1', 'citation': 'Lee A (2020).', 'characteristics': {'design': {'value': 'RCT'}},
+                  'planned_variables': [{'name': 'attrition', 'value': {'value': '5%'}}], 'reports': [{'reference_id': 'W1', 'kind': 'primary'}]}],
+        study_results=[result('R1', 'S1', 'MD 2', 'SE 1')],
+        protocol_outcomes=[{'name': 'Recall', 'effect_measure': 'Mean difference', 'unit': 'points', 'protocol_version_number': 1}],
+        references=[{'id': 'W1', 'paper': {'title': 'Sprints'}}])
+    view['answer']['syntheses'][0].update(study_ids=['S1'], effect_measure='Mean difference',
+                                          explanation={'direction': 'Up', 'size': 'Small', 'differences': 'Few', 'design_and_bias': 'Mixed'})
+    view.update(query_net={'other_variables': ['attrition']}, coverage={'citation_leads': {'anchors': ['W1'], 'ranked_at': '2026-12-01'}})
+    appendix = automated(roles(), excluded={'session': 1, 'person': 1})
+    appendix['flow'].update(table=[{'stage': 'Included', 'label': 'Studies', 'value': '1'}], differences=[])
+    appendix.update(searches=[search('openalex', '2026-12-01T09:00:00+00:00'), search('clinicaltrials', '2026-12-02T09:00:00+00:00', 'q2')],
+                    records={'excluded_after_reading': [{'id': 'W2', 'citation': 'Kim B.', 'reason': 'Off topic', 'decided_by': None}]})
+    return view, appendix
+
+
+def resolves(path, view, appendix):
+    parts = [part.replace('~1', '/').replace('~0', '~') for part in path.split('/')[1:]]
+    return prisma._found(appendix, parts[1:]) if parts[0] == 'methods' else prisma._found(view, parts)
+
+
+def cited(found):
+    return [path for _, passages in found.values() for passage in passages for path in passage['evidence']]
+
+
+def leading_malformed(value):
+    if isinstance(value, dict):
+        return {key: leading_malformed(item) for key, item in value.items()}
+    if isinstance(value, list):
+        items = [leading_malformed(item) for item in value]
+        return ['malformed', *items] if any(isinstance(item, dict) for item in value) else items
+    return value
+
+
+def paths(value, at=()):
+    yield at
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from paths(item, (*at, key))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from paths(item, (*at, index))
+
+
+def replaced(value, at, new):
+    if not at:
+        return new
+    copied = copy.deepcopy(value)
+    target = copied
+    for step in at[:-1]:
+        target = target[step]
+    target[at[-1]] = new
+    return copied
+
+
+def test_every_answer_cites_a_record_that_resolves_even_when_malformed_rows_come_first():
+    view, appendix = rich()
+    found = prisma_records.answers(view, appendix)
+    assert len(found) > 25 and all(resolves(path, view, appendix) for path in cited(found))
+    view, appendix = leading_malformed(view), leading_malformed(appendix)
+    moved = prisma_records.answers(view, appendix)
+    assert {key: status for key, (status, _) in moved.items()} == {key: status for key, (status, _) in found.items()}
+    assert [path for path in cited(moved) if not resolves(path, view, appendix)] == []
+
+
+def test_no_malformed_value_anywhere_stops_the_answers():
+    view, appendix = rich()
+    for name, document in (('view', view), ('appendix', appendix)):
+        for at in list(paths(document))[1:]:
+            for bad in (None, '...', 7, True, [], {}, ['x'], {'x': 1}, [['x']]):
+                changed = replaced(document, at, bad)
+                prisma_records.answers(changed, appendix) if name == 'view' else prisma_records.answers(view, changed)
+
+
+def test_a_text_version_number_or_a_measure_of_full_stops_neither_stops_nor_completes_the_effect_measure():
+    outcomes = [{'name': 'Recall', 'effect_measure': 'Odds ratio', 'protocol_version_number': '2'},
+                {'name': 'Recall', 'effect_measure': 'Risk ratio', 'protocol_version_number': 1}]
+    found = prisma_records.effect_measures({'answer': {'protocol_outcomes': outcomes, 'syntheses': [{'id': 'Y1', 'effect_measure': '...'}]}})
+    assert found['12:1'][0] == 'partial'
+    assert found['12:1'][1][0]['text'] == 'Protocol · Recall: Risk ratio.\nSynthesis Y1: no effect measure recorded.'
+    assert found['12:1'][1][0]['evidence'] == ['/answer/protocol_outcomes/1', '/answer/syntheses/0']

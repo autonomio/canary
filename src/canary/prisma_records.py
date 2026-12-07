@@ -13,6 +13,18 @@ def _rows(value: object) -> list[dict]:
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
 
 
+def _indexed(value: object) -> list[tuple[int, dict]]:
+    return [(index, row) for index, row in enumerate(value) if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def _dict(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _key(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
 def _text(value: object) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
@@ -27,7 +39,7 @@ def _plural(count: int, word: str) -> str:
 
 def label(source: object) -> str:
     """The name a reader knows a search source by."""
-    return SOURCES.get(source, str(source)) if source else 'Source unknown'
+    return SOURCES.get(source, source) if isinstance(source, str) and source else 'Source unknown'
 
 
 def searches(view: dict, appendix: dict | None) -> dict[str, Answer]:
@@ -37,7 +49,7 @@ def searches(view: dict, appendix: dict | None) -> dict[str, Answer]:
     attempted = [(index, row) for index, row in enumerate(appendix['searches']) if isinstance(row, dict) and row.get('attempted')]
     by_source: dict[str, list[tuple[int, dict]]] = {}
     for index, row in attempted:
-        by_source.setdefault(row.get('source') or '', []).append((index, row))
+        by_source.setdefault(_key(row.get('source')) or '', []).append((index, row))
     lines, evidence, undated = [], [], []
     for source, found in by_source.items():
         dated = [(row['last_search'], index) for index, row in found if _text(row.get('last_search'))]
@@ -59,10 +71,10 @@ def searches(view: dict, appendix: dict | None) -> dict[str, Answer]:
             lines.append(f"{label(source)}: {_plural(len(by_source[source]), 'search')}{when}. No date restriction is recorded.")
         answers['6:3'] = ('partial', [_passage('\n'.join(lines), *(f'/methods/searches/{index}' for source in registers
                                                                        for index, _ in by_source[source]))])
-    leads = (view.get('coverage') or {}).get('citation_leads')
+    leads = _dict(view.get('coverage')).get('citation_leads')
     if isinstance(leads, dict) and isinstance(leads.get('anchors'), list):
         anchors = [str(a) for a in leads['anchors'] if a]
-        cited = {str(r.get('id')): (r.get('paper') or {}) for r in _rows((view.get('answer') or {}).get('references'))}
+        cited = {str(r.get('id')): _dict(r.get('paper')) for r in _rows(_dict(view.get('answer')).get('references'))}
         named = [f"{a}: {_text(cited[a].get('title')) or 'title not recorded'}" if a in cited else a for a in anchors]
         ranked = _text(leads.get('ranked_at'))
         text = ['Citation search over the reference lists of the OpenAlex records the searches returned, '
@@ -76,9 +88,9 @@ def searches(view: dict, appendix: dict | None) -> dict[str, Answer]:
 
 
 def _entries(appendix: dict, title: str) -> list[tuple[str, dict]]:
-    for number, section in enumerate(_rows(appendix.get('sections'))):
+    for number, section in _indexed(appendix.get('sections')):
         if section.get('title') == title:
-            return [(f'/methods/sections/{number}/entries/{index}', entry) for index, entry in enumerate(_rows(section.get('entries')))
+            return [(f'/methods/sections/{number}/entries/{index}', entry) for index, entry in _indexed(section.get('entries'))
                     if _text(entry.get('label')) and _text(entry.get('text'))]
     return []
 
@@ -99,9 +111,9 @@ def _screened_by_people(entries: list[dict]) -> bool:
     subjects: dict[str, str] = {}
     for row in entries:
         subject = subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces'), row['id']))
-        decision = row['decision']
+        decision = _dict(row.get('decision'))
         if (subject.partition(':')[0] in ('screening', 'full-report') and decision.get('status') in ('accepted', 'modified')
-                and (decision.get('decided_by') or {}).get('kind') == 'person'):
+                and _dict(decision.get('decided_by')).get('kind') == 'person'):
             return True
     return False
 
@@ -117,7 +129,7 @@ def selection(appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answ
     if shown:
         lines = [f"{entry['label']}: {entry['text']}" for _, entry in shown]
         evidence = [path for path, _ in shown]
-        disagreeing = ((appendix.get('flow') or {}).get('screening') or {}).get('disagreeing')
+        disagreeing = _dict(_dict(appendix.get('flow')).get('screening')).get('disagreeing')
         if type(disagreeing) is int:
             lines.append(f'Records whose current screening decisions disagree: {disagreeing}. '
                          'A record with disagreeing decisions has no final decision until one is resolved.')
@@ -139,7 +151,7 @@ def selection(appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answ
     setting = [line for line in lines if line.startswith(('Tool: ', 'Version: ', 'Model: ', 'Reasoning effort: ', 'Prompt template SHA-256: '))]
     tested = [line for line in lines if line.startswith(('Evaluated in ', UNEVALUATED))]
     decided = [line for line in lines if line.startswith('Software made ')]
-    excluded = ((appendix.get('flow') or {}).get('screening') or {}).get('excluded_by') or {}
+    excluded = _dict(_dict(_dict(appendix.get('flow')).get('screening')).get('excluded_by'))
     by_software = sum(count for actor, count in excluded.items() if actor != 'person' and type(count) is int)
     evidence = [path, *(['/methods/flow/screening/excluded_by'] if excluded else [])]
     if setting and decided:
@@ -166,13 +178,13 @@ def variables(view: dict) -> dict[str, Answer]:
     """Item 10b:1: the study characteristics and the protocol's other variables Canary sought for every study."""
     graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
     studies = _rows(graph.get('studies'))
-    planned = (view.get('query_net') or {}).get('other_variables')
+    planned = _dict(view.get('query_net')).get('other_variables')
     named = [name for name in map(_text, planned if isinstance(planned, list) else []) if name]
     if not studies and not named:
         return {}
     lines, evidence = [], []
     if studies:
-        found = [f"{label} ({sum(_reported((s.get('characteristics') or {}).get(key)) for s in studies)})"
+        found = [f"{label} ({sum(_reported(_dict(s.get('characteristics')).get(key)) for s in studies)})"
                  for key, label in CHARACTERISTICS.items()]
         lines.append(f'Study characteristics sought for each of the {len(studies)} studies, with the number reporting each: '
                      + ', '.join(found) + '.')
@@ -189,15 +201,17 @@ def variables(view: dict) -> dict[str, Answer]:
 
 def _said(value: object) -> str | None:
     found = (_text(value.get('value')) or _text(value.get('text'))) if isinstance(value, dict) else _text(value)
-    return found.rstrip('.') if found else None
+    return _text(found.rstrip('.')) if found else None
 
 
 def _latest_outcomes(graph: dict) -> list[tuple[int, dict]]:
     latest: dict[str, tuple[int, dict]] = {}
-    for index, outcome in enumerate(_rows(graph.get('protocol_outcomes'))):
-        name = _text(outcome.get('name'))
+    def version(outcome: dict) -> int:
         number = outcome.get('protocol_version_number')
-        if name and (name not in latest or (type(number) is int and number >= (latest[name][1].get('protocol_version_number') or 0))):
+        return number if type(number) is int else -1
+    for index, outcome in _indexed(graph.get('protocol_outcomes')):
+        name = _text(outcome.get('name'))
+        if name and (name not in latest or version(outcome) >= version(latest[name][1])):
             latest[name] = (index, outcome)
     return list(latest.values())
 
@@ -206,7 +220,7 @@ def effect_measures(view: dict) -> dict[str, Answer]:
     """Item 12:1: the effect measure the protocol defines for each outcome and the one each synthesis used."""
     graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
     planned = _latest_outcomes(graph)
-    syntheses = list(enumerate(_rows(graph.get('syntheses'))))
+    syntheses = _indexed(graph.get('syntheses'))
     if not planned and not syntheses:
         return {}
     lines, evidence = [], []
@@ -260,7 +274,7 @@ def _statistical(graph: dict, syntheses: list[tuple[int, dict]]) -> list[tuple[s
             found.append((f'{_named(index, synthesis)}, computed in the review', f'/answer/syntheses/{index}/statistics',
                           synthesis['statistics']))
     names = {_text(s.get('id')): _named(i, s) for i, s in syntheses}
-    for index, record in enumerate(_rows(graph.get('analysis_imports'))):
+    for index, record in _indexed(graph.get('analysis_imports')):
         target = names.get(_text(record.get('synthesis_id'))) or _text(record.get('synthesis_id')) or 'an unnamed synthesis'
         found.append((f"{target}, imported analysis {_text(record.get('id')) or index + 1}", f'/answer/analysis_imports/{index}', record))
     return found
@@ -269,7 +283,7 @@ def _statistical(graph: dict, syntheses: list[tuple[int, dict]]) -> list[tuple[s
 def synthesis_methods(view: dict) -> dict[str, Answer]:
     """Item 13: how studies were grouped, data prepared and shown, and how each synthesis was computed or summarised."""
     graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
-    syntheses = list(enumerate(_rows(graph.get('syntheses'))))
+    syntheses = _indexed(graph.get('syntheses'))
     answers: dict[str, Answer] = {}
 
     def grouping(synthesis):
@@ -285,8 +299,7 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
         found = synthesis.get('method') if isinstance(synthesis.get('method'), dict) else {}
         described = _said(found.get('description'))
         statistics = synthesis.get('statistics') if isinstance(synthesis.get('statistics'), dict) else {}
-        why = _said(statistics.get('rationale')) or _said((synthesis.get('grouping') or {}).get('reason')
-                                                          if isinstance(synthesis.get('grouping'), dict) else None)
+        why = _said(statistics.get('rationale')) or _said(_dict(synthesis.get('grouping')).get('reason'))
         return f'{described}. Why: {why}.' if described and why else None
 
     for key, field, read, missing in (
@@ -302,11 +315,11 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
         status, passages = answers['13c:1']
         passages[0]['text'] += '\nCanary also lists every result in its study table, with the passage each value came from.'
         passages[0]['evidence'].append('/answer/study_results')
-    in_words = [(i, s) for i, s in syntheses if (s.get('method') or {}).get('kind') in ('swim', 'narrative')]
+    in_words = [(i, s) for i, s in syntheses if _dict(s.get('method')).get('kind') in ('swim', 'narrative')]
 
     def summary(synthesis):
         swim = synthesis.get('swim') if isinstance(synthesis.get('swim'), dict) else {}
-        technique = SWIM.get(swim.get('technique'))
+        technique = SWIM.get(_key(swim.get('technique')))
         parts = [f'Synthesis without meta-analysis by {technique}.' if technique else None,
                  _said(swim.get('prioritisation')) and f"Prioritised: {_said(swim.get('prioritisation'))}.",
                  _said(swim.get('limitations')) and f"Limitations: {_said(swim.get('limitations'))}."]
@@ -323,12 +336,12 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
         software.append((f"{name}: {_text(record.get('software'))}" + (f' {version}' if version else ', version not recorded')
                          if _text(record.get('software')) else f'{name}: software not recorded', path, bool(_text(record.get('software')) and version)))
         analyses = _rows(record.get('analyses'))
-        named = [MODELS.get(a.get('model'), 'another model') for a in analyses]
+        named = [MODELS.get(_key(a.get('model')), 'another model') for a in analyses]
         rationale = _said(record.get('rationale'))
         models.append((f"{name}: {', '.join(named) or 'no model recorded'}." + (f' Rationale: {rationale}.' if rationale else ' No rationale recorded.'),
                        path, bool(analyses) and rationale is not None))
-        kinds.append((f"{name}: " + (', '.join(sorted({'inverse-variance' if a.get('model') in MODELS else 'not recorded' for a in analyses}))
-                                     or 'not recorded') + '.', path, bool(analyses) and all(a.get('model') in MODELS for a in analyses)))
+        kinds.append((f"{name}: " + (', '.join(sorted({'inverse-variance' if _key(a.get('model')) in MODELS else 'not recorded' for a in analyses}))
+                                     or 'not recorded') + '.', path, bool(analyses) and all(_key(a.get('model')) in MODELS for a in analyses)))
         measures = [label for key, label in HETEROGENEITY if any(isinstance(a.get(key), (int, float)) and not isinstance(a.get(key), bool)
                                                                for a in analyses)]
         spread.append((f"{name}: {', '.join(measures)}." if measures else f'{name}: no heterogeneity measure recorded.', path, bool(measures)))
@@ -352,7 +365,7 @@ def record_flow(appendix: dict | None) -> dict[str, Answer]:
     answers: dict[str, Answer] = {}
     flow = appendix.get('flow') if isinstance(appendix.get('flow'), dict) else {}
     table = _rows(flow.get('table'))
-    excluded = _rows((appendix.get('records') or {}).get('excluded_after_reading')) if isinstance(appendix.get('records'), dict) else []
+    excluded = _rows(_dict(appendix.get('records')).get('excluded_after_reading'))
     if table:
         lines = [f"Template: {flow['template']}."] if _text(flow.get('template')) else []
         lines += [f"{row.get('stage')} · {row.get('label')}: {row.get('value')}" for row in table]
@@ -414,7 +427,7 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
         cited = [(s, _text(s.get('citation'))) for s in studies]
         answers['17:1'] = (_status(sum(c is not None for _, c in cited), len(cited)), [_passage('\n'.join(
             f"{_text(s.get('id')) or 'Unnamed study'}: {c or 'no citation recorded'}" for s, c in cited), '/answer/studies')])
-    results = list(enumerate(_rows(graph.get('study_results'))))
+    results = _indexed(graph.get('study_results'))
     if not results:
         return answers
     lines, evidence, complete = [], [], 0
@@ -426,7 +439,7 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
                      f"precision {values['precision'] or 'not recorded'}.")
         evidence.extend(f'/answer/study_results/{index}/outcome_result/{key}' for key in VALUES if values[key])
     answers['19:2'] = (_status(complete, len(results)), [_passage('\n'.join(lines), *(evidence or ['/answer/study_results']))])
-    kinds = {r.get('reference_id'): r.get('kind') for s in studies for r in _rows(s.get('reports'))}
+    kinds = {_key(r.get('reference_id')): _key(r.get('kind')) for s in studies for r in _rows(s.get('reports'))}
     lines, sourced = [], 0
     for index, result in results:
         references = [str(r) for r in result.get('reference_ids') or [] if r] if isinstance(result.get('reference_ids'), list) else []
@@ -444,7 +457,7 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
     for index, result in results:
         found = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
         places = [(key, found.get(key)) for key in VALUES]
-        places += [(f'groups/{g}/{key}', group.get(key)) for g, group in enumerate(_rows(found.get('groups'))) for key in ('value', 'denominator')]
+        places += [(f'groups/{g}/{key}', group.get(key)) for g, group in _indexed(found.get('groups')) for key in ('value', 'denominator')]
         for key, value in places:
             if isinstance(value, dict) and value.get('origin') == 'calculated':
                 calculation = value.get('calculation') if isinstance(value.get('calculation'), dict) else {}
@@ -471,7 +484,7 @@ def _rows_answer(rows: list[tuple[str, str, bool]]) -> Answer:
 def synthesis_results(view: dict) -> dict[str, Answer]:
     """Item 20: the studies and their characteristics behind each synthesis, and each synthesis's result and direction."""
     graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
-    syntheses = list(enumerate(_rows(graph.get('syntheses'))))
+    syntheses = _indexed(graph.get('syntheses'))
     if not syntheses:
         return {}
     answers: dict[str, Answer] = {}
@@ -493,7 +506,7 @@ def synthesis_results(view: dict) -> dict[str, Answer]:
         said = _said(statistics.get('direction')) or _said(explanation.get('direction'))
         direction.append((f'{name}: {said}.' if said else f'{name}: no direction of effect was recorded.',
                           path + ('/statistics' if _said(statistics.get('direction')) else '/explanation' if said else ''), bool(said)))
-        if (synthesis.get('method') or {}).get('kind') in ('swim', 'narrative'):
+        if _dict(synthesis.get('method')).get('kind') in ('swim', 'narrative'):
             size = _said(explanation.get('size'))
             summarised.append((f"{name}: {said or 'no direction recorded'}. " + (f'Size: {size}. ' if size else 'No size recorded. ')
                                + f"{len(studies)} {'study' if len(studies) == 1 else 'studies'}.",
@@ -508,7 +521,7 @@ def synthesis_results(view: dict) -> dict[str, Answer]:
         results, spread = [], []
         for name, path, record in computed:
             for analysis in _rows(record.get('analyses')):
-                model = MODELS.get(analysis.get('model'), 'another model')
+                model = MODELS.get(_key(analysis.get('model')), 'another model')
                 estimate, lower, upper = (_number(analysis.get(k)) for k in ('estimate', 'lower', 'upper'))
                 results.append((f'{name}, {model}: ' + (f'{estimate} (95% interval {lower} to {upper}).' if estimate and lower and upper
                                                          else f"{estimate or 'no estimate'}, interval not recorded."),
