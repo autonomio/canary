@@ -95,7 +95,7 @@ recorded ratings, bias assessments, limitations, summary and claims. While the m
 panel says so, and you can leave the page. The draft appears as **Proposed, not checked**, with each part's
 **Draws on** list naming the recorded items it cites. **Accept** records it as your decision unchanged,
 **Edit** opens it to change and records `modified`, and **Reject** asks why; the proposal stays on record
-in each case. **Write it yourself** records a discussion without a draft. Your name and role are kept in
+in each case. **Write it yourself** records a discussion without a draft, in place of any open draft. A discussion decided here replaces the one decided before it, so the panel holds one current discussion. Your name and role are kept in
 this browser only.
 
 Each synthesis also shows its assessment of bias from missing results: the judgement and its

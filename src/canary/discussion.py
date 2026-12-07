@@ -116,7 +116,7 @@ def _changed_since(entries: list[dict], decided: list[dict]) -> list[tuple[str, 
         except (KeyError, TypeError, AttributeError):
             continue
         kind = next((name for prefix, name in INPUTS.items() if isinstance(subject, str) and subject.startswith(prefix)), None)
-        if n > since and kind and status != 'proposed':
+        if n > since and kind and status not in ('proposed', 'rejected'):
             found.append((row['id'], f"The {kind} {subject.partition(':')[2]} was recorded after the discussion was decided "
                                      f"(entry {row['id'][:12]})."))
     return found

@@ -10,6 +10,8 @@ import threading
 import uuid
 from tempfile import TemporaryDirectory
 
+import jsonschema
+
 from . import coverage_protocol as protocol, coverage_runtime as engine, discussion, research_bundle, review_history
 
 NULLABLE = {'type': ['string', 'null']}
@@ -77,23 +79,26 @@ def citable(material: dict) -> set[str]:
 
 
 def problem(response: object, allowed: set[str]) -> str | None:
-    """Why a draft cannot be proposed, or None: every part cites recorded material and only that."""
+    """Why a draft cannot be proposed, or None: it has the drafted shape, every part cites recorded material and only
+    that, and nothing it states is dropped on the way to the proposal."""
     if not isinstance(response, dict):
         return 'The draft is not a JSON object.'
-    parts = [('the interpretation', response.get('interpretation')),
-             *((f'limitation {n}', row) for n, row in enumerate(response.get('limitations') or [], 1)),
-             ('the implications', response.get('implications'))]
-    for name, part in parts:
-        if not isinstance(part, dict):
-            return f'{name.capitalize()} is missing.'
-        cites = part.get('cites') if isinstance(part.get('cites'), list) else []
-        unknown = [c for c in cites if c not in allowed]
+    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(SHAPE).iter_errors(response))
+    if error is not None:
+        return f'The draft does not have the required shape at {error.json_path}: {error.message[:160]}'
+    parts = [('the interpretation', response['interpretation'], ('text',)),
+             *((f'limitation {n}', row, ('text', 'impact')) for n, row in enumerate(response['limitations'], 1)),
+             ('the implications', response['implications'], ('practice', 'policy', 'research'))]
+    for name, part, fields in parts:
+        unknown = [c for c in part['cites'] if c not in allowed]
         if unknown:
-            return f"{name.capitalize()} cites {', '.join(map(str, unknown[:5]))}, which the input does not contain."
-        said = [_text(part.get(k)) for k in ('text', 'practice', 'policy', 'research')]
-        if any(said) and not cites:
+            return f"{name.capitalize()} cites {', '.join(unknown[:5])}, which the input does not contain."
+        if any(_text(part.get(field)) for field in fields) and not part['cites']:
             return f'{name.capitalize()} cites nothing.'
-    if not _text(response['interpretation'].get('text')):
+    for n, row in enumerate(response['limitations'], 1):
+        if not _text(row['text']):
+            return f'Limitation {n} has no text' + (' though it states an impact.' if _text(row['impact']) else '.')
+    if not _text(response['interpretation']['text']):
         return 'The interpretation is empty.'
     return None
 
@@ -105,7 +110,7 @@ def proposal(response: dict) -> dict:
                                 'cites': list(dict.fromkeys(response['interpretation']['cites']))},
              'limitations': [{'kind': row['kind'], 'text': row['text'].strip(), 'impact': _text(row.get('impact')),
                               'evidence': [], 'cites': list(dict.fromkeys(row['cites']))}
-                             for row in response['limitations'] if _text(row.get('text'))],
+                             for row in response['limitations']],
              'implications': {**{name: _text(implications.get(name)) for name in ('practice', 'policy', 'research')},
                               'cites': list(dict.fromkeys(implications['cites']))},
              'resolution': None}
@@ -116,6 +121,19 @@ def proposal(response: dict) -> dict:
                 'kind': 'software', 'name': 'Canary', 'model_version': f'{protocol.AUDIT_MODEL} ({protocol.AUDIT_EFFORT})',
                 'prompt_reference': PROMPT_REFERENCE},
             'decided_by': None, 'checked_by': None, 'discussion': found}
+
+
+def _decided_since(entries: list[dict], start: str) -> bool:
+    """Whether a person recorded a discussion decision after the edition a draft started from."""
+    from .review_history import subject_id
+    after = start == review_history.INITIAL
+    subjects: dict[str, str] = {}
+    for row in entries:
+        subject = subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces'), row['id']))
+        if after and subject == discussion.SUBJECT and row['decision']['status'] not in ('proposed', 'rejected'):
+            return True
+        after = after or row['id'] == start
+    return False
 
 
 def draft(read, execution, directory: Path, save) -> None:
@@ -143,9 +161,17 @@ def draft(read, execution, directory: Path, save) -> None:
         save(status='failed', error='The draft was not proposed. ' + reason)
         return
     decision = proposal(response)
-    latest = review_history.edition(workspace, store=store)['last_entry']
-    entry = review_history.append(workspace, decision, request_id='discussion-draft-' + directory.name,
-                                  expected_last_entry=latest, store=store)
+    latest = review_history.edition(workspace, store=store)
+    if _decided_since(latest['entries'], edition['last_entry']):
+        save(status='failed', error='A person decided the discussion while this draft was being written, so it was not proposed.')
+        return
+    try:
+        entry = review_history.append(workspace, decision, request_id='discussion-draft-' + directory.name,
+                                      expected_last_entry=latest['last_entry'], store=store)
+    except review_history.ReviewConflict:
+        save(status='failed', error='A newer edition was recorded while this draft was being saved, so it was not proposed. '
+                                    'Draft again to propose one from the newer edition.')
+        return
     save(status='complete', entry=entry, session={key: native[key] for key in ('started_at', 'ended_at', 'model',
                                                                                'reasoning_effort', 'usage') if key in native})
 

@@ -272,3 +272,108 @@ def test_a_rating_recorded_after_the_discussion_was_decided_flags_it_and_abstrac
     assert reason in found['passages'][-1]['text']
     report = client.get('/api/runs/review/prisma/checklist').json()
     assert not [link for link in report['links']['unresolved'] if link['item'] == 'abstract-10']
+
+
+@pytest.mark.parametrize('damaged, reason', [
+    ({'implications': {'practice': None, 'policy': None, 'research': None, 'cites': {'/secret/path': True}}},
+     'The draft does not have the required shape at $.implications.cites'),
+    ({'implications': {'practice': None, 'policy': None, 'research': None, 'cites': 'NOT-IN-INPUT'}},
+     'The draft does not have the required shape at $.implications.cites'),
+    ({'limitations': [{'kind': 'evidence', 'text': '  ', 'impact': 'This doubles the effect.', 'cites': ['E1']}]},
+     'Limitation 1 has no text though it states an impact.'),
+    ({'limitations': [{'text': 'No kind.', 'impact': None, 'cites': ['E1']}]}, 'The draft does not have the required shape at $.limitations[0]'),
+    ({'implications': {'practice': None, 'policy': None, 'research': None}}, 'The draft does not have the required shape at $.implications'),
+    ({'interpretation': {'text': 'x', 'cites': [5]}}, 'The draft does not have the required shape at $.interpretation.cites[0]')])
+def test_a_draft_with_a_part_that_would_be_lost_or_misread_is_refused(damaged, reason):
+    response = dict(reply(['E1']), **damaged)
+    found = discussion_draft.problem(response, {'E1'})
+    assert found is not None and found.startswith(reason), found
+
+
+def test_a_draft_finishing_after_a_person_decided_or_meeting_a_newer_edition_is_not_proposed(drafting, monkeypatch):
+    from test_certainty import noted
+    client, replies, _ = drafting
+    original = discussion_draft.engine.scientific_session
+
+    def meanwhile(*args, **kwargs):
+        last = client.get('/api/runs/review/review-decisions').json()['last_entry']
+        client.post('/api/runs/review/review-decisions', json={'request_id': 'written', 'expected_last_entry': last,
+                                                              'decision': noted()})
+        return original(*args, **kwargs)
+    monkeypatch.setattr(discussion_draft.engine, 'scientific_session', meanwhile)
+    replies.append(reply(['/answer/executive_summary/0']))
+    found = finish(client, client.post('/api/runs/review/discussion/drafts', json={}).json())
+    assert found['status'] == 'failed' and found['error'].startswith('A person decided the discussion while this draft')
+    assert [e['decision']['status'] for e in client.get('/api/runs/review/review-decisions').json()['entries']] == ['accepted']
+
+    monkeypatch.setattr(discussion_draft.engine, 'scientific_session', original)
+
+    def conflict(*args, **kwargs):
+        raise discussion_draft.review_history.ReviewConflict('A newer review edition exists.')
+    monkeypatch.setattr(discussion_draft.review_history, 'append', conflict)
+    replies.append(reply(['/answer/executive_summary/0']))
+    found = finish(client, client.post('/api/runs/review/discussion/drafts', json={}).json())
+    assert found['status'] == 'failed' and found['error'].startswith('A newer edition was recorded while this draft was being saved')
+
+
+def test_accepting_a_draft_that_resolves_the_written_discussion_leaves_one_current_entry(drafting):
+    from test_certainty import noted
+    client, replies, _ = drafting
+    written = client.post('/api/runs/review/review-decisions', json={'request_id': 'w', 'expected_last_entry': 'initial',
+                                                                     'decision': noted()}).json()['last_entry']
+    proposal, last = drafted(client, replies)
+    resolution = {'resolves': [written], 'how': 'Replaced by this discussion, decided from the panel.'}
+    assert decide(client, proposal, 'accepted', last, resolution=resolution).status_code == 200
+    rated = client.get('/api/runs/review/certainty').json()['discussion']
+    assert [e['status'] for e in rated['current']] == ['accepted'] and not rated['disputed'] and rated['proposals'] == []
+    assert checklist(client)['abstract-10:1']['status'] == 'complete'
+
+
+def test_a_rejected_rating_or_assessment_does_not_flag_the_discussion():
+    from test_certainty import entry, graph, noted, rating
+    from canary import certainty
+    rejected = dict(rating('Y1'), status='rejected')
+    entries = [entry('d1', noted()), entry('r1', rejected), entry('p1', dict(rating('Y1'), status='proposed', decided_by=None,
+                                                                              proposed_by=discussion_draft.proposal(reply(['E1']))['proposed_by']))]
+    rated = certainty.review(graph(), entries)
+    found = discussion.review(entries, rated, {'studies': []}, {}, None)
+    assert found['changed_inputs'] == [] and found['look_again'] == []
+
+
+def test_the_dashboard_edit_keeps_each_limitation_s_own_cites_and_a_written_discussion_replaces_the_open_draft(tmp_path):
+    from test_certainty import entry, graph
+    from test_coverage_evidence_ui import run_dashboard
+    from canary import certainty
+    drafted_reply = reply(['/answer/claims/0'], limitations=[
+        {'kind': 'evidence', 'text': 'First.', 'impact': None, 'cites': ['/answer/claims/0']},
+        {'kind': 'review', 'text': 'Second.', 'impact': None, 'cites': ['/answer/claims/1']}])
+    entries = [entry('w1', dict(discussion_draft.proposal(drafted_reply), status='accepted', decided_by=PERSON, proposed_by=None)),
+               entry('p1', discussion_draft.proposal(drafted_reply))]
+    rated = certainty.review(graph(), entries)
+    rated['discussion'] = discussion.review(entries, rated, {'studies': []}, {}, None)
+    run_dashboard(tmp_path, graph(binding_issues=[], studies=[]), 'S.selected="k";S.certainty.k=' + json.dumps(rated) + r''';
+global.localStorage={getItem:()=>null,setItem(){}};
+const field=v=>({value:v,focus(){}});
+const row=(original,kind,text)=>({dataset:original==null?{}:{original:String(original)},
+  querySelector:s=>s==="[name=kind]"?{value:kind}:s==="[name=limit-text]"?{value:text}:{value:""}});
+function form(mode, entry, rows) {
+  return {dataset:{mode, ...(entry ? {entry} : {})}, elements:{name:field("A. Lee"), role:field("author"),
+    interpretation:field("Edited."), practice:field("P."), policy:field(""), research:field("")},
+    querySelector:()=>({textContent:""}), querySelectorAll:()=>rows};
+}
+const edited=discussionDecision(form("edit","p1",[row(1,"review","Second, reworded.")]),"k");
+assert.deepEqual(edited.decision.discussion.limitations.map(l=>[l.text,l.cites]), [["Second, reworded.",["/answer/claims/1"]]]);
+assert.deepEqual(edited.decision.evidence, ["/answer/claims/0","/answer/claims/1"]);
+assert.equal(edited.replaces,"p1");
+assert.deepEqual(edited.decision.discussion.resolution.resolves, ["w1"]);
+const added=discussionDecision(form("edit","p1",[row(null,"evidence","New.")]),"k");
+assert.deepEqual(added.decision.discussion.limitations[0].cites, undefined);
+const written=discussionDecision(form("write",null,[]),"k");
+assert.equal(written.replaces,"p1");
+assert.equal(written.decision.status,"modified");
+assert.deepEqual(written.decision.evidence,["Author statement"]);
+assert.equal(written.decision.proposed_by,null);
+const rejected=discussionDecision({...form("reject","p1",[]), elements:{...form("reject","p1",[]).elements, reason:field("Too strong.")}},"k");
+assert.equal(rejected.decision.discussion.resolution,null);
+assert.equal(rejected.replaces,"p1");
+''')

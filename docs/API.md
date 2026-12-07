@@ -365,7 +365,7 @@ domains each decided rating was rated down for and from studies at more than low
 and limitations of the review from Canary's own record, such as records found but not
 assessed, searches that did not run to completion and included reports Canary holds no text of.
 When a rating is flagged, the discussion reads that it was recorded before the change. A certainty
-rating or bias assessment recorded after the discussion was decided flags it the same way, and
+rating or bias assessment decided after the discussion, not a proposal or a rejection, flags it the same way, and
 `changed_inputs` lists those entries; abstract item 10 then turns partial and shows the same note, citing
 them.
 
@@ -373,7 +373,8 @@ them.
 (MCP `canary_draft_discussion`). The draft draws only on the review's recorded certainty ratings and
 bias assessments, the limitations Canary names, the executive summary and the claims. Each part names
 the items it draws on in `cites`, by entry ID or saved-review path, and a draft that cites anything
-else is returned to the session once and otherwise not proposed. A finished draft is recorded as a
+else, has a part missing or of the wrong shape, or has a limitation with no text, is returned to the session once
+and otherwise not proposed. A draft that finishes after a person decided the discussion is not proposed either. A finished draft is recorded as a
 `discussion:review` decision with status `proposed`, proposed by software Canary with its model and a
 prompt reference, never the prompt text. It answers nothing until a person decides it. The call returns
 a receipt at once; read it with `GET /api/runs/{key}/discussion/drafts/{draft_id}` (MCP

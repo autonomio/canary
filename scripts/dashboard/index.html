@@ -3421,8 +3421,10 @@
 
       function discussionDecision(form, key) {
         const d = S.certainty[key]?.discussion || {};
-        const proposal = (d.proposals || []).find(e => e.entry_id === form.dataset.entry);
         const mode = form.dataset.mode;
+        const open = d.proposals || [];
+        const proposal = open.find(e => e.entry_id === form.dataset.entry);
+        const replaced = proposal || (mode === "write" ? open.at(-1) : null);
         const status = form.querySelector(".discussion-status");
         const name = form.elements.name.value.trim(), role = form.elements.role.value.trim() || "author";
         if (!name) { status.textContent = "Give your name; the decision is recorded as yours."; form.elements.name.focus(); return null; }
@@ -3434,8 +3436,8 @@
           discussion = {interpretation, limitations, implications, resolution};
         } else {
           const cites = part => part?.cites ? {cites: part.cites} : {};
-          const limits = [...form.querySelectorAll("[data-limit]")].map((row, index) => {
-            const original = proposal?.limitations?.[index];
+          const limits = [...form.querySelectorAll("[data-limit]")].map(row => {
+            const original = row.dataset.original === undefined ? null : proposal?.limitations?.[+row.dataset.original];
             return {kind: row.querySelector("[name=kind]").value, text: row.querySelector("[name=limit-text]").value.trim(),
               impact: row.querySelector("[name=limit-impact]").value.trim() || null, evidence: original?.evidence || [], ...cites(original)};
           }).filter(row => row.text);
@@ -3448,17 +3450,24 @@
             status.textContent = "Write at least one part of the discussion."; return null;
           }
         }
+        const decided = (d.current || []).map(e => e.entry_id);
+        if (mode !== "reject" && decided.length)
+          discussion.resolution = {resolves: decided, how: "Replaced by this discussion, decided from the panel."};
         const reason = mode === "reject" ? value("reason") : {accept: "Accepted the drafted discussion as it stands.",
-          edit: "Edited the drafted discussion before deciding it.", write: "Written by the person who decided it."}[mode];
+          edit: "Edited the drafted discussion before deciding it.",
+          write: replaced ? "Written by the person who decided it, in place of the open draft." : "Written by the person who decided it."}[mode];
         if (!reason) { status.textContent = "Say why you reject the draft."; form.elements.reason.focus(); return null; }
         const bytes = crypto.getRandomValues(new Uint8Array(12));
+        const cited = [...new Set([...(discussion.interpretation?.cites || []), ...discussion.limitations.flatMap(row => row.cites || []),
+          ...(discussion.implications?.cites || [])])];
+        const evidence = mode === "edit" ? cited : mode === "write" ? [] : proposal?.evidence || [];
         const request = {request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
           expected_last_entry: S.certainty[key].last_entry || "initial",
           decision: {subject: "Discussion", subject_id: "discussion:review", judgement: mode === "reject" ? "rejected" : "decided",
-            status: {accept: "accepted", edit: "modified", write: "accepted", reject: "rejected"}[mode], reason,
-            evidence: proposal?.evidence?.length ? proposal.evidence : ["Author statement"], proposed_by: proposal?.proposed_by || null,
+            status: {accept: "accepted", edit: "modified", write: replaced ? "modified" : "accepted", reject: "rejected"}[mode], reason,
+            evidence: evidence.length ? evidence : ["Author statement"], proposed_by: proposal?.proposed_by || null,
             decided_by: {kind: "person", name, role, identity: "self_declared"}, checked_by: null, discussion}};
-        if (proposal) request.replaces = proposal.entry_id;
+        if (replaced) request.replaces = replaced.entry_id;
         return request;
       }
 
@@ -4269,7 +4278,7 @@
     return lim ? `Limitation: ${short(lim.text)}` : id;
   }
   function discussionFormHtml(base, mode) {
-    const lim=(row,i)=>`<div class="discussion-limit" data-limit><div class="discussion-limit-head"><label class="hint" for="dl-kind-${i}">Limitation of the</label><select id="dl-kind-${i}" name="kind"><option value="evidence"${row.kind==='evidence' ? ' selected' : ''}>evidence</option><option value="review"${row.kind==='review' ? ' selected' : ''}>review</option></select><button type="button" class="text-action" data-discussion="remove-limit">Remove</button></div><textarea name="limit-text" rows="2" aria-label="Limitation">${esc(row.text || '')}</textarea><input name="limit-impact" placeholder="Likely impact on the findings (optional)" aria-label="Likely impact" value="${esc(row.impact || '')}"></div>`;
+    const lim=(row,i)=>`<div class="discussion-limit" data-limit${row.text && base?.entry_id ? ` data-original="${i}"` : ''}><div class="discussion-limit-head"><label class="hint" for="dl-kind-${i}">Limitation of the</label><select id="dl-kind-${i}" name="kind"><option value="evidence"${row.kind==='evidence' ? ' selected' : ''}>evidence</option><option value="review"${row.kind==='review' ? ' selected' : ''}>review</option></select><button type="button" class="text-action" data-discussion="remove-limit">Remove</button></div><textarea name="limit-text" rows="2" aria-label="Limitation">${esc(row.text || '')}</textarea><input name="limit-impact" placeholder="Likely impact on the findings (optional)" aria-label="Likely impact" value="${esc(row.impact || '')}"></div>`;
     const imp=base?.implications || {};
     const person=discussionPerson();
     const titles={accept:'Accept this draft', edit:'Edit, then decide', write:'Write the discussion', reject:'Reject this draft'};
