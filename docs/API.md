@@ -515,7 +515,12 @@ element), the shared question it belongs to, and its current answers. Each answe
 `Author`, `Canary record` or `Software proposal`, with the entry and person behind it. `shared` lists the
 questions asked once for several elements: contacting investigators (8:2, 9:2, 11:7, 14:6, 15:7),
 translation (8:3, 9:4), effect thresholds (12:2, 15:4) and new or adapted tools (11:5, 14:3, 14:4).
-The agent actions are `canary_prisma_questions` and `canary_record_prisma_answers`. An agent records an
+From the CLI, `canary checklist KEY --questions` lists them, and `canary checklist KEY --answer ELEMENT
+--judgement JUDGEMENT --text TEXT --by NAME --role ROLE` records one answer, where `ELEMENT` is an element
+such as `8:2` or a shared question such as `contact`; add `--evidence` for each record it cites and
+`--replaces` to change an earlier answer. `canary checklist KEY --guided` goes through the shared questions
+and then each unanswered element in a terminal, offering any prefill, and saves each answer as it is given:
+press Enter to skip one or `q` to stop. The agent actions are `canary_prisma_questions` and `canary_record_prisma_answers`. An agent records an
 answer only when the person gives it, and names that person in `by` as the one who decided.
 
 Where Canary's own record suggests an answer, the element's `prefill` gives its `text`, the `evidence` it

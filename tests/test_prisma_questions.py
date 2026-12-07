@@ -236,3 +236,69 @@ def test_agents_read_the_questions_and_record_a_person_s_answers_through_the_sam
                          'by': {'name': 'A. Lee', 'role': 'author'},
                          'answers': [{'question': 'contact', 'judgement': 'reported', 'text': 'Emailed twice.'}]},
                         write['tool'].inputSchema)
+
+
+def cli_client(monkeypatch, dispatch):
+    import httpx
+    from canary import command_client
+    real = httpx.Client
+    monkeypatch.setattr(command_client.httpx, 'Client', lambda **kwargs: real(transport=httpx.MockTransport(dispatch), **kwargs))
+
+
+def test_the_cli_lists_questions_and_records_an_answer_or_a_shared_answer(tmp_path, review_client, monkeypatch, capsys):  # noqa: F811
+    import json
+    from canary import cli
+    client, registry, _, dispatch = review_client
+    saved(tmp_path, registry)
+    cli_client(monkeypatch, dispatch)
+    assert cli.main(['checklist', 'review', '--questions']) == 0
+    assert [g['id'] for g in json.loads(capsys.readouterr().out)['groups']][0] == 'background'
+    assert cli.main(['checklist', 'review', '--answer', '7:6', '--judgement', 'not_used', '--text', 'The search was not validated.',
+                     '--by', 'A. Lee', '--role', 'author']) == 0
+    assert json.loads(capsys.readouterr().out)['saved'] == 1
+    assert cli.main(['checklist', 'review', '--answer', 'translation', '--judgement', 'reported', '--text', 'DeepL, checked by C. Wu.',
+                     '--evidence', 'Supplement S3', '--by', 'A. Lee', '--role', 'author']) == 0
+    assert len(json.loads(capsys.readouterr().out)['results'][0]['entries']) == 3
+    assert cli.main(['checklist', 'review', '--answer', '8:2', '--judgement', 'not_used', '--text', 'No.',
+                     '--by', 'A. Lee', '--role', 'author']) == 1
+    assert 'Element 8:2 takes the judgement reported or partial' in capsys.readouterr().err
+    assert cli.main(['checklist', 'review', '--answer', '8:2', '--judgement', 'reported', '--text', 'Emailed.']) == 1
+    assert '--by and --role' in capsys.readouterr().err
+    found = checklist(client)
+    assert found['7:6']['status'] == 'inapplicable' and found['7:6']['passages'][0]['interface'] == 'cli'
+    assert found['9:4']['passages'][0]['evidence'][2:] == ['Supplement S3']
+
+
+def test_the_guided_pass_asks_shared_questions_once_offers_prefills_and_can_stop_at_any_point(tmp_path, review_client, monkeypatch, capsys):  # noqa: F811
+    from canary import checklist_cli, cli
+    client, registry, _, dispatch = review_client
+    saved(tmp_path, registry)
+    cli_client(monkeypatch, dispatch)
+    monkeypatch.setattr(prisma_questions, 'prefills', lambda view, appendix: {'3:2': {
+        'text': 'No review covers youth sport.', 'evidence': ['/answer/question'], 'source': 'The rationale in protocol version 1'}})
+    monkeypatch.setattr(checklist_cli.sys.stdin, 'isatty', lambda: True)
+    replies = iter(['A. Lee', '', 'r', 'Emailed authors twice.', 'n', 'All reports were in English.', 'x', '', '',
+                    'p', '', 'r', '', 'q'])
+    monkeypatch.setattr('builtins.input', lambda prompt='': next(replies))
+    assert cli.main(['checklist', 'review', '--guided']) == 0
+    out = capsys.readouterr().out
+    assert '[1/' in out and 'Contacting investigators (answers 8:2, 9:2, 11:7, 14:6, 15:7)' in out
+    assert 'Canary record · The rationale in protocol version 1:\n    No review covers youth sport.' in out
+    assert '  No answer given; skipped.' in out
+    found = checklist(client)
+    assert {found[e]['status'] for e in ('8:2', '9:2', '11:7', '14:6', '15:7')} == {'complete'}
+    assert found['8:3']['status'] == found['9:4']['status'] == 'inapplicable'
+    assert found['3:2']['status'] == 'complete' and found['3:2']['passages'][0]['evidence'][1:] == ['/answer/question']
+    assert found['3:2']['passages'][0]['by'] == 'A. Lee, author'
+    assert found['3:3']['status'] == 'missing'
+    assert out.rstrip().endswith('not reached.') and '3 saved' in out
+
+
+def test_the_guided_pass_needs_a_terminal(tmp_path, review_client, monkeypatch, capsys):  # noqa: F811
+    from canary import checklist_cli, cli
+    _, registry, _, dispatch = review_client
+    saved(tmp_path, registry)
+    cli_client(monkeypatch, dispatch)
+    monkeypatch.setattr(checklist_cli.sys.stdin, 'isatty', lambda: False)
+    assert cli.main(['checklist', 'review', '--guided']) == 1
+    assert '--guided needs a terminal' in capsys.readouterr().err
