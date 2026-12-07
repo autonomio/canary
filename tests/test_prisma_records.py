@@ -248,3 +248,46 @@ def test_a_synthesis_missing_its_reason_is_named_and_a_review_without_statistics
     view['answer']['study_results'] = []
     assert 'study table' not in prisma_records.synthesis_methods(view)['13c:1'][1][0]['text']
     assert prisma_records.synthesis_methods({}) == {}
+
+
+def flow_appendix(excluded):
+    table = [{'stage': 'Identification', 'label': 'Unique records', 'value': '10', 'side': False},
+             {'stage': 'Included', 'label': 'Distinct studies', 'value': '2', 'side': False}]
+    return {'flow': {'template': 'PRISMA 2020 flow diagram for new reviews', 'table': table, 'differences': [],
+                     'screening': {'excluded_by': {'person': 2, 'session': 3}}},
+            'records': {'excluded_after_reading': excluded}}
+
+
+def test_the_record_flow_gives_each_stage_who_excluded_records_and_each_full_text_exclusion_with_its_reason():
+    excluded = [{'id': 'W1', 'citation': 'Lee A (2020). Caffeine and sprints.', 'reason': 'Cyclists, not runners.', 'decided_by': None},
+                {'id': 'W2', 'citation': 'Kim B (2021). Sprint study.', 'reason': 'No comparator', 'decided_by': 'A. Lee, screener (self-declared)'},
+                {'id': 'W3', 'citation': 'Park C (2022).', 'reason': None, 'decided_by': 'software Checker (m-1, prompt p)'}, 'malformed']
+    found = prisma_records.record_flow(flow_appendix(excluded))
+    assert found['16a:1'] == ('complete', [{'text': 'Template: PRISMA 2020 flow diagram for new reviews.\n'
+                                                    'Identification · Unique records: 10\nIncluded · Distinct studies: 2\n'
+                                                    'The reason for each of the 3 reports excluded after full-text review is given under 16b.',
+                                            'evidence': ['/methods/flow/table'], 'supplier': 'run'}])
+    assert found['16a:3'][1][0]['text'] == ('Excluded at screening: 2 by people, 3 by the research session.\n'
+                                            'Excluded after full-text review: 1 by people, 1 by other software, 1 by the research session.')
+    assert found['16b:1'][0] == 'partial'
+    assert found['16b:1'][1][0]['text'].splitlines() == [
+        'Lee A (2020). Caffeine and sprints.: Cyclists, not runners. Decided by the research session.',
+        'Kim B (2021). Sprint study.: No comparator. Decided by A. Lee, screener (self-declared).',
+        'Park C (2022).: no reason recorded. Decided by software Checker (m-1, prompt p).']
+    appendix = flow_appendix(excluded)
+    cited = {path for _, passages in found.values() for path in passages[0]['evidence']}
+    assert cited and all(prisma._found(appendix, path.split('/')[2:]) for path in cited)
+
+
+def test_an_unknown_count_or_disagreeing_stages_leave_the_flow_partial_and_no_exclusion_is_said():
+    appendix = flow_appendix([])
+    appendix['flow']['table'][1]['value'] = 'not known'
+    found = prisma_records.record_flow(appendix)
+    assert found['16a:1'][0] == 'partial' and found['16b:1'] == (
+        'complete', [{'text': 'No report was excluded after full-text review.', 'evidence': ['/methods/records/excluded_after_reading'],
+                      'supplier': 'run'}])
+    appendix = flow_appendix([])
+    appendix['flow']['differences'] = ['Screened records exceed unique records.']
+    found = prisma_records.record_flow(appendix)
+    assert found['16a:1'][0] == 'partial' and found['16a:1'][1][0]['evidence'] == ['/methods/flow/table', '/methods/flow/differences']
+    assert prisma_records.record_flow(None) == {} and prisma_records.record_flow({}) == {}

@@ -342,7 +342,55 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
     return answers
 
 
+UNKNOWN = ('not known', 'unknown', 'at least', 'at most')
+
+
+def record_flow(appendix: dict | None) -> dict[str, Answer]:
+    """Item 16: the record flow's counts, who excluded records, and each report excluded after full-text review with its reason."""
+    if appendix is None:
+        return {}
+    answers: dict[str, Answer] = {}
+    flow = appendix.get('flow') if isinstance(appendix.get('flow'), dict) else {}
+    table = _rows(flow.get('table'))
+    excluded = _rows((appendix.get('records') or {}).get('excluded_after_reading')) if isinstance(appendix.get('records'), dict) else []
+    if table:
+        lines = [f"Template: {flow['template']}."] if _text(flow.get('template')) else []
+        lines += [f"{row.get('stage')} · {row.get('label')}: {row.get('value')}" for row in table]
+        differences = [str(d) for d in flow.get('differences') or [] if d] if isinstance(flow.get('differences'), list) else []
+        evidence = ['/methods/flow/table']
+        if differences:
+            lines.append('The stages disagree, so the flow is a draft: ' + '; '.join(differences))
+            evidence.append('/methods/flow/differences')
+        if excluded:
+            lines.append(f'The reason for each of the {len(excluded)} reports excluded after full-text review is given under 16b.')
+        unknown = any(any(word in str(row.get('value')).lower() for word in UNKNOWN) for row in table)
+        answers['16a:1'] = ('partial' if differences or unknown else 'complete', [_passage('\n'.join(lines), *evidence)])
+    screening = flow.get('screening') if isinstance(flow.get('screening'), dict) else {}
+    by = screening.get('excluded_by') if isinstance(screening.get('excluded_by'), dict) else None
+    if by is not None:
+        people = by.get('person') if type(by.get('person')) is int else 0
+        software = sum(count for actor, count in by.items() if actor != 'person' and type(count) is int)
+        lines = [f'Excluded at screening: {people} by people, {software} by the research session.']
+        evidence = ['/methods/flow/screening/excluded_by']
+        if excluded:
+            people = sum(1 for row in excluded if _text(row.get('decided_by')) and not row['decided_by'].startswith('software '))
+            software = sum(1 for row in excluded if _text(row.get('decided_by')) and row['decided_by'].startswith('software '))
+            lines.append(f'Excluded after full-text review: {people} by people, {software} by other software, '
+                         f'{len(excluded) - people - software} by the research session.')
+            evidence.append('/methods/records/excluded_after_reading')
+        answers['16a:3'] = ('complete', [_passage('\n'.join(lines), *evidence)])
+    if isinstance(appendix.get('records'), dict) and isinstance(appendix['records'].get('excluded_after_reading'), list):
+        lines = [f"{_text(row.get('citation')) or _text(row.get('id')) or 'Unidentified report'}: "
+                 f"{_said(row.get('reason')) or 'no reason recorded'}."
+                 + (f" Decided by {row['decided_by']}." if _text(row.get('decided_by')) else ' Decided by the research session.')
+                 for row in excluded]
+        answers['16b:1'] = (('complete' if all(_said(row.get('reason')) for row in excluded) else 'partial') if excluded else 'complete',
+                            [_passage('\n'.join(lines) or 'No report was excluded after full-text review.',
+                                      '/methods/records/excluded_after_reading')])
+    return answers
+
+
 def answers(view: dict, appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
     """Every checklist answer Canary can give from its own records and the review's decision history."""
     return {**searches(view, appendix), **selection(appendix, entries), **variables(view), **effect_measures(view),
-            **synthesis_methods(view)}
+            **synthesis_methods(view), **record_flow(appendix)}
