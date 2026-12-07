@@ -1753,7 +1753,26 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._send(400, {'error': 'Expected a JSON object', 'code': 'invalid_request'})
             return
-        self._review_decisions(path, body=body)
+        if path.endswith('/prisma/answers'):
+            self._prisma_answers(path, body)
+        else:
+            self._review_decisions(path, body=body)
+
+    def _prisma_answers(self, path: str, body: dict) -> None:
+        from . import prisma_questions
+        row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
+        if not row or not row.get('bundle') or not Path(row['bundle']).is_dir():
+            self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
+            return
+        workspace, store = self._decision_paths(row)
+        try:
+            self._send(200, prisma_questions.record(workspace, body, store=store))
+        except review_history.ReviewConflict as error:
+            self._send(409, {'error': str(error), 'code': 'review_conflict'})
+        except (review_history.ReviewStorageError, OSError):
+            self._send(500, {'error': 'Could not read or save the recorded review history', 'code': 'review_storage_error'})
+        except ValueError as error:
+            self._send(400, {'error': str(error)[:300], 'code': 'invalid_answers'})
 
     def _review_decisions(self, path: str, *, edition: str | None = None, body: dict | None = None) -> None:
         row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
@@ -1770,7 +1789,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, record, headers={'Cache-Control': 'no-store'})
             else:
                 fields = {'request_id', 'expected_last_entry', 'decision'}
-                if not fields <= body.keys() or body.keys() - fields - {'replaces'}:
+                if not fields <= body.keys() or body.keys() - fields - {'replaces', 'interface'}:
                     raise ValueError('Expected a request ID, last entry and recorded decision')
                 last_entry = review_history.append(workspace, store=store, **body)
                 self._send(200, {'last_entry': last_entry})
@@ -1902,7 +1921,7 @@ class Handler(BaseHTTPRequestHandler):
                 spec = (manifest.get('specification') or {}).get('resolved') or {}
                 self._send(200, dict(bundle_id=manifest['id'], registration=spec.get('registration', {'status': 'unknown'}),
                                      versions=versions, decisions=review_protocol.approval_records(versions, edition['entries'])))
-            elif re.fullmatch(r"/api/runs/[^/]+/prisma/(checklist|report|methods)", parsed.path):
+            elif re.fullmatch(r"/api/runs/[^/]+/prisma/(checklist|report|methods|questions)", parsed.path):
                 _, _, _, key, _, representation = parsed.path.split('/')
                 row = runs.get(unquote(key), self.supervisor.registry)
                 if row is None:
@@ -1938,7 +1957,10 @@ class Handler(BaseHTTPRequestHandler):
                 edition = review_history.edition(workspace, store=store)
                 appendix = methods.with_history(appendix, edition['entries'])
                 result = prisma.report(view, edition, appendix)
-                if representation == 'report':
+                if representation == 'questions':
+                    from . import prisma_questions
+                    self._send(200, prisma_questions.collect(result, edition['entries'], view, appendix), headers={'Cache-Control': 'no-store'})
+                elif representation == 'report':
                     from .assessments import review as assessed
                     from .certainty import read as rated
                     from .missing_results import review as gaps
@@ -2099,7 +2121,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, {'error': 'Could not save claim recheck', 'code': 'recheck_storage_error'})
             return
         try:
-            if re.fullmatch(r'/api/runs/[^/]+/review-decisions', parsed.path):
+            if re.fullmatch(r'/api/runs/[^/]+/(review-decisions|prisma/answers)', parsed.path):
                 self._submit_review_decision(parsed.path)
                 return
             body = self._read_json()

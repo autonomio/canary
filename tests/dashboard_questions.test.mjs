@@ -76,6 +76,10 @@ function openQuestions({ mobile = false, storage = new Map(), href = "http://loc
   }, { filename: "scripts/dashboard/index.html" });
 
   async function respond(status, body, path = "/api/runs", method = "GET") {
+    if (requests[0]?.path.endsWith("/prisma/questions") && !path.endsWith("/prisma/questions")) {
+      requests.shift().resolve({ ok: false, status: 409, json: async () => ({ error: "The checklist requires a finished review bundle" }) });
+      await new Promise(setImmediate);
+    }
     const pending = requests.shift();
     assert.equal(pending?.path, path);
     assert.equal(pending.method, method);
@@ -456,7 +460,7 @@ test("review decisions show their evidence and download the selected edition", a
   input.listeners.get("change")();
   await new Promise(setImmediate);
   const sent = await respond(409, {error:"Another edition was saved"}, endpoint, "POST");
-  assert.deepEqual(sent, request);
+  assert.deepEqual(sent, {...request, interface:"file_import"});
   assert.equal(elements.get("review-status").textContent, "Another edition was saved");
   const parallel = {...record, id:"three", decision:{...record.decision, subject_id:"one", judgement:"exclude"}};
   input.files = [{text: async () => JSON.stringify(parallel.decision)}];
@@ -540,8 +544,8 @@ test("checklist shows where materials are, what the bundle keeps and where each 
   assert.match(html, /<span class="checklist-line">Analytic code · Publicly available: Scripts.<\/span><span class="checklist-line">Public link: <a href="https:\/\/github.com\/lab\/code" target="_blank" rel="noopener noreferrer">https:\/\/github.com\/lab\/code<\/a><\/span><\/p>/);
   assert.match(html, /<dt>Analytic code<\/dt><dd><p>Publicly available: Scripts.<\/p><p>Public link: https:\/\/github.com\/lab\/code<\/p>/);
   assert.match(html, /Full papers: not retained. &lt;kept&gt;/);
-  assert.match(html, /Funding was not disclosed.<\/p><p class="hint" title="\/disclosures\/support">Source · The authors’ disclosures/);
-  assert.match(html, /Title withheld.<\/p><p class="hint" title="[^"]+">Source · Planned searches and their progress · Records found after removing duplicates · Screening decisions in the saved review · The authors’ disclosures/);
+  assert.match(html, /Funding was not disclosed.<\/p><p class="hint checklist-source" title="\/disclosures\/support"><span class="checklist-supplier" data-supplier="record">Canary record<\/span> The authors’ disclosures/);
+  assert.match(html, /Title withheld.<\/p><p class="hint checklist-source" title="[^"]+"><span class="checklist-supplier" data-supplier="record">Canary record<\/span> Planned searches and their progress · Records found after removing duplicates · Screening decisions in the saved review · The authors’ disclosures/);
 });
 
 test("checklist shows the draft title, whether it carries the systematic-review label and any unfinished work", async () => {
@@ -599,7 +603,7 @@ test("item 2 links to an abstract entry and its recorded passage in the dashboar
   await respond(200, report, endpoint);
   assert.equal((content.innerHTML.match(/<details\b/g) || []).length, report.items.length);
   assert.ok(content.innerHTML.includes("<p class=\"checklist-passage\">What changes in lake water?</p>"));
-  assert.match(content.innerHTML, /Source · The question that started this review/);
+  assert.match(content.innerHTML, /<span class="checklist-supplier" data-supplier="record">Canary record<\/span> The question that started this review/);
   assert.doesNotMatch(content.innerHTML, /<blockquote>|>(?:Partly answered|Answered)\.<|Canary’s research record|Page et al/);
   assert.match(content.innerHTML, /Checklist adapted from/);
   const abstract = content.innerHTML.split('id="checklist-item-2"')[1].split("</details>")[0];

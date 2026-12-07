@@ -159,7 +159,7 @@ def test_abstract_overview_keeps_author_evidence_and_uses_child_status():
     assert element['location'] == '#answer-2-1'
     passage, = element['passages']
     assert passage == dict(text=entry['decision']['reason'], evidence=[entry['id'], *entry['decision']['evidence']],
-                           supplier='author')
+                           supplier='author', by='Reviewer A, screener', interface='not_recorded')
     page = prisma.html(report, [entry])
     section = page.split('<section id="item-2">')[1].split('</section>')[0]
     assert passage['text'] in section

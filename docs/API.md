@@ -505,6 +505,54 @@ links and authors' statements, which lie outside the saved review. The dashboard
 show the same counts and lists. Each new decision makes a new edition, and the check runs against it
 when the checklist is next read.
 
+`GET /api/runs/{key}/prisma/questions` lists the elements only an author can answer, in six groups:
+background and framing (3, 4:2, 5:2–5:4), searches outside Canary (6:5–6:7, 6:9, 7:2–7:8), selection
+and extraction outside Canary (8:2, 8:3, 8:8, 8:9, 9:2, 9:4–9:6), outcomes and data (10a:2–10a:4,
+10b:2, 10b:3), tools, investigator contact and thresholds (11:5, 11:7, 12:2, 12:3, 14:3, 14:4, 14:6,
+15:4, 15:7) and review updates (16a:2). Each element gives its requirement and current status, whether it
+is conditional, the judgements it takes (`reported` and `partial`, and `not_used` for a conditional
+element), the shared question it belongs to, and its current answers. Each answer is labelled
+`Author`, `Canary record` or `Software proposal`, with the entry and person behind it. `shared` lists the
+questions asked once for several elements: contacting investigators (8:2, 9:2, 11:7, 14:6, 15:7),
+translation (8:3, 9:4), effect thresholds (12:2, 15:4) and new or adapted tools (11:5, 14:3, 14:4).
+From the CLI, `canary checklist KEY --questions` lists them, and `canary checklist KEY --answer ELEMENT
+--judgement JUDGEMENT --text TEXT --by NAME --role ROLE` records one answer, where `ELEMENT` is an element
+such as `8:2` or a shared question such as `contact`; add `--evidence` for each record it cites and
+`--replaces` to change an earlier answer. `canary checklist KEY --guided` goes through the shared questions
+and then each unanswered element in a terminal, offering any prefill, and saves each answer as it is given:
+press Enter to skip one or `q` to stop. The agent actions are `canary_prisma_questions` and `canary_record_prisma_answers`. An agent records an
+answer only when the person gives it, and names that person in `by` as the one who decided.
+
+Where Canary's own record suggests an answer, the element's `prefill` gives its `text`, the `evidence` it
+comes from and its `source`: the rationale in the first protocol version, naming who wrote it (3:2); the
+grouping and reason recorded for each synthesis (5:4); the recorded translation method (8:3, 9:4); the
+protocol amendments that changed the outcomes (10a:3); and, when the review updates an earlier Canary run,
+the reports and studies from that review and those newly found (16a:2). A prefill is a suggestion until a
+person confirms it: send its text and evidence as that person's answer, and the answer cites its source.
+
+`POST /api/runs/{key}/prisma/answers` records one person's answers in one edition. Send `request_id`
+(no spaces or colons), `expected_last_entry`, `by` with the person's `name` and `role`, and `answers`,
+each with `element` (one of the 42 listed by the questions, such as `8:2`), `judgement`, `text` and optional
+`evidence` and `replaces`. Each answer
+becomes a `prisma:ITEM:N` review decision decided by that person; without `evidence` it cites
+`Author statement`. A prefill is never kept as the reason an element did not apply. The receipt gives the new `last_entry`, how many were `saved`, and a result for each
+answer with its entries or the reason it was not recorded. An invalid answer is reported and the others
+are saved. A stale `expected_last_entry` returns 409 and saves nothing, and resending the same request
+returns the same receipt. Change an answer by naming its entry in `replaces`; the original stays readable.
+Send `interface` as `dashboard`, `cli` or `mcp`: the interface the answers came through, kept with each
+entry. `POST /api/runs/{key}/review-decisions` takes an optional `interface` too, and `canary decisions
+KEY --submit FILE` and the dashboard's JSON import send `file_import`; the MCP server sends `mcp` itself,
+so its tools do not ask for it. Each author passage in the checklist names its person (`by`) and
+`interface`, `not_recorded` for a decision recorded before interfaces were kept, and the HTML report
+names both beside each recorded decision.
+
+To answer a shared question once, send `question` (`contact`, `translation`, `thresholds` or `tools`)
+instead of `element`. Canary records the statement as a `prisma-question:NAME` decision, then a decision
+for each element the question covers, citing that statement first. A shared question takes `not_used`
+only when every element it covers is conditional, as translation and new or adapted tools are. To change
+a shared answer, name the statement's entry in `replaces`: each element answer taken from it is corrected
+with it, and the shared answer and its element answers are saved together or not at all.
+
 Use an accepted review decision to supply an author’s answer. In `decision`,
 use a subject ID of the form `prisma:24a:1` for the first essential element of
 item 24a. Abstract subjects use the same convention, such as
