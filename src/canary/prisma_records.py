@@ -274,10 +274,16 @@ def _statistical(graph: dict, syntheses: list[tuple[int, dict]]) -> list[tuple[s
         if isinstance(synthesis.get('statistics'), dict):
             found.append((f'{_named(index, synthesis)}, computed in the review', f'/answer/syntheses/{index}/statistics',
                           synthesis['statistics']))
-    names = {_text(s.get('id')): _named(i, s) for i, s in syntheses}
+    named: dict[str, list[str]] = {}
+    for index, synthesis in syntheses:
+        if _text(synthesis.get('id')):
+            named.setdefault(synthesis['id'].strip(), []).append(_named(index, synthesis))
     for index, record in _indexed(graph.get('analysis_imports')):
-        target = names.get(_text(record.get('synthesis_id'))) or _text(record.get('synthesis_id')) or 'an unnamed synthesis'
-        found.append((f"{target}, imported analysis {_text(record.get('id')) or index + 1}", f'/answer/analysis_imports/{index}', record))
+        target = named.get(_text(record.get('synthesis_id')) or '')
+        if not target:
+            continue
+        label = target[0] if len(target) == 1 else f"{record['synthesis_id'].strip()} (an ID {len(target)} syntheses share)"
+        found.append((f"{label}, imported analysis {_text(record.get('id')) or index + 1}", f'/answer/analysis_imports/{index}', record))
     return found
 
 
@@ -331,7 +337,7 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
     computed = _statistical(graph, syntheses)
     if not computed:
         return answers
-    software, models, kinds, spread, random = [], [], [], [], False
+    software, models, kinds, spread, random = [], [], [], [], []
     for name, path, record in computed:
         version = _text(record.get('software_version'))
         software.append((f"{name}: {_text(record.get('software'))}" + (f' {version}' if version else ', version not recorded')
@@ -346,13 +352,14 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
         measures = [label for key, label in HETEROGENEITY if any(isinstance(a.get(key), (int, float)) and not isinstance(a.get(key), bool)
                                                                for a in analyses)]
         spread.append((f"{name}: {', '.join(measures)}." if measures else f'{name}: no heterogeneity measure recorded.', path, bool(measures)))
-        random = random or any(a.get('model') == 'dersimonian_laird_random' for a in analyses)
+        if any(a.get('model') == 'dersimonian_laird_random' for a in analyses):
+            random.append(path)
     for key, rows in (('13d:1', software), ('13d:3', models), ('13d:4', kinds), ('13d:5', spread)):
         status = 'complete' if all(ok for *_, ok in rows) else 'partial' if any(ok for *_, ok in rows) else 'missing'
         answers[key] = (status, [_passage('\n'.join(text for text, _, _ in rows), *dict.fromkeys(path for _, path, _ in rows))])
     if random:
         answers['13d:6'] = ('complete', [_passage('Between-study variance estimated by the DerSimonian and Laird method.',
-                                                  *dict.fromkeys(path for _, path, _ in models))])
+                                                  *dict.fromkeys(random))])
     return answers
 
 
@@ -440,7 +447,9 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
                      f"precision {values['precision'] or 'not recorded'}.")
         evidence.extend(f'/answer/study_results/{index}/outcome_result/{key}' for key in VALUES if values[key])
     answers['19:2'] = (_status(complete, len(results)), [_passage('\n'.join(lines), *(evidence or ['/answer/study_results']))])
-    kinds = {_key(r.get('reference_id')): _key(r.get('kind')) for s in studies for r in _rows(s.get('reports'))}
+    kinds: dict[str | None, str | None] = {}
+    for report in (r for s in studies for r in _rows(s.get('reports'))):
+        kinds.setdefault(_key(report.get('reference_id')), _key(report.get('kind')))
     lines, sourced = [], 0
     for index, result in results:
         references = [str(r) for r in result.get('reference_ids') or [] if r] if isinstance(result.get('reference_ids'), list) else []
@@ -489,7 +498,9 @@ def synthesis_results(view: dict) -> dict[str, Answer]:
     if not syntheses:
         return {}
     answers: dict[str, Answer] = {}
-    cited = {_text(s.get('id')): _text(s.get('citation')) for s in _rows(graph.get('studies'))}
+    cited: dict[str | None, str | None] = {}
+    for study in _rows(graph.get('studies')):
+        cited.setdefault(_text(study.get('id')), _text(study.get('citation')))
     explained, contributing, direction, summarised = [], [], [], []
     for index, synthesis in syntheses:
         name, path = _named(index, synthesis), f'/answer/syntheses/{index}'

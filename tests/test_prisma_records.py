@@ -503,3 +503,30 @@ def test_screening_without_a_disagreement_record_and_extraction_by_people_alone_
     assert found['8:1'][0] == 'partial' and found['9:1'][0] == 'partial'
     appendix['flow'] = {'screening': {'disagreeing': 0, 'excluded_by': {}}}
     assert prisma_records.selection(appendix)['8:1'][0] == 'complete'
+
+
+def test_an_import_is_named_only_by_a_synthesis_id_no_other_shares_and_dersimonian_laird_cites_its_own_analysis():
+    view = syntheses()
+    first, pooled = view['answer']['syntheses'][:2]
+    found = prisma_records.synthesis_methods(view)
+    assert found['13d:6'][1][0]['evidence'] == ['/answer/syntheses/1/statistics']
+    view['answer']['syntheses'].insert(2, dict(first, id='Y2', outcome='Second'))
+    found = prisma_records.synthesis_methods(view)
+    assert found['13d:1'][1][0]['text'].splitlines()[1] == 'Y2 (an ID 2 syntheses share), imported analysis A1: RevMan, version not recorded'
+    view['answer']['syntheses'] = [first]
+    view['answer']['analysis_imports'][0]['synthesis_id'] = 'Y9'
+    found = prisma_records.synthesis_methods(view)
+    assert not any(key.startswith('13d:') and key not in ('13d:2', '13d:11') for key in found)
+    view['answer']['syntheses'] = []
+    assert {key for key in prisma_records.answers(view, None) if key.startswith('13d')} == {'13d:11'}
+
+
+def test_a_value_of_only_full_stops_counts_as_absent_in_every_synthesis_answer():
+    view = syntheses()
+    first, pooled = view['answer']['syntheses'][:2]
+    first.update(missing_values='.', display=' . ', method='swim')
+    pooled['statistics']['rationale'] = '.'
+    found = prisma_records.synthesis_methods(view)
+    assert found['13b:1'][0] == found['13c:1'][0] == 'partial' and found['13d:3'][0] == 'missing'
+    assert found['13b:1'][1][0]['text'].splitlines()[0] == 'Y1 · Recall: no handling of missing or converted values was recorded.'
+    assert found['13d:3'][1][0]['text'].splitlines()[0].endswith('No rationale recorded.')
