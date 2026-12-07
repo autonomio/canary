@@ -644,3 +644,19 @@ def test_a_value_with_no_recorded_origin_keeps_19_5_partial_instead_of_claiming_
     assert prisma_records.studies_and_results({'answer': {'study_results': [blank]}})['19:5'] == (
         'missing', [{'text': 'The saved review records no value whose origin could be given.', 'evidence': ['/answer/study_results'],
                      'supplier': 'run'}])
+
+
+def test_punctuation_alone_is_not_a_recorded_value_and_a_zero_estimate_or_bound_is():
+    found = prisma_records.searches({}, {'searches': [search('openalex', '...'), search('osf', ' - ', 'q2')]})
+    assert found['6:1'][0] == 'partial'
+    assert found['6:1'][1][0]['text'].splitlines() == ['OpenAlex: 1 recorded search, with no recorded date.',
+                                                       'OSF Registrations: 1 recorded search, with no recorded date.']
+    view = syntheses()
+    view['answer']['syntheses'][1]['statistics']['analyses'] = [
+        {'model': 'inverse_variance_fixed', 'estimate': 0, 'lower': -1.2, 'upper': 0.0, 'q': 0, 'i2': 0.0, 'tau2': None}]
+    view['answer']['analysis_imports'] = []
+    found = prisma_records.synthesis_results(view)
+    assert found['20b:2'] == ('complete', [{'text': 'Y2 · Grades, computed in the review, fixed-effect, inverse-variance: '
+                                                    '0 (95% interval -1.2 to 0).',
+                                            'evidence': ['/answer/syntheses/1/statistics'], 'supplier': 'run'}])
+    assert found['20b:3'][1][0]['text'] == "Y2 · Grades, computed in the review, fixed-effect, inverse-variance: Cochran's Q 0, I² 0."

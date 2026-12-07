@@ -28,7 +28,7 @@ def _key(value: object) -> str | None:
 
 
 def _text(value: object) -> str | None:
-    return value.strip() if isinstance(value, str) and value.strip() else None
+    return value.strip() if isinstance(value, str) and any(character.isalnum() for character in value) else None
 
 
 def _passage(text: str, *evidence: str) -> dict:
@@ -559,10 +559,11 @@ def synthesis_results(view: dict) -> dict[str, Answer]:
             for analysis in _rows(record.get('analyses')):
                 model = MODELS.get(_key(analysis.get('model')) or '', 'another model')
                 estimate, lower, upper = (_number(analysis.get(k)) for k in ('estimate', 'lower', 'upper'))
-                results.append((f'{name}, {model}: ' + (f'{estimate} (95% interval {lower} to {upper}).' if estimate and lower and upper
-                                                         else f"{estimate or 'no estimate'}, interval not recorded."),
-                                path, bool(estimate and lower and upper)))
-                measures = [f'{label} {_number(analysis.get(key))}' for key, label in HETEROGENEITY if _number(analysis.get(key))]
+                interval = estimate is not None and lower is not None and upper is not None
+                results.append((f'{name}, {model}: ' + (f'{estimate} (95% interval {lower} to {upper}).' if interval
+                                                         else f"{estimate if estimate is not None else 'no estimate'}, interval not recorded."),
+                                path, interval))
+                measures = [f'{label} {_number(analysis.get(key))}' for key, label in HETEROGENEITY if _number(analysis.get(key)) is not None]
                 spread.append((f"{name}, {model}: {', '.join(measures) if measures else 'no heterogeneity measure recorded'}.",
                                path, bool(measures)))
         if results:
