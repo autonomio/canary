@@ -51,8 +51,9 @@ def _view(row: dict) -> dict:
     decision = row['decision']
     return {'entry_id': row['id'], 'recorded_at': row['recorded_at'], 'replaces': row.get('replaces'),
             'status': decision['status'], 'standing': standing(decision, second_check(row)),
-            'proposer': _actor(decision.get('proposed_by')), 'decided_by': decision.get('decided_by'),
-            'reason': decision['reason'], **decision['discussion']}
+            'proposer': _actor(decision.get('proposed_by')), 'proposed_by': decision.get('proposed_by'),
+            'decided_by': decision.get('decided_by'), 'reason': decision['reason'], 'evidence': decision['evidence'],
+            **decision['discussion']}
 
 
 def _evidence_limits(certainty: dict, bias: dict) -> list[dict]:
@@ -124,7 +125,8 @@ def response_schema() -> dict[str, Any]:
                             'path': text}}
     evidence = obj({'source': text, 'document': text, 'location': text, 'text': optional})
     entry = obj({'entry_id': text, 'recorded_at': text, 'replaces': optional, 'status': text, 'standing': text,
-                 'proposer': optional, 'decided_by': {'type': ['object', 'null']}, 'reason': text,
+                 'proposer': optional, 'proposed_by': {'type': ['object', 'null']}, 'decided_by': {'type': ['object', 'null']},
+                 'reason': text, 'evidence': arr(text),
                  'interpretation': {'anyOf': [_citing(obj({'text': text, 'other_evidence': arr(evidence)})), {'type': 'null'}]},
                  'limitations': arr(_citing(obj({'kind': enum('evidence', 'review'), 'text': text, 'impact': optional,
                                                  'evidence': arr(evidence)}))),

@@ -1341,6 +1341,7 @@
       "use strict";
 
       const S = {
+        discussionDrafts: {},
         runs: [],
         loaded: false,
         page: "research",
@@ -2617,6 +2618,7 @@
           S.assessments[key],
           S.certainty[key],
           S.missing[key],
+          S.discussionDrafts[key],
           S.tab,
           S.errors[key],
           S.tab === "issue"
@@ -3402,6 +3404,117 @@
           launchFacts(rows) + `<p class="hint">Research models receive question context and selected source text. Public search providers receive generated search terms.</p>` +
           `<details class="advanced"><summary>Validated declaration</summary><pre class="search-query">${esc(compiled.source_yaml)}</pre></details>`;
       }
+      async function watchDiscussionDraft(key, receipt) {
+        S.discussionDrafts[key] = receipt;
+        if (S.selected === key) renderDetail();
+        while (S.discussionDrafts[key]?.id === receipt.id && S.discussionDrafts[key].status === "pending") {
+          await new Promise(resolve => setTimeout(resolve, 5000));
+          try { S.discussionDrafts[key] = await api(`/api/runs/${encodeURIComponent(key)}/discussion/drafts/${receipt.id}`); }
+          catch (error) { S.discussionDrafts[key] = {...receipt, status: "failed", error: error.message}; }
+        }
+        if (S.discussionDrafts[key]?.status === "complete") {
+          toast("Discussion drafted. It counts once a person decides it.");
+          delete S.discussionDrafts[key];
+        }
+        await loadAssessments(key);
+      }
+
+      function discussionDecision(form, key) {
+        const d = S.certainty[key]?.discussion || {};
+        const proposal = (d.proposals || []).find(e => e.entry_id === form.dataset.entry);
+        const mode = form.dataset.mode;
+        const status = form.querySelector(".discussion-status");
+        const name = form.elements.name.value.trim(), role = form.elements.role.value.trim() || "author";
+        if (!name) { status.textContent = "Give your name; the decision is recorded as yours."; form.elements.name.focus(); return null; }
+        try { localStorage.setItem(DISCUSSION_PERSON, JSON.stringify({name, role})); } catch {}
+        const value = field => form.elements[field]?.value.trim() || null;
+        let discussion;
+        if (mode === "accept" || mode === "reject") {
+          const {interpretation, limitations, implications, resolution} = proposal;
+          discussion = {interpretation, limitations, implications, resolution};
+        } else {
+          const cites = part => part?.cites ? {cites: part.cites} : {};
+          const limits = [...form.querySelectorAll("[data-limit]")].map((row, index) => {
+            const original = proposal?.limitations?.[index];
+            return {kind: row.querySelector("[name=kind]").value, text: row.querySelector("[name=limit-text]").value.trim(),
+              impact: row.querySelector("[name=limit-impact]").value.trim() || null, evidence: original?.evidence || [], ...cites(original)};
+          }).filter(row => row.text);
+          const said = value("interpretation");
+          discussion = {interpretation: said ? {text: said, other_evidence: proposal?.interpretation?.other_evidence || [], ...cites(proposal?.interpretation)} : null,
+            limitations: limits,
+            implications: {practice: value("practice"), policy: value("policy"), research: value("research"), ...cites(proposal?.implications)},
+            resolution: null};
+          if (!said && !limits.length && !discussion.implications.practice && !discussion.implications.policy && !discussion.implications.research) {
+            status.textContent = "Write at least one part of the discussion."; return null;
+          }
+        }
+        const reason = mode === "reject" ? value("reason") : {accept: "Accepted the drafted discussion as it stands.",
+          edit: "Edited the drafted discussion before deciding it.", write: "Written by the person who decided it."}[mode];
+        if (!reason) { status.textContent = "Say why you reject the draft."; form.elements.reason.focus(); return null; }
+        const bytes = crypto.getRandomValues(new Uint8Array(12));
+        const request = {request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
+          expected_last_entry: S.certainty[key].last_entry || "initial",
+          decision: {subject: "Discussion", subject_id: "discussion:review", judgement: mode === "reject" ? "rejected" : "decided",
+            status: {accept: "accepted", edit: "modified", write: "accepted", reject: "rejected"}[mode], reason,
+            evidence: proposal?.evidence?.length ? proposal.evidence : ["Author statement"], proposed_by: proposal?.proposed_by || null,
+            decided_by: {kind: "person", name, role, identity: "self_declared"}, checked_by: null, discussion}};
+        if (proposal) request.replaces = proposal.entry_id;
+        return request;
+      }
+
+      function setUpDiscussion() {
+        document.addEventListener("click", async event => {
+          const button = event.target.closest("[data-discussion]");
+          const section = button?.closest("[data-discussion-key]");
+          if (!button || !section) return;
+          const key = section.dataset.discussionKey, action = button.dataset.discussion;
+          if (action === "draft") {
+            button.disabled = true;
+            try { watchDiscussionDraft(key, await api(`/api/runs/${encodeURIComponent(key)}/discussion/drafts`, jsonPost({}))); }
+            catch (error) { button.disabled = false; toast(error.message, true); }
+            return;
+          }
+          if (action === "add-limit") {
+            const template = document.createElement("div");
+            template.innerHTML = discussionFormHtml({limitations: [{kind: "evidence", text: ""}]}, "write");
+            button.before(template.querySelector("[data-limit]"));
+            return;
+          }
+          if (action === "remove-limit") { button.closest("[data-limit]").remove(); return; }
+          if (action === "cancel") {
+            const slot = button.closest("[data-discussion-slot]");
+            slot.innerHTML = "";
+            for (const part of slot.parentElement.querySelectorAll(":scope > .discussion-actions")) part.hidden = false;
+            return;
+          }
+          const d = S.certainty[key]?.discussion || {};
+          const proposal = (d.proposals || []).find(e => e.entry_id === button.dataset.entry);
+          const slot = section.querySelector(`[data-discussion-slot="${CSS.escape(proposal ? proposal.entry_id : "new")}"]`);
+          slot.innerHTML = discussionFormHtml(proposal || {}, action);
+          for (const part of slot.parentElement.querySelectorAll(":scope > .discussion-actions")) part.hidden = true;
+          slot.querySelector("textarea, button[type=submit]").focus();
+        });
+        document.addEventListener("submit", async event => {
+          const form = event.target.closest(".discussion-form");
+          if (!form) return;
+          event.preventDefault();
+          const key = form.closest("[data-discussion-key]").dataset.discussionKey;
+          const request = discussionDecision(form, key);
+          if (!request) return;
+          const submit = form.querySelector("button[type=submit]"), status = form.querySelector(".discussion-status");
+          submit.disabled = true;
+          status.textContent = "Saving…";
+          try {
+            await api(`/api/runs/${encodeURIComponent(key)}/review-decisions`, jsonPost(request));
+            toast({accept: "Discussion accepted.", edit: "Edited discussion recorded.", write: "Discussion recorded.", reject: "Draft rejected."}[form.dataset.mode]);
+            await loadAssessments(key);
+          } catch (error) {
+            status.textContent = error.message + (/newer review edition/.test(error.message) ? " Reload to see it." : "");
+            submit.disabled = false;
+          }
+        });
+      }
+
       function jsonPost(body) {
         return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
       }
@@ -4138,11 +4251,47 @@
       return e ? `<span class="hint" data-qa="summary-certainty">Certainty of the evidence for ${esc(e.outcome)} (${esc(e.method.name)}): ${esc(e.rating.level.text)}</span>` : '';
     }).join(' ');
   }
-  function evidenceSummaryHtml(rated) {
-    const said=rated?.discussion || {};
-    const content=[rated?.syntheses, rated?.unattached, rated?.unreadable, said.current, said.proposals, said.look_again,
-                   said.limitations?.evidence, said.limitations?.review].some(x=>(x || []).length);
-    if(!rated || rated.error || !content) return '';
+  const DISCUSSION_PERSON='canary-checklist-person';
+  function discussionPerson() {
+    try { const saved=JSON.parse(localStorage.getItem(DISCUSSION_PERSON) || 'null'); return {name:String(saved?.name || ''), role:String(saved?.role || '')}; }
+    catch { return {name:'', role:''}; }
+  }
+  function discussionCite(id, g, rated) {
+    const short=t=>{ t=String(t || ''); return t.length>160 ? t.slice(0,157)+'…' : t; };
+    let m=/^\/answer\/executive_summary\/(\d+)$/.exec(id);
+    if(m){ const p=(g?.executive_summary || [])[+m[1]]; return `Summary paragraph ${+m[1]+1}: ${short(typeof p==='string' ? p : p?.text)}`; }
+    m=/^\/answer\/claims\/(\d+)$/.exec(id);
+    if(m){ const c=(g?.claims || [])[+m[1]]; return `Claim ${c?.id || +m[1]+1}: ${short(c?.text)}`; }
+    for(const row of rated?.syntheses || []) for(const e of row.certainty?.current || [])
+      if(e.entry_id===id) return `Certainty of ${e.outcome}: ${e.rating?.level?.text || 'rated'} (entry ${id.slice(0,12)})`;
+    const d=rated?.discussion?.limitations || {};
+    const lim=[...(d.evidence || []), ...(d.review || [])].find(x=>x.entry_id===id || x.path===id);
+    return lim ? `Limitation: ${short(lim.text)}` : id;
+  }
+  function discussionFormHtml(base, mode) {
+    const lim=(row,i)=>`<div class="discussion-limit" data-limit><div class="discussion-limit-head"><label class="hint" for="dl-kind-${i}">Limitation of the</label><select id="dl-kind-${i}" name="kind"><option value="evidence"${row.kind==='evidence' ? ' selected' : ''}>evidence</option><option value="review"${row.kind==='review' ? ' selected' : ''}>review</option></select><button type="button" class="text-action" data-discussion="remove-limit">Remove</button></div><textarea name="limit-text" rows="2" aria-label="Limitation">${esc(row.text || '')}</textarea><input name="limit-impact" placeholder="Likely impact on the findings (optional)" aria-label="Likely impact" value="${esc(row.impact || '')}"></div>`;
+    const imp=base?.implications || {};
+    const person=discussionPerson();
+    const titles={accept:'Accept this draft', edit:'Edit, then decide', write:'Write the discussion', reject:'Reject this draft'};
+    const body=mode==='reject' || mode==='accept' ? '' : `<div class="field"><label for="dd-interpretation">Interpretation</label><textarea id="dd-interpretation" name="interpretation" rows="4">${esc(base?.interpretation?.text || '')}</textarea></div>
+      <fieldset class="discussion-limits"><legend>Limitations</legend>${(base?.limitations || []).map(lim).join('')}<button type="button" class="btn small" data-discussion="add-limit">Add a limitation</button></fieldset>
+      ${['practice','policy','research'].map(k=>`<div class="field"><label for="dd-${k}">Implications for ${k==='research' ? 'future research' : k}</label><textarea id="dd-${k}" name="${k}" rows="2">${esc(imp[k] || '')}</textarea></div>`).join('')}`;
+    const reason=mode==='reject' ? '<div class="field"><label for="dd-reason">Why reject it</label><textarea id="dd-reason" name="reason" rows="2"></textarea></div>' : '';
+    return `<form class="discussion-form" data-mode="${mode}"${base?.entry_id ? ` data-entry="${esc(base.entry_id)}"` : ''}><h4>${titles[mode]}</h4>${mode==='accept' ? '<p>Accepting records this draft as your decision, unchanged. The proposal stays on record.</p>' : ''}${body}${reason}
+      <div class="discussion-person"><div class="field"><label for="dd-name">Your name</label><input id="dd-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="dd-role">Your role</label><input id="dd-role" name="role" placeholder="author" value="${esc(person.role)}"></div></div>
+      <p class="hint discussion-status" role="status"></p><div class="discussion-buttons"><button type="submit" class="btn primary">${mode==='reject' ? 'Reject draft' : mode==='accept' ? 'Accept draft' : 'Save discussion'}</button><button type="button" class="btn" data-discussion="cancel">Cancel</button></div></form>`;
+  }
+  function discussionDraftHtml(key, d) {
+    const job=S.discussionDrafts?.[key];
+    const open=(d.proposals || []).length;
+    const status=job?.status==='pending' ? `<p class="discussion-job" role="status">Drafting the discussion. The model session can take several minutes; you can leave this page.</p>`
+      : job?.status==='failed' || job?.status==='interrupted' ? `<p class="discussion-job" role="alert">The draft was not made. ${esc(job.error || '')}</p>` : '';
+    const draft=job?.status==='pending' || open ? '' : `<button type="button" class="btn small" data-discussion="draft">Draft the discussion</button>`;
+    const write=(d.current || []).length ? '' : `<button type="button" class="btn small" data-discussion="write">Write it yourself</button>`;
+    return `${status}<div class="discussion-actions">${draft}${write}</div><p class="hint">A draft draws only on the recorded ratings, bias assessments, limitations, summary and claims, and cites each one. It counts once a person decides it.</p><div data-discussion-slot="new"></div>`;
+  }
+  function evidenceSummaryHtml(rated, g) {
+    if(!rated || rated.error || !rated.counts) return '';
     const rows=rated.syntheses.filter(r=>r.rated).map(r=>{
       const e=r.certainty.current.filter(x=>x.counts_as_review_assessment).at(-1), m=e.summary || {};
       const cell=v=>v==null ? '<span class="muted">Not recorded</span>' : esc(v);
@@ -4153,8 +4302,9 @@
     const unreadable=(rated.unreadable || []).length ? `<div class="study-callout" role="alert"><p>Certainty ratings that could not be read (${rated.unreadable.length})</p><ul>${rated.unreadable.map(u=>`<li>Entry ${esc(u.entry_id)} · ${esc(u.subject_id)}: ${esc(u.problem)}</li>`).join('')}</ul></div>` : '';
     const d=rated.discussion || {}, entries=d.current || [], source={discussion:'recorded in the discussion',recorded:'from a recorded assessment',canary_record:'from Canary’s record of the review'};
     const limits=(kind,title)=>`<p class="hint">${title}</p>${(d.limitations?.[kind] || []).length ? `<ul>${d.limitations[kind].map(x=>`<li>${esc(x.text)} <span class="hint">${esc(source[x.source] || '')}</span></li>`).join('')}</ul>` : '<p class="muted">None recorded</p>'}`;
-    const recorded=e=>`<div class="bias-assessment" data-qa="discussion-${esc(e.entry_id)}"><p class="hint">Entry <code>${esc(e.entry_id.slice(0,12))}</code> · ${esc(e.standing)}</p>${e.interpretation ? `<p class="hint">Interpretation</p><p>${esc(e.interpretation.text)}</p>${e.interpretation.other_evidence.length ? `<p class="hint">Other evidence: ${esc(e.interpretation.other_evidence.map(x=>`${x.document}, ${x.location}`).join('; '))}</p>` : ''}` : '<p class="muted">No interpretation recorded</p>'}<p class="hint">Implications</p>${['practice','policy','research'].map(k=>`<p>${k[0].toUpperCase()+k.slice(1)}: ${e.implications?.[k] ? esc(e.implications[k]) : '<span class="muted">Not recorded</span>'}</p>`).join('')}</div>`;
-    const discussion=`<section data-qa="discussion"><h3>Discussion</h3>${(d.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${d.disputed ? '<p role="alert">The current discussion entries disagree. No resolution was recorded. Each is shown below.</p>' : ''}${entries.length ? entries.map(recorded).join('') : '<p class="muted">No interpretation or implications recorded</p>'}${limits('evidence','Limitations of the evidence')}${limits('review','Limitations of the review')}</section>`;
+    const draws=part=>(part?.cites || []).length ? `<details class="discussion-cites"><summary>Draws on ${part.cites.length} recorded ${part.cites.length===1 ? 'item' : 'items'}</summary><ul>${part.cites.map(c=>`<li>${esc(discussionCite(c,g,rated))}</li>`).join('')}</ul></details>` : '';
+    const recorded=(e,proposed)=>`<div class="bias-assessment${proposed ? ' discussion-proposal' : ''}" data-qa="discussion-${esc(e.entry_id)}">${proposed ? `<p class="discussion-flag">Proposed, not checked</p><p class="hint">${esc(e.proposer || 'Software')} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p>` : `<p class="hint">Entry <code>${esc(e.entry_id.slice(0,12))}</code> · ${esc(e.standing)}</p>`}${e.interpretation ? `<p class="hint">Interpretation</p><p>${esc(e.interpretation.text)}</p>${draws(e.interpretation)}${e.interpretation.other_evidence.length ? `<p class="hint">Other evidence: ${esc(e.interpretation.other_evidence.map(x=>`${x.document}, ${x.location}`).join('; '))}</p>` : ''}` : '<p class="muted">No interpretation recorded</p>'}${proposed && e.limitations.length ? `<p class="hint">Limitations</p><ul>${e.limitations.map(l=>`<li>${esc(l.text)}${l.impact ? ` <span class="hint">Impact: ${esc(l.impact)}</span>` : ''} <span class="hint">(${l.kind==='evidence' ? 'of the evidence' : 'of the review'})</span>${draws(l)}</li>`).join('')}</ul>` : ''}<p class="hint">Implications</p>${['practice','policy','research'].map(k=>`<p>${k[0].toUpperCase()+k.slice(1)}: ${e.implications?.[k] ? esc(e.implications[k]) : '<span class="muted">Not recorded</span>'}</p>`).join('')}${draws(e.implications)}${proposed ? `<div class="discussion-actions"><button type="button" class="btn small primary" data-discussion="accept" data-entry="${esc(e.entry_id)}">Accept</button><button type="button" class="btn small" data-discussion="edit" data-entry="${esc(e.entry_id)}">Edit</button><button type="button" class="btn small" data-discussion="reject" data-entry="${esc(e.entry_id)}">Reject</button></div><div data-discussion-slot="${esc(e.entry_id)}"></div>` : ''}</div>`;
+    const discussion=`<section data-qa="discussion" data-discussion-key="${esc(S.selected)}"><h3>Discussion</h3>${(d.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${d.disputed ? '<p role="alert">The current discussion entries disagree. No resolution was recorded. Each is shown below.</p>' : ''}${entries.length ? entries.map(e=>recorded(e,false)).join('') : '<p class="muted">No interpretation or implications decided</p>'}${(d.proposals || []).map(e=>recorded(e,true)).join('')}${discussionDraftHtml(S.selected, d)}${limits('evidence','Limitations of the evidence')}${limits('review','Limitations of the review')}</section>`;
     return `<details class="coverage" data-detail="evidence-summary"><summary>Certainty and discussion · ${esc(rated.counts.rated)} of ${esc(rated.counts.syntheses)} outcomes rated</summary><p class="hint">${esc(rated.separate_from)}</p>${strays}${unreadable}${rows ? `<table class="bias-table" data-qa="evidence-summary"><thead><tr><th>Outcome</th><th>Studies</th><th>Participants</th><th>Relative effect</th><th>Absolute effect</th><th>Certainty</th><th>Reasons</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No outcome has a decided certainty rating.</p>'}${unrated ? `<p class="hint">Without a decided rating: ${unrated}</p>` : ''}${discussion}</details>`;
   }
   function synthesesHtml(g) {
@@ -4562,7 +4712,7 @@
     const summary = summaries.length ? `<section class="answer-summary" aria-label="Executive summary">${summaries.map(p=>`<p>${esc(typeof p === "string" ? p : p.text)} <span class="finding-links">${(p.claim_ids || []).map(id=>qaButton("data-qa-claim",id,id)).join(" ")}</span>${!(p.claim_ids || []).length ? '<span role="alert">Provenance failure · summary has no recorded claim IDs</span>' : (p.claim_ids || []).some(id=>!(g.claims || []).some(c=>c.id===id)) ? '<span role="alert">Provenance failure · missing claim link</span>' : ''} ${certaintyStatements(S.certainty[S.selected], g.executive_summary.indexOf(p)+1)}</p>`).join("")}</section>` : "";
     const notes = g.verification?.summary_notes || [];
     const summaryNotes = notes.length ? `<aside aria-label="Summary audit notes">${notes.map(note=>`<p class="hint">${esc(note)}</p>`).join("")}</aside>` : "";
-    return `${diagnostics}${summary}${summaryNotes}${acquisitionHtml(d)}${coverageAuditHtml(d)}${verificationHtml(g)}${sourceEfficiencyHtml(d)}${studyTableHtml(g)}${synthesesHtml(g)}${evidenceSummaryHtml(S.certainty[S.selected])}${claimReviewChecksHtml(g)}${evidenceIndependenceHtml(g)}${peerReviewHtml(d,g)}${(claims.length || g.gaps?.length || g.residue?.length || g.contradictions?.length || g.withheld_claims?.length) ? `<section class="answer-findings"><div class="answer-section-title"><h2>Findings</h2><details class="uncertainty-key" data-detail="uncertainty-key"><summary>Reading uncertainty</summary><p>1/3 Low · 2/3 Moderate · 3/3 High. More filled bars mean more uncertainty. These are ordinal judgments; each claim carries its reasoning.</p></details></div>${claims.map(c=>findingHtml(g,c)).join("")}${researchStructureHtml(g)}${claimLinksHtml(g)}${withheldClaimsHtml(g)}</section>` : ''}<section class="answer-gaps">${(g.caveats || []).length ? `<details data-detail="caveats"><summary>Caveats (${g.caveats.length})</summary>${g.caveats.map(c=>`<p>${esc(typeof c==="string" ? c : c.text)}</p>`).join("")}</details>` : ""}${g.next_questions?.length ? `<div class="answer-section"><h2>Most important next questions</h2>${g.next_questions.map((q,i)=>`<details data-detail="next-${i}"><summary>${esc(q.question)}</summary><p>${esc(q.justification)}</p>${qaSectionLinkWarnings(g,'next_questions',q,i)}<button type="button" class="text-action" data-question="${esc(q.question)}">Ask this question →</button></details>`).join("")}</div>` : ""}${!g.gaps?.length && (g.unanswered || []).length ? `<details data-detail="unanswered"><summary>Remains unanswered in this scope (${g.unanswered.length})</summary>${g.unanswered.map(q=>`<p>${esc(typeof q==="string" ? q : q.question || q.text)}</p>`).join("")}</details>` : ""}</section>`;
+    return `${diagnostics}${summary}${summaryNotes}${acquisitionHtml(d)}${coverageAuditHtml(d)}${verificationHtml(g)}${sourceEfficiencyHtml(d)}${studyTableHtml(g)}${synthesesHtml(g)}${evidenceSummaryHtml(S.certainty[S.selected], g)}${claimReviewChecksHtml(g)}${evidenceIndependenceHtml(g)}${peerReviewHtml(d,g)}${(claims.length || g.gaps?.length || g.residue?.length || g.contradictions?.length || g.withheld_claims?.length) ? `<section class="answer-findings"><div class="answer-section-title"><h2>Findings</h2><details class="uncertainty-key" data-detail="uncertainty-key"><summary>Reading uncertainty</summary><p>1/3 Low · 2/3 Moderate · 3/3 High. More filled bars mean more uncertainty. These are ordinal judgments; each claim carries its reasoning.</p></details></div>${claims.map(c=>findingHtml(g,c)).join("")}${researchStructureHtml(g)}${claimLinksHtml(g)}${withheldClaimsHtml(g)}</section>` : ''}<section class="answer-gaps">${(g.caveats || []).length ? `<details data-detail="caveats"><summary>Caveats (${g.caveats.length})</summary>${g.caveats.map(c=>`<p>${esc(typeof c==="string" ? c : c.text)}</p>`).join("")}</details>` : ""}${g.next_questions?.length ? `<div class="answer-section"><h2>Most important next questions</h2>${g.next_questions.map((q,i)=>`<details data-detail="next-${i}"><summary>${esc(q.question)}</summary><p>${esc(q.justification)}</p>${qaSectionLinkWarnings(g,'next_questions',q,i)}<button type="button" class="text-action" data-question="${esc(q.question)}">Ask this question →</button></details>`).join("")}</div>` : ""}${!g.gaps?.length && (g.unanswered || []).length ? `<details data-detail="unanswered"><summary>Remains unanswered in this scope (${g.unanswered.length})</summary>${g.unanswered.map(q=>`<p>${esc(typeof q==="string" ? q : q.question || q.text)}</p>`).join("")}</details>` : ""}</section>`;
   }
   function modernPapersHtml(d) {
     const g=qaGraph(d), refs=g?.references || [];
@@ -4906,6 +5056,7 @@
       }
       function boot() {
         openReviewDialog = setUpReviewDialog();
+        setUpDiscussion();
         const refreshRecheck = setUpRecheck();
         document.getElementById("checklist-content").addEventListener("click", event => {
           const filter = event.target.closest("[data-checklist-filter]");

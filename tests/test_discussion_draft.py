@@ -161,3 +161,36 @@ def test_the_cli_drafts_the_discussion_and_waits_for_it(drafting, monkeypatch, c
     assert found['status'] == 'complete' and found['entry'] and 'can take several minutes' in captured.err
     assert cli.main(['discussion', 'review', '--read', found['id']]) == 0
     assert json.loads(capsys.readouterr().out) == found
+
+
+def test_the_dashboard_shows_a_draft_as_proposed_not_checked_beside_what_it_draws_on(tmp_path):
+    from test_certainty import entry, graph, rating
+    from test_coverage_evidence_ui import run_dashboard
+    from canary import certainty
+    drafted = discussion_draft.proposal(reply(['/answer/executive_summary/0', 'e1', '/answer/claims/0']))
+    entries = [entry('e1', rating()), entry('p1', drafted)]
+    rated = certainty.review(graph(), entries)
+    rated['discussion'] = discussion.review(entries, rated, {'studies': []}, {}, None)
+    assert [p['entry_id'] for p in rated['discussion']['proposals']] == ['p1'] and rated['discussion']['current'] == []
+    run_dashboard(tmp_path, graph(binding_issues=[], studies=[]), 'S.selected="k";S.certainty.k=' + json.dumps(rated) + r''';
+let panel=evidenceSummaryHtml(S.certainty.k, graph);
+assert.match(panel,/No interpretation or implications decided/);
+assert.match(panel,/<p class="discussion-flag">Proposed, not checked<\/p><p class="hint">software Canary \(gpt-6\.1-sol \(xhigh\), prompt canary:discussion-draft:/);
+assert.match(panel,/Draws on 3 recorded items<\/summary><ul><li>Summary paragraph 1: Pain fell\.<\/li><li>Certainty of Pain: Low \(entry e1\)<\/li><li>Claim C1: /);
+assert.match(panel,/data-discussion="accept" data-entry="p1">Accept<\/button><button type="button" class="btn small" data-discussion="edit" data-entry="p1">Edit<\/button><button type="button" class="btn small" data-discussion="reject" data-entry="p1">Reject/);
+assert.doesNotMatch(panel,/data-discussion="draft"/);
+assert.match(panel,/data-discussion="write">Write it yourself/);
+assert.doesNotMatch(panel,/Draft the discussion/);
+assert.doesNotMatch(panel,/Read discussion-input|Persist /);
+S.discussionDrafts.k={id:"x",status:"failed",error:"The draft was not proposed. The interpretation cites E9, which the input does not contain."};
+panel=evidenceSummaryHtml(S.certainty.k, graph);
+assert.match(panel,/role="alert">The draft was not made\. The draft was not proposed\. The interpretation cites E9/);
+S.certainty.k.discussion.proposals=[];
+S.discussionDrafts.k={id:"x",status:"pending"};
+panel=evidenceSummaryHtml(S.certainty.k, graph);
+assert.match(panel,/Drafting the discussion\. The model session can take several minutes/);
+assert.doesNotMatch(panel,/data-discussion="draft"/);
+delete S.discussionDrafts.k;
+assert.match(evidenceSummaryHtml(S.certainty.k, graph),/data-discussion="draft">Draft the discussion/);
+assert.match(discussionFormHtml(S.certainty.k.discussion.current[0] || {}, "reject"),/Why reject it/);
+''')
