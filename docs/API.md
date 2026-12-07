@@ -525,6 +525,13 @@ answer with its entries or the reason it was not recorded. An invalid answer is 
 are saved. A stale `expected_last_entry` returns 409 and saves nothing, and resending the same request
 returns the same receipt. Change an answer by naming its entry in `replaces`; the original stays readable.
 
+To answer a shared question once, send `question` (`contact`, `translation`, `thresholds` or `tools`)
+instead of `element`. Canary records the statement as a `prisma-question:NAME` decision, then a decision
+for each element the question covers, citing that statement first. A shared question takes `not_used`
+only when every element it covers is conditional, as translation and new or adapted tools are. To change
+a shared answer, name the statement's entry in `replaces`: each element answer taken from it is corrected
+with it, and the shared answer and its element answers are saved together or not at all.
+
 Use an accepted review decision to supply an author’s answer. In `decision`,
 use a subject ID of the form `prisma:24a:1` for the first essential element of
 item 24a. Abstract subjects use the same convention, such as

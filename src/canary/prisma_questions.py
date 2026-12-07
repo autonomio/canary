@@ -156,6 +156,7 @@ def collect(report: prisma.Report, entries: list[dict]) -> Questions:
 class Result(TypedDict):
     index: int
     element: str | None
+    question: str | None
     status: Literal['saved', 'invalid']
     entries: list[str]
     error: str | None
@@ -197,27 +198,69 @@ def decision(element: str, judgement: str, text: str, evidence: list[str], perso
             'proposed_by': None, 'decided_by': person, 'checked_by': None}
 
 
-def _decisions(answer: object, person: dict) -> tuple[str, list[tuple[dict, str | None]]]:
-    if not isinstance(answer, dict) or set(answer) - {'element', 'judgement', 'text', 'evidence', 'replaces'}:
-        raise ValueError('Expected an answer with an element, judgement, text and optional evidence and replaces')
+def _evidence(answer: dict) -> list[str]:
+    evidence = answer.get('evidence', [STATEMENT])
+    if not isinstance(evidence, list) or not evidence:
+        raise ValueError('Expected evidence as a list of records or locations')
+    return [_text(item, 'each piece of evidence as text') for item in evidence]
+
+
+def _replaces(answer: dict) -> str | None:
+    replaces = answer.get('replaces')
+    if replaces is not None and not isinstance(replaces, str):
+        raise ValueError('Expected the entry ID of the answer being changed')
+    return replaces
+
+
+def _element_answer(answer: dict, person: dict, batch) -> list[str]:
     element = _element(answer.get('element'))
     judgement = answer.get('judgement')
     if judgement not in judgements(element):
         raise ValueError(f"Element {element} takes the judgement {' or '.join(judgements(element))}")
-    evidence = answer.get('evidence', [STATEMENT])
-    if not isinstance(evidence, list) or not evidence:
-        raise ValueError('Expected evidence as a list of records or locations')
-    evidence = [_text(item, 'each piece of evidence as text') for item in evidence]
-    replaces = answer.get('replaces')
-    if replaces is not None and not isinstance(replaces, str):
-        raise ValueError('Expected the entry ID of the answer being changed')
-    return element, [(decision(element, judgement, _text(answer.get('text'), 'the answer text'), evidence, person,
-                               correction=replaces is not None), replaces)]
+    replaces = _replaces(answer)
+    found = decision(element, judgement, _text(answer.get('text'), 'the answer text'), _evidence(answer), person,
+                     correction=replaces is not None)
+    return [batch.record(found, replaces=replaces)]
+
+
+def _derived(entries: list[dict], shared: str) -> dict[str, str]:
+    """The standing answer each element took from a shared answer, by element."""
+    from .methods import _history, _superseded
+    by_subject, replaced, proposals = _history(entries)
+    found = {}
+    for subject, rows in by_subject.items():
+        for row in rows:
+            if (subject.startswith('prisma:') and row['decision']['evidence'][:1] == [shared]
+                    and row['id'] not in proposals and not _superseded(row['id'], replaced, proposals)):
+                found[subject.removeprefix('prisma:')] = row['id']
+    return found
+
+
+def _shared_answer(answer: dict, person: dict, batch, entries: list[dict]) -> list[str]:
+    name = answer.get('question')
+    if name not in SHARED:
+        raise ValueError(f"Unknown shared question {name!r}; use one of {', '.join(SHARED)}")
+    title, _, members = SHARED[name]
+    allowed = [*ANSWERED, NOT_USED] if all(conditional(e) for e in members) else list(ANSWERED)
+    judgement = answer.get('judgement')
+    if judgement not in allowed:
+        raise ValueError(f"The {title.lower()} question takes the judgement {' or '.join(allowed)}")
+    text, evidence, replaces = _text(answer.get('text'), 'the answer text'), _evidence(answer), _replaces(answer)
+    derived = _derived(entries, replaces) if replaces else {}
+    statement = {'subject': 'PRISMA shared question · ' + title, 'subject_id': 'prisma-question:' + name,
+                 'judgement': judgement, 'status': 'modified' if replaces else 'accepted', 'reason': text,
+                 'evidence': evidence, 'proposed_by': None, 'decided_by': person, 'checked_by': None}
+    with batch.together():
+        shared = batch.record(statement, replaces=replaces)
+        return [shared, *(batch.record(decision(element, judgement, text, [shared, *evidence], person,
+                                                correction=element in derived), replaces=derived.get(element))
+                          for element in members)]
 
 
 def record(workspace, body: object, *, store=None) -> Receipt:
-    """Record one person's answers to checklist elements in one edition. An answer that cannot be recorded is reported
-    and the others are saved."""
+    """Record one person's answers to checklist elements in one edition. A shared question's answer is recorded once and
+    answers each of its elements, citing that statement. An answer that cannot be recorded is reported and the others
+    are saved."""
     from . import review_history
     if not isinstance(body, dict) or set(body) != {'request_id', 'expected_last_entry', 'by', 'answers'}:
         raise ValueError('Expected a request ID, the last entry, the person answering and their answers')
@@ -228,14 +271,23 @@ def record(workspace, body: object, *, store=None) -> Receipt:
     results: list[Result] = []
     with review_history.batch(workspace, request_id=body['request_id'], expected_last_entry=body['expected_last_entry'],
                               store=store) as batch:
+        entries = batch.entries()
         for index, answer in enumerate(answers):
-            element = answer.get('element') if isinstance(answer, dict) and isinstance(answer.get('element'), str) else None
+            shape = answer if isinstance(answer, dict) else {}
+            element = shape.get('element') if isinstance(shape.get('element'), str) else None
+            question = shape.get('question') if isinstance(shape.get('question'), str) else None
             try:
-                element, decisions = _decisions(answer, person)
-                saved = [batch.record(found, replaces=replaces) for found, replaces in decisions]
+                if not shape or set(shape) - {'element', 'question', 'judgement', 'text', 'evidence', 'replaces'} or \
+                        ('element' in shape) == ('question' in shape):
+                    raise ValueError('Expected an answer to one element or one shared question, with a judgement, text '
+                                     'and optional evidence and replaces')
+                saved = (_element_answer(shape, person, batch) if 'element' in shape
+                         else _shared_answer(shape, person, batch, entries))
             except ValueError as error:
-                results.append(Result(index=index, element=element, status='invalid', entries=[], error=str(error)[:300]))
+                results.append(Result(index=index, element=element, question=question, status='invalid', entries=[],
+                                      error=str(error)[:300]))
             else:
-                results.append(Result(index=index, element=element, status='saved', entries=saved, error=None))
+                results.append(Result(index=index, element=element, question=question, status='saved', entries=saved,
+                                      error=None))
         last = batch.last_entry
     return Receipt(last_entry=last, saved=sum(r['status'] == 'saved' for r in results), results=results)

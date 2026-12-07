@@ -141,3 +141,40 @@ def test_a_changed_answer_keeps_the_original_and_two_people_s_answers_show_as_a_
     found = checklist(client)['10b:2']
     assert other['saved'] == 1 and found['basis'] == 'unresolved_decisions' and found['status'] == 'partial'
     assert [p['text'] for p in found['passages']] == ['Missing doses were assumed to be the protocol dose.', 'No assumptions were made.']
+
+
+def test_one_answer_to_a_shared_question_answers_each_of_its_elements_citing_the_same_statement(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    saved(tmp_path, registry)
+    route = '/api/runs/review/prisma/answers'
+    by = {'name': 'A. Lee', 'role': 'author'}
+    text = 'We emailed corresponding authors twice for missing data, bias details and outcome definitions.'
+    body = client.post(route, json={'request_id': 's', 'expected_last_entry': 'initial', 'by': by, 'answers': [
+        {'question': 'contact', 'judgement': 'reported', 'text': text},
+        {'question': 'translation', 'judgement': 'not_used', 'text': 'Every report was in English.'},
+        {'question': 'thresholds', 'judgement': 'not_used', 'text': 'None.'},
+        {'question': 'contact', 'element': '8:2', 'judgement': 'reported', 'text': 'Both.'}]}).json()
+    assert [(r['question'], r['status']) for r in body['results']] == [
+        ('contact', 'saved'), ('translation', 'saved'), ('thresholds', 'invalid'), ('contact', 'invalid')]
+    statement = body['results'][0]['entries'][0]
+    assert len(body['results'][0]['entries']) == 6
+    found = checklist(client)
+    for element in ('8:2', '9:2', '11:7', '14:6', '15:7'):
+        assert found[element]['status'] == 'complete'
+        assert found[element]['passages'][-1]['text'] == text
+        assert found[element]['passages'][-1]['evidence'][1:] == [statement, 'Author statement']
+    assert found['8:3']['status'] == found['9:4']['status'] == 'inapplicable'
+    links = client.get('/api/runs/review/prisma/checklist').json()['links']
+    assert not [link for link in links['unresolved'] if link['evidence'] == statement]
+    corrected = client.post(route, json={'request_id': 't', 'expected_last_entry': body['last_entry'], 'by': by, 'answers': [
+        {'question': 'contact', 'judgement': 'partial', 'text': 'Only for missing data.', 'replaces': statement}]}).json()
+    assert corrected['saved'] == 1 and len(corrected['results'][0]['entries']) == 6
+    found = checklist(client)
+    assert {found[e]['status'] for e in ('8:2', '9:2', '11:7', '14:6', '15:7')} == {'partial'}
+    assert [p['text'] for p in found['9:2']['passages'] if p['supplier'] == 'author'] == ['Only for missing data.']
+    entries = client.get('/api/runs/review/review-decisions').json()['entries']
+    assert entries[0]['decision']['reason'] == text and len(entries) == 9 + 6
+    repeated = client.post(route, json={'request_id': 'u', 'expected_last_entry': corrected['last_entry'], 'by': by, 'answers': [
+        {'question': 'contact', 'judgement': 'partial', 'text': 'Again.', 'replaces': statement}]}).json()
+    assert repeated['saved'] == 0 and repeated['last_entry'] == corrected['last_entry']
+    assert len(client.get('/api/runs/review/review-decisions').json()['entries']) == 15

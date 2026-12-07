@@ -423,6 +423,26 @@ class Batch:
         self.last_entry = identifier
         return identifier
 
+    def entries(self) -> list[Record]:
+        """The decisions of the edition this batch amends, through its last entry."""
+        found: list[Record] = []
+        _verify_entries(self._db, self._bundle_id, through=self.last_entry, entries=found)
+        return found
+
+    @contextmanager
+    def together(self) -> Iterator[None]:
+        """Keep every decision recorded inside the block, or none of them if one cannot be recorded."""
+        last = self.last_entry
+        self._db.execute('SAVEPOINT together')
+        try:
+            yield
+        except BaseException:
+            self._db.execute('ROLLBACK TO together')
+            self._db.execute('RELEASE together')
+            self.last_entry = last
+            raise
+        self._db.execute('RELEASE together')
+
 
 @contextmanager
 def batch(workspace: str | Path, *, request_id: str, expected_last_entry: str, store: Path | None = None) -> Iterator[Batch]:
