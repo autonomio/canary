@@ -296,3 +296,45 @@ assert.match(editions,/&quot;syntheses&quot;: \{\s+&quot;Y1&quot;: \{\s+&quot;co
 assert.doesNotMatch(studyEditionsHtml({study_table_editions:[{...edition(1,'Old'),syntheses:undefined},{...edition(2,'Old'),syntheses:undefined}]}),/syntheses/);
 assert.ok(qaGraph({answer:{syntheses:graph.syntheses}}));
 ''')
+
+
+def grouped(identifier, study, groups):
+    record = result(id=identifier, study_id=study)
+    return dict(record, outcome_result=dict(record['outcome_result'], groups=[
+        {'group_id': name, 'value': {'text': mean, 'passage_ids': ['R1-p1']},
+         'standard_deviation': None if sd is None else {'text': sd, 'passage_ids': ['R1-p1']},
+         'denominator': {'text': size, 'passage_ids': ['R1-p1']}} for name, mean, sd, size in groups]))
+
+
+def test_effect_sizes_from_group_statistics_match_reference_values():
+    from canary import effect_sizes
+    found = effect_sizes.computed(grouped('SR1', 'S1', [('G1', '12.3', '4.1', '40'), ('G2', '10.1', '3.9', '38')]))
+    assert round(found['md']['estimate'], 4) == 2.2 and round(found['md']['standard_error'], 4) == 0.9058
+    assert round(found['smd']['estimate'], 4) == 0.5440 and round(found['smd']['standard_error'], 4) == 0.2307
+    for groups in ([('G1', '12.3', None, '40'), ('G2', '10.1', '3.9', '38')], [('G1', '12.3', '0', '40'), ('G2', '10.1', '3.9', '38')],
+                   [('G1', '12.3', '4.1', '1'), ('G2', '10.1', '3.9', '38')], [('G1', '12.3 (4.1)', '4.1', '40'), ('G2', '10.1', '3.9', '38')],
+                   [('G1', '12.3', '4.1', '40')], [('G1', '1', '1', '9')] * 3):
+        assert effect_sizes.computed(grouped('SR1', 'S1', groups)) is None
+    assert [effect_sizes.measure(text) for text in ('Mean difference', 'MD (95% CI)', 'Standardised mean difference',
+                                                    "Hedges' g", 'SMD', 'Risk ratio', None)] == ['md', 'md', 'smd', 'smd', 'smd', None, None]
+
+
+def test_a_pooled_input_that_differs_from_its_groups_is_flagged_either_way_round():
+    results = [grouped('SR1', 'S1', [('G1', '12.3', '4.1', '40'), ('G2', '10.1', '3.9', '38')]),
+               grouped('SR2', 'S2', [('G1', '11.0', '3.0', '30'), ('G2', '10.0', '3.0', '30')])]
+
+    def flagged(measure, first, second):
+        record = statistical(inputs=[{'study_result_id': 'SR1', **first}, {'study_result_id': 'SR2', **second}])
+        return [(i['study_result_id'], i['field'], i['recorded'], i['computed'])
+                for i in synthesis.issues([dict(record, effect_measure=measure)], results, CLAIMS, VERSIONS)
+                if i['kind'] == 'statistics_input_differs_from_groups']
+    assert flagged('Mean difference', {'estimate': 2.2, 'standard_error': 0.91}, {'estimate': -1.0, 'standard_error': 0.77}) == []
+    assert flagged('Mean difference', {'estimate': 3.0, 'standard_error': 1.5}, {'estimate': 1.0, 'standard_error': 0.77}) == [
+        ('SR1', 'estimate', 3.0, 2.2), ('SR1', 'standard_error', 1.5, 0.9058)]
+    assert flagged('Standardised mean difference', {'estimate': 0.544, 'standard_error': 0.231},
+                   {'estimate': 2.2, 'standard_error': 0.91}) == [('SR2', 'estimate', 2.2, 0.329), ('SR2', 'standard_error', 0.91, 0.2599)]
+    assert flagged('Risk ratio', {'estimate': 9.0, 'standard_error': 9.0}, {'estimate': 9.0, 'standard_error': 9.0}) == []
+    missing_sd = [grouped('SR1', 'S1', [('G1', '12.3', None, '40'), ('G2', '10.1', '3.9', '38')]), results[1]]
+    record = statistical(inputs=[{'study_result_id': 'SR1', 'estimate': 9, 'standard_error': 9},
+                                 {'study_result_id': 'SR2', 'estimate': 1.0, 'standard_error': 0.77}])
+    assert not [i for i in synthesis.issues([record], missing_sd, CLAIMS, VERSIONS) if i['kind'] == 'statistics_input_differs_from_groups']

@@ -515,6 +515,12 @@ with the same values are left out and named; reports of one study with different
 rerun. Fixed-effect analyses must report Q and I², random-effects analyses also τ². The export
 carries Canary's result as `reproduction`.
 
+When the synthesis pools a mean difference or a standardised mean difference, Canary also computes each input from its
+result's two groups, wherever both record a numeric mean, a positive standard deviation and a size of at least two: the
+mean difference with the standard error √(SD₁²/n₁ + SD₂²/n₂), or Hedges' g with the standard error
+√((n₁ + n₂)/(n₁n₂) + g²/(2(n₁ + n₂))). An input whose estimate, taken either way round, or whose standard error differs
+from that is flagged as `statistics_input_differs_from_groups`, with the value recorded and the value computed.
+
 An analysis run outside Canary is imported for a synthesis with `POST /api/runs/{key}/analyses`
 or `canary analyses RUN_KEY --import FILE`. The file is JSON naming the synthesis, outcome, unit,
 time point, effect measure, software and version, one estimate and standard error per study result,
