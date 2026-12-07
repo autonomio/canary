@@ -90,6 +90,14 @@ interpretation and implications, and the limitations of the evidence and of the 
 apart. A changed input shows **Look again** on the rating and on what carries the finding.
 [Certainty of the evidence by outcome](API.md#certainty-of-the-evidence-by-outcome)
 
+**Draft the discussion** asks Canary to draft the interpretation, limitations and implications from the
+recorded ratings, bias assessments, limitations, summary and claims. While the model session runs the
+panel says so, and you can leave the page. The draft appears as **Proposed, not checked**, with each part's
+**Draws on** list naming the recorded items it cites. **Accept** records it as your decision unchanged,
+**Edit** opens it to change and records `modified`, and **Reject** asks why; the proposal stays on record
+in each case. **Write it yourself** records a discussion without a draft, in place of any open draft. A discussion decided here replaces the one decided before it, so the panel holds one current discussion. Your name and role are kept in
+this browser only.
+
 Each synthesis also shows its assessment of bias from missing results: the judgement and its
 reasons, and each study's status in words, so an omitted outcome, a completed study with no
 located results, an ongoing study and a reported zero read differently. The certainty rating

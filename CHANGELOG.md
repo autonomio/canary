@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.19.0 on 7th of December, 2026
+
+- Add `POST /api/runs/{key}/discussion/drafts`, `GET /api/runs/{key}/discussion/drafts/{draft_id}`, `canary discussion KEY --draft` and the MCP tools `canary_draft_discussion` and `canary_discussion_draft`: Canary drafts the review's interpretation, limitations and implications from its recorded certainty ratings, bias assessments, named limitations, executive summary and claims. Each part cites the items it draws on, a draft citing anything else is not proposed, and the draft is recorded as a `discussion:review` proposal with its model and prompt reference.
+- Add the draft to the dashboard's discussion panel as "Proposed, not checked", with what each part draws on. A named person accepts it, edits it, which records `modified`, or rejects it, and the proposal stays on record. A person can also write the discussion without a draft.
+- Add abstract item 10, from the decided discussion's interpretation and implications.
+- Add a flag on the decided discussion and abstract item 10 when a certainty rating or bias assessment is recorded after the discussion was decided.
+- Fix a cancelled run sometimes showing claims its audit had withheld. The service's stop signal could interrupt the worker while it wrote the cancelled audit's result; that write is now shielded and the worker stops itself afterwards.
+
 ## v0.18.0 on 7th of December, 2026
 
 - Add `GET /api/runs/{key}/prisma/questions`, `canary checklist KEY --questions` and the MCP tool `canary_prisma_questions`: the 42 checklist elements only an author can answer, in six groups, each with whether it is conditional, the judgements it takes, its current answers labelled Author, Canary record or Software proposal with the person behind each, the shared question it belongs to and any prefill.

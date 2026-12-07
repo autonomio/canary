@@ -2,11 +2,14 @@
 import json
 from pathlib import Path
 import sys
+import time
 from urllib.parse import quote
 
 import httpx
 
 from .api_client import endpoint
+
+DRAFT_POLL_SECONDS = 5
 
 
 def run(args, port):
@@ -48,6 +51,17 @@ def run(args, port):
                 value = request(client, 'GET', '/api/evaluations' + ('/' + quote(args.evaluation_id, safe='') if args.evaluation_id else ''))
             elif args.cmd in ('studies', 'syntheses', 'assessments', 'certainty', 'missing-results'):
                 value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/' + args.cmd)
+            elif args.cmd == 'discussion':
+                root = '/api/runs/' + quote(args.key, safe='') + '/discussion/drafts'
+                if args.read:
+                    value = request(client, 'GET', root + '/' + quote(args.read, safe=''))
+                else:
+                    value = request(client, 'POST', root, json={})
+                    print(f"Drafting discussion {value['id']}; this runs a model session and can take several minutes.",
+                          file=sys.stderr)
+                    while value['status'] == 'pending':
+                        time.sleep(DRAFT_POLL_SECONDS)
+                        value = request(client, 'GET', root + '/' + value['id'])
             elif args.cmd == 'checklist' and (args.questions or args.answer or args.guided):
                 from . import checklist_cli
                 value = checklist_cli.run(args, lambda method, path, **kwargs: request(client, method, path, **kwargs))

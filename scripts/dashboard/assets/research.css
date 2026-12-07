@@ -803,3 +803,30 @@ th, td { padding: 8px; }
 
 .disclosure-form { border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem 1rem; margin: 1rem 0 0; }
 .disclosure-form legend { padding: 0 .35rem; font-weight: 600; }
+
+[data-qa="discussion"] .discussion-proposal { padding: 12px 16px; border: 1px dashed var(--border); border-radius: 6px; background: var(--paper); }
+[data-qa="discussion"] .discussion-proposal > .hint:first-of-type { margin-top: 0; }
+.discussion-flag { display: inline-block; margin: 0 0 6px; padding: 0 8px; border: 1px dashed currentColor; border-radius: 999px; color: var(--muted); font-size: .8rem; font-weight: 600; line-height: 1.7; }
+.discussion-cites { margin: 2px 0 10px; font-size: .9rem; }
+.discussion-cites summary { cursor: pointer; color: var(--blue); }
+.discussion-cites ul { margin: 6px 0 0; padding-left: 20px; color: var(--muted); }
+.discussion-cites li { overflow-wrap: anywhere; }
+.discussion-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.discussion-job { margin: 10px 0; padding: 8px 12px; border-left: 3px solid var(--blue); background: color-mix(in srgb, var(--blue) 8%, transparent); }
+.discussion-job[role="alert"] { border-left-color: var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); }
+.discussion-form { margin: 12px 0; padding: 14px 16px; border: 1px solid var(--blue); border-radius: 6px; background: var(--paper); }
+.discussion-form h4 { margin: 0 0 10px; color: var(--strong); }
+.discussion-form textarea, .discussion-form input:not([type]) { width: 100%; }
+.discussion-limits { margin: 0 0 14px; padding: 0; border: 0; }
+.discussion-limits legend { margin-bottom: 6px; font-size: 15px; }
+.discussion-limit { margin: 0 0 10px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
+.discussion-limit textarea { margin: 6px 0; }
+.discussion-limit-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.discussion-limit-head .text-action { margin-left: auto; font-size: .85rem; }
+.discussion-person { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.discussion-status:empty { display: none; }
+.discussion-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 620px) { .discussion-person { grid-template-columns: 1fr; } .discussion-form { padding: 12px; } }
+.discussion-limit textarea, .discussion-limit input { background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-control); font-size: 16px; line-height: 1.5; padding: 8px 10px; min-height: 38px; }
+.discussion-limit textarea { min-height: 64px; }
+.discussion-limit select { min-height: 32px; }

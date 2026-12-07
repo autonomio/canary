@@ -11,17 +11,24 @@ from .coverage_protocol import arr, enum, obj
 SUBJECT = 'discussion:review'
 
 
+def _citing(schema: dict[str, Any]) -> dict[str, Any]:
+    """The same part, which may also name the recorded material it cites."""
+    schema['properties']['cites'] = arr({'type': 'string', 'pattern': r'\S'})
+    return schema
+
+
 def schema() -> dict[str, Any]:
-    """The discussion carried by a decision whose subject is discussion:review."""
+    """The discussion carried by a decision whose subject is discussion:review. A drafted discussion names, in each
+    part's cites, the recorded entries and saved-review paths that part draws on."""
     text = {'type': 'string', 'pattern': r'\S'}
     optional = {'type': ['string', 'null']}
     evidence = obj({'source': enum('study', 'review', 'register', 'other'), 'document': text, 'location': text,
                     'text': optional})
     return obj({
-        'interpretation': {'anyOf': [obj({'text': text, 'other_evidence': arr(evidence)}), {'type': 'null'}]},
-        'limitations': arr(obj({'kind': enum('evidence', 'review'), 'text': text, 'impact': optional,
-                                'evidence': arr(evidence)})),
-        'implications': obj({'practice': optional, 'policy': optional, 'research': optional}),
+        'interpretation': {'anyOf': [_citing(obj({'text': text, 'other_evidence': arr(evidence)})), {'type': 'null'}]},
+        'limitations': arr(_citing(obj({'kind': enum('evidence', 'review'), 'text': text, 'impact': optional,
+                                         'evidence': arr(evidence)}))),
+        'implications': _citing(obj({'practice': optional, 'policy': optional, 'research': optional})),
         'resolution': {'anyOf': [obj({'resolves': dict(arr(text), minItems=1), 'how': text}), {'type': 'null'}]},
     })
 
@@ -44,8 +51,9 @@ def _view(row: dict) -> dict:
     decision = row['decision']
     return {'entry_id': row['id'], 'recorded_at': row['recorded_at'], 'replaces': row.get('replaces'),
             'status': decision['status'], 'standing': standing(decision, second_check(row)),
-            'proposer': _actor(decision.get('proposed_by')), 'decided_by': decision.get('decided_by'),
-            'reason': decision['reason'], **decision['discussion']}
+            'proposer': _actor(decision.get('proposed_by')), 'proposed_by': decision.get('proposed_by'),
+            'decided_by': decision.get('decided_by'), 'reason': decision['reason'], 'evidence': decision['evidence'],
+            **decision['discussion']}
 
 
 def _evidence_limits(certainty: dict, bias: dict) -> list[dict]:
@@ -89,14 +97,52 @@ def _review_limits(view: dict, ledger: dict | None) -> list[dict]:
     return found
 
 
+INPUTS = {'certainty:': 'certainty rating', 'bias:': 'bias assessment'}
+
+
+def _changed_since(entries: list[dict], decided: list[dict]) -> list[tuple[str, str]]:
+    """Ratings and bias assessments recorded after the material the decided discussion rests on, as (entry, reason): after
+    the draft it accepts or edits was written, or else after the decision."""
+    from .review_history import subject_id
+    if not decided:
+        return []
+    position = {row['id']: n for n, row in enumerate(entries)}
+    rows = {row['id']: row for row in entries}
+
+    def basis(row: dict) -> tuple[int, bool]:
+        drafted = rows.get(row.get('replaces') or '')
+        if drafted is not None and drafted['decision'].get('status') == 'proposed':
+            return position[drafted['id']], True
+        return position.get(row['id'], -1), False
+    since, drafted = max(basis(row) for row in decided)
+    moment = 'the discussion draft was written' if drafted else 'the discussion was decided'
+
+    subjects: dict[str, str] = {}
+    found = []
+    for n, row in enumerate(entries):
+        try:
+            subject = subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces'), row['id']))
+            status = row['decision']['status']
+        except (KeyError, TypeError, AttributeError):
+            continue
+        kind = next((name for prefix, name in INPUTS.items() if isinstance(subject, str) and subject.startswith(prefix)), None)
+        if n > since and kind and status not in ('proposed', 'rejected'):
+            found.append((row['id'], f"The {kind} {subject.partition(':')[2]} was recorded after {moment} "
+                                     f"(entry {row['id'][:12]})."))
+    return found
+
+
 def review(entries: list[dict], certainty: dict, bias: dict, view: dict, ledger: dict | None) -> dict:
-    """The recorded discussion beside the limitations Canary can name, split by where each one lies."""
+    """The recorded discussion beside the limitations Canary can name, split by where each one lies. A rating or bias
+    assessment recorded after the discussion was decided flags it."""
     readable, unreadable = _subjects(entries, SUBJECT)
     decided, proposals, earlier = _current(readable, 'discussion') if readable else ([], [], [])
     current = [_view(row) for row in decided]
     recorded = [lim for d in current for lim in d['limitations']]
-    look_again = list(dict.fromkeys(f['reason'] for f in certainty.get('flags') or []
-                                    if f['target'] == {'kind': 'discussion', 'id': 'review'}))
+    changed = _changed_since(entries, decided)
+    look_again = list(dict.fromkeys([*(f['reason'] for f in certainty.get('flags') or []
+                                       if f['target'] == {'kind': 'discussion', 'id': 'review'}),
+                                     *(reason for _, reason in changed)]))
     return {'subject_id': SUBJECT, 'current': current, 'proposals': [_view(row) for row in proposals],
             'earlier': [_view(row) for row in earlier], 'disputed': len(current) > 1, 'unreadable': unreadable,
             'limitations': {
@@ -106,7 +152,8 @@ def review(entries: list[dict], certainty: dict, bias: dict, view: dict, ledger:
                 'review': [*({'text': lim['text'] + (f" Impact: {lim['impact']}" if lim['impact'] else ''),
                               'source': 'discussion', 'entry_id': None} for lim in recorded if lim['kind'] == 'review'),
                            *_review_limits(view, ledger)]},
-            'look_again': [f'The discussion was recorded before this changed: {reason}' for reason in look_again]}
+            'look_again': [f'The discussion was recorded before this changed: {reason}' for reason in look_again],
+            'changed_inputs': [entry for entry, _ in changed]}
 
 
 def response_schema() -> dict[str, Any]:
@@ -117,20 +164,23 @@ def response_schema() -> dict[str, Any]:
                             'path': text}}
     evidence = obj({'source': text, 'document': text, 'location': text, 'text': optional})
     entry = obj({'entry_id': text, 'recorded_at': text, 'replaces': optional, 'status': text, 'standing': text,
-                 'proposer': optional, 'decided_by': {'type': ['object', 'null']}, 'reason': text,
-                 'interpretation': {'anyOf': [obj({'text': text, 'other_evidence': arr(evidence)}), {'type': 'null'}]},
-                 'limitations': arr(obj({'kind': enum('evidence', 'review'), 'text': text, 'impact': optional,
-                                         'evidence': arr(evidence)})),
-                 'implications': obj({'practice': optional, 'policy': optional, 'research': optional}),
+                 'proposer': optional, 'proposed_by': {'type': ['object', 'null']}, 'decided_by': {'type': ['object', 'null']},
+                 'reason': text, 'evidence': arr(text),
+                 'interpretation': {'anyOf': [_citing(obj({'text': text, 'other_evidence': arr(evidence)})), {'type': 'null'}]},
+                 'limitations': arr(_citing(obj({'kind': enum('evidence', 'review'), 'text': text, 'impact': optional,
+                                                 'evidence': arr(evidence)}))),
+                 'implications': _citing(obj({'practice': optional, 'policy': optional, 'research': optional})),
                  'resolution': {'anyOf': [obj({'resolves': arr(text), 'how': text}), {'type': 'null'}]}})
     unreadable = obj({'entry_id': text, 'subject_id': text, 'problem': text})
     return obj({'subject_id': text, 'current': arr(entry), 'proposals': arr(entry), 'earlier': arr(entry),
                 'disputed': {'type': 'boolean'}, 'unreadable': arr(unreadable),
-                'limitations': obj({'evidence': arr(limit), 'review': arr(limit)}), 'look_again': arr(text)})
+                'limitations': obj({'evidence': arr(limit), 'review': arr(limit)}), 'look_again': arr(text),
+                'changed_inputs': arr(text)})
 
 
 def checklist_answers(discussed: dict) -> dict[str, tuple[str, list[dict]]]:
-    """PRISMA answers for item 23 from the decided discussion and the limitations Canary can name."""
+    """PRISMA answers for item 23 from the decided discussion and the limitations Canary can name, and abstract item 10
+    from the decided discussion's interpretation and implications."""
     answers: dict[str, tuple[str, list[dict]]] = {}
     if not discussed['current'] and not any(r['source'] == 'recorded' for r in discussed['limitations']['evidence']):
         return answers
@@ -162,6 +212,14 @@ def checklist_answers(discussed: dict) -> dict[str, tuple[str, list[dict]]]:
             answers['23d:1'] = ('complete', [passage('\n'.join(policy), ids)])
         if implications['research']:
             answers['23d:2'] = ('complete', [passage(implications['research'], ids)])
+        main = [f"Implications for {'future research' if name == 'research' else name}: {implications[name]}"
+                for name in ('practice', 'policy', 'research') if implications[name]]
+        if current['interpretation'] or main:
+            said = [current['interpretation']['text']] if current['interpretation'] else []
+            flagged = [{'text': 'Look again: ' + '\n'.join(discussed['look_again']),
+                        'evidence': discussed.get('changed_inputs') or [], 'supplier': 'run'}] if discussed['look_again'] else []
+            answers['abstract-10:1'] = ('complete' if said and main and not flagged else 'partial',
+                                        [passage('\n'.join([*said, *main]), ids), *flagged])
     return answers
 
 
