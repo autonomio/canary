@@ -1,4 +1,6 @@
 """PRISMA checklist answers taken from what Canary itself records: its searches, roles, study table and syntheses."""
+from collections.abc import Sequence
+
 from .methods import UNEVALUATED
 from .methods_automation import EARLIER_RESEARCH_LABELS, ROLES
 from .review_history import subject_id
@@ -107,10 +109,10 @@ def _history(entries: list[tuple[str, dict]], name: str) -> list[tuple[str, dict
     return [found for found in entries if found[1]['label'].startswith(name + ' · ')]
 
 
-def _screened_by_people(entries: list[dict]) -> bool:
+def _screened_by_people(entries: Sequence[dict]) -> bool:
     subjects: dict[str, str] = {}
     for row in entries:
-        subject = subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces'), row['id']))
+        subject = subjects[row['id']] = subject_id(row, subjects.get(row.get('replaces') or '', row['id']))
         decision = _dict(row.get('decision'))
         if (subject.partition(':')[0] in ('screening', 'full-report') and decision.get('status') in ('accepted', 'modified')
                 and _dict(decision.get('decided_by')).get('kind') == 'person'):
@@ -118,7 +120,7 @@ def _screened_by_people(entries: list[dict]) -> bool:
     return False
 
 
-def selection(appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
+def selection(appendix: dict | None, entries: Sequence[dict] = ()) -> dict[str, Answer]:
     """Items 8 and 9: who screened and extracted, and the language model that did so with its evaluation."""
     if appendix is None:
         return {}
@@ -160,7 +162,8 @@ def selection(appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answ
                 else 'A language model replaced a single screener: ')
         text = [lead + decided[0], *setting,
                 *([f'Records it excluded at screening: {by_software}.'] if excluded else []), *tested]
-        answers['8:5'] = ('complete' if len(setting) >= 3 and tested else 'partial', [_passage('\n'.join(text), *evidence)])
+        named = all(any(line.startswith(prefix) for line in setting) for prefix in ('Tool: ', 'Version: ', 'Model: '))
+        answers['8:5'] = ('complete' if named and tested else 'partial', [_passage('\n'.join(text), *evidence)])
         text = ['The same language model collected the data: ' + decided[0], *setting,
                 'Canary prompts the model with the template above; it does not train it.', *tested]
         answers['9:3'] = ('complete' if tested else 'partial', [_passage('\n'.join(text), path)])
@@ -177,7 +180,7 @@ def _reported(value: object) -> bool:
 
 def variables(view: dict) -> dict[str, Answer]:
     """Item 10b:1: the study characteristics and the protocol's other variables Canary sought for every study."""
-    graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    graph = _dict(view.get('answer'))
     studies = _rows(graph.get('studies'))
     planned = _dict(view.get('query_net')).get('other_variables')
     named = [name for name in map(_text, planned if isinstance(planned, list) else []) if name]
@@ -219,7 +222,7 @@ def _latest_outcomes(graph: dict) -> list[tuple[int, dict]]:
 
 def effect_measures(view: dict) -> dict[str, Answer]:
     """Item 12:1: the effect measure the protocol defines for each outcome and the one each synthesis used."""
-    graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    graph = _dict(view.get('answer'))
     planned = _latest_outcomes(graph)
     syntheses = _indexed(graph.get('syntheses'))
     if not planned and not syntheses:
@@ -289,12 +292,12 @@ def _statistical(graph: dict, syntheses: list[tuple[int, dict]]) -> list[tuple[s
 
 def synthesis_methods(view: dict) -> dict[str, Answer]:
     """Item 13: how studies were grouped, data prepared and shown, and how each synthesis was computed or summarised."""
-    graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    graph = _dict(view.get('answer'))
     syntheses = _indexed(graph.get('syntheses'))
     answers: dict[str, Answer] = {}
 
     def grouping(synthesis):
-        found = synthesis.get('grouping') if isinstance(synthesis.get('grouping'), dict) else {}
+        found = _dict(synthesis.get('grouping'))
         decision, reason = _text(found.get('decision')), _said(found.get('reason'))
         if not decision or not reason:
             return None
@@ -303,9 +306,9 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
                 + (f" Kept apart from {', '.join(apart)}." if apart else ''))
 
     def method(synthesis):
-        found = synthesis.get('method') if isinstance(synthesis.get('method'), dict) else {}
+        found = _dict(synthesis.get('method'))
         described = _said(found.get('description'))
-        statistics = synthesis.get('statistics') if isinstance(synthesis.get('statistics'), dict) else {}
+        statistics = _dict(synthesis.get('statistics'))
         why = _said(statistics.get('rationale')) or _said(_dict(synthesis.get('grouping')).get('reason'))
         return f'{described}. Why: {why}.' if described and why else None
 
@@ -325,7 +328,7 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
     in_words = [(i, s) for i, s in syntheses if _dict(s.get('method')).get('kind') in ('swim', 'narrative')]
 
     def summary(synthesis):
-        swim = synthesis.get('swim') if isinstance(synthesis.get('swim'), dict) else {}
+        swim = _dict(synthesis.get('swim'))
         technique = SWIM.get(_key(swim.get('technique')))
         parts = [f'Synthesis without meta-analysis by {technique}.' if technique else None,
                  _said(swim.get('prioritisation')) and f"Prioritised: {_said(swim.get('prioritisation'))}.",
@@ -343,7 +346,7 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
         software.append((f"{name}: {_text(record.get('software'))}" + (f' {version}' if version else ', version not recorded')
                          if _text(record.get('software')) else f'{name}: software not recorded', path, bool(_text(record.get('software')) and version)))
         analyses = _rows(record.get('analyses'))
-        named = [MODELS.get(_key(a.get('model')), 'another model') for a in analyses]
+        named = [MODELS.get(_key(a.get('model')) or '', 'another model') for a in analyses]
         rationale = _said(record.get('rationale'))
         models.append((f"{name}: {', '.join(named) or 'no model recorded'}." + (f' Rationale: {rationale}.' if rationale else ' No rationale recorded.'),
                        path, bool(analyses) and rationale is not None))
@@ -366,22 +369,17 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
 UNKNOWN = ('not known', 'unknown', 'at least', 'at most')
 
 
-def _count_text(value: object) -> str:
-    text = str(value)
-    return f'{int(text):,}' if text.isdigit() else text
-
-
 def record_flow(appendix: dict | None) -> dict[str, Answer]:
     """Item 16: the record flow's counts, who excluded records, and each report excluded after full-text review with its reason."""
     if appendix is None:
         return {}
     answers: dict[str, Answer] = {}
-    flow = appendix.get('flow') if isinstance(appendix.get('flow'), dict) else {}
+    flow = _dict(appendix.get('flow'))
     table = _rows(flow.get('table'))
     excluded = _rows(_dict(appendix.get('records')).get('excluded_after_reading'))
     if table:
         lines = [f"Template: {flow['template']}."] if _text(flow.get('template')) else []
-        lines += [f"{row.get('stage')} · {row.get('label')}: {_count_text(row.get('value'))}" for row in table]
+        lines += [f"{row.get('stage')} · {row.get('label')}: {row.get('value')}" for row in table]
         differences = [str(d) for d in flow.get('differences') or [] if d] if isinstance(flow.get('differences'), list) else []
         evidence = ['/methods/flow/table']
         if differences:
@@ -391,7 +389,7 @@ def record_flow(appendix: dict | None) -> dict[str, Answer]:
             lines.append(f'The reason for each of the {len(excluded)} reports excluded after full-text review is given under 16b.')
         unknown = any(any(word in str(row.get('value')).lower() for word in UNKNOWN) for row in table)
         answers['16a:1'] = ('partial' if differences or unknown else 'complete', [_passage('\n'.join(lines), *evidence)])
-    screening = flow.get('screening') if isinstance(flow.get('screening'), dict) else {}
+    screening = _dict(flow.get('screening'))
     by = screening.get('excluded_by') if isinstance(screening.get('excluded_by'), dict) else None
     if by is not None:
         people = by.get('person') if type(by.get('person')) is int else 0
@@ -426,14 +424,14 @@ def _status(found: int, total: int) -> str:
 
 
 def _result_name(result: dict) -> str:
-    outcome = result.get('outcome') if isinstance(result.get('outcome'), dict) else {}
+    outcome = _dict(result.get('outcome'))
     named = _text(outcome.get('name')) or _text(result.get('outcome'))
     return ' · '.join(filter(None, [_text(result.get('id')) or 'Unnamed result', _text(result.get('study_id')), named]))
 
 
 def studies_and_results(view: dict) -> dict[str, Answer]:
     """Items 17:1 and 19: each included study's citation, and each result's estimate, precision, source and any computed value."""
-    graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    graph = _dict(view.get('answer'))
     answers: dict[str, Answer] = {}
     studies = _rows(graph.get('studies'))
     if studies:
@@ -443,9 +441,11 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
     results = _indexed(graph.get('study_results'))
     if not results:
         return answers
-    lines, evidence, complete = [], [], 0
+    lines: list[str] = []
+    evidence: list[str] = []
+    complete = 0
     for index, result in results:
-        found = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        found = _dict(result.get('outcome_result'))
         values = {key: _said(found.get(key)) for key in VALUES}
         complete += all(values.values())
         lines.append(f"{_result_name(result)}: estimate {values['estimate'] or 'not recorded'}; "
@@ -462,7 +462,7 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
         if not references and _text(result.get('source_id')):
             references = [result['source_id']]
         own = _text(result.get('study_id'))
-        described = ', '.join(f"{r} ({REPORT_KINDS.get(kinds.get((own, r)), 'report')})" for r in references)
+        described = ', '.join(f"{r} ({REPORT_KINDS.get(kinds.get((own, r)) or '', 'report')})" for r in references)
         secondary = result.get('result_type') == 'secondary_report'
         if secondary and not described:
             described = _said(result.get('version_or_cohort_note')) or ''
@@ -472,12 +472,12 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
     answers['19:4'] = (_status(sourced, len(results)), [_passage('\n'.join(lines), '/answer/study_results')])
     computed, evidence, explained = [], [], 0
     for index, result in results:
-        found = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        found = _dict(result.get('outcome_result'))
         places = [(key, found.get(key)) for key in VALUES]
         places += [(f'groups/{g}/{key}', group.get(key)) for g, group in _indexed(found.get('groups')) for key in ('value', 'denominator')]
         for key, value in places:
             if isinstance(value, dict) and value.get('origin') == 'calculated':
-                calculation = value.get('calculation') if isinstance(value.get('calculation'), dict) else {}
+                calculation = _dict(value.get('calculation'))
                 formula = _said(calculation.get('formula'))
                 explained += formula is not None
                 computed.append(f"{_result_name(result)}, {key.replace('/', ' ')}: {_said(value) or 'value'}"
@@ -500,7 +500,7 @@ def _rows_answer(rows: list[tuple[str, str, bool]]) -> Answer:
 
 def synthesis_results(view: dict) -> dict[str, Answer]:
     """Item 20: the studies and their characteristics behind each synthesis, and each synthesis's result and direction."""
-    graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    graph = _dict(view.get('answer'))
     syntheses = _indexed(graph.get('syntheses'))
     if not syntheses:
         return {}
@@ -511,7 +511,7 @@ def synthesis_results(view: dict) -> dict[str, Answer]:
     explained, contributing, direction, summarised = [], [], [], []
     for index, synthesis in syntheses:
         name, path = _named(index, synthesis), f'/answer/syntheses/{index}'
-        explanation = synthesis.get('explanation') if isinstance(synthesis.get('explanation'), dict) else {}
+        explanation = _dict(synthesis.get('explanation'))
         differences, design = _said(explanation.get('differences')), _said(explanation.get('design_and_bias'))
         explained.append((f'{name}: ' + ' '.join(filter(None, [differences and f'Differences: {differences}.',
                                                               design and f'Design and risk of bias: {design}.']))
@@ -521,7 +521,7 @@ def synthesis_results(view: dict) -> dict[str, Answer]:
         contributing.append((f'{name}: ' + ('; '.join(f'{i} ({cited[i]})' if cited.get(i) else i for i in studies) if studies
                                             else 'no contributing study was recorded') + '.',
                              path + '/study_ids' if studies else path, bool(studies)))
-        statistics = synthesis.get('statistics') if isinstance(synthesis.get('statistics'), dict) else {}
+        statistics = _dict(synthesis.get('statistics'))
         said = _said(statistics.get('direction')) or _said(explanation.get('direction'))
         direction.append((f'{name}: {said}.' if said else f'{name}: no direction of effect was recorded.',
                           path + ('/statistics' if _said(statistics.get('direction')) else '/explanation' if said else ''), bool(said)))
@@ -540,7 +540,7 @@ def synthesis_results(view: dict) -> dict[str, Answer]:
         results, spread = [], []
         for name, path, record in computed:
             for analysis in _rows(record.get('analyses')):
-                model = MODELS.get(_key(analysis.get('model')), 'another model')
+                model = MODELS.get(_key(analysis.get('model')) or '', 'another model')
                 estimate, lower, upper = (_number(analysis.get(k)) for k in ('estimate', 'lower', 'upper'))
                 results.append((f'{name}, {model}: ' + (f'{estimate} (95% interval {lower} to {upper}).' if estimate and lower and upper
                                                          else f"{estimate or 'no estimate'}, interval not recorded."),
@@ -552,17 +552,17 @@ def synthesis_results(view: dict) -> dict[str, Answer]:
             answers['20b:1'] = answers['20b:2'] = _rows_answer(results)
             answers['20b:3'] = _rows_answer(spread)
     outcomes = {outcome['name']: (index, outcome) for index, outcome in _latest_outcomes(graph)}
-    differences = []
+    mean_differences = []
     for index, synthesis in syntheses:
         if 'mean difference' not in (_said(synthesis.get('effect_measure')) or '').lower():
             continue
         found = outcomes.get(_text(synthesis.get('outcome')))
         unit = _said(found[1].get('unit')) if found else None
-        differences.append((f"{_named(index, synthesis)}: unit {unit or 'not recorded'}. Canary records no scale limits, "
+        mean_differences.append((f"{_named(index, synthesis)}: unit {unit or 'not recorded'}. Canary records no scale limits, "
                             'direction of benefit or minimally important difference for the outcome.',
                             f'/answer/protocol_outcomes/{found[0]}' if found else f'/answer/syntheses/{index}', False))
-    if differences:
-        answers['20b:7'] = ('partial', _rows_answer(differences)[1])
+    if mean_differences:
+        answers['20b:7'] = ('partial', _rows_answer(mean_differences)[1])
     return answers
 
 
@@ -580,7 +580,7 @@ ABSENT = {'10b:1': (False, 'The saved review records no study table and its prot
           '16b:1': (True, 'The methods appendix records no full-text review.')}
 
 
-def answers(view: dict, appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
+def answers(view: dict, appendix: dict | None, entries: Sequence[dict] = ()) -> dict[str, Answer]:
     """Every checklist answer Canary can give from its own records and the review's decision history. An element that
     is not conditional and whose record is absent stays missing and names the absent record."""
     found = {**searches(view, appendix), **selection(appendix, entries), **variables(view), **effect_measures(view),

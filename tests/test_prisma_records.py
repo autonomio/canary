@@ -255,7 +255,7 @@ def test_a_synthesis_missing_its_reason_is_named_and_a_review_without_statistics
 
 
 def flow_appendix(excluded):
-    table = [{'stage': 'Identification', 'label': 'Unique records', 'value': '11525', 'side': False},
+    table = [{'stage': 'Identification', 'label': 'Unique records', 'value': '11,525', 'side': False},
              {'stage': 'Included', 'label': 'Distinct studies', 'value': '2', 'side': False}]
     return {'flow': {'template': 'PRISMA 2020 flow diagram for new reviews', 'table': table, 'differences': [],
                      'screening': {'excluded_by': {'person': 2, 'session': 3}}},
@@ -619,3 +619,9 @@ assert.equal(overviewCounts(graph.answer), "18 claims · 113 evidence items · 1
 assert.equal(overviewCounts({claims:[{}],evidence:[],passages:[{}, "malformed"]}), "1 claim · 0 evidence items · 1 passage kept verbatim");
 assert.equal(overviewCounts(undefined), "0 claims · 0 evidence items · 0 passages kept verbatim");
 ''')
+
+
+def test_the_model_s_screening_answer_is_complete_only_with_its_tool_version_and_model():
+    research = dict(RESEARCH, text=RESEARCH['text'].replace('Version: codex-cli 0.164.0\n', ''))
+    found = prisma_records.selection(automated(roles(), research=research))
+    assert found['8:5'][0] == 'partial' and prisma_records.selection(automated(roles()))['8:5'][0] == 'complete'
