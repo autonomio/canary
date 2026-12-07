@@ -612,7 +612,7 @@ def test_each_group_records_its_standard_deviation_and_a_calculated_one_is_re_ru
     exported = study_table.export_result(result(outcome_result=dict(result()['outcome_result'], groups=groups)))
     assert exported['outcome_result']['groups'][0]['standard_deviation'] == {'value': '4.1', 'paragraph_ids': ['R1-p1']}
     older = study_table.export_result(result())
-    assert older['outcome_result']['groups'][0]['standard_deviation'] is None
+    assert 'standard_deviation' not in older['outcome_result']['groups'][0]
 
 
 def test_the_dashboard_shows_a_group_s_standard_deviation_only_where_it_was_recorded(tmp_path):

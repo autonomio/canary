@@ -247,3 +247,21 @@ def test_a_frozen_sample_limits_scoring_to_the_articles_drawn(frozen, tmp_path):
     for wrong in ({'size': 5, 'seed': 7}, {'size': 0, 'seed': 7}, {'size': 2}, {'size': 2.0, 'seed': 7}, {'size': True, 'seed': 7}, [5, 7]):
         with pytest.raises(ValueError, match='sample'):
             evaluation.freeze(tmp_path / 'wrong', 'reported', ['Held_2021'], roots, extraction_sample=wrong, now=NOW)
+
+
+def test_standard_deviations_are_scored_for_a_run_that_records_them(frozen):
+    folder, roots = frozen
+    recorded = result('SR2', 'pmc1', 'Pain score', [('Drug A', '3.45', '40'), ('Placebo', '4.10', '40')], unit='mm')
+    for group, sd in zip(recorded['groups'], ('1.24', '0.8')):
+        group['standard_deviation'] = sd
+    scored = extraction.score(folder, roots, [recorded])
+    assert (scored['fields']['standard_deviation']['agree'], scored['fields']['standard_deviation']['reference_empty']) == (1, 1)
+    assert scored['fields']['standard_deviation']['examples'][0] | {'passage_ids': None} == {
+        'outcome': 'reference_empty', 'reference_id': 2, 'paper': 'pmc1', 'reference_outcome': 'Pain score',
+        'study_result_id': 'SR2', 'matched_by': 'name', 'arm': 'comparator', 'group_id': 'G2', 'reference': None,
+        'canary': '0.8', 'passage_ids': None}
+    assert 'standard_deviation' not in scored['unevaluated']
+    recorded['groups'][0]['standard_deviation'] = None
+    assert extraction.score(folder, roots, [recorded])['fields']['standard_deviation']['missing'] == 1
+    wrong = dict(recorded, groups=[dict(recorded['groups'][0], standard_deviation='1.3'), recorded['groups'][1]])
+    assert extraction.score(folder, roots, [wrong])['fields']['standard_deviation']['wrong'] == 1

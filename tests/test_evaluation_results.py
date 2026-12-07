@@ -114,7 +114,7 @@ def test_a_result_records_the_configuration_scores_disagreements_and_limits_once
     assert saved['limits'] == [
         'Unit is not evaluated: The reference records no units.',
         'Time point is not evaluated: The reference records no time point.',
-        "Standard deviations are not evaluated: Canary's study table records one value and one denominator per group.",
+        "Standard deviations are not evaluated: This run's study table predates group standard deviations, so it has none to compare.",
         'Extraction names are matched exactly; differently worded outcomes and groups count as unmatched.',
         'Retrieval for Held_2021 is pending: The reference review has no documented search end date in this freeze.',
         'The comparison of selection modes for Held_2021 is pending: Screen-all selection has not been scored on this review.',
