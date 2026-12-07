@@ -1,4 +1,5 @@
 import jsonschema
+import pytest
 
 from canary import api_contract, prisma, prisma_questions, runs
 from test_compact_bundle import prepared
@@ -221,6 +222,22 @@ def test_canary_s_own_record_prefills_answers_that_name_their_source_and_resolve
     unnamed = dict(appendix, protocol_versions=[dict(appendix['protocol_versions'][0], author='Not recorded')])
     assert prisma_questions.prefills({}, unnamed)['3:2']['source'] == 'The rationale in protocol version 1, its author not recorded'
     assert prisma_questions.prefills({'answer': 'malformed', 'paper_selection': []}, {'protocol_versions': ['x'], 'flow': []}) == {}
+    misread = {'protocol_versions': [{'number': 1}, {'number': 2, 'changed': 'outcomes_draft', 'reason': 'Typo.'}]}
+    assert '10a:3' not in prisma_questions.prefills({}, misread)
+
+
+def test_a_damaged_history_fails_the_whole_batch_instead_of_each_answer(tmp_path, monkeypatch):
+    from canary import review_history
+    workspace = saved(tmp_path, tmp_path / 'registry.json')
+
+    def damaged(*args, **kwargs):
+        raise review_history.ReviewStorageError('Review decision changed since it was recorded')
+    monkeypatch.setattr(review_history, '_record', damaged)
+    with pytest.raises(review_history.ReviewStorageError):
+        prisma_questions.record(workspace, {'request_id': 'x', 'expected_last_entry': 'initial', 'interface': 'cli',
+                                            'by': {'name': 'A. Lee', 'role': 'author'},
+                                            'answers': [{'element': '3:1', 'judgement': 'reported', 'text': 'Known.'}]},
+                                store=tmp_path / 'store')
 
 
 def test_agents_read_the_questions_and_record_a_person_s_answers_through_the_same_api():
@@ -306,9 +323,9 @@ def test_the_guided_pass_needs_a_terminal(tmp_path, review_client, monkeypatch, 
 
 def test_the_dashboard_labels_each_answer_and_offers_answers_only_where_an_author_has_not_given_one(tmp_path):
     from test_coverage_evidence_ui import run_dashboard
-    element = lambda requirement, status, passages=(): {'requirement': requirement, 'basis': 'saved_run' if passages else 'not_recorded',
-                                                        'status': status, 'location': '#answer-8-1' if passages else None,
-                                                        'passages': list(passages)}
+    def element(requirement, status, passages=()):
+        return {'requirement': requirement, 'basis': 'saved_run' if passages else 'not_recorded', 'status': status,
+                'location': '#answer-8-1' if passages else None, 'passages': list(passages)}
     author = {'text': 'We emailed the authors.', 'evidence': ['E1', 'Author statement'], 'supplier': 'author',
               'by': 'A. Lee, author', 'interface': 'mcp'}
     item = {'id': '8', 'title': 'Selection process', 'heading': 'Methods', 'status': 'partial', 'reader_question': 'Q', 'see_also': [],
@@ -319,10 +336,10 @@ def test_the_dashboard_labels_each_answer_and_offers_answers_only_where_an_autho
                 element('If translated, report how.', 'missing'), element('Automation.', 'missing'),
                 element('External classifier.', 'missing'), element('Internal classifier.', 'missing'),
                 element('Prioritised screening.', 'missing'), element('If crowdsourced, report how.', 'missing')]}
-    question = lambda key, conditional, answers=(), **extra: dict({
-        'element': key, 'item': '8', 'title': 'Selection process', 'reader_question': 'Q', 'requirement': 'R', 'status': 'missing',
-        'conditional': conditional, 'judgements': ['reported', 'partial', 'not_used'] if conditional else ['reported', 'partial'],
-        'shared': None, 'answers': list(answers), 'prefill': None}, **extra)
+    def question(key, conditional, answers=(), **extra):
+        return dict({'element': key, 'item': '8', 'title': 'Selection process', 'reader_question': 'Q', 'requirement': 'R',
+                     'status': 'missing', 'conditional': conditional, 'shared': None, 'answers': list(answers), 'prefill': None,
+                     'judgements': ['reported', 'partial', 'not_used'] if conditional else ['reported', 'partial']}, **extra)
     questions = {'edition': 'E1', 'shared': [{'id': 'translation', 'title': 'Translation', 'question': 'How?', 'elements': ['8:3', '9:4'],
                                               'conditional': True, 'judgements': ['reported', 'partial', 'not_used']}],
                  'groups': [{'id': 'selection', 'title': 'Selection and extraction outside Canary', 'elements': [

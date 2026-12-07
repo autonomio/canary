@@ -1,4 +1,5 @@
 """Answer the PRISMA checklist's author-only elements from the CLI, one at a time or in a guided pass, through the API."""
+from argparse import Namespace
 import secrets
 import sys
 from collections.abc import Callable
@@ -19,13 +20,13 @@ def _post(request: Request, root: str, person: dict, answers: list[dict]) -> dic
                                                           'by': person, 'interface': 'cli', 'answers': answers})
 
 
-def _person(args) -> dict:
+def _person(args: Namespace) -> dict:
     if not args.by or not args.role:
         raise ValueError('Name the person answering with --by and --role')
     return {'name': args.by, 'role': args.role}
 
 
-def run(args, request: Request) -> dict | None:
+def run(args: Namespace, request: Request) -> dict | None:
     """Read the questions, record one answer, or run the guided pass; the guided pass prints as it goes."""
     root = '/api/runs/' + quote(args.key, safe='')
     if args.questions:

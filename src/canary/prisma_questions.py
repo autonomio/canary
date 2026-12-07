@@ -1,7 +1,11 @@
 """The PRISMA checklist elements an author answers, grouped as an author would meet them, with what is recorded for each."""
-from typing import Literal, TypedDict
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from . import prisma
+
+if TYPE_CHECKING:
+    from . import review_history
 
 GROUPS = [
     ('background', 'Background and framing', ['3:1', '3:2', '3:3', '3:4', '4:2', '5:2', '5:3', '5:4']),
@@ -148,16 +152,18 @@ def prefills(view: dict, appendix: dict | None) -> dict[str, Prefill]:
             written = f'written by {author}' if author and author != 'Not recorded' else 'its author not recorded'
             found['3:2'] = Prefill(text='\n'.join(rationale), evidence=['/methods/protocol_versions/0/plan/rationale'],
                                    source=f'The rationale in protocol version 1, {written}')
-    changed = [(index, v) for index, v in enumerate(versions) if index and 'outcomes' in (v.get('changed') or [])]
+    changed = [(index, v) for index, v in enumerate(versions)
+               if index and isinstance(v.get('changed'), list) and 'outcomes' in v['changed']]
     if changed:
         found['10a:3'] = Prefill(
             text='\n'.join(f"Amendment {index}, recorded {v.get('recorded_at') or 'at an unrecorded time'}: changed the outcomes. "
                            f"Reason: {str(v.get('reason') or 'not recorded').rstrip('.')}." for index, v in changed),
             evidence=[f'/methods/protocol_versions/{index}' for index, _ in changed],
             source='Protocol amendments that changed the outcomes')
-    answer = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    answer = view.get('answer')
+    syntheses = answer.get('syntheses') if isinstance(answer, dict) else None
     groups = []
-    for index, synthesis in enumerate(answer.get('syntheses') or []):
+    for index, synthesis in enumerate(syntheses if isinstance(syntheses, list) else []):
         grouping = synthesis.get('grouping') if isinstance(synthesis, dict) else None
         if not isinstance(grouping, dict) or not _texts(grouping.get('reason')):
             continue
@@ -280,7 +286,7 @@ def _replaces(answer: dict) -> str | None:
     return replaces
 
 
-def _element_answer(answer: dict, person: dict, batch) -> list[str]:
+def _element_answer(answer: dict, person: dict, batch: 'review_history.Batch') -> list[str]:
     element = _element(answer.get('element'))
     judgement = answer.get('judgement')
     if judgement not in judgements(element):
@@ -311,7 +317,7 @@ def _derived(entries: list[dict], shared: str) -> dict[str, str]:
     return found
 
 
-def _shared_answer(answer: dict, person: dict, batch, entries: list[dict]) -> list[str]:
+def _shared_answer(answer: dict, person: dict, batch: 'review_history.Batch', entries: list[dict]) -> list[str]:
     name = answer.get('question')
     if name not in SHARED:
         raise ValueError(f"Unknown shared question {name!r}; use one of {', '.join(SHARED)}")
@@ -332,7 +338,7 @@ def _shared_answer(answer: dict, person: dict, batch, entries: list[dict]) -> li
                           for element in members)]
 
 
-def record(workspace, body: object, *, store=None) -> Receipt:
+def record(workspace: str | Path, body: object, *, store: Path | None = None) -> Receipt:
     """Record one person's answers to checklist elements in one edition. A shared question's answer is recorded once and
     answers each of its elements, citing that statement. An answer that cannot be recorded is reported and the others
     are saved."""
@@ -360,6 +366,8 @@ def record(workspace, body: object, *, store=None) -> Receipt:
                                      'and optional evidence and replaces')
                 saved = (_element_answer(shape, person, batch) if 'element' in shape
                          else _shared_answer(shape, person, batch, entries))
+            except review_history.ReviewStorageError:
+                raise
             except ValueError as error:
                 results.append(Result(index=index, element=element, question=question, status='invalid', entries=[],
                                       error=str(error)[:300]))
