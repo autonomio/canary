@@ -2114,9 +2114,10 @@
           "/methods/study_count":"Study count in the methods appendix", "/methods/planned":"Planned searches and their progress",
           "/methods/flow":"Record flow in the methods appendix", "/paper_selection/selection/decisions":"Screening decisions in the saved review",
           "/coverage/discovered_candidates":"Records found after removing duplicates", "/paper_selection/reviewed_papers":"Full-text reviews in the saved review", "/answer/studies":"Studies recorded in the review",
-          "/answer/caveats":"Caveats in the review", "/answer/syntheses":"Syntheses recorded in the review"
+          "/answer/caveats":"Caveats in the review", "/answer/syntheses":"Syntheses recorded in the review",
+          "/coverage/citation_leads":"The citation search"
         };
-        const sourcePrefixes = [["/answer/study_results/", "Results recorded for an individual study"],
+        const sourcePrefixes = [["/methods/searches/", "Search records in the methods appendix"], ["/answer/study_results/", "Results recorded for an individual study"],
           ["/answer/syntheses/", "A synthesis recorded in the review"], ["/disclosures/", "The authors’ disclosures"]];
         function answersHtml(item, inline = false) {
           const missing = [];
