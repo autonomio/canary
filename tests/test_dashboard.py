@@ -162,6 +162,44 @@ def test_native_run_list_reuses_summaries_and_observes_replaced_answer(server, n
     assert native_answers == {'current': 2, 'previous': 1}
 
 
+def test_an_answer_that_is_gone_is_forgotten_and_the_cache_drops_the_least_recently_read(tmp_path, monkeypatch):
+    runs._answer_cache.clear()
+    monkeypatch.setattr(runs, 'ANSWER_CACHE_LIMIT', 2)
+    bundles = []
+    for name in ('a', 'b', 'c'):
+        bundle = tmp_path / name
+        bundle.mkdir()
+        (bundle / 'answer.json').write_text(json.dumps({'claims': [{'text': name}]}))
+        bundles.append(bundle)
+        assert runs.answer_metadata(bundle).claims_count == 1
+    assert [path.parent.name for path in runs._answer_cache] == ['b', 'c']
+    (bundles[2] / 'answer.json').unlink()
+    assert runs.answer_metadata(bundles[2]) == runs.AnswerMetadata()
+    assert [path.parent.name for path in runs._answer_cache] == ['b']
+    assert runs.answer_metadata(tmp_path / 'never') == runs.AnswerMetadata() and len(runs._answer_cache) == 1
+    runs._answer_cache.clear()
+
+
+def test_an_answer_decoded_just_before_retention_removes_it_is_still_returned(tmp_path, monkeypatch):
+    runs._answer_cache.clear()
+    bundle = tmp_path / 'retained'
+    bundle.mkdir()
+    answer = bundle / 'answer.json'
+    answer.write_text(json.dumps({'claims': [{'text': 'Kept', 'evidence_ids': ['E1']}], 'executive_summary': ['Found.']}))
+    read_text = Path.read_text
+
+    def released(path, *args, **kwargs):
+        text = read_text(path, *args, **kwargs)
+        if path == answer.absolute():
+            path.unlink()
+        return text
+    monkeypatch.setattr(Path, 'read_text', released)
+    found = runs.answer_metadata(bundle)
+    assert (found.claims_count, found.has_findings) == (1, True)
+    assert answer.absolute() not in runs._answer_cache
+    runs._answer_cache.clear()
+
+
 @pytest.mark.parametrize('resource', ['research', 'bundle'])
 def test_native_full_research_decodes_the_answer_once(server, native_answers, resource):
     result = server['client'].get(f'/api/runs/current/{resource}').raise_for_status().json()

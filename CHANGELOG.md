@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.16.1 on 7th of December, 2026
+
+- Fix the run list's answer cache growing with every answer path it had read. An answer that is gone is forgotten, and the least recently read answers are dropped beyond 1,024.
+- Fix a run read reporting no answer when retention released `answer.json` just after its findings were read. The findings read are returned.
+
 ## v0.16.0 on 6th of December, 2026
 
 - Add a check of every citation behind the PRISMA checklist's answers. The checklist's `links` field follows each one, in the main and abstract checklists, to the saved review, the methods appendix, a disclosure, another checklist item, a recorded decision in the edition the checklist names, or a source passage. It lists any that do not resolve, and the public links and authors' statements it cannot check. The dashboard checklist and the HTML report show the same counts and lists.

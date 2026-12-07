@@ -17,6 +17,7 @@ import math
 import os
 import re
 import tempfile
+from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -589,17 +590,29 @@ class _AnswerCacheEntry:
     metadata: AnswerMetadata = field(default_factory=AnswerMetadata)
 
 
-_answer_cache: dict[Path, _AnswerCacheEntry] = {}
+ANSWER_CACHE_LIMIT = 1024
+_answer_cache: OrderedDict[Path, _AnswerCacheEntry] = OrderedDict()
 _answer_cache_lock = Lock()
 
 
+def _forget_answer(path: Path, entry: _AnswerCacheEntry) -> None:
+    with _answer_cache_lock:
+        if _answer_cache.get(path) is entry:
+            del _answer_cache[path]
+
+
 def answer_metadata(bundle: Path) -> AnswerMetadata:
-    """Share only derived fields across polls, with one decoder per changed answer."""
+    """Share only derived fields across polls, with one decoder per changed answer. An answer that is gone is
+    forgotten, the least recently read answers are dropped past the cache limit, and an answer decoded just before
+    retention removes it is still returned."""
     path = (bundle / "answer.json").absolute()
     with _answer_cache_lock:
         entry = _answer_cache.get(path)
         if entry is None:
             entry = _answer_cache[path] = _AnswerCacheEntry()
+        _answer_cache.move_to_end(path)
+        while len(_answer_cache) > ANSWER_CACHE_LIMIT:
+            _answer_cache.popitem(last=False)
 
     def version():
         stat = path.stat()
@@ -608,14 +621,24 @@ def answer_metadata(bundle: Path) -> AnswerMetadata:
     with entry.lock:
         try:
             before = version()
-            if entry.version == before:
-                return entry.metadata
-            metadata = _answer_metadata(json.loads(path.read_text(encoding="utf-8")))
-            # A writer can replace the answer while a request is decoding it.
-            if before == version():
-                entry.version, entry.metadata = before, metadata
-        except (OSError, ValueError):
+        except OSError:
+            _forget_answer(path, entry)
             return AnswerMetadata()
+        if entry.version == before:
+            return entry.metadata
+        try:
+            metadata = _answer_metadata(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            if not path.exists():
+                _forget_answer(path, entry)
+            return AnswerMetadata()
+        try:
+            after = version()
+        except OSError:
+            _forget_answer(path, entry)
+            return metadata
+        if before == after:
+            entry.version, entry.metadata = before, metadata
         return metadata
 
 
