@@ -466,6 +466,13 @@ def schemas():
                           'extraction','disagreements','resolutions','unresolved','outside_reference','limits','shown_limits','sha256','url']),
         'MethodsAppendix':typed(methods.Appendix),
         'PrismaReport':typed(prisma.Report),
+        'DiscussionDraftRequest':obj({}),
+        'DiscussionDraft':obj({'id':S,'key':S,'status':{'enum':['pending','complete','failed','interrupted']},
+                               'created_at':S,'updated_at':S,'edition':nullable(S),'inputs':nullable(O),
+                               'entry':nullable(S),'error':nullable(S),'model':S,'reasoning_effort':S,'prompt_reference':S,
+                               'session':O},
+                              ['id','key','status','created_at','edition','inputs','entry','error','model','reasoning_effort',
+                               'prompt_reference']),
         'ReviewDecision':review_decisions.schema(),
         'ReviewAssessments':assessments.response_schema(),
         'ReviewCertainty':certainty.response_schema(),
@@ -566,6 +573,13 @@ def document():
     op('review_assessments','get','/api/runs/{key}/assessments',
        'Read recorded bias assessments beside their studies: proposals, disputes, RoB 2 differences and inputs changed since',
        'ReviewAssessments',params=[key],mcp=True)
+    op('draft_discussion','post','/api/runs/{key}/discussion/drafts',
+       'Draft the review\'s discussion as a software proposal from its recorded ratings, assessments, limitations, summary '
+       'and claims; a person then accepts, edits or rejects it','DiscussionDraft',params=[key],body='DiscussionDraftRequest',
+       status=202,mcp=True)
+    op('discussion_draft','get','/api/runs/{key}/discussion/drafts/{draft_id}',
+       'Read a discussion draft: its status, the edition it drew on and the proposal it recorded','DiscussionDraft',
+       params=[key,('draft_id','path',S,True)],mcp=True)
     op('review_certainty','get','/api/runs/{key}/certainty',
        'Read recorded certainty ratings by outcome beside their syntheses, where each finding appears, inputs changed '
        'since, and the discussion with its limitations','ReviewCertainty',params=[key],mcp=True)

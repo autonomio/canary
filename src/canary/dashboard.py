@@ -112,7 +112,9 @@ class Supervisor:
         self.findings_cache: dict = {"at": 0.0, "data": None}
         self.export_cache = bundle_connectors.ExportCache()
         from .claim_recheck import Rechecks
+        from .discussion_draft import Drafts
         self.rechecks = Rechecks(self.root, self.execution)
+        self.drafts = Drafts(self.root, self.execution)
 
     def footprint(self, *, refresh=False):
         from . import footprint
@@ -1730,6 +1732,37 @@ class Handler(BaseHTTPRequestHandler):
             found = assessments.review(view.get('answer') or {}, edition['entries'], ledger, edition['last_entry'])
         self._send(200, dict(key=key, **found), headers={'Cache-Control': 'no-store'})
 
+    def _discussion_draft(self, path: str, body: dict | None = None) -> None:
+        from . import certainty
+        parts = path.split('/')
+        key = unquote(parts[3])
+        row = runs.get(key, self.supervisor.registry)
+        if not row:
+            self._send(404, {'error': 'Unknown research run', 'code': 'unknown_run'})
+            return
+        if body is None:
+            try:
+                self._send(200, self.supervisor.drafts.receipt(key, parts[6]), headers={'Cache-Control': 'no-store'})
+            except KeyError:
+                self._send(404, {'error': 'Unknown discussion draft', 'code': 'unknown_draft'})
+            return
+        if body:
+            raise ValueError('A draft uses the saved review as it stands; expected an empty object')
+        if not row.get('bundle') or not Path(row['bundle']).is_dir() or bundle_store.read(Path(row['bundle']))['state'] != 'finished':
+            self._send(409, {'error': 'A discussion is drafted from a finished review bundle', 'code': 'discussion_unavailable'})
+            return
+        workspace, store = self._decision_paths(row)
+
+        def read():
+            with review_history.reading(workspace):
+                manifest = bundle_store.read(workspace)
+                view = research_bundle(workspace)
+                appendix = methods.for_bundle(workspace, manifest, store, view)
+            edition = review_history.edition(workspace, store=store)
+            ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
+            return workspace, store, view, certainty.read(view, edition['entries'], ledger, edition['last_entry']), edition
+        self._send(202, self.supervisor.drafts.start(key, read))
+
     def _submit_review_decision(self, path: str) -> None:
         if 'Content-Length' not in self.headers or self.headers.get('Transfer-Encoding'):
             self._send(411, {'error': 'Send the JSON byte count in Content-Length', 'code': 'length_required'})
@@ -1950,6 +1983,8 @@ class Handler(BaseHTTPRequestHandler):
                                'text/html; charset=utf-8')
                 else:
                     self._send(200, result)
+            elif re.fullmatch(r"/api/runs/[^/]+/discussion/drafts/[^/]+", parsed.path):
+                self._discussion_draft(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/(assessments|certainty|missing-results)", parsed.path):
                 self._assessments(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/review-decisions", parsed.path):
@@ -2107,6 +2142,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Expected a JSON object")
             if parsed.path == '/api/actions':
                 self._send(200 if body.get('command') == 'inspect' else 201, self.supervisor.start_action(body))
+            elif re.fullmatch(r'/api/runs/[^/]+/discussion/drafts', parsed.path):
+                self._discussion_draft(parsed.path, body)
             elif parsed.path == '/api/footprint/refresh':
                 if body: raise ValueError('Footprint refresh uses the configured server roots; expected an empty object')
                 self._send(200,self.supervisor.footprint(refresh=True))

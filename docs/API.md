@@ -366,6 +366,17 @@ and limitations of the review from Canary's own record, such as records found bu
 assessed, searches that did not run to completion and included reports Canary holds no text of.
 When a rating is flagged, the discussion reads that it was recorded before the change.
 
+`POST /api/runs/{key}/discussion/drafts` with an empty object asks Canary to draft the discussion
+(MCP `canary_draft_discussion`). The draft draws only on the review's recorded certainty ratings and
+bias assessments, the limitations Canary names, the executive summary and the claims. Each part names
+the items it draws on in `cites`, by entry ID or saved-review path, and a draft that cites anything
+else is returned to the session once and otherwise not proposed. A finished draft is recorded as a
+`discussion:review` decision with status `proposed`, proposed by software Canary with its model and a
+prompt reference, never the prompt text. It answers nothing until a person decides it. The call returns
+a receipt at once; read it with `GET /api/runs/{key}/discussion/drafts/{draft_id}` (MCP
+`canary_discussion_draft`): `status` is `pending`, `complete`, `failed` or `interrupted`, `edition` is the
+edition it drew on, `inputs` counts what it was given, and `entry` is the proposal it recorded.
+
 The PRISMA checklist answers items 15, 22 and 23 and adds each rating to the abstract's
 limitations, from decided entries only. The HTML report carries an evidence summary table with
 the reasons beside each rating, each outcome's rating in full, and the discussion. Ratings and

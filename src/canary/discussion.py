@@ -11,17 +11,24 @@ from .coverage_protocol import arr, enum, obj
 SUBJECT = 'discussion:review'
 
 
+def _citing(schema: dict[str, Any]) -> dict[str, Any]:
+    """The same part, which may also name the recorded material it cites."""
+    schema['properties']['cites'] = arr({'type': 'string', 'pattern': r'\S'})
+    return schema
+
+
 def schema() -> dict[str, Any]:
-    """The discussion carried by a decision whose subject is discussion:review."""
+    """The discussion carried by a decision whose subject is discussion:review. A drafted discussion names, in each
+    part's cites, the recorded entries and saved-review paths that part draws on."""
     text = {'type': 'string', 'pattern': r'\S'}
     optional = {'type': ['string', 'null']}
     evidence = obj({'source': enum('study', 'review', 'register', 'other'), 'document': text, 'location': text,
                     'text': optional})
     return obj({
-        'interpretation': {'anyOf': [obj({'text': text, 'other_evidence': arr(evidence)}), {'type': 'null'}]},
-        'limitations': arr(obj({'kind': enum('evidence', 'review'), 'text': text, 'impact': optional,
-                                'evidence': arr(evidence)})),
-        'implications': obj({'practice': optional, 'policy': optional, 'research': optional}),
+        'interpretation': {'anyOf': [_citing(obj({'text': text, 'other_evidence': arr(evidence)})), {'type': 'null'}]},
+        'limitations': arr(_citing(obj({'kind': enum('evidence', 'review'), 'text': text, 'impact': optional,
+                                         'evidence': arr(evidence)}))),
+        'implications': _citing(obj({'practice': optional, 'policy': optional, 'research': optional})),
         'resolution': {'anyOf': [obj({'resolves': dict(arr(text), minItems=1), 'how': text}), {'type': 'null'}]},
     })
 
@@ -118,10 +125,10 @@ def response_schema() -> dict[str, Any]:
     evidence = obj({'source': text, 'document': text, 'location': text, 'text': optional})
     entry = obj({'entry_id': text, 'recorded_at': text, 'replaces': optional, 'status': text, 'standing': text,
                  'proposer': optional, 'decided_by': {'type': ['object', 'null']}, 'reason': text,
-                 'interpretation': {'anyOf': [obj({'text': text, 'other_evidence': arr(evidence)}), {'type': 'null'}]},
-                 'limitations': arr(obj({'kind': enum('evidence', 'review'), 'text': text, 'impact': optional,
-                                         'evidence': arr(evidence)})),
-                 'implications': obj({'practice': optional, 'policy': optional, 'research': optional}),
+                 'interpretation': {'anyOf': [_citing(obj({'text': text, 'other_evidence': arr(evidence)})), {'type': 'null'}]},
+                 'limitations': arr(_citing(obj({'kind': enum('evidence', 'review'), 'text': text, 'impact': optional,
+                                                 'evidence': arr(evidence)}))),
+                 'implications': _citing(obj({'practice': optional, 'policy': optional, 'research': optional})),
                  'resolution': {'anyOf': [obj({'resolves': arr(text), 'how': text}), {'type': 'null'}]}})
     unreadable = obj({'entry_id': text, 'subject_id': text, 'problem': text})
     return obj({'subject_id': text, 'current': arr(entry), 'proposals': arr(entry), 'earlier': arr(entry),
