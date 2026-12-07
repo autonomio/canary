@@ -467,6 +467,16 @@ def schemas():
         'MethodsAppendix':typed(methods.Appendix),
         'PrismaReport':typed(prisma.Report),
         'PrismaQuestions':typed(prisma_questions.Questions),
+        'PrismaAnswersReceipt':typed(prisma_questions.Receipt),
+        'PrismaAnswersRequest':obj({
+            'request_id':{'type':'string','minLength':1,'maxLength':96,'pattern':r'^[^\s:]+$'},
+            'expected_last_entry':dict(S,minLength=1),
+            'by':obj({'name':dict(S,pattern=r'\S'),'role':dict(S,pattern=r'\S')},['name','role']),
+            'answers':dict(arr(obj({'element':dict(S,pattern=r'^[a-z0-9-]+:[0-9]+$'),
+                                    'judgement':{'enum':['reported','partial','not_used']},
+                                    'text':dict(S,pattern=r'\S'),'evidence':dict(arr(dict(S,pattern=r'\S')),minItems=1),
+                                    'replaces':nullable(S)},['element','judgement','text'])),minItems=1,maxItems=200)},
+            ['request_id','expected_last_entry','by','answers']),
         'ReviewDecision':review_decisions.schema(),
         'ReviewAssessments':assessments.response_schema(),
         'ReviewCertainty':certainty.response_schema(),
@@ -565,6 +575,14 @@ def document():
     op('prisma_checklist','get','/api/runs/{key}/prisma/checklist','Read the linked PRISMA checklist','PrismaReport',params=[key],mcp=True)
     op('prisma_questions','get','/api/runs/{key}/prisma/questions',
        'List the checklist elements an author can answer, with their current answers and who supplied each','PrismaQuestions',params=[key])
+    op('record_prisma_answers','post','/api/runs/{key}/prisma/answers',
+       'Record one person\'s answers to checklist elements in one edition; an answer that cannot be recorded is reported and the rest are saved',
+       'PrismaAnswersReceipt',params=[key],body='PrismaAnswersRequest')
+    answers = result['paths']['/api/runs/{key}/prisma/answers']['post']['responses']
+    for status, description in (('400', 'Invalid request'), ('404', 'Unknown research bundle'),
+                                ('409', 'A newer review edition exists'), ('411', 'Content-Length required'),
+                                ('413', 'Request exceeds 65536 bytes'), ('500', 'Review storage error')):
+        answers[status] = {'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     op('prisma_report','get','/api/runs/{key}/prisma/report','Read the PRISMA reporting appendix',params=[key],media='text/html')
     op('review_assessments','get','/api/runs/{key}/assessments',
        'Read recorded bias assessments beside their studies: proposals, disputes, RoB 2 differences and inputs changed since',

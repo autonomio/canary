@@ -95,7 +95,7 @@ ELEMENTS = [element for _, _, elements in GROUPS for element in elements]
 SHARED_BY_ELEMENT = {element: name for name, (_, _, elements) in SHARED.items() for element in elements}
 
 
-def _person(decision: dict) -> str | None:
+def _named(decision: dict) -> str | None:
     person = decision.get('decided_by') or decision.get('proposed_by') or {}
     if not isinstance(person, dict) or not person.get('name'):
         return None
@@ -116,7 +116,7 @@ def _proposals(entries: list[dict]) -> dict[str, list[Answer]]:
                 continue
             found.setdefault(subject.removeprefix('prisma:'), []).append(Answer(
                 label='Software proposal', text=decision['reason'], evidence=list(decision['evidence']),
-                judgement=decision['judgement'], entry=row['id'], by=_person(decision), recorded_at=row.get('recorded_at')))
+                judgement=decision['judgement'], entry=row['id'], by=_named(decision), recorded_at=row.get('recorded_at')))
     return found
 
 
@@ -137,7 +137,7 @@ def collect(report: prisma.Report, entries: list[dict]) -> Questions:
                     decision = row.get('decision') or {}
                     answers.append(Answer(label='Author', text=passage['text'], evidence=passage['evidence'][1:],
                                           judgement=decision.get('judgement'), entry=passage['evidence'][0],
-                                          by=_person(decision), recorded_at=row.get('recorded_at')))
+                                          by=_named(decision), recorded_at=row.get('recorded_at')))
                 else:
                     answers.append(Answer(label='Canary record', text=passage['text'], evidence=passage['evidence'],
                                           judgement=None, entry=None, by=None, recorded_at=None))
@@ -151,3 +151,91 @@ def collect(report: prisma.Report, entries: list[dict]) -> Questions:
                      judgements=[*ANSWERED, NOT_USED] if all(conditional(e) for e in members) else list(ANSWERED))
               for name, (title, question, members) in SHARED.items()]
     return Questions(edition=report['edition'], groups=groups, shared=shared)
+
+
+class Result(TypedDict):
+    index: int
+    element: str | None
+    status: Literal['saved', 'invalid']
+    entries: list[str]
+    error: str | None
+
+
+class Receipt(TypedDict):
+    last_entry: str
+    saved: int
+    results: list[Result]
+
+
+def _text(value: object, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f'Expected {label}')
+    return value.strip()
+
+
+def _element(value: object) -> str:
+    if not isinstance(value, str) or ':' not in value:
+        raise ValueError('Expected a checklist element such as 8:2')
+    item, number = _split(value) if value.rpartition(':')[2].isdigit() else (None, 0)
+    definition = next((row for row in prisma.catalogue()['items'] if row['id'] == item), None)
+    if definition is None or not 1 <= number <= len(definition['elements']):
+        raise ValueError(f'Unknown checklist element {value!r}')
+    return value
+
+
+def _person(by: object) -> dict:
+    if not isinstance(by, dict) or set(by) - {'name', 'role'}:
+        raise ValueError('Expected the person answering, with a name and role')
+    return {'kind': 'person', 'name': _text(by.get('name'), 'the name of the person answering'),
+            'role': _text(by.get('role'), 'the role of the person answering'), 'identity': 'self_declared'}
+
+
+def decision(element: str, judgement: str, text: str, evidence: list[str], person: dict, *, correction: bool) -> dict:
+    """An author's answer to one element, as the review decision that records it."""
+    return {'subject': 'PRISMA ' + element, 'subject_id': 'prisma:' + element, 'judgement': judgement,
+            'status': 'modified' if correction else 'accepted', 'reason': text, 'evidence': evidence,
+            'proposed_by': None, 'decided_by': person, 'checked_by': None}
+
+
+def _decisions(answer: object, person: dict) -> tuple[str, list[tuple[dict, str | None]]]:
+    if not isinstance(answer, dict) or set(answer) - {'element', 'judgement', 'text', 'evidence', 'replaces'}:
+        raise ValueError('Expected an answer with an element, judgement, text and optional evidence and replaces')
+    element = _element(answer.get('element'))
+    judgement = answer.get('judgement')
+    if judgement not in judgements(element):
+        raise ValueError(f"Element {element} takes the judgement {' or '.join(judgements(element))}")
+    evidence = answer.get('evidence', [STATEMENT])
+    if not isinstance(evidence, list) or not evidence:
+        raise ValueError('Expected evidence as a list of records or locations')
+    evidence = [_text(item, 'each piece of evidence as text') for item in evidence]
+    replaces = answer.get('replaces')
+    if replaces is not None and not isinstance(replaces, str):
+        raise ValueError('Expected the entry ID of the answer being changed')
+    return element, [(decision(element, judgement, _text(answer.get('text'), 'the answer text'), evidence, person,
+                               correction=replaces is not None), replaces)]
+
+
+def record(workspace, body: object, *, store=None) -> Receipt:
+    """Record one person's answers to checklist elements in one edition. An answer that cannot be recorded is reported
+    and the others are saved."""
+    from . import review_history
+    if not isinstance(body, dict) or set(body) != {'request_id', 'expected_last_entry', 'by', 'answers'}:
+        raise ValueError('Expected a request ID, the last entry, the person answering and their answers')
+    person = _person(body['by'])
+    answers = body['answers']
+    if not isinstance(answers, list) or not 1 <= len(answers) <= 200:
+        raise ValueError('Expected between 1 and 200 answers')
+    results: list[Result] = []
+    with review_history.batch(workspace, request_id=body['request_id'], expected_last_entry=body['expected_last_entry'],
+                              store=store) as batch:
+        for index, answer in enumerate(answers):
+            element = answer.get('element') if isinstance(answer, dict) and isinstance(answer.get('element'), str) else None
+            try:
+                element, decisions = _decisions(answer, person)
+                saved = [batch.record(found, replaces=replaces) for found, replaces in decisions]
+            except ValueError as error:
+                results.append(Result(index=index, element=element, status='invalid', entries=[], error=str(error)[:300]))
+            else:
+                results.append(Result(index=index, element=element, status='saved', entries=saved, error=None))
+        last = batch.last_entry
+    return Receipt(last_entry=last, saved=sum(r['status'] == 'saved' for r in results), results=results)

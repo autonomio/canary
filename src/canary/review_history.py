@@ -374,6 +374,13 @@ def append(workspace: str | Path, decision: Record, *, request_id: str, expected
         raise ValueError('Expected an entry ID to replace')
     if decision['status'] == 'modified' and replaces is None:
         raise ValueError('A modified decision must name the entry it replaces')
+    with _writing(workspace, store) as (db, bundle_id, checksum):
+        return _record(db, bundle_id, checksum, decision, request_id=request_id,
+                       expected_last_entry=expected_last_entry, replaces=replaces)
+
+
+@contextmanager
+def _writing(workspace: str | Path, store: Path | None) -> Iterator[tuple[sqlite3.Connection, str, str | None]]:
     root = Path(workspace).resolve()
     with locked(root):
         bundle_id, checksum = _base(root)
@@ -389,14 +396,50 @@ def append(workspace: str | Path, decision: Record, *, request_id: str, expected
                     db.execute('BEGIN IMMEDIATE')
                     if new:
                         _initialize(db, bundle_id, checksum)
-                    identifier = _record(db, bundle_id, checksum, decision, request_id=request_id,
-                                         expected_last_entry=expected_last_entry, replaces=replaces)
+                    yield db, bundle_id, checksum
                 if new:
                     target.replace(path)
             finally:
                 if new:
                     target.unlink(missing_ok=True)
-    return identifier
+
+
+class Batch:
+    """Decisions recorded one after another in a single edition change, each with its own outcome."""
+
+    def __init__(self, db: sqlite3.Connection, bundle_id: str, checksum: str | None, last_entry: str, request_id: str):
+        self._db, self._bundle_id, self._checksum = db, bundle_id, checksum
+        self.last_entry, self._request_id, self._count = last_entry, request_id, 0
+
+    def record(self, decision: Record, *, replaces: str | None = None) -> str:
+        """Record one decision after the batch's last entry; a decision that cannot be recorded changes nothing."""
+        self._count += 1
+        request_id = f'{self._request_id}:{self._count}'
+        review_decisions.validate(decision)
+        if decision['status'] == 'modified' and replaces is None:
+            raise ValueError('A modified decision must name the entry it replaces')
+        identifier = _record(self._db, self._bundle_id, self._checksum, decision, request_id=request_id,
+                             expected_last_entry=self.last_entry, replaces=replaces)
+        self.last_entry = identifier
+        return identifier
+
+
+@contextmanager
+def batch(workspace: str | Path, *, request_id: str, expected_last_entry: str, store: Path | None = None) -> Iterator[Batch]:
+    """Record several decisions in one transaction. A stale edition is refused before anything is recorded, and a
+    retried batch returns the entries it saved the first time."""
+    if not isinstance(request_id, str) or not re.fullmatch(r'[^\s:]{1,96}', request_id):
+        raise ValueError('Expected a request ID of 1 to 96 characters without spaces or colons')
+    if not isinstance(expected_last_entry, str) or not expected_last_entry:
+        raise ValueError('Expected the last entry of the edition being amended')
+    with _writing(workspace, store) as (db, bundle_id, checksum):
+        previous = _header(db, bundle_id, checksum)
+        prefix = request_id + ':'
+        retried = db.execute("SELECT 1 FROM entries WHERE substr(json_extract(body, '$.request_id'), 1, ?) = ?",
+                             (len(prefix), prefix)).fetchone()
+        if expected_last_entry != previous and not retried:
+            raise ReviewConflict('A newer review edition exists. Read it before submitting these answers.')
+        yield Batch(db, bundle_id, checksum, expected_last_entry, request_id)
 
 
 def _methods(db: sqlite3.Connection, bundle_id: str) -> Record | None:

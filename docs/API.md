@@ -516,6 +516,15 @@ element), the shared question it belongs to, and its current answers. Each answe
 questions asked once for several elements: contacting investigators (8:2, 9:2, 11:7, 14:6, 15:7),
 translation (8:3, 9:4), effect thresholds (12:2, 15:4) and new or adapted tools (11:5, 14:3, 14:4).
 
+`POST /api/runs/{key}/prisma/answers` records one person's answers in one edition. Send `request_id`
+(no spaces or colons), `expected_last_entry`, `by` with the person's `name` and `role`, and `answers`,
+each with `element` (such as `8:2`), `judgement`, `text` and optional `evidence` and `replaces`. Each answer
+becomes a `prisma:ITEM:N` review decision decided by that person; without `evidence` it cites
+`Author statement`. The receipt gives the new `last_entry`, how many were `saved`, and a result for each
+answer with its entries or the reason it was not recorded. An invalid answer is reported and the others
+are saved. A stale `expected_last_entry` returns 409 and saves nothing, and resending the same request
+returns the same receipt. Change an answer by naming its entry in `replaces`; the original stays readable.
+
 Use an accepted review decision to supply an author’s answer. In `decision`,
 use a subject ID of the form `prisma:24a:1` for the first essential element of
 item 24a. Abstract subjects use the same convention, such as

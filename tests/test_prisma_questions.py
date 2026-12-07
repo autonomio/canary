@@ -70,3 +70,74 @@ def test_questions_list_each_element_with_its_answers_and_who_supplied_them(tmp_
 def test_questions_need_a_finished_review(review_client):  # noqa: F811
     client, *_ = review_client
     assert client.get('/api/runs/missing/prisma/questions').status_code == 404
+
+
+def checklist(client):
+    return {f"{item['id']}:{n}": element for item in client.get('/api/runs/review/prisma/checklist').json()['items']
+            for n, element in enumerate(item['elements'], 1)}
+
+
+def test_one_person_answers_several_elements_and_a_malformed_answer_is_named_while_the_rest_are_saved(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    saved(tmp_path, registry)
+    route = '/api/runs/review/prisma/answers'
+    request = {'request_id': 'pass-1', 'expected_last_entry': 'initial', 'by': {'name': 'A. Lee', 'role': 'author'},
+               'answers': [{'element': '3:1', 'judgement': 'reported', 'text': 'Dosing advice varies by sport.'},
+                           {'element': '7:2', 'judgement': 'not_used', 'text': 'No limits.'},
+                           {'element': '6:5', 'judgement': 'not_used', 'text': 'No organisations were contacted.'},
+                           {'element': '99:1', 'judgement': 'reported', 'text': 'Unknown.'},
+                           'malformed',
+                           {'element': '12:3', 'judgement': 'reported', 'text': 'Odds ratios were re-expressed as risk ratios.',
+                            'evidence': ['Supplement S2']}]}
+    jsonschema.validate({**request, 'answers': [request['answers'][0]]}, {'$ref': '#/components/schemas/PrismaAnswersRequest',
+                                                                          'components': {'schemas': api_contract.schemas()}})
+    receipt = client.post(route, json=request)
+    assert receipt.status_code == 200
+    body = receipt.json()
+    jsonschema.validate(body, {'$ref': '#/components/schemas/PrismaAnswersReceipt', 'components': {'schemas': api_contract.schemas()}})
+    assert body['saved'] == 3
+    assert [(r['index'], r['element'], r['status']) for r in body['results']] == [
+        (0, '3:1', 'saved'), (1, '7:2', 'invalid'), (2, '6:5', 'saved'), (3, '99:1', 'invalid'), (4, None, 'invalid'),
+        (5, '12:3', 'saved')]
+    assert body['results'][1]['error'] == 'Element 7:2 takes the judgement reported or partial'
+    assert body['results'][3]['error'] == "Unknown checklist element '99:1'"
+    edition = client.get('/api/runs/review/review-decisions').json()
+    assert edition['last_entry'] == body['last_entry'] and len(edition['entries']) == 3
+    assert client.post(route, json=request).json() == body
+    found = checklist(client)
+    assert found['3:1']['status'] == 'complete' and found['3:1']['passages'][0]['supplier'] == 'author'
+    assert found['6:5']['status'] == 'inapplicable'
+    assert found['6:5']['passages'][0]['text'] == 'No organisations were contacted.'
+    assert found['12:3']['passages'][0]['evidence'][1:] == ['Supplement S2']
+    stale = client.post(route, json=dict(request, request_id='pass-2'))
+    assert stale.status_code == 409 and stale.json()['code'] == 'review_conflict'
+    assert client.post(route, json=dict(request, by={'name': 'A. Lee'})).status_code == 400
+    assert client.post('/api/runs/missing/prisma/answers', json=request).status_code == 404
+
+
+def test_a_changed_answer_keeps_the_original_and_two_people_s_answers_show_as_a_disagreement(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    saved(tmp_path, registry)
+    route = '/api/runs/review/prisma/answers'
+    first = client.post(route, json={'request_id': 'a', 'expected_last_entry': 'initial', 'by': {'name': 'A. Lee', 'role': 'author'},
+                                     'answers': [{'element': '10b:2', 'judgement': 'partial', 'text': 'Missing doses were assumed zero.'}]}).json()
+    original = first['results'][0]['entries'][0]
+    changed = client.post(route, json={'request_id': 'b', 'expected_last_entry': first['last_entry'],
+                                       'by': {'name': 'A. Lee', 'role': 'author'},
+                                       'answers': [{'element': '10b:2', 'judgement': 'reported', 'replaces': original,
+                                                    'text': 'Missing doses were assumed to be the protocol dose.'}]}).json()
+    assert changed['saved'] == 1
+    again = client.post(route, json={'request_id': 'c', 'expected_last_entry': changed['last_entry'],
+                                     'by': {'name': 'A. Lee', 'role': 'author'},
+                                     'answers': [{'element': '10b:2', 'judgement': 'reported', 'replaces': original, 'text': 'Twice.'}]}).json()
+    assert again['results'][0]['error'] == 'This decision has already been corrected'
+    entries = client.get('/api/runs/review/review-decisions').json()['entries']
+    assert [e['decision']['reason'] for e in entries] == ['Missing doses were assumed zero.',
+                                                          'Missing doses were assumed to be the protocol dose.']
+    assert checklist(client)['10b:2']['status'] == 'complete'
+    other = client.post(route, json={'request_id': 'd', 'expected_last_entry': changed['last_entry'],
+                                     'by': {'name': 'B. Ortiz', 'role': 'reviewer'},
+                                     'answers': [{'element': '10b:2', 'judgement': 'reported', 'text': 'No assumptions were made.'}]}).json()
+    found = checklist(client)['10b:2']
+    assert other['saved'] == 1 and found['basis'] == 'unresolved_decisions' and found['status'] == 'partial'
+    assert [p['text'] for p in found['passages']] == ['Missing doses were assumed to be the protocol dose.', 'No assumptions were made.']
