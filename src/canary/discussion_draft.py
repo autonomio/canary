@@ -67,17 +67,28 @@ def inputs(view: dict, rated: dict) -> dict:
             certainty.append({'id': entry['entry_id'], 'synthesis_id': row['synthesis_id'], 'outcome': row.get('outcome'),
                               'rating': entry.get('rating'), 'domains': entry.get('domains'),
                               'standing': entry.get('standing')})
+    bias = []
+    for study in (rated.get('assessments') or {}).get('studies') or []:
+        for subject in study.get('assessments') or [] if isinstance(study, dict) else []:
+            for entry in subject.get('current') or [] if isinstance(subject, dict) else []:
+                if isinstance(entry, dict) and entry.get('counts_as_review_assessment'):
+                    overall = entry.get('overall') or {}
+                    bias.append({'id': entry['entry_id'], 'study_id': entry.get('study_id'), 'level': entry.get('level'),
+                                 'method': (entry.get('method') or {}).get('name'),
+                                 'overall': (overall.get('judgement') or {}).get('text'),
+                                 'domains': [{'name': d.get('name'), 'judgement': (d.get('judgement') or {}).get('text')}
+                                             for d in entry.get('domains') or [] if isinstance(d, dict)]})
     limits = rated.get('discussion', {}).get('limitations') or {}
     limitations = [{'id': row.get('entry_id') or row.get('path'), 'kind': kind, 'text': row['text'], 'source': row['source']}
                    for kind in ('evidence', 'review') for row in limits.get(kind) or []
                    if row.get('source') != 'discussion' and (row.get('entry_id') or row.get('path'))]
     return {'question': _text(graph.get('question')), 'executive_summary': summary, 'claims': claims,
-            'certainty': certainty, 'limitations': limitations}
+            'certainty': certainty, 'bias': bias, 'limitations': limitations}
 
 
 def citable(material: dict) -> set[str]:
     """Every id a draft may cite."""
-    return {item['id'] for name in ('executive_summary', 'claims', 'certainty', 'limitations') for item in material[name]}
+    return {item['id'] for name in ('executive_summary', 'claims', 'certainty', 'bias', 'limitations') for item in material[name]}
 
 
 def problem(response: object, allowed: set[str]) -> str | None:

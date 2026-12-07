@@ -1733,7 +1733,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, dict(key=key, **found), headers={'Cache-Control': 'no-store'})
 
     def _discussion_draft(self, path: str, body: dict | None = None) -> None:
-        from . import certainty
+        from . import assessments, certainty
         parts = path.split('/')
         key = unquote(parts[3])
         row = runs.get(key, self.supervisor.registry)
@@ -1760,7 +1760,9 @@ class Handler(BaseHTTPRequestHandler):
                 appendix = methods.for_bundle(workspace, manifest, store, view)
             edition = review_history.edition(workspace, store=store)
             ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
-            return workspace, store, view, certainty.read(view, edition['entries'], ledger, edition['last_entry']), edition
+            rated = certainty.read(view, edition['entries'], ledger, edition['last_entry'])
+            rated['assessments'] = assessments.review(view.get('answer') or {}, edition['entries'], ledger, edition['last_entry'])
+            return workspace, store, view, rated, edition
         self._send(202, self.supervisor.drafts.start(key, read))
 
     def _submit_review_decision(self, path: str) -> None:

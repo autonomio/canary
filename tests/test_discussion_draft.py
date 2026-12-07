@@ -434,3 +434,21 @@ assert.deepEqual(edited.decision.discussion.implications, {practice:null, policy
 assert.ok(!edited.decision.evidence.includes("/answer/claims/9"));
 assert.deepEqual(edited.decision.evidence, ["/answer/claims/0"]);
 ''')
+
+
+def test_decided_bias_assessments_are_citable_material_and_a_change_to_one_is_seen(tmp_path):
+    def entry(identifier, overall, counts=True):
+        return {'entry_id': identifier, 'counts_as_review_assessment': counts, 'study_id': 'S1', 'level': 'study',
+                'method': {'name': 'RoB 2'}, 'overall': {'judgement': {'text': overall}},
+                'domains': [{'name': 'Randomisation', 'judgement': {'text': overall}}, 'malformed']}
+    rated = {'syntheses': [], 'discussion': {'limitations': {'evidence': [], 'review': []}},
+             'assessments': {'studies': [{'study_id': 'S1', 'assessments': [{'current': [entry('B1', 'Low'), entry('B2', 'High', False)]}]},
+                                         'malformed', {'assessments': ['malformed', {'current': ['malformed']}]}]}}
+    material = discussion_draft.inputs({}, rated)
+    assert material['bias'] == [{'id': 'B1', 'study_id': 'S1', 'level': 'study', 'method': 'RoB 2', 'overall': 'Low',
+                                 'domains': [{'name': 'Randomisation', 'judgement': 'Low'}]}]
+    assert 'B1' in discussion_draft.citable(material) and 'B2' not in discussion_draft.citable(material)
+    changed = json.loads(json.dumps(rated))
+    changed['assessments']['studies'][0]['assessments'][0]['current'][0]['overall']['judgement']['text'] = 'Some concerns'
+    assert discussion_draft.inputs({}, changed) != material
+    assert discussion_draft.inputs({}, {'syntheses': [], 'discussion': {}})['bias'] == []

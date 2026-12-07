@@ -4561,6 +4561,8 @@
     if(m){ const c=(g?.claims || [])[+m[1]]; return `Claim ${c?.id || +m[1]+1}: ${short(c?.text)}`; }
     for(const row of rated?.syntheses || []) for(const e of row.certainty?.current || [])
       if(e.entry_id===id) return `Certainty of ${e.outcome}: ${e.rating?.level?.text || 'rated'} (entry ${id.slice(0,12)})`;
+    for(const study of S.assessments?.[S.selected]?.studies || []) for(const subject of study.assessments || []) for(const e of subject.current || [])
+      if(e.entry_id===id) return `Bias assessment of ${e.study_id}: ${e.overall?.judgement?.text || 'no overall judgement'} (${e.method?.name || 'method not recorded'}, entry ${id.slice(0,12)})`;
     const d=rated?.discussion?.limitations || {};
     const lim=[...(d.evidence || []), ...(d.review || [])].find(x=>x.entry_id===id || x.path===id);
     return lim ? `Limitation: ${short(lim.text)}` : id;
