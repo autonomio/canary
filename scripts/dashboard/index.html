@@ -2259,7 +2259,7 @@
       }
 
       function answerFormHtml(step, guided = false) {
-        const choices = step.judgements.map(value => `<label class="answer-choice"><input type="radio" name="judgement" value="${value}"${value === step.judgement ? " checked" : ""} required /> ${esc(ANSWER_CHOICES[value])}</label>`).join("");
+        const choices = step.judgements.map(value => `<label class="answer-choice"><input type="radio" name="judgement" value="${esc(value)}"${value === step.judgement ? " checked" : ""} required /> ${esc(ANSWER_CHOICES[value])}</label>`).join("");
         const together = step.together ? `<label class="answer-together"><input type="checkbox" name="together" checked /> <span>Also answer ${esc(listed(step.together.elements.filter(e => e !== step.id)))} with this. ${esc(step.together.title)} is asked once for all ${step.together.elements.length}.</span></label>` : "";
         const prefill = step.prefill ? `<p class="hint">${supplierTag("record")} ${esc(step.prefill.source)}. Saving makes it your answer, citing that record.</p>` : "";
         const label = step.judgement === "not_used" ? "Why it did not apply" : "Your answer";
