@@ -221,3 +221,18 @@ def test_canary_s_own_record_prefills_answers_that_name_their_source_and_resolve
     unnamed = dict(appendix, protocol_versions=[dict(appendix['protocol_versions'][0], author='Not recorded')])
     assert prisma_questions.prefills({}, unnamed)['3:2']['source'] == 'The rationale in protocol version 1, its author not recorded'
     assert prisma_questions.prefills({'answer': 'malformed', 'paper_selection': []}, {'protocol_versions': ['x'], 'flow': []}) == {}
+
+
+def test_agents_read_the_questions_and_record_a_person_s_answers_through_the_same_api():
+    from canary import mcp_server
+    catalog = mcp_server.tool_catalog(api_contract.document())
+    read, write = catalog['canary_prisma_questions'], catalog['canary_record_prisma_answers']
+    assert (read['method'], read['path']) == ('get', '/api/runs/{key}/prisma/questions')
+    assert (write['method'], write['path']) == ('post', '/api/runs/{key}/prisma/answers')
+    assert read['tool'].annotations.readOnlyHint and not write['tool'].annotations.readOnlyHint
+    assert write['stamped'] and 'interface' not in write['tool'].inputSchema['properties']
+    assert 'the named person gave' in write['tool'].description
+    jsonschema.validate({'key': 'review', 'request_id': 'agent-1', 'expected_last_entry': 'initial',
+                         'by': {'name': 'A. Lee', 'role': 'author'},
+                         'answers': [{'question': 'contact', 'judgement': 'reported', 'text': 'Emailed twice.'}]},
+                        write['tool'].inputSchema)

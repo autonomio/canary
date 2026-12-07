@@ -579,10 +579,11 @@ def document():
     op('methods_appendix','get','/api/runs/{key}/prisma/methods','Read the methods appendix','MethodsAppendix',params=[key],mcp=True)
     op('prisma_checklist','get','/api/runs/{key}/prisma/checklist','Read the linked PRISMA checklist','PrismaReport',params=[key],mcp=True)
     op('prisma_questions','get','/api/runs/{key}/prisma/questions',
-       'List the checklist elements an author can answer, with their current answers and who supplied each','PrismaQuestions',params=[key])
+       'List the checklist elements an author can answer, with their current answers and who supplied each','PrismaQuestions',params=[key],mcp=True)
     op('record_prisma_answers','post','/api/runs/{key}/prisma/answers',
-       'Record one person\'s answers to checklist elements in one edition; an answer that cannot be recorded is reported and the rest are saved',
-       'PrismaAnswersReceipt',params=[key],body='PrismaAnswersRequest')
+       'Record one person\'s answers to checklist elements in one edition; an answer that cannot be recorded is reported and the rest are saved. '
+       'An agent records only answers the named person gave, and that person is the decider',
+       'PrismaAnswersReceipt',params=[key],body='PrismaAnswersRequest',mcp=True)
     answers = result['paths']['/api/runs/{key}/prisma/answers']['post']['responses']
     for status, description in (('400', 'Invalid request'), ('404', 'Unknown research bundle'),
                                 ('409', 'A newer review edition exists'), ('411', 'Content-Length required'),
