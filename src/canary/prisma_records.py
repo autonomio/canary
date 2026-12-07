@@ -162,7 +162,8 @@ def selection(appendix: dict | None, entries: Sequence[dict] = ()) -> dict[str, 
                 else 'A language model replaced a single screener: ')
         text = [lead + decided[0], *setting,
                 *([f'Records it excluded at screening: {by_software}.'] if excluded else []), *tested]
-        named = all(any(line.startswith(prefix) for line in setting) for prefix in ('Tool: ', 'Version: ', 'Model: '))
+        named = all(any(line.startswith(prefix) and line[len(prefix):].strip().lower() not in ('', 'not recorded') for line in setting)
+                    for prefix in ('Tool: ', 'Version: ', 'Model: '))
         answers['8:5'] = ('complete' if named and tested else 'partial', [_passage('\n'.join(text), *evidence)])
         text = ['The same language model collected the data: ' + decided[0], *setting,
                 'Canary prompts the model with the template above; it does not train it.', *tested]
