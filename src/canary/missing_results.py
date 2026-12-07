@@ -401,6 +401,16 @@ def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
     }
     tools = [e for e in entries if e['formal_assessment'] and e['answers']]
     if tools:
+        lines = []
+        for e in tools:
+            why = ' '.join(r['text'] for r in e['judgement']['reasons']) or e['judgement']['reason_text']
+            lines.extend([f"{e['outcome']} · {e['method']['name']} (version {e['method']['version']}): "
+                          + '; '.join(f"{a['id']} {a['text']}" for a in e['answers']) + '.',
+                          f"  Overall judgement {e['judgement']['text']}: {why}"])
+        answers['14:2'] = ('complete' if all(e['judgement']['reasons'] for e in tools) else 'partial', [passage('\n'.join(lines))])
+    elif entries and not any(e['formal_assessment'] for e in entries):
+        answers['14:2'] = ('inapplicable', [passage('No existing tool was used: ' + '; '.join(methods) + '.')])
+    if tools:
         answers['21:2'] = ('complete', [passage('\n'.join(
             f"{e['outcome']}: " + '; '.join(f"{a['id']} {a['text']}: {a['answer']}" for a in e['answers']) for e in tools))])
     return answers

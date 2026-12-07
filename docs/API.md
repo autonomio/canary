@@ -480,6 +480,21 @@ the same checklist as JSON. The corresponding agent action is
 save the linked HTML report. The saved file includes the cited reviewer decisions and their evidence so readers can follow the links offline. Both views are generated from the saved review
 and its latest decision edition.
 
+Canary answers the elements its own records cover, each citing the record it comes from:
+- the date each source was last searched, the registers searched and any citation search (6:1, 6:3, 6:8);
+- who screened, checked and extracted, and the language model that did so with its evaluation (8:1, 8:5, 9:1, 9:3);
+- the other variables sought and the effect measure for each outcome (10b:1, 12:1);
+- how studies were grouped, data prepared and shown, and how each synthesis was computed or summarised (13a–13d);
+- the record flow, who excluded records, and each report excluded after full-text review with its reason (16a:1, 16a:3, 16b:1);
+- each included study's citation, and each result's estimate, precision, source and any computed value (17:1, 19:2, 19:4, 19:5);
+- the studies behind each synthesis, its result, heterogeneity and direction (20a, 20b);
+- the components of a missing-results tool and how risk of bias was assessed (14:2, abstract item 5).
+
+An answer is complete only when the record covers everything the element asks; otherwise it is partial and says what is
+not recorded. When the record is absent, an element that is not conditional stays missing and names the absent record,
+with nothing to cite; an element that applies only in some reviews gets no such note. In the dashboard, an answer of
+more than eight lines shows its first six, with the rest one click away; the HTML report shows every line.
+
 The checklist's `links` field follows every piece of evidence a populated answer cites, in the main
 and abstract checklists, against the edition named in `edition`. A path resolves into the saved
 research view, a `/methods/` path into the methods appendix and a `/disclosures/` path to a

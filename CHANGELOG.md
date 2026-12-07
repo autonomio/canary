@@ -1,9 +1,16 @@
 # Changelog
 
-## v0.16.1 on 7th of December, 2026
+## v0.17.1 on 7th of December, 2026
 
 - Fix the run list's answer cache growing with every answer path it had read. An answer that is gone is forgotten, and an answer no poll has read for ten minutes is dropped, so runs that are still polled stay cached however many there are.
 - Fix a run read reporting no answer when retention released `answer.json` just after its findings were read. The findings read are returned.
+
+## v0.17.0 on 7th of December, 2026
+
+- Add PRISMA checklist answers from Canary's own records: search dates, registers and citation searches (6); who screened and extracted and the language model that did so (8, 9); other variables and effect measures (10b, 12); synthesis grouping, preparation, display and methods (13a–13d); the record flow, exclusions and excluded reports (16a, 16b); study citations and each result's estimate, source and computed values (17, 19); the studies, results, heterogeneity and direction of each synthesis (20a, 20b); the missing-results tool's components (14:2) and the bias method in the abstract. Each answer cites its record and is complete only when the record covers the element. When the record is absent, an element that is not conditional stays missing with a note naming the absent record, which has nothing to cite.
+- Add a fold to checklist answers longer than eight lines in the dashboard, showing the first six, and show each line of a multi-line answer on its own. Jumping to a checklist item highlights it briefly instead of drawing a focus box.
+- Fix the record flow's counts showing without thousands separators in the methods appendix, the checklist and the HTML report.
+- Fix the research overview naming its evidence count as passages. The header now gives the claims, the evidence items and the passages kept verbatim, the same passage count the PRISMA materials panel gives.
 
 ## v0.16.0 on 6th of December, 2026
 
