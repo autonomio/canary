@@ -5,7 +5,7 @@ from typing import Literal, TypedDict
 from importlib.resources import files
 import json
 
-from . import prisma_abstract, review_history
+from . import prisma_abstract, prisma_records, review_history
 from .prisma_abstract import Availability, Title
 
 
@@ -220,6 +220,11 @@ def report(view: dict, edition: dict, appendix: dict | None = None) -> Report:
     reviewed = review(view.get('answer') or {}, edition['entries'], (appendix or {}).get('records'), edition['last_entry'])
     answers = {**_run_answers(view), **prisma_abstract.answers(view, appendix),
                **checklist_answers((appendix or {}).get('disclosures') or [])}
+    for key, found in prisma_records.answers(view, appendix, edition['entries']).items():
+        if key in answers:
+            answers[key] = (answers[key][0] if found[0] == 'missing' else found[0], [*answers[key][1], *found[1]])
+        else:
+            answers[key] = found
     rated = certainty.read(view, edition['entries'], (appendix or {}).get('records'), edition['last_entry'])
     missing = missing_results.review(view.get('answer') or {}, edition['entries'], edition['last_entry'])
     for found in (assessed(reviewed), missing_results.checklist_answers(missing), certainty.checklist_answers(rated),
@@ -422,7 +427,7 @@ def html(result: Report, entries: list[dict] | None = None, assessed: dict | Non
                     cited_decisions[entry] = p
                     attribution = f'<a href="#decision-{escape(entry)}">Recorded decision</a>'
                 sections.append(attribution + '<blockquote>' + escape(p['text']) + '</blockquote><p>' + escape(p['supplier'].capitalize())
-                                + ' · ' + escape(' · '.join(p['evidence'])) + '</p>')
+                                + ' · ' + escape(' · '.join(p['evidence']) or 'nothing recorded to cite') + '</p>')
             if element['basis'] not in ('saved_run', 'reported', 'abstract_checklist'):
                 sections.append('<p>' + escape(element['basis'].replace('_', ' ').capitalize()) + '</p>')
             sections.append('</article>')

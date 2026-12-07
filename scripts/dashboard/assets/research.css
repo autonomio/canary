@@ -663,7 +663,12 @@ th, td { padding: 8px; }
 .checklist-availability dd p { margin: 2px 0; }
 .checklist-filters [aria-pressed="true"] { border-color: var(--blue); color: var(--blue); background: var(--paper); }
 .checklist-row { border-top: 1px solid var(--line); padding: 12px 0; }
-.checklist-row summary { cursor: pointer; color: var(--strong); }
+.checklist-row summary { cursor: pointer; color: var(--strong); border-radius: 6px; }
+.checklist-row summary:focus-visible { outline-offset: 2px; }
+#checklist-content [data-landed]:focus, #checklist-content [data-landed]:focus-visible { outline: none; }
+#checklist-content [data-landed]:not(summary) { border-radius: 6px; animation: checklist-landed 2.4s ease-out; }
+@keyframes checklist-landed { from { background: color-mix(in srgb, var(--blue) 16%, transparent); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { #checklist-content [data-landed]:not(summary) { animation: none; } }
 .checklist-status { float: right; color: var(--muted); text-transform: capitalize; }
 .checklist-row[data-checklist-status="complete"] .checklist-status { color: var(--green); }
 .checklist-row ol { padding-left: 24px; }
@@ -672,6 +677,11 @@ th, td { padding: 8px; }
 .checklist-answer-label { color: var(--blue); font-size: .85rem; font-weight: 600; }
 .checklist-answer .checklist-passage { margin: 6px 0; white-space: pre-wrap; }
 .checklist-answer .hint { margin: 6px 0 0; }
+.checklist-line { display: block; }
+.checklist-line + .checklist-line { margin-top: 6px; }
+.checklist-more > summary { margin: 2px 0; color: var(--blue); font-size: .9rem; cursor: pointer; }
+.checklist-more[open] > summary { margin-bottom: 0; }
+.checklist-more .checklist-passage { margin-top: 0; }
 #checklist-content footer { margin-block: 24px; }
 
 .methods-section {

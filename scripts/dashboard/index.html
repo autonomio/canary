@@ -2090,6 +2090,8 @@
       const checklistStatuses = ["complete", "partial", "missing", "inapplicable"];
       let checklistRequest = 0;
 
+      const CHECKLIST_LINES = 6;
+
       function checklistHtml(report, key) {
         const edition = "/api/runs/" + encodeURIComponent(key) + "/review-decisions?last_entry=";
         const filters = ["all", ...checklistStatuses].map(status => {
@@ -2114,9 +2116,13 @@
           "/methods/study_count":"Study count in the methods appendix", "/methods/planned":"Planned searches and their progress",
           "/methods/flow":"Record flow in the methods appendix", "/paper_selection/selection/decisions":"Screening decisions in the saved review",
           "/coverage/discovered_candidates":"Records found after removing duplicates", "/paper_selection/reviewed_papers":"Full-text reviews in the saved review", "/answer/studies":"Studies recorded in the review",
-          "/answer/caveats":"Caveats in the review", "/answer/syntheses":"Syntheses recorded in the review"
+          "/answer/caveats":"Caveats in the review", "/answer/syntheses":"Syntheses recorded in the review",
+          "/coverage/citation_leads":"The citation search", "/answer/study_results":"Results recorded for each study",
+          "/query_net/other_variables":"Other variables in the review plan"
         };
-        const sourcePrefixes = [["/answer/study_results/", "Results recorded for an individual study"],
+        const sourcePrefixes = [["/methods/searches/", "Search records in the methods appendix"], ["/methods/sections/", "The methods appendix"],
+          ["/methods/flow/", "Record flow in the methods appendix"], ["/methods/records/", "Full-text review records in the methods appendix"],
+          ["/answer/protocol_outcomes/", "Outcome definitions in the review plan"], ["/answer/analysis_imports/", "Imported analyses"], ["/answer/study_results/", "Results recorded for an individual study"],
           ["/answer/syntheses/", "A synthesis recorded in the review"], ["/disclosures/", "The authors’ disclosures"]];
         function answersHtml(item, inline = false) {
           const missing = [];
@@ -2131,13 +2137,18 @@
               const author = p.supplier === "author";
               const name = path => path?.startsWith("/coverage/search_progress/queries/") ? "Search log" : sourceNames[path]
                 || sourcePrefixes.find(([prefix]) => path?.startsWith(prefix))?.[1];
-              const label = [...new Set(p.evidence.map(name).filter(Boolean))].join(" · ") || "The saved review";
+              const label = p.evidence.length ? [...new Set(p.evidence.map(name).filter(Boolean))].join(" · ") || "The saved review"
+                : "Nothing recorded to cite";
               const source = author ? `<a href="${edition + encodeURIComponent(p.evidence[0])}">Reviewer’s decision</a>` : esc(label);
-              const text = p.text.split("\n").map(line => {
+              const lines = p.text.split("\n").map(line => {
                 const link = line.match(/^(Public link: )(https:\/\/\S+)$/);
                 return link ? `${esc(link[1])}<a href="${esc(link[2])}" target="_blank" rel="noopener noreferrer">${esc(link[2])}</a>` : esc(line);
-              }).join("\n");
-              return `<p class="checklist-passage">${text}</p><p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
+              });
+              const block = part => part.length > 1 ? part.map(line => `<span class="checklist-line">${line}</span>`).join("") : part.join("");
+              const shown = lines.length > CHECKLIST_LINES + 2
+                ? `<p class="checklist-passage">${block(lines.slice(0, CHECKLIST_LINES))}</p><details class="checklist-more"><summary>Show all ${lines.length} lines</summary><p class="checklist-passage">${block(lines.slice(CHECKLIST_LINES))}</p></details>`
+                : `<p class="checklist-passage">${block(lines)}</p>`;
+              return `${shown}<p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
             }).join("");
             const target = answer && !inline ? ` id="checklist-${esc(answer)}" tabindex="-1"` : "";
             const passage = references ? `<div${target} class="checklist-answer"><span class="checklist-answer-label">Answer</span>${references}</div>` : "";
@@ -2178,6 +2189,13 @@
           <div class="checklist-filters" role="group" aria-label="Filter by reporting status">${filters}</div>
           <p id="checklist-empty" class="muted" hidden>No items have this status.</p>${rows}
           <footer class="hint">Checklist adapted from <a href="https://www.prisma-statement.org/prisma-2020-checklist">PRISMA 2020</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>`;
+      }
+
+      function overviewCounts(g) {
+        const count = list => (Array.isArray(list) ? list : []).filter(row => row && typeof row === "object" && !Array.isArray(row)).length;
+        const named = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+        return [named(count(g?.claims), "claim", "claims"), named(count(g?.evidence), "evidence item", "evidence items"),
+          named(count(g?.passages), "passage kept verbatim", "passages kept verbatim")].join(" · ");
       }
 
       function checklistLinksHtml(check, edition) {
@@ -2489,7 +2507,11 @@
           const target = document.getElementById("checklist-" + fragment);
           if (!target || !content.contains(target)) return;
           for (let section = target.closest("details"); section; section = section.parentElement.closest("details")) section.open = true;
-          (target.matches("details") ? target.querySelector("summary") : target).focus();
+          const landed = target.matches("details") ? target.querySelector("summary") : target;
+          target.dataset.landed = "";
+          landed.dataset.landed = "";
+          landed.addEventListener("blur", () => { delete landed.dataset.landed; delete target.dataset.landed; }, { once: true });
+          landed.focus();
         } catch (error) {
           if (request === checklistRequest && PRISMA_TABS.includes(S.tab) && S.selected === key) {
             content.innerHTML = `<p role="alert">${esc(error.message)}</p><button class="btn" data-action="retry-checklist">Try again</button>`;
@@ -4597,7 +4619,7 @@
     if(S.tab==="claims") S.tab="overview";
     if(!tabs.some(x=>x[0]===S.tab)) S.tab="overview";
     const body=S.tab==="issue" ? issueHtml(row) : S.tab==="sources" ? modernPapersHtml(d) : S.tab==="trail" ? queryNetHtml(d) : bundleHtml(d)+answerHtml(row,d);
-    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">${row.status === "declined" ? "Revise question" : "Ask again"}</button>${capacityResumeControlHtml(row)}${correctionControlHtml(row)}${resumeFinalizationControlHtml(row)}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${g?.claims?.length ?? 0} claims · ${g?.evidence?.length ?? 0} passages · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div>${nativeResponseProgressHtml(row)}</div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
+    const scrolls=preserveRender(el,`<div class="answer-workspace"><div class="heading-row"><div class="source-actions">${prismaLink(d, row.key)}<button class="text-action" data-action="retry-research">${row.status === "declined" ? "Revise question" : "Ask again"}</button>${capacityResumeControlHtml(row)}${correctionControlHtml(row)}${resumeFinalizationControlHtml(row)}${row.can_cancel ? '<button class="text-action" data-action="cancel">Cancel research</button>' : ""}${hasReport(row) ? '<button class="text-action" data-action="export-report">Save answer ↗</button>' : ""}</div></div><div class="detail-heading"><h1 id="research-heading" tabindex="-1" data-focus="research-heading">${esc(g?.question || d.run?.question || questionOf(row))}</h1><div class="detail-meta">${badge(row)}<span>${overviewCounts(g)} · ${cliResearch(d) ? esc(cliSourceCounts(d)) : hasMergedSourceCopies(d) ? `${g?.references?.length ?? 0} unique source${g?.references?.length===1 ? '' : 's'}` : `${d.run?.accepted ?? g?.references?.length ?? 0} full papers`}</span><span>${dateText(row.ended_at || row.started_at,true)}</span>${active(row) ? "<span>Updates automatically</span>" : ""}</div>${nativeResponseProgressHtml(row)}</div><nav class="research-tabs" aria-label="Question sections">${tabs.map(([id,label])=>`<button class="${S.tab===id ? "on" : ""}" data-research-tab="${id}" aria-current="${S.tab===id ? "page" : "false"}" data-focus="tab-${id}">${label}</button>`).join("")}</nav>${S.errors[row.key] ? `<p role="alert">${esc(S.errors[row.key])}</p>` : ""}<div class="answer-grid"><div class="answer-main">${body}</div><aside class="evidence-inspector" id="evidence-inspector" aria-label="Claim and source inspector" hidden></aside></div>${technicalHtml(row,d)}</div>`);
     if(S.inspector) paintInspector(false,scrolls);
     if(S.logs[row.key]) paintLogs();
   }
