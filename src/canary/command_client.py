@@ -62,12 +62,19 @@ def run(args, port):
                     while value['status'] == 'pending':
                         time.sleep(DRAFT_POLL_SECONDS)
                         value = request(client, 'GET', root + '/' + value['id'])
+            elif args.cmd == 'checklist' and (args.questions or args.answer or args.guided):
+                from . import checklist_cli
+                value = checklist_cli.run(args, lambda method, path, **kwargs: request(client, method, path, **kwargs))
+                if value is None:
+                    return 0
             elif args.cmd in ('checklist', 'methods', 'protocol'):
                 value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/prisma/' + args.cmd)
             elif args.cmd == 'decisions':
                 path = '/api/runs/' + quote(args.key, safe='') + '/review-decisions'
                 if args.submit:
                     body = json.loads(Path(args.submit).read_text(encoding='utf-8'))
+                    if isinstance(body, dict):
+                        body.setdefault('interface', 'file_import')
                     value = request(client, 'POST', path, json=body)
                 else:
                     value = request(client, 'GET', path, params={'last_entry':args.edition} if args.edition else None)

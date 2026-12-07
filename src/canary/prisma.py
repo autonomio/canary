@@ -18,10 +18,15 @@ def catalogue() -> dict:
 Status = Literal['complete', 'partial', 'missing', 'inapplicable']
 
 
-class Passage(TypedDict):
+class _Passage(TypedDict):
     text: str
     evidence: list[str]
     supplier: Literal['run', 'author']
+
+
+class Passage(_Passage, total=False):
+    by: str
+    interface: Literal['dashboard', 'cli', 'mcp', 'file_import', 'not_recorded']
 
 
 class Element(TypedDict):
@@ -342,9 +347,15 @@ def _declarations(entries: list[dict]) -> dict[str, list[tuple[str, Passage]]]:
             continue
         if not d['reason'].strip() or not any(str(e).strip() for e in d['evidence']):
             continue
-        passage = Passage(text=d['reason'], evidence=[entry['id'], *d['evidence']], supplier='author')
+        person = d['decided_by']
+        passage = Passage(text=d['reason'], evidence=[entry['id'], *d['evidence']], supplier='author',
+                          by=f"{person.get('name')}, {person.get('role')}", interface=entry.get('interface') or 'not_recorded')
         declarations.setdefault(subject.removeprefix('prisma:'), []).append((d['judgement'], passage))
     return declarations
+
+
+INTERFACE_NAMES = {'dashboard': 'Recorded in the dashboard', 'cli': 'Recorded with the CLI', 'mcp': 'Recorded through MCP',
+                   'file_import': 'Imported from a file', 'not_recorded': 'Interface not recorded'}
 
 
 class ChecklistValidationError(ValueError):
@@ -453,7 +464,8 @@ def html(result: Report, entries: list[dict] | None = None, assessed: dict | Non
             person = decision.get('decided_by') or {}
             sections.append(f'<article id="decision-{escape(entry_id)}"><h3>Reviewer decision</h3>')
             if person.get('name'):
-                sections.append('<p>' + escape(person['name']) + ' · ' + escape(decision['judgement']) + '</p>')
+                sections.append('<p>' + escape(person['name']) + ' · ' + escape(decision['judgement']) + ' · '
+                                + escape(INTERFACE_NAMES.get(passage.get('interface') or 'not_recorded', '')) + '</p>')
             sections.append('<p>' + escape(passage['text']) + '</p><p>' +
                             escape(' · '.join(passage['evidence'])) + '</p></article>')
         sections.append('</section>')

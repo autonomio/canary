@@ -1,11 +1,22 @@
 # Changelog
 
-## v0.18.0 on 7th of December, 2026
+## v0.19.0 on 7th of December, 2026
 
 - Add `POST /api/runs/{key}/discussion/drafts`, `GET /api/runs/{key}/discussion/drafts/{draft_id}`, `canary discussion KEY --draft` and the MCP tools `canary_draft_discussion` and `canary_discussion_draft`: Canary drafts the review's interpretation, limitations and implications from its recorded certainty ratings, bias assessments, named limitations, executive summary and claims. Each part cites the items it draws on, a draft citing anything else is not proposed, and the draft is recorded as a `discussion:review` proposal with its model and prompt reference.
 - Add the draft to the dashboard's discussion panel as "Proposed, not checked", with what each part draws on. A named person accepts it, edits it, which records `modified`, or rejects it, and the proposal stays on record. A person can also write the discussion without a draft.
 - Add abstract item 10, from the decided discussion's interpretation and implications.
 - Add a flag on the decided discussion and abstract item 10 when a certainty rating or bias assessment is recorded after the discussion was decided.
+- Fix a cancelled run sometimes showing claims its audit had withheld. The service's stop signal could interrupt the worker while it wrote the cancelled audit's result; that write is now shielded and the worker stops itself afterwards.
+
+## v0.18.0 on 7th of December, 2026
+
+- Add `GET /api/runs/{key}/prisma/questions`, `canary checklist KEY --questions` and the MCP tool `canary_prisma_questions`: the 42 checklist elements only an author can answer, in six groups, each with whether it is conditional, the judgements it takes, its current answers labelled Author, Canary record or Software proposal with the person behind each, the shared question it belongs to and any prefill.
+- Add `POST /api/runs/{key}/prisma/answers`, `canary checklist KEY --answer` and the MCP tool `canary_record_prisma_answers`: one named person's answers in one edition, each a `prisma:ITEM:N` review decision. An invalid answer is reported and the rest are saved, a stale edition returns 409, and a resent request returns the same receipt. An agent records an answer only when the person gives it, and names that person as the decider.
+- Add shared questions, asked once for the elements they cover: contacting investigators (8:2, 9:2, 11:7, 14:6, 15:7), translation (8:3, 9:4), effect thresholds (12:2, 15:4) and new or adapted tools (11:5, 14:3, 14:4). One answer records a decision for each element, each citing the same statement, and changing it changes them together.
+- Add prefills from Canary's own record for an author to confirm: the protocol's rationale and who wrote it (3:2), the synthesis groupings and their reasons (5:4), the translation method (8:3, 9:4), the amendments that changed the outcomes (10a:3), and the earlier review's reports and studies when the review updates a Canary run (16a:2). A confirmed prefill cites its source.
+- Add author answers to the dashboard checklist: Answer on each unanswered element, Didn't apply with a reason on a conditional one, Use this answer for a prefill, Change answer, which keeps the original, and Answer the gaps, a guided pass that can be skipped or left at any point. Name and role are remembered in the browser. Add `canary checklist KEY --guided` for the same pass in a terminal.
+- Add the interface each review decision came through (dashboard, CLI, MCP or file import) to its entry. Each author answer in the checklist and the HTML report names its person and interface.
+- Fix the dashboard checklist numbering elements by their position in the list shown rather than in the checklist when earlier elements were not reported.
 
 ## v0.17.1 on 7th of December, 2026
 

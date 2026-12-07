@@ -45,12 +45,16 @@ def tool_catalog(contract):
             input_schema = deepcopy(body or {'type':'object','properties':{},'required':[],'additionalProperties':False})
             input_schema.setdefault('properties',{})
             input_schema.setdefault('required',[])
+            stamped = 'interface' in input_schema['properties']
+            if stamped:
+                del input_schema['properties']['interface']
+                input_schema['required'] = [name for name in input_schema['required'] if name != 'interface']
             for parameter in operation.get('parameters',[]):
                 input_schema['properties'][parameter['name']] = parameter['schema']
                 if parameter.get('required'): input_schema['required'].append(parameter['name'])
             response = next(v for k,v in operation['responses'].items() if k.isdigit() and 200 <= int(k) < 300)
             output_schema = response['content']['application/json']['schema']
-            catalog[meta['name']] = {'method':method,'path':path,'operation':operation,'body':bool(body),
+            catalog[meta['name']] = {'method':method,'path':path,'operation':operation,'body':bool(body),'stamped':stamped,
                 'tool':Tool(name=meta['name'],description=operation['summary'],
                     inputSchema=local_schema(input_schema,definitions),outputSchema=local_schema(output_schema,definitions),
                     annotations=ToolAnnotations(readOnlyHint=meta['readOnly'],
@@ -87,7 +91,7 @@ async def serve(port):
                 else: query[parameter['name']] = value
             try:
                 kwargs = {'params':query}
-                if entry['method'] != 'get': kwargs['json'] = remaining
+                if entry['method'] != 'get': kwargs['json'] = dict(remaining, interface='mcp') if entry['stamped'] else remaining
                 if entry['operation']['operationId'] == 'keyword_search': kwargs['timeout'] = 45
                 response = await api.request(entry['method'].upper(),path,**kwargs)
                 value = response.json()

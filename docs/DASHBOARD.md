@@ -110,6 +110,17 @@ cited by the methods appendix shows the Canary revision it tested and its limits
 single-review limit its scope implies. [PRISMA checklist](API.md#prisma-checklist) ·
 [Evaluation results](EVALUATION.md#results) · [PRISMA pilot](PRISMA_PILOT.md)
 
+**Author answers**, above the citations, says how many of the elements only an author can answer still
+have no author answer. Your name and role are kept in this browser only. Each such element offers
+**Answer**, and a conditional one **Didn't apply**, which records the reason it did not apply and marks
+the element inapplicable. Where Canary's record suggests an answer, **Use this answer** opens it
+prefilled, citing that record. An element that shares a question, such as contacting investigators,
+offers to answer the others with it. **Answer the gaps** goes through the shared questions and then
+each unanswered element in order; skip any, or stop and come back later, and each answer is saved as
+it is given. Every answer is labelled **Author**, **Canary record** or **Software proposal**; an
+author's answer names the person and the interface it came through, links to the recorded decision,
+and offers **Change answer**, which keeps the original readable. [PRISMA checklist](API.md#prisma-checklist)
+
 The workspace menu opens the operational log and local footprint. The
 footprint describes the configured server-side directories and missing
 bundles. [Local footprint](LOCAL_FOOTPRINT.md)
