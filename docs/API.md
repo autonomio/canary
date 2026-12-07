@@ -505,6 +505,17 @@ links and authors' statements, which lie outside the saved review. The dashboard
 show the same counts and lists. Each new decision makes a new edition, and the check runs against it
 when the checklist is next read.
 
+`GET /api/runs/{key}/prisma/questions` lists the elements only an author can answer, in six groups:
+background and framing (3, 4:2, 5:2–5:4), searches outside Canary (6:5–6:7, 6:9, 7:2–7:8), selection
+and extraction outside Canary (8:2, 8:3, 8:8, 8:9, 9:2, 9:4–9:6), outcomes and data (10a:2–10a:4,
+10b:2, 10b:3), tools, investigator contact and thresholds (11:5, 11:7, 12:2, 12:3, 14:3, 14:4, 14:6,
+15:4, 15:7) and review updates (16a:2). Each element gives its requirement and current status, whether it
+is conditional, the judgements it takes (`reported` and `partial`, and `not_used` for a conditional
+element), the shared question it belongs to, and its current answers. Each answer is labelled
+`Author`, `Canary record` or `Software proposal`, with the entry and person behind it. `shared` lists the
+questions asked once for several elements: contacting investigators (8:2, 9:2, 11:7, 14:6, 15:7),
+translation (8:3, 9:4), effect thresholds (12:2, 15:4) and new or adapted tools (11:5, 14:3, 14:4).
+
 Use an accepted review decision to supply an author’s answer. In `decision`,
 use a subject ID of the form `prisma:24a:1` for the first essential element of
 item 24a. Abstract subjects use the same convention, such as

@@ -3,7 +3,7 @@ from copy import deepcopy
 import types
 import typing
 
-from . import assessments, certainty, coverage_protocol as protocol, methods, missing_results, prisma, review_decisions
+from . import assessments, certainty, coverage_protocol as protocol, methods, missing_results, prisma, prisma_questions, review_decisions
 from .claim_freshness import schema as freshness_schema
 from .codex_auth import AuthStatus, AuthUsage, Login
 from .research_spec import CompiledResearch
@@ -466,6 +466,7 @@ def schemas():
                           'extraction','disagreements','resolutions','unresolved','outside_reference','limits','shown_limits','sha256','url']),
         'MethodsAppendix':typed(methods.Appendix),
         'PrismaReport':typed(prisma.Report),
+        'PrismaQuestions':typed(prisma_questions.Questions),
         'ReviewDecision':review_decisions.schema(),
         'ReviewAssessments':assessments.response_schema(),
         'ReviewCertainty':certainty.response_schema(),
@@ -562,6 +563,8 @@ def document():
        'Evaluation',params=[('evaluation_id','path',S,True)],mcp=True)
     op('methods_appendix','get','/api/runs/{key}/prisma/methods','Read the methods appendix','MethodsAppendix',params=[key],mcp=True)
     op('prisma_checklist','get','/api/runs/{key}/prisma/checklist','Read the linked PRISMA checklist','PrismaReport',params=[key],mcp=True)
+    op('prisma_questions','get','/api/runs/{key}/prisma/questions',
+       'List the checklist elements an author can answer, with their current answers and who supplied each','PrismaQuestions',params=[key])
     op('prisma_report','get','/api/runs/{key}/prisma/report','Read the PRISMA reporting appendix',params=[key],media='text/html')
     op('review_assessments','get','/api/runs/{key}/assessments',
        'Read recorded bias assessments beside their studies: proposals, disputes, RoB 2 differences and inputs changed since',

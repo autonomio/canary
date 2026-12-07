@@ -1902,7 +1902,7 @@ class Handler(BaseHTTPRequestHandler):
                 spec = (manifest.get('specification') or {}).get('resolved') or {}
                 self._send(200, dict(bundle_id=manifest['id'], registration=spec.get('registration', {'status': 'unknown'}),
                                      versions=versions, decisions=review_protocol.approval_records(versions, edition['entries'])))
-            elif re.fullmatch(r"/api/runs/[^/]+/prisma/(checklist|report|methods)", parsed.path):
+            elif re.fullmatch(r"/api/runs/[^/]+/prisma/(checklist|report|methods|questions)", parsed.path):
                 _, _, _, key, _, representation = parsed.path.split('/')
                 row = runs.get(unquote(key), self.supervisor.registry)
                 if row is None:
@@ -1938,7 +1938,10 @@ class Handler(BaseHTTPRequestHandler):
                 edition = review_history.edition(workspace, store=store)
                 appendix = methods.with_history(appendix, edition['entries'])
                 result = prisma.report(view, edition, appendix)
-                if representation == 'report':
+                if representation == 'questions':
+                    from . import prisma_questions
+                    self._send(200, prisma_questions.collect(result, edition['entries']), headers={'Cache-Control': 'no-store'})
+                elif representation == 'report':
                     from .assessments import review as assessed
                     from .certainty import read as rated
                     from .missing_results import review as gaps
