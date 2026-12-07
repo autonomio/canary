@@ -162,6 +162,72 @@ def test_native_run_list_reuses_summaries_and_observes_replaced_answer(server, n
     assert native_answers == {'current': 2, 'previous': 1}
 
 
+def test_an_answer_that_is_gone_is_forgotten_and_one_unread_for_the_idle_time_is_dropped(tmp_path, monkeypatch):
+    runs._answer_cache.clear()
+    clock = [1000.0]
+    monkeypatch.setattr(runs.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(runs, '_answer_cache_pruned', 0.0)
+    bundles = []
+    for name in ('a', 'b', 'c'):
+        bundle = tmp_path / name
+        bundle.mkdir()
+        (bundle / 'answer.json').write_text(json.dumps({'claims': [{'text': name}]}))
+        bundles.append(bundle)
+        assert runs.answer_metadata(bundle).claims_count == 1
+    (bundles[2] / 'answer.json').unlink()
+    assert runs.answer_metadata(bundles[2]) == runs.AnswerMetadata()
+    assert runs.answer_metadata(tmp_path / 'never') == runs.AnswerMetadata()
+    assert sorted(path.parent.name for path in runs._answer_cache) == ['a', 'b']
+    clock[0] += runs.ANSWER_CACHE_IDLE_SECONDS - 1
+    assert runs.answer_metadata(bundles[0]).claims_count == 1
+    assert sorted(path.parent.name for path in runs._answer_cache) == ['a', 'b']
+    clock[0] += runs.ANSWER_CACHE_PRUNE_SECONDS
+    assert runs.answer_metadata(bundles[0]).claims_count == 1
+    assert [path.parent.name for path in runs._answer_cache] == ['a']
+    runs._answer_cache.clear()
+
+
+def test_a_poll_over_more_answers_than_ever_cached_before_decodes_each_once(tmp_path, monkeypatch):
+    runs._answer_cache.clear()
+    bundles = []
+    for n in range(1500):
+        bundle = tmp_path / f'run{n}'
+        bundle.mkdir()
+        (bundle / 'answer.json').write_text('{"claims": [{"text": "x"}]}')
+        bundles.append(bundle)
+    decoded = Counter()
+    loads = runs.json.loads
+
+    def counted(text, *args, **kwargs):
+        decoded['answers'] += 1
+        return loads(text, *args, **kwargs)
+    monkeypatch.setattr(runs.json, 'loads', counted)
+    for _ in range(2):
+        assert all(runs.answer_metadata(bundle).claims_count == 1 for bundle in bundles)
+    assert decoded['answers'] == 1500
+    runs._answer_cache.clear()
+
+
+def test_an_answer_decoded_just_before_retention_removes_it_is_still_returned(tmp_path, monkeypatch):
+    runs._answer_cache.clear()
+    bundle = tmp_path / 'retained'
+    bundle.mkdir()
+    answer = bundle / 'answer.json'
+    answer.write_text(json.dumps({'claims': [{'text': 'Kept', 'evidence_ids': ['E1']}], 'executive_summary': ['Found.']}))
+    read_text = Path.read_text
+
+    def released(path, *args, **kwargs):
+        text = read_text(path, *args, **kwargs)
+        if path == answer.absolute():
+            path.unlink()
+        return text
+    monkeypatch.setattr(Path, 'read_text', released)
+    found = runs.answer_metadata(bundle)
+    assert (found.claims_count, found.has_findings) == (1, True)
+    assert answer.absolute() not in runs._answer_cache
+    runs._answer_cache.clear()
+
+
 @pytest.mark.parametrize('resource', ['research', 'bundle'])
 def test_native_full_research_decodes_the_answer_once(server, native_answers, resource):
     result = server['client'].get(f'/api/runs/current/{resource}').raise_for_status().json()
