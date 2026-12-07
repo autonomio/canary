@@ -40,6 +40,12 @@ class Answer(TypedDict):
     recorded_at: str | None
 
 
+class Prefill(TypedDict):
+    text: str
+    evidence: list[str]
+    source: str
+
+
 class Question(TypedDict):
     element: str
     item: str
@@ -51,6 +57,7 @@ class Question(TypedDict):
     judgements: list[str]
     shared: str | None
     answers: list[Answer]
+    prefill: Prefill | None
 
 
 class Group(TypedDict):
@@ -120,8 +127,65 @@ def _proposals(entries: list[dict]) -> dict[str, list[Answer]]:
     return found
 
 
-def collect(report: prisma.Report, entries: list[dict]) -> Questions:
-    """Every element an author can answer, with its current answers and who supplied each."""
+def _texts(value: object) -> list[str]:
+    found = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return [text.strip() for text in found if isinstance(text, str) and text.strip()]
+
+
+def prefills(view: dict, appendix: dict | None) -> dict[str, Prefill]:
+    """Answers Canary's own record suggests for an author to confirm, each naming the record it comes from."""
+    from .methods import translation_text
+    found: dict[str, Prefill] = {}
+    appendix = appendix if isinstance(appendix, dict) else {}
+    versions = [v for v in appendix.get('protocol_versions') or [] if isinstance(v, dict)]
+    if versions:
+        rationale = _texts((versions[0].get('plan') or {}).get('rationale') if isinstance(versions[0].get('plan'), dict) else None)
+        author = versions[0].get('author') if isinstance(versions[0].get('author'), str) and versions[0]['author'].strip() else None
+        if rationale:
+            written = f'written by {author}' if author and author != 'Not recorded' else 'its author not recorded'
+            found['3:2'] = Prefill(text='\n'.join(rationale), evidence=['/methods/protocol_versions/0/plan/rationale'],
+                                   source=f'The rationale in protocol version 1, {written}')
+    changed = [(index, v) for index, v in enumerate(versions) if index and 'outcomes' in (v.get('changed') or [])]
+    if changed:
+        found['10a:3'] = Prefill(
+            text='\n'.join(f"Amendment {index}, recorded {v.get('recorded_at') or 'at an unrecorded time'}: changed the outcomes. "
+                           f"Reason: {str(v.get('reason') or 'not recorded').rstrip('.')}." for index, v in changed),
+            evidence=[f'/methods/protocol_versions/{index}' for index, _ in changed],
+            source='Protocol amendments that changed the outcomes')
+    answer = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    groups = []
+    for index, synthesis in enumerate(answer.get('syntheses') or []):
+        grouping = synthesis.get('grouping') if isinstance(synthesis, dict) else None
+        if not isinstance(grouping, dict) or not _texts(grouping.get('reason')):
+            continue
+        name = next(iter(_texts(synthesis.get('name')) or _texts(synthesis.get('id'))), f'Synthesis {index + 1}')
+        decision = 'combined' if grouping.get('decision') == 'combined' else 'kept separate'
+        groups.append((index, f"{name}: {decision}. Reason: {_texts(grouping['reason'])[0].rstrip('.')}."))
+    if groups:
+        found['5:4'] = Prefill(text='\n'.join(text for _, text in groups),
+                               evidence=[f'/answer/syntheses/{index}/grouping' for index, _ in groups],
+                               source='The grouping recorded for each synthesis')
+    selection = (view.get('paper_selection') or {}).get('selection') if isinstance(view.get('paper_selection'), dict) else None
+    method = selection.get('translation_method') if isinstance(selection, dict) else None
+    if method:
+        for element in ('8:3', '9:4'):
+            found[element] = Prefill(text=translation_text(method), evidence=['/paper_selection/selection/translation_method'],
+                                     source='The translation method recorded for the run')
+    update = (appendix.get('flow') or {}).get('update') if isinstance(appendix.get('flow'), dict) else None
+    if isinstance(update, dict) and type(update.get('earlier_reports')) is int and type(update.get('new_reports')) is int:
+        studies = update.get('earlier_studies'), update.get('new_studies')
+        text = (f"This review updates an earlier Canary run. It includes {update['earlier_reports']:,} reports from that review "
+                f"and {update['new_reports']:,} newly found.")
+        if all(type(n) is int for n in studies):
+            text += f" It includes {studies[0]:,} studies from that review and {studies[1]:,} new studies."
+        found['16a:2'] = Prefill(text=text, evidence=['/methods/flow/update'], source='The record flow of the earlier Canary run')
+    return found
+
+
+def collect(report: prisma.Report, entries: list[dict], view: dict | None = None, appendix: dict | None = None) -> Questions:
+    """Every element an author can answer, with its current answers, who supplied each, and any answer Canary's record
+    suggests for the author to confirm."""
+    suggested = prefills(view or {}, appendix)
     elements = {f"{item['id']}:{n}": (item, element) for item in report['items'] for n, element in enumerate(item['elements'], 1)}
     rows = {entry['id']: entry for entry in entries}
     proposed = _proposals(entries)
@@ -144,7 +208,7 @@ def collect(report: prisma.Report, entries: list[dict]) -> Questions:
             questions.append(Question(element=key, item=item['id'], title=item['title'], reader_question=item['reader_question'],
                                       requirement=element['requirement'], status=element['status'], conditional=conditional(key),
                                       judgements=judgements(key), shared=SHARED_BY_ELEMENT.get(key),
-                                      answers=[*answers, *proposed.get(key, [])]))
+                                      answers=[*answers, *proposed.get(key, [])], prefill=suggested.get(key)))
         groups.append(Group(id=identifier, title=title, elements=questions))
     shared = [Shared(id=name, title=title, question=question, elements=members,
                      conditional=all(conditional(e) for e in members),

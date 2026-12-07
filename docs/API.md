@@ -516,6 +516,13 @@ element), the shared question it belongs to, and its current answers. Each answe
 questions asked once for several elements: contacting investigators (8:2, 9:2, 11:7, 14:6, 15:7),
 translation (8:3, 9:4), effect thresholds (12:2, 15:4) and new or adapted tools (11:5, 14:3, 14:4).
 
+Where Canary's own record suggests an answer, the element's `prefill` gives its `text`, the `evidence` it
+comes from and its `source`: the rationale in the first protocol version, naming who wrote it (3:2); the
+grouping and reason recorded for each synthesis (5:4); the recorded translation method (8:3, 9:4); the
+protocol amendments that changed the outcomes (10a:3); and, when the review updates an earlier Canary run,
+the reports and studies from that review and those newly found (16a:2). A prefill is a suggestion until a
+person confirms it: send its text and evidence as that person's answer, and the answer cites its source.
+
 `POST /api/runs/{key}/prisma/answers` records one person's answers in one edition. Send `request_id`
 (no spaces or colons), `expected_last_entry`, `by` with the person's `name` and `role`, and `answers`,
 each with `element` (such as `8:2`), `judgement`, `text` and optional `evidence` and `replaces`. Each answer

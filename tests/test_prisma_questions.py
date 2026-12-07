@@ -178,3 +178,37 @@ def test_one_answer_to_a_shared_question_answers_each_of_its_elements_citing_the
         {'question': 'contact', 'judgement': 'partial', 'text': 'Again.', 'replaces': statement}]}).json()
     assert repeated['saved'] == 0 and repeated['last_entry'] == corrected['last_entry']
     assert len(client.get('/api/runs/review/review-decisions').json()['entries']) == 15
+
+
+def test_canary_s_own_record_prefills_answers_that_name_their_source_and_resolve():
+    appendix = {'protocol_versions': [
+        {'number': 1, 'author': 'A. Lee', 'plan': {'rationale': ['Dosing advice varies.', 'No review covers youth sport.']}},
+        {'number': 2, 'recorded_at': '2026-12-01T10:00:00+00:00', 'changed': ['queries'], 'reason': 'Added a register.'},
+        {'number': 3, 'recorded_at': '2026-12-02T10:00:00+00:00', 'changed': ['outcomes'], 'reason': 'Added sleep quality.'}],
+        'flow': {'update': {'earlier_reports': 1200, 'new_reports': 14, 'earlier_studies': 30, 'new_studies': 3}}}
+    view = {'answer': {'syntheses': [
+        {'id': 'Y1', 'name': 'Sprint time', 'grouping': {'decision': 'combined', 'reason': 'Same population and comparator.'}},
+        {'id': 'Y2', 'grouping': {'decision': 'separate', 'reason': ''}},
+        {'id': 'Y3', 'grouping': {'decision': 'separate', 'reason': 'Different dose ranges.'}}, 'malformed']},
+        'paper_selection': {'selection': {'translation_method': {'screening': 'Machine translation of abstracts',
+                                                                 'extraction': 'A native speaker checked each table'}}}}
+    found = prisma_questions.prefills(view, appendix)
+    assert set(found) == {'3:2', '10a:3', '5:4', '8:3', '9:4', '16a:2'}
+    assert found['3:2'] == {'text': 'Dosing advice varies.\nNo review covers youth sport.',
+                            'evidence': ['/methods/protocol_versions/0/plan/rationale'],
+                            'source': 'The rationale in protocol version 1, written by A. Lee'}
+    assert found['10a:3']['text'] == ('Amendment 2, recorded 2026-12-02T10:00:00+00:00: changed the outcomes. '
+                                      'Reason: Added sleep quality.')
+    assert found['5:4']['text'].splitlines() == ['Sprint time: combined. Reason: Same population and comparator.',
+                                                 'Y3: kept separate. Reason: Different dose ranges.']
+    assert found['8:3']['text'] == found['9:4']['text'] == ('Screening: Machine translation of abstracts\n'
+                                                           'Extraction: A native speaker checked each table')
+    assert found['16a:2']['text'] == ('This review updates an earlier Canary run. It includes 1,200 reports from that review '
+                                      'and 14 newly found. It includes 30 studies from that review and 3 new studies.')
+    for prefill in found.values():
+        for path in prefill['evidence']:
+            parts = path.split('/')[1:]
+            assert prisma._found(appendix, parts[1:]) if parts[0] == 'methods' else prisma._found(view, parts)
+    unnamed = dict(appendix, protocol_versions=[dict(appendix['protocol_versions'][0], author='Not recorded')])
+    assert prisma_questions.prefills({}, unnamed)['3:2']['source'] == 'The rationale in protocol version 1, its author not recorded'
+    assert prisma_questions.prefills({'answer': 'malformed', 'paper_selection': []}, {'protocol_versions': ['x'], 'flow': []}) == {}

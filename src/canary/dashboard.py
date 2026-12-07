@@ -1959,7 +1959,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = prisma.report(view, edition, appendix)
                 if representation == 'questions':
                     from . import prisma_questions
-                    self._send(200, prisma_questions.collect(result, edition['entries']), headers={'Cache-Control': 'no-store'})
+                    self._send(200, prisma_questions.collect(result, edition['entries'], view, appendix), headers={'Cache-Control': 'no-store'})
                 elif representation == 'report':
                     from .assessments import review as assessed
                     from .certainty import read as rated
