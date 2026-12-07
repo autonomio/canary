@@ -470,22 +470,38 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
         lead = 'taken from another publication: ' if secondary else 'from '
         lines.append(f"{_result_name(result)}: " + (lead + described if described else 'no source recorded') + '.')
     answers['19:4'] = (_status(sourced, len(results)), [_passage('\n'.join(lines), '/answer/study_results')])
-    computed, evidence, explained = [], [], 0
+    computed, evidence, explained, reported, unknown = [], [], 0, 0, []
     for index, result in results:
         found = _dict(result.get('outcome_result'))
         places = [(key, found.get(key)) for key in VALUES]
         places += [(f'groups/{g}/{key}', group.get(key)) for g, group in _indexed(found.get('groups')) for key in ('value', 'denominator')]
         for key, value in places:
-            if isinstance(value, dict) and value.get('origin') == 'calculated':
+            if not isinstance(value, dict) or _said(value) is None:
+                continue
+            origin = value.get('origin')
+            if origin == 'calculated':
                 calculation = _dict(value.get('calculation'))
                 formula = _said(calculation.get('formula'))
                 explained += formula is not None
-                computed.append(f"{_result_name(result)}, {key.replace('/', ' ')}: {_said(value) or 'value'}"
+                computed.append(f"{_result_name(result)}, {key.replace('/', ' ')}: {_said(value)}"
                                 + (f', computed as {formula}.' if formula else ', computed by a method not recorded.'))
                 evidence.append(f'/answer/study_results/{index}/outcome_result/{key}')
-    answers['19:5'] = (('complete' if explained == len(computed) else 'partial') if computed else 'complete',
-                       [_passage('\n'.join(computed) if computed else 'Every recorded value is reported by its source; none was computed.',
-                                 *(evidence or ['/answer/study_results']))])
+            elif origin == 'reported':
+                reported += 1
+            else:
+                unknown.append(f'/answer/study_results/{index}/outcome_result/{key}')
+    lines = list(computed)
+    if unknown:
+        lines.append('1 recorded value has no recorded origin, so whether it was reported or computed is unknown.'
+                     if len(unknown) == 1 else f'{len(unknown):,} recorded values have no recorded origin, so whether they '
+                     'were reported or computed is unknown.')
+        evidence.extend(unknown)
+    if not computed and not unknown:
+        lines.append('Every recorded value is reported by its source; none was computed.' if reported
+                     else 'The saved review records no value whose origin could be given.')
+    status = ('complete' if explained == len(computed) and not unknown and (computed or reported) else
+              'missing' if not computed and not reported and not unknown else 'partial')
+    answers['19:5'] = (status, [_passage('\n'.join(lines), *(evidence or ['/answer/study_results']))])
     return answers
 
 

@@ -625,3 +625,19 @@ def test_the_model_s_screening_answer_is_complete_only_with_its_tool_version_and
     research = dict(RESEARCH, text=RESEARCH['text'].replace('Version: codex-cli 0.164.0\n', ''))
     found = prisma_records.selection(automated(roles(), research=research))
     assert found['8:5'][0] == 'partial' and prisma_records.selection(automated(roles()))['8:5'][0] == 'complete'
+
+
+def test_a_value_with_no_recorded_origin_keeps_19_5_partial_instead_of_claiming_it_was_reported():
+    unknown = {'value': 'MD 2', 'paragraph_ids': []}
+    view = {'answer': {'study_results': [dict(result('R1', 'S1', 'MD 1', 'SE 1')),
+                                         dict(result('R2', 'S1'), outcome_result={'estimate': unknown, 'precision': None, 'groups': []})]}}
+    found = prisma_records.studies_and_results(view)['19:5']
+    assert found[0] == 'partial'
+    assert found[1][0]['text'] == '1 recorded value has no recorded origin, so whether it was reported or computed is unknown.'
+    assert found[1][0]['evidence'] == ['/answer/study_results/1/outcome_result/estimate']
+    view['answer']['study_results'] = [view['answer']['study_results'][1]] * 2
+    assert prisma_records.studies_and_results(view)['19:5'][1][0]['text'].startswith('2 recorded values have no recorded origin')
+    blank = dict(result('R3', 'S1'), outcome_result={'estimate': None, 'precision': None, 'groups': []})
+    assert prisma_records.studies_and_results({'answer': {'study_results': [blank]}})['19:5'] == (
+        'missing', [{'text': 'The saved review records no value whose origin could be given.', 'evidence': ['/answer/study_results'],
+                     'supplier': 'run'}])
