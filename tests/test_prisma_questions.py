@@ -102,7 +102,8 @@ def test_one_person_answers_several_elements_and_a_malformed_answer_is_named_whi
         (0, '3:1', 'saved'), (1, '7:2', 'invalid'), (2, '6:5', 'saved'), (3, '99:1', 'invalid'), (4, None, 'invalid'),
         (5, '12:3', 'saved')]
     assert body['results'][1]['error'] == 'Element 7:2 takes the judgement reported or partial'
-    assert body['results'][3]['error'] == "Unknown checklist element '99:1'"
+    assert body['results'][3]['error'] == ("'99:1' is not an element only an author answers; "
+                                           "see GET /prisma/questions for the 42 that are")
     edition = client.get('/api/runs/review/review-decisions').json()
     assert edition['last_entry'] == body['last_entry'] and len(edition['entries']) == 3
     assert client.post(route, json=request).json() == body
@@ -404,3 +405,54 @@ def test_a_shared_correction_replaces_each_element_answer_s_latest_correction(tm
     assert [p['text'] for p in found['14:4']['passages'] if p['supplier'] == 'author'] == [
         'A new tool, in Supplement S4.', 'We adapted RoB 2 for crossover trials.']
     assert found['14:4']['basis'] == 'unresolved_decisions'
+
+
+@pytest.mark.parametrize('answer', [
+    {'element': '1:1', 'judgement': 'reported', 'text': 'A run-supplied field.'},
+    {'element': '24a:1', 'judgement': 'reported', 'text': 'A disclosure.'},
+    {'question': ['contact'], 'judgement': 'reported', 'text': 'x'}, {'question': {'contact': 1}, 'judgement': 'reported', 'text': 'x'},
+    {'question': 5, 'judgement': 'reported', 'text': 'x'}, {'element': ['3:1'], 'judgement': 'reported', 'text': 'x'},
+    {'element': {'3:1': 1}, 'judgement': 'reported', 'text': 'x'}, {'element': '3:1', 'judgement': ['reported'], 'text': 'x'},
+    {'element': '3:1', 'judgement': {'reported': 1}, 'text': 'x'}, {'element': '3:1', 'judgement': 'reported', 'text': ['x']},
+    {'element': '3:1', 'judgement': 'reported', 'text': 'x', 'evidence': [1]},
+    {'element': '3:1', 'judgement': 'reported', 'text': 'x', 'evidence': 'one'},
+    {'element': '3:1', 'judgement': 'reported', 'text': 'x', 'replaces': ['e']},
+    {'element': '3:1', 'judgement': 'reported', 'text': 'x', 'replaces': {'e': 1}}, None, 7, ['3:1']])
+def test_a_malformed_or_out_of_contract_answer_is_named_and_the_others_are_saved(tmp_path, review_client, answer):  # noqa: F811
+    client, registry, _, _ = review_client
+    saved(tmp_path, registry)
+    body = client.post('/api/runs/review/prisma/answers', json={
+        'request_id': 'fuzz', 'expected_last_entry': 'initial', 'by': {'name': 'A. Lee', 'role': 'author'}, 'interface': 'cli',
+        'answers': [answer, {'element': '3:1', 'judgement': 'reported', 'text': 'Known.'}]})
+    assert body.status_code == 200, body.json()
+    assert [r['status'] for r in body.json()['results']] == ['invalid', 'saved']
+
+
+def test_a_prefill_is_never_recorded_as_the_reason_an_element_did_not_apply(tmp_path, review_client, monkeypatch, capsys):  # noqa: F811
+    from canary import checklist_cli, cli
+    from test_coverage_evidence_ui import run_dashboard
+    client, registry, _, dispatch = review_client
+    saved(tmp_path, registry)
+    cli_client(monkeypatch, dispatch)
+    monkeypatch.setattr(prisma_questions, 'prefills', lambda view, appendix: {'3:3': {
+        'text': 'An earlier review exists.', 'evidence': ['/answer/question'], 'source': 'The plan'}})
+    monkeypatch.setattr(checklist_cli.sys.stdin, 'isatty', lambda: True)
+    replies = iter(['A. Lee', '', '', '', '', '', '', '', 'n', '', 'q'])
+    prompts = []
+    monkeypatch.setattr('builtins.input', lambda prompt='': (prompts.append(prompt), next(replies))[1])
+    assert cli.main(['checklist', 'review', '--guided']) == 0
+    assert '  Why did it not apply? ' in prompts and not any('keeps the Canary record' in p for p in prompts)
+    assert '  No answer given; skipped.' in capsys.readouterr().out
+    assert checklist(client)['3:3']['status'] == 'missing'
+    run_dashboard(tmp_path, {}, r'''
+global.document={getElementById:()=>({value:"A. Lee",focus(){}})};
+const status={textContent:""};
+const form={dataset:{id:"3:3",kind:"element",prefillText:"An earlier review exists.",prefillEvidence:"/answer/question"},
+  elements:{text:{value:"An earlier review exists."},evidence:{value:"/answer/question"}},
+  querySelector:s=>s===".answer-status"?status:s.includes(":checked")?{value:"not_used"}:{disabled:false}};
+global.fetch=()=>{throw new Error("nothing is sent")};
+(async()=>{
+  assert.equal(await saveAnswer(form,"E1"),null);
+  assert.equal(status.textContent,"Say why it did not apply; Canary’s suggested answer is not a reason.");
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')

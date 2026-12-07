@@ -104,14 +104,15 @@ def guided(request: Request, root: str) -> None:
         if judgement is None:
             skipped += 1
             continue
-        hint = ' [Enter] keeps the Canary record' if prefill else ''
+        offered = prefill if judgement != 'not_used' else None
+        hint = ' [Enter] keeps the Canary record' if offered else ''
         text = _ask(('  Why did it not apply?' if judgement == 'not_used' else '  Your answer:') + hint + ' ')
         if text.lower() == 'q':
             break
         answer: dict = {kind: step['id' if kind == 'question' else 'element'], 'judgement': judgement,
-                        'text': text or (prefill['text'] if prefill else '')}
-        if not text and prefill:
-            answer['evidence'] = prefill['evidence']
+                        'text': text or (offered['text'] if offered else '')}
+        if not text and offered:
+            answer['evidence'] = offered['evidence']
         if not answer['text']:
             print('  No answer given; skipped.')
             skipped += 1

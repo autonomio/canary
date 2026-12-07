@@ -473,7 +473,7 @@ def schemas():
             'expected_last_entry':dict(S,minLength=1),
             'by':obj({'name':dict(S,pattern=r'\S'),'role':dict(S,pattern=r'\S')},['name','role']),
             'interface':{'enum':list(prisma_questions.INTERFACES)},
-            'answers':dict(arr(dict(obj({'element':dict(S,pattern=r'^[a-z0-9-]+:[0-9]+$'),
+            'answers':dict(arr(dict(obj({'element':{'enum':list(prisma_questions.ELEMENTS)},
                                          'question':{'enum':list(prisma_questions.SHARED)},
                                          'judgement':{'enum':['reported','partial','not_used']},
                                          'text':dict(S,pattern=r'\S'),'evidence':dict(arr(dict(S,pattern=r'\S')),minItems=1),

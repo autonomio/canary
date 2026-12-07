@@ -532,9 +532,10 @@ person confirms it: send its text and evidence as that person's answer, and the 
 
 `POST /api/runs/{key}/prisma/answers` records one person's answers in one edition. Send `request_id`
 (no spaces or colons), `expected_last_entry`, `by` with the person's `name` and `role`, and `answers`,
-each with `element` (such as `8:2`), `judgement`, `text` and optional `evidence` and `replaces`. Each answer
+each with `element` (one of the 42 listed by the questions, such as `8:2`), `judgement`, `text` and optional
+`evidence` and `replaces`. Each answer
 becomes a `prisma:ITEM:N` review decision decided by that person; without `evidence` it cites
-`Author statement`. The receipt gives the new `last_entry`, how many were `saved`, and a result for each
+`Author statement`. A prefill is never kept as the reason an element did not apply. The receipt gives the new `last_entry`, how many were `saved`, and a result for each
 answer with its entries or the reason it was not recorded. An invalid answer is reported and the others
 are saved. A stale `expected_last_entry` returns 409 and saves nothing, and resending the same request
 returns the same receipt. Change an answer by naming its entry in `replaces`; the original stays readable.

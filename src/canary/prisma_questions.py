@@ -249,12 +249,8 @@ def _text(value: object, label: str) -> str:
 
 
 def _element(value: object) -> str:
-    if not isinstance(value, str) or ':' not in value:
-        raise ValueError('Expected a checklist element such as 8:2')
-    item, number = _split(value) if value.rpartition(':')[2].isdigit() else (None, 0)
-    definition = next((row for row in prisma.catalogue()['items'] if row['id'] == item), None)
-    if definition is None or not 1 <= number <= len(definition['elements']):
-        raise ValueError(f'Unknown checklist element {value!r}')
+    if not isinstance(value, str) or value not in ELEMENTS:
+        raise ValueError(f'{value!r} is not an element only an author answers; see GET /prisma/questions for the 42 that are')
     return value
 
 
@@ -319,7 +315,7 @@ def _derived(entries: list[dict], shared: str) -> dict[str, str]:
 
 def _shared_answer(answer: dict, person: dict, batch: 'review_history.Batch', entries: list[dict]) -> list[str]:
     name = answer.get('question')
-    if name not in SHARED:
+    if not isinstance(name, str) or name not in SHARED:
         raise ValueError(f"Unknown shared question {name!r}; use one of {', '.join(SHARED)}")
     title, _, members = SHARED[name]
     allowed = [*ANSWERED, NOT_USED] if all(conditional(e) for e in members) else list(ANSWERED)

@@ -2263,7 +2263,8 @@
         const together = step.together ? `<label class="answer-together"><input type="checkbox" name="together" checked /> <span>Also answer ${esc(listed(step.together.elements.filter(e => e !== step.id)))} with this. ${esc(step.together.title)} is asked once for all ${step.together.elements.length}.</span></label>` : "";
         const prefill = step.prefill ? `<p class="hint">${supplierTag("record")} ${esc(step.prefill.source)}. Saving makes it your answer, citing that record.</p>` : "";
         const label = step.judgement === "not_used" ? "Why it did not apply" : "Your answer";
-        return `<form class="answer-form" data-kind="${step.kind}" data-id="${esc(step.id)}"${step.replaces ? ` data-replaces="${esc(step.replaces)}"` : ""}>
+        const offered = step.prefill ? ` data-prefill-text="${esc(step.prefill.text)}" data-prefill-evidence="${esc(step.prefill.evidence.join("\n"))}"` : "";
+        return `<form class="answer-form" data-kind="${step.kind}" data-id="${esc(step.id)}"${step.replaces ? ` data-replaces="${esc(step.replaces)}"` : ""}${offered}>
           ${step.replaces ? '<p class="answer-form-note">Changing an answer keeps the original readable in the review decisions.</p>' : ""}${prefill}${together}
           <fieldset class="answer-choices"><legend>Judgement</legend>${choices}</fieldset>
           <div class="field"><label for="answer-text-${esc(step.id)}" data-text-label>${label}</label><textarea id="answer-text-${esc(step.id)}" name="text" rows="4" required>${esc(step.text || "")}</textarea></div>
@@ -2303,6 +2304,10 @@
         const text = form.elements.text.value.trim();
         if (!judgement || !text) {
           status.textContent = judgement ? "Write the answer before saving." : "Choose a judgement.";
+          return null;
+        }
+        if (judgement === "not_used" && form.dataset.prefillText !== undefined && text === form.dataset.prefillText.trim()) {
+          status.textContent = "Say why it did not apply; Canary’s suggested answer is not a reason.";
           return null;
         }
         const together = form.elements.together?.checked;
@@ -2384,8 +2389,15 @@
 
         for (const host of [content, body]) host.addEventListener("change", event => {
           if (event.target.name !== "judgement") return;
-          const label = event.target.form.querySelector("[data-text-label]");
-          label.textContent = event.target.value === "not_used" ? "Why it did not apply" : "Your answer";
+          const form = event.target.form, label = form.querySelector("[data-text-label]");
+          const reason = event.target.value === "not_used";
+          label.textContent = reason ? "Why it did not apply" : "Your answer";
+          if (form.dataset.prefillText === undefined) return;
+          const text = form.elements.text, evidence = form.elements.evidence;
+          if (reason && text.value.trim() === form.dataset.prefillText.trim()) text.value = "";
+          if (reason && evidence.value.trim() === form.dataset.prefillEvidence.trim()) evidence.value = "";
+          if (!reason && !text.value.trim()) text.value = form.dataset.prefillText;
+          if (!reason && !evidence.value.trim()) evidence.value = form.dataset.prefillEvidence;
         });
 
         content.addEventListener("input", event => {
