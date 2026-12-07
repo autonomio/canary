@@ -162,9 +162,11 @@ def test_native_run_list_reuses_summaries_and_observes_replaced_answer(server, n
     assert native_answers == {'current': 2, 'previous': 1}
 
 
-def test_an_answer_that_is_gone_is_forgotten_and_the_cache_drops_the_least_recently_read(tmp_path, monkeypatch):
+def test_an_answer_that_is_gone_is_forgotten_and_one_unread_for_the_idle_time_is_dropped(tmp_path, monkeypatch):
     runs._answer_cache.clear()
-    monkeypatch.setattr(runs, 'ANSWER_CACHE_LIMIT', 2)
+    clock = [1000.0]
+    monkeypatch.setattr(runs.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(runs, '_answer_cache_pruned', 0.0)
     bundles = []
     for name in ('a', 'b', 'c'):
         bundle = tmp_path / name
@@ -172,11 +174,37 @@ def test_an_answer_that_is_gone_is_forgotten_and_the_cache_drops_the_least_recen
         (bundle / 'answer.json').write_text(json.dumps({'claims': [{'text': name}]}))
         bundles.append(bundle)
         assert runs.answer_metadata(bundle).claims_count == 1
-    assert [path.parent.name for path in runs._answer_cache] == ['b', 'c']
     (bundles[2] / 'answer.json').unlink()
     assert runs.answer_metadata(bundles[2]) == runs.AnswerMetadata()
-    assert [path.parent.name for path in runs._answer_cache] == ['b']
-    assert runs.answer_metadata(tmp_path / 'never') == runs.AnswerMetadata() and len(runs._answer_cache) == 1
+    assert runs.answer_metadata(tmp_path / 'never') == runs.AnswerMetadata()
+    assert sorted(path.parent.name for path in runs._answer_cache) == ['a', 'b']
+    clock[0] += runs.ANSWER_CACHE_IDLE_SECONDS - 1
+    assert runs.answer_metadata(bundles[0]).claims_count == 1
+    assert sorted(path.parent.name for path in runs._answer_cache) == ['a', 'b']
+    clock[0] += runs.ANSWER_CACHE_PRUNE_SECONDS
+    assert runs.answer_metadata(bundles[0]).claims_count == 1
+    assert [path.parent.name for path in runs._answer_cache] == ['a']
+    runs._answer_cache.clear()
+
+
+def test_a_poll_over_more_answers_than_ever_cached_before_decodes_each_once(tmp_path, monkeypatch):
+    runs._answer_cache.clear()
+    bundles = []
+    for n in range(1500):
+        bundle = tmp_path / f'run{n}'
+        bundle.mkdir()
+        (bundle / 'answer.json').write_text('{"claims": [{"text": "x"}]}')
+        bundles.append(bundle)
+    decoded = Counter()
+    loads = runs.json.loads
+
+    def counted(text, *args, **kwargs):
+        decoded['answers'] += 1
+        return loads(text, *args, **kwargs)
+    monkeypatch.setattr(runs.json, 'loads', counted)
+    for _ in range(2):
+        assert all(runs.answer_metadata(bundle).claims_count == 1 for bundle in bundles)
+    assert decoded['answers'] == 1500
     runs._answer_cache.clear()
 
 

@@ -2,7 +2,7 @@
 
 ## v0.16.1 on 7th of December, 2026
 
-- Fix the run list's answer cache growing with every answer path it had read. An answer that is gone is forgotten, and the least recently read answers are dropped beyond 1,024.
+- Fix the run list's answer cache growing with every answer path it had read. An answer that is gone is forgotten, and an answer no poll has read for ten minutes is dropped, so runs that are still polled stay cached however many there are.
 - Fix a run read reporting no answer when retention released `answer.json` just after its findings were read. The findings read are returned.
 
 ## v0.16.0 on 6th of December, 2026

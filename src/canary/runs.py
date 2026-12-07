@@ -17,7 +17,7 @@ import math
 import os
 import re
 import tempfile
-from collections import OrderedDict
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -588,11 +588,14 @@ class _AnswerCacheEntry:
     lock: Lock = field(default_factory=Lock)
     version: tuple | None = None
     metadata: AnswerMetadata = field(default_factory=AnswerMetadata)
+    read_at: float = 0.0
 
 
-ANSWER_CACHE_LIMIT = 1024
-_answer_cache: OrderedDict[Path, _AnswerCacheEntry] = OrderedDict()
+ANSWER_CACHE_IDLE_SECONDS = 600.0
+ANSWER_CACHE_PRUNE_SECONDS = 60.0
+_answer_cache: dict[Path, _AnswerCacheEntry] = {}
 _answer_cache_lock = Lock()
+_answer_cache_pruned = 0.0
 
 
 def _forget_answer(path: Path, entry: _AnswerCacheEntry) -> None:
@@ -603,16 +606,20 @@ def _forget_answer(path: Path, entry: _AnswerCacheEntry) -> None:
 
 def answer_metadata(bundle: Path) -> AnswerMetadata:
     """Share only derived fields across polls, with one decoder per changed answer. An answer that is gone is
-    forgotten, the least recently read answers are dropped past the cache limit, and an answer decoded just before
-    retention removes it is still returned."""
+    forgotten, an answer no poll has read for ANSWER_CACHE_IDLE_SECONDS is dropped, and an answer decoded just
+    before retention removes it is still returned."""
+    global _answer_cache_pruned
     path = (bundle / "answer.json").absolute()
+    now = time.monotonic()
     with _answer_cache_lock:
+        if now - _answer_cache_pruned >= ANSWER_CACHE_PRUNE_SECONDS:
+            for idle in [p for p, e in _answer_cache.items() if now - e.read_at >= ANSWER_CACHE_IDLE_SECONDS]:
+                del _answer_cache[idle]
+            _answer_cache_pruned = now
         entry = _answer_cache.get(path)
         if entry is None:
             entry = _answer_cache[path] = _AnswerCacheEntry()
-        _answer_cache.move_to_end(path)
-        while len(_answer_cache) > ANSWER_CACHE_LIMIT:
-            _answer_cache.popitem(last=False)
+        entry.read_at = now
 
     def version():
         stat = path.stat()
