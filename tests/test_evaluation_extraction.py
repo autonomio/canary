@@ -265,3 +265,19 @@ def test_standard_deviations_are_scored_for_a_run_that_records_them(frozen):
     assert extraction.score(folder, roots, [recorded])['fields']['standard_deviation']['missing'] == 1
     wrong = dict(recorded, groups=[dict(recorded['groups'][0], standard_deviation='1.3'), recorded['groups'][1]])
     assert extraction.score(folder, roots, [wrong])['fields']['standard_deviation']['wrong'] == 1
+
+
+def test_a_group_left_without_a_standard_deviation_is_missing_and_a_result_that_predates_them_is_not_compared(frozen):
+    folder, roots = frozen
+    mixed = result('SR2', 'pmc1', 'Pain score', [('Drug A', '3.45', '40'), ('Placebo', '4.10', '40')], unit='mm')
+    mixed['groups'][1]['standard_deviation'] = '2.0'
+    fields = extraction.score(folder, roots, [mixed])['fields']['standard_deviation']
+    assert (fields['agree'], fields['missing'], fields['reference_empty']) == (0, 1, 1)
+    assert fields['examples'][0]['outcome'] == 'missing' and fields['examples'][0]['reference'] == '1.2'
+    older = result('SR1', 'pmc1', 'mortality', [('Drug A', '5', '50'), ('placebo', '4', '50')])
+    predating = result('SR2', 'pmc1', 'Pain score', [('Drug A', '3.45', '40'), ('Placebo', '4.10', '40')], unit='mm')
+    scored = extraction.score(folder, roots, [older, predating, dict(mixed, id='SR9', papers=['pmc9'])])
+    assert scored['unevaluated']['standard_deviation'] == extraction.NOT_RECORDED['standard_deviation']
+    assert extraction._predating('standard_deviation', 'reason', {('standard_deviation', 'SR1'), ('standard_deviation', 'SR4')}, True) == (
+        '2 matched results were recorded before group standard deviations, so theirs are not compared.')
+    assert extraction._predating('standard_deviation', 'reason', {('standard_deviation', 'SR1')}, False) == 'reason'

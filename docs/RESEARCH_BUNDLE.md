@@ -515,10 +515,12 @@ with the same values are left out and named; reports of one study with different
 rerun. Fixed-effect analyses must report Q and I², random-effects analyses also τ². The export
 carries Canary's result as `reproduction`.
 
-When the synthesis pools a mean difference or a standardised mean difference, Canary also computes each input from its
-result's two groups, wherever both record a numeric mean, a positive standard deviation and a size of at least two: the
-mean difference with the standard error √(SD₁²/n₁ + SD₂²/n₂), or Hedges' g with the standard error
-√((n₁ + n₂)/(n₁n₂) + g²/(2(n₁ + n₂))). An input whose estimate, taken either way round, or whose standard error differs
+When the synthesis pools a mean difference (or difference in means) or a standardised mean difference, Canary also
+computes each input from its result's two groups, wherever both record a numeric mean, a positive standard deviation and
+a size of at least two: the mean difference with the standard error √(SD₁²/n₁ + SD₂²/n₂); Cohen's d, the difference over
+the pooled standard deviation; or Hedges' g, d corrected by 1 − 3/(4(n₁ + n₂) − 9), each with the standard error
+√((n₁ + n₂)/(n₁n₂) + effect²/(2(n₁ + n₂))). A synthesis naming Cohen's d or Hedges' g is checked against that one; a
+standardised mean difference that names neither stands if it matches either. An input whose estimate, taken either way round, or whose standard error differs
 from that is flagged as `statistics_input_differs_from_groups`, with the value recorded and the value computed.
 
 An analysis run outside Canary is imported for a synthesis with `POST /api/runs/{key}/analyses`

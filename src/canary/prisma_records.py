@@ -1,6 +1,7 @@
 """PRISMA checklist answers taken from what Canary itself records: its searches, roles, study table and syntheses."""
 from collections.abc import Sequence
-import re
+
+from . import effect_sizes
 
 from .methods import UNEVALUATED
 from .methods_automation import EARLIER_RESEARCH_LABELS, ROLES
@@ -437,15 +438,12 @@ def _result_name(result: dict) -> str:
     return ' · '.join(filter(None, [_text(result.get('id')) or 'Unnamed result', _text(result.get('study_id')), named]))
 
 
-CONTINUOUS = re.compile(r'\bmeans?\b|\b(?:S?MD|WMD)\b|standardi[sz]ed', re.IGNORECASE)
-
-
 def _group_statistics(index: int, result: dict) -> tuple[str, list[str], bool]:
     """A result's summary statistics for each group, the paths it cites and whether every group has what its outcome
     needs: a value and a size, and for a continuous outcome a standard deviation too."""
     found = _dict(result.get('outcome_result'))
     groups = _indexed(found.get('groups'))
-    continuous = bool(CONTINUOUS.search(_said(found.get('effect_measure')) or '')) or any(
+    continuous = effect_sizes.continuous(_said(found.get('effect_measure'))) or any(
         _said(_dict(g).get('standard_deviation')) for _, g in groups)
     needed = ('value', 'standard_deviation', 'denominator') if continuous else ('value', 'denominator')
     labels = {'value': 'mean' if continuous else 'value', 'standard_deviation': 'SD', 'denominator': 'n'}

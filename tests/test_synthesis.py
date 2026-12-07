@@ -310,13 +310,19 @@ def test_effect_sizes_from_group_statistics_match_reference_values():
     from canary import effect_sizes
     found = effect_sizes.computed(grouped('SR1', 'S1', [('G1', '12.3', '4.1', '40'), ('G2', '10.1', '3.9', '38')]))
     assert round(found['md']['estimate'], 4) == 2.2 and round(found['md']['standard_error'], 4) == 0.9058
-    assert round(found['smd']['estimate'], 4) == 0.5440 and round(found['smd']['standard_error'], 4) == 0.2307
+    assert round(found['hedges_g']['estimate'], 4) == 0.5440 and round(found['hedges_g']['standard_error'], 4) == 0.2307
+    assert round(found['cohens_d']['estimate'], 4) == 0.5495
     for groups in ([('G1', '12.3', None, '40'), ('G2', '10.1', '3.9', '38')], [('G1', '12.3', '0', '40'), ('G2', '10.1', '3.9', '38')],
                    [('G1', '12.3', '4.1', '1'), ('G2', '10.1', '3.9', '38')], [('G1', '12.3 (4.1)', '4.1', '40'), ('G2', '10.1', '3.9', '38')],
                    [('G1', '12.3', '4.1', '40')], [('G1', '1', '1', '9')] * 3):
         assert effect_sizes.computed(grouped('SR1', 'S1', groups)) is None
-    assert [effect_sizes.measure(text) for text in ('Mean difference', 'MD (95% CI)', 'Standardised mean difference',
-                                                    "Hedges' g", 'SMD', 'Risk ratio', None)] == ['md', 'md', 'smd', 'smd', 'smd', None, None]
+    assert [effect_sizes.measure(text) for text in (
+        'Mean difference', 'MD (95% CI)', 'Difference in means', 'Standardised mean difference', "Hedges' g", "Cohen's d",
+        'SMD', 'Risk ratio', 'Geometric mean ratio', 'Ratio of means', 'Standardised mortality ratio', 'Median difference',
+        None)] == ['md', 'md', 'md', 'smd', 'hedges_g', 'cohens_d', 'smd', 'ratio', 'ratio', 'ratio', 'ratio', None, None]
+    assert [effect_sizes.continuous(text) for text in ("Hedges' g", "Cohen's d", 'Means', 'Geometric mean ratio',
+                                                       'Mean ratio', 'Median', 'Median difference', 'Risk ratio')] == [
+        True, True, True, False, False, False, False, False]
 
 
 def test_a_pooled_input_that_differs_from_its_groups_is_flagged_either_way_round():
@@ -338,3 +344,21 @@ def test_a_pooled_input_that_differs_from_its_groups_is_flagged_either_way_round
     record = statistical(inputs=[{'study_result_id': 'SR1', 'estimate': 9, 'standard_error': 9},
                                  {'study_result_id': 'SR2', 'estimate': 1.0, 'standard_error': 0.77}])
     assert not [i for i in synthesis.issues([record], missing_sd, CLAIMS, VERSIONS) if i['kind'] == 'statistics_input_differs_from_groups']
+
+
+def test_each_standardised_measure_is_checked_by_its_own_formula_and_a_difference_in_means_is_a_mean_difference():
+    results = [grouped('SR1', 'S1', [('G1', '10', '2', '10'), ('G2', '8', '2', '10')]),
+               grouped('SR2', 'S2', [('G1', '12.3', '4.1', '40'), ('G2', '10.1', '3.9', '38')])]
+
+    def flagged(measure, estimate, error, second=(2.2, 0.91)):
+        record = statistical(inputs=[{'study_result_id': 'SR1', 'estimate': estimate, 'standard_error': error},
+                                     {'study_result_id': 'SR2', 'estimate': second[0], 'standard_error': second[1]}])
+        return [(i['study_result_id'], i['field'], i['computed'], i['formula'])
+                for i in synthesis.issues([dict(record, effect_measure=measure)], results, CLAIMS, VERSIONS)
+                if i['kind'] == 'statistics_input_differs_from_groups']
+    assert flagged("Cohen's d", 1.0, 0.4743, second=(0.5495, 0.2317)) == []
+    assert flagged("Hedges' g", 1.0, 0.4743, second=(0.544, 0.2307)) == [('SR1', 'estimate', 0.9577, 'hedges_g')]
+    assert flagged('Standardised mean difference', 1.0, 0.4743, second=(0.544, 0.2307)) == []
+    assert flagged('Standardised mean difference', 3.0, 0.4743, second=(0.544, 0.2307)) == [('SR1', 'estimate', 0.9577, 'hedges_g')]
+    assert flagged('Difference in means', 99, 1, second=(2.2, 0.91)) == [('SR1', 'estimate', 2.0, 'md'), ('SR1', 'standard_error', 0.8944, 'md')]
+    assert flagged('Ratio of means', 99, 1) == []

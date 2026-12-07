@@ -708,3 +708,18 @@ def test_19_1_gives_each_group_s_statistics_and_a_continuous_result_needs_its_st
     element = next(i for i in found['items'] if i['id'] == '19')['elements'][0]
     assert element['status'] == 'partial'
     assert not [link for link in found['links']['unresolved'] if link['item'] == '19' and link['element'] == 1]
+
+
+def test_19_1_reads_a_ratio_s_groups_as_values_and_needs_standard_deviations_for_a_standardised_difference():
+    def measured(identifier, measure):
+        found = result(identifier, 'S1', 'MD 1')
+        groups = [{'group_id': name, 'value': reported('10'), 'denominator': reported('20'), 'standard_deviation': None}
+                  for name in ('G1', 'G2')]
+        return dict(found, outcome_result=dict(found['outcome_result'], effect_measure=reported(measure), groups=groups))
+    for measure in ('Geometric mean ratio', 'Mean ratio', 'Ratio of means', 'Standardised mortality ratio', 'Median difference'):
+        status, [passage] = prisma_records.studies_and_results({'answer': {'study_results': [measured('R1', measure)]}})['19:1']
+        assert (status, passage['text']) == ('complete', 'R1 · S1 · Recall: G1 value 10, n 20; G2 value 10, n 20.'), measure
+    for measure in ("Hedges' g", "Cohen's d", 'Difference in means'):
+        status, [passage] = prisma_records.studies_and_results({'answer': {'study_results': [measured('R1', measure)]}})['19:1']
+        assert (status, passage['text']) == ('missing', 'R1 · S1 · Recall: G1 mean 10, n 20, SD not recorded; '
+                                                        'G2 mean 10, n 20, SD not recorded.'), measure

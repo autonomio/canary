@@ -110,7 +110,7 @@ def _statistical(synthesis, results, owner):
     found.extend({'kind': 'invalid_statistics_input', **owner, 'study_result_id': entry.get('study_result_id')} for entry in entries
                  if not _valid(entry))
     measure = effect_sizes.measure(synthesis.get('effect_measure'))
-    if measure:
+    if measure in effect_sizes.CANDIDATES:
         for entry in entries:
             result = results.get(entry.get('study_result_id')) if _valid(entry) else None
             if isinstance(result, dict):
