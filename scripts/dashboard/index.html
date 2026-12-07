@@ -3731,7 +3731,8 @@
           const said = value("interpretation");
           discussion = {interpretation: said ? {text: said, other_evidence: proposal?.interpretation?.other_evidence || [], ...cites(proposal?.interpretation)} : null,
             limitations: limits,
-            implications: {practice: value("practice"), policy: value("policy"), research: value("research"), ...cites(proposal?.implications)},
+            implications: {practice: value("practice"), policy: value("policy"), research: value("research"),
+              ...(value("practice") || value("policy") || value("research") ? cites(proposal?.implications) : {})},
             resolution: null};
           if (!said && !limits.length && !discussion.implications.practice && !discussion.implications.policy && !discussion.implications.research) {
             status.textContent = "Write at least one part of the discussion."; return null;

@@ -114,7 +114,8 @@ def proposal(response: dict) -> dict:
                               'evidence': [], 'cites': list(dict.fromkeys(row['cites']))}
                              for row in response['limitations']],
              'implications': {**{name: _text(implications.get(name)) for name in ('practice', 'policy', 'research')},
-                              'cites': list(dict.fromkeys(implications['cites']))},
+                              'cites': list(dict.fromkeys(implications['cites']))
+                              if any(_text(implications.get(name)) for name in ('practice', 'policy', 'research')) else []},
              'resolution': None}
     cited = list(dict.fromkeys([*found['interpretation']['cites'], *(c for row in found['limitations'] for c in row['cites']),
                                 *found['implications']['cites']]))

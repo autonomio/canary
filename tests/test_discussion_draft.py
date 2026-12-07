@@ -409,3 +409,28 @@ def test_accepting_a_draft_after_its_ratings_changed_flags_the_discussion(drafti
     assert rated['look_again'] == [f'The discussion was recorded before this changed: The certainty rating Y1 was recorded '
                                    f'after the discussion draft was written (entry {changed[:12]}).']
     assert checklist(client)['abstract-10:1']['status'] == 'partial'
+
+
+def test_implications_that_state_nothing_cite_nothing(tmp_path):
+    from test_certainty import entry, graph
+    from test_coverage_evidence_ui import run_dashboard
+    from canary import certainty
+    silent = reply(['/answer/claims/0'])
+    silent['implications'] = {'practice': None, 'policy': ' ', 'research': None, 'cites': ['/answer/claims/9']}
+    decision = discussion_draft.proposal(silent)
+    assert decision['discussion']['implications']['cites'] == [] and '/answer/claims/9' not in decision['evidence']
+    drafted_reply = reply(['/answer/claims/0'])
+    drafted_reply['implications']['cites'] = ['/answer/claims/9']
+    entries = [entry('p1', discussion_draft.proposal(drafted_reply))]
+    rated = certainty.review(graph(), entries)
+    rated['discussion'] = discussion.review(entries, rated, {'studies': []}, {}, None)
+    run_dashboard(tmp_path, graph(binding_issues=[], studies=[]), 'S.selected="k";S.certainty.k=' + json.dumps(rated) + r''';
+global.localStorage={getItem:()=>null,setItem(){}};
+const field=v=>({value:v,focus(){}});
+const form={dataset:{mode:"edit",entry:"p1"}, elements:{name:field("A. Lee"), role:field("author"), interpretation:field("Kept."),
+  practice:field(""), policy:field(" "), research:field("")}, querySelector:()=>({textContent:""}), querySelectorAll:()=>[]};
+const edited=discussionDecision(form,"k");
+assert.deepEqual(edited.decision.discussion.implications, {practice:null, policy:null, research:null});
+assert.ok(!edited.decision.evidence.includes("/answer/claims/9"));
+assert.deepEqual(edited.decision.evidence, ["/answer/claims/0"]);
+''')
