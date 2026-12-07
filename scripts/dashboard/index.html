@@ -4835,6 +4835,7 @@
           try {
             const parsed = JSON.parse(await file.text());
             const body = reviewRequest(parsed, expected);
+            if (body && typeof body === "object" && !Array.isArray(body) && body.interface === undefined) body.interface = "file_import";
             await api(current, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
             if (current === path && dialog.open) await load();
           } catch (error) {
@@ -4869,7 +4870,7 @@
           outcome.textContent = "";
           try {
             await api(current, {method: "POST", headers: {"Content-Type": "application/json"},
-              body: JSON.stringify(reviewRequest({decision}, expected))});
+              body: JSON.stringify(reviewRequest({decision, interface: "dashboard"}, expected))});
             statement.value = places.value = "";
             outcome.textContent = "Disclosure recorded.";
             if (current === path && dialog.open) await load();

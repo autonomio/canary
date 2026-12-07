@@ -3,7 +3,7 @@ from copy import deepcopy
 import types
 import typing
 
-from . import assessments, certainty, coverage_protocol as protocol, methods, missing_results, prisma, prisma_questions, review_decisions
+from . import assessments, certainty, coverage_protocol as protocol, methods, missing_results, prisma, prisma_questions, review_decisions, review_history
 from .claim_freshness import schema as freshness_schema
 from .codex_auth import AuthStatus, AuthUsage, Login
 from .research_spec import CompiledResearch
@@ -472,23 +472,26 @@ def schemas():
             'request_id':{'type':'string','minLength':1,'maxLength':96,'pattern':r'^[^\s:]+$'},
             'expected_last_entry':dict(S,minLength=1),
             'by':obj({'name':dict(S,pattern=r'\S'),'role':dict(S,pattern=r'\S')},['name','role']),
+            'interface':{'enum':list(prisma_questions.INTERFACES)},
             'answers':dict(arr(dict(obj({'element':dict(S,pattern=r'^[a-z0-9-]+:[0-9]+$'),
                                          'question':{'enum':list(prisma_questions.SHARED)},
                                          'judgement':{'enum':['reported','partial','not_used']},
                                          'text':dict(S,pattern=r'\S'),'evidence':dict(arr(dict(S,pattern=r'\S')),minItems=1),
                                          'replaces':nullable(S)},['judgement','text']),
                                     oneOf=[{'required':['element']},{'required':['question']}])),minItems=1,maxItems=200)},
-            ['request_id','expected_last_entry','by','answers']),
+            ['request_id','expected_last_entry','by','answers','interface']),
         'ReviewDecision':review_decisions.schema(),
         'ReviewAssessments':assessments.response_schema(),
         'ReviewCertainty':certainty.response_schema(),
         'ReviewMissingResults':missing_results.response_schema(),
-        'ReviewEntry':obj({'id':S,'previous':S,'subject_id':S,'request_id':S,'replaces':nullable(S),'recorded_at':S,'decision':ref('ReviewDecision')},
+        'ReviewEntry':obj({'id':S,'previous':S,'subject_id':S,'request_id':S,'replaces':nullable(S),'recorded_at':S,
+                           'interface':{'enum':list(review_history.INTERFACES)},'decision':ref('ReviewDecision')},
                           ['id','previous','replaces','recorded_at','decision']),
         'ReviewEdition':obj({'version':I,'bundle_id':S,'base_sha256':nullable(S),'last_entry':S,
                              'entries':arr(ref('ReviewEntry'))}, ['version','bundle_id','base_sha256','last_entry','entries']),
         'ReviewReceipt':obj({'last_entry':S}, ['last_entry']),
         'ReviewDecisionRequest':obj({'decision':ref('ReviewDecision'),'replaces':nullable(S),
+            'interface':{'enum':list(review_history.INTERFACES),'description':'The interface the decision came through'},
             'request_id':{'type':'string','minLength':1,'maxLength':128,'not':{'pattern':r'\s'}},'expected_last_entry':dict(S,minLength=1)},
             ['decision','request_id','expected_last_entry']),
         'ReadSourceRequest':obj({'reference_id':S,'match':nullable(S),'page':nullable(dict(I,minimum=1)),

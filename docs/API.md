@@ -531,6 +531,12 @@ becomes a `prisma:ITEM:N` review decision decided by that person; without `evide
 answer with its entries or the reason it was not recorded. An invalid answer is reported and the others
 are saved. A stale `expected_last_entry` returns 409 and saves nothing, and resending the same request
 returns the same receipt. Change an answer by naming its entry in `replaces`; the original stays readable.
+Send `interface` as `dashboard`, `cli` or `mcp`: the interface the answers came through, kept with each
+entry. `POST /api/runs/{key}/review-decisions` takes an optional `interface` too, and `canary decisions
+KEY --submit FILE` and the dashboard's JSON import send `file_import`; the MCP server sends `mcp` itself,
+so its tools do not ask for it. Each author passage in the checklist names its person (`by`) and
+`interface`, `not_recorded` for a decision recorded before interfaces were kept, and the HTML report
+names both beside each recorded decision.
 
 To answer a shared question once, send `question` (`contact`, `translation`, `thresholds` or `tools`)
 instead of `element`. Canary records the statement as a `prisma-question:NAME` decision, then a decision

@@ -27,6 +27,7 @@ SHARED = {
 ANSWERED = ('reported', 'partial')
 NOT_USED = 'not_used'
 STATEMENT = 'Author statement'
+INTERFACES = ('dashboard', 'cli', 'mcp')
 Label = Literal['Author', 'Canary record', 'Software proposal']
 
 
@@ -38,6 +39,7 @@ class Answer(TypedDict):
     entry: str | None
     by: str | None
     recorded_at: str | None
+    interface: str | None
 
 
 class Prefill(TypedDict):
@@ -123,7 +125,8 @@ def _proposals(entries: list[dict]) -> dict[str, list[Answer]]:
                 continue
             found.setdefault(subject.removeprefix('prisma:'), []).append(Answer(
                 label='Software proposal', text=decision['reason'], evidence=list(decision['evidence']),
-                judgement=decision['judgement'], entry=row['id'], by=_named(decision), recorded_at=row.get('recorded_at')))
+                judgement=decision['judgement'], entry=row['id'], by=_named(decision), recorded_at=row.get('recorded_at'),
+                interface=row.get('interface')))
     return found
 
 
@@ -201,10 +204,11 @@ def collect(report: prisma.Report, entries: list[dict], view: dict | None = None
                     decision = row.get('decision') or {}
                     answers.append(Answer(label='Author', text=passage['text'], evidence=passage['evidence'][1:],
                                           judgement=decision.get('judgement'), entry=passage['evidence'][0],
-                                          by=_named(decision), recorded_at=row.get('recorded_at')))
+                                          by=_named(decision), recorded_at=row.get('recorded_at'),
+                                          interface=row.get('interface')))
                 else:
                     answers.append(Answer(label='Canary record', text=passage['text'], evidence=passage['evidence'],
-                                          judgement=None, entry=None, by=None, recorded_at=None))
+                                          judgement=None, entry=None, by=None, recorded_at=None, interface=None))
             questions.append(Question(element=key, item=item['id'], title=item['title'], reader_question=item['reader_question'],
                                       requirement=element['requirement'], status=element['status'], conditional=conditional(key),
                                       judgements=judgements(key), shared=SHARED_BY_ELEMENT.get(key),
@@ -326,15 +330,17 @@ def record(workspace, body: object, *, store=None) -> Receipt:
     answers each of its elements, citing that statement. An answer that cannot be recorded is reported and the others
     are saved."""
     from . import review_history
-    if not isinstance(body, dict) or set(body) != {'request_id', 'expected_last_entry', 'by', 'answers'}:
-        raise ValueError('Expected a request ID, the last entry, the person answering and their answers')
+    if not isinstance(body, dict) or set(body) != {'request_id', 'expected_last_entry', 'by', 'answers', 'interface'}:
+        raise ValueError('Expected a request ID, the last entry, the person answering, their answers and the interface')
+    if body['interface'] not in INTERFACES:
+        raise ValueError(f"Expected the interface as one of {', '.join(INTERFACES)}")
     person = _person(body['by'])
     answers = body['answers']
     if not isinstance(answers, list) or not 1 <= len(answers) <= 200:
         raise ValueError('Expected between 1 and 200 answers')
     results: list[Result] = []
     with review_history.batch(workspace, request_id=body['request_id'], expected_last_entry=body['expected_last_entry'],
-                              store=store) as batch:
+                              store=store, interface=body['interface']) as batch:
         entries = batch.entries()
         for index, answer in enumerate(answers):
             shape = answer if isinstance(answer, dict) else {}

@@ -1789,7 +1789,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, record, headers={'Cache-Control': 'no-store'})
             else:
                 fields = {'request_id', 'expected_last_entry', 'decision'}
-                if not fields <= body.keys() or body.keys() - fields - {'replaces'}:
+                if not fields <= body.keys() or body.keys() - fields - {'replaces', 'interface'}:
                     raise ValueError('Expected a request ID, last entry and recorded decision')
                 last_entry = review_history.append(workspace, store=store, **body)
                 self._send(200, {'last_entry': last_entry})

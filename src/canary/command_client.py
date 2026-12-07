@@ -54,6 +54,8 @@ def run(args, port):
                 path = '/api/runs/' + quote(args.key, safe='') + '/review-decisions'
                 if args.submit:
                     body = json.loads(Path(args.submit).read_text(encoding='utf-8'))
+                    if isinstance(body, dict):
+                        body.setdefault('interface', 'file_import')
                     value = request(client, 'POST', path, json=body)
                 else:
                     value = request(client, 'GET', path, params={'last_entry':args.edition} if args.edition else None)

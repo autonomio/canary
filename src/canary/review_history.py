@@ -329,7 +329,7 @@ def _correction_subject(db: sqlite3.Connection, subjects: dict[str, tuple[str, s
 
 
 def _record(db: sqlite3.Connection, bundle_id: str, checksum: str | None, decision: Record, *,
-            request_id: str, expected_last_entry: str, replaces: str | None) -> str:
+            request_id: str, expected_last_entry: str, replaces: str | None, interface: str | None = None) -> str:
     previous = _header(db, bundle_id, checksum)
     subjects: dict[str, tuple[str, str]] = {}
     _verify_entries(db, bundle_id, subjects=subjects if replaces is not None or 'subject_id' in decision else None)
@@ -346,6 +346,8 @@ def _record(db: sqlite3.Connection, bundle_id: str, checksum: str | None, decisi
         raise ReviewConflict('A newer review edition exists. Read it before submitting this decision.')
     entry = dict(previous=previous, request_id=request_id, replaces=replaces,
                  recorded_at=datetime.now(timezone.utc).isoformat(), decision=decision)
+    if interface is not None:
+        entry['interface'] = interface
     if replaces is not None:
         entry['subject_id'] = _correction_subject(db, subjects, replaces, decision)
     elif 'subject_id' in decision:
@@ -362,10 +364,21 @@ def _record(db: sqlite3.Connection, bundle_id: str, checksum: str | None, decisi
     return identifier
 
 
+INTERFACES = ('dashboard', 'cli', 'mcp', 'file_import')
+
+
+def _interface(value: object) -> str | None:
+    if value is not None and value not in INTERFACES:
+        raise ValueError(f"Expected the interface as one of {', '.join(INTERFACES)}")
+    return value if isinstance(value, str) else None
+
+
 def append(workspace: str | Path, decision: Record, *, request_id: str, expected_last_entry: str,
-           replaces: str | None = None, store: Path | None = None) -> str:
-    """Record a decision and return the same entry ID when a client retries it."""
+           replaces: str | None = None, store: Path | None = None, interface: str | None = None) -> str:
+    """Record a decision and return the same entry ID when a client retries it. The interface it came through, when
+    given, is kept with the entry."""
     review_decisions.validate(decision)
+    interface = _interface(interface)
     if not isinstance(request_id, str) or not re.fullmatch(r'\S{1,128}', request_id):
         raise ValueError('Expected a request ID of 1 to 128 non-whitespace characters')
     if not isinstance(expected_last_entry, str) or not expected_last_entry:
@@ -376,7 +389,7 @@ def append(workspace: str | Path, decision: Record, *, request_id: str, expected
         raise ValueError('A modified decision must name the entry it replaces')
     with _writing(workspace, store) as (db, bundle_id, checksum):
         return _record(db, bundle_id, checksum, decision, request_id=request_id,
-                       expected_last_entry=expected_last_entry, replaces=replaces)
+                       expected_last_entry=expected_last_entry, replaces=replaces, interface=interface)
 
 
 @contextmanager
@@ -407,9 +420,10 @@ def _writing(workspace: str | Path, store: Path | None) -> Iterator[tuple[sqlite
 class Batch:
     """Decisions recorded one after another in a single edition change, each with its own outcome."""
 
-    def __init__(self, db: sqlite3.Connection, bundle_id: str, checksum: str | None, last_entry: str, request_id: str):
+    def __init__(self, db: sqlite3.Connection, bundle_id: str, checksum: str | None, last_entry: str, request_id: str,
+                 interface: str | None):
         self._db, self._bundle_id, self._checksum = db, bundle_id, checksum
-        self.last_entry, self._request_id, self._count = last_entry, request_id, 0
+        self.last_entry, self._request_id, self._count, self._interface = last_entry, request_id, 0, interface
 
     def record(self, decision: Record, *, replaces: str | None = None) -> str:
         """Record one decision after the batch's last entry; a decision that cannot be recorded changes nothing."""
@@ -419,7 +433,7 @@ class Batch:
         if decision['status'] == 'modified' and replaces is None:
             raise ValueError('A modified decision must name the entry it replaces')
         identifier = _record(self._db, self._bundle_id, self._checksum, decision, request_id=request_id,
-                             expected_last_entry=self.last_entry, replaces=replaces)
+                             expected_last_entry=self.last_entry, replaces=replaces, interface=self._interface)
         self.last_entry = identifier
         return identifier
 
@@ -445,13 +459,15 @@ class Batch:
 
 
 @contextmanager
-def batch(workspace: str | Path, *, request_id: str, expected_last_entry: str, store: Path | None = None) -> Iterator[Batch]:
+def batch(workspace: str | Path, *, request_id: str, expected_last_entry: str, store: Path | None = None,
+          interface: str | None = None) -> Iterator[Batch]:
     """Record several decisions in one transaction. A stale edition is refused before anything is recorded, and a
     retried batch returns the entries it saved the first time."""
     if not isinstance(request_id, str) or not re.fullmatch(r'[^\s:]{1,96}', request_id):
         raise ValueError('Expected a request ID of 1 to 96 characters without spaces or colons')
     if not isinstance(expected_last_entry, str) or not expected_last_entry:
         raise ValueError('Expected the last entry of the edition being amended')
+    interface = _interface(interface)
     with _writing(workspace, store) as (db, bundle_id, checksum):
         previous = _header(db, bundle_id, checksum)
         prefix = request_id + ':'
@@ -459,7 +475,7 @@ def batch(workspace: str | Path, *, request_id: str, expected_last_entry: str, s
                              (len(prefix), prefix)).fetchone()
         if expected_last_entry != previous and not retried:
             raise ReviewConflict('A newer review edition exists. Read it before submitting these answers.')
-        yield Batch(db, bundle_id, checksum, expected_last_entry, request_id)
+        yield Batch(db, bundle_id, checksum, expected_last_entry, request_id, interface)
 
 
 def _methods(db: sqlite3.Connection, bundle_id: str) -> Record | None:

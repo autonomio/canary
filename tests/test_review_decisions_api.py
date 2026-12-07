@@ -91,6 +91,8 @@ def test_review_decisions_share_the_http_contract_across_clients(tmp_path, monke
     assert cli.main(['decisions', key, '--submit', str(path)]) == 0
     correction = client.get(route, params=json.loads(capsys.readouterr().out)).json()
     assert correction['entries'][-1]['replaces'] == edition['last_entry']
+    assert correction['entries'][-1]['interface'] == 'file_import' and 'interface' not in correction['entries'][0]
+    assert 'interface' not in write['tool'].inputSchema['properties']
     assert cli.main(['decisions', key, '--edition', edition['last_entry']]) == 0
     assert json.loads(capsys.readouterr().out)['entries'] == edition['entries']
     workspace.rename(tmp_path / 'moved-review')
