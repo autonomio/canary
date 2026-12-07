@@ -575,3 +575,24 @@ def test_older_request_logs_and_audit_records_download_as_sealed(api, tmp_path):
                 assert direct.status_code == 200
                 assert direct.content == archive.read(entry['path']) == (workspace / entry['path']).read_bytes()
                 assert hashlib.sha256(direct.content).hexdigest() == entry['sha256']
+
+
+def test_the_stop_signal_waits_while_the_worker_writes_the_cancellation_it_already_saw(monkeypatch):
+    import signal
+    from canary import processes, research_bundle as runner
+    restored = []
+    monkeypatch.setattr(signal, 'signal', lambda signum, handler: restored.append((signum, handler)))
+    with processes.shielded():
+        with processes.shielded():
+            assert runner.cancel(signal.SIGTERM, None) is None
+        assert processes.is_shielded() and runner.cancel(signal.SIGTERM, None) is None
+    assert not processes.is_shielded() and restored == []
+    monkeypatch.setattr(runner, '_finalizing', True)
+    assert runner.cancel(signal.SIGTERM, None) is None
+    monkeypatch.setattr(runner, '_finalizing', False)
+    with pytest.raises(processes.RunCancelled):
+        runner.cancel(signal.SIGTERM, None)
+    assert restored == [(signal.SIGTERM, signal.SIG_IGN)]
+    with pytest.raises(RuntimeError), processes.shielded():
+        raise RuntimeError('a failed write still ends the shield')
+    assert not processes.is_shielded()

@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import uuid
 
 from . import audit_validation, corrections, coverage_protocol as protocol, finalization, jsonl
+from .processes import shielded
 
 # The research's coverage bookkeeping. No claim, evidence record, source or count reads it, and a correction has no
 # typed field for it. A session that changes it, as the research thread a correction continues was told to keep it,
@@ -593,11 +594,12 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
             # Keep the last audited subject. The interrupted proposal is still in the round history.
             payload, audit, withdrawn = audited_state()
         if isinstance(error, engine.RunCancelled) or engine.cancellation_requested():
-            final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped,
-                                         premise_audits=premise_audits)
-            if continuation:
-                final['verification']['continued_from'] = continuation
-            engine.write(workspace/'payload.json', final)
+            with shielded():
+                final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped,
+                                             premise_audits=premise_audits)
+                if continuation:
+                    final['verification']['continued_from'] = continuation
+                engine.write(workspace/'payload.json', final)
             raise
     # Review only claims that would otherwise be excluded solely because a premise is unavailable.
     # A rejected dependent can expose the next set of premises to review.
@@ -650,11 +652,12 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
             manifest.update(verification_failure=failure)
             if not cancelled:
                 break
-            final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped,
-                                         premise_audits=premise_audits)
-            if continuation:
-                final['verification']['continued_from'] = continuation
-            engine.write(workspace/'payload.json', final)
+            with shielded():
+                final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped,
+                                             premise_audits=premise_audits)
+                if continuation:
+                    final['verification']['continued_from'] = continuation
+                engine.write(workspace/'payload.json', final)
             raise engine.RunCancelled(failure) from error
         if error or not isinstance(raw, dict):
             problem = type(error).__name__ + ': ' + str(error) if error else 'No structured premise audit reply was received'

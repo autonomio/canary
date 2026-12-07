@@ -519,15 +519,21 @@ def resume_finalization(staged, workspace):
     finish_bundle(staged, workspace)
 
 
+def cancel(signum, frame):
+    """Stop the worker on the service's stop signal, unless it is sealing the bundle or already writing the result of
+    the cancellation it saw."""
+    import signal
+    from .processes import RunCancelled, is_shielded
+    if _finalizing or is_shielded():
+        return
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise RunCancelled('Research cancelled by the service')
+
+
 if __name__ == '__main__':
     import sys
     import signal
-    from .processes import RunCancelled, finalization_marker
-    def cancel(signum, frame):
-        if _finalizing:
-            return
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        raise RunCancelled('Research cancelled by the service')
+    from .processes import finalization_marker
     signal.signal(signal.SIGTERM, cancel)
     if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != '--resume-finalization'):
         raise SystemExit('Usage: python -m canary.research_bundle STAGED_SPEC WORKSPACE [--resume-finalization]')
