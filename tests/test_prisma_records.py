@@ -130,7 +130,7 @@ def lead(found):
 
 def test_only_a_person_s_screening_decision_makes_the_model_screen_alongside_people():
     _, found = answered({}, automated(roles(screened=False)), [decided('e1', 'person')])
-    assert found['8:1']['status'] == 'complete'
+    assert found['8:1']['status'] == 'partial'
     assert 'Screening · W1: ' in found['8:1']['passages'][0]['text']
     assert lead(found) == 'A language model screened alongside people, whose decisions 8:1 lists'
     for history in ([decided('e1', 'software')], [decided('e1', 'person', status='proposed')], []):
@@ -482,3 +482,24 @@ def test_the_pilot_review_names_rob_2_in_the_abstract_and_its_informal_missing_r
     assert method['passages'][0]['text'].endswith('for 6 of the 6 included studies.')
     tool = items['14']['elements'][1]
     assert tool['status'] == 'inapplicable' and tool['passages'][0]['text'].startswith('No existing tool was used: GRADE publication-bias domain')
+
+
+def test_an_element_whose_record_is_absent_stays_missing_and_names_the_record():
+    found = prisma_records.answers({}, {})
+    assert found['13a:1'] == ('missing', [{'text': 'The saved review records no synthesis.', 'evidence': [], 'supplier': 'run'}])
+    assert found['16a:1'][1][0]['text'] == 'The methods appendix records no record flow.'
+    assert found['8:1'][1][0]['text'] == 'The methods appendix records no reviewer role for screening.'
+    assert {key for key, (status, _) in found.items()} >= {'12:1', '17:1', '19:2', '19:4', '19:5', '20a:2', '20b:6', '16b:1', '9:1'}
+    assert all(status == 'missing' for key, (status, _) in found.items() if key != '6:1') and '13d:1' not in found and '20b:2' not in found
+    without = prisma_records.answers({}, None)
+    assert '16a:1' not in without and '8:1' not in without and without['17:1'][0] == 'missing'
+
+
+def test_screening_without_a_disagreement_record_and_extraction_by_people_alone_are_partial():
+    extraction = [{'label': 'Data extraction', 'text': 'No data extraction was recorded.'},
+                  {'label': 'Data extraction · R1', 'text': 'A. Lee extracted R1.'}]
+    appendix = automated(roles()[:3] + extraction)
+    found = prisma_records.selection(appendix)
+    assert found['8:1'][0] == 'partial' and found['9:1'][0] == 'partial'
+    appendix['flow'] = {'screening': {'disagreeing': 0, 'excluded_by': {}}}
+    assert prisma_records.selection(appendix)['8:1'][0] == 'complete'

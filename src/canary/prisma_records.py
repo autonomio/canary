@@ -134,12 +134,13 @@ def selection(appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answ
             lines.append(f'Records whose current screening decisions disagree: {disagreeing}. '
                          'A record with disagreeing decisions has no final decision until one is resolved.')
             evidence.append('/methods/flow/screening/disagreeing')
-        status = ('complete' if all(_recorded(found) for found in screening) else
+        status = ('complete' if all(_recorded(found) for found in screening) and type(disagreeing) is int else
                   'partial' if any(_recorded(found) for found in shown) else 'missing')
         answers['8:1'] = (status, [_passage('\n'.join(lines), *evidence)])
     extraction = [found for found in [_step(roles, 'Data extraction')] if found is not None] + _history(roles, 'Data extraction')
     if extraction:
-        answers['9:1'] = ('complete' if any(_recorded(found) for found in extraction) else 'missing',
+        answers['9:1'] = ('complete' if _recorded(_step(roles, 'Data extraction')) else
+                          'partial' if any(_recorded(found) for found in extraction) else 'missing',
                           [_passage('\n'.join(f"{entry['label']}: {entry['text']}" for _, entry in extraction),
                                     *(path for path, _ in extraction))])
     research = next((found for found in _entries(appendix, 'Automation and checks')
@@ -547,8 +548,26 @@ def synthesis_results(view: dict) -> dict[str, Answer]:
     return answers
 
 
+NO_SYNTHESIS = 'The saved review records no synthesis.'
+NO_RESULT = 'The saved review records no study result.'
+ABSENT = {'10b:1': (False, 'The saved review records no study table and its protocol names no other variables.'),
+          '12:1': (False, 'The saved review records no outcome definition and no synthesis.'),
+          '13a:1': (False, NO_SYNTHESIS), '13b:1': (False, NO_SYNTHESIS), '13c:1': (False, NO_SYNTHESIS),
+          '13d:11': (False, NO_SYNTHESIS), '20a:1': (False, NO_SYNTHESIS), '20a:2': (False, NO_SYNTHESIS),
+          '20b:6': (False, NO_SYNTHESIS), '17:1': (False, 'The saved review records no included study.'),
+          '19:2': (False, NO_RESULT), '19:4': (False, NO_RESULT), '19:5': (False, NO_RESULT),
+          '8:1': (True, 'The methods appendix records no reviewer role for screening.'),
+          '9:1': (True, 'The methods appendix records no reviewer role for data extraction.'),
+          '16a:1': (True, 'The methods appendix records no record flow.'),
+          '16b:1': (True, 'The methods appendix records no full-text review.')}
+
+
 def answers(view: dict, appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
-    """Every checklist answer Canary can give from its own records and the review's decision history."""
-    return {**searches(view, appendix), **selection(appendix, entries), **variables(view), **effect_measures(view),
-            **synthesis_methods(view), **record_flow(appendix),
-            **studies_and_results(view), **synthesis_results(view)}
+    """Every checklist answer Canary can give from its own records and the review's decision history. An element that
+    is not conditional and whose record is absent stays missing and names the absent record."""
+    found = {**searches(view, appendix), **selection(appendix, entries), **variables(view), **effect_measures(view),
+             **synthesis_methods(view), **record_flow(appendix), **studies_and_results(view), **synthesis_results(view)}
+    for key, (from_appendix, absent) in ABSENT.items():
+        if key not in found and (appendix is not None or not from_appendix):
+            found[key] = ('missing', [_passage(absent)])
+    return found
