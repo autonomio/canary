@@ -384,13 +384,17 @@ def test_a_shared_correction_replaces_each_element_answer_s_latest_correction(tm
                                         'interface': 'dashboard', 'answers': answers}).json()
     first = post('a', 'initial', 'A. Lee', [{'question': 'translation', 'judgement': 'reported', 'text': 'DeepL for every table.'},
                                             {'question': 'tools', 'judgement': 'not_used', 'text': 'RoB 2 as published.'}])
-    translation, _, element_93 = first['results'][0]['entries']
+    translation, element_83, _ = first['results'][0]['entries']
     tools = first['results'][1]['entries']
     alone = post('b', first['last_entry'], 'A. Lee', [
-        {'element': '8:3', 'judgement': 'reported', 'replaces': element_93, 'text': 'A native speaker translated every table.'}])
+        {'element': '8:3', 'judgement': 'reported', 'replaces': element_83, 'text': 'A native speaker translated every table.'}])
+    assert alone['saved'] == 1, alone
+    assert [p['text'] for p in checklist(client)['8:3']['passages'] if p['supplier'] == 'author'] == [
+        'A native speaker translated every table.']
     other = post('c', alone['last_entry'], 'B. Ortiz', [
         {'element': '11:5', 'judgement': 'reported', 'replaces': tools[1], 'text': 'We adapted the extraction form.'},
         {'element': '14:4', 'judgement': 'reported', 'text': 'A new tool, in Supplement S4.'}])
+    assert other['saved'] == 2, other
     corrected = post('d', other['last_entry'], 'A. Lee', [
         {'question': 'translation', 'judgement': 'reported', 'replaces': translation,
          'text': 'DeepL, then a native speaker checked every table.'},
