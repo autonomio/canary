@@ -139,7 +139,8 @@ def response_schema() -> dict[str, Any]:
 
 
 def checklist_answers(discussed: dict) -> dict[str, tuple[str, list[dict]]]:
-    """PRISMA answers for item 23 from the decided discussion and the limitations Canary can name."""
+    """PRISMA answers for item 23 from the decided discussion and the limitations Canary can name, and abstract item 10
+    from the decided discussion's interpretation and implications."""
     answers: dict[str, tuple[str, list[dict]]] = {}
     if not discussed['current'] and not any(r['source'] == 'recorded' for r in discussed['limitations']['evidence']):
         return answers
@@ -171,6 +172,12 @@ def checklist_answers(discussed: dict) -> dict[str, tuple[str, list[dict]]]:
             answers['23d:1'] = ('complete', [passage('\n'.join(policy), ids)])
         if implications['research']:
             answers['23d:2'] = ('complete', [passage(implications['research'], ids)])
+        main = [f"Implications for {'future research' if name == 'research' else name}: {implications[name]}"
+                for name in ('practice', 'policy', 'research') if implications[name]]
+        if current['interpretation'] or main:
+            said = [current['interpretation']['text']] if current['interpretation'] else []
+            answers['abstract-10:1'] = ('complete' if said and main else 'partial',
+                                        [passage('\n'.join([*said, *main]), ids)])
     return answers
 
 

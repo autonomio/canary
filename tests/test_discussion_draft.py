@@ -194,3 +194,56 @@ delete S.discussionDrafts.k;
 assert.match(evidenceSummaryHtml(S.certainty.k, graph),/data-discussion="draft">Draft the discussion/);
 assert.match(discussionFormHtml(S.certainty.k.discussion.current[0] || {}, "reject"),/Why reject it/);
 ''')
+
+
+def decide(client, proposal, status, last, **changes):
+    decided = dict(proposal['decision'], status=status, decided_by=PERSON, judgement='rejected' if status == 'rejected' else 'decided',
+                   reason={'accepted': 'Accepted as drafted.', 'modified': 'Edited.', 'rejected': 'It overstates the benefit.'}[status])
+    decided['discussion'] = dict(decided['discussion'], **changes)
+    return client.post('/api/runs/review/review-decisions', json={'request_id': 'decide-' + status, 'expected_last_entry': last,
+                                                                  'replaces': proposal['id'], 'decision': decided})
+
+
+def drafted(client, replies):
+    replies.append(reply(['/answer/executive_summary/0']))
+    found = finish(client, client.post('/api/runs/review/discussion/drafts', json={}).json())
+    edition = client.get('/api/runs/review/review-decisions').json()
+    return next(e for e in edition['entries'] if e['id'] == found['entry']), edition['last_entry']
+
+
+def checklist(client):
+    return {f"{i['id']}:{n}": e for i in client.get('/api/runs/review/prisma/checklist').json()['items']
+            for n, e in enumerate(i['elements'], 1)}
+
+
+@pytest.mark.parametrize('status', ['accepted', 'modified'])
+def test_a_person_s_decision_answers_items_23_and_abstract_10_and_keeps_the_proposal(drafting, status):
+    client, replies, _ = drafting
+    proposal, last = drafted(client, replies)
+    assert {checklist(client)[k]['status'] for k in ('23a:1', '23d:1', '23d:2', 'abstract-10:1')} == {'missing'}
+    changes = {'implications': dict(proposal['decision']['discussion']['implications'], policy='Guidelines could mention it.')} \
+        if status == 'modified' else {}
+    saved = decide(client, proposal, status, last, **changes)
+    assert saved.status_code == 200, saved.json()
+    found = checklist(client)
+    for key in ('23a:1', '23d:1', '23d:2', 'abstract-10:1'):
+        assert found[key]['passages'][-1]['supplier'] == 'author'
+        assert found[key]['passages'][-1]['evidence'] == [saved.json()['last_entry']]
+    assert found['23a:1']['status'] == 'partial' and found['abstract-10:1']['status'] == 'complete'
+    assert found['abstract-10:1']['passages'][-1]['text'].splitlines() == [
+        'The trials suggest a small benefit.', 'Implications for practice: Consider it alongside standard care.',
+        *(['Implications for policy: Guidelines could mention it.'] if status == 'modified' else []),
+        'Implications for future research: Larger trials are needed.']
+    rated = client.get('/api/runs/review/certainty').json()['discussion']
+    assert [e['status'] for e in rated['current']] == [status] and rated['current'][0]['decided_by']['name'] == 'A. Lee'
+    assert [e['entry_id'] for e in rated['earlier']] == [proposal['id']] and rated['proposals'] == []
+
+
+def test_rejecting_the_draft_leaves_the_discussion_unanswered(drafting):
+    client, replies, _ = drafting
+    proposal, last = drafted(client, replies)
+    assert decide(client, proposal, 'rejected', last).status_code == 200
+    found = checklist(client)
+    assert {found[k]['status'] for k in ('23a:1', '23d:1', '23d:2', 'abstract-10:1')} == {'missing'}
+    rated = client.get('/api/runs/review/certainty').json()['discussion']
+    assert rated['current'] == [] and rated['proposals'] == [] and [e['status'] for e in rated['earlier']] == ['proposed', 'rejected']

@@ -381,7 +381,8 @@ edition it drew on, `inputs` counts what it was given, and `entry` is the propos
 request a draft through the same action.
 
 The PRISMA checklist answers items 15, 22 and 23 and adds each rating to the abstract's
-limitations, from decided entries only. The HTML report carries an evidence summary table with
+limitations, from decided entries only. Abstract item 10 takes the decided discussion's interpretation and
+its implications for practice, policy and future research; it is complete when both are recorded. The HTML report carries an evidence summary table with
 the reasons beside each rating, each outcome's rating in full, and the discussion. Ratings and
 the discussion are not part of the Resolvent export.
 
