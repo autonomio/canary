@@ -190,3 +190,61 @@ def test_each_outcome_gives_its_planned_effect_measure_and_each_synthesis_the_on
     assert alone[0] == 'partial' and alone[1][0]['text'].endswith(
         'No synthesis was recorded, so no effect measure used in one can be given.')
     assert prisma_records.effect_measures({}) == {}
+
+
+def syntheses():
+    words = {'id': 'Y1', 'outcome': 'Recall', 'grouping': {'decision': 'kept_separate', 'reason': 'Scales differ.', 'kept_apart_from': ['Y2']},
+             'missing_values': 'No imputation.', 'display': 'A table of each study result.',
+             'method': {'kind': 'swim', 'description': 'Summary of effect estimates'},
+             'swim': {'technique': 'summary_of_effects', 'prioritisation': 'Randomised trials first', 'limitations': 'Few studies'},
+             'statistics': None}
+    pooled = {'id': 'Y2', 'outcome': 'Grades', 'grouping': {'decision': 'combined', 'reason': 'Same scale.', 'kept_apart_from': []},
+              'missing_values': 'Standard errors from confidence intervals.', 'display': 'A forest plot.',
+              'method': {'kind': 'statistical', 'description': 'Inverse-variance pooling'},
+              'statistics': {'rationale': 'Studies differ in setting', 'software': 'metafor', 'software_version': '4.6-0',
+                             'analyses': [{'model': 'inverse_variance_fixed', 'q': 2.0, 'i2': 50.0, 'tau2': None},
+                                          {'model': 'dersimonian_laird_random', 'q': 2.0, 'i2': 50.0, 'tau2': 1.0}]}}
+    imported = {'id': 'A1', 'synthesis_id': 'Y2', 'software': 'RevMan', 'software_version': None,
+                'analyses': [{'model': 'other', 'q': None, 'i2': None, 'tau2': None}]}
+    return {'answer': {'syntheses': [words, pooled, 'malformed'], 'analysis_imports': [imported], 'study_results': [{'id': 'R1'}]}}
+
+
+def test_each_synthesis_gives_its_grouping_preparation_display_and_how_it_was_computed_or_summarised():
+    report, found = answered(syntheses(), {})
+    text = {key: found[key]['passages'][0]['text'] for key in found if found[key]['passages']}
+    assert text['13a:1'] == ('Y1 · Recall: Kept separate. Reason: Scales differ. Kept apart from Y2.\n'
+                             'Y2 · Grades: Combined. Reason: Same scale.')
+    assert text['13b:1'].splitlines()[1] == 'Y2 · Grades: Standard errors from confidence intervals.'
+    assert text['13c:1'].endswith('Canary also lists every result in its study table, with the passage each value came from.')
+    assert text['13d:2'] == ('Y1 · Recall: Synthesis without meta-analysis by summary of effect estimates. '
+                             'Prioritised: Randomised trials first. Limitations: Few studies.')
+    assert text['13d:11'] == ('Y1 · Recall: Summary of effect estimates. Why: Scales differ.\n'
+                              'Y2 · Grades: Inverse-variance pooling. Why: Studies differ in setting.')
+    assert text['13d:1'] == ('Y2 · Grades, computed in the review: metafor 4.6-0\n'
+                             'Y2 · Grades, imported analysis A1: RevMan, version not recorded')
+    assert text['13d:3'].splitlines() == [
+        'Y2 · Grades, computed in the review: fixed-effect, inverse-variance, random-effects, inverse-variance. Rationale: Studies differ in setting.',
+        'Y2 · Grades, imported analysis A1: another model. No rationale recorded.']
+    assert text['13d:5'].splitlines() == ["Y2 · Grades, computed in the review: Cochran's Q, I², τ².",
+                                          'Y2 · Grades, imported analysis A1: no heterogeneity measure recorded.']
+    assert text['13d:6'] == 'Between-study variance estimated by the DerSimonian and Laird method.'
+    assert {key: found[key]['status'] for key in ('13a:1', '13d:2', '13d:11', '13d:1', '13d:3', '13d:4', '13d:5', '13d:6')} == {
+        '13a:1': 'complete', '13d:2': 'complete', '13d:11': 'complete', '13d:1': 'partial', '13d:3': 'partial',
+        '13d:4': 'partial', '13d:5': 'partial', '13d:6': 'complete'}
+    assert [link for link in report['links']['unresolved'] if link['item'].startswith('13')] == []
+
+
+def test_a_synthesis_missing_its_reason_is_named_and_a_review_without_statistics_gets_no_model_answers():
+    view = syntheses()
+    view['answer']['syntheses'][0]['grouping'] = {'decision': 'kept_separate'}
+    view['answer']['syntheses'][0]['swim'] = None
+    view['answer']['syntheses'].pop(1)
+    view['answer']['analysis_imports'] = []
+    found = prisma_records.synthesis_methods(view)
+    assert found['13a:1'][0] == 'missing'
+    assert found['13a:1'][1][0]['text'] == 'Y1 · Recall: no grouping decision with a reason was recorded.'
+    assert found['13a:1'][1][0]['evidence'] == ['/answer/syntheses/0']
+    assert found['13d:2'][0] == 'missing' and '13d:1' not in found and '13d:6' not in found
+    view['answer']['study_results'] = []
+    assert 'study table' not in prisma_records.synthesis_methods(view)['13c:1'][1][0]['text']
+    assert prisma_records.synthesis_methods({}) == {}

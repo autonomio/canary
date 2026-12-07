@@ -230,6 +230,119 @@ def effect_measures(view: dict) -> dict[str, Answer]:
     return {'12:1': (status, [_passage('\n'.join(lines), *evidence)])}
 
 
+MODELS = {'inverse_variance_fixed': 'fixed-effect, inverse-variance', 'dersimonian_laird_random': 'random-effects, inverse-variance'}
+HETEROGENEITY = (('q', "Cochran's Q"), ('i2', 'I²'), ('tau2', 'τ²'))
+SWIM = {'summary_of_effects': 'summary of effect estimates', 'combined_p_values': 'combined P values',
+        'vote_counting_direction': 'vote counting based on the direction of effect'}
+
+
+def _named(index: int, synthesis: dict) -> str:
+    return ' · '.join(filter(None, [_text(synthesis.get('id')), _text(synthesis.get('outcome'))])) or f'Synthesis {index + 1}'
+
+
+def _per_synthesis(key: str, syntheses: list[tuple[int, dict]], read, missing: str, done=None) -> Answer | None:
+    if not syntheses:
+        return None
+    lines, evidence, found = [], [], 0
+    for index, synthesis in syntheses:
+        value = read(synthesis)
+        found += value is not None
+        lines.append(f'{_named(index, synthesis)}: {value if value is not None else missing}')
+        evidence.append(f'/answer/syntheses/{index}' + (f'/{key}' if value is not None and key else ''))
+    return ('complete' if found == len(syntheses) else 'partial' if found else 'missing',
+            [_passage('\n'.join(lines), *evidence)])
+
+
+def _statistical(graph: dict, syntheses: list[tuple[int, dict]]) -> list[tuple[str, str, dict]]:
+    found = []
+    for index, synthesis in syntheses:
+        if isinstance(synthesis.get('statistics'), dict):
+            found.append((f'{_named(index, synthesis)}, computed in the review', f'/answer/syntheses/{index}/statistics',
+                          synthesis['statistics']))
+    names = {_text(s.get('id')): _named(i, s) for i, s in syntheses}
+    for index, record in enumerate(_rows(graph.get('analysis_imports'))):
+        target = names.get(_text(record.get('synthesis_id'))) or _text(record.get('synthesis_id')) or 'an unnamed synthesis'
+        found.append((f"{target}, imported analysis {_text(record.get('id')) or index + 1}", f'/answer/analysis_imports/{index}', record))
+    return found
+
+
+def synthesis_methods(view: dict) -> dict[str, Answer]:
+    """Item 13: how studies were grouped, data prepared and shown, and how each synthesis was computed or summarised."""
+    graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    syntheses = list(enumerate(_rows(graph.get('syntheses'))))
+    answers: dict[str, Answer] = {}
+
+    def grouping(synthesis):
+        found = synthesis.get('grouping') if isinstance(synthesis.get('grouping'), dict) else {}
+        decision, reason = _text(found.get('decision')), _said(found.get('reason'))
+        if not decision or not reason:
+            return None
+        apart = [str(x) for x in found.get('kept_apart_from') or [] if x] if isinstance(found.get('kept_apart_from'), list) else []
+        return (f"{'Combined' if decision == 'combined' else 'Kept separate'}. Reason: {reason}."
+                + (f" Kept apart from {', '.join(apart)}." if apart else ''))
+
+    def method(synthesis):
+        found = synthesis.get('method') if isinstance(synthesis.get('method'), dict) else {}
+        described = _said(found.get('description'))
+        statistics = synthesis.get('statistics') if isinstance(synthesis.get('statistics'), dict) else {}
+        why = _said(statistics.get('rationale')) or _said((synthesis.get('grouping') or {}).get('reason')
+                                                          if isinstance(synthesis.get('grouping'), dict) else None)
+        return f'{described}. Why: {why}.' if described and why else None
+
+    for key, field, read, missing in (
+            ('13a:1', 'grouping', grouping, 'no grouping decision with a reason was recorded.'),
+            ('13b:1', 'missing_values', lambda s: _said(s.get('missing_values')) and f"{_said(s.get('missing_values'))}.",
+             'no handling of missing or converted values was recorded.'),
+            ('13c:1', 'display', lambda s: _said(s.get('display')) and f"{_said(s.get('display'))}.", 'no display was recorded.'),
+            ('13d:11', 'method', method, 'no account of how the results were brought together, with a reason, was recorded.')):
+        found = _per_synthesis(field, syntheses, read, missing)
+        if found:
+            answers[key] = found
+    if '13c:1' in answers and _rows(graph.get('study_results')):
+        status, passages = answers['13c:1']
+        passages[0]['text'] += '\nCanary also lists every result in its study table, with the passage each value came from.'
+        passages[0]['evidence'].append('/answer/study_results')
+    in_words = [(i, s) for i, s in syntheses if (s.get('method') or {}).get('kind') in ('swim', 'narrative')]
+
+    def summary(synthesis):
+        swim = synthesis.get('swim') if isinstance(synthesis.get('swim'), dict) else {}
+        technique = SWIM.get(swim.get('technique'))
+        parts = [f'Synthesis without meta-analysis by {technique}.' if technique else None,
+                 _said(swim.get('prioritisation')) and f"Prioritised: {_said(swim.get('prioritisation'))}.",
+                 _said(swim.get('limitations')) and f"Limitations: {_said(swim.get('limitations'))}."]
+        return ' '.join(p for p in parts if p) if all(parts) else None
+    found = _per_synthesis('swim', in_words, summary, 'no technique, prioritisation and limitations were all recorded.')
+    if found:
+        answers['13d:2'] = found
+    computed = _statistical(graph, syntheses)
+    if not computed:
+        return answers
+    software, models, kinds, spread, random = [], [], [], [], False
+    for name, path, record in computed:
+        version = _text(record.get('software_version'))
+        software.append((f"{name}: {_text(record.get('software'))}" + (f' {version}' if version else ', version not recorded')
+                         if _text(record.get('software')) else f'{name}: software not recorded', path, bool(_text(record.get('software')) and version)))
+        analyses = _rows(record.get('analyses'))
+        named = [MODELS.get(a.get('model'), 'another model') for a in analyses]
+        rationale = _said(record.get('rationale'))
+        models.append((f"{name}: {', '.join(named) or 'no model recorded'}." + (f' Rationale: {rationale}.' if rationale else ' No rationale recorded.'),
+                       path, bool(analyses) and rationale is not None))
+        kinds.append((f"{name}: " + (', '.join(sorted({'inverse-variance' if a.get('model') in MODELS else 'not recorded' for a in analyses}))
+                                     or 'not recorded') + '.', path, bool(analyses) and all(a.get('model') in MODELS for a in analyses)))
+        measures = [label for key, label in HETEROGENEITY if any(isinstance(a.get(key), (int, float)) and not isinstance(a.get(key), bool)
+                                                               for a in analyses)]
+        spread.append((f"{name}: {', '.join(measures)}." if measures else f'{name}: no heterogeneity measure recorded.', path, bool(measures)))
+        random = random or any(a.get('model') == 'dersimonian_laird_random' for a in analyses)
+    for key, rows in (('13d:1', software), ('13d:3', models), ('13d:4', kinds), ('13d:5', spread)):
+        status = 'complete' if all(ok for *_, ok in rows) else 'partial' if any(ok for *_, ok in rows) else 'missing'
+        answers[key] = (status, [_passage('\n'.join(text for text, _, _ in rows), *dict.fromkeys(path for _, path, _ in rows))])
+    if random:
+        answers['13d:6'] = ('complete', [_passage('Between-study variance estimated by the DerSimonian and Laird method.',
+                                                  *dict.fromkeys(path for _, path, _ in models))])
+    return answers
+
+
 def answers(view: dict, appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
     """Every checklist answer Canary can give from its own records and the review's decision history."""
-    return {**searches(view, appendix), **selection(appendix, entries), **variables(view), **effect_measures(view)}
+    return {**searches(view, appendix), **selection(appendix, entries), **variables(view), **effect_measures(view),
+            **synthesis_methods(view)}
