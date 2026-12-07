@@ -4,11 +4,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 import re
 import threading
 import uuid
 from tempfile import TemporaryDirectory
+from typing import Any
 
 import jsonschema
 
@@ -136,7 +138,10 @@ def _decided_since(entries: list[dict], start: str) -> bool:
     return False
 
 
-def draft(read, execution, directory: Path, save) -> None:
+Reader = Callable[[], tuple[Path, Path | None, dict, dict, dict]]
+
+
+def draft(read: Reader, execution: Any, directory: Path, save: Callable[..., None]) -> None:
     """Draft from the review as read now and record the proposal. read() returns (workspace, store, view, rated, edition)."""
     workspace, store, view, rated, edition = read()
     material = inputs(view, rated)
@@ -179,12 +184,12 @@ def draft(read, execution, directory: Path, save) -> None:
 class Drafts:
     """Own asynchronous discussion drafts and publish each one's receipt."""
 
-    def __init__(self, root: Path, execution):
+    def __init__(self, root: Path, execution: Any):
         self.root, self.execution = root, execution
         self.active: set[str] = set()
         self.lock = threading.Lock()
 
-    def start(self, key: str, read) -> dict:
+    def start(self, key: str, read: Reader) -> dict:
         identifier = uuid.uuid4().hex
         directory = self.root / 'discussion-drafts' / identifier
         directory.mkdir(parents=True)
