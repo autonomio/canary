@@ -486,7 +486,8 @@ Canary answers the elements its own records cover, each citing the record it com
 - the other variables sought and the effect measure for each outcome (10b:1, 12:1);
 - how studies were grouped, data prepared and shown, and how each synthesis was computed or summarised (13a–13d);
 - the record flow, who excluded records, and each report excluded after full-text review with its reason (16a:1, 16a:3, 16b:1);
-- each included study's citation, and each result's estimate, precision, source and any computed value (17:1, 19:2, 19:4, 19:5);
+- each included study's citation, and each result's group statistics, estimate, precision, source and any computed value
+  (17:1, 19:1, 19:2, 19:4, 19:5); a continuous result's group statistics are complete only with each group's standard deviation;
 - the studies behind each synthesis, its result, heterogeneity and direction (20a, 20b);
 - the components of a missing-results tool and how risk of bias was assessed (14:2, abstract item 5).
 

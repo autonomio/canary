@@ -677,3 +677,34 @@ def test_the_graphical_display_is_answered_from_the_recorded_display_and_stays_p
         'Canary draws no plot of its own.']
     assert found['13c:2'][1][0]['evidence'] == ['/answer/syntheses/0/display', '/answer/syntheses/1/display']
     assert 'study table' not in found['13c:2'][1][0]['text'] and 'study table' in found['13c:1'][1][0]['text']
+
+
+def test_19_1_gives_each_group_s_statistics_and_a_continuous_result_needs_its_standard_deviations():
+    def group(name, value, size, sd=None):
+        return {'group_id': name, 'value': reported(value), 'denominator': reported(size), 'standard_deviation': reported(sd)}
+
+    def measured(identifier, measure, groups):
+        found = result(identifier, 'S1', 'MD 1')
+        return dict(found, outcome_result=dict(found['outcome_result'], effect_measure=reported(measure), groups=groups))
+    view = {'answer': {'study_results': [
+        measured('R1', 'Mean difference', [group('G1', '12.3', '40', '4.1'), group('G2', '10.1', '38', '3.9')]),
+        measured('R2', 'MD', [group('G1', '12.3', '40'), group('G2', '10.1', '38', '3.9')]),
+        measured('R3', 'Risk ratio', [group('G1', '12', '45'), group('G2', '20', '44')]),
+        measured('R4', 'Risk ratio', []),
+        measured('R5', None, [group('G1', '5.0', '20', '1.1'), 'malformed', {'group_id': 'G3'}])]}}
+    status, [passage] = prisma_records.studies_and_results(view)['19:1']
+    assert status == 'partial'
+    assert passage['text'].splitlines() == [
+        'R1 · S1 · Recall: G1 mean 12.3, SD 4.1, n 40; G2 mean 10.1, SD 3.9, n 38.',
+        'R2 · S1 · Recall: G1 mean 12.3, n 40, SD not recorded; G2 mean 10.1, SD 3.9, n 38.',
+        'R3 · S1 · Recall: G1 value 12, n 45; G2 value 20, n 44.',
+        'R4 · S1 · Recall: no group statistics recorded.',
+        'R5 · S1 · Recall: G1 mean 5.0, SD 1.1, n 20; G3 mean, SD and n not recorded.']
+    assert '/answer/study_results/0/outcome_result/groups/1/standard_deviation' in passage['evidence']
+    assert '/answer/study_results/4/outcome_result/groups/0/denominator' in passage['evidence']
+    complete = {'answer': {'study_results': view['answer']['study_results'][:1] + view['answer']['study_results'][2:3]}}
+    assert prisma_records.studies_and_results(complete)['19:1'][0] == 'complete'
+    found = prisma.report(view, EDITION)
+    element = next(i for i in found['items'] if i['id'] == '19')['elements'][0]
+    assert element['status'] == 'partial'
+    assert not [link for link in found['links']['unresolved'] if link['item'] == '19' and link['element'] == 1]
