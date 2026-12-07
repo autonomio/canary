@@ -459,8 +459,83 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
     return answers
 
 
+def _number(value: object) -> str | None:
+    return f'{value:g}' if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _rows_answer(rows: list[tuple[str, str, bool]]) -> Answer:
+    return (_status(sum(ok for *_, ok in rows), len(rows)),
+            [_passage('\n'.join(text for text, _, _ in rows), *dict.fromkeys(path for _, path, _ in rows))])
+
+
+def synthesis_results(view: dict) -> dict[str, Answer]:
+    """Item 20: the studies and their characteristics behind each synthesis, and each synthesis's result and direction."""
+    graph = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    syntheses = list(enumerate(_rows(graph.get('syntheses'))))
+    if not syntheses:
+        return {}
+    answers: dict[str, Answer] = {}
+    cited = {_text(s.get('id')): _text(s.get('citation')) for s in _rows(graph.get('studies'))}
+    explained, contributing, direction, summarised = [], [], [], []
+    for index, synthesis in syntheses:
+        name, path = _named(index, synthesis), f'/answer/syntheses/{index}'
+        explanation = synthesis.get('explanation') if isinstance(synthesis.get('explanation'), dict) else {}
+        differences, design = _said(explanation.get('differences')), _said(explanation.get('design_and_bias'))
+        explained.append((f'{name}: ' + ' '.join(filter(None, [differences and f'Differences: {differences}.',
+                                                              design and f'Design and risk of bias: {design}.']))
+                          if differences or design else f'{name}: no summary of the studies was recorded.',
+                          path + '/explanation' if explanation else path, bool(differences and design)))
+        studies = [str(i) for i in synthesis.get('study_ids') or [] if i] if isinstance(synthesis.get('study_ids'), list) else []
+        contributing.append((f'{name}: ' + ('; '.join(f'{i} ({cited[i]})' if cited.get(i) else i for i in studies) if studies
+                                            else 'no contributing study was recorded') + '.',
+                             path + '/study_ids' if studies else path, bool(studies)))
+        statistics = synthesis.get('statistics') if isinstance(synthesis.get('statistics'), dict) else {}
+        said = _said(statistics.get('direction')) or _said(explanation.get('direction'))
+        direction.append((f'{name}: {said}.' if said else f'{name}: no direction of effect was recorded.',
+                          path + ('/statistics' if _said(statistics.get('direction')) else '/explanation' if said else ''), bool(said)))
+        if (synthesis.get('method') or {}).get('kind') in ('swim', 'narrative'):
+            size = _said(explanation.get('size'))
+            summarised.append((f"{name}: {said or 'no direction recorded'}. " + (f'Size: {size}. ' if size else 'No size recorded. ')
+                               + f"{len(studies)} {'study' if len(studies) == 1 else 'studies'}.",
+                               path + '/explanation' if explanation else path, bool(said and size and studies)))
+    answers['20a:1'] = _rows_answer(explained)
+    answers['20a:2'] = _rows_answer(contributing)
+    answers['20b:6'] = _rows_answer(direction)
+    if summarised:
+        answers['20b:4'] = _rows_answer(summarised)
+    computed = _statistical(graph, syntheses)
+    if computed:
+        results, spread = [], []
+        for name, path, record in computed:
+            for analysis in _rows(record.get('analyses')):
+                model = MODELS.get(analysis.get('model'), 'another model')
+                estimate, lower, upper = (_number(analysis.get(k)) for k in ('estimate', 'lower', 'upper'))
+                results.append((f'{name}, {model}: ' + (f'{estimate} (95% interval {lower} to {upper}).' if estimate and lower and upper
+                                                         else f"{estimate or 'no estimate'}, interval not recorded."),
+                                path, bool(estimate and lower and upper)))
+                measures = [f'{label} {_number(analysis.get(key))}' for key, label in HETEROGENEITY if _number(analysis.get(key))]
+                spread.append((f"{name}, {model}: {', '.join(measures) if measures else 'no heterogeneity measure recorded'}.",
+                               path, bool(measures)))
+        if results:
+            answers['20b:1'] = answers['20b:2'] = _rows_answer(results)
+            answers['20b:3'] = _rows_answer(spread)
+    outcomes = {outcome['name']: (index, outcome) for index, outcome in _latest_outcomes(graph)}
+    differences = []
+    for index, synthesis in syntheses:
+        if 'mean difference' not in (_said(synthesis.get('effect_measure')) or '').lower():
+            continue
+        found = outcomes.get(_text(synthesis.get('outcome')))
+        unit = _said(found[1].get('unit')) if found else None
+        differences.append((f"{_named(index, synthesis)}: unit {unit or 'not recorded'}. Canary records no scale limits, "
+                            'direction of benefit or minimally important difference for the outcome.',
+                            f'/answer/protocol_outcomes/{found[0]}' if found else f'/answer/syntheses/{index}', False))
+    if differences:
+        answers['20b:7'] = ('partial', _rows_answer(differences)[1])
+    return answers
+
+
 def answers(view: dict, appendix: dict | None, entries: list[dict] = ()) -> dict[str, Answer]:
     """Every checklist answer Canary can give from its own records and the review's decision history."""
     return {**searches(view, appendix), **selection(appendix, entries), **variables(view), **effect_measures(view),
             **synthesis_methods(view), **record_flow(appendix),
-            **studies_and_results(view)}
+            **studies_and_results(view), **synthesis_results(view)}

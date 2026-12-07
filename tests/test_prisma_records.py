@@ -349,3 +349,33 @@ def test_the_pilot_review_names_its_forest_plots_as_the_source_of_each_result(tm
     lines = found['19:4'][1][0]['text'].splitlines()
     assert len(lines) == 9 and all('taken from another publication: From Romyasamit et al. 2026' in line and 'Figure' in line
                                    for line in lines)
+
+
+def test_each_synthesis_gives_its_studies_their_differences_its_result_and_direction():
+    view = syntheses()
+    words, pooled = view['answer']['syntheses'][:2]
+    words.update(study_ids=['S1', 'S2'], explanation={'direction': 'Favours training', 'size': 'eta squared 0.09',
+                                                      'differences': 'Tests differ', 'design_and_bias': 'Mostly non-randomised'})
+    pooled.update(study_ids=[], effect_measure='Mean difference', explanation=None)
+    pooled['statistics']['direction'] = 'Higher grades with training'
+    pooled['statistics']['analyses'][0].update(estimate=3.0, lower=1.61, upper=4.39)
+    pooled['statistics']['analyses'][1].update(estimate=3.0, lower=None, upper=None)
+    view['answer'].update(studies=[{'id': 'S1', 'citation': 'Lee A (2020).'}],
+                          protocol_outcomes=[{'name': 'Grades', 'unit': 'points', 'protocol_version_number': 1}])
+    report, found = answered(view, {})
+    text = {key: found[key]['passages'][0]['text'] for key in found if found[key]['passages'] and key.startswith('20')}
+    assert text['20a:1'].splitlines() == ['Y1 · Recall: Differences: Tests differ. Design and risk of bias: Mostly non-randomised.',
+                                          'Y2 · Grades: no summary of the studies was recorded.']
+    assert text['20a:2'].splitlines() == ['Y1 · Recall: S1 (Lee A (2020).); S2.', 'Y2 · Grades: no contributing study was recorded.']
+    assert text['20b:6'].splitlines() == ['Y1 · Recall: Favours training.', 'Y2 · Grades: Higher grades with training.']
+    assert text['20b:4'] == 'Y1 · Recall: Favours training. Size: eta squared 0.09. 2 studies.'
+    assert text['20b:2'].splitlines()[:2] == [
+        'Y2 · Grades, computed in the review, fixed-effect, inverse-variance: 3 (95% interval 1.61 to 4.39).',
+        'Y2 · Grades, computed in the review, random-effects, inverse-variance: 3, interval not recorded.']
+    assert text['20b:3'].splitlines()[0] == "Y2 · Grades, computed in the review, fixed-effect, inverse-variance: Cochran's Q 2, I² 50."
+    assert text['20b:7'] == ('Y2 · Grades: unit points. Canary records no scale limits, direction of benefit or minimally '
+                             'important difference for the outcome.')
+    assert {key: found[key]['status'] for key in ('20a:1', '20a:2', '20b:2', '20b:4', '20b:6', '20b:7')} == {
+        '20a:1': 'partial', '20a:2': 'partial', '20b:2': 'partial', '20b:4': 'complete', '20b:6': 'complete', '20b:7': 'partial'}
+    assert [link for link in report['links']['unresolved'] if link['item'].startswith('20')] == []
+    assert prisma_records.synthesis_results({}) == {}
