@@ -329,7 +329,8 @@ def _correction_subject(db: sqlite3.Connection, subjects: dict[str, tuple[str, s
 
 
 def _record(db: sqlite3.Connection, bundle_id: str, checksum: str | None, decision: Record, *,
-            request_id: str, expected_last_entry: str, replaces: str | None, interface: str | None = None) -> str:
+            request_id: str, expected_last_entry: str, replaces: str | None, interface: str | None = None,
+            batch: str | None = None) -> str:
     previous = _header(db, bundle_id, checksum)
     subjects: dict[str, tuple[str, str]] = {}
     _verify_entries(db, bundle_id, subjects=subjects if replaces is not None or 'subject_id' in decision else None)
@@ -339,7 +340,8 @@ def _record(db: sqlite3.Connection, bundle_id: str, checksum: str | None, decisi
                        (request_id,)).fetchone()
     if saved:
         entry = json.loads(saved[1])
-        if (entry['decision'], entry['replaces'], entry['previous']) != (decision, replaces, expected_last_entry):
+        if (entry['decision'], entry['replaces'], entry['previous'], entry.get('batch')) != (
+                decision, replaces, expected_last_entry, batch):
             raise ReviewConflict('This request ID already belongs to a different submission')
         return saved[0]
     if expected_last_entry != previous:
@@ -348,6 +350,8 @@ def _record(db: sqlite3.Connection, bundle_id: str, checksum: str | None, decisi
                  recorded_at=datetime.now(timezone.utc).isoformat(), decision=decision)
     if interface is not None:
         entry['interface'] = interface
+    if batch is not None:
+        entry['batch'] = batch
     if replaces is not None:
         entry['subject_id'] = _correction_subject(db, subjects, replaces, decision)
     elif 'subject_id' in decision:
@@ -433,7 +437,8 @@ class Batch:
         if decision['status'] == 'modified' and replaces is None:
             raise ValueError('A modified decision must name the entry it replaces')
         identifier = _record(self._db, self._bundle_id, self._checksum, decision, request_id=request_id,
-                             expected_last_entry=self.last_entry, replaces=replaces, interface=self._interface)
+                             expected_last_entry=self.last_entry, replaces=replaces, interface=self._interface,
+                             batch=self._request_id)
         self.last_entry = identifier
         return identifier
 
@@ -470,9 +475,7 @@ def batch(workspace: str | Path, *, request_id: str, expected_last_entry: str, s
     interface = _interface(interface)
     with _writing(workspace, store) as (db, bundle_id, checksum):
         previous = _header(db, bundle_id, checksum)
-        prefix = request_id + ':'
-        retried = db.execute("SELECT 1 FROM entries WHERE substr(json_extract(body, '$.request_id'), 1, ?) = ?",
-                             (len(prefix), prefix)).fetchone()
+        retried = db.execute("SELECT 1 FROM entries WHERE json_extract(body, '$.batch') = ?", (request_id,)).fetchone()
         if expected_last_entry != previous and not retried:
             raise ReviewConflict('A newer review edition exists. Read it before submitting these answers.')
         yield Batch(db, bundle_id, checksum, expected_last_entry, request_id, interface)

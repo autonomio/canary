@@ -82,7 +82,7 @@ def guided(request: Request, root: str) -> None:
         return
     person = {'name': name, 'role': role}
     elements = {q['element']: q for g in found['groups'] for q in g['elements']}
-    unanswered = {key for key, q in elements.items() if q['status'] == 'missing' and not any(a['label'] == 'Author' for a in q['answers'])}
+    unanswered = {key for key, q in elements.items() if not any(a['label'] == 'Author' for a in q['answers'])}
     steps: list[tuple[str, dict, str]] = []
     for shared in found['shared']:
         if set(shared['elements']) <= unanswered:

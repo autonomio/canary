@@ -456,3 +456,64 @@ global.fetch=()=>{throw new Error("nothing is sent")};
   assert.equal(status.textContent,"Say why it did not apply; Canary’s suggested answer is not a reason.");
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''')
+
+
+def test_a_standalone_request_id_with_a_colon_never_passes_for_a_saved_batch(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    saved(tmp_path, registry)
+    first = answer('3:1', 'reported', 'Known.')
+    standalone = client.post('/api/runs/review/review-decisions', json={
+        'request_id': 'x:1', 'expected_last_entry': 'initial', 'decision': first}).json()['last_entry']
+    stale = client.post('/api/runs/review/prisma/answers', json={
+        'request_id': 'x', 'expected_last_entry': 'initial', 'by': {'name': 'A. Lee', 'role': 'author'}, 'interface': 'cli',
+        'answers': [{'element': '3:1', 'judgement': 'reported', 'text': 'Known.'},
+                    {'element': '3:2', 'judgement': 'reported', 'text': 'Needed.'}]})
+    assert stale.status_code == 409
+    fresh = client.post('/api/runs/review/prisma/answers', json={
+        'request_id': 'x', 'expected_last_entry': standalone, 'by': {'name': 'A. Lee', 'role': 'author'}, 'interface': 'cli',
+        'answers': [{'element': '3:1', 'judgement': 'reported', 'text': 'Known.'}]}).json()
+    assert fresh['results'][0]['error'] == 'This request ID already belongs to a different submission'
+    batch = client.post('/api/runs/review/prisma/answers', json={
+        'request_id': 'y', 'expected_last_entry': standalone, 'by': {'name': 'A. Lee', 'role': 'author'}, 'interface': 'cli',
+        'answers': [{'element': '3:2', 'judgement': 'reported', 'text': 'Needed.'}]}).json()
+    retry = client.post('/api/runs/review/review-decisions', json={
+        'request_id': 'y:1', 'expected_last_entry': standalone,
+        'decision': prisma_questions.decision('3:2', 'reported', 'Needed.', ['Author statement'],
+                                              {'kind': 'person', 'name': 'A. Lee', 'role': 'author', 'identity': 'self_declared'},
+                                              correction=False)})
+    assert batch['saved'] == 1 and retry.status_code == 409
+    entries = client.get('/api/runs/review/review-decisions').json()['entries']
+    assert [e.get('batch') for e in entries] == [None, 'y']
+
+
+def test_prefills_keep_each_protocol_version_s_own_position_and_number():
+    appendix = {'protocol_versions': ['damaged', {'number': 1, 'author': 'A. Lee', 'plan': {'rationale': 'Needed.'}}, 7,
+                                      {'number': 2, 'recorded_at': 'T2', 'changed': ['outcomes'], 'reason': 'Added sleep.'}]}
+    found = prisma_questions.prefills({}, appendix)
+    assert found['3:2']['evidence'] == ['/methods/protocol_versions/1/plan/rationale']
+    assert found['3:2']['source'] == 'The rationale in protocol version 1, written by A. Lee'
+    assert found['10a:3'] == {'text': 'Amendment 1, recorded T2: changed the outcomes. Reason: Added sleep.',
+                              'evidence': ['/methods/protocol_versions/3'], 'source': 'Protocol amendments that changed the outcomes'}
+    for prefill in found.values():
+        assert all(prisma._found(appendix, path.split('/')[2:]) for path in prefill['evidence'])
+
+
+def test_the_guided_pass_offers_every_element_without_an_author_answer(tmp_path, review_client, monkeypatch, capsys):  # noqa: F811
+    from canary import checklist_cli, cli
+    _, registry, _, dispatch = review_client
+    saved(tmp_path, registry)
+    cli_client(monkeypatch, dispatch)
+    original = prisma_questions.collect
+
+    def recorded(*args, **kwargs):
+        found = original(*args, **kwargs)
+        for group in found['groups']:
+            for q in group['elements']:
+                q['status'] = 'partial'
+        return found
+    monkeypatch.setattr(prisma_questions, 'collect', recorded)
+    monkeypatch.setattr(checklist_cli.sys.stdin, 'isatty', lambda: True)
+    replies = iter(['A. Lee', '', 'q'])
+    monkeypatch.setattr('builtins.input', lambda prompt='': next(replies))
+    assert cli.main(['checklist', 'review', '--guided']) == 0
+    assert '[1/34] Contacting investigators' in capsys.readouterr().out

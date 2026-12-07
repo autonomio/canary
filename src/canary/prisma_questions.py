@@ -144,19 +144,23 @@ def prefills(view: dict, appendix: dict | None) -> dict[str, Prefill]:
     from .methods import translation_text
     found: dict[str, Prefill] = {}
     appendix = appendix if isinstance(appendix, dict) else {}
-    versions = [v for v in appendix.get('protocol_versions') or [] if isinstance(v, dict)]
+    listed = appendix.get('protocol_versions')
+    versions = [(index, v) for index, v in enumerate(listed if isinstance(listed, list) else []) if isinstance(v, dict)]
     if versions:
-        rationale = _texts((versions[0].get('plan') or {}).get('rationale') if isinstance(versions[0].get('plan'), dict) else None)
-        author = versions[0].get('author') if isinstance(versions[0].get('author'), str) and versions[0]['author'].strip() else None
+        first, original = versions[0]
+        plan = original.get('plan')
+        rationale = _texts(plan.get('rationale') if isinstance(plan, dict) else None)
+        author = original.get('author') if isinstance(original.get('author'), str) and original['author'].strip() else None
         if rationale:
             written = f'written by {author}' if author and author != 'Not recorded' else 'its author not recorded'
-            found['3:2'] = Prefill(text='\n'.join(rationale), evidence=['/methods/protocol_versions/0/plan/rationale'],
-                                   source=f'The rationale in protocol version 1, {written}')
-    changed = [(index, v) for index, v in enumerate(versions)
-               if index and isinstance(v.get('changed'), list) and 'outcomes' in v['changed']]
+            number = original['number'] if type(original.get('number')) is int else 1
+            found['3:2'] = Prefill(text='\n'.join(rationale), evidence=[f'/methods/protocol_versions/{first}/plan/rationale'],
+                                   source=f'The rationale in protocol version {number}, {written}')
+    changed = [(index, v) for index, v in versions[1:] if isinstance(v.get('changed'), list) and 'outcomes' in v['changed']]
     if changed:
         found['10a:3'] = Prefill(
-            text='\n'.join(f"Amendment {index}, recorded {v.get('recorded_at') or 'at an unrecorded time'}: changed the outcomes. "
+            text='\n'.join(f"Amendment {v['number'] - 1 if type(v.get('number')) is int else index}, recorded "
+                           f"{v.get('recorded_at') or 'at an unrecorded time'}: changed the outcomes. "
                            f"Reason: {str(v.get('reason') or 'not recorded').rstrip('.')}." for index, v in changed),
             evidence=[f'/methods/protocol_versions/{index}' for index, _ in changed],
             source='Protocol amendments that changed the outcomes')

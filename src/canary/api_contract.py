@@ -485,7 +485,7 @@ def schemas():
         'ReviewCertainty':certainty.response_schema(),
         'ReviewMissingResults':missing_results.response_schema(),
         'ReviewEntry':obj({'id':S,'previous':S,'subject_id':S,'request_id':S,'replaces':nullable(S),'recorded_at':S,
-                           'interface':{'enum':list(review_history.INTERFACES)},'decision':ref('ReviewDecision')},
+                           'interface':{'enum':list(review_history.INTERFACES)},'batch':S,'decision':ref('ReviewDecision')},
                           ['id','previous','replaces','recorded_at','decision']),
         'ReviewEdition':obj({'version':I,'bundle_id':S,'base_sha256':nullable(S),'last_entry':S,
                              'entries':arr(ref('ReviewEntry'))}, ['version','bundle_id','base_sha256','last_entry','entries']),
