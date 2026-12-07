@@ -2,6 +2,9 @@ import copy
 import json
 
 from canary import methods, prisma, prisma_records
+import test_review_decisions_api
+
+review_client = test_review_decisions_api.review_client
 
 EDITION = {'entries': [], 'last_entry': 'initial'}
 
@@ -465,3 +468,17 @@ def test_a_text_version_number_or_a_measure_of_full_stops_neither_stops_nor_comp
     assert found['12:1'][0] == 'partial'
     assert found['12:1'][1][0]['text'] == 'Protocol · Recall: Risk ratio.\nSynthesis Y1: no effect measure recorded.'
     assert found['12:1'][1][0]['evidence'] == ['/answer/protocol_outcomes/1', '/answer/syntheses/0']
+
+
+def test_the_pilot_review_names_rob_2_in_the_abstract_and_its_informal_missing_results_judgement_needs_no_tool_items(
+        tmp_path, review_client):
+    from test_assessments import saved
+    client, registry, _, _ = review_client
+    _, key, _, _ = saved(tmp_path, client, registry)
+    items = {i['id']: i for i in client.get(f'/api/runs/{key}/prisma/checklist').json()['items']}
+    [method] = items['abstract-5']['elements']
+    assert method['status'] == 'complete'
+    assert method['passages'][0]['text'].startswith('Risk of bias was assessed with RoB 2 (version 2019)')
+    assert method['passages'][0]['text'].endswith('for 6 of the 6 included studies.')
+    tool = items['14']['elements'][1]
+    assert tool['status'] == 'inapplicable' and tool['passages'][0]['text'].startswith('No existing tool was used: GRADE publication-bias domain')

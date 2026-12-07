@@ -99,6 +99,9 @@ def test_an_omitted_outcome_is_named_with_both_records_and_its_possible_effect()
     assert 'S1: Outcome omitted: Sleep quality was planned in NCT00000001' in answers['21:1'][1][0]['text']
     assert 'Effect on the synthesis: If sleep improved too' in answers['21:1'][1][0]['text']
     assert answers['21:2'][1][0]['text'] == 'Pain: 1 Were all planned results available?: No'
+    assert answers['14:2'][0] == 'complete'
+    assert answers['14:2'][1][0]['text'] == ('Pain · ROB-ME (version 2023): 1 Were all planned results available?.\n'
+                                             '  Overall judgement Some concerns: One trial left out an outcome.')
 
 
 def test_an_inaccessible_protocol_leaves_an_unreported_effect_unknown():

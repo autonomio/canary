@@ -708,6 +708,10 @@ def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
                  else 'partial',
                  [passage('\n'.join(reasons), ids)]),
     }
+    assessed = sum(1 for s in reviewed['studies'] if s['assessed'])
+    answers['abstract-5:1'] = ('complete' if assessed == len(reviewed['studies']) else 'partial', [passage(
+        f"Risk of bias was assessed with {'; '.join(tools)}, for {assessed} of the {len(reviewed['studies'])} included "
+        f"{'study' if len(reviewed['studies']) == 1 else 'studies'}.", ids)])
     if levels or open_disputes:
         text = f"Risk of bias ({', '.join(sorted({e['method']['name'] for e in decided}))})"
         text += f", overall: {summary} of {len(levels)} assessed results." if levels else '.'
