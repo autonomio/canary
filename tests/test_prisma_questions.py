@@ -302,3 +302,55 @@ def test_the_guided_pass_needs_a_terminal(tmp_path, review_client, monkeypatch, 
     monkeypatch.setattr(checklist_cli.sys.stdin, 'isatty', lambda: False)
     assert cli.main(['checklist', 'review', '--guided']) == 1
     assert '--guided needs a terminal' in capsys.readouterr().err
+
+
+def test_the_dashboard_labels_each_answer_and_offers_answers_only_where_an_author_has_not_given_one(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    element = lambda requirement, status, passages=(): {'requirement': requirement, 'basis': 'saved_run' if passages else 'not_recorded',
+                                                        'status': status, 'location': '#answer-8-1' if passages else None,
+                                                        'passages': list(passages)}
+    author = {'text': 'We emailed the authors.', 'evidence': ['E1', 'Author statement'], 'supplier': 'author',
+              'by': 'A. Lee, author', 'interface': 'mcp'}
+    item = {'id': '8', 'title': 'Selection process', 'heading': 'Methods', 'status': 'partial', 'reader_question': 'Q', 'see_also': [],
+            'missing_elements': [], 'elements': [
+                element('Report how many reviewers screened.', 'complete', [{'text': 'Screened by the research session.',
+                                                                             'evidence': ['/methods/sections/2'], 'supplier': 'run'}]),
+                dict(element('Report contact with investigators.', 'complete', [author]), location='#answer-8-2'),
+                element('If translated, report how.', 'missing'), element('Automation.', 'missing'),
+                element('External classifier.', 'missing'), element('Internal classifier.', 'missing'),
+                element('Prioritised screening.', 'missing'), element('If crowdsourced, report how.', 'missing')]}
+    question = lambda key, conditional, answers=(), **extra: dict({
+        'element': key, 'item': '8', 'title': 'Selection process', 'reader_question': 'Q', 'requirement': 'R', 'status': 'missing',
+        'conditional': conditional, 'judgements': ['reported', 'partial', 'not_used'] if conditional else ['reported', 'partial'],
+        'shared': None, 'answers': list(answers), 'prefill': None}, **extra)
+    questions = {'edition': 'E1', 'shared': [{'id': 'translation', 'title': 'Translation', 'question': 'How?', 'elements': ['8:3', '9:4'],
+                                              'conditional': True, 'judgements': ['reported', 'partial', 'not_used']}],
+                 'groups': [{'id': 'selection', 'title': 'Selection and extraction outside Canary', 'elements': [
+                     question('8:2', False, [{'label': 'Author', 'text': 'We emailed the authors.', 'evidence': ['Author statement'],
+                                              'judgement': 'reported', 'entry': 'E1', 'by': 'A. Lee, author', 'recorded_at': None,
+                                              'interface': 'mcp'}]),
+                     question('8:3', True, shared='translation', prefill={'text': 'Machine translation.', 'evidence': ['/x'],
+                                                                         'source': 'The translation method recorded for the run'}),
+                     question('8:8', True, [{'label': 'Software proposal', 'text': 'No crowdsourcing.', 'evidence': ['/y'],
+                                             'judgement': 'not_used', 'entry': 'E2', 'by': 'Canary (software)', 'recorded_at': None,
+                                             'interface': None}])]}]}
+    report = {'items': [item], 'counts': [], 'availability': [], 'title': None, 'selection_summary': [],
+              'links': {'edition': 'E1', 'checked': 1, 'resolved': 1, 'unresolved': [], 'unchecked': []}}
+    run_dashboard(tmp_path, {'report': report, 'questions': questions}, r'''
+global.localStorage={getItem:()=>JSON.stringify({name:"A. Lee",role:"author"})};
+const shown=checklistHtml(graph.report,"review",graph.questions);
+assert.match(shown,/<span class="checklist-supplier" data-supplier="record">Canary record<\/span> The methods appendix/);
+assert.match(shown,/<span class="checklist-supplier" data-supplier="author">Author<\/span> A\. Lee, author · MCP · <a href="[^"]+E1">Recorded decision<\/a> · <button type="button" class="text-action checklist-change" data-change-answer="8:2" data-entry="E1">Change answer<\/button>/);
+assert.doesNotMatch(shown,/data-answer-element="8:2"/);
+assert.match(shown,/<li value="3" data-element="8:3">/);
+assert.match(shown,/<li value="8" data-element="8:8">/);
+assert.match(shown,/data-answer-element="8:3" data-use-prefill>Use this answer/);
+assert.match(shown,/data-answer-element="8:3" data-not-used>Didn’t apply/);
+assert.match(shown,/Shares a question with 9:4/);
+assert.match(shown,/<span class="checklist-supplier" data-supplier="proposal">Software proposal<\/span> Canary \(software\) · Didn’t apply · No person has decided this\./);
+assert.match(shown,/2 of the 3 elements only an author can answer have no author answer yet\./);
+assert.match(shown,/id="checklist-person-name" autocomplete="name" value="A\. Lee"/);
+assert.match(shown,/data-guided-start>Answer the gaps/);
+assert.match(shown,/<h4>Not reported<\/h4>.*Automation\./s);
+assert.doesNotMatch(checklistHtml(graph.report,"review"),/checklist-author|data-answer-element/);
+''')

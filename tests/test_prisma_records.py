@@ -551,8 +551,8 @@ def test_the_dashboard_folds_a_long_answer_and_says_when_nothing_is_cited(tmp_pa
 const shown=checklistHtml(graph,"review");
 assert.match(shown,/R6 · S1 · Recall: from W1 \(primary report\)\.<\/span><\/p><details class="checklist-more"><summary>Show all 9 lines<\/summary><p class="checklist-passage"><span class="checklist-line">R7/);
 assert.equal((shown.match(/class="checklist-line"/g) || []).length, 9);
-assert.match(shown,/Source · Results recorded for each study/);
-assert.match(shown,/The saved review records no study result\.<\/p><p class="hint" title="">Source · Nothing recorded to cite<\/p>/);
+assert.match(shown,/<span class="checklist-supplier" data-supplier="record">Canary record<\/span> Results recorded for each study/);
+assert.match(shown,/The saved review records no study result\.<\/p><p class="hint checklist-source" title=""><span class="checklist-supplier" data-supplier="record">Canary record<\/span> Nothing recorded to cite<\/p>/);
 ''')
     page = prisma.html(prisma.report({}, EDITION))
     assert '<blockquote>The saved review records no synthesis.</blockquote><p>Run · nothing recorded to cite</p>' in page

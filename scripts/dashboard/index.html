@@ -1336,6 +1336,11 @@
       </div>
       <footer class="launch-footer"><a id="review-download" class="btn" download="review-decisions.json" hidden>Download edition</a><button type="button" class="btn" id="review-close">Close</button></footer>
     </dialog>
+    <dialog class="launch-dialog checklist-guide" id="checklist-guide" aria-labelledby="checklist-guide-title">
+      <header class="launch-header"><h2 id="checklist-guide-title">Answer the gaps</h2><p class="hint" id="checklist-guide-progress"></p></header>
+      <div class="keyword-content" id="checklist-guide-body"></div>
+      <footer class="launch-footer"><p class="hint">Each answer is saved when you save it. Skip any, or stop and come back later.</p><button type="button" class="btn" id="checklist-guide-close">Close</button></footer>
+    </dialog>
     <div class="toast" id="toast" role="status" hidden></div>
     <script>
       "use strict";
@@ -2092,8 +2097,58 @@
 
       const CHECKLIST_LINES = 6;
 
-      function checklistHtml(report, key) {
+      const INTERFACE_NAMES = {dashboard: "Dashboard", cli: "CLI", mcp: "MCP", file_import: "File import", not_recorded: "Interface not recorded"};
+      const ANSWER_CHOICES = {reported: "Answered", partial: "Partly answered", not_used: "Didn’t apply"};
+      const PERSON_KEY = "canary-checklist-person";
+      const checklistAuthor = {key: null, questions: null, landing: null};
+
+      function rememberedPerson() {
+        try {
+          const saved = JSON.parse(localStorage.getItem(PERSON_KEY) || "null");
+          return saved && typeof saved === "object" ? {name: String(saved.name || ""), role: String(saved.role || "")} : {name: "", role: ""};
+        } catch { return {name: "", role: ""}; }
+      }
+
+      function listed(ids) {
+        return ids.length > 1 ? ids.slice(0, -1).join(", ") + " and " + ids[ids.length - 1] : ids.join("");
+      }
+
+      function askedElements(questions) {
+        return new Map((questions?.groups || []).flatMap(group => group.elements.map(q => [q.element, {...q, group: group.title}])));
+      }
+
+      function authorAnswered(q) {
+        return q.answers.some(answer => answer.label === "Author");
+      }
+
+      function checklistAuthorHtml(questions) {
+        const asked = [...askedElements(questions).values()];
+        const open = asked.filter(q => !authorAnswered(q)).length;
+        const person = rememberedPerson();
+        const summary = open
+          ? `${open.toLocaleString()} of the ${asked.length} elements only an author can answer ${open === 1 ? "has" : "have"} no author answer yet.`
+          : `Every one of the ${asked.length} elements only an author can answer has an author answer.`;
+        return `<section class="checklist-author" aria-labelledby="checklist-author-title">
+          <h2 id="checklist-author-title">Author answers</h2>
+          <p>${esc(summary)} Answer each where you see it, or go through them in order. Every answer is saved as your recorded decision.</p>
+          <div class="checklist-person">
+            <div class="field"><label for="checklist-person-name">Your name</label><input id="checklist-person-name" autocomplete="name" value="${esc(person.name)}" /></div>
+            <div class="field"><label for="checklist-person-role">Your role</label><input id="checklist-person-role" placeholder="author" value="${esc(person.role)}" /></div>
+          </div>
+          <p class="hint">Remembered in this browser only.</p>
+          ${open ? `<button type="button" class="btn primary" data-guided-start>Answer the gaps</button>` : ""}
+          <p class="hint" id="checklist-author-status" role="status"></p>
+        </section>`;
+      }
+
+      function supplierTag(kind) {
+        const name = {author: "Author", record: "Canary record", proposal: "Software proposal"}[kind];
+        return `<span class="checklist-supplier" data-supplier="${kind}">${name}</span>`;
+      }
+
+      function checklistHtml(report, key, questions = null) {
         const edition = "/api/runs/" + encodeURIComponent(key) + "/review-decisions?last_entry=";
+        const asked = askedElements(questions);
         const filters = ["all", ...checklistStatuses].map(status => {
           const count = report.items.filter(item => status === "all" || item.status === status).length;
           const label = status[0].toUpperCase() + status.slice(1);
@@ -2127,8 +2182,10 @@
         function answersHtml(item, inline = false) {
           const missing = [];
           const mixed = new Set(item.elements.map(element => element.status)).size > 1;
-          const elements = item.elements.map(element => {
-            if (element.status === "missing" && !element.passages.length && !basisText[element.basis]) {
+          const elements = item.elements.map((element, index) => {
+            const elementKey = item.id + ":" + (index + 1);
+            const q = inline ? undefined : asked.get(elementKey);
+            if (!q && element.status === "missing" && !element.passages.length && !basisText[element.basis]) {
               missing.push(element.requirement);
               return "";
             }
@@ -2139,7 +2196,9 @@
                 || sourcePrefixes.find(([prefix]) => path?.startsWith(prefix))?.[1];
               const label = p.evidence.length ? [...new Set(p.evidence.map(name).filter(Boolean))].join(" · ") || "The saved review"
                 : "Nothing recorded to cite";
-              const source = author ? `<a href="${edition + encodeURIComponent(p.evidence[0])}">Reviewer’s decision</a>` : esc(label);
+              const source = author ? `<a href="${edition + encodeURIComponent(p.evidence[0])}">Recorded decision</a>` : esc(label);
+              const who = author ? [p.by, INTERFACE_NAMES[p.interface || "not_recorded"]].filter(Boolean).map(esc).join(" · ") + " · " : "";
+              const change = author && q ? ` · <button type="button" class="text-action checklist-change" data-change-answer="${esc(elementKey)}" data-entry="${esc(p.evidence[0])}">Change answer</button>` : "";
               const lines = p.text.split("\n").map(line => {
                 const link = line.match(/^(Public link: )(https:\/\/\S+)$/);
                 return link ? `${esc(link[1])}<a href="${esc(link[2])}" target="_blank" rel="noopener noreferrer">${esc(link[2])}</a>` : esc(line);
@@ -2148,13 +2207,21 @@
               const shown = lines.length > CHECKLIST_LINES + 2
                 ? `<p class="checklist-passage">${block(lines.slice(0, CHECKLIST_LINES))}</p><details class="checklist-more"><summary>Show all ${lines.length} lines</summary><p class="checklist-passage">${block(lines.slice(CHECKLIST_LINES))}</p></details>`
                 : `<p class="checklist-passage">${block(lines)}</p>`;
-              return `${shown}<p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
-            }).join("");
+              return `${shown}<p class="hint checklist-source" title="${esc(p.evidence.join(" · "))}">${supplierTag(author ? "author" : "record")} ${who}${source}${change}</p>`;
+            }).join("") + (q ? q.answers.filter(a => a.label === "Software proposal").map(a =>
+              `<p class="checklist-passage">${esc(a.text)}</p><p class="hint checklist-source">${supplierTag("proposal")} ${esc(a.by || "Software")} · ${esc(ANSWER_CHOICES[a.judgement] || a.judgement || "")} · No person has decided this.</p>`).join("") : "");
             const target = answer && !inline ? ` id="checklist-${esc(answer)}" tabindex="-1"` : "";
             const passage = references ? `<div${target} class="checklist-answer"><span class="checklist-answer-label">Answer</span>${references}</div>` : "";
-            const note = basisText[element.basis];
+            const note = element.basis === "not_used" && element.status === "inapplicable"
+              ? "Didn’t apply, for the reason the author gives." : basisText[element.basis];
             const status = mixed ? ` <small class="hint">(${esc(element.status)})</small>` : "";
-            return `<li><p>${esc(element.requirement)}${status}</p>${passage}${note ? `<p class="hint">${esc(note)}</p>` : ""}</li>`;
+            let actions = "";
+            if (q && !authorAnswered(q)) {
+              const prefill = q.prefill ? `<div class="checklist-prefill">${supplierTag("record")} <span class="hint">${esc(q.prefill.source)}</span><p class="checklist-passage">${q.prefill.text.split("\n").map(line => `<span class="checklist-line">${esc(line)}</span>`).join("")}</p><button type="button" class="btn small" data-answer-element="${esc(elementKey)}" data-use-prefill>Use this answer</button></div>` : "";
+              actions = `${prefill}<div class="checklist-actions"><button type="button" class="btn small" data-answer-element="${esc(elementKey)}">Answer</button>${q.conditional ? `<button type="button" class="btn small" data-answer-element="${esc(elementKey)}" data-not-used>Didn’t apply</button>` : ""}${q.shared ? `<span class="hint">Shares a question with ${esc(listed(questions.shared.find(s => s.id === q.shared).elements.filter(e => e !== elementKey)))}</span>` : ""}</div>`;
+            }
+            const slot = q ? `<div class="checklist-form-slot" data-form-slot="${esc(elementKey)}"></div>` : "";
+            return `<li value="${index + 1}" data-element="${esc(elementKey)}"><p>${esc(element.requirement)}${status}</p>${passage}${note ? `<p class="hint">${esc(note)}</p>` : ""}${actions}${slot}</li>`;
           }).join("");
           const conditional = missing.some(requirement => /^(if |for a meta-analysis|for comparisons)/i.test(requirement));
           if (inline && item.id === "abstract-4" && missing.length === item.elements.length && missing.length) {
@@ -2185,10 +2252,213 @@
         const availability = (report.availability || []).map(row => `<div><dt>${esc(row.label)}</dt><dd>${row.text.split("\n").map(line => `<p>${esc(line)}</p>`).join("")}</dd></div>`).join("");
         const materials = availability ? `<details class="checklist-availability"><summary>Materials and what the bundle keeps</summary><dl>${availability}</dl></details>` : "";
         const draft = report.title ? `<section class="checklist-title" data-title-offered="${report.title.systematic ? "yes" : "no"}"><h2>Draft title</h2>${report.title.text ? `<p class="checklist-title-text">${esc(report.title.text)}</p>` : '<p class="muted">No review description was recorded. Record one in Review decisions to draft the title.</p>'}${report.title.systematic ? "" : "<p>The systematic-review label is withheld until the recorded work supports it.</p>"}${report.title.unfinished.length ? `<h3>Unfinished work</h3><ul>${report.title.unfinished.map(line => `<li>${esc(line)}</li>`).join("")}</ul>` : ""}</section>` : "";
-        return `${draft}<dl class="checklist-counts">${counts}</dl>${checklistLinksHtml(report.links, edition)}${materials}
+        return `${draft}<dl class="checklist-counts">${counts}</dl>${questions ? checklistAuthorHtml(questions) : ""}${checklistLinksHtml(report.links, edition)}${materials}
           <div class="checklist-filters" role="group" aria-label="Filter by reporting status">${filters}</div>
           <p id="checklist-empty" class="muted" hidden>No items have this status.</p>${rows}
           <footer class="hint">Checklist adapted from <a href="https://www.prisma-statement.org/prisma-2020-checklist">PRISMA 2020</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>`;
+      }
+
+      function answerFormHtml(step, guided = false) {
+        const choices = step.judgements.map(value => `<label class="answer-choice"><input type="radio" name="judgement" value="${value}"${value === step.judgement ? " checked" : ""} required /> ${esc(ANSWER_CHOICES[value])}</label>`).join("");
+        const together = step.together ? `<label class="answer-together"><input type="checkbox" name="together" checked /> <span>Also answer ${esc(listed(step.together.elements.filter(e => e !== step.id)))} with this. ${esc(step.together.title)} is asked once for all ${step.together.elements.length}.</span></label>` : "";
+        const prefill = step.prefill ? `<p class="hint">${supplierTag("record")} ${esc(step.prefill.source)}. Saving makes it your answer, citing that record.</p>` : "";
+        const label = step.judgement === "not_used" ? "Why it did not apply" : "Your answer";
+        return `<form class="answer-form" data-kind="${step.kind}" data-id="${esc(step.id)}"${step.replaces ? ` data-replaces="${esc(step.replaces)}"` : ""}>
+          ${step.replaces ? '<p class="answer-form-note">Changing an answer keeps the original readable in the review decisions.</p>' : ""}${prefill}${together}
+          <fieldset class="answer-choices"><legend>Judgement</legend>${choices}</fieldset>
+          <div class="field"><label for="answer-text-${esc(step.id)}" data-text-label>${label}</label><textarea id="answer-text-${esc(step.id)}" name="text" rows="4" required>${esc(step.text || "")}</textarea></div>
+          <details class="answer-evidence"${step.evidence?.length ? " open" : ""}><summary>Records or locations it cites</summary><div class="field"><label for="answer-evidence-${esc(step.id)}">One per line. Leave empty to cite your own statement.</label><textarea id="answer-evidence-${esc(step.id)}" name="evidence" rows="2">${esc((step.evidence || []).join("\n"))}</textarea></div></details>
+          <p class="hint answer-status" role="status"></p>
+          <div class="answer-buttons"><button type="submit" class="btn primary">Save answer</button>${guided
+            ? '<button type="button" class="btn" data-guide-skip>Skip</button><button type="button" class="btn" data-guide-stop>Stop here</button>'
+            : '<button type="button" class="btn" data-answer-cancel>Cancel</button>'}</div>
+        </form>`;
+      }
+
+      function elementStep(q, options = {}) {
+        const questions = checklistAuthor.questions;
+        const shared = q.shared ? questions.shared.find(entry => entry.id === q.shared) : null;
+        const asked = askedElements(questions);
+        const open = shared && !options.replaces && shared.elements.every(id => asked.has(id) && !authorAnswered(asked.get(id)));
+        return {kind: "element", id: q.element, heading: `${q.element} · ${q.title}`, prompt: q.requirement, judgements: q.judgements,
+          together: open ? shared : null, ...options, prefill: options.prefill ? q.prefill : null};
+      }
+
+      function answerPerson(status) {
+        const name = document.getElementById("checklist-person-name")?.value.trim();
+        const role = document.getElementById("checklist-person-role")?.value.trim() || "author";
+        if (!name) {
+          status.textContent = "Add your name under Author answers before saving.";
+          document.getElementById("checklist-person-name")?.focus();
+          return null;
+        }
+        return {name, role};
+      }
+
+      async function saveAnswer(form, edition) {
+        const status = form.querySelector(".answer-status");
+        const person = answerPerson(status);
+        if (!person) return null;
+        const judgement = form.querySelector('input[name="judgement"]:checked')?.value;
+        const text = form.elements.text.value.trim();
+        if (!judgement || !text) {
+          status.textContent = judgement ? "Write the answer before saving." : "Choose a judgement.";
+          return null;
+        }
+        const together = form.elements.together?.checked;
+        const answer = {[form.dataset.kind === "question" || together ? "question" : "element"]:
+          together ? checklistAuthor.questions.groups.flatMap(g => g.elements).find(q => q.element === form.dataset.id).shared : form.dataset.id,
+          judgement, text};
+        const evidence = form.elements.evidence.value.split("\n").map(line => line.trim()).filter(Boolean);
+        if (evidence.length) answer.evidence = evidence;
+        if (form.dataset.replaces) answer.replaces = form.dataset.replaces;
+        const bytes = crypto.getRandomValues(new Uint8Array(12));
+        const button = form.querySelector('button[type="submit"]');
+        button.disabled = true;
+        status.textContent = "Saving…";
+        try {
+          const receipt = await api("/api/runs/" + encodeURIComponent(checklistAuthor.key) + "/prisma/answers", {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
+              expected_last_entry: edition, by: person, interface: "dashboard", answers: [answer]})});
+          const result = receipt.results[0];
+          if (result.status !== "saved") {
+            status.textContent = result.error;
+            return null;
+          }
+          return receipt;
+        } catch (error) {
+          status.textContent = error.message + (/newer review edition/.test(error.message) ? " Reload the checklist to see it." : "");
+          return null;
+        } finally { button.disabled = false; }
+      }
+
+      function setUpChecklistAnswers() {
+        const content = document.getElementById("checklist-content");
+        const guide = document.getElementById("checklist-guide");
+        const body = document.getElementById("checklist-guide-body");
+        const progress = document.getElementById("checklist-guide-progress");
+        const pass = {steps: [], at: 0, saved: 0, skipped: 0, edition: null};
+
+        function reopen(id) {
+          checklistAuthor.landing = "item-" + id.split(":")[0];
+          loadChecklist(checklistAuthor.key);
+        }
+
+        function showStep() {
+          if (pass.at >= pass.steps.length) return finish();
+          const step = pass.steps[pass.at];
+          progress.textContent = `${pass.at + 1} of ${pass.steps.length} · ${step.group}`;
+          body.innerHTML = `<h3>${esc(step.heading)}</h3><p>${esc(step.prompt)}</p>${answerFormHtml(step, true)}`;
+          body.querySelector('input[name="judgement"]')?.focus();
+        }
+
+        function finish() {
+          guide.close();
+        }
+
+        guide.addEventListener("close", () => {
+          if (!pass.steps.length) return;
+          const reached = pass.saved + pass.skipped;
+          toast(`${pass.saved} saved · ${pass.skipped} skipped` + (pass.steps.length > reached ? ` · ${pass.steps.length - reached} left for later` : ""));
+          pass.steps = [];
+          loadChecklist(checklistAuthor.key);
+        });
+        document.getElementById("checklist-guide-close").addEventListener("click", () => guide.close());
+
+        body.addEventListener("click", event => {
+          if (event.target.closest("[data-guide-skip]")) { pass.skipped++; pass.at++; showStep(); }
+          else if (event.target.closest("[data-guide-stop]")) guide.close();
+        });
+        body.addEventListener("submit", async event => {
+          event.preventDefault();
+          const receipt = await saveAnswer(event.target, pass.edition);
+          if (!receipt) return;
+          pass.edition = receipt.last_entry;
+          pass.saved++;
+          pass.at++;
+          const answered = receipt.results[0].question ? checklistAuthor.questions.shared.find(entry => entry.id === receipt.results[0].question).elements : [];
+          pass.steps = pass.steps.filter((step, index) => index < pass.at || !answered.includes(step.id));
+          showStep();
+        });
+
+        for (const host of [content, body]) host.addEventListener("change", event => {
+          if (event.target.name !== "judgement") return;
+          const label = event.target.form.querySelector("[data-text-label]");
+          label.textContent = event.target.value === "not_used" ? "Why it did not apply" : "Your answer";
+        });
+
+        content.addEventListener("input", event => {
+          if (!["checklist-person-name", "checklist-person-role"].includes(event.target.id)) return;
+          try {
+            localStorage.setItem(PERSON_KEY, JSON.stringify({name: document.getElementById("checklist-person-name").value.trim(),
+              role: document.getElementById("checklist-person-role").value.trim()}));
+          } catch {}
+        });
+
+        content.addEventListener("click", event => {
+          const questions = checklistAuthor.questions;
+          if (!questions) return;
+          const asked = askedElements(questions);
+          if (event.target.closest("[data-guided-start]")) {
+            const status = document.getElementById("checklist-author-status");
+            if (!answerPerson(status)) return;
+            status.textContent = "";
+            let open = new Set([...asked.values()].filter(q => !authorAnswered(q)).map(q => q.element));
+            const steps = [];
+            for (const shared of questions.shared) {
+              if (!shared.elements.every(id => open.has(id))) continue;
+              const offered = shared.elements.map(id => asked.get(id).prefill);
+              const prefill = offered.every(found => found && found.text === offered[0].text) ? offered[0] : null;
+              steps.push({kind: "question", id: shared.id, group: "Asked once for " + listed(shared.elements),
+                heading: shared.title, prompt: shared.question, judgements: shared.judgements,
+                prefill, text: prefill?.text, evidence: prefill?.evidence, judgement: prefill ? "reported" : undefined});
+              shared.elements.forEach(id => open.delete(id));
+            }
+            for (const group of questions.groups) for (const q of group.elements) if (open.has(q.element)) {
+              steps.push({...elementStep(q, {prefill: !!q.prefill, text: q.prefill?.text, evidence: q.prefill?.evidence,
+                judgement: q.prefill ? "reported" : undefined}), together: null, group: group.title});
+            }
+            Object.assign(pass, {steps, at: 0, saved: 0, skipped: 0, edition: questions.edition});
+            guide.showModal();
+            showStep();
+            return;
+          }
+          const opener = event.target.closest("[data-answer-element], [data-change-answer]");
+          if (opener) {
+            const id = opener.dataset.answerElement || opener.dataset.changeAnswer;
+            const q = asked.get(id);
+            const slot = content.querySelector(`[data-form-slot="${CSS.escape(id)}"]`);
+            if (!q || !slot) return;
+            let step;
+            if (opener.dataset.changeAnswer) {
+              const previous = q.answers.find(answer => answer.entry === opener.dataset.entry) || {};
+              const evidence = (previous.evidence || []).filter(item => item !== "Author statement");
+              step = elementStep(q, {replaces: opener.dataset.entry, judgement: previous.judgement, text: previous.text, evidence});
+            } else if (opener.hasAttribute("data-use-prefill")) {
+              step = elementStep(q, {prefill: true, judgement: "reported", text: q.prefill.text, evidence: q.prefill.evidence});
+            } else {
+              step = elementStep(q, {judgement: opener.hasAttribute("data-not-used") ? "not_used" : undefined});
+            }
+            slot.innerHTML = answerFormHtml(step);
+            for (const part of slot.parentElement.querySelectorAll(":scope > .checklist-prefill, :scope > .checklist-actions")) part.hidden = true;
+            slot.querySelector("textarea[name=text]").focus();
+            return;
+          }
+          const cancel = event.target.closest("[data-answer-cancel]");
+          if (cancel) {
+            const slot = cancel.closest("[data-form-slot]");
+            slot.innerHTML = "";
+            for (const part of slot.parentElement.querySelectorAll(":scope > .checklist-prefill, :scope > .checklist-actions")) part.hidden = false;
+          }
+        });
+
+        content.addEventListener("submit", async event => {
+          if (!event.target.matches(".answer-form")) return;
+          event.preventDefault();
+          const receipt = await saveAnswer(event.target, checklistAuthor.questions.edition);
+          if (receipt) reopen(event.target.dataset.id);
+        });
       }
 
       function overviewCounts(g) {
@@ -2494,15 +2764,20 @@
             content.innerHTML = evaluationHtml(result);
             return;
           }
+          const asking = tab === "checklist" ? api("/api/runs/" + encodeURIComponent(key) + "/prisma/questions").catch(() => null) : null;
           const report = await api("/api/runs/" + encodeURIComponent(key) + "/prisma/" + tab);
+          const questions = await asking;
           if (request !== checklistRequest || S.tab !== tab || S.selected !== key) return;
           if (tab === "methods") {
             const download = report.protocol_versions?.length ? protocolDownload(key) : "";
             content.innerHTML = download + flowHtml(report.flow) + report.sections.map(section => methodsSectionHtml(section, key)).join("");
             return;
           }
-          content.innerHTML = checklistHtml(report, key);
-          const fragment = location.hash.split("/")[3];
+          checklistAuthor.key = key;
+          checklistAuthor.questions = questions;
+          content.innerHTML = checklistHtml(report, key, questions);
+          const fragment = checklistAuthor.landing || location.hash.split("/")[3];
+          checklistAuthor.landing = null;
           if (!fragment) return;
           const target = document.getElementById("checklist-" + fragment);
           if (!target || !content.contains(target)) return;
@@ -4907,6 +5182,7 @@
       }
       function boot() {
         openReviewDialog = setUpReviewDialog();
+        setUpChecklistAnswers();
         const refreshRecheck = setUpRecheck();
         document.getElementById("checklist-content").addEventListener("click", event => {
           const filter = event.target.closest("[data-checklist-filter]");
