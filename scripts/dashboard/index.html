@@ -2090,6 +2090,8 @@
       const checklistStatuses = ["complete", "partial", "missing", "inapplicable"];
       let checklistRequest = 0;
 
+      const CHECKLIST_LINES = 6;
+
       function checklistHtml(report, key) {
         const edition = "/api/runs/" + encodeURIComponent(key) + "/review-decisions?last_entry=";
         const filters = ["all", ...checklistStatuses].map(status => {
@@ -2115,10 +2117,12 @@
           "/methods/flow":"Record flow in the methods appendix", "/paper_selection/selection/decisions":"Screening decisions in the saved review",
           "/coverage/discovered_candidates":"Records found after removing duplicates", "/paper_selection/reviewed_papers":"Full-text reviews in the saved review", "/answer/studies":"Studies recorded in the review",
           "/answer/caveats":"Caveats in the review", "/answer/syntheses":"Syntheses recorded in the review",
-          "/coverage/citation_leads":"The citation search"
+          "/coverage/citation_leads":"The citation search", "/answer/study_results":"Results recorded for each study",
+          "/query_net/other_variables":"Other variables in the review plan"
         };
         const sourcePrefixes = [["/methods/searches/", "Search records in the methods appendix"], ["/methods/sections/", "The methods appendix"],
-          ["/methods/flow/", "Record flow in the methods appendix"], ["/answer/study_results/", "Results recorded for an individual study"],
+          ["/methods/flow/", "Record flow in the methods appendix"], ["/methods/records/", "Full-text review records in the methods appendix"],
+          ["/answer/protocol_outcomes/", "Outcome definitions in the review plan"], ["/answer/analysis_imports/", "Imported analyses"], ["/answer/study_results/", "Results recorded for an individual study"],
           ["/answer/syntheses/", "A synthesis recorded in the review"], ["/disclosures/", "The authors’ disclosures"]];
         function answersHtml(item, inline = false) {
           const missing = [];
@@ -2133,13 +2137,17 @@
               const author = p.supplier === "author";
               const name = path => path?.startsWith("/coverage/search_progress/queries/") ? "Search log" : sourceNames[path]
                 || sourcePrefixes.find(([prefix]) => path?.startsWith(prefix))?.[1];
-              const label = [...new Set(p.evidence.map(name).filter(Boolean))].join(" · ") || "The saved review";
+              const label = p.evidence.length ? [...new Set(p.evidence.map(name).filter(Boolean))].join(" · ") || "The saved review"
+                : "Nothing recorded to cite";
               const source = author ? `<a href="${edition + encodeURIComponent(p.evidence[0])}">Reviewer’s decision</a>` : esc(label);
-              const text = p.text.split("\n").map(line => {
+              const lines = p.text.split("\n").map(line => {
                 const link = line.match(/^(Public link: )(https:\/\/\S+)$/);
                 return link ? `${esc(link[1])}<a href="${esc(link[2])}" target="_blank" rel="noopener noreferrer">${esc(link[2])}</a>` : esc(line);
-              }).join("\n");
-              return `<p class="checklist-passage">${text}</p><p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
+              });
+              const shown = lines.length > CHECKLIST_LINES + 2
+                ? `<p class="checklist-passage">${lines.slice(0, CHECKLIST_LINES).join("\n")}</p><details class="checklist-more"><summary>Show all ${lines.length} lines</summary><p class="checklist-passage">${lines.slice(CHECKLIST_LINES).join("\n")}</p></details>`
+                : `<p class="checklist-passage">${lines.join("\n")}</p>`;
+              return `${shown}<p class="hint" title="${esc(p.evidence.join(" · "))}">Source · ${source}</p>`;
             }).join("");
             const target = answer && !inline ? ` id="checklist-${esc(answer)}" tabindex="-1"` : "";
             const passage = references ? `<div${target} class="checklist-answer"><span class="checklist-answer-label">Answer</span>${references}</div>` : "";

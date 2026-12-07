@@ -366,6 +366,11 @@ def synthesis_methods(view: dict) -> dict[str, Answer]:
 UNKNOWN = ('not known', 'unknown', 'at least', 'at most')
 
 
+def _count_text(value: object) -> str:
+    text = str(value)
+    return f'{int(text):,}' if text.isdigit() else text
+
+
 def record_flow(appendix: dict | None) -> dict[str, Answer]:
     """Item 16: the record flow's counts, who excluded records, and each report excluded after full-text review with its reason."""
     if appendix is None:
@@ -376,7 +381,7 @@ def record_flow(appendix: dict | None) -> dict[str, Answer]:
     excluded = _rows(_dict(appendix.get('records')).get('excluded_after_reading'))
     if table:
         lines = [f"Template: {flow['template']}."] if _text(flow.get('template')) else []
-        lines += [f"{row.get('stage')} · {row.get('label')}: {row.get('value')}" for row in table]
+        lines += [f"{row.get('stage')} · {row.get('label')}: {_count_text(row.get('value'))}" for row in table]
         differences = [str(d) for d in flow.get('differences') or [] if d] if isinstance(flow.get('differences'), list) else []
         evidence = ['/methods/flow/table']
         if differences:

@@ -672,6 +672,9 @@ th, td { padding: 8px; }
 .checklist-answer-label { color: var(--blue); font-size: .85rem; font-weight: 600; }
 .checklist-answer .checklist-passage { margin: 6px 0; white-space: pre-wrap; }
 .checklist-answer .hint { margin: 6px 0 0; }
+.checklist-more > summary { margin: 2px 0; color: var(--blue); font-size: .9rem; cursor: pointer; }
+.checklist-more[open] > summary { margin-bottom: 0; }
+.checklist-more .checklist-passage { margin-top: 0; }
 #checklist-content footer { margin-block: 24px; }
 
 .methods-section {

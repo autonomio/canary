@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.17.0 on 7th of December, 2026
+
+- Add PRISMA checklist answers from Canary's own records: search dates, registers and citation searches (6); who screened and extracted and the language model that did so (8, 9); other variables and effect measures (10b, 12); synthesis grouping, preparation, display and methods (13a–13d); the record flow, exclusions and excluded reports (16a, 16b); study citations and each result's estimate, source and computed values (17, 19); the studies, results, heterogeneity and direction of each synthesis (20a, 20b); the missing-results tool's components (14:2) and the bias method in the abstract. Each answer cites its record, is complete only when the record covers the element, and an absent record leaves the element missing with the record named.
+- Add a fold to long checklist answers in the dashboard, showing the first six lines.
+
 ## v0.16.0 on 6th of December, 2026
 
 - Add a check of every citation behind the PRISMA checklist's answers. The checklist's `links` field follows each one, in the main and abstract checklists, to the saved review, the methods appendix, a disclosure, another checklist item, a recorded decision in the edition the checklist names, or a source passage. It lists any that do not resolve, and the public links and authors' statements it cannot check. The dashboard checklist and the HTML report show the same counts and lists.

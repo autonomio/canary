@@ -255,7 +255,7 @@ def test_a_synthesis_missing_its_reason_is_named_and_a_review_without_statistics
 
 
 def flow_appendix(excluded):
-    table = [{'stage': 'Identification', 'label': 'Unique records', 'value': '10', 'side': False},
+    table = [{'stage': 'Identification', 'label': 'Unique records', 'value': '11525', 'side': False},
              {'stage': 'Included', 'label': 'Distinct studies', 'value': '2', 'side': False}]
     return {'flow': {'template': 'PRISMA 2020 flow diagram for new reviews', 'table': table, 'differences': [],
                      'screening': {'excluded_by': {'person': 2, 'session': 3}}},
@@ -268,7 +268,7 @@ def test_the_record_flow_gives_each_stage_who_excluded_records_and_each_full_tex
                 {'id': 'W3', 'citation': 'Park C (2022).', 'reason': None, 'decided_by': 'software Checker (m-1, prompt p)'}, 'malformed']
     found = prisma_records.record_flow(flow_appendix(excluded))
     assert found['16a:1'] == ('complete', [{'text': 'Template: PRISMA 2020 flow diagram for new reviews.\n'
-                                                    'Identification · Unique records: 10\nIncluded · Distinct studies: 2\n'
+                                                    'Identification · Unique records: 11,525\nIncluded · Distinct studies: 2\n'
                                                     'The reason for each of the 3 reports excluded after full-text review is given under 16b.',
                                             'evidence': ['/methods/flow/table'], 'supplier': 'run'}])
     assert found['16a:3'][1][0]['text'] == ('Excluded at screening: 2 by people, 3 by the research session.\n'
@@ -530,3 +530,24 @@ def test_a_value_of_only_full_stops_counts_as_absent_in_every_synthesis_answer()
     assert found['13b:1'][0] == found['13c:1'][0] == 'partial' and found['13d:3'][0] == 'missing'
     assert found['13b:1'][1][0]['text'].splitlines()[0] == 'Y1 · Recall: no handling of missing or converted values was recorded.'
     assert found['13d:3'][1][0]['text'].splitlines()[0].endswith('No rationale recorded.')
+
+
+def test_the_dashboard_folds_a_long_answer_and_says_when_nothing_is_cited(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    lines = [f'R{n} · S1 · Recall: from W1 (primary report).' for n in range(1, 10)]
+    item = {'id': '19', 'title': 'Individual study results', 'heading': 'Results', 'status': 'partial', 'reader_question': 'Q',
+            'see_also': [], 'missing_elements': [],
+            'elements': [{'requirement': 'Report the source.', 'basis': 'saved_run', 'status': 'complete', 'location': '#answer-19-1',
+                          'passages': [{'text': '\n'.join(lines), 'evidence': ['/answer/study_results'], 'supplier': 'run'}]},
+                         {'requirement': 'Report the estimate.', 'basis': 'saved_run', 'status': 'missing', 'location': '#answer-19-2',
+                          'passages': [{'text': 'The saved review records no study result.', 'evidence': [], 'supplier': 'run'}]}]}
+    report = {'items': [item], 'counts': [], 'availability': [], 'title': None, 'selection_summary': [],
+              'links': {'edition': 'initial', 'checked': 1, 'resolved': 1, 'unresolved': [], 'unchecked': []}}
+    run_dashboard(tmp_path, report, r'''
+const shown=checklistHtml(graph,"review");
+assert.match(shown,/R6 · S1 · Recall: from W1 \(primary report\)\.<\/p><details class="checklist-more"><summary>Show all 9 lines<\/summary><p class="checklist-passage">R7/);
+assert.match(shown,/Source · Results recorded for each study/);
+assert.match(shown,/The saved review records no study result\.<\/p><p class="hint" title="">Source · Nothing recorded to cite<\/p>/);
+''')
+    page = prisma.html(prisma.report({}, EDITION))
+    assert '<blockquote>The saved review records no synthesis.</blockquote><p>Run · nothing recorded to cite</p>' in page
