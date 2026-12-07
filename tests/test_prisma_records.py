@@ -1,7 +1,7 @@
 import copy
 import json
 
-from canary import methods, prisma, prisma_records
+from canary import methods, prisma, prisma_abstract, prisma_records
 import test_review_decisions_api
 
 review_client = test_review_decisions_api.review_client
@@ -600,3 +600,16 @@ def test_the_flow_table_and_remaining_work_show_counts_with_thousands_separators
     values = {row['label']: row['value'] for row in rows}
     assert (values['Matches reported by the sources'], values['From databases'], values['Matches never fetched'],
             values['Unique records'], values['Awaiting screening']) == ('5,888,449', '5,888,449', '5,872,324', '11,525', '11,458')
+
+
+def test_the_overview_names_evidence_items_and_the_passages_kept_as_the_prisma_materials_panel_counts_them(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    graph = {'answer': {'claims': [{'id': f'C{n}'} for n in range(18)], 'evidence': [{'id': f'E{n}'} for n in range(113)],
+                        'passages': [{'id': f'P{n}'} for n in range(130)], 'references': []}}
+    kept = prisma_abstract.retention(graph)[0]
+    assert kept == 'Passages: the bundle keeps 130 supporting passages verbatim.'
+    run_dashboard(tmp_path, graph, r'''
+assert.equal(overviewCounts(graph.answer), "18 claims · 113 evidence items · 130 passages kept verbatim");
+assert.equal(overviewCounts({claims:[{}],evidence:[],passages:[{}, "malformed"]}), "1 claim · 0 evidence items · 1 passage kept verbatim");
+assert.equal(overviewCounts(undefined), "0 claims · 0 evidence items · 0 passages kept verbatim");
+''')
