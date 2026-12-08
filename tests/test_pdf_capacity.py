@@ -20,7 +20,7 @@ import os, threading, time
 from canary import coverage_sources as s
 root = Path(os.environ['CANARY_DATA_DIR'])
 barrier = threading.Barrier(4)
-def parse(raw, fd):
+def parse(raw, fd, historical_text_sha256):
     # Exclusive creation fails immediately if either threads or processes overlap.
     marker = root / 'active-parser'
     with marker.open('x'):
