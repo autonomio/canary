@@ -830,3 +830,10 @@ th, td { padding: 8px; }
 .discussion-limit textarea, .discussion-limit input { background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-control); font-size: 16px; line-height: 1.5; padding: 8px 10px; min-height: 38px; }
 .discussion-limit textarea { min-height: 64px; }
 .discussion-limit select { min-height: 32px; }
+
+.investigation + .investigation { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.investigation p { margin: 0 0 4px; }
+.investigation-scroll { overflow-x: auto; max-width: 100%; }
+.investigation-form [hidden] { display: none; }
+.investigation-rows { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.investigation-rows li { padding: 6px 10px; border-left: 2px solid var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); }

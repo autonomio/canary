@@ -254,3 +254,22 @@ def test_a_form_subgroup_and_an_imported_sensitivity_answer_the_checklist(tmp_pa
     for element in ('13e:1', '13e:2', '13e:3', '13e:4', '13f:1', '20c:4', '20d:1'):
         assert found[element]['status'] == 'complete', element
         assert found[element]['passages'][0]['text'].startswith('itt_eradication '), element
+
+
+def test_the_dashboard_shows_each_analysis_escaped_and_names_it_as_the_api_does(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    hostile = dict(SUBGROUP, interpretation='<img src=x onerror=alert(1)>')
+    found = investigations.review({'syntheses': [{'id': 'Y1'}]}, entries((decision(SUBGROUP), None),
+                                                                        (decision(hostile, status='modified'), 'e1')))
+    names = ['Age (years)', 'Größe ≥ 2', 'Ünïcode — test', 'x' * 80]
+    run_dashboard(tmp_path, {}, f'S.selected="k";S.investigations.k={json.dumps(found)};'
+                  f'const names={json.dumps(names)},slugs={json.dumps([investigations.slug(n) for n in names])};' + r'''
+const shown=investigationsHtml(S.investigations.k,'Y1');
+assert.match(shown,/<strong>Subgroup analysis<\/strong> · Age/);
+assert.match(shown,/&lt;img src=x onerror=alert\(1\)&gt;/);
+assert.doesNotMatch(shown,/<img/);
+assert.match(shown,/Earlier versions \(1\)/);
+assert.match(shown,/<td>RR 1\.30<\/td>/);
+assert.match(investigationFormHtml('Y1'),/data-kinds="subgroup meta_regression"/);
+assert.deepEqual(names.map(investigationSlug),slugs);
+''')

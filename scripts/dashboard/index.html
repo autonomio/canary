@@ -1359,6 +1359,7 @@
         assessments: {},
         certainty: {},
         missing: {},
+        investigations: {},
         errors: {},
         loading: {},
         refreshQueued: {},
@@ -2069,7 +2070,7 @@
           try { store[key] = await api(`/api/runs/${encodeURIComponent(key)}/${path}`); }
           catch (e) { store[key] = {error: e.message}; }
         };
-        await Promise.all([read('assessments',S.assessments), read('certainty',S.certainty), read('missing-results',S.missing)]);
+        await Promise.all([read('assessments',S.assessments), read('certainty',S.certainty), read('missing-results',S.missing), read('investigations',S.investigations)]);
         if (S.selected === key) renderDetail();
       }
       function bundleEncodingHtml(b) {
@@ -2905,6 +2906,7 @@
           S.assessments[key],
           S.certainty[key],
           S.missing[key],
+          S.investigations[key],
           S.discussionDrafts[key],
           S.tab,
           S.errors[key],
@@ -3812,6 +3814,104 @@
         });
       }
 
+      function investigationDecision(form, key) {
+        const value = name => form.elements[name]?.value.trim() || null;
+        const status = form.querySelector(".discussion-status");
+        const found = S.investigations[key], synthesis = form.dataset.synthesis;
+        const analyses = (found.syntheses || []).find(r => r.synthesis_id === synthesis)?.analyses || [];
+        const analysis = analyses.find(a => [...a.current, ...a.proposals].some(e => e.entry_id === form.dataset.entry));
+        const previous = analysis && [...analysis.current, ...analysis.proposals].find(e => e.entry_id === form.dataset.entry);
+        const kind = previous ? previous.kind : value("kind"), name = previous ? previous.name : value("name");
+        const id = previous ? analysis.analysis_id : investigationSlug(name);
+        const person = {name: value("by"), role: value("role") || "author"};
+        const problem = !person.name ? ["by", "Give your name; the analysis is recorded as your decision."]
+          : !id ? ["name", "Name the analysis with at least one letter or digit, such as Age."]
+          : !previous && analyses.some(a => a.analysis_id === id) ? ["name", "An analysis with this name is recorded; change it instead."] : null;
+        if (problem) { status.textContent = problem[1]; form.elements[problem[0]].focus(); return null; }
+        try { localStorage.setItem(DISCUSSION_PERSON, JSON.stringify(person)); } catch {}
+        const studies = text => (text || "").split(/[;,]/).map(s => s.trim()).filter(Boolean);
+        const lines = name => (value(name) || "").split("\n").map(line => line.split("|").map(x => x.trim() || null)).filter(parts => parts[0]);
+        const read = ([field, , kinds, type]) => [field, type === "check" ? form.elements[field].checked : type === "studies" ? studies(value(field))
+          : type === "subgroups" ? lines(field).map(([level, ids, estimate, interval, heterogeneity]) => ({level, study_ids: studies(ids), estimate, interval, heterogeneity}))
+          : type === "terms" ? lines(field).map(([term, estimate, precision, p]) => ({term, estimate, precision, p})) : value(field)];
+        const investigation = {kind, synthesis_id: synthesis, name, pre_specified: kind === "not_done" ? null : {yes: true, no: false}[value("pre_specified")] ?? null,
+          interpretation: null, software: null, ...Object.fromEntries(INVESTIGATION_FIELDS.filter(f => f[2].split(" ").includes(kind)).map(read)),
+          resolution: analysis?.disputed ? {resolves: analysis.current.map(e => e.entry_id), how: "Changed to settle the disagreement."} : null};
+        const bytes = crypto.getRandomValues(new Uint8Array(12));
+        const request = {request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
+          expected_last_entry: found.last_entry || "initial", interface: "dashboard",
+          decision: {subject: `${INVESTIGATION_KINDS[kind]} · ${synthesis}`, subject_id: `investigation:${synthesis}:${id}`, judgement: kind,
+            status: previous ? "modified" : "accepted", reason: previous ? "Changed by the person who decided it." : "Recorded by the person who decided it.",
+            evidence: ["Author statement"], proposed_by: null, decided_by: {kind: "person", ...person, identity: "self_declared"}, checked_by: null, investigation}};
+        if (previous) request.replaces = previous.entry_id;
+        return request;
+      }
+      async function investigationImport(form, key) {
+        const status = form.querySelector(".discussion-status"), file = form.elements.file.files[0];
+        const person = {name: form.elements.by.value.trim(), role: form.elements.role.value.trim() || "author"};
+        if (!person.name || !file) { status.textContent = person.name ? "Choose the CSV file." : "Give your name; the analyses are recorded as your decisions."; return null; }
+        try { localStorage.setItem(DISCUSSION_PERSON, JSON.stringify(person)); } catch {}
+        const bytes = crypto.getRandomValues(new Uint8Array(12));
+        return {request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
+          expected_last_entry: S.investigations[key]?.last_entry || "initial", by: person, interface: "dashboard",
+          synthesis_id: form.dataset.synthesis, kind: form.elements.kind.value, csv: await file.text(), file_name: file.name,
+          factor: form.elements.factor.value.trim() || null, pre_specified: {yes: true, no: false}[form.elements.pre_specified.value] ?? null};
+      }
+      function setUpInvestigations() {
+        const show = form => {
+          const kind = form.elements.kind.value;
+          for (const field of form.querySelectorAll("[data-kinds]")) field.hidden = !field.dataset.kinds.split(" ").includes(kind);
+        };
+        document.addEventListener("click", event => {
+          const button = event.target.closest("[data-investigation]");
+          if (!button) return;
+          if (button.dataset.investigation === "cancel") { button.closest("[data-investigation-slot]").innerHTML = ""; return; }
+          const key = S.selected, synthesis = button.dataset.synthesis, action = button.dataset.investigation;
+          const entry = action === "change" ? (S.investigations[key]?.syntheses || []).flatMap(r => r.analyses)
+            .flatMap(a => [...a.current, ...a.proposals]).find(e => e.entry_id === button.dataset.entry) : null;
+          const slot = document.querySelector(`[data-investigation-slot="${CSS.escape(entry ? entry.entry_id : "new-" + synthesis)}"]`);
+          slot.innerHTML = action === "import" ? investigationImportHtml(synthesis) : investigationFormHtml(synthesis, entry);
+          const form = slot.querySelector("form");
+          if (action !== "import") show(form);
+          form.querySelector("select:not([disabled]), input:not([disabled]), textarea").focus();
+        });
+        document.addEventListener("change", event => {
+          if (event.target.name === "kind" && event.target.closest(".investigation-form")) show(event.target.form);
+        });
+        document.addEventListener("submit", async event => {
+          const form = event.target.closest(".investigation-form, .investigation-import");
+          if (!form) return;
+          event.preventDefault();
+          const key = S.selected, importing = form.matches(".investigation-import");
+          const request = importing ? await investigationImport(form, key) : investigationDecision(form, key);
+          if (!request) return;
+          const submit = form.querySelector("button[type=submit]"), status = form.querySelector(".discussion-status");
+          submit.disabled = true;
+          status.textContent = "Saving…";
+          try {
+            const path = `/api/runs/${encodeURIComponent(key)}/${importing ? "investigations/import" : "review-decisions"}`;
+            const receipt = await api(path, jsonPost(request));
+            if (importing) {
+              const left = receipt.rows.filter(r => r.status === "invalid" || r.status === "skipped");
+              toast(`${receipt.saved} ${receipt.saved === 1 ? "analysis" : "analyses"} imported${left.length ? `; ${left.length} ${left.length === 1 ? "line" : "lines"} not` : ""}.`);
+              await loadAssessments(key);
+              if (left.length) {
+                const slot = document.querySelector(`[data-investigation-slot="new-${CSS.escape(request.synthesis_id)}"]`);
+                slot.innerHTML = investigationImportHtml(request.synthesis_id);
+                slot.querySelector(".discussion-status").textContent = `${receipt.saved} imported. These lines were not:`;
+                slot.querySelector(".investigation-rows").innerHTML = left.map(r => `<li>${esc(r.error)}</li>`).join("");
+              }
+              return;
+            }
+            toast(request.replaces ? "Analysis changed; the original stays readable." : "Analysis recorded.");
+            await loadAssessments(key);
+          } catch (error) {
+            status.textContent = error.message + (/newer review edition/.test(error.message) ? " Reload to see it." : "");
+            submit.disabled = false;
+          }
+        });
+      }
+
       function jsonPost(body) {
         return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
       }
@@ -4518,6 +4618,99 @@
     const statuses={reported:'Reported',outcome_omitted:'Outcome omitted',completed_no_results:'Completed, no results located',ongoing:'Ongoing',reported_zero:'Reported zero',protocol_inaccessible:'Protocol inaccessible',unclear:'Unclear'};
     return `<div class="bias-assessment" data-qa="missing-${esc(e.entry_id)}"><p><strong>${esc(e.judgement.text)}</strong> · ${esc(e.method.name)} ${esc(e.method.version)}${e.formal_assessment ? '' : ' · no formal tool'} · <span class="${e.status==='proposed' ? 'notice' : 'hint'}">${esc(e.standing)}</span></p>${e.proposer ? `<p class="hint" data-qa="proposer">Proposed by ${esc(e.proposer)}</p>` : ''}${why}${(e.studies || []).length ? `<table class="bias-table"><thead><tr><th>Study</th><th>Status</th><th>What Canary knows</th></tr></thead><tbody>${e.studies.map(x=>`<tr><td>${esc(x.study_id)}</td><td>${esc(statuses[x.status] || x.status)}</td><td>${esc(x.description)}${x.explanation ? `<p class="hint">${esc(x.explanation)}</p>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}${(e.answers || []).length ? `<ul>${e.answers.map(a=>`<li>${esc(a.id)} ${esc(a.text)} · <strong>${esc(a.answer)}</strong>${(a.evidence || []).length ? ` <span class="hint">${cited(a.evidence)}</span>` : ''}</li>`).join('')}</ul>` : ''}${e.search ? `<p class="hint">Searched: ${esc(e.search.description)}${e.search.sources.length ? ` (${esc(e.search.sources.join(', '))})` : ''}</p>` : ''}${(e.access_limits || []).map(a=>`<p class="hint">Access limit · ${esc(a.record)}: ${esc(a.limit)}</p>`).join('')}${(e.alternatives || []).map(a=>`<p class="hint">Other explanation: ${esc(a)}</p>`).join('')}${e.impact ? `<p class="hint">Effect on the synthesis: ${esc(e.impact)}</p>` : ''}<p class="hint">Evidence: ${cited(e.evidence)}</p>${(e.method_changes || []).length ? `<p class="hint">Changes to the method: ${esc(e.method_changes.join('; '))}</p>` : ''}${e.resolution ? `<p>Resolves ${esc(e.resolution.resolves.join(', '))}: ${esc(e.resolution.how)}</p>` : ''}<p class="hint">${esc(e.reason)}</p></div>`;
   }
+  const INVESTIGATION_KINDS={subgroup:'Subgroup analysis',meta_regression:'Meta-regression',sensitivity:'Sensitivity analysis',funnel_plot:'Funnel plot',asymmetry_test:'Funnel plot asymmetry test',not_done:'Not done'};
+  const INVESTIGATION_FAMILIES={heterogeneity:'Exploring heterogeneity',sensitivity:'Sensitivity analyses',small_study_effects:'Small-study effects'};
+  const INVESTIGATION_VARIABLES={study:'Study-level variable',within_study:'Within-study contrasts',mixed:'A combination of both'};
+  const EXPLORED='subgroup meta_regression', ANALYSED='subgroup meta_regression sensitivity funnel_plot asymmetry_test';
+  const INVESTIGATION_FIELDS=[
+    ['factor','Factor',EXPLORED],
+    ['variable_level','Variable',EXPLORED,'variable'],
+    ['expected_direction','Expected direction of effect modification, and why',EXPLORED],
+    ['comparison','How the effects were compared, such as a test for interaction',EXPLORED],
+    ['interaction_p','Interaction P','subgroup'],
+    ['subgroups','Subgroups, one per line: level | studies (S1;S2) | estimate | interval | heterogeneity','subgroup','subgroups'],
+    ['terms','Terms, one per line: term | estimate | precision | P','meta_regression','terms'],
+    ['study_ids','Studies (S1;S2)','meta_regression','studies'],
+    ['change','What changed','sensitivity'],
+    ['result','Result','sensitivity','area'],
+    ['robustness','How robust the main analysis was','sensitivity','area'],
+    ['explores_missing_results','Explores the impact of missing results','sensitivity','check'],
+    ['figure','Where the plot is, such as Supplement, Figure S3','funnel_plot'],
+    ['effect_estimate','Effect estimate plotted','funnel_plot'],
+    ['precision_measure','Measure of precision plotted','funnel_plot'],
+    ['contours','Contour milestones, for a contour-enhanced plot','funnel_plot'],
+    ['test','Test','asymmetry_test'],
+    ['p','P','asymmetry_test'],
+    ['statistic','Other statistic, such as the standardised normal deviate','asymmetry_test'],
+    ['covers','Analyses not done','not_done','family'],
+    ['reason','Why not','not_done','area'],
+    ['interpretation','Interpretation, or for a sensitivity analysis the limitations of the method',ANALYSED,'area'],
+    ['software','Software',ANALYSED],
+  ];
+  function investigationSlug(name) {
+    const words=String(name || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-+|-+$/g,'');
+    return Array.from(words).slice(0,60).join('').replace(/-+$/,'');
+  }
+  function investigationEntryHtml(e) {
+    const row=(label,value)=>value!=null && String(value).trim() ? `<p><span class="hint">${esc(label)}</span> ${esc(value)}</p>` : '';
+    const planned={true:'Pre-specified',false:'Not pre-specified'}[e.pre_specified] || 'Whether pre-specified is not stated';
+    const table=(head,rows)=>`<div class="investigation-scroll"><table class="bias-table"><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c || '—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    let body=e.kind==='not_done' ? '' : `<p class="hint">${esc(planned)}</p>`;
+    if(e.kind==='subgroup') body+=table(['Subgroup','Studies','Estimate','Interval','Heterogeneity'],e.subgroups.map(g=>[g.level,g.study_ids.join(', '),g.estimate,g.interval,g.heterogeneity]))+row('Interaction P',e.interaction_p);
+    if(e.kind==='meta_regression') body+=table(['Term','Estimate','Precision','P'],e.terms.map(t=>[t.term,t.estimate,t.precision,t.p]))+row('Studies',e.study_ids.join(', '));
+    if(e.kind==='subgroup' || e.kind==='meta_regression') body+=row('Factor',e.factor)+row('Variable',INVESTIGATION_VARIABLES[e.variable_level])+row('Expected',e.expected_direction)+row('Compared by',e.comparison);
+    if(e.kind==='sensitivity') body+=row('What changed',e.change)+row('Result',e.result)+row('Robustness',e.robustness)+(e.explores_missing_results ? '<p class="hint">Explores the impact of missing results</p>' : '');
+    if(e.kind==='funnel_plot') body+=row('Figure',e.figure)+row('Effect estimate',e.effect_estimate)+row('Precision',e.precision_measure)+row('Contours',e.contours);
+    if(e.kind==='asymmetry_test') body+=row('Test',e.test)+row('P',e.p)+row('Statistic',e.statistic);
+    if(e.kind==='not_done') body+=row('Not done',INVESTIGATION_FAMILIES[e.covers])+row('Why',e.reason);
+    body+=row('Interpretation',e.interpretation)+row('Software',e.software);
+    return `${body}<p class="hint">${esc(e.standing)} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p>`;
+  }
+  function investigationsHtml(found, id) {
+    if(!found) return '<span class="muted">Analyses are loading</span>';
+    if(found.error) return `<p role="alert">${esc(found.error)}</p>`;
+    const analyses=(found.syntheses || []).find(r=>r.synthesis_id===id)?.analyses || [];
+    const listed=analyses.map(a=>{
+      const shown=a.disputed ? a.current : [a.current.at(-1) || a.proposals.at(-1)];
+      const proposed=!a.current.length ? ' <span class="discussion-flag">Proposed, not checked</span>' : '';
+      const earlier=a.earlier.length ? `<details><summary>Earlier versions (${a.earlier.length})</summary>${a.earlier.map(investigationEntryHtml).join('')}</details>` : '';
+      const head=shown.at(-1);
+      return `<div class="bias-assessment investigation" data-qa="${esc(a.subject_id)}"><p><strong>${esc(INVESTIGATION_KINDS[a.kind])}</strong> · ${esc(a.name)}${proposed}</p>${a.disputed ? '<p role="alert">The current entries disagree. Change one to settle it.</p>' : ''}${shown.map(investigationEntryHtml).join('<hr>')}${earlier}<div class="discussion-actions"><button type="button" class="btn small" data-investigation="change" data-synthesis="${esc(id)}" data-entry="${esc(head.entry_id)}">Change</button></div><div data-investigation-slot="${esc(head.entry_id)}"></div></div>`;
+    }).join('');
+    return `${listed || '<p class="muted">None recorded</p>'}<div class="discussion-actions"><button type="button" class="btn small" data-investigation="record" data-synthesis="${esc(id)}">Record an analysis</button><button type="button" class="btn small" data-investigation="import" data-synthesis="${esc(id)}">Import CSV</button></div><p class="hint">An analysis saved as a JSON review decision can also be imported with Import a recorded decision.</p><div data-investigation-slot="new-${esc(id)}"></div>`;
+  }
+  function investigationPersonHtml() {
+    const person=discussionPerson();
+    return `<div class="discussion-person"><div class="field"><label for="inv-by">Your name</label><input id="inv-by" name="by" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="inv-role">Your role</label><input id="inv-role" name="role" placeholder="author" value="${esc(person.role)}"></div></div>`;
+  }
+  function investigationFieldHtml([name,label,kinds,type], b) {
+    const value=b[name], id=`inv-${name}`;
+    const lines={subgroups:()=>(value || []).map(g=>[g.level,g.study_ids.join(';'),g.estimate,g.interval || '',g.heterogeneity || ''].join(' | ')).join('\n'),
+      terms:()=>(value || []).map(t=>[t.term,t.estimate,t.precision || '',t.p || ''].join(' | ')).join('\n')}[type];
+    const options=(choices,blank)=>`<select id="${id}" name="${name}">${blank ? `<option value="">${blank}</option>` : ''}${Object.entries(choices).map(([k,v])=>`<option value="${k}"${k===value ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+    const input=type==='check' ? `<label class="answer-choice"><input type="checkbox" name="${name}"${value ? ' checked' : ''}> ${esc(label)}</label>`
+      : type==='variable' ? options(INVESTIGATION_VARIABLES,'Not stated') : type==='family' ? options(INVESTIGATION_FAMILIES)
+      : lines || type==='area' ? `<textarea id="${id}" name="${name}" rows="${lines ? 4 : 2}">${esc(lines ? lines() : value || '')}</textarea>`
+      : `<input id="${id}" name="${name}" value="${esc(type==='studies' ? (value || []).join(';') : value || '')}">`;
+    return `<div class="field" data-kinds="${kinds}">${type==='check' ? '' : `<label for="${id}">${esc(label)}</label>`}${input}</div>`;
+  }
+  function investigationFormHtml(synthesis, base) {
+    const b=base || {kind:'subgroup'}, planned={true:'yes',false:'no'}[b.pre_specified] || '';
+    return `<form class="discussion-form investigation-form" data-synthesis="${esc(synthesis)}"${b.entry_id ? ` data-entry="${esc(b.entry_id)}"` : ''}><h4>${b.entry_id ? 'Change this analysis' : 'Record an analysis'} · ${esc(synthesis)}</h4>${b.entry_id ? '<p class="hint">The original stays readable as an earlier version.</p>' : ''}
+      <div class="discussion-person"><div class="field"><label for="inv-kind">Kind</label><select id="inv-kind" name="kind"${b.entry_id ? ' disabled' : ''}>${Object.entries(INVESTIGATION_KINDS).map(([k,v])=>`<option value="${k}"${k===b.kind ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+      <div class="field"><label for="inv-name">Name</label><input id="inv-name" name="name" placeholder="Age" value="${esc(b.name || '')}"${b.entry_id ? ' disabled' : ''}></div></div>
+      <div class="field" data-kinds="${ANALYSED}"><label for="inv-planned">Pre-specified in the protocol?</label><select id="inv-planned" name="pre_specified">${[['','Not stated'],['yes','Yes'],['no','No']].map(([k,v])=>`<option value="${k}"${k===planned ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
+      ${INVESTIGATION_FIELDS.map(f=>investigationFieldHtml(f,b)).join('')}${investigationPersonHtml()}
+      <p class="hint discussion-status" role="status"></p><div class="discussion-buttons"><button type="submit" class="btn primary">Save analysis</button><button type="button" class="btn" data-investigation="cancel">Cancel</button></div></form>`;
+  }
+  function investigationImportHtml(synthesis) {
+    return `<form class="discussion-form investigation-import" data-synthesis="${esc(synthesis)}"><h4>Import a CSV export · ${esc(synthesis)}</h4><p class="hint">Columns are read by name, such as factor, level, term, estimate, se, ci.lb, ci.ub, pval, i2, qmp, change and result. Each row is one subgroup level, model term or sensitivity analysis. A row that cannot be read is listed below and the rest are imported.</p>
+      <div class="discussion-person"><div class="field"><label for="imp-kind">Each row is</label><select id="imp-kind" name="kind">${[['subgroup','A subgroup level'],['meta_regression','A meta-regression term'],['sensitivity','A sensitivity analysis']].map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
+      <div class="field"><label for="imp-factor">Factor, if no column names it</label><input id="imp-factor" name="factor"></div>
+      <div class="field"><label for="imp-planned">Pre-specified, if no column says</label><select id="imp-planned" name="pre_specified"><option value="">Not stated</option><option value="yes">Yes</option><option value="no">No</option></select></div></div>
+      <div class="field"><label for="imp-file">CSV file</label><input id="imp-file" name="file" type="file" accept=".csv,.tsv,.txt,text/csv"></div>${investigationPersonHtml()}
+      <p class="hint discussion-status" role="status"></p><ul class="investigation-rows"></ul><div class="discussion-buttons"><button type="submit" class="btn primary">Import</button><button type="button" class="btn" data-investigation="cancel">Close</button></div></form>`;
+  }
   function missingHtml(gaps, id) {
     if(!gaps) return '<span class="muted">Missing-results assessments are loading</span>';
     if(gaps.error) return `<p role="alert">${esc(gaps.error)}</p>`;
@@ -4635,7 +4828,7 @@
       const precisions=unchecked.length ? `<p class="hint">Standard errors beside the study table's precision as reported</p>${unchecked.map(u=>`<p class="hint">${esc(u.study_result_id)} · SE ${num(u.imported)} · table: ${esc(u.table ?? 'not reported')}</p>`).join('')}` : '';
       const swimmed=swim ? `<p class="hint">${esc(techniques[swim.technique] || 'Technique not recorded')}</p><p class="hint">Prioritised by</p>${text(swim.prioritisation)}<p class="hint">Limitations</p>${text(swim.limitations)}` : '';
       const facts=[decision.toLowerCase(),`${studies.length} ${studies.length===1 ? 'study' : 'studies'}`,(methods[method.kind] || 'method not recorded').toLowerCase(),...(flagged.length ? [`${flagged.length} flag${flagged.length===1 ? '' : 's'}`] : [])];
-      return `<details class="study-record" data-detail="synthesis-${esc(s.id)}"><summary>${esc(s.id)} · ${esc(s.outcome || 'Outside the planned outcomes')}${s.comparison ? ` — ${esc(s.comparison)}` : ''} <span class="hint">${facts.map(esc).join(' · ')}</span></summary>${alerts}<dl class="study-fields"><dt>Certainty</dt><dd>${certaintyHtml(S.certainty[S.selected], s.id)}</dd><dt>Missing results</dt><dd>${missingHtml(S.missing[S.selected], s.id)}</dd><dt>Grouping</dt><dd><p>${decision}</p>${text(grouping.reason)}${apart ? `<p class="hint">Kept apart from ${apart}</p>` : ''}</dd><dt>Studies</dt><dd>${studies.length ? `<p>${studies.map(esc).join(', ')}</p>` : ''}<div class="source-actions">${results}</div></dd><dt>Time points</dt><dd>${text(s.time_points)}</dd><dt>Effect measure</dt><dd>${text(s.effect_measure)}</dd><dt>Missing values</dt><dd>${text(s.missing_values)}</dd><dt>Method</dt><dd><p>${esc(methods[method.kind] || 'Not recorded')}</p>${text(method.description)}${swimmed}</dd>${explained}${statistical}${imported ? `<dt>Imported analyses</dt><dd>${imported}${precisions}</dd>` : ''}<dt>Display</dt><dd>${text(s.display)}</dd><dt>Claims</dt><dd><div class="finding-links">${claims}</div></dd></dl></details>`;
+      return `<details class="study-record" data-detail="synthesis-${esc(s.id)}"><summary>${esc(s.id)} · ${esc(s.outcome || 'Outside the planned outcomes')}${s.comparison ? ` — ${esc(s.comparison)}` : ''} <span class="hint">${facts.map(esc).join(' · ')}</span></summary>${alerts}<dl class="study-fields"><dt>Certainty</dt><dd>${certaintyHtml(S.certainty[S.selected], s.id)}</dd><dt>Missing results</dt><dd>${missingHtml(S.missing[S.selected], s.id)}</dd><dt>Heterogeneity, sensitivity and small-study effects</dt><dd>${investigationsHtml(S.investigations[S.selected], s.id)}</dd><dt>Grouping</dt><dd><p>${decision}</p>${text(grouping.reason)}${apart ? `<p class="hint">Kept apart from ${apart}</p>` : ''}</dd><dt>Studies</dt><dd>${studies.length ? `<p>${studies.map(esc).join(', ')}</p>` : ''}<div class="source-actions">${results}</div></dd><dt>Time points</dt><dd>${text(s.time_points)}</dd><dt>Effect measure</dt><dd>${text(s.effect_measure)}</dd><dt>Missing values</dt><dd>${text(s.missing_values)}</dd><dt>Method</dt><dd><p>${esc(methods[method.kind] || 'Not recorded')}</p>${text(method.description)}${swimmed}</dd>${explained}${statistical}${imported ? `<dt>Imported analyses</dt><dd>${imported}${precisions}</dd>` : ''}<dt>Display</dt><dd>${text(s.display)}</dd><dt>Claims</dt><dd><div class="finding-links">${claims}</div></dd></dl></details>`;
     }).join('');
     const loose=issues.filter(i=>!ids.has(i.synthesis_id)||i.kind==='duplicate_synthesis_id');
     const callout=loose.length ? `<div class="study-callout" role="alert"><p>Synthesis issues (${loose.length})</p><ul>${loose.map(i=>`<li>${esc(synthesisIssueText(i))}</li>`).join('')}</ul></div>` : '';
@@ -5360,6 +5553,7 @@
       function boot() {
         openReviewDialog = setUpReviewDialog();
         setUpDiscussion();
+        setUpInvestigations();
         setUpChecklistAnswers();
         const refreshRecheck = setUpRecheck();
         document.getElementById("checklist-content").addEventListener("click", event => {
