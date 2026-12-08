@@ -597,8 +597,7 @@ field leaves the element missing. Correct an earlier declaration with
 Many author answers are already written in a review's protocol, its registration record or a manuscript.
 `POST /api/runs/{key}/documents` stores one for a run: send its `kind` (`protocol`, `registration` or
 `manuscript`), its `file_name`, and either the `input_id` of a file uploaded to `/api/inputs` or the `text`
-of a text or markdown file. A PDF is read for its text; any other file must be UTF-8 text or markdown, as a
-Galley manuscript is. A document of up to 20 MiB is kept with its SHA-256 under the ID `KIND-` and the first
+of a text or markdown file. A PDF is read for its text; any other file must be UTF-8 text or markdown. A document of up to 20 MiB is kept with its SHA-256 under the ID `KIND-` and the first
 16 characters of that hash, so the same file uploaded again is the same document, and its text is split into
 passages at blank lines, each with an ID such as `protocol-…-p0003` and its PDF page. A scanned PDF with no
 text is refused. `GET /api/runs/{key}/documents` lists a run's documents and

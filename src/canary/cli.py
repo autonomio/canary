@@ -140,7 +140,7 @@ def argument_parser():
     documents = sub.add_parser("documents", help="list, upload or read an author's protocol, registration record or manuscript for a run")
     documents.add_argument("key", help="research run key")
     held = documents.add_mutually_exclusive_group()
-    held.add_argument("--upload", metavar="FILE", help="upload a PDF, text or markdown document, such as a Galley manuscript")
+    held.add_argument("--upload", metavar="FILE", help="upload a PDF, text or markdown document")
     held.add_argument("--read", metavar="DOCUMENT_ID", help="read one document with its passages")
     held.add_argument("--propose", metavar="DOCUMENT_ID", help="propose checklist answers from a stored document and wait for them")
     documents.add_argument("--kind", choices=["protocol", "registration", "manuscript"], help="what the uploaded document is")
