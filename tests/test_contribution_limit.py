@@ -370,6 +370,76 @@ def test_export_cli_supports_redirected_text_stdout(contract_api, tmp_path):
     assert stdout.getvalue() == expected
 
 
+def test_oversized_verified_export_with_study_accounting_issues(contract_api, tmp_path, capsys):
+    server, client, _ = contract_api
+    workspace = tmp_path / 'study-accounting'
+    workspace.mkdir()
+    _, run = prepared(workspace)
+    raw = engine.read(workspace / 'investigation.json')
+    raw['caveats'] = ['Synthetic scope note. ' + 'x' * 13_100_000]
+    engine.write(workspace / 'investigation.json', raw)
+    payload = engine.bind_payload(workspace)
+    review = audit_for(payload)
+    review['findings'] = [{
+        'id': 'F1', 'severity': 'material', 'scope': 'study_accounting',
+        'description': 'The study table omits a documented shared cohort.',
+        'claim_ids': [], 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'],
+    }]
+    audit = audit_validation.bind(payload, review)
+    final = corrections.finalize(payload, audit, [])
+    engine.record_verified_result(workspace, final, run)
+    engine.write(workspace / 'run.json', run)
+    coverage_export.export_bundle(workspace)
+    research_bundle.seal(workspace)
+    verification = final['verification']
+    assert verification['version'] == 1 and verification['study_accounting_issues']
+    assert run['status'] == 'partial' and final['claims']
+
+    key = 'study-accounting'
+    connector = next(iter(bundle_connectors.EXPORTERS))
+    runs.register_start(key, 'Fixture', '', kind='question', bundle=str(workspace), status='done',
+                        path=server.RequestHandlerClass.supervisor.registry)
+    root = f'/api/runs/{key}'
+    url = f'{root}/exports/{connector}'
+    sealed = client.get(url).raise_for_status().json()
+    assert 13_100_000 < sealed['bytes'] < 13_200_000
+    assert sealed['part_count'] == 2
+
+    (workspace / '.run-reservation').touch()
+    compact_bundle.retain(workspace)
+    saved = (workspace / compact_bundle.NAME).read_bytes()
+    checksum = (workspace / compact_bundle.CHECKSUM).read_bytes()
+    manifest = client.get(url).raise_for_status().json()
+    assert 13_100_000 < manifest['bytes'] < 13_200_000
+    assert manifest['part_count'] == 2
+    responses = [client.get(url, params={'part': n}).raise_for_status() for n in (1, 2)]
+    assert all(len(response.content) + 1 <= manifest['limit_bytes'] for response in responses)
+    restored = export_parts.assemble(manifest, [response.json() for response in responses])
+    assert restored == saved
+    export = json.loads(restored)
+    assert compact_bundle.payload(export) == final
+    metadata = export['method_metadata']
+    assert metadata['claim_metadata']['c1']['uncertainty'] == final['claims'][0]['uncertainty']
+    assert metadata['verification']['study_accounting_issues'] == verification['study_accounting_issues']
+    assert 'version' not in metadata['verification']
+    assert (workspace / compact_bundle.NAME).read_bytes() == saved
+    assert (workspace / compact_bundle.CHECKSUM).read_bytes() == checksum
+
+    assert cli.main(['bundle', key, '--connector', connector, '--port', str(server.server_port)]) == 0
+    assert json.loads(capsys.readouterr().out) == manifest
+    result = client.get(root + '/bundle').raise_for_status().json()
+    assert result['bundle']['contribution']['part_count'] == 2
+    view = {'compiled_bundle': result['bundle'], 'answer': {'verification': result['research']['answer']['verification']}}
+    run_dashboard(tmp_path, view, """
+S.selected='study-accounting';
+const html=bundleHtml(graph);
+assert.ok(html.includes('download="export-manifest.json"'));
+assert.ok(html.includes('download="export-part-2.json"'));
+assert.ok(html.includes('Admission held for study accounting'));
+assert.ok(html.includes('Study table: material audit finding F1'));
+""")
+
+
 def test_single_file_verifier_explains_a_multipart_export(contract_api, tmp_path, monkeypatch, capsys):
     from scripts import verify_resolvent_receiver as verifier
     server, client, _ = contract_api
