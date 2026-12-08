@@ -33,7 +33,7 @@ NOT_DONE = dict(COMMON, kind='not_done', name='Small-study effects', covers='sma
 
 def decision(found, subject=None, status='accepted', **changes):
     subject = subject or f"investigation:{found['synthesis_id']}:{investigations.slug(found['name'])}"
-    return dict({'subject': f"{investigations.NAMES.get(found['kind'], 'Analysis')} · {found['synthesis_id']}", 'subject_id': subject,
+    return dict({'subject': investigations.subject(found['synthesis_id'], subject.split(':')[-1]), 'subject_id': subject,
                  'judgement': found['kind'], 'status': status, 'reason': 'Recorded by the review team.',
                  'evidence': ['Analysis output'], 'proposed_by': None, 'decided_by': PERSON, 'checked_by': None,
                  'investigation': found}, **changes)
@@ -415,7 +415,7 @@ def test_a_dashboard_change_of_one_of_two_agreeing_entries_settles_both(tmp_path
 const values={change:'Excluding studies at high risk of bias',result:'RR 1.19',robustness:'',interpretation:'',software:'',pre_specified:'no',by:'A. Lee',role:'author'};
 const form={dataset:{synthesis:'Y1',entry:'e2'},elements:new Proxy({},{get:(_,name)=>name==='explores_missing_results' ? {checked:false} : name in values ? {value:values[name],focus(){}} : undefined}),
   querySelector:()=>({textContent:''})};
-assert.deepEqual(investigationDecision(form,'k').decision.investigation.resolution.resolves,['e1','e2']);
+assert.deepEqual(investigationDecision(form,'k').decision.investigation.resolution.resolves,['e1']);
 ''')
 
 
@@ -466,3 +466,58 @@ const request=investigationDecision(form,'k');
 assert.equal(request.replaces,'e2');
 assert.equal(request.decision.proposed_by.kind,'software');
 ''')
+
+
+def test_an_import_or_change_replaces_the_end_of_the_chain_and_a_rejected_name_takes_any_kind(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    first = importing(client, 'sensitivity', 'change,result\nLow risk,RR 1.18\nAge,RR 1\n').json()
+    decided = current(client, 'low-risk')['current'][0]
+    proposal = client.post('/api/runs/review/review-decisions', json={
+        'request_id': 'p', 'expected_last_entry': first['last_entry'], 'interface': 'dashboard', 'replaces': decided['entry_id'],
+        'decision': decision(dict(SENSITIVITY, name='Low risk', change='Low risk', result='RR 9', pre_specified=None,
+                                  interpretation=None, robustness=None), status='proposed', decided_by=None, proposed_by=SOFTWARE)}).json()
+    body = importing(client, 'sensitivity', 'change,result\nLow risk,RR 1.17\nOther,RR 1.2\n', request_id='i2',
+                     last=proposal['last_entry']).json()
+    assert [r['status'] for r in body['rows']] == ['replaced', 'saved']
+    low = current(client, 'low-risk')
+    assert ([e['result'] for e in low['current']], low['proposals'], low['disputed']) == (['RR 1.17'], [], False)
+    age = current(client, 'age')['current'][0]
+    rejected = client.post('/api/runs/review/review-decisions', json={
+        'request_id': 'r', 'expected_last_entry': body['last_entry'], 'interface': 'dashboard', 'replaces': age['entry_id'],
+        'decision': decision(dict(SENSITIVITY, name='Age', change='Age', result='RR 1', pre_specified=None, interpretation=None,
+                                  robustness=None), status='rejected')}).json()
+    again = importing(client, 'subgroup', 'factor,level,estimate\nAge,Young,0.3\n', request_id='i3', last=rejected['last_entry']).json()
+    assert again['rows'][0]['status'] == 'saved' and current(client, 'age')['kind'] == 'subgroup'
+
+
+def test_a_dashboard_change_of_a_proposal_beside_a_decision_settles_the_decision(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    found = investigations.review({'syntheses': [{'id': 'Y1'}]}, entries(
+        (decision(SENSITIVITY), None),
+        (decision(dict(SENSITIVITY, result='RR 9'), status='proposed', decided_by=None, proposed_by=SOFTWARE), None)))
+    analysis = found['syntheses'][0]['analyses'][0]
+    assert ([e['entry_id'] for e in analysis['current']], [e['entry_id'] for e in analysis['proposals']]) == (['e1'], ['e2'])
+    assert investigations.head(analysis)['entry_id'] == 'e1'
+    run_dashboard(tmp_path, {}, f'S.selected="k";S.investigations.k={json.dumps(found)};' + r'''
+const values={change:'Excluding studies at high risk of bias',result:'RR 9',robustness:'',interpretation:'',software:'',pre_specified:'',by:'A. Lee',role:'author'};
+const form={dataset:{synthesis:'Y1',entry:'e2'},elements:new Proxy({},{get:(_,name)=>name==='explores_missing_results' ? {checked:false} : name in values ? {value:values[name],focus(){}} : undefined}),
+  querySelector:()=>({textContent:''})};
+const request=investigationDecision(form,'k');
+assert.equal(request.replaces,'e2');
+assert.deepEqual(request.decision.investigation.resolution.resolves,['e1']);
+assert.equal(request.decision.subject,'Analysis low-risk-of-bias-only · Y1');
+''')
+
+
+def test_an_import_request_with_fields_of_the_wrong_type_is_refused(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    for field, value in (('synthesis_id', 5), ('synthesis_id', ''), ('synthesis_id', 'a:b'), ('file_name', ''),
+                         ('file_name', {'a': 1}), ('csv', ['change,result'])):
+        body = {'request_id': 'r', 'expected_last_entry': 'initial', 'by': {'name': 'A. Lee', 'role': 'author'},
+                'interface': 'dashboard', 'synthesis_id': 'Y1', 'kind': 'sensitivity', 'csv': 'change,result\nA,RR 1\n',
+                'file_name': 'x.csv', field: value}
+        refused = client.post('/api/runs/review/investigations/import', json=body)
+        assert refused.status_code == 400 and 'as text' in refused.json()['error'], (field, value)
+    assert client.get('/api/runs/review/review-decisions').json()['entries'] == []

@@ -3841,7 +3841,7 @@
         const bytes = crypto.getRandomValues(new Uint8Array(12));
         const request = {request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
           expected_last_entry: found.last_entry || "initial", interface: "dashboard",
-          decision: {subject: `${INVESTIGATION_KINDS[kind]} · ${synthesis}`, subject_id: `investigation:${synthesis}:${id}`, judgement: kind,
+          decision: {subject: `Analysis ${id} · ${synthesis}`, subject_id: `investigation:${synthesis}:${id}`, judgement: kind,
             status: previous ? "modified" : "accepted", reason: previous ? "Changed by the person who decided it." : "Recorded by the person who decided it.",
             evidence: ["Author statement"], proposed_by: kept, decided_by: {kind: "person", ...person, identity: "self_declared"}, checked_by: null, investigation}};
         if (previous) request.replaces = previous.entry_id;
@@ -3849,7 +3849,7 @@
       }
       function investigationResolution(analysis, previous) {
         const kept = previous?.resolution || {resolves: [], how: "Changed to settle the disagreement."};
-        const standing = analysis && analysis.current.length > 1 ? analysis.current.map(e => e.entry_id) : [];
+        const standing = analysis ? analysis.current.filter(e => e.entry_id !== previous?.entry_id).map(e => e.entry_id) : [];
         const resolves = [...new Set([...kept.resolves, ...standing])];
         return resolves.length ? {resolves, how: kept.how} : null;
       }

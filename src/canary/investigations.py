@@ -32,6 +32,19 @@ def slug(name: str) -> str:
     return re.sub(r'[\W_]+', '-', text).strip('-')
 
 
+def head(analysis: dict) -> dict | None:
+    """The entry a new version of an analysis replaces: its standing decision when no other entry replaces it, else its
+    latest open proposal."""
+    replaced = {e['replaces'] for e in [*analysis['current'], *analysis['proposals']] if e.get('replaces')}
+    return next((e for group in (analysis['current'], analysis['proposals']) for e in reversed(group)
+                 if e['entry_id'] not in replaced), None)
+
+
+def subject(synthesis: str, analysis_id: str) -> str:
+    """The label of an analysis's decisions, the same whatever its kind."""
+    return f'Analysis {analysis_id} · {synthesis}'
+
+
 def schema() -> dict[str, Any]:
     """The analysis carried by a decision whose subject is investigation:SYNTHESIS:ANALYSIS. Each kind records its own
     fields; text a person left unrecorded is null."""

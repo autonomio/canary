@@ -395,7 +395,8 @@ and lists the columns it did not read. A line that cannot be read, lacks what it
 repeats a level, term or analysis, or belongs to an analysis whose rows disagree on the factor,
 interaction P, comparison or pre-specification is reported and the others are saved. An analysis
 recorded before gets a new version from the file, and the earlier one stays readable; the new version keeps any
-resolution the one it replaces carried, and settles every standing entry when more than one stands; one recorded as
+resolution the one it replaces carried and settles every other standing entry; it replaces the standing decision, or the
+latest open proposal when one replaces that decision; one standing as
 another kind, or whose current entries disagree, is reported instead. A request body is at most
 64 KiB.
 

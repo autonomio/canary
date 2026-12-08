@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 from typing import TypedDict
 
-from .investigations import NAMES, SUBJECT, review, slug
+from .investigations import NAMES, SUBJECT, head as head_of, review, slug, subject as label
 from .prisma_questions import INTERFACES
 
 COLUMNS = {
@@ -170,6 +170,9 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
         raise ValueError(f"Expected the interface as one of {', '.join(INTERFACES)}")
     if not isinstance(body['kind'], str) or body['kind'] not in NEEDED:
         raise ValueError(f"Expected the kind as one of {', '.join(NEEDED)}")
+    if not all(isinstance(body[k], str) and body[k].strip() for k in ('synthesis_id', 'file_name', 'csv')) \
+            or SUBJECT.fullmatch(f"investigation:{body['synthesis_id']}:x") is None:
+        raise ValueError('Expected the synthesis ID, file name and CSV as text, the ID without spaces, colons or slashes')
     if not isinstance(body.get('factor'), (str, type(None))) or not isinstance(body.get('pre_specified'), (bool, type(None))):
         raise ValueError('Expected the factor as text and pre_specified as true or false, when given')
     by = body['by'] if isinstance(body['by'], dict) else {}
@@ -191,20 +194,18 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
             subject = f"investigation:{body['synthesis_id']}:{analysis_id}"
             previous = recorded.get(subject)
             try:
-                if SUBJECT.fullmatch(subject) is None:
-                    raise ValueError(f"names synthesis {body['synthesis_id']!r}, which cannot be part of an ID")
-                if previous and previous['kind'] != body['kind']:
+                if previous and (previous['current'] or previous['proposals']) and previous['kind'] != body['kind']:
                     raise ValueError(f"names {analysis_id}, already recorded as a {NAMES[previous['kind']].lower()}")
                 if previous and previous['disputed']:
                     raise ValueError(f'names {analysis_id}, whose current entries disagree; resolve them first')
-                head = (previous['current'] or previous['proposals'] or [None])[-1] if previous else None
+                head = head_of(previous) if previous else None
                 carried = (head or {}).get('resolution') or {'resolves': [], 'how': f"Replaced by the import of {body['file_name']}."}
-                standing = [e['entry_id'] for e in previous['current']] if previous and len(previous['current']) > 1 else []
+                standing = [e['entry_id'] for e in previous['current'] if e is not head] if previous else []
                 resolves = list(dict.fromkeys([*carried['resolves'], *standing]))
                 found = dict(_analysis(body['kind'], name, [r for _, r in members], body),
                              resolution={'resolves': resolves, 'how': carried['how']} if resolves else None)
                 entry = batch.record({
-                    'subject': f"{NAMES[body['kind']]} · {body['synthesis_id']}", 'subject_id': subject,
+                    'subject': label(body['synthesis_id'], analysis_id), 'subject_id': subject,
                     'judgement': body['kind'], 'status': 'modified' if head else 'accepted',
                     'reason': f"Imported from {body['file_name']}.", 'evidence': [str(body['file_name'])],
                     'proposed_by': None, 'decided_by': person, 'checked_by': None, 'investigation': found},
