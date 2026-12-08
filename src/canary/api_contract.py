@@ -469,7 +469,7 @@ def schemas():
         'DiscussionDraftRequest':obj({}),
         'DocumentProposalRequest':obj({}),
         'DocumentProposals':obj({'id':S,'key':S,'status':{'enum':['pending','complete','failed','interrupted']},
-                                 'created_at':S,'updated_at':S,'document':nullable(S),'edition':nullable(S),'entries':arr(S),
+                                 'created_at':S,'updated_at':S,'document':S,'edition':nullable(S),'entries':arr(S),
                                  'note':nullable(S),'error':nullable(S),'model':S,'reasoning_effort':S,'prompt_reference':S,
                                  'session':O},
                                 ['id','key','status','created_at','document','edition','entries','note','error','model',

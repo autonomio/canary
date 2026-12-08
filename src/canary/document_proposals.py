@@ -86,11 +86,11 @@ def propose(read: Callable[[], tuple[Path, Path | None, dict, dict]], execution:
     workspace, store, document, edition = read()
     open_elements = prisma_questions.unanswered(edition['entries'])
     if not open_elements:
-        save(status='complete', document=document['id'], edition=edition['last_entry'],
+        save(status='complete', edition=edition['last_entry'],
              note='Every element an author answers already has an answer or a proposal.')
         return
     offered = material(document, open_elements)
-    save(document=document['id'], edition=edition['last_entry'])
+    save(edition=edition['last_entry'])
     with TemporaryDirectory(prefix='proposals-', dir=directory) as work:
         session = Path(work)
         research_bundle.write_json(session / 'proposal-input.json', offered)
@@ -117,5 +117,7 @@ def propose(read: Callable[[], tuple[Path, Path | None, dict, dict]], execution:
         save(status='failed', error='A newer edition was recorded while these were being saved, so nothing was proposed. '
                                     'Propose again from the newer edition.')
         return
-    save(status='complete', entries=entries, note=None if entries else 'The document answers none of the open elements.',
+    note = None if entries else ('Every element the document answers was answered or proposed while this session ran.'
+                                 if response['answers'] else 'The document answers none of the open elements.')
+    save(status='complete', entries=entries, note=note,
          session={key: native[key] for key in ('started_at', 'ended_at', 'model', 'reasoning_effort', 'usage') if key in native})

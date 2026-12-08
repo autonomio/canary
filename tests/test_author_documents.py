@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 
 import jsonschema
@@ -24,6 +25,14 @@ def adopted(tmp_path, registry):
     workspace.mkdir()
     prepared(workspace)
     return runs.adopt_bundle(workspace, path=registry)['key']
+
+
+def blank_pdf():
+    from pypdf import PdfWriter
+    writer, out = PdfWriter(), io.BytesIO()
+    writer.add_blank_page(width=200, height=200)
+    writer.write(out)
+    return out.getvalue()
 
 
 def contract(body, name):
@@ -68,6 +77,12 @@ def test_unreadable_or_unknown_uploads_are_refused(tmp_path, review_client):  # 
     (root / 'inputs' / ('1' * 32)).write_bytes(b'\xff\xfe\x00 not utf-8')
     refused = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'a.doc', 'input_id': '1' * 32})
     assert 'Expected a PDF, or a text or markdown file in UTF-8' in refused.json()['error']
+    for raw, problem in ((b'   \n\n  ', 'The file has no text to read'),
+                         (b'%PDF-1.4\nnot a pdf at all', 'The PDF could not be read'),
+                         (blank_pdf(), 'its pages need their text recognised first')):
+        (root / 'inputs' / ('2' * 32)).write_bytes(raw)
+        refused = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'a', 'input_id': '2' * 32})
+        assert refused.status_code == 400 and problem in refused.json()['error'], raw
     assert client.post('/api/runs/missing/documents', json={'kind': 'protocol', 'file_name': 'a.md', 'text': 'x'}).status_code == 404
 
 

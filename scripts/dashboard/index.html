@@ -2101,7 +2101,7 @@
       const INTERFACE_NAMES = {dashboard: "Dashboard", cli: "CLI", mcp: "MCP", file_import: "File import", not_recorded: "Interface not recorded"};
       const ANSWER_CHOICES = {reported: "Answered", partial: "Partly answered", not_used: "Didn’t apply"};
       const PERSON_KEY = "canary-checklist-person";
-      const checklistAuthor = {key: null, questions: null, landing: null, documents: []};
+      const checklistAuthor = {key: null, questions: null, landing: null, documents: [], documentsError: null};
 
       function rememberedPerson() {
         try {
@@ -2139,7 +2139,7 @@
           <p class="hint">Remembered in this browser only.</p>
           ${open ? `<button type="button" class="btn primary" data-guided-start>Answer the gaps</button>` : ""}
           <p class="hint" id="checklist-author-status" role="status"></p>
-          ${authorDocumentsHtml(checklistAuthor.documents)}
+          ${authorDocumentsHtml(checklistAuthor.documents, checklistAuthor.documentsError)}
         </section>`;
       }
 
@@ -2149,14 +2149,15 @@
         try {
           const root = "/api/runs/" + encodeURIComponent(key) + "/documents";
           const listed = await api(root);
-          return await Promise.all(listed.documents.map(d => api(root + "/" + encodeURIComponent(d.id))));
-        } catch { return []; }
+          return {documents: await Promise.all(listed.documents.map(d => api(root + "/" + encodeURIComponent(d.id))))};
+        } catch (error) { return {error: error.message}; }
       }
 
-      function authorDocumentsHtml(documents) {
+      function authorDocumentsHtml(documents, error) {
         const rows = documents.map(d => `<li><strong>${esc(DOCUMENT_KINDS[d.kind] || d.kind)}</strong> · ${esc(d.file_name)} · ${d.passages.toLocaleString()} ${d.passages === 1 ? "passage" : "passages"} · <span class="hint" title="SHA-256 ${esc(d.sha256)}">${esc(d.sha256.slice(0, 12))}</span> <button type="button" class="btn small" data-propose-document="${esc(d.id)}">Propose answers</button></li>`).join("");
         return `<div class="checklist-documents"><h3>Your documents</h3>
           <p class="hint">Upload the review's protocol, registration record or manuscript. Canary proposes answers from it, each quoting the passage it rests on; none counts until you accept it.</p>
+          ${error ? `<p class="hint" role="alert">Your documents could not be read: ${esc(error)}.${documents.length ? " These are from the last read." : ""}</p>` : ""}
           ${rows ? `<ul class="checklist-document-list">${rows}</ul>` : ""}
           <form class="checklist-document-upload"><div class="field"><label for="document-kind">Document</label><select id="document-kind" name="kind">${Object.entries(DOCUMENT_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
           <div class="field"><label for="document-file">File (PDF, markdown or text)</label><input id="document-file" name="file" type="file" accept=".pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain"></div>
@@ -2389,15 +2390,15 @@
           const person = answerPerson(status);
           if (!person) return;
           button.disabled = true;
-          const bytes = crypto.getRandomValues(new Uint8Array(12));
+          const key = checklistAuthor.key, bytes = crypto.getRandomValues(new Uint8Array(12));
           try {
-            const receipt = await api("/api/runs/" + encodeURIComponent(checklistAuthor.key) + "/prisma/answers", jsonPost({
+            const receipt = await api("/api/runs/" + encodeURIComponent(key) + "/prisma/answers", jsonPost({
               request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
               expected_last_entry: checklistAuthor.questions.edition, by: person, interface: "dashboard",
               answers: [{element: q.element, judgement: proposal.judgement, text: proposal.text, evidence: proposal.evidence, replaces: proposal.entry}]}));
             if (receipt.results[0].status !== "saved") throw new Error(receipt.results[0].error);
             toast(`Accepted the proposed answer to ${q.element}.`);
-            reopen(q.element);
+            refresh(key, q.element);
           } catch (error) {
             status.textContent = error.message + (/newer review edition/.test(error.message) ? " Reload the checklist to see it." : "");
             button.disabled = false;
@@ -2411,16 +2412,16 @@
           if (!person) return;
           if (!reason) { status.textContent = "Say why the proposal is wrong."; form.elements.reason.focus(); return; }
           const proposal = askedElements(checklistAuthor.questions).get(form.dataset.element).answers.find(a => a.entry === form.dataset.entry);
-          const bytes = crypto.getRandomValues(new Uint8Array(12));
+          const key = checklistAuthor.key, bytes = crypto.getRandomValues(new Uint8Array(12));
           try {
-            await api("/api/runs/" + encodeURIComponent(checklistAuthor.key) + "/review-decisions", jsonPost({
+            await api("/api/runs/" + encodeURIComponent(key) + "/review-decisions", jsonPost({
               request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
               expected_last_entry: checklistAuthor.questions.edition, interface: "dashboard", replaces: proposal.entry,
               decision: {subject: "PRISMA " + form.dataset.element, subject_id: "prisma:" + form.dataset.element, judgement: proposal.judgement,
                 status: "rejected", reason, evidence: proposal.evidence, proposed_by: null,
                 decided_by: {kind: "person", ...person, identity: "self_declared"}, checked_by: null}}));
             toast(`Rejected the proposed answer to ${form.dataset.element}; it stays on record.`);
-            reopen(form.dataset.element);
+            refresh(key, form.dataset.element);
           } catch (error) {
             status.textContent = error.message + (/newer review edition/.test(error.message) ? " Reload the checklist to see it." : "");
           }
@@ -2432,12 +2433,13 @@
           const button = form.querySelector('button[type="submit"]');
           button.disabled = true;
           status.textContent = "Uploading…";
+          const key = checklistAuthor.key;
           try {
             const input = await api("/api/inputs", {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file});
-            const stored = await api("/api/runs/" + encodeURIComponent(checklistAuthor.key) + "/documents",
+            const stored = await api("/api/runs/" + encodeURIComponent(key) + "/documents",
               jsonPost({kind: form.elements.kind.value, file_name: file.name, input_id: input.id}));
             toast(`${DOCUMENT_KINDS[stored.kind]} stored with ${stored.passages} passages.`);
-            loadChecklist(checklistAuthor.key);
+            refresh(key);
           } catch (error) {
             status.textContent = error.message;
             button.disabled = false;
@@ -2446,7 +2448,8 @@
 
         async function proposeFrom(button) {
           const status = document.getElementById("checklist-document-status");
-          const route = "/api/runs/" + encodeURIComponent(checklistAuthor.key) + "/documents/" + encodeURIComponent(button.dataset.proposeDocument) + "/proposals";
+          const key = checklistAuthor.key;
+          const route = "/api/runs/" + encodeURIComponent(key) + "/documents/" + encodeURIComponent(button.dataset.proposeDocument) + "/proposals";
           button.disabled = true;
           status.textContent = "Reading the document and proposing answers; this takes a few minutes.";
           try {
@@ -2457,16 +2460,17 @@
             }
             if (receipt.status !== "complete") throw new Error(receipt.error || "The proposals did not finish.");
             toast(receipt.entries.length ? `${receipt.entries.length} answers proposed; accept, edit or reject each.` : receipt.note);
-            loadChecklist(checklistAuthor.key);
+            refresh(key);
           } catch (error) {
             status.textContent = error.message;
             button.disabled = false;
           }
         }
 
-        function reopen(id) {
-          checklistAuthor.landing = "item-" + id.split(":")[0];
-          loadChecklist(checklistAuthor.key);
+        function refresh(key, element) {
+          if (S.selected !== key || S.tab !== "checklist") return;
+          if (element) checklistAuthor.landing = "item-" + element.split(":")[0];
+          loadChecklist(key);
         }
 
         function showStep() {
@@ -2604,8 +2608,8 @@
           if (event.target.matches(".proposal-reject")) { event.preventDefault(); rejectProposal(event.target); return; }
           if (!event.target.matches(".answer-form")) return;
           event.preventDefault();
-          const receipt = await saveAnswer(event.target, checklistAuthor.questions.edition);
-          if (receipt) reopen(event.target.dataset.id);
+          const key = checklistAuthor.key, receipt = await saveAnswer(event.target, checklistAuthor.questions.edition);
+          if (receipt) refresh(key, event.target.dataset.id);
         });
       }
 
@@ -2912,9 +2916,10 @@
             content.innerHTML = evaluationHtml(result);
             return;
           }
+          const reading = tab === "checklist" ? authorDocuments(key) : null;
           const asking = tab === "checklist" ? api("/api/runs/" + encodeURIComponent(key) + "/prisma/questions").catch(() => null) : null;
           const report = await api("/api/runs/" + encodeURIComponent(key) + "/prisma/" + tab);
-          const questions = await asking;
+          const [questions, read] = await Promise.all([asking, reading]);
           if (request !== checklistRequest || S.tab !== tab || S.selected !== key) return;
           if (tab === "methods") {
             const download = report.protocol_versions?.length ? protocolDownload(key) : "";
@@ -2924,12 +2929,9 @@
           if (checklistAuthor.key !== key) checklistAuthor.documents = [];
           checklistAuthor.key = key;
           checklistAuthor.questions = questions;
+          checklistAuthor.documents = read?.documents || checklistAuthor.documents;
+          checklistAuthor.documentsError = read?.error || null;
           content.innerHTML = checklistHtml(report, key, questions);
-          if (tab === "checklist") authorDocuments(key).then(found => {
-            if (request !== checklistRequest || S.tab !== tab || S.selected !== key || JSON.stringify(found) === JSON.stringify(checklistAuthor.documents)) return;
-            checklistAuthor.documents = found;
-            content.innerHTML = checklistHtml(report, key, questions);
-          });
           const fragment = checklistAuthor.landing || location.hash.split("/")[3];
           checklistAuthor.landing = null;
           if (!fragment) return;

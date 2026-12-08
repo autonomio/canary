@@ -1792,7 +1792,10 @@ class Handler(BaseHTTPRequestHandler):
         from . import author_documents
         if body is None:
             try:
-                self._send(200, self.supervisor.proposals.receipt(key, parts[7]), headers={'Cache-Control': 'no-store'})
+                receipt = self.supervisor.proposals.receipt(key, parts[7])
+                if receipt['document'] != parts[5]:
+                    raise KeyError(parts[7])
+                self._send(200, receipt, headers={'Cache-Control': 'no-store'})
             except KeyError:
                 self._send(404, {'error': 'Unknown document proposal', 'code': 'unknown_proposal'})
             return
@@ -1812,7 +1815,7 @@ class Handler(BaseHTTPRequestHandler):
         def read():
             document = author_documents.read(self.supervisor.root, key, parts[5])
             return workspace, store, document, review_history.edition(workspace, store=store)
-        self._send(202, self.supervisor.proposals.start(key, read))
+        self._send(202, self.supervisor.proposals.start(key, read, document=parts[5]))
 
     def _submit_review_decision(self, path: str) -> None:
         if 'Content-Length' not in self.headers or self.headers.get('Transfer-Encoding'):

@@ -27,7 +27,7 @@ def proposing(tmp_path, monkeypatch):
     def session(workspace, role, model, effort, prompt, shape, **kwargs):
         sessions.append({'material': json.loads((Path(workspace) / 'proposal-input.json').read_text()), 'prompt': prompt})
         reply = replies.pop(0)
-        return reply, {'model': model, 'reasoning_effort': effort, 'started_at': 't0', 'ended_at': 't1'}
+        return reply() if callable(reply) else reply, {'model': model, 'reasoning_effort': effort, 'started_at': 't0', 'ended_at': 't1'}
     monkeypatch.setattr(document_proposals.engine, 'scientific_session', session)
 
     def dispatch(request):
@@ -121,6 +121,25 @@ def test_a_reply_citing_another_passage_proposes_nothing_and_answered_elements_a
     assert '7:2' not in {e['id'] for e in sessions[-1]['material']['elements']}
     assert receipt['entries'] == [] and receipt['note'] == 'The document answers none of the open elements.'
     assert client.post(f"/api/runs/{key}/documents/protocol-0000000000000000/proposals", json={}).status_code == 404
+    assert client.get(f"/api/runs/{key}/documents/protocol-0000000000000000/proposals/{receipt['id']}").status_code == 404
+    assert receipt['document'] == document['id']
+
+
+def test_a_receipt_says_so_when_a_person_answered_everything_the_document_answers_meanwhile(proposing):
+    client, key, document, replies, _ = proposing
+    passage = f"{document['id']}-p0003"
+
+    def answered_meanwhile():
+        last = client.get(f'/api/runs/{key}/review-decisions').json()['last_entry']
+        client.post(f'/api/runs/{key}/prisma/answers', json={
+            'request_id': 'meanwhile', 'expected_last_entry': last, 'by': {'name': 'A. Lee', 'role': 'author'},
+            'interface': 'dashboard', 'answers': [{'element': '7:2', 'judgement': 'partial', 'text': 'No limits.',
+                                                   'evidence': [passage]}]})
+        return {'answers': [{'element': '7:2', 'judgement': 'reported', 'text': 'No limits.', 'passages': [passage]}]}
+    replies.append(answered_meanwhile)
+    receipt = finish(client, key, document, client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={}).json())
+    assert (receipt['status'], receipt['entries']) == ('complete', [])
+    assert receipt['note'] == 'Every element the document answers was answered or proposed while this session ran.'
 
 
 def test_the_cli_and_mcp_propose_answers(proposing, monkeypatch, capsys):

@@ -599,8 +599,9 @@ Many author answers are already written in a review's protocol, its registration
 `manuscript`), its `file_name`, and either the `input_id` of a file uploaded to `/api/inputs` or the `text`
 of a text or markdown file. A PDF is read for its text; any other file must be UTF-8 text or markdown. A document of up to 20 MiB is kept with its SHA-256 under the ID `KIND-` and the first
 16 characters of that hash, so the same file uploaded again is the same document, and its text is split into
-passages at blank lines, each with an ID such as `protocol-…-p0003` and its PDF page. A scanned PDF with no
-text is refused. `GET /api/runs/{key}/documents` lists a run's documents and
+passages at blank lines, each with an ID such as `protocol-…-p0003` and its PDF page. A PDF with no text,
+such as a scan, is refused as needing its text recognised, a PDF that cannot be parsed as unreadable, and a
+text file with no words as having no text. `GET /api/runs/{key}/documents` lists a run's documents and
 `GET /api/runs/{key}/documents/{document_id}` returns one with its passages under `text`. From the CLI,
 `canary documents KEY` lists them, `canary documents KEY --upload FILE --kind KIND` uploads one and
 `--read DOCUMENT_ID` reads one; the MCP tools are `canary_author_documents`, `canary_author_document` and
@@ -611,8 +612,10 @@ text is refused. `GET /api/runs/{key}/documents` lists a run's documents and
 document to the elements only an author answers that have neither an author's answer nor an open proposal.
 It runs a model session that reads only the document's passages and those elements, and returns a receipt at
 once; read it with `GET /api/runs/{key}/documents/{document_id}/proposals/{proposal_id}` (MCP
-`canary_document_proposals`): `status` is `pending`, `complete`, `failed` or `interrupted`, `edition` is the
-edition it drew on, `entries` the proposals it recorded and `note` why there are none. Each answer is a
+`canary_document_proposals`): `status` is `pending`, `complete`, `failed` or `interrupted`, `document` is the
+document it reads, and any other document ID in the path returns 404; `edition` is the edition it drew on,
+`entries` the proposals it recorded and `note` why there are none, including when everything the document
+answers was answered or proposed while the session ran. Each answer is a
 `prisma:ITEM:N` decision with status `proposed`, its judgement, its text as the reason and the passages it
 rests on as evidence, proposed by software Canary with its model and a prompt reference, never the prompt
 text. A reply that names an element not offered, a judgement the element does not take, or a passage that

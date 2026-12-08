@@ -209,11 +209,11 @@ class Drafts:
         self.active: set[str] = set()
         self.lock = threading.Lock()
 
-    def start(self, key: str, read: Callable[[], Any]) -> dict:
+    def start(self, key: str, read: Callable[[], Any], **fields: Any) -> dict:
         identifier = uuid.uuid4().hex
         directory = self.root / self.folder / identifier
         directory.mkdir(parents=True)
-        receipt = {'id': identifier, 'key': key, 'status': 'pending', 'created_at': engine.now(), **self.fields,
+        receipt = {'id': identifier, 'key': key, 'status': 'pending', 'created_at': engine.now(), **self.fields, **fields,
                    'error': None, 'model': protocol.AUDIT_MODEL, 'reasoning_effort': protocol.AUDIT_EFFORT,
                    'prompt_reference': self.prompt_reference}
 

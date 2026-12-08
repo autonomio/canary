@@ -11,6 +11,7 @@ from .research_bundle import write_json
 
 KINDS = ('protocol', 'registration', 'manuscript')
 LARGEST = 20 * 1024 * 1024
+SCANNED = 'The PDF has no text to read; its pages need their text recognised first'
 IDENTIFIER = re.compile(r'(?:protocol|registration|manuscript)-[0-9a-f]{16}')
 
 
@@ -38,11 +39,12 @@ class Stored(Document):
 def _readable(raw: bytes, file_name: str) -> tuple[str, str]:
     """The document's text and its format: a PDF's text, or a UTF-8 text or markdown file as it is."""
     if raw.lstrip().startswith(b'%PDF'):
-        from .coverage_sources import _pdf_text
+        from .coverage_sources import AccessFailure, _pdf_text
         try:
             return _pdf_text(raw)[0], 'pdf'
         except Exception as error:
-            raise ValueError(f'The PDF could not be read ({type(error).__name__})') from error
+            scanned = isinstance(error, AccessFailure) and 'no extractable text' in str(error)
+            raise ValueError(SCANNED if scanned else 'The PDF could not be read') from None
     try:
         text = raw.decode('utf-8-sig')
     except UnicodeDecodeError:
@@ -70,7 +72,7 @@ def store(root: Path, key: str, raw: bytes, kind: str, file_name: str) -> Docume
     text, form = _readable(raw, file_name)
     passages = [Passage(id=p['id'], page=p['page'], text=p['text']) for p in canonical_passages(text, identifier)]
     if not passages:
-        raise ValueError('The document has no text to read; a scanned PDF needs its text recognised first')
+        raise ValueError(SCANNED if form == 'pdf' else 'The file has no text to read')
     directory.mkdir(parents=True, exist_ok=True)
     (directory / 'original').write_bytes(raw)
     stored = Stored(id=identifier, kind=kind, file_name=file_name.strip(), format=form, sha256=sha256, bytes=len(raw),

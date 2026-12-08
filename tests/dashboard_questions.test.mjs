@@ -8,16 +8,17 @@ const [markup, script] = html.split("<script>");
 const source = script.split("</script>")[0];
 
 function element() {
-  const listeners = new Map();
+  const listeners = new Map(), every = new Map();
   const attrs = {};
   return {
     value: "",
     hidden: false,
     dataset: {},
     listeners,
+    every,
     attrs,
     classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener(name, handler) { listeners.set(name, handler); },
+    addEventListener(name, handler) { listeners.set(name, handler); every.set(name, [...(every.get(name) || []), handler]); },
     setAttribute(name, value) { attrs[name] = value; },
     focus() { this.focused = true; },
     contains() { return false; },
@@ -77,7 +78,7 @@ function openQuestions({ mobile = false, storage = new Map(), href = "http://loc
 
   async function respond(status, body, path = "/api/runs", method = "GET") {
     while (requests[0]?.path.endsWith("/documents") && !path.endsWith("/documents")) {
-      requests.shift().resolve({ ok: false, status: 404, json: async () => ({ error: "Unknown research run" }) });
+      requests.shift().resolve({ ok: true, status: 200, json: async () => ({ documents: [] }) });
       await new Promise(setImmediate);
     }
     if (requests[0]?.path.endsWith("/prisma/questions") && !path.endsWith("/prisma/questions")) {
@@ -526,6 +527,61 @@ test("checklist route uses the dashboard shell and filters the recorded evidence
   select(all);
   assert.equal(row.hidden, false);
   assert.equal(empty.hidden, true);
+});
+
+const protocolDocument = {id:"protocol-0123456789abcdef", kind:"protocol", file_name:"<protocol>.md", format:"markdown",
+  sha256:"a".repeat(64), bytes:10, uploaded_at:"t", passages:1, text:[{id:"protocol-0123456789abcdef-p0001", page:null, text:"Searches."}]};
+
+async function openWithDocument(respond, key, documents) {
+  await respond(200, {key, documents}, `/api/runs/${key}/documents`);
+  await respond(200, {edition:"e1", groups:[]}, `/api/runs/${key}/prisma/questions`);
+  await respond(200, {question:"Q", citation:"Page et al.", counts:[], items:[]}, `/api/runs/${key}/prisma/checklist`);
+  for (const d of documents) await respond(200, protocolDocument, `/api/runs/${key}/documents/${d.id}`);
+}
+
+test("checklist paints once with the author's documents and keeps them when a later read fails", async () => {
+  const { elements, respond, location, route, requests } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/prisma";
+  route();
+  const content = elements.get("checklist-content");
+  await respond(200, {key:"lake", documents:[protocolDocument]}, "/api/runs/lake/documents");
+  await respond(200, {edition:"e1", groups:[]}, "/api/runs/lake/prisma/questions");
+  await respond(200, {question:"Q", citation:"Page et al.", counts:[], items:[]}, "/api/runs/lake/prisma/checklist");
+  assert.doesNotMatch(content.innerHTML || "", /Author answers/);
+  await respond(200, protocolDocument, "/api/runs/lake/documents/protocol-0123456789abcdef");
+  assert.match(content.innerHTML, /&lt;protocol&gt;\.md/);
+  route();
+  await respond(503, {error:"The store is busy"}, "/api/runs/lake/documents");
+  await respond(200, {edition:"e1", groups:[]}, "/api/runs/lake/prisma/questions");
+  await respond(200, {question:"Q", citation:"Page et al.", counts:[], items:[]}, "/api/runs/lake/prisma/checklist");
+  assert.match(content.innerHTML, /&lt;protocol&gt;\.md/);
+  assert.match(content.innerHTML, /role="alert">Your documents could not be read: The store is busy\. These are from the last read\./);
+  assert.equal(requests.length, 0);
+});
+
+test("a proposal that finishes after the reader moved to another run leaves that run's checklist alone", async () => {
+  const { elements, respond, location, route, requests } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/prisma";
+  route();
+  await openWithDocument(respond, "lake", [protocolDocument]);
+  const content = elements.get("checklist-content");
+  elements.set("checklist-document-status", element());
+  const button = {dataset:{proposeDocument:protocolDocument.id}, disabled:false};
+  const target = {closest:selector => selector === "[data-propose-document]" ? button : null};
+  for (const handler of content.every.get("click")) handler({currentTarget:content, target});
+  location.hash = "#research/soil/prisma";
+  route();
+  await new Promise(setImmediate);
+  const posted = requests.splice(requests.findIndex(r => r.method === "POST"), 1)[0];
+  await openWithDocument(respond, "soil", []);
+  const shown = content.innerHTML;
+  posted.resolve({ok:true, status:202, json:async () => ({id:"p1", status:"complete", entries:["e9"], note:null})});
+  await new Promise(setImmediate);
+  assert.equal(posted.path, "/api/runs/lake/documents/protocol-0123456789abcdef/proposals");
+  assert.equal(content.innerHTML, shown);
+  assert.equal(requests.length, 0);
 });
 
 test("checklist shows where materials are, what the bundle keeps and where each abstract answer came from", async () => {
