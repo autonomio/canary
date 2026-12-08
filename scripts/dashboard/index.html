@@ -2913,7 +2913,6 @@
             return;
           }
           const asking = tab === "checklist" ? api("/api/runs/" + encodeURIComponent(key) + "/prisma/questions").catch(() => null) : null;
-          const reading = tab === "checklist" ? authorDocuments(key) : null;
           const report = await api("/api/runs/" + encodeURIComponent(key) + "/prisma/" + tab);
           const questions = await asking;
           if (request !== checklistRequest || S.tab !== tab || S.selected !== key) return;
@@ -2922,11 +2921,15 @@
             content.innerHTML = download + flowHtml(report.flow) + report.sections.map(section => methodsSectionHtml(section, key)).join("");
             return;
           }
+          if (checklistAuthor.key !== key) checklistAuthor.documents = [];
           checklistAuthor.key = key;
           checklistAuthor.questions = questions;
-          checklistAuthor.documents = await reading;
-          if (request !== checklistRequest || S.tab !== tab || S.selected !== key) return;
           content.innerHTML = checklistHtml(report, key, questions);
+          if (tab === "checklist") authorDocuments(key).then(found => {
+            if (request !== checklistRequest || S.tab !== tab || S.selected !== key || JSON.stringify(found) === JSON.stringify(checklistAuthor.documents)) return;
+            checklistAuthor.documents = found;
+            content.innerHTML = checklistHtml(report, key, questions);
+          });
           const fragment = checklistAuthor.landing || location.hash.split("/")[3];
           checklistAuthor.landing = null;
           if (!fragment) return;

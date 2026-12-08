@@ -76,6 +76,10 @@ function openQuestions({ mobile = false, storage = new Map(), href = "http://loc
   }, { filename: "scripts/dashboard/index.html" });
 
   async function respond(status, body, path = "/api/runs", method = "GET") {
+    while (requests[0]?.path.endsWith("/documents") && !path.endsWith("/documents")) {
+      requests.shift().resolve({ ok: false, status: 404, json: async () => ({ error: "Unknown research run" }) });
+      await new Promise(setImmediate);
+    }
     if (requests[0]?.path.endsWith("/prisma/questions") && !path.endsWith("/prisma/questions")) {
       requests.shift().resolve({ ok: false, status: 409, json: async () => ({ error: "The checklist requires a finished review bundle" }) });
       await new Promise(setImmediate);
