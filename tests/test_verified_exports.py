@@ -44,6 +44,54 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None, ev
     return final,original
 
 
+@pytest.mark.parametrize('defect', ['dangling-family', 'missing-ancestry', 'unrelated-finding', 'clean'])
+def test_resolvent_receipt_requires_consistent_study_accounting(tmp_path, defect):
+    from test_study_table import study
+
+    _, manifest = prepared(tmp_path)
+    manifest['study_table_version'] = 1
+    engine.write(tmp_path/'run.json', manifest)
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['studies'] = [study(
+        characteristics={name: None for name in study()['characteristics']},
+        reports=[{'reference_id': 'W1', 'status': 'confirmed', 'kind': 'primary',
+                  'basis': 'Synthetic report.', 'passage_ids': ['W1-p0001']}],
+        groups=[], planned_variables=[])]
+    engine.write(tmp_path/'investigation.json', raw)
+    reviews = engine.read(tmp_path/'reviewed-papers.json')
+    reviews[0]['related_study_ids'] = ['S1', 'S2'] if defect == 'dangling-family' else ['S1']
+    engine.write(tmp_path/'reviewed-papers.json', reviews)
+
+    payload = engine.bind_payload(tmp_path)
+    audit = audit_for(payload)
+    if defect in ('missing-ancestry', 'unrelated-finding'):
+        audit['findings'] = [{
+            'id': 'F1', 'severity': 'material',
+            'scope': 'study_accounting' if defect == 'missing-ancestry' else 'other',
+            'description': 'The study records omit the report\'s documented editorial ancestry.',
+            'claim_ids': [], 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'],
+        }]
+    bound = audit_validation.bind(payload, audit)
+    final = corrections.finalize(payload, bound, [])
+    engine.record_verified_result(tmp_path, final, manifest)
+    engine.write(tmp_path/'run.json', manifest)
+    coverage_export.export_bundle(tmp_path)
+    research_bundle.seal(tmp_path)
+
+    blocked = defect in ('dangling-family', 'missing-ancestry')
+    assert [claim['id'] for claim in final['claims']] == ['C1']
+    assert bool(final['verification'].get('study_accounting_issues')) == blocked
+    assert manifest['status'] == ('partial' if blocked or defect == 'unrelated-finding' else 'complete')
+
+    exported = bundle_connectors.export(tmp_path, 'resolvent')
+    assert [claim['statement'] for claim in exported['claims']] == [final['claims'][0]['text']]
+    assert (exported['method_metadata']['verification'].get('version') == 1) == (not blocked)
+    retained = compact_bundle.payload(exported)
+    assert retained['studies'] == raw['studies']
+    assert retained['accounting'] == payload['accounting']
+    assert retained['independent_audit']['findings'] == bound['findings']
+
+
 def test_export_preserves_normal_engine_v2_summary(tmp_path, monkeypatch):
     _, manifest = prepared(tmp_path, rounds=0)
     raw = engine.read(tmp_path/'investigation.json')

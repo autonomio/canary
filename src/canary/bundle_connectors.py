@@ -325,6 +325,11 @@ def verified_export(result, payload):
         return dict(record, canary_claim_ids=record.get('claim_ids', []), canary_evidence_ids=record.get('evidence_ids', []),
             claim_ids=[mapping['claims'][i] for i in record.get('claim_ids', [])],
             evidence_ids=[mapping['evidence'][i] for i in record.get('evidence_ids', [])])
+    verification = payload['verification']
+    receipt = {k: v for k, v in verification.items() if k != 'audit_basis'}
+    if receipt.get('study_accounting_issues'):
+        # Keep the audited result readable without marking an inconsistent ledger ready for admission.
+        del receipt['version']
     metadata.update(connector_version=5, uncertainty_policy=VERIFIED_UNCERTAINTY_POLICY,
         evidence_independence=independence,
         study_results=[dict(r, claim_ids=[mapping['claims'][c['id']] for c in payload['claims'] if r['id'] in c.get('study_result_ids', [])])
@@ -334,13 +339,12 @@ def verified_export(result, payload):
         withheld_study_results=payload.get('withheld_study_results', []),
         claim_revisions=[round_record(r) for r in payload.get('claim_revisions', [])],
         history_manifest=payload.get('history_manifest', []),
-        verification={k: v for k, v in payload['verification'].items() if k != 'audit_basis'})
+        verification=receipt)
     result['connectors'] = connectors
     result['result']['limitations'] = [line for line in result['result']['limitations'] if line != UNCERTAINTY_POLICY
         and not line.startswith('Candidate claim classes require Resolvent admission;')]
     result['result']['limitations'].extend([VERIFIED_UNCERTAINTY_POLICY,
         'Observed facts are source-attributed reported findings, bounded by the stated study and audit scope; they are not universal truths. Resolvent still owns admission.'])
-    verification = payload['verification']
     empty_reason = verification.get('claim_graph', {}).get('empty_reason')
     if empty_reason:
         result['result']['limitations'].append(empty_reason)

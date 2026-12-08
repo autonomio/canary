@@ -1830,6 +1830,7 @@ assert.ok(html.includes(artifacts+'research-response.json'));
 def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys, scenario):
     from canary import mcp_server, research_bundle, research_spec
     from test_corrections import audit_for, two_claims
+    from test_study_table import study
 
     pool, home, root = native
     workspace = root / 'fixture'
@@ -1838,6 +1839,12 @@ def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys,
     raw = engine.read(workspace / 'investigation.json')
     kept = raw['executive_summary'][0]
     raw['executive_summary'].append({'text': 'Uncited synthetic paragraph.', 'claim_ids': []})
+    raw['studies'] = [study(characteristics=dict.fromkeys(study()['characteristics']),
+        groups=[], planned_variables=[], reports=[{'reference_id': 'W1', 'kind': 'primary',
+            'status': 'confirmed', 'basis': 'Synthetic report.', 'passage_ids': ['W1-p0001']}])]
+    reviews = engine.read(workspace / 'reviewed-papers.json')
+    reviews[0]['related_study_ids'] = ['S1']
+    engine.write(workspace / 'reviewed-papers.json', reviews)
     engine.write(workspace / 'investigation.json', raw)
     files = ('investigation.json', 'question-plan.json', 'selection.json', 'reviewed-papers.json',
              'papers/W1.txt', 'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')

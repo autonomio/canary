@@ -167,8 +167,10 @@ def bind(payload, raw, *, passages=()):
     from .coverage_protocol import (AUDIT_ISSUE_TYPES, CITATION_PRESENTATION_ISSUE_TYPES,
                                     PRESENTATION_ISSUE_TYPES, audit_schema)
     audit = deepcopy(raw) if isinstance(raw, dict) else {}
-    check_schema = audit_schema()['properties']['claim_checks']['items']
-    evidence_schema = audit_schema()['properties']['evidence_checks']['items']
+    properties = audit_schema()['properties']
+    check_schema = properties['claim_checks']['items']
+    evidence_schema = properties['evidence_checks']['items']
+    finding_schema = properties['findings']['items']
     def rows(value):
         return value if isinstance(value, list) else []
     def conforms(value, shape):
@@ -288,7 +290,7 @@ def bind(payload, raw, *, passages=()):
             if issues:
                 check.update(assessment='correction_needed', issue_types=[*check['issue_types'], 'unsupported_independence'],
                              reviewer_reason=check['reason'], reason='Independent study support is required. ' + ' '.join(issues))
-    findings = []
+    findings, study_accounting_findings = [], []
     for index, finding in enumerate(rows(audit.get('findings')), 1):
         if not isinstance(finding, dict):
             errors.append(f'Audit finding {index} is not a typed record')
@@ -302,8 +304,17 @@ def bind(payload, raw, *, passages=()):
         if unknown:
             # Unknown IDs never widen a finding; one naming no current claim is reported for the run.
             errors.append('Audit finding ' + label + ' names unknown claim IDs: ' + ', '.join(unknown))
+        if finding.get('scope') == 'study_accounting' and finding.get('severity') == 'material':
+            refs, ids = finding.get('reference_ids'), finding.get('passage_ids')
+            if (conforms(finding, finding_schema) and refs and ids and set(refs) <= reviewed
+                    and all(p not in passage_issues(payload) and passages.get(p, {}).get('reference_id') in refs
+                            for p in ids)):
+                study_accounting_findings.append(label)
+            else:
+                errors.append('Study accounting finding ' + label + ' lacks inspected source passages')
         findings.append(dict(finding, claim_ids=named))
     audit.update(claim_checks=bound, evidence_checks=independence, findings=findings, validation_issues=errors,
+        study_accounting_findings=study_accounting_findings,
         snapshot_sha256=snapshot(payload), standard_version=STANDARD_VERSION,
         audit_complete=audit.get('audit_complete') is True and not errors and not missing_independence and
             all(c['assessment'] != 'not_checked' for c in bound))
