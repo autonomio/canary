@@ -3897,7 +3897,7 @@
               await loadAssessments(key);
               if (left.length) {
                 const slot = document.querySelector(`[data-investigation-slot="new-${CSS.escape(request.synthesis_id)}"]`);
-                slot.innerHTML = investigationImportHtml(request.synthesis_id);
+                slot.innerHTML = investigationImportHtml(request.synthesis_id, request.kind);
                 slot.querySelector(".discussion-status").textContent = `${receipt.saved} imported. These lines were not:`;
                 slot.querySelector(".investigation-rows").innerHTML = left.map(r => `<li>${esc(r.error)}</li>`).join("");
               }
@@ -4654,8 +4654,8 @@
   function investigationEntryHtml(e) {
     const row=(label,value)=>value!=null && String(value).trim() ? `<p><span class="hint">${esc(label)}</span> ${esc(value)}</p>` : '';
     const planned={true:'Pre-specified',false:'Not pre-specified'}[e.pre_specified] || 'Whether pre-specified is not stated';
-    const table=(head,rows)=>`<div class="investigation-scroll"><table class="bias-table"><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c || '—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-    let body=e.kind==='not_done' ? '' : `<p class="hint">${esc(planned)}</p>`;
+    const table=(head,rows)=>`<div class="investigation-scroll"><table class="bias-table investigation-table"><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c || '—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    let body='';
     if(e.kind==='subgroup') body+=table(['Subgroup','Studies','Estimate','Interval','Heterogeneity'],e.subgroups.map(g=>[g.level,g.study_ids.join(', '),g.estimate,g.interval,g.heterogeneity]))+row('Interaction P',e.interaction_p);
     if(e.kind==='meta_regression') body+=table(['Term','Estimate','Precision','P'],e.terms.map(t=>[t.term,t.estimate,t.precision,t.p]))+row('Studies',e.study_ids.join(', '));
     if(e.kind==='subgroup' || e.kind==='meta_regression') body+=row('Factor',e.factor)+row('Variable',INVESTIGATION_VARIABLES[e.variable_level])+row('Expected',e.expected_direction)+row('Compared by',e.comparison);
@@ -4664,7 +4664,8 @@
     if(e.kind==='asymmetry_test') body+=row('Test',e.test)+row('P',e.p)+row('Statistic',e.statistic);
     if(e.kind==='not_done') body+=row('Not done',INVESTIGATION_FAMILIES[e.covers])+row('Why',e.reason);
     body+=row('Interpretation',e.interpretation)+row('Software',e.software);
-    return `${body}<p class="hint">${esc(e.standing)} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p>`;
+    const standing=String(e.standing || ''), said=standing.charAt(0).toUpperCase()+standing.slice(1);
+    return `${e.kind==='not_done' ? '' : `<p class="hint">${esc(planned)}</p>`}${body}<p class="hint investigation-standing">${esc(said)} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p>`;
   }
   function investigationsHtml(found, id) {
     if(!found) return '<span class="muted">Analyses are loading</span>';
@@ -4673,9 +4674,9 @@
     const listed=analyses.map(a=>{
       const shown=a.disputed ? a.current : [a.current.at(-1) || a.proposals.at(-1)];
       const proposed=!a.current.length ? ' <span class="discussion-flag">Proposed, not checked</span>' : '';
-      const earlier=a.earlier.length ? `<details><summary>Earlier versions (${a.earlier.length})</summary>${a.earlier.map(investigationEntryHtml).join('')}</details>` : '';
+      const earlier=a.earlier.length ? `<details class="investigation-earlier"><summary>Earlier versions (${a.earlier.length})</summary>${a.earlier.map(e=>`<div class="investigation-version">${investigationEntryHtml(e)}</div>`).join('')}</details>` : '';
       const head=shown.at(-1);
-      return `<div class="bias-assessment investigation" data-qa="${esc(a.subject_id)}"><p><strong>${esc(INVESTIGATION_KINDS[a.kind])}</strong> · ${esc(a.name)}${proposed}</p>${a.disputed ? '<p role="alert">The current entries disagree. Change one to settle it.</p>' : ''}${shown.map(investigationEntryHtml).join('<hr>')}${earlier}<div class="discussion-actions"><button type="button" class="btn small" data-investigation="change" data-synthesis="${esc(id)}" data-entry="${esc(head.entry_id)}">Change</button></div><div data-investigation-slot="${esc(head.entry_id)}"></div></div>`;
+      return `<div class="bias-assessment investigation" data-qa="${esc(a.subject_id)}"><p><strong>${esc(INVESTIGATION_KINDS[a.kind])}</strong> · ${esc(a.name)}${proposed}</p>${a.disputed ? '<p role="alert">The current entries disagree. Change one to settle it.</p>' : ''}${shown.map(investigationEntryHtml).join('<hr>')}<div class="discussion-actions"><button type="button" class="btn small" data-investigation="change" data-synthesis="${esc(id)}" data-entry="${esc(head.entry_id)}">Change</button></div><div data-investigation-slot="${esc(head.entry_id)}"></div>${earlier}</div>`;
     }).join('');
     return `${listed || '<p class="muted">None recorded</p>'}<div class="discussion-actions"><button type="button" class="btn small" data-investigation="record" data-synthesis="${esc(id)}">Record an analysis</button><button type="button" class="btn small" data-investigation="import" data-synthesis="${esc(id)}">Import CSV</button></div><p class="hint">An analysis saved as a JSON review decision can also be imported with Import a recorded decision.</p><div data-investigation-slot="new-${esc(id)}"></div>`;
   }
@@ -4703,9 +4704,9 @@
       ${INVESTIGATION_FIELDS.map(f=>investigationFieldHtml(f,b)).join('')}${investigationPersonHtml()}
       <p class="hint discussion-status" role="status"></p><div class="discussion-buttons"><button type="submit" class="btn primary">Save analysis</button><button type="button" class="btn" data-investigation="cancel">Cancel</button></div></form>`;
   }
-  function investigationImportHtml(synthesis) {
+  function investigationImportHtml(synthesis, kind) {
     return `<form class="discussion-form investigation-import" data-synthesis="${esc(synthesis)}"><h4>Import a CSV export · ${esc(synthesis)}</h4><p class="hint">Columns are read by name, such as factor, level, term, estimate, se, ci.lb, ci.ub, pval, i2, qmp, change and result. Each row is one subgroup level, model term or sensitivity analysis. A row that cannot be read is listed below and the rest are imported.</p>
-      <div class="discussion-person"><div class="field"><label for="imp-kind">Each row is</label><select id="imp-kind" name="kind">${[['subgroup','A subgroup level'],['meta_regression','A meta-regression term'],['sensitivity','A sensitivity analysis']].map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
+      <div class="discussion-person"><div class="field"><label for="imp-kind">Each row is</label><select id="imp-kind" name="kind">${[['subgroup','A subgroup level'],['meta_regression','A meta-regression term'],['sensitivity','A sensitivity analysis']].map(([k,v])=>`<option value="${k}"${k===kind ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
       <div class="field"><label for="imp-factor">Factor, if no column names it</label><input id="imp-factor" name="factor"></div>
       <div class="field"><label for="imp-planned">Pre-specified, if no column says</label><select id="imp-planned" name="pre_specified"><option value="">Not stated</option><option value="yes">Yes</option><option value="no">No</option></select></div></div>
       <div class="field"><label for="imp-file">CSV file</label><input id="imp-file" name="file" type="file" accept=".csv,.tsv,.txt,text/csv"></div>${investigationPersonHtml()}
