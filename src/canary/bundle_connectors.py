@@ -46,7 +46,9 @@ def contribution(value, *, size=None):
         size = len(export_parts.file_bytes(value))
     limit = CONTRIBUTION_LIMIT_BYTES
     info = {'bytes': size, 'limit_bytes': limit, 'within_limit': size <= limit}
-    if size > limit and value['method_metadata'].get('verification', {}).get('version') == 1:
+    receipt = value['method_metadata'].get('verification', {})
+    # Verified results with study-accounting issues omit the admission receipt version.
+    if size > limit and (receipt.get('version') == 1 or receipt.get('study_accounting_issues')):
         info['part_count'] = export_parts.count(size, limit)
     return info
 
