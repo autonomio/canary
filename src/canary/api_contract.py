@@ -310,6 +310,8 @@ def schemas():
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
+            'study_accounting_issues':dict(arr(S),
+                description='Unresolved report and study accounting defects that prevent a Resolvent verification receipt.'),
             'summary_notes':dict(arr(S),
                 description='Summary paragraph omissions by recorded position and audit round, the provenance of '
                     'restored paragraphs, or the reason the answer is pending.'),

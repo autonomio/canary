@@ -603,6 +603,10 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     active = {c['id'] for c in accepted}
     scoped = {issue for issues in scoped_issues.values() for issue in issues}
     scoped.update(audit_validation.passage_issues(payload).values())
+    study_accounting = [
+        *(payload.get('mechanical_audit') or {}).get('study_accounting_issues', []),
+        *('Study table: material audit finding ' + label for label in audit.get('study_accounting_findings', [])),
+    ]
     # Entire shared snapshots were audited. Keep the basis for verifiable hashes after filtering.
     final = deepcopy(payload)
     final.update(claims=accepted, withheld_claims=withheld, claim_revisions=deepcopy(history),
@@ -618,7 +622,8 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
             **({'stopped': deepcopy(stopped)} if failure and stopped else {}),
             'run_issues': [issue for issue in (payload.get('mechanical_audit') or {}).get('issues', [])
                            if issue not in mechanical_issues and issue not in scoped],
-            'run_findings': run_findings(payload, audit)})
+            'run_findings': run_findings(payload, audit),
+            **({'study_accounting_issues': study_accounting} if study_accounting else {})})
     # Evidence and study results used only by withheld or withdrawn claims leave the active graph.
     final['evidence'] = projected_evidence(payload, active, withdrawn, premise_checks=premise_checks)
     active_evidence = {e['id'] for e in final['evidence']}
