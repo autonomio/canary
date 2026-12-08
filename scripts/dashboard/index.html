@@ -4661,7 +4661,7 @@
   ];
   const INVESTIGATION_SYMBOLS=[['≤','le'],['≥','ge'],['≠','ne'],['<=','le'],['>=','ge'],['!=','ne'],['<>','ne'],['<','lt'],['>','gt'],['=','eq'],['±','pm'],['%','pct'],['+','plus']];
   function investigationSlug(name) {
-    const minus=String(name || '').normalize('NFC').toLowerCase().replace(/(?<![\p{L}\p{N}_])[-−](?=\d)/gu,' minus ');
+    const minus=String(name || '').normalize('NFC').toLowerCase().replace(/(?<![\p{L}\p{N}])[-−](?=\p{Nd})/gu,' minus ');
     const text=INVESTIGATION_SYMBOLS.reduce((t,[symbol,word])=>t.split(symbol).join(` ${word} `),minus);
     return text.replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-+|-+$/g,'');
   }

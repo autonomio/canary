@@ -32,6 +32,7 @@ COLUMNS = {
 NEEDED = {'subgroup': ('factor', 'level'), 'meta_regression': ('term',), 'sensitivity': ('change',)}
 VALUE = {'subgroup': 'estimate', 'meta_regression': 'estimate', 'sensitivity': 'result'}
 SHARED = ('factor', 'interaction_p', 'comparison', 'pre_specified')
+PRECISION = ('interval', 'lower', 'upper', 'se')
 INTERCEPTS = ('intrcpt', 'intercept', '(intercept)', '_cons')
 MISSING = ('', 'na', 'nan', 'null')
 YES, NO = ('yes', 'y', 'true', '1', 'pre-specified', 'planned'), ('no', 'n', 'false', '0', 'post hoc', 'post-hoc')
@@ -94,15 +95,17 @@ def _cells(header_fields: dict[int, str | None], cells: list[str]) -> tuple[dict
     return values, {field: f"gives {field.replace('_', ' ')} as {' and '.join(sorted(clashes[field]))}" for field in clashed}
 
 
-def _row(cells: dict[str, str | None], kind: str, request: dict) -> dict:
+def _row(cells: dict[str, str | None], kind: str, request: dict, clashed: set[str] = frozenset()) -> dict:
     """One row's values as the analysis records them, its precision and heterogeneity written out. Only the fields
-    that place it are needed; a value it does not give is recorded as not reported."""
+    that place it are needed; a value it does not give is recorded as not reported, and a value it gives two ways is
+    not filled in from another column or the request."""
     lower, upper, se = cells.get('lower'), cells.get('upper'), cells.get('se')
-    precision = cells.get('interval') or (f'{lower} to {upper}' if lower and upper else f'SE {se}' if se else None)
+    precision = None if clashed & set(PRECISION) else (
+        cells.get('interval') or (f'{lower} to {upper}' if lower and upper else f'SE {se}' if se else None))
     heterogeneity = ', '.join(f'{label} {cells[k]}' for k, label in (('i2', 'I²'), ('tau2', 'τ²')) if cells.get(k)) or None
     found = dict(cells, precision=precision, heterogeneity=heterogeneity, factor=cells.get('factor') or request.get('factor'),
-                 pre_specified=_flag(cells.get('pre_specified')))
-    if kind == 'sensitivity' and not found.get('result') and found.get('estimate'):
+                 pre_specified=_flag(cells.get('pre_specified')), clashed=clashed)
+    if kind == 'sensitivity' and not found.get('result') and found.get('estimate') and 'result' not in clashed:
         found['result'] = found['estimate'] + (f' ({precision})' if precision else '')
     missing = [field for field in NEEDED[kind] if not found.get(field)]
     if missing:
@@ -126,7 +129,8 @@ def _analysis(kind: str, name: str, rows: list[dict], request: dict) -> dict:
         if len(values) > 1:
             raise ValueError(f"belongs to {name}, whose rows disagree on {field.replace('_', ' ')}")
         shared[field] = values[0] if values else None
-    planned = shared['pre_specified'] if shared['pre_specified'] is not None else request.get('pre_specified')
+    stated = shared['pre_specified'] is not None or any('pre_specified' in r['clashed'] for r in rows)
+    planned = shared['pre_specified'] if stated else request.get('pre_specified')
     common = {'kind': kind, 'synthesis_id': request['synthesis_id'], 'name': name, 'pre_specified': planned,
               'interpretation': None, 'software': None, 'resolution': None}
     if kind == 'sensitivity':
@@ -161,7 +165,7 @@ def _groups(kind: str, header: list[str], lines: list[tuple[int, list[str] | Non
             if kind == 'meta_regression' and (values.get('term') or '').lower() in INTERCEPTS:
                 results.append(Row(row=number, status='skipped', analysis_id=None, entry=None, error=f'Line {number} is the intercept'))
                 continue
-            row = _row(values, kind, request)
+            row = _row(values, kind, request, set(clashes))
             gaps = [*clashes.values(), *([] if row.get(VALUE[kind]) or VALUE[kind] in clashes else [f'gives no {VALUE[kind]}'])]
             note = f"Line {number} {'; '.join(gaps)}, recorded as not reported" if gaps else None
             name = row.get('analysis') or (row['change'] if kind == 'sensitivity' else row['factor']) or 'Model'

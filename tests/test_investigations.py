@@ -287,7 +287,7 @@ def test_the_dashboard_shows_each_analysis_escaped_and_names_it_as_the_api_does(
     hostile = dict(SUBGROUP, interpretation='<img src=x onerror=alert(1)>')
     found = investigations.review({'syntheses': [{'id': 'Y1'}]}, entries((decision(SUBGROUP), None),
                                                                         (decision(hostile, status='modified'), 'e1')))
-    names = ['Age (years)', 'Größe ≥ 2', 'Ünïcode — test', 'x' * 80, 'p != 0.05', 'p ≠ 0.05', 'Dose -1', 'Dose−1', 'Low-risk', '± 2']
+    names = ['Age (years)', 'Größe ≥ 2', 'Ünïcode — test', 'x' * 80, 'p != 0.05', 'p ≠ 0.05', 'Dose -1', 'Dose−1', 'Low-risk', '± 2', 'Dose_-1', 'Dose ٣', 'x -٣', 'a1-2']
     run_dashboard(tmp_path, {}, f'S.selected="k";S.investigations.k={json.dumps(found)};'
                   f'const names={json.dumps(names)},slugs={json.dumps([investigations.slug(n) for n in names])};' + r'''
 const shown=investigationsHtml(S.investigations.k,'Y1');
@@ -609,3 +609,19 @@ def test_each_imported_entry_cites_the_file_so_a_retry_with_another_unread_line_
     assert importing(client, 'sensitivity', text, last='initial').json() == first.json()
     changed = importing(client, 'sensitivity', text.replace('RR 9', 'RR 8'), last='initial')
     assert changed.status_code == 409
+
+
+def test_a_bound_written_as_le_is_exact():
+    assert [investigations._exact(p) for p in ('P <= 0.001', 'p<=0.0005', 'P ≤ 0.001', 'P <= 0.01', 'P < 0.05')] == [
+        True, True, True, False, False]
+
+
+def test_a_value_given_two_ways_is_not_filled_in_from_another_column_or_the_request(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    body = importing(client, 'sensitivity', 'change,result,result,estimate,ci,interval,se,planned,pre_specified\n'
+                     'Leave one out,RR 1.1,RR 1.3,RR 1.2,1.0 to 1.3,0.9 to 1.4,0.1,yes,no\n', pre_specified=True).json()
+    assert body['rows'][0]['error'] == ('Line 2 gives result as RR 1.1 and RR 1.3; gives interval as 0.9 to 1.4 and 1.0 to 1.3; '
+                                        'gives pre specified as no and yes, recorded as not reported')
+    saved = current(client, 'leave-one-out')['current'][0]
+    assert (saved['result'], saved['pre_specified']) == (None, None)

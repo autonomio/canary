@@ -396,7 +396,9 @@ analysis by their analysis, else their factor. A meta-regression row is one term
 `coef(summary(model))` export is one model, and the intercept is skipped. A sensitivity row is one
 analysis and needs a change; an estimate stands for its result when it gives none. A row without its estimate or
 result is saved with that value as not reported, so the checklist shows the gap. Two columns giving one field
-different values, such as `estimate` and `est`, leave that field blank. An analysis's ID is its
+different values, such as `estimate` and `est`, leave that field blank, and it is not filled in from another
+column or from the request: a conflicting result stays blank beside an estimate, a conflicting interval beside a
+standard error, and a conflicting pre-specification beside the request's `pre_specified`. An analysis's ID is its
 name, as for decisions; names differing only in case are one analysis. `NA`, `NaN` and `null` are
 blank. The receipt gives each line as `saved`, `replaced`, `skipped` or `invalid` with the reason, and gives a
 saved line's missing or conflicting values as its `error`,

@@ -141,7 +141,7 @@ def review(graph: dict, entries: list[dict], last_entry: str | None = None) -> d
 
 def _exact(p: str | None) -> bool:
     """Whether a P is exact: a number, or a bound at or below 0.001."""
-    found = re.fullmatch(r'\s*(?:[pP]\s*)?(=|<|≤)?\s*(\d*\.?\d+(?:[eE][-+]?\d+)?)\s*', p or '') if len(p or '') <= 40 else None
+    found = re.fullmatch(r'\s*(?:[pP]\s*)?(<=|=|<|≤)?\s*(\d*\.?\d+(?:[eE][-+]?\d+)?)\s*', p or '') if len(p or '') <= 40 else None
     return bool(found) and (found[1] in (None, '=') or float(found[2]) <= 0.001)
 
 
