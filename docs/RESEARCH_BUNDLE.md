@@ -107,7 +107,7 @@ files. The reassembled connector JSON retains its original size, findings and
 uncertainty. To recover a run previously refused for size, request the export for
 the same run key. The saved files and verification are reused.
 
-Oversized legacy contributions without a verified final projection still return
+Oversized compact contributions without a version 1 verification receipt return
 HTTP 422 `contribution_too_large` with `bytes` and `limit_bytes`. The expanded
 representation is a size-unbounded reading copy. Compressing the bundle manifest
 removes repetition of supplied research state, and native round records name each
@@ -427,7 +427,11 @@ calculation and check behind each value, the protocol outcome definitions and ev
 the table. A subject total counts each study once. It stays unknown when a
 study does not report its count or when studies share subjects. Defects in the study records,
 such as an included report with no study, are listed with the table and in the mechanical
-audit. They do not withhold claims.
+audit. These issues preserve the independent claim verdicts. If included report
+membership disagrees with the study table, or the independent audit records a
+material study accounting defect with inspected passages, the run is partial.
+Its Resolvent export retains the research and the study accounting issues. It
+carries no version 1 receipt for mechanical admission.
 
 A report Canary holds no text of can still belong to an included study when people read it and
 recorded its inclusion, through `screening:` and `full-report:` decisions. Its download receipt
