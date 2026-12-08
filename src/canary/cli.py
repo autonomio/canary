@@ -142,6 +142,7 @@ def argument_parser():
     held = documents.add_mutually_exclusive_group()
     held.add_argument("--upload", metavar="FILE", help="upload a PDF, text or markdown document, such as a Galley manuscript")
     held.add_argument("--read", metavar="DOCUMENT_ID", help="read one document with its passages")
+    held.add_argument("--propose", metavar="DOCUMENT_ID", help="propose checklist answers from a stored document and wait for them")
     documents.add_argument("--kind", choices=["protocol", "registration", "manuscript"], help="what the uploaded document is")
     checklist = sub.add_parser("checklist", help="read the PRISMA checklist for a saved review, or answer its author-only elements")
     checklist.add_argument("key", help="research run key")

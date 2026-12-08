@@ -607,6 +607,21 @@ text is refused. `GET /api/runs/{key}/documents` lists a run's documents and
 `--read DOCUMENT_ID` reads one; the MCP tools are `canary_author_documents`, `canary_author_document` and
 `canary_upload_author_document`, which sends the text.
 
+`POST /api/runs/{key}/documents/{document_id}/proposals` (MCP `canary_propose_document_answers`; CLI
+`canary documents KEY --propose DOCUMENT_ID`, which waits) asks Canary to propose answers from one stored
+document to the elements only an author answers that have neither an author's answer nor an open proposal.
+It runs a model session that reads only the document's passages and those elements, and returns a receipt at
+once; read it with `GET /api/runs/{key}/documents/{document_id}/proposals/{proposal_id}` (MCP
+`canary_document_proposals`): `status` is `pending`, `complete`, `failed` or `interrupted`, `edition` is the
+edition it drew on, `entries` the proposals it recorded and `note` why there are none. Each answer is a
+`prisma:ITEM:N` decision with status `proposed`, its judgement, its text as the reason and the passages it
+rests on as evidence, proposed by software Canary with its model and a prompt reference, never the prompt
+text. A reply that names an element not offered, a judgement the element does not take, or a passage that
+is not in the document proposes nothing; an element a person answers meanwhile is left out. A proposal
+answers nothing until a person decides it: accept it by recording the same decision as `accepted` by that
+person with `replaces` naming the proposal, edit it as `modified`, or reject it as `rejected`. A rejected
+proposal stays in the history and leaves its element unanswered.
+
 #### Disclosures
 
 Authors record what PRISMA items 24 to 27 ask them to disclose as review decisions with a subject ID

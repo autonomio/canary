@@ -47,6 +47,14 @@ def run(args, port):
                                                     'Content-Length': str(source.stat().st_size)})
                     value = request(client, 'POST', root, json={'kind': args.kind, 'file_name': source.name,
                                                                 'input_id': uploaded['id']})
+                elif args.propose:
+                    route = root + '/' + quote(args.propose, safe='') + '/proposals'
+                    value = request(client, 'POST', route, json={})
+                    print(f"Proposing answers {value['id']}; this runs a model session and can take several minutes.",
+                          file=sys.stderr)
+                    while value['status'] == 'pending':
+                        time.sleep(DRAFT_POLL_SECONDS)
+                        value = request(client, 'GET', route + '/' + value['id'])
                 else:
                     value = request(client, 'GET', root + ('/' + quote(args.read, safe='') if args.read else ''))
             elif args.cmd == 'recheck':

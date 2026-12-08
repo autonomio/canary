@@ -467,6 +467,13 @@ def schemas():
         'MethodsAppendix':typed(methods.Appendix),
         'PrismaReport':typed(prisma.Report),
         'DiscussionDraftRequest':obj({}),
+        'DocumentProposalRequest':obj({}),
+        'DocumentProposals':obj({'id':S,'key':S,'status':{'enum':['pending','complete','failed','interrupted']},
+                                 'created_at':S,'updated_at':S,'document':nullable(S),'edition':nullable(S),'entries':arr(S),
+                                 'note':nullable(S),'error':nullable(S),'model':S,'reasoning_effort':S,'prompt_reference':S,
+                                 'session':O},
+                                ['id','key','status','created_at','document','edition','entries','note','error','model',
+                                 'reasoning_effort','prompt_reference']),
         'AuthorDocument':typed(author_documents.Document),
         'AuthorDocumentText':typed(author_documents.Stored),
         'AuthorDocuments':obj({'key':S,'documents':arr(typed(author_documents.Document))},['key','documents']),
@@ -619,6 +626,13 @@ def document():
        'Store an author\'s protocol, registration record or manuscript, sent as the input_id of a file uploaded to /api/inputs '
        'or as the text of a text or markdown file, kept with its SHA-256 and split into passages','AuthorDocument',
        params=[key],body='AuthorDocumentRequest',status=201,mcp=True)
+    op('propose_document_answers','post','/api/runs/{key}/documents/{document_id}/proposals',
+       'Propose answers to the checklist elements only an author answers from one stored author document, each citing its '
+       'passages, as software proposals a person then accepts, edits or rejects','DocumentProposals',
+       params=[key,('document_id','path',S,True)],body='DocumentProposalRequest',status=202,mcp=True)
+    op('document_proposals','get','/api/runs/{key}/documents/{document_id}/proposals/{proposal_id}',
+       'Read a proposal session: its status, the edition it drew on and the proposals it recorded','DocumentProposals',
+       params=[key,('document_id','path',S,True),('proposal_id','path',S,True)],mcp=True)
     op('discussion_draft','get','/api/runs/{key}/discussion/drafts/{draft_id}',
        'Read a discussion draft: its status, the edition it drew on and the proposal it recorded','DiscussionDraft',
        params=[key,('draft_id','path',S,True)],mcp=True)

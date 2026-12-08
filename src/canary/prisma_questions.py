@@ -134,6 +134,18 @@ def _proposals(entries: list[dict]) -> dict[str, list[Answer]]:
     return found
 
 
+def unanswered(entries: list[dict]) -> list[str]:
+    """The elements only an author answers that have neither an author's answer nor an open software proposal."""
+    answered = set(prisma._declarations(entries)) | set(_proposals(entries))
+    return [element for element in ELEMENTS if element not in answered]
+
+
+def requirement(element: str) -> str:
+    """What the published checklist asks of an element."""
+    item, number = _split(element)
+    return next(row for row in prisma.catalogue()['items'] if row['id'] == item)['elements'][number - 1]
+
+
 def _texts(value: object) -> list[str]:
     found = [value] if isinstance(value, str) else value if isinstance(value, list) else []
     return [text.strip() for text in found if isinstance(text, str) and text.strip()]

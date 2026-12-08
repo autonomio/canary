@@ -1,0 +1,138 @@
+import io
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import httpx
+import jsonschema
+import pytest
+
+from canary import api_contract, dashboard, discussion_draft, document_proposals, mcp_server, runs
+from test_author_documents import PROTOCOL
+from test_compact_bundle import prepared
+
+PERSON = {'kind': 'person', 'name': 'A. Lee', 'role': 'author', 'identity': 'self_declared'}
+
+
+@pytest.fixture
+def proposing(tmp_path, monkeypatch):
+    registry, root = tmp_path / 'registry.json', tmp_path / 'service'
+    root.mkdir()
+    supervisor = SimpleNamespace(registry=registry, root=root, export_cache=None, proposals=discussion_draft.Drafts(
+        root, None, 'document-proposals', document_proposals.propose, document_proposals.PROMPT_REFERENCE,
+        document_proposals.FIELDS))
+    sessions, replies = [], []
+
+    def session(workspace, role, model, effort, prompt, shape, **kwargs):
+        sessions.append({'material': json.loads((Path(workspace) / 'proposal-input.json').read_text()), 'prompt': prompt})
+        reply = replies.pop(0)
+        return reply, {'model': model, 'reasoning_effort': effort, 'started_at': 't0', 'ended_at': 't1'}
+    monkeypatch.setattr(document_proposals.engine, 'scientific_session', session)
+
+    def dispatch(request):
+        handler = object.__new__(dashboard.Handler)
+        handler.supervisor = supervisor
+        handler.server = SimpleNamespace(server_port=8789)
+        handler.path = request.url.raw_path.decode()
+        handler.headers = request.headers
+        handler.rfile = io.BytesIO(request.content)
+        handler._send = Mock()
+        getattr(handler, 'do_' + request.method)()
+        status, data = handler._send.call_args.args[:2]
+        return httpx.Response(status, json=data)
+
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    prepared(workspace)
+    key = runs.adopt_bundle(workspace, path=registry)['key']
+    with httpx.Client(base_url='http://127.0.0.1:8789', transport=httpx.MockTransport(dispatch)) as client:
+        document = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'protocol.md',
+                                                                    'text': PROTOCOL}).json()
+        yield client, key, document, replies, sessions
+
+
+def finish(client, key, document, started):
+    route = f"/api/runs/{key}/documents/{document['id']}/proposals/{started['id']}"
+    for _ in range(200):
+        receipt = client.get(route).json()
+        if receipt['status'] != 'pending':
+            return receipt
+        __import__('time').sleep(0.01)
+    raise AssertionError('The proposals did not finish')
+
+
+def elements(client, key):
+    report = client.get(f'/api/runs/{key}/prisma/checklist').json()
+    return {f"{i['id']}:{n}": e for i in report['items'] for n, e in enumerate(i['elements'], 1)}
+
+
+def test_proposals_cite_their_passages_and_count_only_once_a_person_accepts_them(proposing):
+    client, key, document, replies, sessions = proposing
+    searches, translation = f"{document['id']}-p0003", f"{document['id']}-p0005"
+    replies.append({'answers': [
+        {'element': '7:2', 'judgement': 'partial', 'text': 'No language or date limits were applied.', 'passages': [searches]},
+        {'element': '8:3', 'judgement': 'reported', 'text': 'Translated with DeepL and checked by a native speaker.',
+         'passages': [translation]}]})
+    started = client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={})
+    assert started.status_code == 202
+    receipt = finish(client, key, document, started.json())
+    jsonschema.validate(receipt, {'$ref': '#/components/schemas/DocumentProposals', 'components': {'schemas': api_contract.schemas()}})
+    assert receipt['status'] == 'complete' and len(receipt['entries']) == 2 and receipt['document'] == document['id']
+    offered = sessions[0]['material']
+    assert {'7:2', '8:3'} <= {e['id'] for e in offered['elements']} and offered['document']['passages'][2]['id'] == searches
+    history = client.get(f'/api/runs/{key}/review-decisions').json()
+    proposed = {e['decision']['subject_id']: e for e in history['entries'] if e['id'] in receipt['entries']}
+    assert proposed['prisma:7:2']['decision']['evidence'] == [searches]
+    assert proposed['prisma:7:2']['decision']['proposed_by']['prompt_reference'] == document_proposals.PROMPT_REFERENCE
+    assert 'Propose answers' not in json.dumps(receipt)
+    before = elements(client, key)
+    assert not any(p['supplier'] == 'author' for p in before['7:2']['passages'] + before['8:3']['passages'])
+    questions = client.get(f'/api/runs/{key}/prisma/questions').json()
+    shown = {q['element']: q for g in questions['groups'] for q in g['elements']}
+    assert [a['label'] for a in shown['7:2']['answers']][-1] == 'Software proposal'
+    accept, reject = proposed['prisma:7:2'], proposed['prisma:8:3']
+    last = history['last_entry']
+    for request_id, entry, status in (('accept', accept, 'accepted'), ('reject', reject, 'rejected')):
+        last = client.post(f'/api/runs/{key}/review-decisions', json={
+            'request_id': request_id, 'expected_last_entry': last, 'replaces': entry['id'], 'interface': 'dashboard',
+            'decision': dict(entry['decision'], status=status, decided_by=PERSON)}).json()['last_entry']
+    after = elements(client, key)
+    assert [p['text'] for p in after['7:2']['passages'] if p['supplier'] == 'author'] == ['No language or date limits were applied.']
+    assert after['7:2']['passages'][-1]['evidence'][1:] == [searches]
+    assert not any(p['supplier'] == 'author' for p in after['8:3']['passages'])
+    kept = client.get(f'/api/runs/{key}/review-decisions').json()['entries']
+    assert reject['id'] in [e['id'] for e in kept]
+    questions = client.get(f'/api/runs/{key}/prisma/questions').json()
+    shown = {q['element']: q for g in questions['groups'] for q in g['elements']}
+    assert all(a['label'] != 'Software proposal' for a in shown['8:3']['answers'])
+
+
+def test_a_reply_citing_another_passage_proposes_nothing_and_answered_elements_are_not_offered(proposing):
+    client, key, document, replies, sessions = proposing
+    replies.append({'answers': [{'element': '7:2', 'judgement': 'reported', 'text': 'x', 'passages': ['elsewhere-p0001']}]})
+    receipt = finish(client, key, document, client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={}).json())
+    assert receipt['status'] == 'failed' and 'not a passage of the document' in receipt['error'] and receipt['entries'] == []
+    replies.append({'answers': [{'element': '7:2', 'judgement': 'reported', 'text': 'No limits.',
+                                 'passages': [f"{document['id']}-p0003"]}]})
+    finish(client, key, document, client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={}).json())
+    replies.append({'answers': []})
+    receipt = finish(client, key, document, client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={}).json())
+    assert '7:2' not in {e['id'] for e in sessions[-1]['material']['elements']}
+    assert receipt['entries'] == [] and receipt['note'] == 'The document answers none of the open elements.'
+    assert client.post(f"/api/runs/{key}/documents/protocol-0000000000000000/proposals", json={}).status_code == 404
+
+
+def test_the_cli_and_mcp_propose_answers(proposing, monkeypatch, capsys):
+    from canary import cli, command_client
+    client, key, document, replies, _ = proposing
+    replies.append({'answers': []})
+    transport = client._transport
+    real = httpx.Client
+    monkeypatch.setattr(command_client.httpx, 'Client', lambda **kwargs: real(transport=transport, **kwargs))
+    monkeypatch.setattr(command_client, 'DRAFT_POLL_SECONDS', 0.01)
+    assert cli.main(['documents', key, '--propose', document['id']]) == 0
+    assert json.loads(capsys.readouterr().out)['status'] == 'complete'
+    tools = mcp_server.tool_catalog(api_contract.document())
+    assert tools['canary_propose_document_answers']['path'] == '/api/runs/{key}/documents/{document_id}/proposals'
+    assert tools['canary_document_proposals']['tool'].annotations.readOnlyHint

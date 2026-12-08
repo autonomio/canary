@@ -115,6 +115,9 @@ class Supervisor:
         from .discussion_draft import Drafts
         self.rechecks = Rechecks(self.root, self.execution)
         self.drafts = Drafts(self.root, self.execution)
+        from . import document_proposals
+        self.proposals = Drafts(self.root, self.execution, 'document-proposals', document_proposals.propose,
+                                document_proposals.PROMPT_REFERENCE, document_proposals.FIELDS)
 
     def footprint(self, *, refresh=False):
         from . import footprint
@@ -1772,7 +1775,9 @@ class Handler(BaseHTTPRequestHandler):
         if not runs.get(key, self.supervisor.registry):
             self._send(404, {'error': 'Unknown research run', 'code': 'unknown_run'})
             return
-        if body is not None:
+        if len(parts) >= 7:
+            self._document_proposals(key, parts, body)
+        elif body is not None:
             self._send(201, author_documents.upload(self.supervisor.root, key, body))
         elif len(parts) == 6:
             try:
@@ -1782,6 +1787,32 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(200, {'key': key, 'documents': author_documents.listed(self.supervisor.root, key)},
                        headers={'Cache-Control': 'no-store'})
+
+    def _document_proposals(self, key: str, parts: list[str], body: dict | None) -> None:
+        from . import author_documents
+        if body is None:
+            try:
+                self._send(200, self.supervisor.proposals.receipt(key, parts[7]), headers={'Cache-Control': 'no-store'})
+            except KeyError:
+                self._send(404, {'error': 'Unknown document proposal', 'code': 'unknown_proposal'})
+            return
+        if body:
+            raise ValueError('Proposals use the stored document and the record as they stand; expected an empty object')
+        row = runs.get(key, self.supervisor.registry)
+        try:
+            author_documents.read(self.supervisor.root, key, parts[5])
+        except KeyError:
+            self._send(404, {'error': 'Unknown author document', 'code': 'unknown_document'})
+            return
+        if not row.get('bundle') or not Path(row['bundle']).is_dir():
+            self._send(409, {'error': 'Answers are proposed for a run with a saved review', 'code': 'proposals_unavailable'})
+            return
+        workspace, store = self._decision_paths(row)
+
+        def read():
+            document = author_documents.read(self.supervisor.root, key, parts[5])
+            return workspace, store, document, review_history.edition(workspace, store=store)
+        self._send(202, self.supervisor.proposals.start(key, read))
 
     def _submit_review_decision(self, path: str) -> None:
         if 'Content-Length' not in self.headers or self.headers.get('Transfer-Encoding'):
@@ -2027,7 +2058,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, result)
             elif re.fullmatch(r"/api/runs/[^/]+/discussion/drafts/[^/]+", parsed.path):
                 self._discussion_draft(parsed.path)
-            elif re.fullmatch(r"/api/runs/[^/]+/documents(/[^/]+)?", parsed.path):
+            elif re.fullmatch(r"/api/runs/[^/]+/documents(/[^/]+(/proposals/[^/]+)?)?", parsed.path):
                 self._documents(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/(assessments|certainty|missing-results)", parsed.path):
                 self._assessments(parsed.path)
@@ -2188,7 +2219,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200 if body.get('command') == 'inspect' else 201, self.supervisor.start_action(body))
             elif re.fullmatch(r'/api/runs/[^/]+/discussion/drafts', parsed.path):
                 self._discussion_draft(parsed.path, body)
-            elif re.fullmatch(r'/api/runs/[^/]+/documents', parsed.path):
+            elif re.fullmatch(r'/api/runs/[^/]+/documents(/[^/]+/proposals)?', parsed.path):
                 self._documents(parsed.path, body)
             elif parsed.path == '/api/footprint/refresh':
                 if body: raise ValueError('Footprint refresh uses the configured server roots; expected an empty object')
