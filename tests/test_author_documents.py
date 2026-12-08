@@ -1,0 +1,94 @@
+import hashlib
+import json
+
+import jsonschema
+
+from canary import api_contract, author_documents, mcp_server, runs
+from test_compact_bundle import prepared
+from test_review_decisions_api import review_client  # noqa: F401
+
+PROTOCOL = """# Protocol: synbiotics with eradication therapy
+
+## Searches
+
+We will search MEDLINE, Embase and CENTRAL from inception, with no language limits and no date limits.
+
+## Selection
+
+Reports in languages other than English will be translated with DeepL and checked by a native speaker.
+"""
+
+
+def adopted(tmp_path, registry):
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    prepared(workspace)
+    return runs.adopt_bundle(workspace, path=registry)['key']
+
+
+def contract(body, name):
+    jsonschema.validate(body, {'$ref': f'#/components/schemas/{name}', 'components': {'schemas': api_contract.schemas()}})
+
+
+def test_a_protocol_is_kept_with_its_sha256_and_passages_and_the_same_file_is_one_document(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    key = adopted(tmp_path, registry)
+    uploaded = client.post('/api/inputs', content=PROTOCOL.encode(), headers={'Content-Type': 'application/octet-stream'}).json()
+    stored = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'protocol.md',
+                                                             'input_id': uploaded['id']})
+    assert stored.status_code == 201, stored.json()
+    document = stored.json()
+    contract(document, 'AuthorDocument')
+    sha256 = hashlib.sha256(PROTOCOL.encode()).hexdigest()
+    assert (document['id'], document['sha256'], document['format'], document['passages']) == (
+        f'protocol-{sha256[:16]}', sha256, 'markdown', 5)
+    again = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'copy.md', 'text': PROTOCOL}).json()
+    assert again == document
+    listed = client.get(f'/api/runs/{key}/documents').json()
+    contract(listed, 'AuthorDocuments')
+    assert [d['id'] for d in listed['documents']] == [document['id']]
+    full = client.get(f"/api/runs/{key}/documents/{document['id']}").json()
+    contract(full, 'AuthorDocumentText')
+    assert full['text'][2] == {'id': f"{document['id']}-p0003", 'page': None,
+                               'text': 'We will search MEDLINE, Embase and CENTRAL from inception, with no language limits '
+                                       'and no date limits.'}
+    assert client.get(f'/api/runs/{key}/documents/protocol-0000000000000000').status_code == 404
+
+
+def test_unreadable_or_unknown_uploads_are_refused(tmp_path, review_client):  # noqa: F811
+    client, registry, root, _ = review_client
+    key = adopted(tmp_path, registry)
+    for body, problem in (({'kind': 'notes', 'file_name': 'a.md', 'text': 'x'}, 'Expected the kind'),
+                          ({'kind': 'protocol', 'file_name': 'a.md', 'text': 'x', 'input_id': '0' * 32}, 'either the input_id'),
+                          ({'kind': 'protocol', 'file_name': 'a.md', 'input_id': '0' * 32}, 'No uploaded input'),
+                          ({'kind': 'protocol', 'file_name': 'a.md', 'text': '   '}, 'Expected the document text')):
+        refused = client.post(f'/api/runs/{key}/documents', json=body)
+        assert refused.status_code == 400 and problem in refused.json()['error'], body
+    (root / 'inputs').mkdir(parents=True, exist_ok=True)
+    (root / 'inputs' / ('1' * 32)).write_bytes(b'\xff\xfe\x00 not utf-8')
+    refused = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'a.doc', 'input_id': '1' * 32})
+    assert 'Expected a PDF, or a text or markdown file in UTF-8' in refused.json()['error']
+    assert client.post('/api/runs/missing/documents', json={'kind': 'protocol', 'file_name': 'a.md', 'text': 'x'}).status_code == 404
+
+
+def test_the_cli_and_mcp_upload_list_and_read_documents(tmp_path, review_client, monkeypatch, capsys):  # noqa: F811
+    import httpx
+    from canary import cli, command_client
+    client, registry, _, dispatch = review_client
+    key = adopted(tmp_path, registry)
+    real = httpx.Client
+    monkeypatch.setattr(command_client.httpx, 'Client', lambda **kwargs: real(transport=httpx.MockTransport(dispatch), **kwargs))
+    source = tmp_path / 'manuscript.md'
+    source.write_text(PROTOCOL, encoding='utf-8')
+    assert cli.main(['documents', key, '--upload', str(source), '--kind', 'manuscript']) == 0
+    stored = json.loads(capsys.readouterr().out)
+    assert stored['kind'] == 'manuscript' and stored['file_name'] == 'manuscript.md'
+    assert cli.main(['documents', key]) == 0
+    assert [d['id'] for d in json.loads(capsys.readouterr().out)['documents']] == [stored['id']]
+    assert cli.main(['documents', key, '--read', stored['id']]) == 0
+    assert len(json.loads(capsys.readouterr().out)['text']) == 5
+    assert cli.main(['documents', key, '--upload', str(source)]) == 1
+    tools = mcp_server.tool_catalog(api_contract.document())
+    assert tools['canary_author_documents']['tool'].annotations.readOnlyHint
+    assert tools['canary_upload_author_document']['path'] == '/api/runs/{key}/documents'
+    assert author_documents.KINDS == ('protocol', 'registration', 'manuscript')

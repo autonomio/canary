@@ -1765,6 +1765,24 @@ class Handler(BaseHTTPRequestHandler):
             return workspace, store, view, rated, edition
         self._send(202, self.supervisor.drafts.start(key, read))
 
+    def _documents(self, path: str, body: dict | None = None) -> None:
+        from . import author_documents
+        parts = path.split('/')
+        key = unquote(parts[3])
+        if not runs.get(key, self.supervisor.registry):
+            self._send(404, {'error': 'Unknown research run', 'code': 'unknown_run'})
+            return
+        if body is not None:
+            self._send(201, author_documents.upload(self.supervisor.root, key, body))
+        elif len(parts) == 6:
+            try:
+                self._send(200, author_documents.read(self.supervisor.root, key, parts[5]))
+            except KeyError:
+                self._send(404, {'error': 'Unknown author document', 'code': 'unknown_document'})
+        else:
+            self._send(200, {'key': key, 'documents': author_documents.listed(self.supervisor.root, key)},
+                       headers={'Cache-Control': 'no-store'})
+
     def _submit_review_decision(self, path: str) -> None:
         if 'Content-Length' not in self.headers or self.headers.get('Transfer-Encoding'):
             self._send(411, {'error': 'Send the JSON byte count in Content-Length', 'code': 'length_required'})
@@ -2009,6 +2027,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, result)
             elif re.fullmatch(r"/api/runs/[^/]+/discussion/drafts/[^/]+", parsed.path):
                 self._discussion_draft(parsed.path)
+            elif re.fullmatch(r"/api/runs/[^/]+/documents(/[^/]+)?", parsed.path):
+                self._documents(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/(assessments|certainty|missing-results)", parsed.path):
                 self._assessments(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/review-decisions", parsed.path):
@@ -2168,6 +2188,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200 if body.get('command') == 'inspect' else 201, self.supervisor.start_action(body))
             elif re.fullmatch(r'/api/runs/[^/]+/discussion/drafts', parsed.path):
                 self._discussion_draft(parsed.path, body)
+            elif re.fullmatch(r'/api/runs/[^/]+/documents', parsed.path):
+                self._documents(parsed.path, body)
             elif parsed.path == '/api/footprint/refresh':
                 if body: raise ValueError('Footprint refresh uses the configured server roots; expected an empty object')
                 self._send(200,self.supervisor.footprint(refresh=True))

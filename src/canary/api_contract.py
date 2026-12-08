@@ -3,7 +3,7 @@ from copy import deepcopy
 import types
 import typing
 
-from . import assessments, certainty, coverage_protocol as protocol, methods, missing_results, prisma, prisma_questions, review_decisions, review_history
+from . import assessments, author_documents, certainty, coverage_protocol as protocol, methods, missing_results, prisma, prisma_questions, review_decisions, review_history
 from .claim_freshness import schema as freshness_schema
 from .codex_auth import AuthStatus, AuthUsage, Login
 from .research_spec import CompiledResearch
@@ -467,6 +467,12 @@ def schemas():
         'MethodsAppendix':typed(methods.Appendix),
         'PrismaReport':typed(prisma.Report),
         'DiscussionDraftRequest':obj({}),
+        'AuthorDocument':typed(author_documents.Document),
+        'AuthorDocumentText':typed(author_documents.Stored),
+        'AuthorDocuments':obj({'key':S,'documents':arr(typed(author_documents.Document))},['key','documents']),
+        'AuthorDocumentRequest':obj({'kind':{'enum':list(author_documents.KINDS)},'file_name':dict(S,pattern=r'\S'),
+                                     'input_id':dict(S,pattern=r'^[0-9a-f]{32}$'),'text':dict(S,pattern=r'\S')},
+                                    ['kind','file_name']),
         'DiscussionDraft':obj({'id':S,'key':S,'status':{'enum':['pending','complete','failed','interrupted']},
                                'created_at':S,'updated_at':S,'edition':nullable(S),'inputs':nullable(O),
                                'entry':nullable(S),'error':nullable(S),'model':S,'reasoning_effort':S,'prompt_reference':S,
@@ -604,6 +610,15 @@ def document():
        'Draft the review\'s discussion as a software proposal from its recorded ratings, assessments, limitations, summary '
        'and claims; a person then accepts, edits or rejects it','DiscussionDraft',params=[key],body='DiscussionDraftRequest',
        status=202,mcp=True)
+    op('author_documents','get','/api/runs/{key}/documents',
+       'List the protocols, registration records and manuscripts an author uploaded for a run','AuthorDocuments',params=[key],mcp=True)
+    op('author_document','get','/api/runs/{key}/documents/{document_id}',
+       'Read one uploaded author document with its SHA-256 and the passages a proposal cites','AuthorDocumentText',
+       params=[key,('document_id','path',S,True)],mcp=True)
+    op('upload_author_document','post','/api/runs/{key}/documents',
+       'Store an author\'s protocol, registration record or manuscript, sent as the input_id of a file uploaded to /api/inputs '
+       'or as the text of a text or markdown file, kept with its SHA-256 and split into passages','AuthorDocument',
+       params=[key],body='AuthorDocumentRequest',status=201,mcp=True)
     op('discussion_draft','get','/api/runs/{key}/discussion/drafts/{draft_id}',
        'Read a discussion draft: its status, the edition it drew on and the proposal it recorded','DiscussionDraft',
        params=[key,('draft_id','path',S,True)],mcp=True)

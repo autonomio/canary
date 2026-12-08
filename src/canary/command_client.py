@@ -35,6 +35,20 @@ def run(args, port):
                     value = request(client, 'POST', path, json={'file_name': source.name, 'content': source.read_text(encoding='utf-8')})
                 else:
                     value = request(client, 'GET', path)
+            elif args.cmd == 'documents':
+                root = '/api/runs/' + quote(args.key, safe='') + '/documents'
+                if args.upload:
+                    if not args.kind:
+                        raise ValueError('Say what the document is with --kind protocol, registration or manuscript')
+                    source = Path(args.upload)
+                    with source.open('rb') as stream:
+                        uploaded = request(client, 'POST', '/api/inputs', content=stream, timeout=None,
+                                           headers={'Content-Type': 'application/octet-stream',
+                                                    'Content-Length': str(source.stat().st_size)})
+                    value = request(client, 'POST', root, json={'kind': args.kind, 'file_name': source.name,
+                                                                'input_id': uploaded['id']})
+                else:
+                    value = request(client, 'GET', root + ('/' + quote(args.read, safe='') if args.read else ''))
             elif args.cmd == 'recheck':
                 if args.recheck_cmd == 'start':
                     source = Path(args.input)

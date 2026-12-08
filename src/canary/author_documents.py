@@ -1,0 +1,119 @@
+"""An author's own documents, a protocol, a registration record or a manuscript, kept with their SHA-256 and split into
+passages a proposal can cite."""
+import hashlib
+import json
+from pathlib import Path
+import re
+from typing import TypedDict
+
+from .coverage_runtime import canonical_passages, now
+from .research_bundle import write_json
+
+KINDS = ('protocol', 'registration', 'manuscript')
+LARGEST = 20 * 1024 * 1024
+IDENTIFIER = re.compile(r'(?:protocol|registration|manuscript)-[0-9a-f]{16}')
+
+
+class Passage(TypedDict):
+    id: str
+    page: int | None
+    text: str
+
+
+class Document(TypedDict):
+    id: str
+    kind: str
+    file_name: str
+    format: str
+    sha256: str
+    bytes: int
+    uploaded_at: str
+    passages: int
+
+
+class Stored(Document):
+    text: list[Passage]
+
+
+def _readable(raw: bytes, file_name: str) -> tuple[str, str]:
+    """The document's text and its format: a PDF's text, or a UTF-8 text or markdown file as it is."""
+    if raw.lstrip().startswith(b'%PDF'):
+        from .coverage_sources import _pdf_text
+        try:
+            return _pdf_text(raw)[0], 'pdf'
+        except Exception as error:
+            raise ValueError(f'The PDF could not be read ({type(error).__name__})') from error
+    try:
+        text = raw.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        raise ValueError('Expected a PDF, or a text or markdown file in UTF-8') from None
+    return text, 'markdown' if file_name.lower().endswith(('.md', '.markdown')) else 'text'
+
+
+def _folder(root: Path, key: str) -> Path:
+    return root / 'author-documents' / hashlib.sha256(key.encode()).hexdigest()[:32]
+
+
+def store(root: Path, key: str, raw: bytes, kind: str, file_name: str) -> Document:
+    """Keep one document for a run under its kind and SHA-256; the same file uploaded again is the same document."""
+    if kind not in KINDS:
+        raise ValueError(f"Expected the kind as one of {', '.join(KINDS)}")
+    if not isinstance(file_name, str) or not file_name.strip():
+        raise ValueError('Expected the file name')
+    if not 0 < len(raw) <= LARGEST:
+        raise ValueError(f'Expected a document of 1 byte to {LARGEST // (1024 * 1024)} MiB')
+    sha256 = hashlib.sha256(raw).hexdigest()
+    identifier = f'{kind}-{sha256[:16]}'
+    directory = _folder(root, key) / identifier
+    if (directory / 'document.json').is_file():
+        return summary(read(root, key, identifier))
+    text, form = _readable(raw, file_name)
+    passages = [Passage(id=p['id'], page=p['page'], text=p['text']) for p in canonical_passages(text, identifier)]
+    if not passages:
+        raise ValueError('The document has no text to read; a scanned PDF needs its text recognised first')
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / 'original').write_bytes(raw)
+    stored = Stored(id=identifier, kind=kind, file_name=file_name.strip(), format=form, sha256=sha256, bytes=len(raw),
+                    uploaded_at=now(), passages=len(passages), text=passages)
+    write_json(directory / 'document.json', stored)
+    return summary(stored)
+
+
+def summary(document: Stored) -> Document:
+    return Document(id=document['id'], kind=document['kind'], file_name=document['file_name'], format=document['format'],
+                    sha256=document['sha256'], bytes=document['bytes'], uploaded_at=document['uploaded_at'],
+                    passages=document['passages'])
+
+
+def read(root: Path, key: str, identifier: str) -> Stored:
+    """One stored document with its passages; KeyError when the run has no such document."""
+    path = _folder(root, key) / identifier / 'document.json'
+    if not IDENTIFIER.fullmatch(identifier) or not path.is_file():
+        raise KeyError(identifier)
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def listed(root: Path, key: str) -> list[Document]:
+    """The run's documents, oldest first."""
+    folder = _folder(root, key)
+    found = [read(root, key, p.name) for p in folder.iterdir() if (p / 'document.json').is_file()] if folder.is_dir() else []
+    return [summary(d) for d in sorted(found, key=lambda d: d['uploaded_at'])]
+
+
+def upload(root: Path, key: str, body: object) -> Document:
+    """Store a document sent as an uploaded input's ID, or as its text for a text or markdown file."""
+    if not isinstance(body, dict) or not {'kind', 'file_name'} <= set(body) or len(set(body) & {'input_id', 'text'}) != 1 \
+            or set(body) - {'kind', 'file_name', 'input_id', 'text'}:
+        raise ValueError('Expected the kind, the file name and either the input_id of an uploaded file or its text')
+    if 'text' in body:
+        if not isinstance(body['text'], str) or not body['text'].strip():
+            raise ValueError('Expected the document text')
+        raw = body['text'].encode('utf-8')
+    else:
+        if not isinstance(body['input_id'], str) or not re.fullmatch(r'[0-9a-f]{32}', body['input_id']):
+            raise ValueError('Expected the input_id an upload to /api/inputs returned')
+        source = root / 'inputs' / body['input_id']
+        if not source.is_file():
+            raise ValueError('No uploaded input has that ID')
+        raw = source.read_bytes()
+    return store(root, key, raw, body['kind'], body['file_name'])
