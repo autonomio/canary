@@ -351,7 +351,9 @@ partial, listing and citing every standing entry, a not-done record among them. 
 direction of effect modification, and why, unless the analysis was not pre-specified. 20c:4 needs no
 heterogeneity for a subgroup of one study. 21:5 answers from sensitivity analyses that explore the
 impact of missing results. A `not_done` record adds its reason to each element of its family, which is
-inapplicable when no analysis answers it.
+inapplicable when no analysis answers it and every synthesis has such a record, and partial, naming the others,
+while a synthesis has neither. An estimate or result recorded as null is not reported, and leaves 20c, 20d or
+21:5 partial.
 
 ### Importing an analysis program's CSV export
 
@@ -384,13 +386,15 @@ header uses most. Each line is one record:
 | change, result, robustness | `change`/`description`, `result`, `robustness` |
 | pre-specified | `pre_specified`, `planned` (yes or no) |
 
-A subgroup row is one level and needs a factor, a level and an estimate; rows group into one
-analysis by their analysis, else their factor. A meta-regression row is one term and needs a term
-and an estimate; rows group by their analysis, else their factor, so a metafor
+A subgroup row is one level and needs a factor and a level; rows group into one
+analysis by their analysis, else their factor. A meta-regression row is one term and needs a term; rows group by their analysis, else their factor, so a metafor
 `coef(summary(model))` export is one model, and the intercept is skipped. A sensitivity row is one
-analysis and needs a change and a result, or an estimate that stands for it. An analysis's ID is its
+analysis and needs a change; an estimate stands for its result when it gives none. A row without its estimate or
+result is saved with that value as not reported, so the checklist shows the gap. Two columns giving one field
+different values, such as `estimate` and `est`, leave that field blank. An analysis's ID is its
 name, as for decisions; names differing only in case are one analysis. `NA`, `NaN` and `null` are
-blank. The receipt gives each line as `saved`, `replaced`, `skipped` or `invalid` with the reason,
+blank. The receipt gives each line as `saved`, `replaced`, `skipped` or `invalid` with the reason, and gives a
+saved line's missing or conflicting values as its `error`,
 and lists the columns it did not read. A line that cannot be read, lacks what its kind needs,
 repeats a level, term or analysis, or belongs to an analysis whose rows disagree on the factor,
 interaction P, comparison or pre-specification is reported and the others are saved. An analysis

@@ -222,12 +222,38 @@ def test_complete_analyses_answer_their_elements_and_say_what_is_missing():
     assert answers((decision(dict(sparse, pre_specified=False)), None))['13e:2'][0] == 'complete'
 
 
-def test_a_not_done_record_makes_its_elements_inapplicable_unless_an_analysis_answers_them():
+def test_not_done_records_make_their_elements_inapplicable_only_when_every_synthesis_has_one():
     found = answers((decision(NOT_DONE), None))
+    assert {k: v[0] for k, v in found.items()} == {'21:3': 'partial', '21:4': 'partial'}
+    assert found['21:4'][1][0]['text'] == 'Y1: not done, because Fewer than ten studies.\nNothing is recorded for Y2.'
+    found = answers((decision(NOT_DONE), None), (decision(dict(NOT_DONE, synthesis_id='Y2')), None))
     assert {k: v[0] for k, v in found.items()} == {'21:3': 'inapplicable', '21:4': 'inapplicable'}
-    assert found['21:4'][1][0]['text'] == 'Y1: not done, because Fewer than ten studies.'
     found = answers((decision(NOT_DONE), None), (decision(dict(EGGER, synthesis_id='Y2')), None))
-    assert found['21:4'][0] == 'complete' and found['21:3'][0] == 'inapplicable'
+    assert found['21:4'][0] == 'complete' and found['21:3'][0] == 'partial'
+
+
+def test_conflicting_columns_and_missing_values_are_saved_as_not_reported_and_leave_the_checklist_partial(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    body = importing(client, 'subgroup', 'factor,level,studies,estimate,est,se,qmp\n'
+                     'Age,Young,S1;S2,0.02,9.0,0.1,0.03\n'
+                     'Age,Old,S3,,,0.1,0.03\n'
+                     'Age,,S4,0.2,,0.1,0.03\n').json()
+    assert [(r['status'], r['error']) for r in body['rows']] == [
+        ('saved', 'Line 2 gives estimate as 0.02 and 9.0, recorded as not reported'),
+        ('saved', 'Line 3 gives no estimate, recorded as not reported'),
+        ('invalid', 'Line 4 gives no level')]
+    age = current(client, 'age')['current'][0]
+    assert [(g['level'], g['estimate']) for g in age['subgroups']] == [('Young', None), ('Old', None)]
+    found = answers((decision(dict(SUBGROUP, subgroups=[dict(SUBGROUP['subgroups'][0], estimate=None), SUBGROUP['subgroups'][1]])), None))
+    assert found['20c:1'][0] == 'partial'
+    assert found['20c:1'][1][0]['text'].startswith('Y1 Age: Under 12 not reported (1.10 to 1.54); ')
+    assert found['20c:1'][1][0]['text'].endswith('Not recorded: the estimate of Under 12.')
+    assert found['20c:4'][0] == 'partial'
+    sensitivity = answers((decision(dict(SENSITIVITY, result=None)), None))
+    assert sensitivity['20d:1'][0] == 'partial' and 'result not reported' in sensitivity['20d:1'][1][0]['text']
+    clash = importing(client, 'sensitivity', 'change,result,description\nExcluding high risk,RR 1.1,Leave one out\n', request_id='i2').json()
+    assert clash['rows'][0]['error'] == 'Line 2 gives change as Excluding high risk and Leave one out'
 
 
 def test_disagreeing_or_proposed_analyses_answer_nothing_complete():

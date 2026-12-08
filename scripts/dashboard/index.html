@@ -3903,11 +3903,12 @@
               const replaced = new Set(receipt.rows.filter(r => r.status === "replaced").map(r => r.analysis_id)).size;
               toast(`${receipt.saved} ${receipt.saved === 1 ? "analysis" : "analyses"} imported${replaced ? `, ${replaced} as a new version of one recorded before` : ""}${left.length ? `; ${left.length} ${left.length === 1 ? "line" : "lines"} not` : ""}.`);
               await loadAssessments(key);
-              if (left.length) {
+              const noted = receipt.rows.filter(r => r.error);
+              if (noted.length) {
                 const slot = document.querySelector(`[data-investigation-slot="new-${CSS.escape(request.synthesis_id)}"]`);
                 slot.innerHTML = investigationImportHtml(request.synthesis_id, request.kind);
-                slot.querySelector(".discussion-status").textContent = `${receipt.saved} imported. These lines were not:`;
-                slot.querySelector(".investigation-rows").innerHTML = left.map(r => `<li>${esc(r.error)}</li>`).join("");
+                slot.querySelector(".discussion-status").textContent = `${receipt.saved} imported. Check these lines:`;
+                slot.querySelector(".investigation-rows").innerHTML = noted.map(r => `<li>${esc(r.error)}</li>`).join("");
               }
               return;
             }

@@ -28,8 +28,8 @@ COLUMNS = {
     'robustness': ('robustness',),
     'pre_specified': ('pre_specified', 'planned'),
 }
-NEEDED = {'subgroup': ('factor', 'level', 'estimate'), 'meta_regression': ('term', 'estimate'),
-          'sensitivity': ('change', 'result')}
+NEEDED = {'subgroup': ('factor', 'level'), 'meta_regression': ('term',), 'sensitivity': ('change',)}
+VALUE = {'subgroup': 'estimate', 'meta_regression': 'estimate', 'sensitivity': 'result'}
 SHARED = ('factor', 'interaction_p', 'comparison', 'pre_specified')
 INTERCEPTS = ('intrcpt', 'intercept', '(intercept)', '_cons')
 MISSING = ('', 'na', 'nan', 'null')
@@ -77,8 +77,25 @@ def _flag(value: str | None) -> bool | None:
     raise ValueError(f'pre_specified reads {value!r}; expected yes or no')
 
 
+def _cells(header_fields: dict[int, str | None], cells: list[str]) -> tuple[dict[str, str | None], dict[str, str]]:
+    """A line's value for each field it gives, and the fields two of its columns give differently, which read as blank."""
+    values: dict[str, str | None] = {}
+    clashes: dict[str, set[str]] = {}
+    for i, cell in enumerate(cells):
+        field, value = header_fields[i], None if cell.strip().lower() in MISSING else cell.strip()
+        if not field or value is None:
+            continue
+        values.setdefault(field, value)
+        clashes.setdefault(field, set()).add(value)
+    clashed = [f for f, seen in clashes.items() if len(seen) > 1]
+    for field in clashed:
+        values[field] = None
+    return values, {field: f"gives {field.replace('_', ' ')} as {' and '.join(sorted(clashes[field]))}" for field in clashed}
+
+
 def _row(cells: dict[str, str | None], kind: str, request: dict) -> dict:
-    """One row's values as the analysis records them, its precision and heterogeneity written out."""
+    """One row's values as the analysis records them, its precision and heterogeneity written out. Only the fields
+    that place it are needed; a value it does not give is recorded as not reported."""
     lower, upper, se = cells.get('lower'), cells.get('upper'), cells.get('se')
     precision = cells.get('interval') or (f'{lower} to {upper}' if lower and upper else f'SE {se}' if se else None)
     heterogeneity = ', '.join(f'{label} {cells[k]}' for k, label in (('i2', 'I²'), ('tau2', 'τ²')) if cells.get(k)) or None
@@ -113,48 +130,53 @@ def _analysis(kind: str, name: str, rows: list[dict], request: dict) -> dict:
               'interpretation': None, 'software': None, 'resolution': None}
     if kind == 'sensitivity':
         [row] = rows
-        return {**common, 'change': row['change'], 'result': row['result'], 'robustness': row.get('robustness'),
+        return {**common, 'change': row['change'], 'result': row.get('result'), 'robustness': row.get('robustness'),
                 'explores_missing_results': False}
     explored = {'factor': shared['factor'] or ', '.join(r['term'] for r in rows), 'variable_level': None,
                 'expected_direction': None, 'comparison': shared['comparison']}
     if kind == 'subgroup':
         return {**common, **explored, 'interaction_p': shared['interaction_p'], 'subgroups': [
-            {'level': r['level'], 'study_ids': _studies(r.get('studies')), 'estimate': r['estimate'],
+            {'level': r['level'], 'study_ids': _studies(r.get('studies')), 'estimate': r.get('estimate'),
              'interval': r['precision'], 'heterogeneity': r['heterogeneity']} for r in rows]}
     return {**common, **explored, 'study_ids': list(dict.fromkeys(s for r in rows for s in _studies(r.get('studies')))),
-            'terms': [{'term': r['term'], 'estimate': r['estimate'], 'precision': r['precision'], 'p': r.get('p')}
+            'terms': [{'term': r['term'], 'estimate': r.get('estimate'), 'precision': r['precision'], 'p': r.get('p')}
                       for r in rows]}
 
 
 def _groups(kind: str, header: list[str], lines: list[tuple[int, list[str] | None]], request: dict,
-            results: list[Row]) -> dict[str, tuple[str, list[tuple[int, dict]]]]:
+            results: list[Row]) -> dict[str, tuple[str, list[tuple[int, dict, str | None]]]]:
     """The rows of each analysis in the file by its ID, with its name as first written. Rows group by their analysis,
     else by their factor; a sensitivity analysis is one row. A row that cannot be read is reported instead."""
     fields = {i: next((f for f, names in COLUMNS.items() if name in names), None) for i, name in enumerate(header)}
-    groups: dict[str, tuple[str, list[tuple[int, dict]]]] = {}
+    groups: dict[str, tuple[str, list[tuple[int, dict, str | None]]]] = {}
     for number, cells in lines:
         try:
             if cells is None or len(cells) > len(header):
                 raise ValueError("cannot be read as a CSV line with the header's columns")
-            values = {fields[i]: None if c.strip().lower() in MISSING else c.strip()
-                      for i, c in enumerate(cells) if fields[i]}
+            values, clashes = _cells(fields, cells)
+            placing = [text for field, text in clashes.items() if field in (*NEEDED[kind], 'analysis')]
+            if placing:
+                raise ValueError('; '.join(placing))
             if kind == 'meta_regression' and (values.get('term') or '').lower() in INTERCEPTS:
                 results.append(Row(row=number, status='skipped', analysis_id=None, entry=None, error=f'Line {number} is the intercept'))
                 continue
             row = _row(values, kind, request)
+            gaps = [*clashes.values(), *([] if row.get(VALUE[kind]) or VALUE[kind] in clashes else [f'gives no {VALUE[kind]}'])]
+            note = f"Line {number} {'; '.join(gaps)}, recorded as not reported" if gaps else None
             name = row.get('analysis') or (row['change'] if kind == 'sensitivity' else row['factor']) or 'Model'
             if not slug(name):
                 raise ValueError(f'names {name!r}, which has no letter or digit to make an ID from')
             part = {'subgroup': 'level', 'meta_regression': 'term', 'sensitivity': None}[kind]
-            earlier = next((n for n, r in groups.get(slug(name), ('', []))[1]
+            earlier = next((n for n, r, _ in groups.get(slug(name), ('', []))[1]
                             if part is None or r[part].lower() == row[part].lower()), None)
             if earlier is not None:
                 first = groups[slug(name)][0]
                 raise ValueError(f"repeats the {f'{part} {row[part]} of' if part else 'analysis'} {first} from line {earlier}")
         except ValueError as error:
-            results.append(Row(row=number, status='invalid', analysis_id=None, entry=None, error=f'Line {number} {error}'))
+            results.append(Row(row=number, status='invalid', analysis_id=None, entry=None,
+                               error=f'Line {number} {error}'))
             continue
-        groups.setdefault(slug(name), (name, []))[1].append((number, row))
+        groups.setdefault(slug(name), (name, []))[1].append((number, row, note))
     return groups
 
 
@@ -190,7 +212,7 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
         recorded = {a['subject_id']: a for a in review({}, batch.entries())['unattached']}
         written = 0
         for analysis_id, (name, members) in groups.items():
-            numbers = [n for n, _ in members]
+            numbers = [n for n, _, _ in members]
             subject = f"investigation:{body['synthesis_id']}:{analysis_id}"
             previous = recorded.get(subject)
             try:
@@ -202,7 +224,7 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
                 carried = (head or {}).get('resolution') or {'resolves': [], 'how': f"Replaced by the import of {body['file_name']}."}
                 standing = [e['entry_id'] for e in previous['current'] if e is not head] if previous else []
                 resolves = list(dict.fromkeys([*carried['resolves'], *standing]))
-                found = dict(_analysis(body['kind'], name, [r for _, r in members], body),
+                found = dict(_analysis(body['kind'], name, [r for _, r, _ in members], body),
                              resolution={'resolves': resolves, 'how': carried['how']} if resolves else None)
                 entry = batch.record({
                     'subject': label(body['synthesis_id'], analysis_id), 'subject_id': subject,
@@ -218,7 +240,7 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
                 continue
             written += 1
             results.extend(Row(row=n, status='replaced' if head else 'saved', analysis_id=analysis_id, entry=entry,
-                               error=None) for n in numbers)
+                               error=note) for n, _, note in members)
         if sent_before and written != sent_before:
             raise review_history.ReviewConflict('This request ID already belongs to a different submission')
         last = batch.last_entry

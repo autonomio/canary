@@ -58,11 +58,11 @@ def schema() -> dict[str, Any]:
                 'comparison': optional}
     kinds = {
         'subgroup': {**explored, 'interaction_p': optional, 'subgroups': dict(arr(obj({
-            'level': text, 'study_ids': arr(text), 'estimate': text, 'interval': optional, 'heterogeneity': optional})),
+            'level': text, 'study_ids': arr(text), 'estimate': optional, 'interval': optional, 'heterogeneity': optional})),
             minItems=1)},
         'meta_regression': {**explored, 'study_ids': arr(text), 'terms': dict(arr(obj({
-            'term': text, 'estimate': text, 'precision': optional, 'p': optional})), minItems=1)},
-        'sensitivity': {'change': text, 'result': text, 'robustness': optional,
+            'term': text, 'estimate': optional, 'precision': optional, 'p': optional})), minItems=1)},
+        'sensitivity': {'change': text, 'result': optional, 'robustness': optional,
                         'explores_missing_results': {'type': 'boolean'}},
         'funnel_plot': {'figure': text, 'effect_estimate': text, 'precision_measure': text, 'contours': optional},
         'asymmetry_test': {'test': text, 'p': text, 'statistic': optional},
@@ -151,9 +151,9 @@ def _levels(e: dict) -> list[str]:
 
 def _results(e: dict) -> str:
     if e['kind'] == 'subgroup':
-        return '; '.join(f"{g['level']} {g['estimate']}" + (f" ({g['interval']})" if g['interval'] else '')
+        return '; '.join(f"{g['level']} {g['estimate'] or 'not reported'}" + (f" ({g['interval']})" if g['interval'] else '')
                          for g in e['subgroups']) + (f"; interaction P {e['interaction_p']}" if e['interaction_p'] else '')
-    return '; '.join(f"{t['term']} {t['estimate']}" + (f" ({t['precision']})" if t['precision'] else '')
+    return '; '.join(f"{t['term']} {t['estimate'] or 'not reported'}" + (f" ({t['precision']})" if t['precision'] else '')
                      + (f", P {t['p']}" if t['p'] else '') for t in e['terms'])
 
 
@@ -163,8 +163,14 @@ def _studies(e: dict) -> str:
     return ', '.join(e['study_ids']) or 'not recorded'
 
 
+def _unestimated(e: dict) -> list[str]:
+    parts = e['subgroups'] if e['kind'] == 'subgroup' else e['terms']
+    missing = [p['level' if e['kind'] == 'subgroup' else 'term'] for p in parts if not p['estimate']]
+    return [f"the estimate of {', '.join(missing)}"] if missing else []
+
+
 def _subgroup_gaps(e: dict) -> list[str]:
-    return [*([] if _exact(e['interaction_p']) else ['the exact interaction P']),
+    return [*_unestimated(e), *([] if _exact(e['interaction_p']) else ['the exact interaction P']),
             *([] if all(g['interval'] for g in e['subgroups']) else ["each subgroup's precision"]),
             *([] if all(g['heterogeneity'] or len(g['study_ids']) == 1 for g in e['subgroups']) else
               ["each subgroup's heterogeneity"])]
@@ -187,7 +193,7 @@ RULES = {
     '13f:1': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}.", lambda e: []),
     '13f:2': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}, {_planned(e)}.",
               lambda e: [] if e['pre_specified'] is not None else ['whether it was pre-specified']),
-    '20c:1': (lambda e: e['kind'] in EXPLORED, lambda e: f"{_results(e)}.", lambda e: []),
+    '20c:1': (lambda e: e['kind'] in EXPLORED, lambda e: f"{_results(e)}.", _unestimated),
     '20c:2': (lambda e: e['kind'] in EXPLORED, lambda e: f"{_studies(e)}.",
               lambda e: [] if (all(g['study_ids'] for g in e['subgroups']) if e['kind'] == 'subgroup' else e['study_ids'])
               else ['the studies contributing to each subgroup']),
@@ -195,9 +201,10 @@ RULES = {
               lambda e: [] if e['interpretation'] else ['how the result was interpreted, given the risk of confounding']),
     '20c:4': (lambda e: e['kind'] == 'subgroup', lambda e: f"{_results(e)}.", _subgroup_gaps),
     '20c:5': (lambda e: e['kind'] == 'meta_regression', lambda e: f"{_results(e)}.",
-              lambda e: [*([] if all(_exact(t['p']) for t in e['terms']) else ['the exact P of each coefficient']),
+              lambda e: [*_unestimated(e), *([] if all(_exact(t['p']) for t in e['terms']) else ['the exact P of each coefficient']),
                          *([] if all(t['precision'] for t in e['terms']) else ['the precision of each coefficient'])]),
-    '20d:1': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}: {e['result']}.", lambda e: []),
+    '20d:1': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}: {e['result'] or 'result not reported'}.",
+              lambda e: [] if e['result'] else ['the result']),
     '20d:2': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}: {e['robustness']}" if e['robustness'] else f"{e['change']}.",
               lambda e: [] if e['robustness'] else ['how robust the main analysis was']),
     '21:3': (lambda e: e['kind'] == 'funnel_plot',
@@ -207,8 +214,10 @@ RULES = {
              lambda e: f"{e['test']}: P {e['p']}" + (f", {e['statistic']}" if e['statistic'] else '') + '.',
              lambda e: [] if _exact(e['p']) else ['the exact P']),
     '21:5': (lambda e: e['kind'] == 'sensitivity' and e['explores_missing_results'],
-             lambda e: f"{e['change']}: {e['result']}." + (f" {e['interpretation']}" if e['interpretation'] else ''),
-             lambda e: [] if e['interpretation'] else ['the limitations of the method']),
+             lambda e: f"{e['change']}: {e['result'] or 'result not reported'}."
+                       + (f" {e['interpretation']}" if e['interpretation'] else ''),
+             lambda e: [*([] if e['result'] else ['the result']),
+                        *([] if e['interpretation'] else ['the limitations of the method'])]),
 }
 FAMILY = {key: 'heterogeneity' if key[:3] in ('13e', '20c') else 'small_study_effects' if key in ('21:3', '21:4')
           else 'sensitivity' for key in RULES}
@@ -216,18 +225,19 @@ FAMILY = {key: 'heterogeneity' if key[:3] in ('13e', '20c') else 'small_study_ef
 
 def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
     """PRISMA answers for 13e, 13f, 20c, 20d and 21:3 to 21:5. Each element gets one line per decided analysis it
-    applies to, complete when none leaves anything unrecorded; a not-done record with its reason makes an element
-    inapplicable when no analysis answers it."""
+    applies to, complete when none leaves anything unrecorded; not-done records make an element inapplicable when no
+    analysis answers it and every synthesis has one, and partial while a synthesis has neither."""
     answers = {}
     analyses = [(row['synthesis_id'], a) for row in reviewed['syntheses'] for a in row['analyses']]
     for key, (applies, say, gaps) in RULES.items():
-        lines, cited, partial, answered = [], [], False, False
+        lines, cited, partial, answered, declined = [], [], False, False, set()
         for synthesis, analysis in analyses:
             relevant = [e for e in analysis['current'] if e['decided']
                         and (applies(e) or e['kind'] == 'not_done' and e['covers'] == FAMILY[key])]
             for e in relevant if analysis['disputed'] else relevant[-1:]:
                 if e['kind'] == 'not_done':
                     lines.append(f"{synthesis}: not done, because {e['reason']}")
+                    declined.add(synthesis)
                 else:
                     missing = gaps(e)
                     said = ' '.join(filter(None, [say(e), f"Not recorded: {'; '.join(missing)}." if missing else '']))
@@ -237,8 +247,12 @@ def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
             if analysis['disputed'] and relevant:
                 lines.append(f"{synthesis} {analysis['name']}: the current entries disagree and no resolution is recorded.")
                 answered = partial = True
+        silent = [row['synthesis_id'] for row in reviewed['syntheses'] if row['synthesis_id'] not in declined]
+        if lines and not answered and silent:
+            lines.append(f"Nothing is recorded for {', '.join(silent)}.")
+            partial = True
         if lines:
-            status = 'inapplicable' if not answered else 'partial' if partial else 'complete'
+            status = 'inapplicable' if not answered and not partial else 'partial' if partial else 'complete'
             answers[key] = (status, [{'text': '\n'.join(lines), 'evidence': cited, 'supplier': 'author'}])
     return answers
 
