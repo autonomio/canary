@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.22.0 on 8th of December, 2026
+
+- Add `POST /api/runs/{key}/documents`, `GET /api/runs/{key}/documents`, `GET /api/runs/{key}/documents/{document_id}`, `canary documents KEY` and the MCP tools `canary_upload_author_document`, `canary_author_documents` and `canary_author_document`: an author's protocol, registration record or manuscript, as a PDF, text or markdown file, kept with its SHA-256 and split into passages that can be cited.
+- Add `POST /api/runs/{key}/documents/{document_id}/proposals`, `canary documents KEY --propose DOCUMENT_ID` and the MCP tools `canary_propose_document_answers` and `canary_document_proposals`: Canary proposes answers to the checklist elements only an author answers from a stored document, each citing the passages it rests on, as software proposals with the model and a prompt reference. A proposal answers nothing until a person accepts it; a rejected proposal stays on record and leaves its element unanswered.
+- Add the author's documents to the checklist's author panel in the dashboard, with each proposed answer shown beside the passages it quotes, to accept, edit or reject as a named person.
+
 ## v0.20.0 on 7th of December, 2026
 
 - Add each group's standard deviation to the study table. For a continuous outcome the session records it as reported, or calculates it from a group's standard error or confidence interval and size, with the calculation Canary re-runs. The dashboard shows it beside each group's value and size. Runs started on an earlier release keep the schema they started with.
