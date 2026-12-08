@@ -4673,7 +4673,7 @@
     const analyses=(found.syntheses || []).find(r=>r.synthesis_id===id)?.analyses || [];
     const listed=analyses.map(a=>{
       const shown=(a.disputed ? a.current : [a.current.at(-1) || a.proposals.at(-1)]).filter(Boolean);
-      const proposed=!a.current.length ? ' <span class="discussion-flag">Proposed, not checked</span>' : '';
+      const proposed=!a.current.length && a.proposals.length ? ' <span class="discussion-flag">Proposed, not checked</span>' : '';
       const earlier=a.earlier.length ? `<details class="investigation-earlier"><summary>Earlier versions (${a.earlier.length})</summary>${a.earlier.map(e=>`<div class="investigation-version">${investigationEntryHtml(e)}</div>`).join('')}</details>` : '';
       const head=shown.at(-1);
       return `<div class="bias-assessment investigation" data-qa="${esc(a.subject_id)}"><p><strong>${esc(INVESTIGATION_KINDS[a.kind])}</strong> · ${esc(a.name)}${proposed}</p>${a.disputed ? '<p role="alert">The current entries disagree. Change one to settle it.</p>' : ''}${shown.map(investigationEntryHtml).join('<hr>')}${head ? `<div class="discussion-actions"><button type="button" class="btn small" data-investigation="change" data-synthesis="${esc(id)}" data-entry="${esc(head.entry_id)}">Change</button></div><div data-investigation-slot="${esc(head.entry_id)}"></div>` : '<p class="muted">Rejected; nothing stands. The entries are under Earlier versions.</p>'}${earlier}</div>`;

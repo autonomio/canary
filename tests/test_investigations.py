@@ -312,6 +312,7 @@ def test_the_form_stores_unrecorded_columns_as_null_and_a_rejected_analysis_stil
     run_dashboard(tmp_path, {}, f'S.selected="k";S.investigations.k={json.dumps(rejected)};' + r'''
 const shown=investigationsHtml(S.investigations.k,'Y1');
 assert.match(shown,/Rejected; nothing stands/);
+assert.doesNotMatch(shown,/Proposed, not checked/);
 assert.match(shown,/Earlier versions \(2\)/);
 const values={kind:'subgroup',name:'Age',pre_specified:'yes',factor:'Age',variable_level:'',expected_direction:'',comparison:'',
   interaction_p:'',subgroups:'Older | S1 | 1.4',interpretation:'',software:'',by:'A. Lee',role:'author'};
