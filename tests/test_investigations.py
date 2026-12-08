@@ -78,7 +78,7 @@ def test_a_correction_keeps_the_original_and_different_standing_entries_disagree
 
 
 def test_an_analysis_id_is_its_name_in_lower_case_words():
-    assert [investigations.slug(n) for n in ('Age (years)', 'Größe ≥ 2', '  ', 'x' * 80)] == ['age-years', 'größe-2', '', 'x' * 60]
+    assert [investigations.slug(n) for n in ('Age (years)', 'Größe ≥ 2', '  ', 'x' * 80)] == ['age-years', 'größe-2', '', 'x' * 80]
 
 
 def test_the_api_cli_and_mcp_read_the_recorded_analyses(tmp_path, review_client, monkeypatch, capsys):  # noqa: F811
@@ -313,6 +313,12 @@ def test_the_form_stores_unrecorded_columns_as_null_and_a_rejected_analysis_stil
 const shown=investigationsHtml(S.investigations.k,'Y1');
 assert.match(shown,/Rejected; nothing stands/);
 assert.doesNotMatch(shown,/Proposed, not checked/);
+S.investigations.k=JSON.parse(JSON.stringify(S.investigations.k));
+const again={kind:'subgroup',name:'Age',pre_specified:'',factor:'Age',variable_level:'',expected_direction:'',comparison:'',
+  interaction_p:'',subgroups:'Older | S1 | 1.4',interpretation:'',software:'',by:'A. Lee',role:'author'};
+const formAgain={dataset:{synthesis:'Y1'},elements:new Proxy({},{get:(_,name)=>name in again ? {value:again[name],focus(){}} : undefined}),
+  querySelector:()=>({textContent:''})};
+assert.equal(investigationDecision(formAgain,'k').decision.subject_id,'investigation:Y1:age');
 assert.match(shown,/Earlier versions \(2\)/);
 const values={kind:'subgroup',name:'Age',pre_specified:'yes',factor:'Age',variable_level:'',expected_direction:'',comparison:'',
   interaction_p:'',subgroups:'Older | S1 | 1.4',interpretation:'',software:'',by:'A. Lee',role:'author'};
@@ -321,4 +327,93 @@ const form={dataset:{synthesis:'Y1'},elements:new Proxy({},{get:(_,name)=>name i
 S.investigations.k={last_entry:'initial',syntheses:[{synthesis_id:'Y1',analyses:[]}]};
 const request=investigationDecision(form,'k');
 assert.deepEqual(request.decision.investigation.subgroups,[{level:'Older',study_ids:['S1'],estimate:'1.4',interval:null,heterogeneity:null}]);
+''')
+
+
+def test_a_replacement_keeps_the_resolution_it_replaces_and_a_reused_request_id_cannot_add_analyses(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    loo = 'change,result\nDropping S2,RR 1.2\n'
+    first = importing(client, 'sensitivity', loo, request_id='same').json()
+    assert importing(client, 'sensitivity', loo + 'Dropping S3,RR 1.1\n', request_id='same', last='initial').status_code == 409
+    assert len(client.get('/api/runs/review/review-decisions').json()['entries']) == 1
+    entry = current(client, 'dropping-s2')['current'][0]
+    other = client.post('/api/runs/review/review-decisions', json={
+        'request_id': 'b', 'expected_last_entry': first['last_entry'], 'interface': 'dashboard',
+        'decision': decision(dict(SENSITIVITY, name='Dropping S2', change='Dropping S2', result='RR 1.3', pre_specified=None,
+                                  interpretation=None, robustness=None), decided_by=dict(PERSON, name='B'))}).json()
+    disputed = current(client, 'dropping-s2')
+    assert disputed['disputed']
+    settled = client.post('/api/runs/review/review-decisions', json={
+        'request_id': 'c', 'expected_last_entry': other['last_entry'], 'interface': 'dashboard', 'replaces': entry['entry_id'],
+        'decision': decision(dict(SENSITIVITY, name='Dropping S2', change='Dropping S2', result='RR 1.2', pre_specified=None,
+                                  interpretation=None, robustness=None,
+                                  resolution={'resolves': [e['entry_id'] for e in disputed['current']], 'how': 'Checked the output.'}),
+                             status='modified')}).json()
+    assert not current(client, 'dropping-s2')['disputed']
+    again = importing(client, 'sensitivity', loo, request_id='again', last=settled['last_entry']).json()
+    assert again['rows'][0]['status'] == 'replaced'
+    settled_now = current(client, 'dropping-s2')
+    assert (settled_now['disputed'], len(settled_now['current'])) == (False, 1)
+    assert settled_now['current'][0]['resolution']['how'] == 'Checked the output.'
+
+
+def test_long_names_stay_apart_and_a_non_text_factor_is_refused(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    stem = 'Excluding studies at high risk of bias in at least one domain'
+    body = importing(client, 'sensitivity', f'change,result\n{stem} (fixed effect),RR 1.2\n{stem} (random effects),RR 1.3\n'
+                     f'{stem.upper()} (FIXED EFFECT),RR 1.4\n').json()
+    assert [r['status'] for r in body['rows']] == ['saved', 'saved', 'invalid']
+    assert body['rows'][2]['error'] == f'Line 4 repeats the analysis {stem} (fixed effect) from line 2'
+    refused = importing(client, 'subgroup', 'level,estimate\nYoung,0.1\n', request_id='i2', factor=5)
+    assert refused.status_code == 400 and 'factor as text' in refused.json()['error']
+
+
+def test_a_change_from_the_dashboard_keeps_the_resolution_it_replaces(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    settled = dict(SENSITIVITY, resolution={'resolves': ['e1', 'e2'], 'how': 'Checked the output.'})
+    found = investigations.review({'syntheses': [{'id': 'Y1'}]}, entries(
+        (decision(SENSITIVITY), None), (decision(dict(SENSITIVITY, result='RR 2'), decided_by=dict(PERSON, name='B')), None),
+        (decision(settled, status='modified'), 'e1')))
+    assert [e['entry_id'] for e in found['syntheses'][0]['analyses'][0]['current']] == ['e3']
+    run_dashboard(tmp_path, {}, f'S.selected="k";S.investigations.k={json.dumps(found)};' + r'''
+const values={change:'Excluding studies at high risk of bias',result:'RR 1.19',robustness:'',interpretation:'',software:'',pre_specified:'no',by:'A. Lee',role:'author'};
+const form={dataset:{synthesis:'Y1',entry:'e3'},elements:new Proxy({},{get:(_,name)=>name==='explores_missing_results' ? {checked:false} : name in values ? {value:values[name],focus(){}} : undefined}),
+  querySelector:()=>({textContent:''})};
+const request=investigationDecision(form,'k');
+assert.equal(request.replaces,'e3');
+assert.deepEqual(request.decision.investigation.resolution,{resolves:['e1','e2'],how:'Checked the output.'});
+''')
+
+
+def test_a_shorter_retry_is_refused_and_replacing_one_of_two_agreeing_entries_settles_both(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    two = 'change,result\nDropping S2,RR 1.2\nDropping S3,RR 1.1\n'
+    first = importing(client, 'sensitivity', two, request_id='same').json()
+    assert importing(client, 'sensitivity', 'change,result\nDropping S2,RR 1.2\n', request_id='same', last='initial').status_code == 409
+    entry = current(client, 'dropping-s2')['current'][0]
+    agreed = client.post('/api/runs/review/review-decisions', json={
+        'request_id': 'b', 'expected_last_entry': first['last_entry'], 'interface': 'dashboard', 'decision': dict(
+            decision(dict(SENSITIVITY, name='Dropping S2', change='Dropping S2', result='RR 1.2', pre_specified=None,
+                          interpretation=None, robustness=None), decided_by=dict(PERSON, name='B')),
+            investigation={k: v for k, v in entry.items() if k in SENSITIVITY})}).json()
+    both = current(client, 'dropping-s2')
+    assert (len(both['current']), both['disputed']) == (2, False)
+    importing(client, 'sensitivity', 'change,result\nDropping S2,RR 1.25\n', request_id='again', last=agreed['last_entry'])
+    after = current(client, 'dropping-s2')
+    assert ([e['result'] for e in after['current']], after['disputed']) == (['RR 1.25'], False)
+
+
+def test_a_dashboard_change_of_one_of_two_agreeing_entries_settles_both(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    found = investigations.review({'syntheses': [{'id': 'Y1'}]}, entries(
+        (decision(SENSITIVITY), None), (decision(SENSITIVITY, decided_by=dict(PERSON, name='B')), None)))
+    assert len(found['syntheses'][0]['analyses'][0]['current']) == 2
+    run_dashboard(tmp_path, {}, f'S.selected="k";S.investigations.k={json.dumps(found)};' + r'''
+const values={change:'Excluding studies at high risk of bias',result:'RR 1.19',robustness:'',interpretation:'',software:'',pre_specified:'no',by:'A. Lee',role:'author'};
+const form={dataset:{synthesis:'Y1',entry:'e2'},elements:new Proxy({},{get:(_,name)=>name==='explores_missing_results' ? {checked:false} : name in values ? {value:values[name],focus(){}} : undefined}),
+  querySelector:()=>({textContent:''})};
+assert.deepEqual(investigationDecision(form,'k').decision.investigation.resolution.resolves,['e1','e2']);
 ''')

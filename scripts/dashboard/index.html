@@ -3826,7 +3826,7 @@
         const person = {name: value("by"), role: value("role") || "author"};
         const problem = !person.name ? ["by", "Give your name; the analysis is recorded as your decision."]
           : !id ? ["name", "Name the analysis with at least one letter or digit, such as Age."]
-          : !previous && analyses.some(a => a.analysis_id === id) ? ["name", "An analysis with this name is recorded; change it instead."] : null;
+          : !previous && analyses.some(a => a.analysis_id === id && (a.current.length || a.proposals.length)) ? ["name", "An analysis with this name is recorded; change it instead."] : null;
         if (problem) { status.textContent = problem[1]; form.elements[problem[0]].focus(); return null; }
         try { localStorage.setItem(DISCUSSION_PERSON, JSON.stringify(person)); } catch {}
         const studies = text => (text || "").split(/[;,]/).map(s => s.trim()).filter(Boolean);
@@ -3836,7 +3836,7 @@
           : type === "terms" ? lines(field).map(([term, estimate = null, precision = null, p = null]) => ({term, estimate, precision, p})) : value(field)];
         const investigation = {kind, synthesis_id: synthesis, name, pre_specified: kind === "not_done" ? null : {yes: true, no: false}[value("pre_specified")] ?? null,
           interpretation: null, software: null, ...Object.fromEntries(INVESTIGATION_FIELDS.filter(f => f[2].split(" ").includes(kind)).map(read)),
-          resolution: analysis?.disputed ? {resolves: analysis.current.map(e => e.entry_id), how: "Changed to settle the disagreement."} : null};
+          resolution: investigationResolution(analysis, previous)};
         const bytes = crypto.getRandomValues(new Uint8Array(12));
         const request = {request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
           expected_last_entry: found.last_entry || "initial", interface: "dashboard",
@@ -3845,6 +3845,12 @@
             evidence: ["Author statement"], proposed_by: null, decided_by: {kind: "person", ...person, identity: "self_declared"}, checked_by: null, investigation}};
         if (previous) request.replaces = previous.entry_id;
         return request;
+      }
+      function investigationResolution(analysis, previous) {
+        const kept = previous?.resolution || {resolves: [], how: "Changed to settle the disagreement."};
+        const standing = analysis && analysis.current.length > 1 ? analysis.current.map(e => e.entry_id) : [];
+        const resolves = [...new Set([...kept.resolves, ...standing])];
+        return resolves.length ? {resolves, how: kept.how} : null;
       }
       async function investigationImport(form, key) {
         const status = form.querySelector(".discussion-status"), file = form.elements.file.files[0];
@@ -3893,7 +3899,8 @@
             const receipt = await api(path, jsonPost(request));
             if (importing) {
               const left = receipt.rows.filter(r => r.status === "invalid" || r.status === "skipped");
-              toast(`${receipt.saved} ${receipt.saved === 1 ? "analysis" : "analyses"} imported${left.length ? `; ${left.length} ${left.length === 1 ? "line" : "lines"} not` : ""}.`);
+              const replaced = new Set(receipt.rows.filter(r => r.status === "replaced").map(r => r.analysis_id)).size;
+              toast(`${receipt.saved} ${receipt.saved === 1 ? "analysis" : "analyses"} imported${replaced ? `, ${replaced} as a new version of one recorded before` : ""}${left.length ? `; ${left.length} ${left.length === 1 ? "line" : "lines"} not` : ""}.`);
               await loadAssessments(key);
               if (left.length) {
                 const slot = document.querySelector(`[data-investigation-slot="new-${CSS.escape(request.synthesis_id)}"]`);
@@ -4648,8 +4655,7 @@
     ['software','Software',ANALYSED],
   ];
   function investigationSlug(name) {
-    const words=String(name || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-+|-+$/g,'');
-    return Array.from(words).slice(0,60).join('').replace(/-+$/,'');
+    return String(name || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-+|-+$/g,'');
   }
   function investigationEntryHtml(e) {
     const row=(label,value)=>value!=null && String(value).trim() ? `<p><span class="hint">${esc(label)}</span> ${esc(value)}</p>` : '';
@@ -4676,7 +4682,7 @@
       const proposed=!a.current.length && a.proposals.length ? ' <span class="discussion-flag">Proposed, not checked</span>' : '';
       const earlier=a.earlier.length ? `<details class="investigation-earlier"><summary>Earlier versions (${a.earlier.length})</summary>${a.earlier.map(e=>`<div class="investigation-version">${investigationEntryHtml(e)}</div>`).join('')}</details>` : '';
       const head=shown.at(-1);
-      return `<div class="bias-assessment investigation" data-qa="${esc(a.subject_id)}"><p><strong>${esc(INVESTIGATION_KINDS[a.kind])}</strong> · ${esc(a.name)}${proposed}</p>${a.disputed ? '<p role="alert">The current entries disagree. Change one to settle it.</p>' : ''}${shown.map(investigationEntryHtml).join('<hr>')}${head ? `<div class="discussion-actions"><button type="button" class="btn small" data-investigation="change" data-synthesis="${esc(id)}" data-entry="${esc(head.entry_id)}">Change</button></div><div data-investigation-slot="${esc(head.entry_id)}"></div>` : '<p class="muted">Rejected; nothing stands. The entries are under Earlier versions.</p>'}${earlier}</div>`;
+      return `<div class="bias-assessment investigation" data-qa="${esc(a.subject_id)}"><p><strong>${esc(INVESTIGATION_KINDS[a.kind])}</strong> · ${esc(a.name)}${proposed}</p>${a.disputed ? '<p role="alert">The current entries disagree. Change one to settle it.</p>' : ''}${shown.map(investigationEntryHtml).join('<hr>')}${head ? `<div class="discussion-actions"><button type="button" class="btn small" data-investigation="change" data-synthesis="${esc(id)}" data-entry="${esc(head.entry_id)}">Change</button></div><div data-investigation-slot="${esc(head.entry_id)}"></div>` : '<p class="muted">Rejected; nothing stands. The entries are under Earlier versions; record it again under the same name to restore it.</p>'}${earlier}</div>`;
     }).join('');
     return `${listed || '<p class="muted">None recorded</p>'}<div class="discussion-actions"><button type="button" class="btn small" data-investigation="record" data-synthesis="${esc(id)}">Record an analysis</button><button type="button" class="btn small" data-investigation="import" data-synthesis="${esc(id)}">Import CSV</button></div><p class="hint">An analysis saved as a JSON review decision can also be imported with Import a recorded decision.</p><div data-investigation-slot="new-${esc(id)}"></div>`;
   }

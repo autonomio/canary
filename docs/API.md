@@ -320,7 +320,7 @@ HTML report shows each synthesis's assessment. They are not part of the Resolven
 
 An analysis run beside a synthesis is a review decision whose subject ID is
 `investigation:SYNTHESIS:ANALYSIS`, where `ANALYSIS` is its name in lower-case words joined by
-hyphens. It carries an `investigation` object with its `kind`, the `synthesis_id`, a `name`, whether
+hyphens, whatever its length. It carries an `investigation` object with its `kind`, the `synthesis_id`, a `name`, whether
 it was `pre_specified` (true, false or null when not stated), an optional `interpretation` and
 `software`, and a `resolution` when it settles a disagreement. Each kind adds only its own fields:
 
@@ -361,8 +361,8 @@ sensitivity analyses in one CSV for one synthesis, each as a decision by the nam
 edition. The request gives the `request_id`, `expected_last_entry`, `by`, `interface`,
 `synthesis_id`, `kind`, the `csv` text and its `file_name`, and optionally a `factor` and
 `pre_specified` for rows that do not state them. A stale edition is refused with 409 and saves
-nothing; resending a request returns the same receipt, and reusing its `request_id` for a different file is refused
-with 409 and saves nothing.
+nothing; resending a request returns the same receipt, and reusing its `request_id` for a different file, longer or
+shorter, is refused with 409 and saves nothing.
 
 Columns are read by name, ignoring case; the delimiter is a comma, semicolon or tab, whichever the
 header uses most. Each line is one record:
@@ -393,7 +393,8 @@ blank. The receipt gives each line as `saved`, `replaced`, `skipped` or `invalid
 and lists the columns it did not read. A line that cannot be read, lacks what its kind needs,
 repeats a level, term or analysis, or belongs to an analysis whose rows disagree on the factor,
 interaction P, comparison or pre-specification is reported and the others are saved. An analysis
-recorded before gets a new version from the file, and the earlier one stays readable; one recorded as
+recorded before gets a new version from the file, and the earlier one stays readable; the new version keeps any
+resolution the one it replaces carried, and settles every standing entry when more than one stands; one recorded as
 another kind, or whose current entries disagree, is reported instead. A request body is at most
 64 KiB.
 

@@ -149,7 +149,8 @@ def _groups(kind: str, header: list[str], lines: list[tuple[int, list[str] | Non
             earlier = next((n for n, r in groups.get(slug(name), ('', []))[1]
                             if part is None or r[part].lower() == row[part].lower()), None)
             if earlier is not None:
-                raise ValueError(f"repeats the {f'{part} {row[part]} of' if part else 'analysis'} {name} from line {earlier}")
+                first = groups[slug(name)][0]
+                raise ValueError(f"repeats the {f'{part} {row[part]} of' if part else 'analysis'} {first} from line {earlier}")
         except ValueError as error:
             results.append(Row(row=number, status='invalid', analysis_id=None, entry=None, error=f'Line {number} {error}'))
             continue
@@ -169,6 +170,8 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
         raise ValueError(f"Expected the interface as one of {', '.join(INTERFACES)}")
     if body['kind'] not in NEEDED:
         raise ValueError(f"Expected the kind as one of {', '.join(NEEDED)}")
+    if not isinstance(body.get('factor'), (str, type(None))) or not isinstance(body.get('pre_specified'), (bool, type(None))):
+        raise ValueError('Expected the factor as text and pre_specified as true or false, when given')
     by = body['by'] if isinstance(body['by'], dict) else {}
     if not all(isinstance(by.get(k), str) and by[k].strip() for k in ('name', 'role')):
         raise ValueError('Expected the name and role of the person importing')
@@ -177,9 +180,12 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
     results: list[Row] = []
     groups = _groups(body['kind'], header, lines, body, results)
     ignored = [h for h in header if not any(h in names for names in COLUMNS.values())]
+    sent_before = sum(e.get('batch') == body['request_id']
+                      for e in review_history.edition(workspace, store=store)['entries'])
     with review_history.batch(workspace, request_id=body['request_id'], expected_last_entry=body['expected_last_entry'],
                               store=store, interface=body['interface']) as batch:
         recorded = {a['subject_id']: a for a in review({}, batch.entries())['unattached']}
+        written = 0
         for analysis_id, (name, members) in groups.items():
             numbers = [n for n, _ in members]
             subject = f"investigation:{body['synthesis_id']}:{analysis_id}"
@@ -192,7 +198,11 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
                 if previous and previous['disputed']:
                     raise ValueError(f'names {analysis_id}, whose current entries disagree; resolve them first')
                 head = ([*previous['current'], *previous['proposals']] or [None])[-1] if previous else None
-                found = _analysis(body['kind'], name, [r for _, r in members], body)
+                carried = (head or {}).get('resolution') or {'resolves': [], 'how': f"Replaced by the import of {body['file_name']}."}
+                standing = [e['entry_id'] for e in previous['current']] if previous and len(previous['current']) > 1 else []
+                resolves = list(dict.fromkeys([*carried['resolves'], *standing]))
+                found = dict(_analysis(body['kind'], name, [r for _, r in members], body),
+                             resolution={'resolves': resolves, 'how': carried['how']} if resolves else None)
                 entry = batch.record({
                     'subject': f"{NAMES[body['kind']]} · {body['synthesis_id']}", 'subject_id': subject,
                     'judgement': body['kind'], 'status': 'modified' if head else 'accepted',
@@ -205,8 +215,11 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
                 results.extend(Row(row=n, status='invalid', analysis_id=analysis_id, entry=None,
                                    error=f'Line {n} {error}'[:300]) for n in numbers)
                 continue
+            written += 1
             results.extend(Row(row=n, status='replaced' if head else 'saved', analysis_id=analysis_id, entry=entry,
                                error=None) for n in numbers)
+        if sent_before and written != sent_before:
+            raise review_history.ReviewConflict('This request ID already belongs to a different submission')
         last = batch.last_entry
     results.sort(key=lambda r: r['row'])
     return Receipt(last_entry=last, saved=len({r['entry'] for r in results if r['entry']}), rows=results,

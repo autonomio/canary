@@ -22,8 +22,7 @@ VARIABLES = {'study': 'study-level variable', 'within_study': 'within-study cont
 
 def slug(name: str) -> str:
     """An analysis ID from its name: letters and digits joined by hyphens, as the dashboard also makes it."""
-    words = re.sub(r'[\W_]+', '-', unicodedata.normalize('NFC', name).lower()).strip('-')
-    return words[:60].strip('-')
+    return re.sub(r'[\W_]+', '-', unicodedata.normalize('NFC', name).lower()).strip('-')
 
 
 def schema() -> dict[str, Any]:
