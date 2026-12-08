@@ -845,3 +845,4 @@ th, td { padding: 8px; }
 .investigation-earlier { margin-top: 10px; }
 .investigation-earlier > summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 .investigation-version { margin: 8px 0 0 4px; padding-left: 12px; border-left: 2px solid var(--line); }
+.investigation-entry + .investigation-entry { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }

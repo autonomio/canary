@@ -78,7 +78,7 @@ def test_a_correction_keeps_the_original_and_different_standing_entries_disagree
 
 
 def test_an_analysis_id_is_its_name_in_lower_case_words():
-    assert [investigations.slug(n) for n in ('Age (years)', 'Größe ≥ 2', '  ', 'x' * 80)] == ['age-years', 'größe-2', '', 'x' * 80]
+    assert [investigations.slug(n) for n in ('Age (years)', 'Größe ≥ 2', '  ', 'x' * 80)] == ['age-years', 'größe-ge-2', '', 'x' * 80]
 
 
 def test_the_api_cli_and_mcp_read_the_recorded_analyses(tmp_path, review_client, monkeypatch, capsys):  # noqa: F811
@@ -416,4 +416,53 @@ const values={change:'Excluding studies at high risk of bias',result:'RR 1.19',r
 const form={dataset:{synthesis:'Y1',entry:'e2'},elements:new Proxy({},{get:(_,name)=>name==='explores_missing_results' ? {checked:false} : name in values ? {value:values[name],focus(){}} : undefined}),
   querySelector:()=>({textContent:''})};
 assert.deepEqual(investigationDecision(form,'k').decision.investigation.resolution.resolves,['e1','e2']);
+''')
+
+
+def test_ids_follow_names_symbols_keep_names_apart_and_an_import_replaces_the_standing_decision(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    assert [investigations.slug(n) for n in ('Excluding n<100', 'Excluding n>100', 'I² ≥ 50%')] == [
+        'excluding-n-lt-100', 'excluding-n-gt-100', 'i²-ge-50-pct']
+    with pytest.raises(ValueError, match="must be 'age'"):
+        review_decisions.validate(decision(SUBGROUP, subject='investigation:Y1:Age'))
+    bad = client.post('/api/runs/review/investigations/import', json={
+        'request_id': 'k', 'expected_last_entry': 'initial', 'by': {'name': 'A. Lee', 'role': 'author'}, 'interface': 'dashboard',
+        'synthesis_id': 'Y1', 'kind': [], 'csv': 'level,estimate\nYoung,0.1\n', 'file_name': 'x.csv'})
+    assert bad.status_code == 400
+    first = importing(client, 'sensitivity', 'change,result\nDropping S2,RR 1.2\nExcluding n<100,RR 1\nExcluding n>100,RR 2\n').json()
+    assert [r['status'] for r in first['rows']] == ['saved', 'saved', 'saved']
+    proposal = client.post('/api/runs/review/review-decisions', json={
+        'request_id': 'p', 'expected_last_entry': first['last_entry'], 'interface': 'dashboard', 'decision': decision(
+            dict(SENSITIVITY, name='Dropping S2', change='Dropping S2', result='RR 9.9', pre_specified=None, interpretation=None,
+                 robustness=None), status='proposed', decided_by=None, proposed_by=SOFTWARE)}).json()
+    importing(client, 'sensitivity', 'change,result\nDropping S2,RR 1.25\n', request_id='again', last=proposal['last_entry'])
+    after = current(client, 'dropping-s2')
+    assert ([e['result'] for e in after['current']], after['disputed'], [e['result'] for e in after['proposals']]) == (
+        ['RR 1.25'], False, ['RR 9.9'])
+
+
+def test_the_dashboard_shows_open_proposals_strays_and_keeps_a_proposer(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    found = investigations.review({'syntheses': [{'id': 'Y1'}]}, entries(
+        (decision(SENSITIVITY), None),
+        (decision(dict(SENSITIVITY, result='RR 9.9'), status='proposed', decided_by=None, proposed_by=SOFTWARE), 'e1'),
+        (decision(dict(EGGER, synthesis_id='Y9')), None)))
+    found['unreadable'] = [{'entry_id': 'e7', 'subject_id': 'investigation:Y1:x', 'problem': 'Invalid <b>'}]
+    run_dashboard(tmp_path, {}, f'S.selected="k";S.investigations.k={json.dumps(found)};' + r'''
+const shown=investigationsHtml(S.investigations.k,'Y1');
+assert.match(shown,/RR 9\.9/);
+assert.match(shown,/Proposed, not checked/);
+assert.match(shown,/Proposed by software Canary/);
+assert.doesNotMatch(shown,/data-entry="e1">Change/);
+assert.match(shown,/data-entry="e2">Change/);
+const strays=investigationStraysHtml(S.investigations.k);
+assert.match(strays,/investigation:Y9:egger/);
+assert.match(strays,/Invalid &lt;b&gt;/);
+const values={change:'Excluding studies at high risk of bias',result:'RR 9.9',robustness:'',interpretation:'',software:'',pre_specified:'',by:'A. Lee',role:'author'};
+const form={dataset:{synthesis:'Y1',entry:'e2'},elements:new Proxy({},{get:(_,name)=>name==='explores_missing_results' ? {checked:false} : name in values ? {value:values[name],focus(){}} : undefined}),
+  querySelector:()=>({textContent:''})};
+const request=investigationDecision(form,'k');
+assert.equal(request.replaces,'e2');
+assert.equal(request.decision.proposed_by.kind,'software');
 ''')

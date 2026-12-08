@@ -168,7 +168,7 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
                          'the kind, the CSV and its file name, with an optional factor and pre_specified')
     if body['interface'] not in INTERFACES:
         raise ValueError(f"Expected the interface as one of {', '.join(INTERFACES)}")
-    if body['kind'] not in NEEDED:
+    if not isinstance(body['kind'], str) or body['kind'] not in NEEDED:
         raise ValueError(f"Expected the kind as one of {', '.join(NEEDED)}")
     if not isinstance(body.get('factor'), (str, type(None))) or not isinstance(body.get('pre_specified'), (bool, type(None))):
         raise ValueError('Expected the factor as text and pre_specified as true or false, when given')
@@ -197,7 +197,7 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
                     raise ValueError(f"names {analysis_id}, already recorded as a {NAMES[previous['kind']].lower()}")
                 if previous and previous['disputed']:
                     raise ValueError(f'names {analysis_id}, whose current entries disagree; resolve them first')
-                head = ([*previous['current'], *previous['proposals']] or [None])[-1] if previous else None
+                head = (previous['current'] or previous['proposals'] or [None])[-1] if previous else None
                 carried = (head or {}).get('resolution') or {'resolves': [], 'how': f"Replaced by the import of {body['file_name']}."}
                 standing = [e['entry_id'] for e in previous['current']] if previous and len(previous['current']) > 1 else []
                 resolves = list(dict.fromkeys([*carried['resolves'], *standing]))

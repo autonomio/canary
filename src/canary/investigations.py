@@ -20,9 +20,16 @@ VARIABLES = {'study': 'study-level variable', 'within_study': 'within-study cont
              'mixed': 'a combination of study-level variables and within-study contrasts'}
 
 
+SYMBOLS = {'≤': 'le', '≥': 'ge', '<=': 'le', '>=': 'ge', '<': 'lt', '>': 'gt', '=': 'eq', '%': 'pct', '+': 'plus'}
+
+
 def slug(name: str) -> str:
-    """An analysis ID from its name: letters and digits joined by hyphens, as the dashboard also makes it."""
-    return re.sub(r'[\W_]+', '-', unicodedata.normalize('NFC', name).lower()).strip('-')
+    """An analysis ID from its name: letters, digits and the words for comparison symbols joined by hyphens, as the
+    dashboard also makes it."""
+    text = unicodedata.normalize('NFC', name).lower()
+    for symbol, word in SYMBOLS.items():
+        text = text.replace(symbol, f' {word} ')
+    return re.sub(r'[\W_]+', '-', text).strip('-')
 
 
 def schema() -> dict[str, Any]:
@@ -68,6 +75,8 @@ def validate(decision: dict) -> None:
         raise ValueError('Invalid investigation at ' + error.json_path + ': ' + error.message[:160])
     if found['synthesis'] != analysis['synthesis_id']:
         raise ValueError('The investigation names a different synthesis from its subject')
+    if found['analysis'] != slug(analysis['name']):
+        raise ValueError(f"The subject's analysis ID must be {slug(analysis['name'])!r}, the ID of its name")
     if decision.get('judgement') != analysis['kind']:
         raise ValueError('The decision judgement must be the kind of analysis')
     if (decision.get('decided_by') or {}).get('kind') == 'software':
@@ -79,7 +88,8 @@ def _entry(row: dict) -> dict:
     return {'entry_id': row['id'], 'recorded_at': row['recorded_at'], 'replaces': row.get('replaces'),
             'status': decision['status'], 'standing': standing(decision, second_check(row)),
             'decided': decision['status'] in ('accepted', 'modified') and (decision.get('decided_by') or {}).get('kind') == 'person',
-            'proposer': _actor(decision.get('proposed_by')), 'decided_by': decision.get('decided_by'),
+            'proposer': _actor(decision.get('proposed_by')), 'proposed_by': decision.get('proposed_by'),
+            'decided_by': decision.get('decided_by'),
             'reason': decision['reason'], **decision['investigation']}
 
 

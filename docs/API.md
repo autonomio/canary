@@ -320,7 +320,8 @@ HTML report shows each synthesis's assessment. They are not part of the Resolven
 
 An analysis run beside a synthesis is a review decision whose subject ID is
 `investigation:SYNTHESIS:ANALYSIS`, where `ANALYSIS` is its name in lower-case words joined by
-hyphens, whatever its length. It carries an `investigation` object with its `kind`, the `synthesis_id`, a `name`, whether
+hyphens, whatever its length, with `<`, `>`, `≤`, `≥`, `=`, `%` and `+` written as `lt`, `gt`, `le`, `ge`, `eq`,
+`pct` and `plus`; a decision whose subject does not match its name is refused. It carries an `investigation` object with its `kind`, the `synthesis_id`, a `name`, whether
 it was `pre_specified` (true, false or null when not stated), an optional `interpretation` and
 `software`, and a `resolution` when it settles a disagreement. Each kind adds only its own fields:
 

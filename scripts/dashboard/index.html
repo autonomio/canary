@@ -3834,6 +3834,7 @@
         const read = ([field, , kinds, type]) => [field, type === "check" ? form.elements[field].checked : type === "studies" ? studies(value(field))
           : type === "subgroups" ? lines(field).map(([level, ids, estimate = null, interval = null, heterogeneity = null]) => ({level, study_ids: studies(ids), estimate, interval, heterogeneity}))
           : type === "terms" ? lines(field).map(([term, estimate = null, precision = null, p = null]) => ({term, estimate, precision, p})) : value(field)];
+        const kept = previous?.status === "proposed" ? previous.proposed_by : null;
         const investigation = {kind, synthesis_id: synthesis, name, pre_specified: kind === "not_done" ? null : {yes: true, no: false}[value("pre_specified")] ?? null,
           interpretation: null, software: null, ...Object.fromEntries(INVESTIGATION_FIELDS.filter(f => f[2].split(" ").includes(kind)).map(read)),
           resolution: investigationResolution(analysis, previous)};
@@ -3842,7 +3843,7 @@
           expected_last_entry: found.last_entry || "initial", interface: "dashboard",
           decision: {subject: `${INVESTIGATION_KINDS[kind]} · ${synthesis}`, subject_id: `investigation:${synthesis}:${id}`, judgement: kind,
             status: previous ? "modified" : "accepted", reason: previous ? "Changed by the person who decided it." : "Recorded by the person who decided it.",
-            evidence: ["Author statement"], proposed_by: null, decided_by: {kind: "person", ...person, identity: "self_declared"}, checked_by: null, investigation}};
+            evidence: ["Author statement"], proposed_by: kept, decided_by: {kind: "person", ...person, identity: "self_declared"}, checked_by: null, investigation}};
         if (previous) request.replaces = previous.entry_id;
         return request;
       }
@@ -4654,8 +4655,10 @@
     ['interpretation','Interpretation, or for a sensitivity analysis the limitations of the method',ANALYSED,'area'],
     ['software','Software',ANALYSED],
   ];
+  const INVESTIGATION_SYMBOLS=[['≤','le'],['≥','ge'],['<=','le'],['>=','ge'],['<','lt'],['>','gt'],['=','eq'],['%','pct'],['+','plus']];
   function investigationSlug(name) {
-    return String(name || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-+|-+$/g,'');
+    const text=INVESTIGATION_SYMBOLS.reduce((t,[symbol,word])=>t.split(symbol).join(` ${word} `),String(name || '').normalize('NFC').toLowerCase());
+    return text.replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-+|-+$/g,'');
   }
   function investigationEntryHtml(e) {
     const row=(label,value)=>value!=null && String(value).trim() ? `<p><span class="hint">${esc(label)}</span> ${esc(value)}</p>` : '';
@@ -4671,20 +4674,27 @@
     if(e.kind==='not_done') body+=row('Not done',INVESTIGATION_FAMILIES[e.covers])+row('Why',e.reason);
     body+=row('Interpretation',e.interpretation)+row('Software',e.software);
     const standing=String(e.standing || ''), said=standing.charAt(0).toUpperCase()+standing.slice(1);
-    return `${e.kind==='not_done' ? '' : `<p class="hint">${esc(planned)}</p>`}${body}<p class="hint investigation-standing">${esc(said)} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p>`;
+    return `${e.kind==='not_done' ? '' : `<p class="hint">${esc(planned)}</p>`}${body}${e.status==='proposed' && e.proposer ? `<p class="hint">Proposed by ${esc(e.proposer)}</p>` : ''}<p class="hint investigation-standing">${esc(said)} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p>`;
   }
   function investigationsHtml(found, id) {
     if(!found) return '<span class="muted">Analyses are loading</span>';
     if(found.error) return `<p role="alert">${esc(found.error)}</p>`;
     const analyses=(found.syntheses || []).find(r=>r.synthesis_id===id)?.analyses || [];
     const listed=analyses.map(a=>{
-      const shown=(a.disputed ? a.current : [a.current.at(-1) || a.proposals.at(-1)]).filter(Boolean);
-      const proposed=!a.current.length && a.proposals.length ? ' <span class="discussion-flag">Proposed, not checked</span>' : '';
+      const replaced=new Set([...a.current,...a.proposals].map(e=>e.replaces).filter(Boolean));
+      const block=(e,flag)=>`<div class="investigation-entry">${flag ? '<p><span class="discussion-flag">Proposed, not checked</span></p>' : ''}${investigationEntryHtml(e)}${replaced.has(e.entry_id) ? '' : `<div class="discussion-actions"><button type="button" class="btn small" data-investigation="change" data-synthesis="${esc(id)}" data-entry="${esc(e.entry_id)}">Change</button></div><div data-investigation-slot="${esc(e.entry_id)}"></div>`}</div>`;
+      const standing=(a.disputed ? a.current : a.current.slice(-1)).map(e=>block(e,false)).join('<hr>');
+      const proposed=a.proposals.map(e=>block(e,true)).join('');
       const earlier=a.earlier.length ? `<details class="investigation-earlier"><summary>Earlier versions (${a.earlier.length})</summary>${a.earlier.map(e=>`<div class="investigation-version">${investigationEntryHtml(e)}</div>`).join('')}</details>` : '';
-      const head=shown.at(-1);
-      return `<div class="bias-assessment investigation" data-qa="${esc(a.subject_id)}"><p><strong>${esc(INVESTIGATION_KINDS[a.kind])}</strong> · ${esc(a.name)}${proposed}</p>${a.disputed ? '<p role="alert">The current entries disagree. Change one to settle it.</p>' : ''}${shown.map(investigationEntryHtml).join('<hr>')}${head ? `<div class="discussion-actions"><button type="button" class="btn small" data-investigation="change" data-synthesis="${esc(id)}" data-entry="${esc(head.entry_id)}">Change</button></div><div data-investigation-slot="${esc(head.entry_id)}"></div>` : '<p class="muted">Rejected; nothing stands. The entries are under Earlier versions; record it again under the same name to restore it.</p>'}${earlier}</div>`;
+      const nothing=!a.current.length && !a.proposals.length ? '<p class="muted">Rejected; nothing stands. The entries are under Earlier versions; record it again under the same name to restore it.</p>' : '';
+      return `<div class="bias-assessment investigation" data-qa="${esc(a.subject_id)}"><p><strong>${esc(INVESTIGATION_KINDS[a.kind])}</strong> · ${esc(a.name)}</p>${a.disputed ? '<p role="alert">The current entries disagree. Change one to settle it.</p>' : ''}${standing}${proposed}${nothing}${earlier}</div>`;
     }).join('');
     return `${listed || '<p class="muted">None recorded</p>'}<div class="discussion-actions"><button type="button" class="btn small" data-investigation="record" data-synthesis="${esc(id)}">Record an analysis</button><button type="button" class="btn small" data-investigation="import" data-synthesis="${esc(id)}">Import CSV</button></div><p class="hint">An analysis saved as a JSON review decision can also be imported with Import a recorded decision.</p><div data-investigation-slot="new-${esc(id)}"></div>`;
+  }
+  function investigationStraysHtml(found) {
+    const strays=(found?.unattached || []).length ? `<div class="study-callout" role="alert"><p>Analyses of syntheses not in the review (${found.unattached.length})</p>${found.unattached.map(a=>`<p>${esc(a.subject_id)} · ${esc(INVESTIGATION_KINDS[a.kind] || a.kind)} · ${esc(a.name)}</p>`).join('')}</div>` : '';
+    const unreadable=(found?.unreadable || []).length ? `<div class="study-callout" role="alert"><p>Analyses that could not be read (${found.unreadable.length})</p><ul>${found.unreadable.map(u=>`<li>Entry ${esc(u.entry_id)} · ${esc(u.subject_id)}: ${esc(u.problem)}</li>`).join('')}</ul></div>` : '';
+    return strays+unreadable;
   }
   function investigationPersonHtml() {
     const person=discussionPerson();
@@ -4839,7 +4849,7 @@
     }).join('');
     const loose=issues.filter(i=>!ids.has(i.synthesis_id)||i.kind==='duplicate_synthesis_id');
     const callout=loose.length ? `<div class="study-callout" role="alert"><p>Synthesis issues (${loose.length})</p><ul>${loose.map(i=>`<li>${esc(synthesisIssueText(i))}</li>`).join('')}</ul></div>` : '';
-    return `<details class="coverage" data-detail="syntheses"><summary>Syntheses · ${esc(g.syntheses.length)}</summary><p class="hint">Model-recorded grouping, method and results for each finding.</p>${callout}<div class="study-records">${cards || '<p class="muted">No syntheses recorded.</p>'}</div></details>`;
+    return `<details class="coverage" data-detail="syntheses"><summary>Syntheses · ${esc(g.syntheses.length)}</summary><p class="hint">Model-recorded grouping, method and results for each finding.</p>${callout}<div class="study-records">${cards || '<p class="muted">No syntheses recorded.</p>'}</div>${investigationStraysHtml(S.investigations[S.selected])}</details>`;
   }
   function studyResultButton(id,claimId) {
     return `<button type="button" class="text-action" data-qa-study="${esc(id)}" data-study-claim="${esc(claimId)}">${esc(id)} · Study result</button>`;
