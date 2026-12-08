@@ -1,0 +1,213 @@
+"""Analyses imported from the CSV an analysis program exports: each row is one subgroup level, one model term or one
+sensitivity analysis, read by column name."""
+import csv
+from pathlib import Path
+from typing import TypedDict
+
+from .investigations import NAMES, SUBJECT, review, slug
+from .prisma_questions import INTERFACES
+
+COLUMNS = {
+    'analysis': ('analysis', 'model', 'name'),
+    'factor': ('factor', 'moderator', 'covariate'),
+    'level': ('level', 'subgroup', 'group'),
+    'term': ('term', ''),
+    'studies': ('studies', 'study_ids'),
+    'estimate': ('estimate', 'est', 'effect', 'b', 'coef'),
+    'lower': ('lower', 'ci.lb', 'ci_lower', 'conf.low'),
+    'upper': ('upper', 'ci.ub', 'ci_upper', 'conf.high'),
+    'interval': ('interval', 'ci', '95% ci'),
+    'se': ('se', 'std.error'),
+    'p': ('p', 'pval', 'p.value'),
+    'i2': ('i2', 'i^2', 'i.squared'),
+    'tau2': ('tau2', 'tau^2', 'tau.squared'),
+    'interaction_p': ('interaction_p', 'p_interaction', 'qmp'),
+    'comparison': ('comparison', 'test'),
+    'change': ('change', 'description'),
+    'result': ('result',),
+    'robustness': ('robustness',),
+    'pre_specified': ('pre_specified', 'planned'),
+}
+NEEDED = {'subgroup': ('factor', 'level', 'estimate'), 'meta_regression': ('term', 'estimate'),
+          'sensitivity': ('change', 'result')}
+SHARED = ('factor', 'interaction_p', 'comparison', 'pre_specified')
+INTERCEPTS = ('intrcpt', 'intercept', '(intercept)', '_cons')
+MISSING = ('', 'na', 'nan', 'null')
+YES, NO = ('yes', 'y', 'true', '1', 'pre-specified', 'planned'), ('no', 'n', 'false', '0', 'post hoc', 'post-hoc')
+
+
+class Row(TypedDict):
+    row: int
+    status: str
+    analysis_id: str | None
+    entry: str | None
+    error: str | None
+
+
+class Receipt(TypedDict):
+    last_entry: str
+    saved: int
+    rows: list[Row]
+    ignored_columns: list[str]
+
+
+def _table(text: str) -> tuple[list[str], list[tuple[int, list[str] | None]]]:
+    """The header and each data line's cells by line number. Each line is read on its own, so a line that cannot be
+    parsed is kept as None and the others are still read."""
+    lines = [(n, line) for n, line in enumerate(text.lstrip('﻿').splitlines(), 1) if line.strip(' ,;\t"')]
+    if not lines:
+        raise ValueError('The CSV is empty')
+    delimiter = max((',', ';', '\t'), key=lines[0][1].count)
+    parsed: list[tuple[int, list[str] | None]] = []
+    for number, line in lines:
+        try:
+            parsed.append((number, next(csv.reader([line], delimiter=delimiter, strict=True))))
+        except csv.Error:
+            parsed.append((number, None))
+    if parsed[0][1] is None:
+        raise ValueError('The CSV header cannot be read')
+    return [h.strip().lower() for h in parsed[0][1]], parsed[1:]
+
+
+def _flag(value: str | None) -> bool | None:
+    if value is None:
+        return None
+    if value.lower() in (*YES, *NO):
+        return value.lower() in YES
+    raise ValueError(f'pre_specified reads {value!r}; expected yes or no')
+
+
+def _row(cells: dict[str, str | None], kind: str, request: dict) -> dict:
+    """One row's values as the analysis records them, its precision and heterogeneity written out."""
+    lower, upper, se = cells.get('lower'), cells.get('upper'), cells.get('se')
+    precision = cells.get('interval') or (f'{lower} to {upper}' if lower and upper else f'SE {se}' if se else None)
+    heterogeneity = ', '.join(f'{label} {cells[k]}' for k, label in (('i2', 'I²'), ('tau2', 'τ²')) if cells.get(k)) or None
+    found = dict(cells, precision=precision, heterogeneity=heterogeneity, factor=cells.get('factor') or request.get('factor'),
+                 pre_specified=_flag(cells.get('pre_specified')))
+    if kind == 'sensitivity' and not found.get('result') and found.get('estimate'):
+        found['result'] = found['estimate'] + (f' ({precision})' if precision else '')
+    missing = [field for field in NEEDED[kind] if not found.get(field)]
+    if missing:
+        raise ValueError(f"gives no {' or '.join(missing)}")
+    return found
+
+
+def _studies(text: str | None) -> list[str]:
+    return [s.strip() for s in (text or '').replace(',', ';').split(';') if s.strip()]
+
+
+def _analysis(kind: str, name: str, rows: list[dict], request: dict) -> dict:
+    """The investigation one group of rows records."""
+    shared = {}
+    for field in SHARED:
+        seen: dict[str, str | bool] = {}
+        for r in rows:
+            if r.get(field) is not None:
+                seen.setdefault(str(r[field]).lower(), r[field])
+        values = list(seen.values())
+        if len(values) > 1 and not (field == 'factor' and kind == 'meta_regression'):
+            raise ValueError(f"belongs to {name}, whose rows disagree on {field.replace('_', ' ')}")
+        shared[field] = ', '.join(values) if field == 'factor' and values else values[0] if values else None
+    planned = shared['pre_specified'] if shared['pre_specified'] is not None else request.get('pre_specified')
+    common = {'kind': kind, 'synthesis_id': request['synthesis_id'], 'name': name, 'pre_specified': planned,
+              'interpretation': None, 'software': None, 'resolution': None}
+    if kind == 'sensitivity':
+        [row] = rows
+        return {**common, 'change': row['change'], 'result': row['result'], 'robustness': row.get('robustness'),
+                'explores_missing_results': False}
+    explored = {'factor': shared['factor'] or ', '.join(r['term'] for r in rows), 'variable_level': None,
+                'expected_direction': None, 'comparison': shared['comparison']}
+    if kind == 'subgroup':
+        return {**common, **explored, 'interaction_p': shared['interaction_p'], 'subgroups': [
+            {'level': r['level'], 'study_ids': _studies(r.get('studies')), 'estimate': r['estimate'],
+             'interval': r['precision'], 'heterogeneity': r['heterogeneity']} for r in rows]}
+    return {**common, **explored, 'study_ids': list(dict.fromkeys(s for r in rows for s in _studies(r.get('studies')))),
+            'terms': [{'term': r['term'], 'estimate': r['estimate'], 'precision': r['precision'], 'p': r.get('p')}
+                      for r in rows]}
+
+
+def _groups(kind: str, header: list[str], lines: list[tuple[int, list[str] | None]], request: dict,
+            results: list[Row]) -> dict[str, tuple[str, list[tuple[int, dict]]]]:
+    """The rows of each analysis in the file by its ID, with its name as first written. Rows group by their analysis,
+    else by their factor; a sensitivity analysis is one row. A row that cannot be read is reported instead."""
+    fields = {i: next((f for f, names in COLUMNS.items() if name in names), None) for i, name in enumerate(header)}
+    groups: dict[str, tuple[str, list[tuple[int, dict]]]] = {}
+    for number, cells in lines:
+        try:
+            if cells is None or len(cells) > len(header):
+                raise ValueError("cannot be read as a CSV line with the header's columns")
+            values = {fields[i]: None if c.strip().lower() in MISSING else c.strip()
+                      for i, c in enumerate(cells) if fields[i]}
+            if kind == 'meta_regression' and (values.get('term') or '').lower() in INTERCEPTS:
+                results.append(Row(row=number, status='skipped', analysis_id=None, entry=None, error=f'Line {number} is the intercept'))
+                continue
+            row = _row(values, kind, request)
+            name = row.get('analysis') or (row['change'] if kind == 'sensitivity' else row['factor']) or 'Model'
+            if not slug(name):
+                raise ValueError(f'names {name!r}, which has no letter or digit to make an ID from')
+            part = {'subgroup': 'level', 'meta_regression': 'term', 'sensitivity': None}[kind]
+            earlier = next((n for n, r in groups.get(slug(name), ('', []))[1]
+                            if part is None or r[part].lower() == row[part].lower()), None)
+            if earlier is not None:
+                raise ValueError(f"repeats the {f'{part} {row[part]} of' if part else 'analysis'} {name} from line {earlier}")
+        except ValueError as error:
+            results.append(Row(row=number, status='invalid', analysis_id=None, entry=None, error=f'Line {number} {error}'))
+            continue
+        groups.setdefault(slug(name), (name, []))[1].append((number, row))
+    return groups
+
+
+def record(workspace: str | Path, body: object, *, store: Path | None = None) -> Receipt:
+    """Record each analysis in a CSV export as one decision by the named person, all in one edition. A row that cannot
+    be read is reported and the others are saved; an analysis recorded before gets a new version."""
+    from . import review_history
+    fields = {'request_id', 'expected_last_entry', 'by', 'interface', 'synthesis_id', 'kind', 'csv', 'file_name'}
+    if not isinstance(body, dict) or not fields <= set(body) or set(body) - fields - {'factor', 'pre_specified'}:
+        raise ValueError('Expected the request ID, the last entry, the person importing, the interface, the synthesis, '
+                         'the kind, the CSV and its file name, with an optional factor and pre_specified')
+    if body['interface'] not in INTERFACES:
+        raise ValueError(f"Expected the interface as one of {', '.join(INTERFACES)}")
+    if body['kind'] not in NEEDED:
+        raise ValueError(f"Expected the kind as one of {', '.join(NEEDED)}")
+    by = body['by'] if isinstance(body['by'], dict) else {}
+    if not all(isinstance(by.get(k), str) and by[k].strip() for k in ('name', 'role')):
+        raise ValueError('Expected the name and role of the person importing')
+    person = {'kind': 'person', 'name': by['name'].strip(), 'role': by['role'].strip(), 'identity': 'self_declared'}
+    header, lines = _table(str(body['csv']))
+    results: list[Row] = []
+    groups = _groups(body['kind'], header, lines, body, results)
+    ignored = [h for h in header if not any(h in names for names in COLUMNS.values())]
+    with review_history.batch(workspace, request_id=body['request_id'], expected_last_entry=body['expected_last_entry'],
+                              store=store, interface=body['interface']) as batch:
+        recorded = {a['subject_id']: a for a in review({}, batch.entries())['unattached']}
+        for analysis_id, (name, members) in groups.items():
+            numbers = [n for n, _ in members]
+            subject = f"investigation:{body['synthesis_id']}:{analysis_id}"
+            previous = recorded.get(subject)
+            try:
+                if SUBJECT.fullmatch(subject) is None:
+                    raise ValueError(f"names synthesis {body['synthesis_id']!r}, which cannot be part of an ID")
+                if previous and previous['kind'] != body['kind']:
+                    raise ValueError(f"names {analysis_id}, already recorded as a {NAMES[previous['kind']].lower()}")
+                if previous and previous['disputed']:
+                    raise ValueError(f'names {analysis_id}, whose current entries disagree; resolve them first')
+                head = ([*previous['current'], *previous['proposals']] or [None])[-1] if previous else None
+                found = _analysis(body['kind'], name, [r for _, r in members], body)
+                entry = batch.record({
+                    'subject': f"{NAMES[body['kind']]} · {body['synthesis_id']}", 'subject_id': subject,
+                    'judgement': body['kind'], 'status': 'modified' if head else 'accepted',
+                    'reason': f"Imported from {body['file_name']}.", 'evidence': [str(body['file_name'])],
+                    'proposed_by': None, 'decided_by': person, 'checked_by': None, 'investigation': found},
+                    replaces=head['entry_id'] if head else None)
+            except review_history.ReviewStorageError:
+                raise
+            except ValueError as error:
+                results.extend(Row(row=n, status='invalid', analysis_id=analysis_id, entry=None,
+                                   error=f'Line {n} {error}'[:300]) for n in numbers)
+                continue
+            results.extend(Row(row=n, status='replaced' if head else 'saved', analysis_id=analysis_id, entry=entry,
+                               error=None) for n in numbers)
+        last = batch.last_entry
+    results.sort(key=lambda r: r['row'])
+    return Receipt(last_entry=last, saved=len({r['entry'] for r in results if r['entry']}), rows=results,
+                   ignored_columns=ignored)

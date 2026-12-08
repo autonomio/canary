@@ -1,6 +1,7 @@
 """Application CLI commands are HTTP clients; file reads are explicit input uploads."""
 import json
 from pathlib import Path
+import secrets
 import sys
 import time
 from urllib.parse import quote
@@ -49,6 +50,18 @@ def run(args, port):
                     value = request(client, 'GET', path + ('/contribution' if args.contribution else ''))
             elif args.cmd == 'evaluations':
                 value = request(client, 'GET', '/api/evaluations' + ('/' + quote(args.evaluation_id, safe='') if args.evaluation_id else ''))
+            elif args.cmd == 'investigations' and args.import_csv:
+                if not (args.synthesis and args.kind and args.by and args.role):
+                    raise ValueError('Name the synthesis, the kind of analysis and the person importing with --synthesis, '
+                                     '--kind, --by and --role')
+                root = '/api/runs/' + quote(args.key, safe='')
+                source = Path(args.import_csv)
+                value = request(client, 'POST', root + '/investigations/import', json={
+                    'request_id': 'cli-' + secrets.token_hex(12),
+                    'expected_last_entry': request(client, 'GET', root + '/review-decisions')['last_entry'],
+                    'by': {'name': args.by, 'role': args.role}, 'interface': 'cli', 'synthesis_id': args.synthesis,
+                    'kind': args.kind, 'csv': source.read_text(encoding='utf-8-sig'), 'file_name': source.name,
+                    'factor': args.factor, 'pre_specified': {'yes': True, 'no': False}.get(args.pre_specified)})
             elif args.cmd in ('studies', 'syntheses', 'assessments', 'certainty', 'missing-results', 'investigations'):
                 value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/' + args.cmd)
             elif args.cmd == 'discussion':

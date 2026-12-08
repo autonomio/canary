@@ -100,3 +100,96 @@ def test_the_api_cli_and_mcp_read_the_recorded_analyses(tmp_path, review_client,
     assert json.loads(capsys.readouterr().out) == body
     tool = mcp_server.tool_catalog(api_contract.document())['canary_review_investigations']
     assert tool['path'] == '/api/runs/{key}/investigations' and tool['tool'].annotations.readOnlyHint
+
+
+def adopted(tmp_path, registry):
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    prepared(workspace)
+    runs.adopt_bundle(workspace, path=registry)
+
+
+def importing(client, kind, text, request_id='i1', last=None, **extra):
+    last = last or client.get('/api/runs/review/review-decisions').json()['last_entry']
+    return client.post('/api/runs/review/investigations/import', json=dict({
+        'request_id': request_id, 'expected_last_entry': last, 'by': {'name': 'A. Lee', 'role': 'author'},
+        'interface': 'dashboard', 'synthesis_id': 'Y1', 'kind': kind, 'csv': text, 'file_name': kind + '.csv'}, **extra))
+
+
+def current(client, analysis_id):
+    found = client.get('/api/runs/review/investigations').json()['unattached']
+    return next(a for a in found if a['analysis_id'] == analysis_id)
+
+
+def test_a_sensitivity_export_saves_each_readable_row_and_reports_the_rest(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    body = importing(client, 'sensitivity', 'analysis,change,estimate,ci.lb,ci.ub,planned\n'
+                     'Low risk,Excluding high risk of bias,RR 1.18,1.02,1.37,yes\n'
+                     'Fixed,"Fixed-effect model, not random",RR 1.20,,,no\n'
+                     'Broken,"Unclosed quote,RR 1.1,,,\n'
+                     ',,RR 1.3,,,\n'
+                     'Low risk,Again,RR 1.0,,,\n').json()
+    assert [(r['row'], r['status']) for r in body['rows']] == [(2, 'saved'), (3, 'saved'), (4, 'invalid'), (5, 'invalid'), (6, 'invalid')]
+    assert [r['error'] for r in body['rows'][2:]] == [
+        "Line 4 cannot be read as a CSV line with the header's columns", 'Line 5 gives no change',
+        'Line 6 repeats the analysis Low risk from line 2']
+    assert body['saved'] == 2 and body['ignored_columns'] == []
+    low = current(client, 'low-risk')['current'][0]
+    assert (low['change'], low['result'], low['pre_specified'], low['kind']) == (
+        'Excluding high risk of bias', 'RR 1.18 (1.02 to 1.37)', True, 'sensitivity')
+    assert current(client, 'fixed')['current'][0]['pre_specified'] is False
+
+
+def test_subgroup_rows_group_by_factor_and_rows_that_disagree_are_reported(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    body = importing(client, 'subgroup', 'factor,level,studies,estimate,se,i2,tau2,qmp,test,unused\n'
+                     'Age,Young,S1;S2,0.3,0.1,40%,0.01,0.03,Q test,x\n'
+                     'age,Old,S3,0.1,0.1,,,0.03,Q test,x\n'
+                     'Age,young,S4,0.2,0.1,,,0.03,Q test,x\n'
+                     'Sex,Girls,S1,0.2,0.1,,,0.5,,x\n'
+                     'Sex,Boys,S2,0.1,0.1,,,0.04,,x\n', pre_specified=False).json()
+    assert [r['status'] for r in body['rows']] == ['saved', 'saved', 'invalid', 'invalid', 'invalid']
+    assert body['rows'][2]['error'] == 'Line 4 repeats the level young of Age from line 2'
+    assert body['rows'][3]['error'] == 'Line 5 belongs to Sex, whose rows disagree on interaction p'
+    assert body['ignored_columns'] == ['unused']
+    age = current(client, 'age')['current'][0]
+    assert (age['factor'], age['interaction_p'], age['comparison'], age['pre_specified']) == ('Age', '0.03', 'Q test', False)
+    assert age['subgroups'] == [
+        {'level': 'Young', 'study_ids': ['S1', 'S2'], 'estimate': '0.3', 'interval': 'SE 0.1', 'heterogeneity': 'I² 40%, τ² 0.01'},
+        {'level': 'Old', 'study_ids': ['S3'], 'estimate': '0.1', 'interval': 'SE 0.1', 'heterogeneity': None}]
+
+
+def test_a_metafor_model_is_one_analysis_and_a_re_import_is_a_new_version(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    metafor = '"","estimate","se","zval","pval","ci.lb","ci.ub"\n"intrcpt",0.1,0.05,2,0.04,0,0.2\n"dose",0.02,0.01,2,0.04,0,0.04\n'
+    first = importing(client, 'meta_regression', metafor, factor='Dose').json()
+    assert [r['status'] for r in first['rows']] == ['skipped', 'saved'] and first['ignored_columns'] == ['zval']
+    dose = current(client, 'dose')['current'][0]
+    assert (dose['factor'], dose['terms']) == ('Dose', [{'term': 'dose', 'estimate': '0.02', 'precision': '0 to 0.04', 'p': '0.04'}])
+    again = importing(client, 'meta_regression', metafor.replace('0.02', '0.03'), request_id='i2', factor='Dose').json()
+    assert [r['status'] for r in again['rows']] == ['skipped', 'replaced']
+    dose = current(client, 'dose')
+    assert [e['terms'][0]['estimate'] for e in dose['current']] == ['0.03'] and [e['terms'][0]['estimate'] for e in dose['earlier']] == ['0.02']
+    clash = importing(client, 'subgroup', 'factor,level,estimate\nDose,High,0.1\n', request_id='i3').json()
+    assert clash['rows'][0]['error'] == 'Line 2 names dose, already recorded as a meta-regression' and clash['saved'] == 0
+    assert importing(client, 'subgroup', 'factor,level,estimate\nDose,High,0.1\n', request_id='i3', last='stale').status_code == 409
+
+
+def test_the_cli_and_mcp_import_an_export(tmp_path, review_client, monkeypatch, capsys):  # noqa: F811
+    import httpx
+    from canary import cli, command_client
+    client, registry, _, dispatch = review_client
+    adopted(tmp_path, registry)
+    real = httpx.Client
+    monkeypatch.setattr(command_client.httpx, 'Client', lambda **kwargs: real(transport=httpx.MockTransport(dispatch), **kwargs))
+    source = tmp_path / 'loo.csv'
+    source.write_text('﻿change,result\nDropping S2,RR 1.2\n', encoding='utf-8')
+    assert cli.main(['investigations', 'review', '--import', str(source), '--synthesis', 'Y1', '--kind', 'sensitivity',
+                     '--by', 'A. Lee', '--role', 'author']) == 0
+    assert json.loads(capsys.readouterr().out)['rows'][0]['status'] == 'saved'
+    assert current(client, 'dropping-s2')['current'][0]['result'] == 'RR 1.2'
+    tool = mcp_server.tool_catalog(api_contract.document())['canary_import_investigations']
+    assert tool['path'] == '/api/runs/{key}/investigations/import' and not tool['tool'].annotations.readOnlyHint

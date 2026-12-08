@@ -1791,26 +1791,27 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._send(400, {'error': 'Expected a JSON object', 'code': 'invalid_request'})
             return
-        if path.endswith('/prisma/answers'):
-            self._prisma_answers(path, body)
+        if path.endswith(('/prisma/answers', '/investigations/import')):
+            self._record_batch(path, body)
         else:
             self._review_decisions(path, body=body)
 
-    def _prisma_answers(self, path: str, body: dict) -> None:
-        from . import prisma_questions
+    def _record_batch(self, path: str, body: dict) -> None:
+        from . import investigations_import, prisma_questions
+        recorder = investigations_import if path.endswith('/investigations/import') else prisma_questions
         row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
         if not row or not row.get('bundle') or not Path(row['bundle']).is_dir():
             self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
             return
         workspace, store = self._decision_paths(row)
         try:
-            self._send(200, prisma_questions.record(workspace, body, store=store))
+            self._send(200, recorder.record(workspace, body, store=store))
         except review_history.ReviewConflict as error:
             self._send(409, {'error': str(error), 'code': 'review_conflict'})
         except (review_history.ReviewStorageError, OSError):
             self._send(500, {'error': 'Could not read or save the recorded review history', 'code': 'review_storage_error'})
         except ValueError as error:
-            self._send(400, {'error': str(error)[:300], 'code': 'invalid_answers'})
+            self._send(400, {'error': str(error)[:300], 'code': 'invalid_import' if recorder is investigations_import else 'invalid_answers'})
 
     def _review_decisions(self, path: str, *, edition: str | None = None, body: dict | None = None) -> None:
         row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
@@ -2161,7 +2162,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, {'error': 'Could not save claim recheck', 'code': 'recheck_storage_error'})
             return
         try:
-            if re.fullmatch(r'/api/runs/[^/]+/(review-decisions|prisma/answers)', parsed.path):
+            if re.fullmatch(r'/api/runs/[^/]+/(review-decisions|prisma/answers|investigations/import)', parsed.path):
                 self._submit_review_decision(parsed.path)
                 return
             body = self._read_json()

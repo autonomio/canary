@@ -3,7 +3,7 @@ from copy import deepcopy
 import types
 import typing
 
-from . import assessments, certainty, coverage_protocol as protocol, investigations, methods, missing_results, prisma, prisma_questions, review_decisions, review_history
+from . import assessments, certainty, coverage_protocol as protocol, investigations, investigations_import, methods, missing_results, prisma, prisma_questions, review_decisions, review_history
 from .claim_freshness import schema as freshness_schema
 from .codex_auth import AuthStatus, AuthUsage, Login
 from .research_spec import CompiledResearch
@@ -475,6 +475,16 @@ def schemas():
                                'prompt_reference']),
         'PrismaQuestions':typed(prisma_questions.Questions),
         'PrismaAnswersReceipt':typed(prisma_questions.Receipt),
+        'InvestigationImportReceipt':typed(investigations_import.Receipt),
+        'InvestigationImportRequest':obj({
+            'request_id':{'type':'string','minLength':1,'maxLength':96,'pattern':r'^[^\s:]+$'},
+            'expected_last_entry':dict(S,minLength=1),
+            'by':obj({'name':dict(S,pattern=r'\S'),'role':dict(S,pattern=r'\S')},['name','role']),
+            'interface':{'enum':list(prisma_questions.INTERFACES)},
+            'synthesis_id':dict(S,pattern=r'^[^:/\s]+$'),'kind':{'enum':list(investigations_import.NEEDED)},
+            'csv':dict(S,minLength=1),'file_name':dict(S,pattern=r'\S'),
+            'factor':nullable(S),'pre_specified':{'type':['boolean','null']}},
+            ['request_id','expected_last_entry','by','interface','synthesis_id','kind','csv','file_name']),
         'PrismaAnswersRequest':obj({
             'request_id':{'type':'string','minLength':1,'maxLength':96,'pattern':r'^[^\s:]+$'},
             'expected_last_entry':dict(S,minLength=1),
@@ -592,11 +602,16 @@ def document():
        'Record one person\'s answers to checklist elements in one edition; an answer that cannot be recorded is reported and the rest are saved. '
        'An agent records only answers the named person gave, and that person is the decider',
        'PrismaAnswersReceipt',params=[key],body='PrismaAnswersRequest',mcp=True)
-    answers = result['paths']['/api/runs/{key}/prisma/answers']['post']['responses']
-    for status, description in (('400', 'Invalid request'), ('404', 'Unknown research bundle'),
-                                ('409', 'A newer review edition exists'), ('411', 'Content-Length required'),
-                                ('413', 'Request exceeds 65536 bytes'), ('500', 'Review storage error')):
-        answers[status] = {'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
+    op('import_investigations','post','/api/runs/{key}/investigations/import',
+       'Import the subgroup, meta-regression or sensitivity analyses an analysis program exported as CSV for one synthesis, '
+       'one decision per analysis by the named person; a row that cannot be read is reported and the rest are imported',
+       'InvestigationImportReceipt',params=[key],body='InvestigationImportRequest',mcp=True)
+    for path in ('/api/runs/{key}/prisma/answers', '/api/runs/{key}/investigations/import'):
+        answers = result['paths'][path]['post']['responses']
+        for status, description in (('400', 'Invalid request'), ('404', 'Unknown research bundle'),
+                                    ('409', 'A newer review edition exists'), ('411', 'Content-Length required'),
+                                    ('413', 'Request exceeds 65536 bytes'), ('500', 'Review storage error')):
+            answers[status] = {'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     op('prisma_report','get','/api/runs/{key}/prisma/report','Read the PRISMA reporting appendix',params=[key],media='text/html')
     op('review_assessments','get','/api/runs/{key}/assessments',
        'Read recorded bias assessments beside their studies: proposals, disputes, RoB 2 differences and inputs changed since',

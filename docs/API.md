@@ -341,6 +341,50 @@ is a disagreement until a resolution settles it, as for the other assessments. T
 `proposals`, `earlier` versions and whether they are `disputed`; analyses naming a synthesis the
 review does not record are listed under `unattached`.
 
+### Importing an analysis program's CSV export
+
+`POST /api/runs/{key}/investigations/import` (MCP `canary_import_investigations`; CLI
+`canary investigations KEY --import FILE --synthesis ID --kind KIND --by NAME --role ROLE
+[--factor F] [--pre-specified yes|no]`) records the subgroup analyses, meta-regressions or
+sensitivity analyses in one CSV for one synthesis, each as a decision by the named person, in one
+edition. The request gives the `request_id`, `expected_last_entry`, `by`, `interface`,
+`synthesis_id`, `kind`, the `csv` text and its `file_name`, and optionally a `factor` and
+`pre_specified` for rows that do not state them. A stale edition is refused with 409 and saves
+nothing.
+
+Columns are read by name, ignoring case; the delimiter is a comma, semicolon or tab, whichever the
+header uses most. Each line is one record:
+
+| Field | Column names |
+|---|---|
+| analysis | `analysis`, `model`, `name` |
+| factor | `factor`, `moderator`, `covariate` |
+| level | `level`, `subgroup`, `group` |
+| term | `term`, or R's unnamed first column |
+| studies | `studies`, `study_ids` (separated by `;` or `,`) |
+| estimate | `estimate`, `est`, `effect`, `b`, `coef` |
+| precision | `interval`, `ci`, `95% ci`; or `lower`/`ci.lb`/`ci_lower`/`conf.low` with `upper`/`ci.ub`/`ci_upper`/`conf.high`; or `se`/`std.error` |
+| p | `p`, `pval`, `p.value` |
+| heterogeneity | `i2`/`i^2`/`i.squared` and `tau2`/`tau^2`/`tau.squared` |
+| interaction P | `interaction_p`, `p_interaction`, `qmp` |
+| comparison | `comparison`, `test` |
+| change, result, robustness | `change`/`description`, `result`, `robustness` |
+| pre-specified | `pre_specified`, `planned` (yes or no) |
+
+A subgroup row is one level and needs a factor, a level and an estimate; rows group into one
+analysis by their analysis, else their factor. A meta-regression row is one term and needs a term
+and an estimate; rows group by their analysis, else their factor, so a metafor
+`coef(summary(model))` export is one model, and the intercept is skipped. A sensitivity row is one
+analysis and needs a change and a result, or an estimate that stands for it. An analysis's ID is its
+name, as for decisions; names differing only in case are one analysis. `NA`, `NaN` and `null` are
+blank. The receipt gives each line as `saved`, `replaced`, `skipped` or `invalid` with the reason,
+and lists the columns it did not read. A line that cannot be read, lacks what its kind needs,
+repeats a level, term or analysis, or belongs to an analysis whose rows disagree on the factor,
+interaction P, comparison or pre-specification is reported and the others are saved. An analysis
+recorded before gets a new version from the file, and the earlier one stays readable; one recorded as
+another kind, or whose current entries disagree, is reported instead. A request body is at most
+64 KiB.
+
 ## Certainty of the evidence by outcome
 
 A certainty rating is a review decision whose subject ID is `certainty:SYNTHESIS`. It carries a
