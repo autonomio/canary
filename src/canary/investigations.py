@@ -201,19 +201,20 @@ def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
     for key, (applies, say, gaps) in RULES.items():
         lines, cited, partial, answered = [], [], False, False
         for synthesis, analysis in analyses:
-            decided = [e for e in analysis['current'] if e['decided']]
-            if analysis['kind'] == 'not_done' and decided and decided[-1]['covers'] == FAMILY[key]:
-                lines.append(f"{synthesis}: not done, because {decided[-1]['reason']}")
-                cited.append(decided[-1]['entry_id'])
-            elif analysis['disputed'] and any(applies(e) for e in decided):
+            relevant = [e for e in analysis['current'] if e['decided']
+                        and (applies(e) or e['kind'] == 'not_done' and e['covers'] == FAMILY[key])]
+            for e in relevant if analysis['disputed'] else relevant[-1:]:
+                if e['kind'] == 'not_done':
+                    lines.append(f"{synthesis}: not done, because {e['reason']}")
+                else:
+                    missing = gaps(e)
+                    said = ' '.join(filter(None, [say(e), f"Not recorded: {'; '.join(missing)}." if missing else '']))
+                    lines.append(f"{synthesis} {analysis['name']}: {said}")
+                    answered, partial = True, partial or bool(missing)
+                cited.append(e['entry_id'])
+            if analysis['disputed'] and relevant:
                 lines.append(f"{synthesis} {analysis['name']}: the current entries disagree and no resolution is recorded.")
                 answered = partial = True
-            elif decided and applies(decided[-1]):
-                missing = gaps(decided[-1])
-                said = ' '.join(filter(None, [say(decided[-1]), f"Not recorded: {'; '.join(missing)}." if missing else '']))
-                lines.append(f"{synthesis} {analysis['name']}: {said}")
-                cited.append(decided[-1]['entry_id'])
-                answered, partial = True, partial or bool(missing)
         if lines:
             status = 'inapplicable' if not answered else 'partial' if partial else 'complete'
             answers[key] = (status, [{'text': '\n'.join(lines), 'evidence': cited, 'supplier': 'author'}])

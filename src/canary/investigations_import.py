@@ -105,9 +105,9 @@ def _analysis(kind: str, name: str, rows: list[dict], request: dict) -> dict:
             if r.get(field) is not None:
                 seen.setdefault(str(r[field]).lower(), r[field])
         values = list(seen.values())
-        if len(values) > 1 and not (field == 'factor' and kind == 'meta_regression'):
+        if len(values) > 1:
             raise ValueError(f"belongs to {name}, whose rows disagree on {field.replace('_', ' ')}")
-        shared[field] = ', '.join(values) if field == 'factor' and values else values[0] if values else None
+        shared[field] = values[0] if values else None
     planned = shared['pre_specified'] if shared['pre_specified'] is not None else request.get('pre_specified')
     common = {'kind': kind, 'synthesis_id': request['synthesis_id'], 'name': name, 'pre_specified': planned,
               'interpretation': None, 'software': None, 'resolution': None}
@@ -199,7 +199,7 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
                     'reason': f"Imported from {body['file_name']}.", 'evidence': [str(body['file_name'])],
                     'proposed_by': None, 'decided_by': person, 'checked_by': None, 'investigation': found},
                     replaces=head['entry_id'] if head else None)
-            except review_history.ReviewStorageError:
+            except (review_history.ReviewStorageError, review_history.ReviewConflict):
                 raise
             except ValueError as error:
                 results.extend(Row(row=n, status='invalid', analysis_id=analysis_id, entry=None,

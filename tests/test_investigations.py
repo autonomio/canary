@@ -273,3 +273,51 @@ assert.match(shown,/<td>RR 1\.30<\/td>/);
 assert.match(investigationFormHtml('Y1'),/data-kinds="subgroup meta_regression"/);
 assert.deepEqual(names.map(investigationSlug),slugs);
 ''')
+
+
+def test_a_reused_request_id_changes_nothing_and_rows_disagreeing_on_a_factor_are_reported(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    age = 'factor,level,estimate\nAge,Young,0.1\nAge,Old,0.2\n'
+    first = importing(client, 'subgroup', age, request_id='same').json()
+    before = client.get('/api/runs/review/review-decisions').json()['entries']
+    assert importing(client, 'subgroup', age, request_id='same', last='initial').json()['rows'] == first['rows']
+    clash = importing(client, 'subgroup', 'factor,level,estimate\nSex,Girls,0.1\n', request_id='same', last='initial')
+    assert clash.status_code == 409
+    assert client.get('/api/runs/review/review-decisions').json()['entries'] == before
+    model = importing(client, 'meta_regression', 'analysis,term,factor,estimate\nModel,age,age,0.1\nModel,dose,dose,0.2\n',
+                      request_id='m').json()
+    assert [r['status'] for r in model['rows']] == ['invalid', 'invalid'] and model['saved'] == 0
+    assert model['rows'][0]['error'] == 'Line 2 belongs to Model, whose rows disagree on factor'
+
+
+def test_a_disagreement_keeps_each_standing_entry_and_cites_them_all():
+    other = dict(NOT_DONE, kind='not_done', covers='heterogeneity', reason='Not planned.', name='Age')
+    found = answers((decision(SUBGROUP), None), (decision(other, subject='investigation:Y1:age'), None))
+    status, [passage] = found['13e:1']
+    assert status == 'partial' and passage['evidence'] == ['e1', 'e2']
+    assert passage['text'].splitlines() == ['Y1 Age: Subgroup analysis by Age.', 'Y1: not done, because Not planned.',
+                                            'Y1 Age: the current entries disagree and no resolution is recorded.']
+    found = answers((decision(SENSITIVITY), None), (decision(dict(SENSITIVITY, result='RR 2'), decided_by=dict(PERSON, name='B')), None))
+    assert found['20d:1'][0] == 'partial' and found['20d:1'][1][0]['evidence'] == ['e1', 'e2']
+    agreed = answers((decision(SENSITIVITY), None), (decision(SENSITIVITY, decided_by=dict(PERSON, name='B')), None))
+    assert agreed['20d:1'][1][0]['text'].count('\n') == 0 and agreed['20d:1'][0] == 'complete'
+
+
+def test_the_form_stores_unrecorded_columns_as_null_and_a_rejected_analysis_still_renders(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    rejected = investigations.review({'syntheses': [{'id': 'Y1'}]}, entries(
+        (decision(SUBGROUP), None), (decision(SUBGROUP, status='rejected'), 'e1')))
+    assert rejected['syntheses'][0]['analyses'][0]['current'] == []
+    run_dashboard(tmp_path, {}, f'S.selected="k";S.investigations.k={json.dumps(rejected)};' + r'''
+const shown=investigationsHtml(S.investigations.k,'Y1');
+assert.match(shown,/Rejected; nothing stands/);
+assert.match(shown,/Earlier versions \(2\)/);
+const values={kind:'subgroup',name:'Age',pre_specified:'yes',factor:'Age',variable_level:'',expected_direction:'',comparison:'',
+  interaction_p:'',subgroups:'Older | S1 | 1.4',interpretation:'',software:'',by:'A. Lee',role:'author'};
+const form={dataset:{synthesis:'Y1'},elements:new Proxy({},{get:(_,name)=>name in values ? {value:values[name],focus(){}} : undefined}),
+  querySelector:()=>({textContent:''})};
+S.investigations.k={last_entry:'initial',syntheses:[{synthesis_id:'Y1',analyses:[]}]};
+const request=investigationDecision(form,'k');
+assert.deepEqual(request.decision.investigation.subgroups,[{level:'Older',study_ids:['S1'],estimate:'1.4',interval:null,heterogeneity:null}]);
+''')

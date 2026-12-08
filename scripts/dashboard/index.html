@@ -3832,8 +3832,8 @@
         const studies = text => (text || "").split(/[;,]/).map(s => s.trim()).filter(Boolean);
         const lines = name => (value(name) || "").split("\n").map(line => line.split("|").map(x => x.trim() || null)).filter(parts => parts[0]);
         const read = ([field, , kinds, type]) => [field, type === "check" ? form.elements[field].checked : type === "studies" ? studies(value(field))
-          : type === "subgroups" ? lines(field).map(([level, ids, estimate, interval, heterogeneity]) => ({level, study_ids: studies(ids), estimate, interval, heterogeneity}))
-          : type === "terms" ? lines(field).map(([term, estimate, precision, p]) => ({term, estimate, precision, p})) : value(field)];
+          : type === "subgroups" ? lines(field).map(([level, ids, estimate = null, interval = null, heterogeneity = null]) => ({level, study_ids: studies(ids), estimate, interval, heterogeneity}))
+          : type === "terms" ? lines(field).map(([term, estimate = null, precision = null, p = null]) => ({term, estimate, precision, p})) : value(field)];
         const investigation = {kind, synthesis_id: synthesis, name, pre_specified: kind === "not_done" ? null : {yes: true, no: false}[value("pre_specified")] ?? null,
           interpretation: null, software: null, ...Object.fromEntries(INVESTIGATION_FIELDS.filter(f => f[2].split(" ").includes(kind)).map(read)),
           resolution: analysis?.disputed ? {resolves: analysis.current.map(e => e.entry_id), how: "Changed to settle the disagreement."} : null};
@@ -4672,11 +4672,11 @@
     if(found.error) return `<p role="alert">${esc(found.error)}</p>`;
     const analyses=(found.syntheses || []).find(r=>r.synthesis_id===id)?.analyses || [];
     const listed=analyses.map(a=>{
-      const shown=a.disputed ? a.current : [a.current.at(-1) || a.proposals.at(-1)];
+      const shown=(a.disputed ? a.current : [a.current.at(-1) || a.proposals.at(-1)]).filter(Boolean);
       const proposed=!a.current.length ? ' <span class="discussion-flag">Proposed, not checked</span>' : '';
       const earlier=a.earlier.length ? `<details class="investigation-earlier"><summary>Earlier versions (${a.earlier.length})</summary>${a.earlier.map(e=>`<div class="investigation-version">${investigationEntryHtml(e)}</div>`).join('')}</details>` : '';
       const head=shown.at(-1);
-      return `<div class="bias-assessment investigation" data-qa="${esc(a.subject_id)}"><p><strong>${esc(INVESTIGATION_KINDS[a.kind])}</strong> · ${esc(a.name)}${proposed}</p>${a.disputed ? '<p role="alert">The current entries disagree. Change one to settle it.</p>' : ''}${shown.map(investigationEntryHtml).join('<hr>')}<div class="discussion-actions"><button type="button" class="btn small" data-investigation="change" data-synthesis="${esc(id)}" data-entry="${esc(head.entry_id)}">Change</button></div><div data-investigation-slot="${esc(head.entry_id)}"></div>${earlier}</div>`;
+      return `<div class="bias-assessment investigation" data-qa="${esc(a.subject_id)}"><p><strong>${esc(INVESTIGATION_KINDS[a.kind])}</strong> · ${esc(a.name)}${proposed}</p>${a.disputed ? '<p role="alert">The current entries disagree. Change one to settle it.</p>' : ''}${shown.map(investigationEntryHtml).join('<hr>')}${head ? `<div class="discussion-actions"><button type="button" class="btn small" data-investigation="change" data-synthesis="${esc(id)}" data-entry="${esc(head.entry_id)}">Change</button></div><div data-investigation-slot="${esc(head.entry_id)}"></div>` : '<p class="muted">Rejected; nothing stands. The entries are under Earlier versions.</p>'}${earlier}</div>`;
     }).join('');
     return `${listed || '<p class="muted">None recorded</p>'}<div class="discussion-actions"><button type="button" class="btn small" data-investigation="record" data-synthesis="${esc(id)}">Record an analysis</button><button type="button" class="btn small" data-investigation="import" data-synthesis="${esc(id)}">Import CSV</button></div><p class="hint">An analysis saved as a JSON review decision can also be imported with Import a recorded decision.</p><div data-investigation-slot="new-${esc(id)}"></div>`;
   }

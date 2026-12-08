@@ -345,8 +345,8 @@ The PRISMA checklist answers 13e, 13f, 20c, 20d and 21:3–21:5 from decided, un
 of the review's syntheses, through one table, `investigations.RULES`, that gives each element the
 analyses it applies to, what it says of each and what it still lacks. Each element has one passage
 with a line per analysis, starting with its synthesis ID and name and citing its entry. An element is
-complete when no analysis leaves anything unrecorded and partial otherwise; a disagreement makes it
-partial. A P is exact when it is a number or a bound at or below 0.001. 13e:2 asks for the expected
+complete when no analysis leaves anything unrecorded and partial otherwise. A disagreement makes it
+partial, listing and citing every standing entry, a not-done record among them. A P is exact when it is a number or a bound at or below 0.001. 13e:2 asks for the expected
 direction of effect modification, and why, unless the analysis was not pre-specified. 20c:4 needs no
 heterogeneity for a subgroup of one study. 21:5 answers from sensitivity analyses that explore the
 impact of missing results. A `not_done` record adds its reason to each element of its family, which is
@@ -361,7 +361,8 @@ sensitivity analyses in one CSV for one synthesis, each as a decision by the nam
 edition. The request gives the `request_id`, `expected_last_entry`, `by`, `interface`,
 `synthesis_id`, `kind`, the `csv` text and its `file_name`, and optionally a `factor` and
 `pre_specified` for rows that do not state them. A stale edition is refused with 409 and saves
-nothing.
+nothing; resending a request returns the same receipt, and reusing its `request_id` for a different file is refused
+with 409 and saves nothing.
 
 Columns are read by name, ignoring case; the delimiter is a comma, semicolon or tab, whichever the
 header uses most. Each line is one record:
