@@ -18,6 +18,7 @@ import re
 import shutil
 import socket
 import subprocess
+import textwrap
 import threading
 import time
 import unicodedata
@@ -1019,7 +1020,42 @@ def _readable_unicode(text: str) -> str:
     return re.sub(r"[\ud800-\udfff]", "\ufffd", text)
 
 
-def _native_pdf_text(raw: bytes, *, slot_fd: int) -> tuple[str, int, tuple[int, ...]] | None:
+def _pdf_reading_order(body: str) -> str:
+    lines = body.split("\n")
+    middle = max(map(len, lines)) // 2
+    halves = [(line[:middle], line[middle:]) for line in lines]
+    # Text across the center without a gutter separates the column regions.
+    spanning = [
+        index for index, (left, right) in enumerate(halves)
+        if left.strip() and right.strip()
+        and len(left) + len(right) - len(left.rstrip()) - len(right.lstrip()) < 4
+    ]
+    ordered = []
+    start = 0
+    for end in (*spanning, len(lines)):
+        region = halves[start:end]
+        # Several prose rows on both sides distinguish a gutter from aligned short cells.
+        prose_rows = sum(
+            len(re.findall(r"[^\W\d_]{2,}", left)) >= 4
+            and len(re.findall(r"[^\W\d_]{2,}", right)) >= 4
+            for left, right in region
+        )
+        if prose_rows >= 3:
+            columns = []
+            for column in (0, 1):
+                text = "\n".join(row[column].rstrip() for row in region)
+                columns.append(textwrap.dedent(text).strip("\n"))
+            ordered.append("\n\n".join(columns))
+        else:
+            ordered.extend(lines[start:end])
+        ordered.extend(lines[end:end + 1])
+        start = end + 1
+    return "\n".join(ordered)
+
+
+def _native_pdf_text(
+    raw: bytes, *, slot_fd: int, historical_text_sha256: str | None = None,
+) -> tuple[str, int, tuple[int, ...]] | None:
     executable = shutil.which("pdftotext")
     if executable is None:
         return None
@@ -1035,20 +1071,32 @@ def _native_pdf_text(raw: bytes, *, slot_fd: int) -> tuple[str, int, tuple[int, 
     blank = tuple(number for number, text in enumerate(pages, 1) if not text.strip())
     if len(blank) == len(pages):
         raise AccessFailure("PDF has no extractable text; OCR is required")
-    # Preserve table columns and source line layout, including all original pages.
-    text = "\n\n".join(f"[PDF page {number}]\n\n{body.rstrip()}" for number, body in enumerate(pages, 1))
-    return text, len(pages), blank
+    def with_page_markers(bodies):
+        return "\n\n".join(f"[PDF page {number}]\n\n{body.rstrip()}" for number, body in enumerate(bodies, 1))
+
+    # Retained evidence locators still address the originally hashed text.
+    if historical_text_sha256:
+        original = with_page_markers(pages)
+        if hashlib.sha256(original.encode("utf-8")).hexdigest() == historical_text_sha256:
+            return original, len(pages), blank
+    return with_page_markers(_pdf_reading_order(body.rstrip()) for body in pages), len(pages), blank
 
 
-def _pdf_text(raw: bytes, *, cancelled=None) -> tuple[str, int, tuple[int, ...]]:
+def _pdf_text(
+    raw: bytes, *, cancelled=None, historical_text_sha256: str | None = None,
+) -> tuple[str, int, tuple[int, ...]]:
     with conversion_slot(cancelled) as slot_fd:
+        if historical_text_sha256 is not None:
+            return _pdf_text_in_slot(raw, slot_fd, historical_text_sha256=historical_text_sha256)
         return _pdf_text_in_slot(raw, slot_fd)
 
 
-def _pdf_text_in_slot(raw: bytes, slot_fd: int) -> tuple[str, int, tuple[int, ...]]:
+def _pdf_text_in_slot(
+    raw: bytes, slot_fd: int, *, historical_text_sha256: str | None = None,
+) -> tuple[str, int, tuple[int, ...]]:
     if not raw.lstrip().startswith(b"%PDF"):
         raise AccessFailure("download was not a PDF")
-    native = _native_pdf_text(raw, slot_fd=slot_fd)
+    native = _native_pdf_text(raw, slot_fd=slot_fd, historical_text_sha256=historical_text_sha256)
     if native is not None:
         return native
     try:
