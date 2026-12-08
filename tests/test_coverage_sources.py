@@ -76,6 +76,7 @@ def test_native_pdf_extraction_reads_prose_columns_in_order(monkeypatch):
     rows = [
         ("Left heading", "Right heading"),
         ("The left column begins with this line", "The right column begins with this line"),
+        ("", "The right side keeps reading here"),
         ("and then it continues down this side", "and then it continues down that side"),
         ("until every line has been read.", "until every line has been read."),
     ]

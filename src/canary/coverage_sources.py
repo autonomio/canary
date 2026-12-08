@@ -1041,12 +1041,11 @@ def _pdf_reading_order(body: str) -> str:
             for left, right in region
         )
         if prose_rows >= 3:
-            for column, opposite in ((0, 1), (1, 0)):
-                text = "\n".join(row[column].rstrip() for row in region
-                                 if row[column].strip() or not row[opposite].strip())
-                ordered.append(textwrap.dedent(text).strip("\n"))
-                if column == 0:
-                    ordered.append("")
+            columns = []
+            for column in (0, 1):
+                text = "\n".join(row[column].rstrip() for row in region)
+                columns.append(textwrap.dedent(text).strip("\n"))
+            ordered.append("\n\n".join(columns))
         else:
             ordered.extend(lines[start:end])
         ordered.extend(lines[end:end + 1])
@@ -1087,11 +1086,13 @@ def _pdf_text(
     raw: bytes, *, cancelled=None, historical_text_sha256: str | None = None,
 ) -> tuple[str, int, tuple[int, ...]]:
     with conversion_slot(cancelled) as slot_fd:
-        return _pdf_text_in_slot(raw, slot_fd, historical_text_sha256)
+        if historical_text_sha256 is not None:
+            return _pdf_text_in_slot(raw, slot_fd, historical_text_sha256=historical_text_sha256)
+        return _pdf_text_in_slot(raw, slot_fd)
 
 
 def _pdf_text_in_slot(
-    raw: bytes, slot_fd: int, historical_text_sha256: str | None = None,
+    raw: bytes, slot_fd: int, *, historical_text_sha256: str | None = None,
 ) -> tuple[str, int, tuple[int, ...]]:
     if not raw.lstrip().startswith(b"%PDF"):
         raise AccessFailure("download was not a PDF")
