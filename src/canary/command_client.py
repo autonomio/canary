@@ -49,7 +49,7 @@ def run(args, port):
                     value = request(client, 'GET', path + ('/contribution' if args.contribution else ''))
             elif args.cmd == 'evaluations':
                 value = request(client, 'GET', '/api/evaluations' + ('/' + quote(args.evaluation_id, safe='') if args.evaluation_id else ''))
-            elif args.cmd in ('studies', 'syntheses', 'assessments', 'certainty', 'missing-results'):
+            elif args.cmd in ('studies', 'syntheses', 'assessments', 'certainty', 'missing-results', 'investigations'):
                 value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/' + args.cmd)
             elif args.cmd == 'discussion':
                 root = '/api/runs/' + quote(args.key, safe='') + '/discussion/drafts'

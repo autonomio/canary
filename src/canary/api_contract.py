@@ -3,7 +3,7 @@ from copy import deepcopy
 import types
 import typing
 
-from . import assessments, certainty, coverage_protocol as protocol, methods, missing_results, prisma, prisma_questions, review_decisions, review_history
+from . import assessments, certainty, coverage_protocol as protocol, investigations, methods, missing_results, prisma, prisma_questions, review_decisions, review_history
 from .claim_freshness import schema as freshness_schema
 from .codex_auth import AuthStatus, AuthUsage, Login
 from .research_spec import CompiledResearch
@@ -491,6 +491,7 @@ def schemas():
         'ReviewAssessments':assessments.response_schema(),
         'ReviewCertainty':certainty.response_schema(),
         'ReviewMissingResults':missing_results.response_schema(),
+        'ReviewInvestigations':investigations.response_schema(),
         'ReviewEntry':obj({'id':S,'previous':S,'subject_id':S,'request_id':S,'replaces':nullable(S),'recorded_at':S,
                            'interface':{'enum':list(review_history.INTERFACES)},'batch':S,'decision':ref('ReviewDecision')},
                           ['id','previous','replaces','recorded_at','decision']),
@@ -610,6 +611,9 @@ def document():
     op('review_certainty','get','/api/runs/{key}/certainty',
        'Read recorded certainty ratings by outcome beside their syntheses, where each finding appears, inputs changed '
        'since, and the discussion with its limitations','ReviewCertainty',params=[key],mcp=True)
+    op('review_investigations','get','/api/runs/{key}/investigations',
+       'Read the subgroup analyses, meta-regressions, sensitivity analyses, funnel plots and asymmetry tests recorded beside '
+       'each synthesis, with proposals, earlier versions and disagreements','ReviewInvestigations',params=[key],mcp=True)
     op('review_missing_results','get','/api/runs/{key}/missing-results',
        'Read recorded assessments of bias from missing results for each synthesis: omitted outcomes, studies without '
        'located results, access limits and inputs changed since','ReviewMissingResults',params=[key],mcp=True)

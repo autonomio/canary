@@ -1728,6 +1728,9 @@ class Handler(BaseHTTPRequestHandler):
             found = certainty.read(view, edition['entries'], ledger, edition['last_entry'])
         elif path.endswith('/missing-results'):
             found = missing_results.review(view.get('answer') or {}, edition['entries'], edition['last_entry'])
+        elif path.endswith('/investigations'):
+            from . import investigations
+            found = investigations.review(view.get('answer') or {}, edition['entries'], edition['last_entry'])
         else:
             found = assessments.review(view.get('answer') or {}, edition['entries'], ledger, edition['last_entry'])
         self._send(200, dict(key=key, **found), headers={'Cache-Control': 'no-store'})
@@ -2009,7 +2012,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, result)
             elif re.fullmatch(r"/api/runs/[^/]+/discussion/drafts/[^/]+", parsed.path):
                 self._discussion_draft(parsed.path)
-            elif re.fullmatch(r"/api/runs/[^/]+/(assessments|certainty|missing-results)", parsed.path):
+            elif re.fullmatch(r"/api/runs/[^/]+/(assessments|certainty|missing-results|investigations)", parsed.path):
                 self._assessments(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/review-decisions", parsed.path):
                 self._review_decisions(parsed.path, edition=query.get('last_entry', [None])[0])

@@ -316,6 +316,31 @@ abstract; each certainty rating names the missing-results assessment it rests on
 `missing_results`. The PRISMA checklist answers items 14 and 21 from decided assessments, and the
 HTML report shows each synthesis's assessment. They are not part of the Resolvent export.
 
+## Heterogeneity, sensitivity and small-study analyses
+
+An analysis run beside a synthesis is a review decision whose subject ID is
+`investigation:SYNTHESIS:ANALYSIS`, where `ANALYSIS` is its name in lower-case words joined by
+hyphens. It carries an `investigation` object with its `kind`, the `synthesis_id`, a `name`, whether
+it was `pre_specified` (true, false or null when not stated), an optional `interpretation` and
+`software`, and a `resolution` when it settles a disagreement. Each kind adds only its own fields:
+
+| Kind | Fields |
+|---|---|
+| `subgroup` | `factor`, `variable_level` (`study`, `within_study`, `mixed` or null), `expected_direction`, `comparison` (how the subgroups were compared), `interaction_p`, and `subgroups`, each with its `level`, `study_ids`, `estimate`, `interval` and `heterogeneity` |
+| `meta_regression` | `factor`, `variable_level`, `expected_direction`, `comparison`, `study_ids`, and `terms`, each with its `term`, `estimate`, `precision` and `p` |
+| `sensitivity` | `change`, `result`, `robustness` and whether it `explores_missing_results` |
+| `funnel_plot` | `figure` (where the plot is), `effect_estimate`, `precision_measure` and the `contours` of a contour-enhanced plot |
+| `asymmetry_test` | `test`, `p` and an optional `statistic` |
+| `not_done` | which family it `covers` (`heterogeneity`, `sensitivity` or `small_study_effects`) and the `reason` |
+
+Values are kept as written. Software only proposes; a person decides. A correction replaces an
+entry and keeps the original as an earlier version, and two people standing on different versions
+is a disagreement until a resolution settles it, as for the other assessments. To read them, run
+`canary investigations RUN_KEY`, call `GET /api/runs/{key}/investigations` or use the MCP tool
+`canary_review_investigations`. Each synthesis lists its analyses with the `current` entries, open
+`proposals`, `earlier` versions and whether they are `disputed`; analyses naming a synthesis the
+review does not record are listed under `unattached`.
+
 ## Certainty of the evidence by outcome
 
 A certainty rating is a review decision whose subject ID is `certainty:SYNTHESIS`. It carries a
