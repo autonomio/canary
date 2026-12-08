@@ -40,7 +40,7 @@ def contract(body, name):
 
 
 def test_a_protocol_is_kept_with_its_sha256_and_passages_and_the_same_file_is_one_document(tmp_path, review_client):  # noqa: F811
-    client, registry, _, _ = review_client
+    client, registry, root, _ = review_client
     key = adopted(tmp_path, registry)
     uploaded = client.post('/api/inputs', content=PROTOCOL.encode(), headers={'Content-Type': 'application/octet-stream'}).json()
     stored = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'protocol.md',
@@ -53,6 +53,9 @@ def test_a_protocol_is_kept_with_its_sha256_and_passages_and_the_same_file_is_on
         f'protocol-{sha256[:16]}', sha256, 'markdown', 5)
     again = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'copy.md', 'text': PROTOCOL}).json()
     assert again == document
+    stray = next((root / 'author-documents').iterdir()) / 'notes'
+    stray.mkdir()
+    (stray / 'document.json').write_text('{}')
     listed = client.get(f'/api/runs/{key}/documents').json()
     contract(listed, 'AuthorDocuments')
     assert [d['id'] for d in listed['documents']] == [document['id']]
@@ -103,6 +106,7 @@ def test_the_cli_and_mcp_upload_list_and_read_documents(tmp_path, review_client,
     assert cli.main(['documents', key, '--read', stored['id']]) == 0
     assert len(json.loads(capsys.readouterr().out)['text']) == 5
     assert cli.main(['documents', key, '--upload', str(source)]) == 1
+    assert cli.main(['documents', key, '--kind', 'protocol']) == 1
     tools = mcp_server.tool_catalog(api_contract.document())
     assert tools['canary_author_documents']['tool'].annotations.readOnlyHint
     assert tools['canary_upload_author_document']['path'] == '/api/runs/{key}/documents'

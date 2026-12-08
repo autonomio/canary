@@ -226,7 +226,7 @@ class Drafts:
                 self.work(read, self.execution, directory, save)
             except Exception:
                 logging.exception('%s %s failed', self.folder, identifier)
-                save(status='failed', error='The service could not finish this draft.')
+                save(status='failed', error='The service could not finish this session.')
             finally:
                 with self.lock:
                     self.active.discard(identifier)
@@ -249,5 +249,5 @@ class Drafts:
             if receipt.get('key') != key:
                 raise KeyError(identifier)
             if receipt['status'] == 'pending' and identifier not in self.active:
-                receipt.update(status='interrupted', error='The service stopped before this draft finished.')
+                receipt.update(status='interrupted', error='The service stopped before this session finished.')
         return receipt

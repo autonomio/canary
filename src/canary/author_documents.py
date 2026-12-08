@@ -98,7 +98,8 @@ def read(root: Path, key: str, identifier: str) -> Stored:
 def listed(root: Path, key: str) -> list[Document]:
     """The run's documents, oldest first."""
     folder = _folder(root, key)
-    found = [read(root, key, p.name) for p in folder.iterdir() if (p / 'document.json').is_file()] if folder.is_dir() else []
+    found = [read(root, key, p.name) for p in folder.iterdir()
+             if IDENTIFIER.fullmatch(p.name) and (p / 'document.json').is_file()] if folder.is_dir() else []
     return [summary(d) for d in sorted(found, key=lambda d: d['uploaded_at'])]
 
 

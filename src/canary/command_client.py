@@ -37,9 +37,10 @@ def run(args, port):
                     value = request(client, 'GET', path)
             elif args.cmd == 'documents':
                 root = '/api/runs/' + quote(args.key, safe='') + '/documents'
+                if bool(args.upload) != bool(args.kind):
+                    raise ValueError('Upload a document with --upload FILE and say what it is with --kind protocol, '
+                                     'registration or manuscript')
                 if args.upload:
-                    if not args.kind:
-                        raise ValueError('Say what the document is with --kind protocol, registration or manuscript')
                     source = Path(args.upload)
                     with source.open('rb') as stream:
                         uploaded = request(client, 'POST', '/api/inputs', content=stream, timeout=None,

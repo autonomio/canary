@@ -191,3 +191,12 @@ assert.match(shown,/No limits &lt;script&gt;/);
 assert.match(shown,/data-proposal="accept" data-element="7:2" data-entry="e1"/);
 assert.match(authorDocumentsHtml(checklistAuthor.documents),/data-propose-document="protocol-0123456789abcdef"/);
 ''')
+
+
+def test_an_interrupted_proposal_session_is_called_a_session(tmp_path):
+    drafts = discussion_draft.Drafts(tmp_path, None, 'document-proposals', document_proposals.propose,
+                                     document_proposals.PROMPT_REFERENCE, document_proposals.FIELDS)
+    folder = tmp_path / 'document-proposals' / ('a' * 32)
+    folder.mkdir(parents=True)
+    (folder / 'receipt.json').write_text(json.dumps({'key': 'k', 'status': 'pending', 'document': 'protocol-0123456789abcdef'}))
+    assert drafts.receipt('k', 'a' * 32)['error'] == 'The service stopped before this session finished.'
