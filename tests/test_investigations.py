@@ -209,7 +209,7 @@ def test_every_rule_answers_an_element_of_the_checklist():
 def test_complete_analyses_answer_their_elements_and_say_what_is_missing():
     found = answers((decision(SUBGROUP), None), (decision(REGRESSION), None), (decision(SENSITIVITY), None),
                     (decision(FUNNEL), None), (decision(EGGER), None))
-    assert {k for k, (status, _) in found.items() if status == 'complete'} == set(investigations.RULES) - {'21:5'}
+    assert {k for k, (status, _) in found.items() if status == 'complete'} == set(investigations.RULES) - {'21:5', '13e:5', '20c:6'}
     assert found['20c:4'][1][0]['text'] == 'Y1 Age: Under 12 RR 1.30 (1.10 to 1.54); 12 and over RR 1.05 (0.90 to 1.22); interaction P 0.04.'
     assert found['13e:1'][1][0]['evidence'] == ['e1', 'e2']
     sparse = dict(SUBGROUP, pre_specified=None, expected_direction=None, comparison=None, interaction_p='<0.05',
@@ -287,7 +287,7 @@ def test_the_dashboard_shows_each_analysis_escaped_and_names_it_as_the_api_does(
     hostile = dict(SUBGROUP, interpretation='<img src=x onerror=alert(1)>')
     found = investigations.review({'syntheses': [{'id': 'Y1'}]}, entries((decision(SUBGROUP), None),
                                                                         (decision(hostile, status='modified'), 'e1')))
-    names = ['Age (years)', 'Größe ≥ 2', 'Ünïcode — test', 'x' * 80]
+    names = ['Age (years)', 'Größe ≥ 2', 'Ünïcode — test', 'x' * 80, 'p != 0.05', 'p ≠ 0.05', 'Dose -1', 'Dose−1', 'Low-risk', '± 2']
     run_dashboard(tmp_path, {}, f'S.selected="k";S.investigations.k={json.dumps(found)};'
                   f'const names={json.dumps(names)},slugs={json.dumps([investigations.slug(n) for n in names])};' + r'''
 const shown=investigationsHtml(S.investigations.k,'Y1');
@@ -298,6 +298,12 @@ assert.match(shown,/Earlier versions \(1\)/);
 assert.match(shown,/<td>RR 1\.30<\/td>/);
 assert.match(investigationFormHtml('Y1'),/data-kinds="subgroup meta_regression"/);
 assert.deepEqual(names.map(investigationSlug),slugs);
+const forms=[investigationFormHtml('Y1'),investigationFormHtml('Y2'),investigationFormHtml('Y1',{kind:'informal',entry_id:'e1',name:'Setting'}),
+  investigationImportHtml('Y1'),investigationImportHtml('Y2')];
+const ids=forms.flatMap(f=>[...f.matchAll(/ id="([^"]+)"/g)].map(m=>m[1]));
+assert.equal(new Set(ids).size,ids.length);
+for(const f of forms) for(const [,target] of f.matchAll(/ for="([^"]+)"/g)) assert.match(f,new RegExp(` id="${target}"`));
+assert.match(forms[2],/<option value="informal" selected>Informal exploration of heterogeneity<\/option>/);
 ''')
 
 
@@ -547,3 +553,59 @@ def test_an_import_request_with_fields_of_the_wrong_type_is_refused(tmp_path, re
         refused = client.post('/api/runs/review/investigations/import', json=body)
         assert refused.status_code == 400 and 'as text' in refused.json()['error'], (field, value)
     assert client.get('/api/runs/review/review-decisions').json()['entries'] == []
+
+
+INFORMAL = dict(COMMON, kind='informal', name='By setting', method='Tables of results by subpopulation',
+                factors='Setting: hospital, community', results='Larger effects in hospital studies.')
+
+
+def test_names_differing_by_a_negation_or_a_minus_sign_get_different_ids():
+    names = ('p = 0.05', 'p != 0.05', 'p ≠ 0.05', 'p <> 0.05', 'Dose -1', 'Dose 1', 'Dose −1', 'Low-risk', 'Effect ± 2')
+    assert [investigations.slug(n) for n in names] == [
+        'p-eq-0-05', 'p-ne-0-05', 'p-ne-0-05', 'p-ne-0-05', 'dose-minus-1', 'dose-1', 'dose-minus-1', 'low-risk', 'effect-pm-2']
+
+
+def test_informal_methods_answer_13e_5_and_20c_6_and_a_heterogeneity_not_done_covers_them():
+    found = answers((decision(INFORMAL), None), (decision(dict(INFORMAL, synthesis_id='Y2', results=None)), None))
+    assert found['13e:5'][0] == 'complete'
+    assert found['13e:5'][1][0]['text'].splitlines()[0] == 'Y1 By setting: Tables of results by subpopulation, by Setting: hospital, community.'
+    assert found['20c:6'][0] == 'partial' and found['20c:6'][1][0]['text'].endswith('Not recorded: the results observed.')
+    assert found['13e:6'][0] == 'complete' and '13e:1' not in found
+    declined = dict(NOT_DONE, covers='heterogeneity', name='Heterogeneity')
+    found = answers((decision(declined), None), (decision(dict(declined, synthesis_id='Y2')), None))
+    assert found['13e:5'][0] == found['20c:6'][0] == 'inapplicable'
+
+
+def test_21_5_compares_with_the_primary_analysis():
+    missing = dict(SENSITIVITY, explores_missing_results=True, interpretation='Selection models assume a mechanism.')
+    found = answers((decision(missing), None))
+    assert found['21:5'] == ('complete', [{'text': 'Y1 Low risk of bias only: Excluding studies at high risk of bias: RR 1.18 '
+                                                   '(1.02 to 1.37). Against the primary analysis: The pooled estimate barely '
+                                                   'moved. Selection models assume a mechanism.',
+                                           'evidence': ['e1'], 'supplier': 'author'}])
+    found = answers((decision(dict(missing, robustness=None)), None))
+    assert found['21:5'][0] == 'partial' and 'how it compares with the primary analysis' in found['21:5'][1][0]['text']
+
+
+def test_an_analysis_beside_a_not_done_record_for_its_family_is_partial_and_a_dispute_cites_every_entry():
+    declined = dict(NOT_DONE, covers='heterogeneity', name='Heterogeneity')
+    found = answers((decision(SUBGROUP), None), (decision(declined), None), (decision(dict(declined, synthesis_id='Y2')), None))
+    assert found['13e:1'][0] == 'partial'
+    assert found['13e:1'][1][0]['text'].splitlines()[-1] == 'Y1: an analysis is recorded and the same analyses are recorded as not done.'
+    funnel = dict(FUNNEL, name='Age')
+    found = answers((decision(SUBGROUP), None), (decision(funnel, subject='investigation:Y1:age', decided_by=dict(PERSON, name='B')), None))
+    assert found['13e:1'][0] == 'partial' and found['13e:1'][1][0]['evidence'] == ['e1', 'e2']
+
+
+def test_each_imported_entry_cites_the_file_so_a_retry_with_another_unread_line_is_refused(tmp_path, review_client):  # noqa: F811
+    client, registry, _, _ = review_client
+    adopted(tmp_path, registry)
+    text = 'change,result\nExcluding high risk,RR 1.1\n,RR 9\n'
+    first = importing(client, 'sensitivity', text, last='initial')
+    assert first.status_code == 200 and first.json()['saved'] == 1
+    import hashlib
+    saved = client.get('/api/runs/review/review-decisions').json()['entries'][-1]['decision']
+    assert saved['evidence'] == ['sensitivity.csv', 'sha256:' + hashlib.sha256(text.encode()).hexdigest()]
+    assert importing(client, 'sensitivity', text, last='initial').json() == first.json()
+    changed = importing(client, 'sensitivity', text.replace('RR 9', 'RR 8'), last='initial')
+    assert changed.status_code == 409

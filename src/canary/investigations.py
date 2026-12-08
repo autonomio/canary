@@ -13,20 +13,23 @@ from .coverage_protocol import arr, enum, obj
 SUBJECT = re.compile(r'investigation:(?P<synthesis>[^:/\s]+):(?P<analysis>[^:/\s]+)')
 SUBJECT_SCHEMA_PATTERN = r'^investigation:[^:/\s]+:[^:/\s]+$'
 NAMES = {'subgroup': 'Subgroup analysis', 'meta_regression': 'Meta-regression', 'sensitivity': 'Sensitivity analysis',
-         'funnel_plot': 'Funnel plot', 'asymmetry_test': 'Funnel plot asymmetry test', 'not_done': 'Not done'}
-FAMILIES = {'heterogeneity': ('subgroup', 'meta_regression'), 'sensitivity': ('sensitivity',),
+         'informal': 'Informal exploration of heterogeneity', 'funnel_plot': 'Funnel plot',
+         'asymmetry_test': 'Funnel plot asymmetry test', 'not_done': 'Not done'}
+FAMILIES = {'heterogeneity': ('subgroup', 'meta_regression', 'informal'), 'sensitivity': ('sensitivity',),
             'small_study_effects': ('funnel_plot', 'asymmetry_test')}
 VARIABLES = {'study': 'study-level variable', 'within_study': 'within-study contrasts',
              'mixed': 'a combination of study-level variables and within-study contrasts'}
 
 
-SYMBOLS = {'≤': 'le', '≥': 'ge', '<=': 'le', '>=': 'ge', '<': 'lt', '>': 'gt', '=': 'eq', '%': 'pct', '+': 'plus'}
+SYMBOLS = {'≤': 'le', '≥': 'ge', '≠': 'ne', '<=': 'le', '>=': 'ge', '!=': 'ne', '<>': 'ne', '<': 'lt', '>': 'gt',
+           '=': 'eq', '±': 'pm', '%': 'pct', '+': 'plus'}
+MINUS = re.compile(r'(?<![^\W_])[-−](?=\d)')
 
 
 def slug(name: str) -> str:
-    """An analysis ID from its name: letters, digits and the words for comparison symbols joined by hyphens, as the
-    dashboard also makes it."""
-    text = unicodedata.normalize('NFC', name).lower()
+    """An analysis ID from its name: letters, digits and the words for comparison symbols and a minus sign joined by
+    hyphens, as the dashboard also makes it."""
+    text = MINUS.sub(' minus ', unicodedata.normalize('NFC', name).lower())
     for symbol, word in SYMBOLS.items():
         text = text.replace(symbol, f' {word} ')
     return re.sub(r'[\W_]+', '-', text).strip('-')
@@ -62,6 +65,7 @@ def schema() -> dict[str, Any]:
             minItems=1)},
         'meta_regression': {**explored, 'study_ids': arr(text), 'terms': dict(arr(obj({
             'term': text, 'estimate': optional, 'precision': optional, 'p': optional})), minItems=1)},
+        'informal': {'method': text, 'factors': text, 'results': optional},
         'sensitivity': {'change': text, 'result': optional, 'robustness': optional,
                         'explores_missing_results': {'type': 'boolean'}},
         'funnel_plot': {'figure': text, 'effect_estimate': text, 'precision_measure': text, 'contours': optional},
@@ -188,21 +192,24 @@ RULES = {
               lambda e: [] if e['variable_level'] else ['whether it uses study-level variables or within-study contrasts']),
     '13e:4': (lambda e: e['kind'] in EXPLORED, lambda e: f"Compared by {e['comparison']}." if e['comparison'] else '',
               lambda e: [] if e['comparison'] else ['how the effects were compared']),
-    '13e:6': (lambda e: e['kind'] in EXPLORED, lambda e: f"{NAMES[e['kind']]} by {e['factor']}, {_planned(e)}.",
+    '13e:6': (lambda e: e['kind'] in FAMILIES['heterogeneity'], lambda e: f"{NAMES[e['kind']]} by {e.get('factor') or e['factors']}, {_planned(e)}.",
               lambda e: [] if e['pre_specified'] is not None else ['whether it was pre-specified']),
     '13f:1': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}.", lambda e: []),
     '13f:2': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}, {_planned(e)}.",
               lambda e: [] if e['pre_specified'] is not None else ['whether it was pre-specified']),
+    '13e:5': (lambda e: e['kind'] == 'informal', lambda e: f"{e['method']}, by {e['factors']}.", lambda e: []),
     '20c:1': (lambda e: e['kind'] in EXPLORED, lambda e: f"{_results(e)}.", _unestimated),
     '20c:2': (lambda e: e['kind'] in EXPLORED, lambda e: f"{_studies(e)}.",
               lambda e: [] if (all(g['study_ids'] for g in e['subgroups']) if e['kind'] == 'subgroup' else e['study_ids'])
               else ['the studies contributing to each subgroup']),
-    '20c:3': (lambda e: e['kind'] in EXPLORED, lambda e: e['interpretation'] or '',
+    '20c:3': (lambda e: e['kind'] in FAMILIES['heterogeneity'], lambda e: e['interpretation'] or '',
               lambda e: [] if e['interpretation'] else ['how the result was interpreted, given the risk of confounding']),
     '20c:4': (lambda e: e['kind'] == 'subgroup', lambda e: f"{_results(e)}.", _subgroup_gaps),
     '20c:5': (lambda e: e['kind'] == 'meta_regression', lambda e: f"{_results(e)}.",
               lambda e: [*_unestimated(e), *([] if all(_exact(t['p']) for t in e['terms']) else ['the exact P of each coefficient']),
                          *([] if all(t['precision'] for t in e['terms']) else ['the precision of each coefficient'])]),
+    '20c:6': (lambda e: e['kind'] == 'informal', lambda e: e['results'] or '',
+              lambda e: [] if e['results'] else ['the results observed']),
     '20d:1': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}: {e['result'] or 'result not reported'}.",
               lambda e: [] if e['result'] else ['the result']),
     '20d:2': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}: {e['robustness']}" if e['robustness'] else f"{e['change']}.",
@@ -214,9 +221,11 @@ RULES = {
              lambda e: f"{e['test']}: P {e['p']}" + (f", {e['statistic']}" if e['statistic'] else '') + '.',
              lambda e: [] if _exact(e['p']) else ['the exact P']),
     '21:5': (lambda e: e['kind'] == 'sensitivity' and e['explores_missing_results'],
-             lambda e: f"{e['change']}: {e['result'] or 'result not reported'}."
-                       + (f" {e['interpretation']}" if e['interpretation'] else ''),
+             lambda e: ' '.join(filter(None, [f"{e['change']}: {e['result'] or 'result not reported'}.",
+                                              f"Against the primary analysis: {e['robustness']}" if e['robustness'] else '',
+                                              e['interpretation']])),
              lambda e: [*([] if e['result'] else ['the result']),
+                        *([] if e['robustness'] else ['how it compares with the primary analysis']),
                         *([] if e['interpretation'] else ['the limitations of the method'])]),
 }
 FAMILY = {key: 'heterogeneity' if key[:3] in ('13e', '20c') else 'small_study_effects' if key in ('21:3', '21:4')
@@ -230,23 +239,28 @@ def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
     answers = {}
     analyses = [(row['synthesis_id'], a) for row in reviewed['syntheses'] for a in row['analyses']]
     for key, (applies, say, gaps) in RULES.items():
-        lines, cited, partial, answered, declined = [], [], False, False, set()
+        lines, cited, partial, answered, declined, done = [], [], False, False, set(), set()
         for synthesis, analysis in analyses:
             relevant = [e for e in analysis['current'] if e['decided']
                         and (applies(e) or e['kind'] == 'not_done' and e['covers'] == FAMILY[key])]
             for e in relevant if analysis['disputed'] else relevant[-1:]:
                 if e['kind'] == 'not_done':
                     lines.append(f"{synthesis}: not done, because {e['reason']}")
-                    declined.add(synthesis)
                 else:
                     missing = gaps(e)
                     said = ' '.join(filter(None, [say(e), f"Not recorded: {'; '.join(missing)}." if missing else '']))
                     lines.append(f"{synthesis} {analysis['name']}: {said}")
                     answered, partial = True, partial or bool(missing)
                 cited.append(e['entry_id'])
+                if not analysis['disputed']:
+                    (declined if e['kind'] == 'not_done' else done).add(synthesis)
             if analysis['disputed'] and relevant:
                 lines.append(f"{synthesis} {analysis['name']}: the current entries disagree and no resolution is recorded.")
+                cited.extend(e['entry_id'] for e in analysis['current'] if e['entry_id'] not in cited)
                 answered = partial = True
+        for synthesis in sorted(done & declined):
+            lines.append(f"{synthesis}: an analysis is recorded and the same analyses are recorded as not done.")
+            partial = True
         silent = [row['synthesis_id'] for row in reviewed['syntheses'] if row['synthesis_id'] not in declined]
         if lines and not answered and silent:
             lines.append(f"Nothing is recorded for {', '.join(silent)}.")

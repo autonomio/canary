@@ -1,6 +1,7 @@
 """Analyses imported from the CSV an analysis program exports: each row is one subgroup level, one model term or one
 sensitivity analysis, read by column name."""
 import csv
+import hashlib
 from pathlib import Path
 from typing import TypedDict
 
@@ -201,7 +202,8 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
     if not all(isinstance(by.get(k), str) and by[k].strip() for k in ('name', 'role')):
         raise ValueError('Expected the name and role of the person importing')
     person = {'kind': 'person', 'name': by['name'].strip(), 'role': by['role'].strip(), 'identity': 'self_declared'}
-    header, lines = _table(str(body['csv']))
+    header, lines = _table(body['csv'])
+    fingerprint = hashlib.sha256(body['csv'].encode()).hexdigest()
     results: list[Row] = []
     groups = _groups(body['kind'], header, lines, body, results)
     ignored = [h for h in header if not any(h in names for names in COLUMNS.values())]
@@ -229,7 +231,7 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
                 entry = batch.record({
                     'subject': label(body['synthesis_id'], analysis_id), 'subject_id': subject,
                     'judgement': body['kind'], 'status': 'modified' if head else 'accepted',
-                    'reason': f"Imported from {body['file_name']}.", 'evidence': [str(body['file_name'])],
+                    'reason': f"Imported from {body['file_name']}.", 'evidence': [body['file_name'], f'sha256:{fingerprint}'],
                     'proposed_by': None, 'decided_by': person, 'checked_by': None, 'investigation': found},
                     replaces=head['entry_id'] if head else None)
             except (review_history.ReviewStorageError, review_history.ReviewConflict):
