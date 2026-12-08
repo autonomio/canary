@@ -620,7 +620,13 @@ text. A reply that names an element not offered, a judgement the element does no
 is not in the document proposes nothing; an element a person answers meanwhile is left out. A proposal
 answers nothing until a person decides it: accept it by recording the same decision as `accepted` by that
 person with `replaces` naming the proposal, edit it as `modified`, or reject it as `rejected`. A rejected
-proposal stays in the history and leaves its element unanswered.
+proposal stays in the history and leaves its element unanswered. Through `POST /api/runs/{key}/prisma/answers`, an
+answer that `replaces` a software proposal keeps the software as its proposer and is recorded as `accepted` when its
+judgement, text and evidence are the proposal's, or `modified` otherwise.
+
+In the dashboard, the checklist's author panel lists the run's documents with a Propose answers button and uploads
+a new one. Each proposal shows its text, judgement and the passages it cites, quoted with the file and passage
+number, beside Accept, Edit and Reject; an accepted answer keeps quoting its passages.
 
 #### Disclosures
 

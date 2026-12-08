@@ -298,7 +298,9 @@ def _replaces(answer: dict) -> str | None:
     return replaces
 
 
-def _element_answer(answer: dict, person: dict, batch: 'review_history.Batch') -> list[str]:
+def _element_answer(answer: dict, person: dict, batch: 'review_history.Batch', entries: list[dict]) -> list[str]:
+    """One element's answer. An answer replacing a software proposal keeps its proposer, and is accepted when it keeps
+    the proposal's judgement, text and evidence, or modified otherwise."""
     element = _element(answer.get('element'))
     judgement = answer.get('judgement')
     if judgement not in judgements(element):
@@ -306,6 +308,10 @@ def _element_answer(answer: dict, person: dict, batch: 'review_history.Batch') -
     replaces = _replaces(answer)
     found = decision(element, judgement, _text(answer.get('text'), 'the answer text'), _evidence(answer), person,
                      correction=replaces is not None)
+    proposal = next((row['decision'] for row in entries if row['id'] == replaces), {})
+    if proposal.get('status') == 'proposed' and (proposal.get('proposed_by') or {}).get('kind') == 'software':
+        same = all(found[k] == proposal.get(k) for k in ('judgement', 'reason', 'evidence'))
+        found = dict(found, proposed_by=proposal['proposed_by'], status='accepted' if same else 'modified')
     return [batch.record(found, replaces=replaces)]
 
 
@@ -376,7 +382,7 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
                         ('element' in shape) == ('question' in shape):
                     raise ValueError('Expected an answer to one element or one shared question, with a judgement, text '
                                      'and optional evidence and replaces')
-                saved = (_element_answer(shape, person, batch) if 'element' in shape
+                saved = (_element_answer(shape, person, batch, entries) if 'element' in shape
                          else _shared_answer(shape, person, batch, entries))
             except review_history.ReviewStorageError:
                 raise

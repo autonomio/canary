@@ -136,3 +136,39 @@ def test_the_cli_and_mcp_propose_answers(proposing, monkeypatch, capsys):
     tools = mcp_server.tool_catalog(api_contract.document())
     assert tools['canary_propose_document_answers']['path'] == '/api/runs/{key}/documents/{document_id}/proposals'
     assert tools['canary_document_proposals']['tool'].annotations.readOnlyHint
+
+
+def test_an_answer_replacing_a_proposal_keeps_its_proposer_and_is_accepted_only_when_unchanged(proposing):
+    client, key, document, replies, _ = proposing
+    passage = f"{document['id']}-p0003"
+    replies.append({'answers': [
+        {'element': '7:2', 'judgement': 'partial', 'text': 'No limits.', 'passages': [passage]},
+        {'element': '7:3', 'judgement': 'reported', 'text': 'A filter.', 'passages': [passage]}]})
+    receipt = finish(client, key, document, client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={}).json())
+    history = client.get(f'/api/runs/{key}/review-decisions').json()
+    first, second = receipt['entries']
+    body = client.post(f'/api/runs/{key}/prisma/answers', json={
+        'request_id': 'decide', 'expected_last_entry': history['last_entry'], 'by': {'name': 'A. Lee', 'role': 'author'},
+        'interface': 'dashboard', 'answers': [
+            {'element': '7:2', 'judgement': 'partial', 'text': 'No limits.', 'evidence': [passage], 'replaces': first},
+            {'element': '7:3', 'judgement': 'partial', 'text': 'A filter, adapted.', 'evidence': [passage], 'replaces': second}]}).json()
+    decided = {e['decision']['subject_id']: e['decision'] for e in client.get(f'/api/runs/{key}/review-decisions').json()['entries']
+               if e['id'] in [r['entries'][0] for r in body['results']]}
+    assert [(d['status'], d['proposed_by']['prompt_reference'], d['decided_by']['name']) for d in decided.values()] == [
+        ('accepted', document_proposals.PROMPT_REFERENCE, 'A. Lee'), ('modified', document_proposals.PROMPT_REFERENCE, 'A. Lee')]
+
+
+def test_the_dashboard_quotes_each_proposal_s_passage_escaped(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    document = {'id': 'protocol-0123456789abcdef', 'file_name': 'p<1>.md', 'kind': 'protocol', 'passages': 1, 'sha256': 'f' * 64,
+                'text': [{'id': 'protocol-0123456789abcdef-p0001', 'page': 2, 'text': 'No <b>limits</b>.'}]}
+    proposal = {'label': 'Software proposal', 'text': 'No limits <script>', 'evidence': [document['text'][0]['id']],
+                'judgement': 'partial', 'entry': 'e1', 'by': 'Canary (software)'}
+    run_dashboard(tmp_path, {}, f'checklistAuthor.documents=[{json.dumps(document)}];const proposal={json.dumps(proposal)};' + r'''
+const shown=proposalHtml(proposal,'7:2');
+assert.match(shown,/<blockquote class="checklist-quote">No &lt;b&gt;limits&lt;\/b&gt;\.<\/blockquote>/);
+assert.match(shown,/p&lt;1&gt;\.md · passage 1 · page 2/);
+assert.match(shown,/No limits &lt;script&gt;/);
+assert.match(shown,/data-proposal="accept" data-element="7:2" data-entry="e1"/);
+assert.match(authorDocumentsHtml(checklistAuthor.documents),/data-propose-document="protocol-0123456789abcdef"/);
+''')
