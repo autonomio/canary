@@ -113,6 +113,113 @@ def review(graph: dict, entries: list[dict], last_entry: str | None = None) -> d
                        'proposals_not_checked': sum(len(a['proposals']) for a in listed)}}
 
 
+def _exact(p: str | None) -> bool:
+    """Whether a P is exact: a number, or a bound at or below 0.001."""
+    found = re.fullmatch(r'\s*(?:[pP]\s*)?(=|<|≤)?\s*(\d*\.?\d+(?:[eE][-+]?\d+)?)\s*', p or '') if len(p or '') <= 40 else None
+    return bool(found) and (found[1] in (None, '=') or float(found[2]) <= 0.001)
+
+
+def _planned(e: dict) -> str:
+    return {True: 'pre-specified', False: 'not pre-specified', None: 'not stated whether pre-specified'}[e['pre_specified']]
+
+
+def _levels(e: dict) -> list[str]:
+    return [g['level'] for g in e['subgroups']] if e['kind'] == 'subgroup' else [t['term'] for t in e['terms']]
+
+
+def _results(e: dict) -> str:
+    if e['kind'] == 'subgroup':
+        return '; '.join(f"{g['level']} {g['estimate']}" + (f" ({g['interval']})" if g['interval'] else '')
+                         for g in e['subgroups']) + (f"; interaction P {e['interaction_p']}" if e['interaction_p'] else '')
+    return '; '.join(f"{t['term']} {t['estimate']}" + (f" ({t['precision']})" if t['precision'] else '')
+                     + (f", P {t['p']}" if t['p'] else '') for t in e['terms'])
+
+
+def _studies(e: dict) -> str:
+    if e['kind'] == 'subgroup':
+        return '; '.join(f"{g['level']}: {', '.join(g['study_ids']) or 'not recorded'}" for g in e['subgroups'])
+    return ', '.join(e['study_ids']) or 'not recorded'
+
+
+def _subgroup_gaps(e: dict) -> list[str]:
+    return [*([] if _exact(e['interaction_p']) else ['the exact interaction P']),
+            *([] if all(g['interval'] for g in e['subgroups']) else ["each subgroup's precision"]),
+            *([] if all(g['heterogeneity'] or len(g['study_ids']) == 1 for g in e['subgroups']) else
+              ["each subgroup's heterogeneity"])]
+
+
+EXPLORED = ('subgroup', 'meta_regression')
+RULES = {
+    '13e:1': (lambda e: e['kind'] in EXPLORED, lambda e: f"{NAMES[e['kind']]} by {e['factor']}.", lambda e: []),
+    '13e:2': (lambda e: e['kind'] in EXPLORED,
+              lambda e: f"Factor {e['factor']}, levels {', '.join(_levels(e))}."
+                        + (f" Expected: {e['expected_direction']}" if e['expected_direction'] else ''),
+              lambda e: [] if e['expected_direction'] or e['pre_specified'] is False else
+              ['the direction of effect modification expected, and why']),
+    '13e:3': (lambda e: e['kind'] in EXPLORED, lambda e: f"Uses {VARIABLES[e['variable_level']]}." if e['variable_level'] else '',
+              lambda e: [] if e['variable_level'] else ['whether it uses study-level variables or within-study contrasts']),
+    '13e:4': (lambda e: e['kind'] in EXPLORED, lambda e: f"Compared by {e['comparison']}." if e['comparison'] else '',
+              lambda e: [] if e['comparison'] else ['how the effects were compared']),
+    '13e:6': (lambda e: e['kind'] in EXPLORED, lambda e: f"{NAMES[e['kind']]} by {e['factor']}, {_planned(e)}.",
+              lambda e: [] if e['pre_specified'] is not None else ['whether it was pre-specified']),
+    '13f:1': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}.", lambda e: []),
+    '13f:2': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}, {_planned(e)}.",
+              lambda e: [] if e['pre_specified'] is not None else ['whether it was pre-specified']),
+    '20c:1': (lambda e: e['kind'] in EXPLORED, lambda e: f"{_results(e)}.", lambda e: []),
+    '20c:2': (lambda e: e['kind'] in EXPLORED, lambda e: f"{_studies(e)}.",
+              lambda e: [] if (all(g['study_ids'] for g in e['subgroups']) if e['kind'] == 'subgroup' else e['study_ids'])
+              else ['the studies contributing to each subgroup']),
+    '20c:3': (lambda e: e['kind'] in EXPLORED, lambda e: e['interpretation'] or '',
+              lambda e: [] if e['interpretation'] else ['how the result was interpreted, given the risk of confounding']),
+    '20c:4': (lambda e: e['kind'] == 'subgroup', lambda e: f"{_results(e)}.", _subgroup_gaps),
+    '20c:5': (lambda e: e['kind'] == 'meta_regression', lambda e: f"{_results(e)}.",
+              lambda e: [*([] if all(_exact(t['p']) for t in e['terms']) else ['the exact P of each coefficient']),
+                         *([] if all(t['precision'] for t in e['terms']) else ['the precision of each coefficient'])]),
+    '20d:1': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}: {e['result']}.", lambda e: []),
+    '20d:2': (lambda e: e['kind'] == 'sensitivity', lambda e: f"{e['change']}: {e['robustness']}" if e['robustness'] else f"{e['change']}.",
+              lambda e: [] if e['robustness'] else ['how robust the main analysis was']),
+    '21:3': (lambda e: e['kind'] == 'funnel_plot',
+             lambda e: f"Funnel plot ({e['figure']}) of {e['effect_estimate']} against {e['precision_measure']}."
+                       + (f" Contours at {e['contours']}." if e['contours'] else ''), lambda e: []),
+    '21:4': (lambda e: e['kind'] == 'asymmetry_test',
+             lambda e: f"{e['test']}: P {e['p']}" + (f", {e['statistic']}" if e['statistic'] else '') + '.',
+             lambda e: [] if _exact(e['p']) else ['the exact P']),
+    '21:5': (lambda e: e['kind'] == 'sensitivity' and e['explores_missing_results'],
+             lambda e: f"{e['change']}: {e['result']}." + (f" {e['interpretation']}" if e['interpretation'] else ''),
+             lambda e: [] if e['interpretation'] else ['the limitations of the method']),
+}
+FAMILY = {key: 'heterogeneity' if key[:3] in ('13e', '20c') else 'small_study_effects' if key in ('21:3', '21:4')
+          else 'sensitivity' for key in RULES}
+
+
+def checklist_answers(reviewed: dict) -> dict[str, tuple[str, list[dict]]]:
+    """PRISMA answers for 13e, 13f, 20c, 20d and 21:3 to 21:5. Each element gets one line per decided analysis it
+    applies to, complete when none leaves anything unrecorded; a not-done record with its reason makes an element
+    inapplicable when no analysis answers it."""
+    answers = {}
+    analyses = [(row['synthesis_id'], a) for row in reviewed['syntheses'] for a in row['analyses']]
+    for key, (applies, say, gaps) in RULES.items():
+        lines, cited, partial, answered = [], [], False, False
+        for synthesis, analysis in analyses:
+            decided = [e for e in analysis['current'] if e['decided']]
+            if analysis['kind'] == 'not_done' and decided and decided[-1]['covers'] == FAMILY[key]:
+                lines.append(f"{synthesis}: not done, because {decided[-1]['reason']}")
+                cited.append(decided[-1]['entry_id'])
+            elif analysis['disputed'] and any(applies(e) for e in decided):
+                lines.append(f"{synthesis} {analysis['name']}: the current entries disagree and no resolution is recorded.")
+                answered = partial = True
+            elif decided and applies(decided[-1]):
+                missing = gaps(decided[-1])
+                said = ' '.join(filter(None, [say(decided[-1]), f"Not recorded: {'; '.join(missing)}." if missing else '']))
+                lines.append(f"{synthesis} {analysis['name']}: {said}")
+                cited.append(decided[-1]['entry_id'])
+                answered, partial = True, partial or bool(missing)
+        if lines:
+            status = 'inapplicable' if not answered else 'partial' if partial else 'complete'
+            answers[key] = (status, [{'text': '\n'.join(lines), 'evidence': cited, 'supplier': 'author'}])
+    return answers
+
+
 def response_schema() -> dict[str, Any]:
     """The typed response of the investigations read action."""
     text, optional = {'type': 'string'}, {'type': ['string', 'null']}

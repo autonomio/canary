@@ -9,7 +9,8 @@ from test_review_decisions_api import review_client  # noqa: F401
 
 PERSON = {'kind': 'person', 'name': 'A. Lee', 'role': 'author', 'identity': 'self_declared'}
 SOFTWARE = {'kind': 'software', 'name': 'Canary', 'model_version': 'm', 'prompt_reference': 'p'}
-COMMON = {'synthesis_id': 'Y1', 'pre_specified': True, 'interpretation': None, 'software': None, 'resolution': None}
+COMMON = {'synthesis_id': 'Y1', 'pre_specified': True, 'interpretation': 'Observational; may be confounded.', 'software': None,
+          'resolution': None}
 SUBGROUP = dict(COMMON, kind='subgroup', name='Age', factor='Age', variable_level='study',
                 expected_direction='A larger effect in younger children.', comparison='Chi-squared test for subgroup differences',
                 interaction_p='0.04', subgroups=[
@@ -17,7 +18,7 @@ SUBGROUP = dict(COMMON, kind='subgroup', name='Age', factor='Age', variable_leve
                      'heterogeneity': 'I² 0%'},
                     {'level': '12 and over', 'study_ids': ['S3'], 'estimate': 'RR 1.05', 'interval': '0.90 to 1.22',
                      'heterogeneity': None}])
-REGRESSION = dict(COMMON, kind='meta_regression', name='Dose', factor='Dose', variable_level='study', expected_direction=None,
+REGRESSION = dict(COMMON, kind='meta_regression', name='Dose', factor='Dose', variable_level='study', expected_direction='Larger at higher doses.',
                   comparison='Wald test', study_ids=['S1', 'S2', 'S3'],
                   terms=[{'term': 'dose', 'estimate': '0.02', 'precision': 'SE 0.01', 'p': '0.04'}])
 SENSITIVITY = dict(COMMON, kind='sensitivity', name='Low risk of bias only', pre_specified=False,
@@ -193,3 +194,63 @@ def test_the_cli_and_mcp_import_an_export(tmp_path, review_client, monkeypatch, 
     assert current(client, 'dropping-s2')['current'][0]['result'] == 'RR 1.2'
     tool = mcp_server.tool_catalog(api_contract.document())['canary_import_investigations']
     assert tool['path'] == '/api/runs/{key}/investigations/import' and not tool['tool'].annotations.readOnlyHint
+
+
+def answers(*rows, graph=None):
+    return investigations.checklist_answers(investigations.review(graph or {'syntheses': [{'id': 'Y1'}, {'id': 'Y2'}]}, entries(*rows)))
+
+
+def test_every_rule_answers_an_element_of_the_checklist():
+    from canary import prisma
+    elements = {f"{i['id']}:{n}" for i in prisma.catalogue()['items'] for n in range(1, len(i['elements']) + 1)}
+    assert set(investigations.RULES) <= elements
+
+
+def test_complete_analyses_answer_their_elements_and_say_what_is_missing():
+    found = answers((decision(SUBGROUP), None), (decision(REGRESSION), None), (decision(SENSITIVITY), None),
+                    (decision(FUNNEL), None), (decision(EGGER), None))
+    assert {k for k, (status, _) in found.items() if status == 'complete'} == set(investigations.RULES) - {'21:5'}
+    assert found['20c:4'][1][0]['text'] == 'Y1 Age: Under 12 RR 1.30 (1.10 to 1.54); 12 and over RR 1.05 (0.90 to 1.22); interaction P 0.04.'
+    assert found['13e:1'][1][0]['evidence'] == ['e1', 'e2']
+    sparse = dict(SUBGROUP, pre_specified=None, expected_direction=None, comparison=None, interaction_p='<0.05',
+                  subgroups=[dict(g, interval=None, study_ids=[]) for g in SUBGROUP['subgroups']])
+    found = answers((decision(sparse), None), (decision(dict(EGGER, p='0.0004')), None))
+    assert {k: status for k, (status, _) in found.items()} == {
+        '13e:1': 'complete', '13e:2': 'partial', '13e:3': 'complete', '13e:4': 'partial', '13e:6': 'partial',
+        '20c:1': 'complete', '20c:2': 'partial', '20c:3': 'complete', '20c:4': 'partial', '21:4': 'complete'}
+    assert found['20c:4'][1][0]['text'].endswith("Not recorded: the exact interaction P; each subgroup's precision; each subgroup's heterogeneity.")
+    assert answers((decision(dict(sparse, pre_specified=False)), None))['13e:2'][0] == 'complete'
+
+
+def test_a_not_done_record_makes_its_elements_inapplicable_unless_an_analysis_answers_them():
+    found = answers((decision(NOT_DONE), None))
+    assert {k: v[0] for k, v in found.items()} == {'21:3': 'inapplicable', '21:4': 'inapplicable'}
+    assert found['21:4'][1][0]['text'] == 'Y1: not done, because Fewer than ten studies.'
+    found = answers((decision(NOT_DONE), None), (decision(dict(EGGER, synthesis_id='Y2')), None))
+    assert found['21:4'][0] == 'complete' and found['21:3'][0] == 'inapplicable'
+
+
+def test_disagreeing_or_proposed_analyses_answer_nothing_complete():
+    found = answers((decision(SENSITIVITY), None), (decision(dict(SENSITIVITY, result='RR 2'), decided_by=dict(PERSON, name='B')), None),
+                    (decision(SUBGROUP, status='proposed', decided_by=None, proposed_by=SOFTWARE), None))
+    assert {k: v[0] for k, v in found.items()} == {'13f:1': 'partial', '13f:2': 'partial', '20d:1': 'partial', '20d:2': 'partial'}
+    assert 'the current entries disagree' in found['20d:1'][1][0]['text']
+
+
+def test_a_form_subgroup_and_an_imported_sensitivity_answer_the_checklist(tmp_path, review_client):  # noqa: F811
+    from test_assessments import saved
+    client, registry, _, _ = review_client
+    _, key, last, _ = saved(tmp_path, client, registry)
+    form = client.post(f'/api/runs/{key}/review-decisions', json={
+        'request_id': 'form', 'expected_last_entry': last, 'interface': 'dashboard',
+        'decision': decision(dict(SUBGROUP, synthesis_id='itt_eradication'))}).json()
+    receipt = client.post(f'/api/runs/{key}/investigations/import', json={
+        'request_id': 'csv', 'expected_last_entry': form['last_entry'], 'by': {'name': 'A. Lee', 'role': 'author'},
+        'interface': 'dashboard', 'synthesis_id': 'itt_eradication', 'kind': 'sensitivity', 'file_name': 'loo.csv',
+        'csv': 'change,result,robustness\nExcluding high risk of bias,RR 1.18,Barely moved.\n', 'pre_specified': True}).json()
+    assert receipt['saved'] == 1
+    report = client.get(f'/api/runs/{key}/prisma/checklist').json()
+    found = {f"{i['id']}:{n}": e for i in report['items'] for n, e in enumerate(i['elements'], 1)}
+    for element in ('13e:1', '13e:2', '13e:3', '13e:4', '13f:1', '20c:4', '20d:1'):
+        assert found[element]['status'] == 'complete', element
+        assert found[element]['passages'][0]['text'].startswith('itt_eradication '), element

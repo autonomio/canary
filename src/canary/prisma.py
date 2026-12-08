@@ -219,7 +219,7 @@ def _status(statuses: list[Status]) -> Status:
 def report(view: dict, edition: dict, appendix: dict | None = None) -> Report:
     """Build the checklist from a saved review, its methods appendix with the disclosures, and its decision history."""
     from .assessments import checklist_answers as assessed, review
-    from . import certainty, discussion, missing_results
+    from . import certainty, discussion, investigations, missing_results
     from .disclosures import checklist_answers
     data = catalogue()
     reviewed = review(view.get('answer') or {}, edition['entries'], (appendix or {}).get('records'), edition['last_entry'])
@@ -232,8 +232,9 @@ def report(view: dict, edition: dict, appendix: dict | None = None) -> Report:
             answers[key] = found
     rated = certainty.read(view, edition['entries'], (appendix or {}).get('records'), edition['last_entry'])
     missing = missing_results.review(view.get('answer') or {}, edition['entries'], edition['last_entry'])
+    explored = investigations.review(view.get('answer') or {}, edition['entries'], edition['last_entry'])
     for found in (assessed(reviewed), missing_results.checklist_answers(missing), certainty.checklist_answers(rated),
-                  discussion.checklist_answers(rated['discussion'])):
+                  discussion.checklist_answers(rated['discussion']), investigations.checklist_answers(explored)):
         for key, (status, passages) in found.items():
             answers[key] = (answers[key][0], [*answers[key][1], *passages]) if key in answers else (status, passages)
     declarations = _declarations(edition['entries'])

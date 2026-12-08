@@ -341,6 +341,17 @@ is a disagreement until a resolution settles it, as for the other assessments. T
 `proposals`, `earlier` versions and whether they are `disputed`; analyses naming a synthesis the
 review does not record are listed under `unattached`.
 
+The PRISMA checklist answers 13e, 13f, 20c, 20d and 21:3–21:5 from decided, undisputed analyses
+of the review's syntheses, through one table, `investigations.RULES`, that gives each element the
+analyses it applies to, what it says of each and what it still lacks. Each element has one passage
+with a line per analysis, starting with its synthesis ID and name and citing its entry. An element is
+complete when no analysis leaves anything unrecorded and partial otherwise; a disagreement makes it
+partial. A P is exact when it is a number or a bound at or below 0.001. 13e:2 asks for the expected
+direction of effect modification, and why, unless the analysis was not pre-specified. 20c:4 needs no
+heterogeneity for a subgroup of one study. 21:5 answers from sensitivity analyses that explore the
+impact of missing results. A `not_done` record adds its reason to each element of its family, which is
+inapplicable when no analysis answers it.
+
 ### Importing an analysis program's CSV export
 
 `POST /api/runs/{key}/investigations/import` (MCP `canary_import_investigations`; CLI
