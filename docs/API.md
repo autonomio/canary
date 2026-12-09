@@ -494,9 +494,10 @@ finished review as a software proposal: `kind` `bias` with a study result's ID a
 assessment, and `kind` `missing_results` or `certainty` with a synthesis ID drafts its missing-results assessment or its
 GRADE certainty rating. The session reads only the target's records (the study result and its study, or the synthesis
 with its study results and studies, and for certainty the decided bias and missing-results assessments of those studies)
-and the passages they cite, each by its ID, and writes the kind's own assessment object. Canary sets the fields that bind
-it to its target: the study and result, the synthesis, the study-table edition. A draft whose evidence cites anything
-outside the input, that is not a valid decision of its kind, or, for a synthesis, that leaves out or adds a study, is
+and the passages they cite, each by its ID, and writes the kind's own assessment object. A synthesis's studies are the ones
+it names, with any the study table does not hold listed under `not_in_table`. Canary sets the fields that bind it to its
+target: the study and result, or the synthesis and its outcome, and the study-table edition. A draft with any location,
+in evidence, reasons or records, outside the input, that is not a valid decision of its kind, or, for a synthesis, that leaves out or adds a study, is
 returned to the session once with every problem and otherwise not proposed; so is one that finishes after a person decided
 its subject or after the records it drew on changed. A finished draft is recorded as a `proposed` decision on its subject,
 under the subject's recorded name, proposed by software Canary with its model and a prompt reference, never the prompt

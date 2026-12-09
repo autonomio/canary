@@ -65,7 +65,7 @@ def finish(client, key, started):
 
 def cited(value, location):
     if isinstance(value, dict):
-        return {k: ([dict(e, location=location) for e in v] if k == 'evidence' else cited(v, location)) for k, v in value.items()}
+        return {k: location if k == 'location' else cited(v, location) for k, v in value.items()}
     return [cited(v, location) for v in value] if isinstance(value, list) else value
 
 
@@ -114,8 +114,8 @@ def test_a_draft_citing_outside_its_input_or_leaving_out_a_study_is_not_proposed
     client, key, workspace, replies, sessions = drafting
     replies.append(cited(rob2(workspace), 'elsewhere-p0001'))
     receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT}).json())
-    assert receipt['status'] == 'failed' and 'Evidence cites elsewhere-p0001' in receipt['error']
-    assert sessions[0]['review'](cited(rob2(workspace), 'elsewhere-p0001')).startswith('Evidence cites elsewhere-p0001')
+    assert receipt['status'] == 'failed' and 'It cites elsewhere-p0001, which the input does not contain' in receipt['error']
+    assert sessions[0]['review'](cited(rob2(workspace), 'elsewhere-p0001')).startswith('It cites elsewhere-p0001')
     certainty = next(d for r, d in fixture.decisions(workspace) if r == 'certainty-itt_eradication')['certainty']
     replies.append(cited(dict(certainty, study_ids=['S1']), 'itt_eradication'))
     receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts',
@@ -234,3 +234,37 @@ def test_the_methods_appendix_names_the_drafting_software_and_says_the_drafts_ar
                                          f"software Canary (")
     assert assessment_drafts.PROMPT_REFERENCE in drafted[0]['text'] and 'decided by A. Lee, author' in drafted[0]['text']
     assert drafted[0]['text'].endswith(methods.DRAFTS_UNTESTED)
+
+
+def test_every_location_must_be_in_the_input_studies_come_from_the_synthesis_and_the_outcome_is_bound(tmp_path):
+    from canary.dashboard import research_bundle
+    workspace = tmp_path / 'r'
+    workspace.mkdir()
+    fixture.build(workspace)
+    graph = research_bundle(workspace)['answer']
+    drafted = {r: d for r, d in fixture.decisions(workspace)}
+    bias = assessment_drafts.material(graph, 'bias', RESULT, {})
+    reasons = cited(rob2(workspace), RESULT)
+    reasons['overall']['reasons'] = [dict(r, location='NOT-IN-INPUT-p0001') for r in reasons['overall']['reasons']] or [
+        {'source': 'assessor', 'text': 'Why.', 'location': 'NOT-IN-INPUT-p0001'}]
+    assert assessment_drafts.problems('bias', reasons, bias) == ['It cites NOT-IN-INPUT-p0001, which the input does not contain.']
+    missing = assessment_drafts.material(graph, 'missing_results', 'itt_eradication', {})
+    records = cited(copy.deepcopy(drafted['missing-itt_eradication']['missing_results']), 'itt_eradication')
+    records['studies'] = [{'study_id': 'S1', 'status': 'reported', 'planned': [], 'omitted': [], 'explanation': None,
+                           'records': [{'id': 'r1', 'kind': 'report', 'document': 'Trial report', 'accessible': True,
+                                        'location': 'https://registry.example/elsewhere'}],
+                           'reported': [{'outcome': 'Eradication', 'record': 'r1', 'value': None}]}]
+    assert any('https://registry.example/elsewhere' in p for p in assessment_drafts.problems('missing_results', records, missing))
+    partial = dict(graph, study_results=[r for r in graph['study_results'] if r['study_id'] == 'S1'])
+    rating = assessment_drafts.material(partial, 'certainty', 'itt_eradication', {})
+    assert rating['studies'] == ['S1', 'S2', 'S3', 'S4', 'S5', 'S6']
+    narrow = cited(dict(drafted['certainty-itt_eradication']['certainty'], study_ids=['S1']), 'itt_eradication')
+    assert 'It covers the studies S1; the synthesis combines S1, S2, S3, S4, S5, S6.' in assessment_drafts.problems(
+        'certainty', narrow, rating)
+    gone = dict(graph, studies=[s for s in graph['studies'] if s['id'] != 'S6'])
+    assert assessment_drafts.material(gone, 'certainty', 'itt_eradication', {})['not_in_table'] == ['S6']
+    unrelated = cited(dict(drafted['certainty-itt_eradication']['certainty'], outcome='Unrelated mortality outcome'), 'itt_eradication')
+    rating = assessment_drafts.material(graph, 'certainty', 'itt_eradication', {})
+    proposed = assessment_drafts.proposal('certainty', unrelated, rating, [])
+    synthesis = next(s for s in graph['syntheses'] if s['id'] == 'itt_eradication')
+    assert proposed['certainty']['outcome'] == synthesis['outcome'] != 'Unrelated mortality outcome'
