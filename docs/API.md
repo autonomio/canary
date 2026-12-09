@@ -316,6 +316,101 @@ abstract; each certainty rating names the missing-results assessment it rests on
 `missing_results`. The PRISMA checklist answers items 14 and 21 from decided assessments, and the
 HTML report shows each synthesis's assessment. They are not part of the Resolvent export.
 
+## Heterogeneity, sensitivity and small-study analyses
+
+An analysis run beside a synthesis is a review decision whose subject ID is
+`investigation:SYNTHESIS:ANALYSIS`, where `ANALYSIS` is its name in lower-case words joined by
+hyphens, whatever its length, with `<`, `>`, `≤` or `<=`, `≥` or `>=`, `≠`, `!=` or `<>`, `=`, `±`, `%` and `+`
+written as `lt`, `gt`, `le`, `ge`, `ne`, `eq`, `pm`, `pct` and `plus`, and a minus sign before a number as `minus`; a decision whose subject does not match its name is refused. It carries an `investigation` object with its `kind`, the `synthesis_id`, a `name`, whether
+it was `pre_specified` (true, false or null when not stated), an optional `interpretation` and
+`software`, and a `resolution` when it settles a disagreement. Each kind adds only its own fields:
+
+| Kind | Fields |
+|---|---|
+| `subgroup` | `factor`, `variable_level` (`study`, `within_study`, `mixed` or null), `expected_direction`, `comparison` (how the subgroups were compared), `interaction_p`, and `subgroups`, each with its `level`, `study_ids`, `estimate`, `interval` and `heterogeneity` |
+| `meta_regression` | `factor`, `variable_level`, `expected_direction`, `comparison`, `study_ids`, and `terms`, each with its `term`, `estimate`, `precision` and `p` |
+| `informal` | the `method` used without a formal statistical test, such as tables by subpopulation, its `factors` and their levels, and the `results` observed |
+| `sensitivity` | `change`, `result`, `robustness` (how it compares with the primary analysis) and whether it `explores_missing_results` |
+| `funnel_plot` | `figure` (where the plot is), `effect_estimate`, `precision_measure` and the `contours` of a contour-enhanced plot |
+| `asymmetry_test` | `test`, `p` and an optional `statistic` |
+| `not_done` | which family it `covers` (`heterogeneity`, including informal methods, `sensitivity` or `small_study_effects`) and the `reason` |
+
+Values are kept as written. Software only proposes; a person decides. A correction replaces an
+entry and keeps the original as an earlier version, and two people standing on different versions
+is a disagreement until a resolution settles it, as for the other assessments. To read them, run
+`canary investigations RUN_KEY`, call `GET /api/runs/{key}/investigations` or use the MCP tool
+`canary_review_investigations`. Each synthesis lists its analyses with the `current` entries, open
+`proposals`, `earlier` versions and whether they are `disputed`; analyses naming a synthesis the
+review does not record are listed under `unattached`.
+
+The PRISMA checklist answers 13e, 13f, 20c, 20d and 21:3–21:5, 13e:5 and 20c:6 from informal explorations, from decided, undisputed analyses
+of the review's syntheses, through one table, `investigations.RULES`, that gives each element the
+analyses it applies to, what it says of each and what it still lacks. Each element has one passage
+with a line per analysis, starting with its synthesis ID and name and citing its entry. An element is
+complete when no analysis leaves anything unrecorded and partial otherwise. A disagreement makes it
+partial, listing and citing every standing entry, a not-done record among them. A P is exact when it is a number or a bound at or below 0.001. 13e:2 asks for the expected
+direction of effect modification, and why, unless the analysis was not pre-specified. 20c:4 needs no
+heterogeneity for a subgroup of one study. 21:5 answers from sensitivity analyses that explore the
+impact of missing results, and needs their result, their comparison with the primary analysis and the limitations of
+the method. A synthesis with both an analysis that answers an element and a not-done record covering it leaves the
+element partial. A disagreement cites every current entry of the analysis. A `not_done` record adds its reason to each element of its family, which is
+inapplicable when no analysis answers it and every synthesis has such a record, and partial, naming the others,
+while a synthesis has neither. An estimate or result recorded as null is not reported, and leaves 20c, 20d or
+21:5 partial.
+
+### Importing an analysis program's CSV export
+
+`POST /api/runs/{key}/investigations/import` (MCP `canary_import_investigations`; CLI
+`canary investigations KEY --import FILE --synthesis ID --kind KIND --by NAME --role ROLE
+[--factor F] [--pre-specified yes|no]`) records the subgroup analyses, meta-regressions or
+sensitivity analyses in one CSV for one synthesis, each as a decision by the named person, in one
+edition. The request gives the `request_id`, `expected_last_entry`, `by`, `interface`,
+`synthesis_id`, `kind`, the `csv` text and its `file_name`, and optionally a `factor` and
+`pre_specified` for rows that do not state them. A stale edition is refused with 409 and saves
+nothing; resending a request returns the same receipt, and reusing its `request_id` for a different file, longer or
+shorter, is refused with 409 and saves nothing. Each saved entry cites the file name and the CSV's SHA-256, so a
+different file under the same `request_id` differs from what was saved, even in lines that were not imported. A
+request that saved nothing recorded nothing, so its `request_id` stays free.
+
+Columns are read by name, ignoring case; the delimiter is a comma, semicolon or tab, whichever the
+header uses most. Each line is one record:
+
+| Field | Column names |
+|---|---|
+| analysis | `analysis`, `model`, `name` |
+| factor | `factor`, `moderator`, `covariate` |
+| level | `level`, `subgroup`, `group` |
+| term | `term`, or R's unnamed first column |
+| studies | `studies`, `study_ids` (separated by `;` or `,`) |
+| estimate | `estimate`, `est`, `effect`, `b`, `coef` |
+| precision | `interval`, `ci`, `95% ci`; or `lower`/`ci.lb`/`ci_lower`/`conf.low` with `upper`/`ci.ub`/`ci_upper`/`conf.high`; or `se`/`std.error` |
+| p | `p`, `pval`, `p.value` |
+| heterogeneity | `i2`/`i^2`/`i.squared` and `tau2`/`tau^2`/`tau.squared` |
+| interaction P | `interaction_p`, `p_interaction`, `qmp` |
+| comparison | `comparison`, `test` |
+| change, result, robustness | `change`/`description`, `result`, `robustness` |
+| pre-specified | `pre_specified`, `planned` (yes or no) |
+
+A subgroup row is one level and needs a factor and a level; rows group into one
+analysis by their analysis, else their factor. A meta-regression row is one term and needs a term; rows group by their analysis, else their factor, so a metafor
+`coef(summary(model))` export is one model, and the intercept is skipped. A sensitivity row is one
+analysis and needs a change; an estimate stands for its result when it gives none. A row without its estimate or
+result is saved with that value as not reported, so the checklist shows the gap. Two columns giving one field
+different values, such as `estimate` and `est`, leave that field blank, and it is not filled in from another
+column or from the request: a conflicting result stays blank beside an estimate, a conflicting interval beside a
+standard error, and a conflicting pre-specification beside the request's `pre_specified`. An analysis's ID is its
+name, as for decisions; names differing only in case are one analysis. `NA`, `NaN` and `null` are
+blank. The receipt gives each line as `saved`, `replaced`, `skipped` or `invalid` with the reason, and gives a
+saved line's missing or conflicting values as its `error`,
+and lists the columns it did not read. A line that cannot be read, lacks what its kind needs,
+repeats a level, term or analysis, or belongs to an analysis whose rows disagree on the factor,
+interaction P, comparison or pre-specification is reported and the others are saved. An analysis
+recorded before gets a new version from the file, and the earlier one stays readable; the new version keeps any
+resolution the one it replaces carried and settles every other standing entry; it replaces the standing decision, or the
+latest open proposal when one replaces that decision; one standing as
+another kind, or whose current entries disagree, is reported instead. A request body is at most
+64 KiB.
+
 ## Certainty of the evidence by outcome
 
 A certainty rating is a review decision whose subject ID is `certainty:SYNTHESIS`. It carries a

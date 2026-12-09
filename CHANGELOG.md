@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.21.0 on 8th of December, 2026
+
+- Add the subgroup analyses, meta-regressions, sensitivity analyses, funnel plots and asymmetry tests run on each synthesis, each recorded as a person's decision beside it with only the fields its kind needs. A correction keeps the original as an earlier version, and two people standing on different versions is a disagreement. An analysis can be recorded as not done, with the reason. Available through `canary investigations`, `GET /api/runs/{key}/investigations` and MCP.
+- Add `POST /api/runs/{key}/investigations/import`, `canary investigations KEY --import FILE` and the MCP tool `canary_import_investigations`: the subgroup, meta-regression or sensitivity analyses in an analysis program's CSV export, read by column name, including metafor's. Each line that cannot be read is reported with the reason and the rest are imported; an analysis imported again gets a new version.
+- Add PRISMA 13e, 13f, 20c, 20d and 21:3 to 21:5 from those analyses, one line per analysis naming its synthesis. An element is complete when no analysis leaves anything it asks for unrecorded, and analyses recorded as not done make the elements they cover inapplicable.
+- Add a row to each synthesis on the dashboard to record, change and import these analyses.
+
 ## v0.20.0 on 7th of December, 2026
 
 - Add each group's standard deviation to the study table. For a continuous outcome the session records it as reported, or calculates it from a group's standard error or confidence interval and size, with the calculation Canary re-runs. The dashboard shows it beside each group's value and size. Runs started on an earlier release keep the schema they started with.
