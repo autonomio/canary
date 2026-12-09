@@ -451,9 +451,18 @@ each group's value, standard deviation (for a continuous outcome) and denominato
 precision, and which group a larger value favours. Precision is typed by its kind: a confidence interval with its level
 and bounds, a standard deviation or standard error with its number, an interquartile range with its quartiles, a range
 with its minimum and maximum, or `other` with the precision exactly as reported, for a rarer form such as a coefficient of
-variation. An `other` always has its text, and Canary flags one without it as `other_precision_without_text`; a study
-that reports no precision has no precision at all. Each part is a value with its own passages, and
-results saved before 0.24.0 keep precision as one value as reported. A standard deviation the study gives only as a group's
+variation. An `other` always has its text, and Canary flags one without it as `other_precision_without_text`. A ± value
+whose kind the study does not say has the kind `not_reported` and keeps its number; Canary never treats it as a standard
+deviation, and a calculation that does records the assumption. A confidence interval always has its level, or the
+level's state when the study does not say it; one without either is flagged as `confidence_level_missing`. Each part is
+a value with its own passages, and results saved before 0.24.0 keep precision as one value as reported.
+
+From 0.24.0, a study characteristic, group description or size, planned variable or result value with no value has a
+state instead: `not_measured` when the study did not measure it, `measured_not_reported` when it was measured but the
+report does not give it, or `unclear`, each with its basis and any passages that show it. The export gives the state,
+basis and `paragraph_ids` in place of `value`, and a study that reports no precision gives the precision a state. Null
+means the field does not apply, such as a standard deviation for a binary outcome. Fields saved before 0.24.0 are null
+whenever no value was recorded, whatever the reason. A standard deviation the study gives only as a group's
 standard error or confidence interval is calculated from it and the group size, and Canary re-runs that calculation like
 any other. Where that protocol version defines a unit, Canary compares the
 result's unit with it, treating equivalent units such as N/mm² and MPa as the same, and lists a

@@ -4759,6 +4759,7 @@
       outcome_definition_mismatch:()=>`Result ${i.study_result_id} ${i.field.replace('_',' ')} is ${sentence(i.recorded_value) || 'not recorded'}; the protocol defines ${i.protocol_value}.`,
       unknown_result_group:()=>`Result ${i.study_result_id} names group ${i.group_id}, which its study does not record.`,
       undeclared_result_reference:()=>`Result ${i.study_result_id} ${i.field} cites ${i.reference_id}, which is not among the result's references.`,
+      confidence_level_missing:()=>`Result ${i.study_result_id} records a confidence interval without its level or a state saying the level is not reported.`,
       other_precision_without_text:()=>`Result ${i.study_result_id} records its precision as another form but gives no text for it.`,
       calculation_missing:()=>`Result ${i.study_result_id} ${i.field} is marked calculated but records no inputs or formula.`,
       calculation_not_reproduced:()=>`Result ${i.study_result_id} ${i.field} is recorded as ${i.recorded_value}; its formula gives ${i.computed_value}.`,
@@ -4842,7 +4843,7 @@
     const assessed=S.assessments[S.selected], byStudy=Object.fromEntries((assessed?.studies || []).map(x=>[x.study_id,x]));
     const studies=g.studies, summary=g.study_summary || {}, issues=(g.binding_issues || []).filter(i=>i.section==='studies');
     const sources=ids=>(Array.isArray(ids) ? ids : []).filter(id=>(g.passages || []).some(p=>p.id===id)).map((id,i)=>qaButton('data-qa-passage',id,`Source ${i+1}`)).join(' ');
-    const cell=f=>f?.value!=null && f.value!=='' ? `<p>${esc(f.value)}</p><div class="source-actions">${sources(f.paragraph_ids)}</div>` : '<span class="muted">Not reported</span>';
+    const cell=f=>f?.state ? fieldStateHtml(f,(f.paragraph_ids || []).length ? `<div class="source-actions">${sources(f.paragraph_ids)}</div>` : '') : f?.value!=null && f.value!=='' ? `<p>${esc(f.value)}</p><div class="source-actions">${sources(f.paragraph_ids)}</div>` : '<span class="muted">Not reported</span>';
     const totals=(summary.subjects || []).map(x=>`<div class="study-total"><p>${x.total==null ? `Total ${esc(x.subject)} unknown` : `${esc(fmt(x.total))} ${esc(x.subject)}`} <span class="hint">across ${esc(x.studies)} ${x.studies===1 ? 'study' : 'studies'}</span></p>${(x.reasons || []).length ? `<details data-detail="study-total-${esc(x.subject)}"><summary>Why the total is unknown (${x.reasons.length})</summary><ul>${x.reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></details>` : ''}</div>`).join('');
     const columns=[['design','Design'],['setting','Setting'],['population','Population'],['sample_size','Sample size'],['follow_up','Follow-up'],['funding','Funding']];
     const rows=studies.map(st=>{
@@ -4867,6 +4868,10 @@
     const unreadable=(assessed?.unreadable || []).length ? `<div class="study-callout" role="alert"><p>Assessments that could not be read (${assessed.unreadable.length})</p><ul>${assessed.unreadable.map(u=>`<li>Entry ${esc(u.entry_id)} · ${esc(u.subject_id)}: ${esc(u.problem)}</li>`).join('')}</ul></div>` : '';
     const orphans=(g.study_results || []).filter(x=>x.study_id!=null && !rowIds.has(x.study_id)).map(x=>studyResultButton(x.id,'')).join(' ');
     return `<details class="coverage" data-detail="study-table"><summary>Studies · ${esc(summary.studies ?? studies.length)} from ${esc(summary.reports ?? 0)} reports</summary><p class="hint">Model-recorded study identity and characteristics.</p>${totals ? `<div class="study-overview">${totals}</div>` : ''}${unassigned}${strays}${unreadable}${orphans ? `<p>Results naming an unrecorded study</p><div class="source-actions">${orphans}</div>` : ''}<div class="study-records">${rows}</div><div class="study-history">${studyEditionsHtml(g)}</div></details>`;
+  }
+  function fieldStateHtml(f,links) {
+    const words={not_measured:'Not measured',measured_not_reported:'Measured but not reported',unclear:'Unclear'};
+    return `<p class="muted">${esc(words[f.state] || 'Not reported')}</p>${f.basis ? `<p class="hint">${esc(f.basis)}</p>` : ''}${links || ''}`;
   }
   function synthesisIssueText(i) {
     return ({duplicate_synthesis_id:()=>`Synthesis ${i.synthesis_id} is recorded more than once.`,
@@ -5228,11 +5233,11 @@
     if(!r.outcome && !x) return alerts;
     const definition=(g.protocol_outcomes || []).find(o=>o.id===r.outcome?.id && o.protocol_version===r.outcome?.protocol_version);
     const copiesOf=f=>(f?.document_versions || []).length ? `<p class="hint">Read from ${f.document_versions.map(v=>`${esc(v.reference_id)} <code>${esc(String(v.text_sha256 || 'unrecorded').slice(0,12))}</code>`).join(' · ')}</p>` : '';
-    const value=(f,label)=>`<dt>${esc(label)}</dt><dd>${f?.value!=null && f.value!=='' ? `<p>${esc(f.value)}${f.origin ? ` <span class="hint">${f.origin==='calculated' ? 'Calculated' : 'Reported'}</span>` : ''}</p>${copiesOf(f)}${f.origin==='calculated' && !(f.paragraph_ids || []).length ? '' : `<div class="source-actions">${studyPassageLinks(g,r,f.paragraph_ids,label)}</div>`}${calculationHtml(g,r,f,label)}` : '<span class="muted">Not reported</span>'}</dd>`;
+    const value=(f,label)=>f?.state ? `<dt>${esc(label)}</dt><dd>${fieldStateHtml(f,(f.paragraph_ids || []).length ? `<div class="source-actions">${studyPassageLinks(g,r,f.paragraph_ids,label)}</div>` : '')}</dd>` : `<dt>${esc(label)}</dt><dd>${f?.value!=null && f.value!=='' ? `<p>${esc(f.value)}${f.origin ? ` <span class="hint">${f.origin==='calculated' ? 'Calculated' : 'Reported'}</span>` : ''}</p>${copiesOf(f)}${f.origin==='calculated' && !(f.paragraph_ids || []).length ? '' : `<div class="source-actions">${studyPassageLinks(g,r,f.paragraph_ids,label)}</div>`}${calculationHtml(g,r,f,label)}` : '<span class="muted">Not reported</span>'}</dd>`;
     const outcome=r.outcome ? `<dt>Planned outcome</dt><dd><p>${esc(definition?.name || r.outcome.name || r.outcome.id || 'Not recorded')}</p><p class="hint">${r.outcome.protocol_version ? `Protocol version ${esc(String(r.outcome.protocol_version).slice(0,12))}` : 'Protocol version not recorded'}${definition ? ` · ${['unit','time_point','effect_measure'].filter(k=>definition[k]!=null).map(k=>`${k.replace('_',' ')}: ${esc(definition[k])}`).join(' · ')}` : ' · not linked to a protocol outcome'}</p></dd>` : '';
     const groups=(x?.groups || []).map(gr=>`${value(gr.value,`${gr.group_id} value`)}${gr.standard_deviation ? value(gr.standard_deviation,`${gr.group_id} standard deviation`) : ''}${value(gr.denominator,`${gr.group_id} denominator`)}`).join('');
-    const kinds={confidence_interval:'Confidence interval',standard_deviation:'Standard deviation',standard_error:'Standard error',interquartile_range:'Interquartile range',range:'Range',other:'Other, as reported'};
-    const parts={confidence_interval:[['level','Level (%)'],['low','Lower bound'],['high','Upper bound']],interquartile_range:[['low','Lower quartile'],['high','Upper quartile']],range:[['low','Minimum'],['high','Maximum']],standard_deviation:[['number','Value']],standard_error:[['number','Value']],other:[['text','As reported']]};
+    const kinds={confidence_interval:'Confidence interval',standard_deviation:'Standard deviation',standard_error:'Standard error',interquartile_range:'Interquartile range',range:'Range',not_reported:'Kind not reported',other:'Other, as reported'};
+    const parts={confidence_interval:[['level','Level (%)'],['low','Lower bound'],['high','Upper bound']],interquartile_range:[['low','Lower quartile'],['high','Upper quartile']],range:[['low','Minimum'],['high','Maximum']],standard_deviation:[['number','Value']],standard_error:[['number','Value']],not_reported:[['number','Value (±)']],other:[['text','As reported']]};
     const typed=x?.precision && 'kind' in x.precision;
     const precision=!x ? '' : typed ? `<dt>Precision</dt><dd><p>${esc(kinds[x.precision.kind] || x.precision.kind)}</p></dd>${(parts[x.precision.kind] || []).map(([k,l])=>value(x.precision[k],`Precision ${l.toLowerCase()}`)).join('')}` : value(x.precision,'Precision');
     const bases={independent_groups:'Independent groups, unadjusted',within_participants:'The same participants: paired, crossover or repeated measures',adjusted:'Adjusted for baseline or other covariates',other:'Another comparison',not_reported:'Not reported'};

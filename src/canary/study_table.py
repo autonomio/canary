@@ -6,7 +6,10 @@ SUBJECTS = ('participants', 'specimens', 'experiments', 'datasets', 'other')
 MATCHES = ('confirmed', 'uncertain', 'disputed')
 REPORT_KINDS = ('registration', 'protocol', 'interim', 'primary', 'follow_up', 'secondary_analysis', 'other')
 CHARACTERISTICS = ('design', 'setting', 'population', 'sample_size', 'follow_up', 'funding')
-PRECISION_KINDS = ('confidence_interval', 'standard_deviation', 'standard_error', 'interquartile_range', 'range', 'other')
+PRECISION_KINDS = ('confidence_interval', 'standard_deviation', 'standard_error', 'interquartile_range', 'range',
+                   'not_reported', 'other')
+FIELD_STATES = ('not_measured', 'measured_not_reported', 'unclear')
+STATE_WORDS = {'not_measured': 'not measured', 'measured_not_reported': 'measured but not reported', 'unclear': 'unclear'}
 PRECISION_PARTS = ('level', 'low', 'high', 'number', 'text')
 
 
@@ -57,8 +60,11 @@ def issues(studies, *, references, passages, reviews, plan):
             found.extend(_cited(identifier, 'report ' + str(report.get('reference_id')), report.get('passage_ids', []),
                                 passages, [report.get('reference_id')]))
         for name, field in _fields(study):
-            if isinstance(field, dict):
+            if isinstance(field, dict) and not field_state(field):
                 found.extend(_cited(identifier, name, field.get('passage_ids', []), passages, reports))
+            elif field_state(field) and field.get('passage_ids'):
+                found.extend(issue for issue in _cited(identifier, name, field['passage_ids'], passages, reports)
+                             if issue['kind'] != 'lacks_study_passage')
         groups = Counter(g.get('id') for g in _rows(study.get('groups')))
         found.extend({'kind': 'duplicate_study_group', 'study_id': identifier, 'group_id': key}
                      for key, count in groups.items() if count > 1)
@@ -100,6 +106,11 @@ def _text(field):
     return field.get('text') if isinstance(field, dict) else None
 
 
+def field_state(field):
+    """Why a field holds no value: not_measured, measured_not_reported or unclear; None for a value, or a null field."""
+    return field.get('state') if isinstance(field, dict) and field.get('state') in FIELD_STATES else None
+
+
 def typed_precision(precision):
     """Whether a precision is typed by its kind; one saved before 0.24.0 is a single value as reported."""
     return isinstance(precision, dict) and 'kind' in precision
@@ -114,11 +125,16 @@ def _part_text(part):
 
 def describe_precision(precision):
     """A precision in words, such as 95% CI 1.2 to 3.4, or None when nothing is recorded."""
+    if field_state(precision):
+        return 'precision ' + STATE_WORDS[field_state(precision)]
     if not typed_precision(precision):
         return _part_text(precision)
     part = {name: _part_text(precision.get(name)) for name in PRECISION_PARTS}
     bounds = f"{part['low'] or 'not recorded'} to {part['high'] or 'not recorded'}"
-    words = {'confidence_interval': f"{part['level'] + '% ' if part['level'] else ''}CI {bounds}",
+    level = part['level'] + '% ' if part['level'] else ''
+    level_words = ' (level ' + STATE_WORDS[field_state(precision.get('level'))] + ')' if field_state(precision.get('level')) else ''
+    words = {'confidence_interval': f"{level}CI{level_words} {bounds}",
+             'not_reported': f"± {part['number'] or 'not recorded'} (kind not reported)",
              'interquartile_range': f'IQR {bounds}', 'range': f'range {bounds}',
              'standard_deviation': f"SD {part['number'] or 'not recorded'}",
              'standard_error': f"SE {part['number'] or 'not recorded'}"}.get(precision.get('kind'))
@@ -150,7 +166,10 @@ def _result_fields(result):
         if not isinstance(value, dict):
             continue
         calculation = value.get('calculation') if isinstance(value.get('calculation'), dict) else {}
-        if value.get('origin') != 'calculated' or value.get('passage_ids'):
+        if field_state(value):
+            if value.get('passage_ids'):
+                yield name, value
+        elif value.get('origin') != 'calculated' or value.get('passage_ids'):
             yield name, value
         for item in _rows(calculation.get('inputs')):
             yield name + ' input ' + str(item.get('name')), item
@@ -283,6 +302,8 @@ def result_issues(results, studies, *, versions, passages):
         precision = recorded.get('precision') if isinstance(recorded, dict) else None
         if typed_precision(precision) and precision.get('kind') == 'other' and not _part_text(precision.get('text')):
             found.append({'kind': 'other_precision_without_text', **owner})
+        if typed_precision(precision) and precision.get('kind') == 'confidence_interval' and precision.get('level') is None:
+            found.append({'kind': 'confidence_level_missing', **owner})
         for name, value in _values(result):
             check = calculation_check(value)
             if check is not None and value.get('calculation') is None:
@@ -328,6 +349,10 @@ def value_documents(field, owners, references):
     return document_versions([owners[pid] for pid in value_passage_ids(field) if pid in owners], references)
 
 
+def export_state(field):
+    return {'state': field['state'], 'basis': field.get('basis'), 'paragraph_ids': list(field.get('passage_ids', []))}
+
+
 def export_result(result, owners=None, references=None):
     """Name outcome passage links the way exported result fields do."""
     recorded = result.get('outcome_result')
@@ -336,6 +361,8 @@ def export_result(result, owners=None, references=None):
     def bound(field):
         if not isinstance(field, dict):
             return None
+        if field_state(field):
+            return export_state(field)
         exported = {'value': field.get('text'), 'paragraph_ids': list(field.get('passage_ids', []))}
         if owners is not None and references is not None:
             exported['document_versions'] = value_documents(field, owners, references)
@@ -467,6 +494,8 @@ def message(issue):
 def export(studies, references=None):
     """Name passage links the way exported study results do."""
     def bound(field):
+        if field_state(field):
+            return export_state(field)
         return {'value': field.get('text'), 'paragraph_ids': list(field.get('passage_ids', []))} if isinstance(field, dict) else None
     exported = []
     for study in _rows(studies):

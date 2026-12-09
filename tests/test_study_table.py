@@ -648,7 +648,7 @@ def test_precision_is_typed_by_its_kind_and_each_part_cites_its_passages():
     shape = coverage_protocol.investigation_schema()['properties']['study_results']['items']['properties']['outcome_result'][
         'anyOf'][0]['properties']['precision']['anyOf'][0]
     assert shape['properties']['kind']['enum'] == ['confidence_interval', 'standard_deviation', 'standard_error',
-                                                   'interquartile_range', 'range', 'other']
+                                                   'interquartile_range', 'range', 'not_reported', 'other']
     assert shape['required'] == ['kind', 'level', 'low', 'high', 'number', 'text']
     assert 'Type the precision by its kind' in coverage_protocol.research_prompt('Q', 'tools')
     interval = precision('confidence_interval', level=field('R1-p1') | {'text': '95'}, low=field('R1-p1') | {'text': '1.2'},
@@ -746,3 +746,79 @@ def test_an_other_precision_without_its_text_is_flagged_and_no_precision_is_left
     assert 'other_precision_without_text' in [k for k, _ in result_kinds([missing])]
     assert 'other_precision_without_text' not in [k for k, _ in result_kinds([written])]
     assert 'other_precision_without_text' not in [k for k, _ in result_kinds([absent])]
+
+
+def state(name, *passage_ids):
+    return {'state': name, 'basis': 'The report says so.', 'passage_ids': list(passage_ids)}
+
+
+def test_each_study_field_and_result_value_may_give_its_state_instead_of_a_value():
+    from canary import coverage_protocol
+    prompt = coverage_protocol.research_prompt('Q', 'tools')
+    assert 'not_measured when the study did not measure it, measured_not_reported' in prompt
+    assert 'Use null only for a field that does not apply' in prompt
+    schema = coverage_protocol.investigation_schema()
+    studies = schema['properties']['studies']['items']['properties']
+    shapes = [studies['characteristics']['properties']['funding'], studies['groups']['items']['properties']['sample_size'],
+              studies['planned_variables']['items']['properties']['value']]
+    outcome = schema['properties']['study_results']['items']['properties']['outcome_result']['anyOf'][0]['properties']
+    shapes += [outcome['estimate'], outcome['precision'], outcome['time_point'],
+               outcome['groups']['items']['properties']['denominator']]
+    for shape in shapes:
+        assert any(set(option.get('properties', {})) == {'state', 'basis', 'passage_ids'} for option in shape['anyOf'])
+    record = study(characteristics=dict(study()['characteristics'], setting=state('not_measured'),
+                                        funding=state('measured_not_reported', 'R1-p1')),
+                   groups=[{'id': 'G1', 'description': field('R1-p1'), 'sample_size': state('unclear')}],
+                   planned_variables=[{'name': 'Age', 'value': state('measured_not_reported')}])
+    assert [k for k in kinds([record]) if k[0] == 'lacks_study_passage'] == []
+    assert [k for k in kinds([study(characteristics=dict(study()['characteristics'], funding=state('unclear', 'R9-p1')))])
+            if k[0] == 'missing_study_passage'] == [('missing_study_passage', 'funding')]
+    exported = study_table.export([record])[0]
+    assert exported['characteristics']['setting'] == {'state': 'not_measured', 'basis': 'The report says so.', 'paragraph_ids': []}
+    assert exported['characteristics']['funding']['paragraph_ids'] == ['R1-p1']
+    assert exported['groups'][0]['sample_size']['state'] == 'unclear'
+    assert exported['planned_variables'][0]['value']['state'] == 'measured_not_reported'
+    stated = result(outcome_result=dict(result()['outcome_result'], estimate=state('measured_not_reported'),
+                                        precision=state('measured_not_reported')))
+    assert [k for k in result_kinds([stated]) if k[0] in ('lacks_result_passage', 'calculation_missing')] == []
+    out = study_table.export_result(stated)['outcome_result']
+    assert out['estimate'] == {'state': 'measured_not_reported', 'basis': 'The report says so.', 'paragraph_ids': []}
+    assert study_table.describe_precision(out['precision']) == 'precision measured but not reported'
+
+
+def test_a_plus_or_minus_value_of_unstated_kind_keeps_its_number_and_is_never_a_standard_deviation():
+    from canary import coverage_protocol
+    assert 'never treated as a standard deviation unless a calculation records that assumption' in \
+        coverage_protocol.research_prompt('Q', 'tools')
+    spread = precision('not_reported', number=field('R1-p1') | {'text': '2.1'})
+    record = result(outcome_result=dict(result()['outcome_result'], precision=spread))
+    assert result_kinds([record]) == []
+    assert study_table.describe_precision(spread) == '± 2.1 (kind not reported)'
+
+
+def test_a_confidence_interval_gives_its_level_or_the_level_s_state():
+    bounds = {'low': field('R1-p1') | {'text': '1'}, 'high': field('R1-p1') | {'text': '3'}}
+    unstated = precision('confidence_interval', level=state('measured_not_reported'), **bounds)
+    missing = precision('confidence_interval', **bounds)
+    flagged = lambda p: [k for k, _ in result_kinds([result(outcome_result=dict(result()['outcome_result'], precision=p))])]
+    assert 'confidence_level_missing' not in flagged(unstated)
+    assert 'confidence_level_missing' in flagged(missing)
+    assert study_table.describe_precision(unstated) == 'CI (level measured but not reported) 1 to 3'
+
+
+def test_the_dashboard_shows_a_field_s_state_with_its_basis(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    record = study(characteristics=dict(study()['characteristics'], funding=state('measured_not_reported', 'R1-p1')))
+    stated = result(outcome_result=dict(result()['outcome_result'], estimate=state('not_measured'),
+                                        precision=precision('not_reported', number=field('R1-p1') | {'text': '2.1'})))
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
+             'studies': study_table.export([record]),
+             'study_results': [dict(stated, fields={}, **study_table.export_result(stated))]}
+    run_dashboard(tmp_path, graph, r'''
+const table=studyTableHtml(graph);
+assert.match(table,/<dt>Funding<\/dt><dd><p class="muted">Measured but not reported<\/p><p class="hint">The report says so\.<\/p><div class="source-actions">/);
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/<dt>Effect estimate<\/dt><dd><p class="muted">Not measured<\/p><p class="hint">The report says so\.<\/p><\/dd>/);
+assert.match(html,/<dt>Precision<\/dt><dd><p>Kind not reported<\/p><\/dd><dt>Precision value \(±\)<\/dt><dd><p>2\.1/);
+assert.equal(studyIssueText({kind:'confidence_level_missing',study_result_id:'SR1'}),'Result SR1 records a confidence interval without its level or a state saying the level is not reported.');
+''')

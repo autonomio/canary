@@ -6,7 +6,8 @@ from pathlib import Path
 
 from .coverage_runtime import now, read, write
 from .research_spec import digest
-from .study_table import CHARACTERISTICS, PRECISION_PARTS, _rows, _values, document_versions, typed_precision, value_documents
+from .study_table import (CHARACTERISTICS, PRECISION_PARTS, _rows, _values, document_versions, field_state, typed_precision,
+                          value_documents)
 
 FILE = 'study-table-editions.json'
 
@@ -18,6 +19,8 @@ def _cited(record, keys):
 def _value(field, owners, references):
     if not isinstance(field, dict):
         return None
+    if field_state(field):
+        return {'state': field['state'], 'basis': field.get('basis'), 'passages': list(field.get('passage_ids', []))}
     calculation = field.get('calculation') if isinstance(field.get('calculation'), dict) else None
     return {'text': field.get('text'), 'origin': field.get('origin'),
             'calculation': {'formula': calculation.get('formula'), 'assumptions': calculation.get('assumptions', []),
