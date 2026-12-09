@@ -535,7 +535,8 @@ class Supervisor:
         return self.execution.interrupt_correction(key, body['round'])
 
     def _can_execute(self, key):
-        if self.rechecks.running(key):
+        if self.rechecks.running(key) or any(drafts.running(key) for drafts in (self.drafts, self.proposals,
+                                                                                 self.assessment_drafts)):
             return True
         with self.lock:
             row = runs.get(key, self.registry)

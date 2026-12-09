@@ -258,6 +258,11 @@ class Drafts:
                 raise
         return dict(receipt)
 
+    def running(self, identifier: str) -> bool:
+        """Whether a session of this kind is running under this id, which is the key its model session runs under."""
+        with self.lock:
+            return identifier in self.active
+
     def pending(self, key: str) -> list[dict]:
         """The receipts of this run's sessions still running."""
         with self.lock:

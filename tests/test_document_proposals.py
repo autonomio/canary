@@ -193,6 +193,7 @@ const unseen=proposalHtml({...proposal,evidence:['manuscript-0123456789abcdef-p0
 assert.match(unseen,/data-proposal="accept" data-element="7:2" data-entry="e1" disabled>/);
 assert.match(unseen,/role="alert">Cites manuscript-0123456789abcdef-p0001, whose document cannot be read now/);
 assert.match(authorDocumentsHtml(checklistAuthor.documents),/data-propose-document="protocol-0123456789abcdef"/);
+assert.match(authorDocumentsHtml(checklistAuthor.documents),/<span class="checklist-document-name"><strong>Protocol<\/strong> · p&lt;1&gt;\.md · 1 passage · <code class="checklist-document-hash" title="SHA-256 f{64}">f{12}<\/code><\/span><button/);
 checklistAuthor.questions={edition:'e0',shared:[],groups:[{title:'Searches',elements:[]}]};
 const q={element:'7:2',title:'Search limits',requirement:'Limits',judgements:['reported','partial'],answers:[proposal]};
 assert.equal(elementStep(q).replaces,'e1');
