@@ -313,3 +313,19 @@ def test_a_study_recorded_before_registrations_keeps_its_edition_unchanged(tmp_p
     assert second['changes'][0]['fields'] == ['registrations']
     assert second['studies']['S1']['registrations'] == [{'registry': 'nct', 'registry_name': None, 'number': 'NCT01234567',
                                                          'passages': ['R1-p1']}]
+
+
+def test_shared_counts_are_part_of_the_edition_only_when_recorded(tmp_path):
+    link = {'study_id': 'S2', 'shares': 'specimens', 'status': 'confirmed', 'basis': 'Same lab.', 'passage_ids': []}
+    study = {'id': 'S1', 'citation': 'Rivera 2020', 'subject': 'specimens', 'subject_count': 40,
+             'reports': [{'reference_id': 'R1', 'status': 'confirmed', 'basis': 'Same specimens.', 'passage_ids': []}],
+             'characteristics': {}, 'groups': [], 'planned_variables': [], 'shared_with': [link]}
+    study_editions.record(tmp_path, dict(investigation(), studies=[study]), REFERENCES, {'R1-p1': 'R1'})
+    assert 'outcomes' not in study_editions.history(tmp_path)[0]['studies']['S1']['shared with S2 (specimens)']
+    counted = dict(link, outcomes=[{'outcome': 'Pain', 'shared': 12, 'size': 40, 'other_size': None, 'basis': 'Table 2.',
+                                    'passage_ids': ['R1-p1']}])
+    study_editions.record(tmp_path, dict(investigation(), studies=[dict(study, shared_with=[counted])]), REFERENCES, {'R1-p1': 'R1'})
+    second = study_editions.history(tmp_path)[1]
+    assert second['changes'][0]['fields'] == ['shared with S2 (specimens)']
+    assert second['studies']['S1']['shared with S2 (specimens)']['outcomes'] == [
+        {'outcome': 'Pain', 'shared': 12, 'size': 40, 'other_size': None, 'basis': 'Table 2.', 'passages': ['R1-p1']}]

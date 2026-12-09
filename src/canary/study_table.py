@@ -16,6 +16,7 @@ REGISTRY_NUMBERS = {
     'drks': r'DRKS[0-9]{8}', 'ctri': r'CTRI/[0-9]{4}/[0-9]{2,3}/[0-9]{6}', 'jrct': r'jRCT[0-9s][0-9]{9}',
     'umin': r'UMIN[0-9]{9}', 'pactr': r'PACTR[0-9]{15}', 'irct': r'IRCT[0-9]+N[0-9]+', 'prospero': r'CRD[0-9]{11}'}
 REGISTRIES = (*REGISTRY_NUMBERS, 'other')
+SHARED_COUNTS = ('shared', 'size', 'other_size')
 STATE_WORDS = {'not_measured': 'not measured', 'measured_not_reported': 'measured but not reported', 'unclear': 'unclear'}
 PRECISION_PARTS = ('level', 'low', 'high', 'number', 'text')
 
@@ -96,6 +97,30 @@ def issues(studies, *, references, passages, reviews, plan):
             if shared == identifier or shared not in counts:
                 found.append({'kind': 'unknown_shared_study', 'study_id': identifier, 'shared_study_id': shared})
             found.extend(_cited(identifier, 'shared with ' + str(shared), link.get('passage_ids', []), passages, None))
+            place = {'study_id': identifier, 'shared_study_id': shared}
+            outcomes = _rows(link.get('outcomes'))
+            found.extend({'kind': 'duplicate_shared_outcome', **place, 'outcome': name}
+                         for name, count in Counter(o.get('outcome') for o in outcomes).items() if count > 1)
+            for entry in outcomes:
+                numbers = [entry.get(k) for k in SHARED_COUNTS]
+                if any(n is not None for n in numbers):
+                    found.extend(_cited(identifier, f"shared with {shared} for {entry.get('outcome')}",
+                                        entry.get('passage_ids', []), passages, None))
+                if type(entry.get('shared')) is int and any(type(entry.get(k)) is int and entry['shared'] > entry[k]
+                                                             for k in ('size', 'other_size')):
+                    found.append({'kind': 'shared_count_exceeds_size', **place, 'outcome': entry.get('outcome'),
+                                  **{k: entry.get(k) for k in SHARED_COUNTS}})
+    counted = {}
+    for study in studies:
+        for link in _rows(study.get('shared_with')):
+            for entry in _rows(link.get('outcomes')):
+                pair = (study.get('id'), link.get('study_id'))
+                key = (*sorted(pair, key=str), entry.get('outcome'))
+                sizes = (entry.get('size'), entry.get('other_size'))
+                own = sizes if pair[0] == key[0] else sizes[::-1]
+                counted.setdefault(key, set()).add((entry.get('shared'), *own))
+    found.extend({'kind': 'shared_counts_disagree', 'study_ids': [first, second], 'outcome': outcome}
+                 for (first, second, outcome), seen in counted.items() if len(seen) > 1)
     registered = {}
     for study in studies:
         for entry in _rows(study.get('registrations')):
@@ -459,6 +484,8 @@ def passage_ids(studies):
             yield from entry.get('passage_ids', [])
         for link in _rows(study.get('shared_with')):
             yield from link.get('passage_ids', [])
+            for entry in _rows(link.get('outcomes')):
+                yield from entry.get('passage_ids', [])
         for _, field in _fields(study):
             if isinstance(field, dict):
                 yield from field.get('passage_ids', [])

@@ -889,3 +889,55 @@ assert.equal(studyIssueText({kind:'registration_in_two_studies',registry:'nct',n
 def test_registration_passages_are_kept_with_the_study_table():
     record = study(registrations=[registration('nct', 'NCT01234567', 'R3-p1')])
     assert 'R3-p1' in set(study_table.passage_ids([record]))
+
+
+def sharing(other, *outcomes, passage='R1-p1'):
+    return {'study_id': other, 'shares': 'participants', 'status': 'confirmed', 'basis': 'Same cohort.',
+            'passage_ids': [passage], 'outcomes': [dict(zip(('outcome', 'shared', 'size', 'other_size'), o),
+                                                        basis='Table 2.', passage_ids=[passage]) for o in outcomes]}
+
+
+def pair(first, second):
+    return [study(shared_with=[first]), study(id='S2', reports=study()['reports'][:1], shared_with=[second] if second else [])]
+
+
+def shared_kinds(studies):
+    return [(i['kind'], i.get('outcome')) for i in study_table.issues(studies, references=REFERENCES, passages=PASSAGES,
+                                                                      reviews=REVIEWS, plan=PLAN)
+            if i['kind'] in ('duplicate_shared_outcome', 'shared_count_exceeds_size', 'shared_counts_disagree',
+                             'lacks_study_passage')]
+
+
+def test_each_shared_link_gives_the_shared_count_and_both_sizes_for_each_outcome():
+    from canary import coverage_protocol
+    assert 'how many subjects count in both studies\' results for it (shared)' in coverage_protocol.research_prompt('Q', 'tools')
+    shape = coverage_protocol.investigation_schema()['properties']['studies']['items']['properties']['shared_with']
+    assert set(shape['items']['properties']['outcomes']['items']['properties']) == {
+        'outcome', 'shared', 'size', 'other_size', 'basis', 'passage_ids'}
+    agreed = pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 12, 30, 40)))
+    assert shared_kinds(agreed) == []
+    assert shared_kinds(pair(sharing('S2', ('Pain', None, 40, None)), None)) == []
+    assert 'R1-p1' in set(study_table.passage_ids(agreed))
+
+
+def test_shared_counts_that_cannot_hold_or_disagree_are_flagged():
+    assert shared_kinds(pair(sharing('S2', ('Pain', 45, 40, 50)), None)) == [('shared_count_exceeds_size', 'Pain')]
+    assert shared_kinds(pair(sharing('S2', ('Pain', 12, 40, 30), ('Pain', 12, 40, 30)), None)) == [
+        ('duplicate_shared_outcome', 'Pain')]
+    assert shared_kinds(pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 10, 30, 40)))) == [
+        ('shared_counts_disagree', 'Pain')]
+    unsourced = sharing('S2', ('Pain', 12, 40, 30))
+    unsourced['outcomes'][0]['passage_ids'] = []
+    assert shared_kinds(pair(unsourced, None)) == [('lacks_study_passage', None)]
+
+
+def test_the_dashboard_shows_shared_counts_and_sizes(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    studies = pair(sharing('S2', ('Pain', 12, 40, None)), None)
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'binding_issues': [],
+             'studies': study_table.export(studies), 'study_summary': study_table.summary(studies)}
+    run_dashboard(tmp_path, graph, r'''
+const html=studyTableHtml(graph);
+assert.match(html,/<p>Pain: 12 shared · 40 in S1 · not reported in S2<\/p><p class="hint">Table 2\.<\/p>/);
+assert.equal(studyIssueText({kind:'shared_count_exceeds_size',study_id:'S1',shared_study_id:'S2',outcome:'Pain',shared:45,size:40,other_size:50}),'Study S1 shares 45 subjects with study S2 for Pain, more than its own 40.');
+''')

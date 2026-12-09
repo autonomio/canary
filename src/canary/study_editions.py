@@ -81,7 +81,10 @@ def _study(study, owners, references):
                               for g in groups if g.get('id') in repeated),
                             *((f"variable {v.get('name')}", _value(v.get('value'), owners, references))
                               for v in _rows(study.get('planned_variables'))),
-                            *((f"shared with {link.get('study_id')} ({link.get('shares')})", _cited(link, ('shares', 'status', 'basis')))
+                            *((f"shared with {link.get('study_id')} ({link.get('shares')})",
+                               dict(_cited(link, ('shares', 'status', 'basis')),
+                                    **({'outcomes': [_cited(o, ('outcome', 'shared', 'size', 'other_size', 'basis'))
+                                                     for o in _rows(link.get('outcomes'))]} if 'outcomes' in link else {})))
                               for link in _rows(study.get('shared_with')))]))
     return record
 

@@ -4748,6 +4748,9 @@
       registration_number_format:()=>`Study ${i.study_id} records ${i.registry==='other' ? 'a registration' : `a ${String(i.registry).toUpperCase()} registration`} “${i.number ?? ''}” that does not fit its registry's format.`,
       registry_not_named:()=>`Study ${i.study_id} records registration “${i.number ?? ''}” in another registry without naming it.`,
       registration_in_two_studies:()=>`Registration ${i.number} (${i.registry}) is recorded for studies ${(i.study_ids || []).join(', ')}; they may be one study.`,
+      duplicate_shared_outcome:()=>`Study ${i.study_id} records the subjects it shares with study ${i.shared_study_id} for ${i.outcome} more than once.`,
+      shared_count_exceeds_size:()=>`Study ${i.study_id} shares ${i.shared} subjects with study ${i.shared_study_id} for ${i.outcome}, more than ${i.shared > i.size ? `its own ${i.size}` : `the other study's ${i.other_size}`}.`,
+      shared_counts_disagree:()=>`Studies ${(i.study_ids || []).join(' and ')} give different shared counts or sizes for ${i.outcome}.`,
       duplicate_shared_link:()=>`Study ${i.study_id} records sharing ${i.shares} with study ${i.shared_study_id} more than once.`,
       missing_planned_variable:()=>`Planned variable ${i.variable} is not recorded.`,
       unknown_shared_study:()=>`Shared study ${i.shared_study_id} is not recorded.`,
@@ -4857,7 +4860,8 @@
       const registrations=(st.registrations || []).map(x=>`<p>${esc(x.number)} <span class="hint">${esc(registry(x))}</span>${x.number_fits===false ? ` <span role="alert">does not fit the registry's format</span>` : ''}</p><div class="source-actions">${sources(x.paragraph_ids)}</div>`).join('') || '<span class="muted">None recorded</span>';
       const groups=(st.groups || []).map(x=>`<p>${esc(x.id)}</p>${x.description ? cell(x.description) : ''}${x.sample_size ? `<p class="hint">Sample size</p>${cell(x.sample_size)}` : ''}`).join('') || '<span class="muted">None recorded</span>';
       const variables=(st.planned_variables || []).map(v=>`<p>${esc(v.name)}</p>${cell(v.value)}`).join('') || '<span class="muted">None planned</span>';
-      const shared=(st.shared_with || []).map(x=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}</div>`).join('') || '<span class="muted">None recorded</span>';
+      const count=n=>Number.isInteger(n) ? esc(fmt(n)) : 'not reported';
+      const shared=(st.shared_with || []).map(x=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}</div>${(x.outcomes || []).map(o=>`<p>${esc(o.outcome)}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}<div class="source-actions">${sources(o.passage_ids)}</div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
       const replaced=new Set((reading?.status_replaces || []).map(i=>JSON.stringify(i)));
       const flagged=issues.filter(i=>i.study_id===st.id && !replaced.has(JSON.stringify(i))), alerts=flagged.map(i=>`<p role="alert">${esc(studyIssueText(i))}</p>`).join('');
       const linked=(g.study_results || []).filter(x=>x.study_id===st.id), results=linked.map(x=>studyResultButton(x.id,'')).join(' ') || '<span class="muted">None recorded</span>';

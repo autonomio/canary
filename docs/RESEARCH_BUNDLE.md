@@ -415,7 +415,11 @@ A study is the group of participants, specimens, experiments or datasets behind 
 reports. Registrations, interim reports and follow-ups of the same study are listed together.
 Each report shows whether its match to the study is confirmed, uncertain or disputed, with the
 basis and passages for that match. Subjects shared by separate studies are recorded in
-`shared_with` and leave the study identity unchanged.
+`shared_with` and leave the study identity unchanged. From 0.24.0 each link lists, for each outcome both studies
+report with shared subjects, how many subjects are shared and how many count in each study's result for that outcome,
+with null for a number the reports do not give. A shared count larger than either size is flagged as
+`shared_count_exceeds_size`, and two records of one pair that give different numbers for an outcome as
+`shared_counts_disagree`.
 
 From 0.24.0 each study lists its `registrations`: each registration number the reports give, with its registry, such
 as `nct` or `isrctn` (or `other` with the registry's name), and the passages that show it. Canary checks each number
