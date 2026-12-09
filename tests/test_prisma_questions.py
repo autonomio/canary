@@ -365,7 +365,7 @@ assert.match(shown,/<li value="8" data-element="8:8">/);
 assert.match(shown,/data-answer-element="8:3" data-use-prefill>Use this answer/);
 assert.match(shown,/data-answer-element="8:3" data-not-used>Didn’t apply/);
 assert.match(shown,/Shares a question with 9:4/);
-assert.match(shown,/<span class="checklist-supplier" data-supplier="proposal">Software proposal<\/span> Canary \(software\) · Didn’t apply · No person has decided this\./);
+assert.match(shown,/<span class="checklist-supplier" data-supplier="proposal">Software proposal<\/span> Canary \(software\) · Didn’t apply · Proposed, not checked\. It counts once you accept it\./);
 assert.match(shown,/2 of the 3 elements only an author can answer have no author answer yet\./);
 assert.match(shown,/id="checklist-person-name" autocomplete="name" value="A\. Lee"/);
 assert.match(shown,/data-guided-start>Answer the gaps/);

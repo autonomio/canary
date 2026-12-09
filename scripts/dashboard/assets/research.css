@@ -831,6 +831,15 @@ th, td { padding: 8px; }
 .discussion-limit textarea { min-height: 64px; }
 .discussion-limit select { min-height: 32px; }
 
+.checklist-documents { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.checklist-documents h3 { margin: 0 0 4px; font-size: .95rem; color: var(--strong); }
+.checklist-document-list { margin: 8px 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.checklist-document-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.checklist-document-upload { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 8px; }
+.checklist-document-upload .field { margin: 0; min-width: 0; }
+.checklist-proposal { margin: 10px 0; padding: 10px 14px; border: 1px dashed var(--line); border-radius: 6px; }
+.checklist-proposal .checklist-passage { margin: 0 0 4px; white-space: pre-wrap; }
+.checklist-quote { margin: 8px 0 2px; padding: 4px 0 4px 12px; border-left: 3px solid var(--line); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .investigation + .investigation { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .investigation p { margin: 0 0 4px; }
 .investigation-scroll { overflow-x: auto; max-width: 100%; }

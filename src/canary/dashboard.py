@@ -115,6 +115,9 @@ class Supervisor:
         from .discussion_draft import Drafts
         self.rechecks = Rechecks(self.root, self.execution)
         self.drafts = Drafts(self.root, self.execution)
+        from . import document_proposals
+        self.proposals = Drafts(self.root, self.execution, 'document-proposals', document_proposals.propose,
+                                document_proposals.PROMPT_REFERENCE, document_proposals.FIELDS)
 
     def footprint(self, *, refresh=False):
         from . import footprint
@@ -1768,6 +1771,62 @@ class Handler(BaseHTTPRequestHandler):
             return workspace, store, view, rated, edition
         self._send(202, self.supervisor.drafts.start(key, read))
 
+    def _documents(self, path: str, body: dict | None = None) -> None:
+        from . import author_documents
+        parts = path.split('/')
+        key = unquote(parts[3])
+        if not runs.get(key, self.supervisor.registry):
+            self._send(404, {'error': 'Unknown research run', 'code': 'unknown_run'})
+            return
+        try:
+            self._document_route(key, parts, body)
+        except author_documents.Unreadable as error:
+            self._send(500, {'error': str(error), 'code': 'unreadable_document'})
+
+    def _document_route(self, key: str, parts: list[str], body: dict | None) -> None:
+        from . import author_documents
+        if len(parts) >= 7:
+            self._document_proposals(key, parts, body)
+        elif body is not None:
+            self._send(201, author_documents.upload(self.supervisor.root, key, body))
+        elif len(parts) == 6:
+            try:
+                self._send(200, author_documents.read(self.supervisor.root, key, parts[5]))
+            except KeyError:
+                self._send(404, {'error': 'Unknown author document', 'code': 'unknown_document'})
+        else:
+            self._send(200, {'key': key, **author_documents.listed(self.supervisor.root, key)},
+                       headers={'Cache-Control': 'no-store'})
+
+    def _document_proposals(self, key: str, parts: list[str], body: dict | None) -> None:
+        from . import author_documents
+        if body is None:
+            try:
+                receipt = self.supervisor.proposals.receipt(key, parts[7])
+                if receipt['document'] != parts[5]:
+                    raise KeyError(parts[7])
+                self._send(200, receipt, headers={'Cache-Control': 'no-store'})
+            except KeyError:
+                self._send(404, {'error': 'Unknown document proposal', 'code': 'unknown_proposal'})
+            return
+        if body:
+            raise ValueError('Proposals use the stored document and the record as they stand; expected an empty object')
+        row = runs.get(key, self.supervisor.registry)
+        try:
+            author_documents.read(self.supervisor.root, key, parts[5])
+        except KeyError:
+            self._send(404, {'error': 'Unknown author document', 'code': 'unknown_document'})
+            return
+        if not row.get('bundle') or not Path(row['bundle']).is_dir() or bundle_store.read(Path(row['bundle']))['state'] != 'finished':
+            self._send(409, {'error': 'Answers are proposed for a run with a finished, saved review', 'code': 'proposals_unavailable'})
+            return
+        workspace, store = self._decision_paths(row)
+
+        def read():
+            document = author_documents.read(self.supervisor.root, key, parts[5])
+            return workspace, store, document, review_history.edition(workspace, store=store)
+        self._send(202, self.supervisor.proposals.start(key, read, document=parts[5]))
+
     def _submit_review_decision(self, path: str) -> None:
         if 'Content-Length' not in self.headers or self.headers.get('Transfer-Encoding'):
             self._send(411, {'error': 'Send the JSON byte count in Content-Length', 'code': 'length_required'})
@@ -2013,6 +2072,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, result)
             elif re.fullmatch(r"/api/runs/[^/]+/discussion/drafts/[^/]+", parsed.path):
                 self._discussion_draft(parsed.path)
+            elif re.fullmatch(r"/api/runs/[^/]+/documents(/[^/]+(/proposals/[^/]+)?)?", parsed.path):
+                self._documents(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/(assessments|certainty|missing-results|investigations)", parsed.path):
                 self._assessments(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/review-decisions", parsed.path):
@@ -2059,7 +2120,9 @@ class Handler(BaseHTTPRequestHandler):
                         path = Path(directory) / 'research-bundle.zip'
                         workspace, store = self._decision_paths(row)
                         try:
-                            bundle_store.archive(workspace, path, review_store=store)
+                            from . import author_documents
+                            bundle_store.archive(workspace, path, review_store=store, include=lambda output:
+                                                 author_documents.archive(self.supervisor.root, key, output))
                         except OSError:
                             self._send(500, {'error': 'Could not create the research archive',
                                              'code': 'archive_storage_error'})
@@ -2172,6 +2235,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200 if body.get('command') == 'inspect' else 201, self.supervisor.start_action(body))
             elif re.fullmatch(r'/api/runs/[^/]+/discussion/drafts', parsed.path):
                 self._discussion_draft(parsed.path, body)
+            elif re.fullmatch(r'/api/runs/[^/]+/documents(/[^/]+/proposals)?', parsed.path):
+                if int(self.headers.get('Content-Length') or 0) > MAX_BODY:
+                    self._send(413, {'error': 'A document sent as text is limited to 64 KiB; upload a larger file to '
+                                              '/api/inputs and send its input_id', 'code': 'document_too_large',
+                                     'limit_bytes': MAX_BODY})
+                    return
+                self._documents(parsed.path, body)
             elif parsed.path == '/api/footprint/refresh':
                 if body: raise ValueError('Footprint refresh uses the configured server roots; expected an empty object')
                 self._send(200,self.supervisor.footprint(refresh=True))
@@ -2192,8 +2262,10 @@ class Handler(BaseHTTPRequestHandler):
                 store = self._decision_paths(existing)[1] if existing else self.supervisor.root / 'review-decisions'
                 if store is not None:
                     review_history.import_history(path, store)
-                self._send(200 if existing else 201, existing or runs.adopt_bundle(
-                    path, body.get('name',''), body.get('brief',''), self.supervisor.registry))
+                from . import author_documents
+                row = existing or runs.adopt_bundle(path, body.get('name',''), body.get('brief',''), self.supervisor.registry)
+                skipped = author_documents.restore(path, self.supervisor.root, row['key'])
+                self._send(200 if existing else 201, dict(row, documents_not_kept=skipped) if skipped else row)
             elif parsed.path == "/api/runs/compile" or (parsed.path == "/api/runs" and ('yaml' in body or 'spec' in body)):
                 if self.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
                     self._send(415, {'error': 'Expected application/json', 'code': 'invalid_request'})

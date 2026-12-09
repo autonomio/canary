@@ -35,7 +35,7 @@ INTERFACES = ('dashboard', 'cli', 'mcp')
 Label = Literal['Author', 'Canary record', 'Software proposal']
 
 
-class Answer(TypedDict):
+class _Answer(TypedDict):
     label: Label
     text: str
     evidence: list[str]
@@ -44,6 +44,10 @@ class Answer(TypedDict):
     by: str | None
     recorded_at: str | None
     interface: str | None
+
+
+class Answer(_Answer, total=False):
+    proposed_by: dict
 
 
 class Prefill(TypedDict):
@@ -115,12 +119,14 @@ def _named(decision: dict) -> str | None:
     return f"{person['name']}, {person.get('role')}" if person.get('kind') == 'person' else f"{person['name']} (software)"
 
 
-def _proposals(entries: list[dict]) -> dict[str, list[Answer]]:
+def _proposals(entries: list[dict], *, answered_too: bool = False) -> dict[str, list[Answer]]:
+    """The open software proposals by element, leaving out elements an author has answered unless `answered_too`."""
     from .methods import _history, _superseded
     by_subject, replaced, proposals = _history(entries)
+    answered = set() if answered_too else set(prisma._declarations(entries))
     found: dict[str, list[Answer]] = {}
     for subject, rows in by_subject.items():
-        if not subject.startswith('prisma:'):
+        if not subject.startswith('prisma:') or subject.removeprefix('prisma:') in answered:
             continue
         for row in rows:
             decision = row['decision']
@@ -130,8 +136,20 @@ def _proposals(entries: list[dict]) -> dict[str, list[Answer]]:
             found.setdefault(subject.removeprefix('prisma:'), []).append(Answer(
                 label='Software proposal', text=decision['reason'], evidence=list(decision['evidence']),
                 judgement=decision['judgement'], entry=row['id'], by=_named(decision), recorded_at=row.get('recorded_at'),
-                interface=row.get('interface')))
+                interface=row.get('interface'), proposed_by=decision['proposed_by']))
     return found
+
+
+def unanswered(entries: list[dict]) -> list[str]:
+    """The elements only an author answers that have neither an author's answer nor an open software proposal."""
+    answered = set(prisma._declarations(entries)) | set(_proposals(entries))
+    return [element for element in ELEMENTS if element not in answered]
+
+
+def requirement(element: str) -> str:
+    """What the published checklist asks of an element."""
+    item, number = _split(element)
+    return next(row for row in prisma.catalogue()['items'] if row['id'] == item)['elements'][number - 1]
 
 
 def _texts(value: object) -> list[str]:
@@ -286,15 +304,33 @@ def _replaces(answer: dict) -> str | None:
     return replaces
 
 
-def _element_answer(answer: dict, person: dict, batch: 'review_history.Batch') -> list[str]:
+def _element_answer(answer: dict, person: dict, batch: 'review_history.Batch', entries: list[dict]) -> list[str]:
+    """One element's answer. It replaces the element's open software proposal when it names no entry, and keeps that
+    proposal's proposer."""
     element = _element(answer.get('element'))
     judgement = answer.get('judgement')
     if judgement not in judgements(element):
         raise ValueError(f"Element {element} takes the judgement {' or '.join(judgements(element))}")
-    replaces = _replaces(answer)
+    replaces = _replaces(answer) or _open_proposal(entries, element)
     found = decision(element, judgement, _text(answer.get('text'), 'the answer text'), _evidence(answer), person,
                      correction=replaces is not None)
-    return [batch.record(found, replaces=replaces)]
+    return [batch.record(_deciding(found, entries, replaces), replaces=replaces)]
+
+
+def _open_proposal(entries: list[dict], element: str) -> str | None:
+    """The latest open software proposal for an element, which an author's answer that names nothing replaces."""
+    open_proposals = _proposals(entries, answered_too=True).get(element) or []
+    return open_proposals[-1]['entry'] if open_proposals else None
+
+
+def _deciding(found: dict, entries: list[dict], replaces: str | None) -> dict:
+    """An answer that replaces a software proposal keeps its proposer, and is accepted when it keeps the proposal's
+    judgement, text and evidence, or modified otherwise."""
+    proposal = next((row['decision'] for row in entries if row['id'] == replaces), {})
+    if proposal.get('status') != 'proposed' or (proposal.get('proposed_by') or {}).get('kind') != 'software':
+        return found
+    same = all(found[k] == proposal.get(k) for k in ('judgement', 'reason', 'evidence'))
+    return dict(found, proposed_by=proposal['proposed_by'], status='accepted' if same else 'modified')
 
 
 def _derived(entries: list[dict], shared: str) -> dict[str, str]:
@@ -333,8 +369,10 @@ def _shared_answer(answer: dict, person: dict, batch: 'review_history.Batch', en
                  'evidence': evidence, 'proposed_by': None, 'decided_by': person, 'checked_by': None}
     with batch.together():
         shared = batch.record(statement, replaces=replaces)
-        return [shared, *(batch.record(decision(element, judgement, text, [shared, *evidence], person,
-                                                correction=element in derived), replaces=derived.get(element))
+        replacing = {element: derived.get(element) or _open_proposal(entries, element) for element in members}
+        return [shared, *(batch.record(_deciding(decision(element, judgement, text, [shared, *evidence], person,
+                                                          correction=replacing[element] is not None),
+                                                 entries, replacing[element]), replaces=replacing[element])
                           for element in members)]
 
 
@@ -364,7 +402,7 @@ def record(workspace: str | Path, body: object, *, store: Path | None = None) ->
                         ('element' in shape) == ('question' in shape):
                     raise ValueError('Expected an answer to one element or one shared question, with a judgement, text '
                                      'and optional evidence and replaces')
-                saved = (_element_answer(shape, person, batch) if 'element' in shape
+                saved = (_element_answer(shape, person, batch, entries) if 'element' in shape
                          else _shared_answer(shape, person, batch, entries))
             except review_history.ReviewStorageError:
                 raise

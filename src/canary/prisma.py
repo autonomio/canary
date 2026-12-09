@@ -348,9 +348,10 @@ def _declarations(entries: list[dict]) -> dict[str, list[tuple[str, Passage]]]:
             continue
         if not d['reason'].strip() or not any(str(e).strip() for e in d['evidence']):
             continue
-        person = d['decided_by']
+        person, software = d['decided_by'], d.get('proposed_by') or {}
+        proposed = f"; proposed by {software.get('name')} ({software.get('model_version')})" if software.get('kind') == 'software' else ''
         passage = Passage(text=d['reason'], evidence=[entry['id'], *d['evidence']], supplier='author',
-                          by=f"{person.get('name')}, {person.get('role')}", interface=entry.get('interface') or 'not_recorded')
+                          by=f"{person.get('name')}, {person.get('role')}{proposed}", interface=entry.get('interface') or 'not_recorded')
         declarations.setdefault(subject.removeprefix('prisma:'), []).append((d['judgement'], passage))
     return declarations
 

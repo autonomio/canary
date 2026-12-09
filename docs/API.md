@@ -687,6 +687,61 @@ example, a review of polymer specimens has no human participants. A blank
 field leaves the element missing. Correct an earlier declaration with
 `replaces`; competing declarations stay visible until resolved.
 
+#### Author documents
+
+Many author answers are already written in a review's protocol, its registration record or a manuscript.
+`POST /api/runs/{key}/documents` stores one for a run: send its `kind` (`protocol`, `registration` or
+`manuscript`), its `file_name`, and either the `input_id` of a file uploaded to `/api/inputs` or the `text`
+of a text or markdown file, in a body of at most 64 KiB (a larger body is refused with 413). A PDF is read for its text; any other file must be UTF-8 text or markdown. A document of up to 20 MiB is kept with its SHA-256 under the ID `KIND-` and the first
+16 characters of that hash, so the same file uploaded again is the same document, and its text is split into
+passages at blank lines, each with an ID such as `protocol-…-p0003` and its PDF page; a PDF's page markers give each
+passage its page and are not passages themselves. A PDF with no text,
+such as a scan, is refused as needing its text recognised, a PDF that cannot be parsed as unreadable, and a
+text file with no words as having no text. `GET /api/runs/{key}/documents` lists a run's documents, with any whose
+stored record cannot be read, or no longer matches the size and SHA-256 of its original bytes, under `unreadable` with the
+reason; reading or proposing from such a document returns 500
+with the code `unreadable_document`, and uploading the same file again rebuilds it. The research archive from
+`GET /api/runs/{key}/bundle/archive` carries each readable document under `author-documents/ID/`, as its original
+bytes and its record, so the passages an answer cites travel with it. Importing the unpacked archive through
+`POST /api/runs/import` keeps each document whose bytes match its ID and whose record, passages included, is what
+those bytes give, and names any other under
+`documents_not_kept`.
+`GET /api/runs/{key}/documents/{document_id}` returns one with its passages under `text`. From the CLI,
+`canary documents KEY` lists them, `canary documents KEY --upload FILE --kind KIND` uploads one and
+`--read DOCUMENT_ID` reads one; the MCP tools are `canary_author_documents`, `canary_author_document` and
+`canary_upload_author_document`, which sends the text.
+
+`POST /api/runs/{key}/documents/{document_id}/proposals` (MCP `canary_propose_document_answers`; CLI
+`canary documents KEY --propose DOCUMENT_ID`, which waits) asks Canary to propose answers from one stored
+document to the elements only an author answers that have neither an author's answer nor an open proposal; the run's
+review must be finished, or the request is refused with 409.
+It runs a model session that reads only the document's passages and those elements, and returns a receipt at
+once; read it with `GET /api/runs/{key}/documents/{document_id}/proposals/{proposal_id}` (MCP
+`canary_document_proposals`): `status` is `pending`, `complete`, `failed` or `interrupted`, `document` is the
+document it reads, and any other document ID in the path returns 404; `edition` is the edition it drew on,
+`entries` the proposals it recorded, `left_out` why each other answer in the reply was not proposed, and `note` why
+there are none, including when everything the document
+answers was answered or proposed while the session ran. Each answer is a
+`prisma:ITEM:N` decision with status `proposed`, its judgement, its text as the reason and the passages it
+rests on as evidence, proposed by software Canary with its model and a prompt reference, never the prompt
+text. An answer without the answer's shape, or one that names an element not offered or already answered in the reply, a judgement the element does
+not take, no text, or a passage that is not in the document is left out with its reason, and the session is asked
+once to correct every such answer; the others are proposed. A reply none of whose answers can be proposed fails. An
+element a person answers, or another session proposes, meanwhile is left out and named under `left_out`. In the
+checklist, an accepted or edited proposal's answer names the person and the software that proposed it. A proposal
+answers nothing until a person decides it: accept it by recording the same decision as `accepted` by that
+person with `replaces` naming the proposal, edit it as `modified`, or reject it as `rejected`. Once an element has an
+author's answer, its open proposals are no longer offered. An author's answer that names no entry, from any client and
+including a shared question's answer for each of its elements, replaces the element's open proposal; each keeps the proposal's
+`proposed_by`, which the questions list gives with every software proposal. A rejected
+proposal stays in the history and leaves its element unanswered. Through `POST /api/runs/{key}/prisma/answers`, an
+answer that `replaces` a software proposal keeps the software as its proposer and is recorded as `accepted` when its
+judgement, text and evidence are the proposal's, or `modified` otherwise.
+
+In the dashboard, the checklist's author panel lists the run's documents with a Propose answers button and uploads
+a new one. Each proposal shows its text, judgement and the passages it cites, quoted with the file and passage
+number, beside Accept, Edit and Reject; an accepted answer keeps quoting its passages.
+
 #### Disclosures
 
 Authors record what PRISMA items 24 to 27 ask them to disclose as review decisions with a subject ID

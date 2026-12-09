@@ -36,6 +36,29 @@ def run(args, port):
                     value = request(client, 'POST', path, json={'file_name': source.name, 'content': source.read_text(encoding='utf-8')})
                 else:
                     value = request(client, 'GET', path)
+            elif args.cmd == 'documents':
+                root = '/api/runs/' + quote(args.key, safe='') + '/documents'
+                if bool(args.upload) != bool(args.kind):
+                    raise ValueError('Upload a document with --upload FILE and say what it is with --kind protocol, '
+                                     'registration or manuscript')
+                if args.upload:
+                    source = Path(args.upload)
+                    with source.open('rb') as stream:
+                        uploaded = request(client, 'POST', '/api/inputs', content=stream, timeout=None,
+                                           headers={'Content-Type': 'application/octet-stream',
+                                                    'Content-Length': str(source.stat().st_size)})
+                    value = request(client, 'POST', root, json={'kind': args.kind, 'file_name': source.name,
+                                                                'input_id': uploaded['id']})
+                elif args.propose:
+                    route = root + '/' + quote(args.propose, safe='') + '/proposals'
+                    value = request(client, 'POST', route, json={})
+                    print(f"Proposing answers {value['id']}; this runs a model session and can take several minutes.",
+                          file=sys.stderr)
+                    while value['status'] == 'pending':
+                        time.sleep(DRAFT_POLL_SECONDS)
+                        value = request(client, 'GET', route + '/' + value['id'])
+                else:
+                    value = request(client, 'GET', root + ('/' + quote(args.read, safe='') if args.read else ''))
             elif args.cmd == 'recheck':
                 if args.recheck_cmd == 'start':
                     source = Path(args.input)

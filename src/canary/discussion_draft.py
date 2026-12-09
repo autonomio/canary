@@ -198,20 +198,24 @@ def draft(read: Reader, execution: Any, directory: Path, save: Callable[..., Non
 
 
 class Drafts:
-    """Own asynchronous discussion drafts and publish each one's receipt."""
+    """Own asynchronous model sessions that propose review decisions, and publish each one's receipt. By default each
+    drafts the discussion; `work` runs another kind under `folder`, with its own receipt `fields`."""
 
-    def __init__(self, root: Path, execution: Any):
-        self.root, self.execution = root, execution
+    def __init__(self, root: Path, execution: Any, folder: str = 'discussion-drafts', work: Callable[..., None] = draft,
+                 prompt_reference: str = PROMPT_REFERENCE, fields: dict | None = None):
+        self.root, self.execution, self.folder, self.work = root, execution, folder, work
+        self.prompt_reference = prompt_reference
+        self.fields = {'edition': None, 'inputs': None, 'entry': None} if fields is None else fields
         self.active: set[str] = set()
         self.lock = threading.Lock()
 
-    def start(self, key: str, read: Reader) -> dict:
+    def start(self, key: str, read: Callable[[], Any], **fields: Any) -> dict:
         identifier = uuid.uuid4().hex
-        directory = self.root / 'discussion-drafts' / identifier
+        directory = self.root / self.folder / identifier
         directory.mkdir(parents=True)
-        receipt = {'id': identifier, 'key': key, 'status': 'pending', 'created_at': engine.now(), 'edition': None,
-                   'inputs': None, 'entry': None, 'error': None, 'model': protocol.AUDIT_MODEL,
-                   'reasoning_effort': protocol.AUDIT_EFFORT, 'prompt_reference': PROMPT_REFERENCE}
+        receipt = {'id': identifier, 'key': key, 'status': 'pending', 'created_at': engine.now(), **self.fields, **fields,
+                   'error': None, 'model': protocol.AUDIT_MODEL, 'reasoning_effort': protocol.AUDIT_EFFORT,
+                   'prompt_reference': self.prompt_reference}
 
         def save(**fields):
             receipt.update(fields, updated_at=engine.now())
@@ -219,10 +223,10 @@ class Drafts:
 
         def work():
             try:
-                draft(read, self.execution, directory, save)
+                self.work(read, self.execution, directory, save)
             except Exception:
-                logging.exception('Discussion draft %s failed', identifier)
-                save(status='failed', error='The service could not finish this draft.')
+                logging.exception('%s %s failed', self.folder, identifier)
+                save(status='failed', error='The service could not finish this session.')
             finally:
                 with self.lock:
                     self.active.discard(identifier)
@@ -236,7 +240,7 @@ class Drafts:
     def receipt(self, key: str, identifier: str) -> dict:
         if not re.fullmatch('[a-f0-9]{32}', identifier):
             raise KeyError(identifier)
-        path = self.root / 'discussion-drafts' / identifier / 'receipt.json'
+        path = self.root / self.folder / identifier / 'receipt.json'
         with self.lock:
             try:
                 receipt = json.loads(path.read_text(encoding='utf-8'))
@@ -245,5 +249,5 @@ class Drafts:
             if receipt.get('key') != key:
                 raise KeyError(identifier)
             if receipt['status'] == 'pending' and identifier not in self.active:
-                receipt.update(status='interrupted', error='The service stopped before this draft finished.')
+                receipt.update(status='interrupted', error='The service stopped before this session finished.')
         return receipt

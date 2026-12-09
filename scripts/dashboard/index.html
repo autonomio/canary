@@ -1960,6 +1960,7 @@
         if (S.selected !== key && S.inspector) closeInspector();
         S.selected = key;
         S.tab = tab;
+        if (document.getElementById("checklist-guide").open) document.getElementById("checklist-guide").close();
         S.detailSignature = "";
         document.getElementById("composer").hidden = page !== "research" || !!key;
         const checklist = !!key && PRISMA_TABS.includes(tab);
@@ -2103,7 +2104,7 @@
       const INTERFACE_NAMES = {dashboard: "Dashboard", cli: "CLI", mcp: "MCP", file_import: "File import", not_recorded: "Interface not recorded"};
       const ANSWER_CHOICES = {reported: "Answered", partial: "Partly answered", not_used: "Didn’t apply"};
       const PERSON_KEY = "canary-checklist-person";
-      const checklistAuthor = {key: null, questions: null, landing: null};
+      const checklistAuthor = {key: null, questions: null, landing: null, documents: [], documentsError: null, unreadable: [], open: []};
 
       function rememberedPerson() {
         try {
@@ -2141,7 +2142,47 @@
           <p class="hint">Remembered in this browser only.</p>
           ${open ? `<button type="button" class="btn primary" data-guided-start>Answer the gaps</button>` : ""}
           <p class="hint" id="checklist-author-status" role="status"></p>
+          ${authorDocumentsHtml(checklistAuthor.documents, checklistAuthor.documentsError, checklistAuthor.unreadable)}
         </section>`;
+      }
+
+      const DOCUMENT_KINDS = {protocol: "Protocol", registration: "Registration record", manuscript: "Manuscript"};
+
+      async function authorDocuments(key) {
+        try {
+          const root = "/api/runs/" + encodeURIComponent(key) + "/documents";
+          const listed = await api(root);
+          const reads = await Promise.allSettled(listed.documents.map(d => api(root + "/" + encodeURIComponent(d.id))));
+          const failed = [...listed.unreadable.map(u => u.problem),
+            ...reads.flatMap((r, i) => r.status === "rejected" ? [`${listed.documents[i].file_name}: ${r.reason.message}`] : [])];
+          return {documents: reads.filter(r => r.status === "fulfilled").map(r => r.value), unreadable: failed};
+        } catch (error) { return {error: error.message}; }
+      }
+
+      function authorDocumentsHtml(documents, error, unreadable = []) {
+        const rows = documents.map(d => `<li><strong>${esc(DOCUMENT_KINDS[d.kind] || d.kind)}</strong> · ${esc(d.file_name)} · ${d.passages.toLocaleString()} ${d.passages === 1 ? "passage" : "passages"} · <span class="hint" title="SHA-256 ${esc(d.sha256)}">${esc(d.sha256.slice(0, 12))}</span> <button type="button" class="btn small" data-propose-document="${esc(d.id)}">Propose answers</button></li>`).join("");
+        return `<div class="checklist-documents"><h3>Your documents</h3>
+          <p class="hint">Upload the review's protocol, registration record or manuscript. Canary proposes answers from it, each quoting the passage it rests on; none counts until you accept it.</p>
+          ${error ? `<p class="hint" role="alert">Your documents could not be read: ${esc(error)}.${documents.length ? " These are from the last read." : ""}</p>` : ""}
+          ${unreadable.length ? `<div class="hint" role="alert"><p>These documents could not be read:</p><ul>${unreadable.map(u => `<li>${esc(u)}</li>`).join("")}</ul></div>` : ""}
+          ${rows ? `<ul class="checklist-document-list">${rows}</ul>` : ""}
+          <form class="checklist-document-upload"><div class="field"><label for="document-kind">Document</label><select id="document-kind" name="kind">${Object.entries(DOCUMENT_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
+          <div class="field"><label for="document-file">File (PDF, markdown or text)</label><input id="document-file" name="file" type="file" accept=".pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain"></div>
+          <button type="submit" class="btn small">Upload</button></form>
+          <p class="hint" id="checklist-document-status" role="status"></p></div>`;
+      }
+
+      function passageHtml(id) {
+        const document = checklistAuthor.documents.find(d => id.startsWith(d.id + "-p"));
+        const passage = document?.text.find(p => p.id === id);
+        if (!passage) return `<p class="hint" role="alert">Cites ${esc(id)}, whose document cannot be read now. Accept it once the document is listed again.</p>`;
+        const number = Number(id.slice(document.id.length + 2));
+        return `<blockquote class="checklist-quote">${esc(passage.text)}</blockquote><p class="hint">${esc(document.file_name)} · passage ${number}${passage.page ? ` · page ${passage.page}` : ""}</p>`;
+      }
+
+      function proposalHtml(a, element) {
+        const unseen = (a.evidence || []).some(id => !checklistAuthor.documents.some(d => d.text.some(p => p.id === id)));
+        return `<div class="checklist-proposal"><p class="checklist-passage">${esc(a.text)}</p><p class="hint checklist-source">${supplierTag("proposal")} ${esc(a.by || "Software")} · ${esc(ANSWER_CHOICES[a.judgement] || a.judgement || "")} · Proposed, not checked. It counts once you accept it.</p>${(a.evidence || []).map(passageHtml).join("")}<div class="checklist-actions"><button type="button" class="btn small primary" data-proposal="accept" data-element="${esc(element)}" data-entry="${esc(a.entry)}"${unseen ? " disabled" : ""}>Accept</button><button type="button" class="btn small" data-proposal="edit" data-element="${esc(element)}" data-entry="${esc(a.entry)}">Edit</button><button type="button" class="btn small" data-proposal="reject" data-element="${esc(element)}" data-entry="${esc(a.entry)}">Reject</button></div></div>`;
       }
 
       function supplierTag(kind) {
@@ -2195,8 +2236,12 @@
             const answer = element.location?.slice(1);
             const references = element.passages.map(p => {
               const author = p.supplier === "author";
-              const name = path => path?.startsWith("/coverage/search_progress/queries/") ? "Search log" : sourceNames[path]
-                || sourcePrefixes.find(([prefix]) => path?.startsWith(prefix))?.[1];
+              const name = path => {
+                const cited = /^(protocol|registration|manuscript)-[0-9a-f]{16}-p(\d+)$/.exec(path || "");
+                if (cited) return `Your ${DOCUMENT_KINDS[cited[1]].toLowerCase()}, passage ${Number(cited[2])}`;
+                return path?.startsWith("/coverage/search_progress/queries/") ? "Search log" : sourceNames[path]
+                  || sourcePrefixes.find(([prefix]) => path?.startsWith(prefix))?.[1];
+              };
               const label = p.evidence.length ? [...new Set(p.evidence.map(name).filter(Boolean))].join(" · ") || "The saved review"
                 : "Nothing recorded to cite";
               const source = author ? `<a href="${edition + encodeURIComponent(p.evidence[0])}">Recorded decision</a>` : esc(label);
@@ -2210,9 +2255,9 @@
               const shown = lines.length > CHECKLIST_LINES + 2
                 ? `<p class="checklist-passage">${block(lines.slice(0, CHECKLIST_LINES))}</p><details class="checklist-more"><summary>Show all ${lines.length} lines</summary><p class="checklist-passage">${block(lines.slice(CHECKLIST_LINES))}</p></details>`
                 : `<p class="checklist-passage">${block(lines)}</p>`;
-              return `${shown}<p class="hint checklist-source" title="${esc(p.evidence.join(" · "))}">${supplierTag(author ? "author" : "record")} ${who}${source}${change}</p>`;
-            }).join("") + (q ? q.answers.filter(a => a.label === "Software proposal").map(a =>
-              `<p class="checklist-passage">${esc(a.text)}</p><p class="hint checklist-source">${supplierTag("proposal")} ${esc(a.by || "Software")} · ${esc(ANSWER_CHOICES[a.judgement] || a.judgement || "")} · No person has decided this.</p>`).join("") : "");
+              const quoted = author ? p.evidence.slice(1).filter(id => /^(protocol|registration|manuscript)-[0-9a-f]{16}-p\d+$/.test(id)).map(passageHtml).join("") : "";
+              return `${shown}<p class="hint checklist-source" title="${esc(p.evidence.join(" · "))}">${supplierTag(author ? "author" : "record")} ${who}${source}${change}</p>${quoted}`;
+            }).join("") + (q ? q.answers.filter(a => a.label === "Software proposal").map(a => proposalHtml(a, elementKey)).join("") : "");
             const target = answer && !inline ? ` id="checklist-${esc(answer)}" tabindex="-1"` : "";
             const passage = references ? `<div${target} class="checklist-answer"><span class="checklist-answer-label">Answer</span>${references}</div>` : "";
             const note = element.basis === "not_used" && element.status === "inapplicable"
@@ -2283,9 +2328,11 @@
         const questions = checklistAuthor.questions;
         const shared = q.shared ? questions.shared.find(entry => entry.id === q.shared) : null;
         const asked = askedElements(questions);
-        const open = shared && !options.replaces && shared.elements.every(id => asked.has(id) && !authorAnswered(asked.get(id)));
+        const proposal = q.answers.find(answer => answer.label === "Software proposal");
+        const replaces = options.replaces || proposal?.entry;
+        const open = shared && !replaces && shared.elements.every(id => asked.has(id) && !authorAnswered(asked.get(id)));
         return {kind: "element", id: q.element, heading: `${q.element} · ${q.title}`, prompt: q.requirement, judgements: q.judgements,
-          together: open ? shared : null, ...options, prefill: options.prefill ? q.prefill : null};
+          together: open ? shared : null, ...options, replaces, prefill: options.prefill ? q.prefill : null};
       }
 
       function answerPerson(status) {
@@ -2348,9 +2395,100 @@
         const progress = document.getElementById("checklist-guide-progress");
         const pass = {steps: [], at: 0, saved: 0, skipped: 0, edition: null};
 
-        function reopen(id) {
-          checklistAuthor.landing = "item-" + id.split(":")[0];
-          loadChecklist(checklistAuthor.key);
+        async function acceptProposal(button, q, proposal) {
+          const status = document.getElementById("checklist-author-status");
+          const person = answerPerson(status);
+          if (!person) return;
+          button.disabled = true;
+          const key = checklistAuthor.key, bytes = crypto.getRandomValues(new Uint8Array(12));
+          try {
+            const receipt = await api("/api/runs/" + encodeURIComponent(key) + "/prisma/answers", jsonPost({
+              request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
+              expected_last_entry: checklistAuthor.questions.edition, by: person, interface: "dashboard",
+              answers: [{element: q.element, judgement: proposal.judgement, text: proposal.text, evidence: proposal.evidence, replaces: proposal.entry}]}));
+            if (receipt.results[0].status !== "saved") throw new Error(receipt.results[0].error);
+            toast(`Accepted the proposed answer to ${q.element}.`);
+            refresh(key, q.element);
+          } catch (error) {
+            status.textContent = error.message + (/newer review edition/.test(error.message) ? " Reload the checklist to see it." : "");
+            button.disabled = false;
+          }
+        }
+
+        async function rejectProposal(form) {
+          const status = form.querySelector(".answer-status");
+          const person = answerPerson(status);
+          const reason = form.elements.reason.value.trim();
+          if (!person) return;
+          if (!reason) { status.textContent = "Say why the proposal is wrong."; form.elements.reason.focus(); return; }
+          const proposal = askedElements(checklistAuthor.questions).get(form.dataset.element).answers.find(a => a.entry === form.dataset.entry);
+          const key = checklistAuthor.key, bytes = crypto.getRandomValues(new Uint8Array(12));
+          try {
+            await api("/api/runs/" + encodeURIComponent(key) + "/review-decisions", jsonPost({
+              request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
+              expected_last_entry: checklistAuthor.questions.edition, interface: "dashboard", replaces: proposal.entry,
+              decision: {subject: "PRISMA " + form.dataset.element, subject_id: "prisma:" + form.dataset.element, judgement: proposal.judgement,
+                status: "rejected", reason, evidence: proposal.evidence, proposed_by: proposal.proposed_by,
+                decided_by: {kind: "person", ...person, identity: "self_declared"}, checked_by: null}}));
+            toast(`Rejected the proposed answer to ${form.dataset.element}; it stays on record.`);
+            refresh(key, form.dataset.element);
+          } catch (error) {
+            status.textContent = error.message + (/newer review edition/.test(error.message) ? " Reload the checklist to see it." : "");
+          }
+        }
+
+        async function uploadDocument(form) {
+          const status = document.getElementById("checklist-document-status"), file = form.elements.file.files[0];
+          if (!file) { status.textContent = "Choose the file to upload."; return; }
+          const button = form.querySelector('button[type="submit"]');
+          button.disabled = true;
+          status.textContent = "Uploading…";
+          const key = checklistAuthor.key;
+          try {
+            const input = await api("/api/inputs", {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file});
+            const stored = await api("/api/runs/" + encodeURIComponent(key) + "/documents",
+              jsonPost({kind: form.elements.kind.value, file_name: file.name, input_id: input.id}));
+            toast(`${DOCUMENT_KINDS[stored.kind]} stored with ${stored.passages} ${stored.passages === 1 ? "passage" : "passages"}.`);
+            refresh(key);
+          } catch (error) {
+            status.textContent = error.message;
+            button.disabled = false;
+          }
+        }
+
+        async function proposeFrom(button) {
+          const status = document.getElementById("checklist-document-status");
+          const key = checklistAuthor.key;
+          const route = "/api/runs/" + encodeURIComponent(key) + "/documents/" + encodeURIComponent(button.dataset.proposeDocument) + "/proposals";
+          button.disabled = true;
+          status.textContent = "Reading the document and proposing answers; this takes a few minutes.";
+          try {
+            let receipt = await api(route, jsonPost({}));
+            while (receipt.status === "pending") {
+              await new Promise(resolve => setTimeout(resolve, 3000));
+              receipt = await api(route + "/" + receipt.id);
+            }
+            if (receipt.status !== "complete") throw new Error(receipt.error || "The proposals did not finish.");
+            toast((receipt.entries.length ? `${receipt.entries.length} ${receipt.entries.length === 1 ? "answer" : "answers"} proposed; accept, edit or reject each.` : receipt.note)
+              + (receipt.left_out.length ? ` ${receipt.left_out.length} left out: ${receipt.left_out.join(" ")}` : ""));
+            refresh(key);
+          } catch (error) {
+            status.textContent = error.message;
+            button.disabled = false;
+          }
+        }
+
+        function refresh(key, element) {
+          if (S.selected !== key || S.tab !== "checklist") return;
+          const typing = [...content.querySelectorAll("form textarea, form input[type=text], form input:not([type])")]
+            .some(field => field.value !== field.defaultValue);
+          if (typing && !element) {
+            toast("Your answer in progress is kept; reload the checklist to see the change.");
+            return;
+          }
+          checklistAuthor.open = [...content.querySelectorAll("details[open][id]")].map(section => section.id);
+          if (element) checklistAuthor.landing = "item-" + element.split(":")[0];
+          loadChecklist(key);
         }
 
         function showStep() {
@@ -2370,7 +2508,7 @@
           const reached = pass.saved + pass.skipped;
           toast(`${pass.saved} saved · ${pass.skipped} skipped` + (pass.steps.length > reached ? ` · ${pass.steps.length - reached} left for later` : ""));
           pass.steps = [];
-          loadChecklist(checklistAuthor.key);
+          refresh(pass.key);
         });
         document.getElementById("checklist-guide-close").addEventListener("click", () => guide.close());
 
@@ -2434,11 +2572,26 @@
               steps.push({...elementStep(q, {prefill: !!q.prefill, text: q.prefill?.text, evidence: q.prefill?.evidence,
                 judgement: q.prefill ? "reported" : undefined}), together: null, group: group.title});
             }
-            Object.assign(pass, {steps, at: 0, saved: 0, skipped: 0, edition: questions.edition});
+            Object.assign(pass, {steps, at: 0, saved: 0, skipped: 0, edition: questions.edition, key: checklistAuthor.key});
             guide.showModal();
             showStep();
             return;
           }
+          const acting = event.target.closest("[data-proposal]");
+          if (acting) {
+            const q = asked.get(acting.dataset.element);
+            const proposal = q?.answers.find(answer => answer.entry === acting.dataset.entry);
+            const slot = content.querySelector(`[data-form-slot="${CSS.escape(acting.dataset.element)}"]`);
+            if (!proposal || !slot) return;
+            if (acting.dataset.proposal === "accept") { acceptProposal(acting, q, proposal); return; }
+            slot.innerHTML = acting.dataset.proposal === "edit"
+              ? answerFormHtml(elementStep(q, {replaces: proposal.entry, judgement: proposal.judgement, text: proposal.text, evidence: proposal.evidence}))
+              : `<form class="proposal-reject" data-element="${esc(q.element)}" data-entry="${esc(proposal.entry)}"><div class="field"><label for="reject-reason-${esc(q.element.replace(":", "-"))}">Why this proposal is wrong</label><textarea id="reject-reason-${esc(q.element.replace(":", "-"))}" name="reason" rows="2"></textarea></div><p class="hint answer-status" role="status"></p><div class="checklist-actions"><button type="submit" class="btn small">Reject proposal</button><button type="button" class="btn small" data-answer-cancel>Cancel</button></div></form>`;
+            slot.querySelector("textarea").focus();
+            return;
+          }
+          const proposing = event.target.closest("[data-propose-document]");
+          if (proposing) { proposeFrom(proposing); return; }
           const opener = event.target.closest("[data-answer-element], [data-change-answer]");
           if (opener) {
             const id = opener.dataset.answerElement || opener.dataset.changeAnswer;
@@ -2469,10 +2622,12 @@
         });
 
         content.addEventListener("submit", async event => {
+          if (event.target.matches(".checklist-document-upload")) { event.preventDefault(); uploadDocument(event.target); return; }
+          if (event.target.matches(".proposal-reject")) { event.preventDefault(); rejectProposal(event.target); return; }
           if (!event.target.matches(".answer-form")) return;
           event.preventDefault();
-          const receipt = await saveAnswer(event.target, checklistAuthor.questions.edition);
-          if (receipt) reopen(event.target.dataset.id);
+          const key = checklistAuthor.key, receipt = await saveAnswer(event.target, checklistAuthor.questions.edition);
+          if (receipt) refresh(key, event.target.dataset.id);
         });
       }
 
@@ -2779,18 +2934,27 @@
             content.innerHTML = evaluationHtml(result);
             return;
           }
+          const reading = tab === "checklist" ? authorDocuments(key) : null;
           const asking = tab === "checklist" ? api("/api/runs/" + encodeURIComponent(key) + "/prisma/questions").catch(() => null) : null;
           const report = await api("/api/runs/" + encodeURIComponent(key) + "/prisma/" + tab);
-          const questions = await asking;
+          const [questions, read] = await Promise.all([asking, reading]);
           if (request !== checklistRequest || S.tab !== tab || S.selected !== key) return;
           if (tab === "methods") {
             const download = report.protocol_versions?.length ? protocolDownload(key) : "";
             content.innerHTML = download + flowHtml(report.flow) + report.sections.map(section => methodsSectionHtml(section, key)).join("");
             return;
           }
+          if (checklistAuthor.key !== key) Object.assign(checklistAuthor, {documents: [], unreadable: []});
           checklistAuthor.key = key;
           checklistAuthor.questions = questions;
+          checklistAuthor.documents = read?.documents ?? checklistAuthor.documents;
+          checklistAuthor.documentsError = read?.error || null;
+          if (read?.unreadable) checklistAuthor.unreadable = read.unreadable;
           content.innerHTML = checklistHtml(report, key, questions);
+          for (const id of checklistAuthor.open.splice(0)) {
+            const section = document.getElementById(id);
+            if (section && content.contains(section)) section.open = true;
+          }
           const fragment = checklistAuthor.landing || location.hash.split("/")[3];
           checklistAuthor.landing = null;
           if (!fragment) return;
