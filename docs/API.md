@@ -698,7 +698,8 @@ passages at blank lines, each with an ID such as `protocol-…-p0003` and its PD
 passage its page and are not passages themselves. A PDF with no text,
 such as a scan, is refused as needing its text recognised, a PDF that cannot be parsed as unreadable, and a
 text file with no words as having no text. `GET /api/runs/{key}/documents` lists a run's documents, with any whose
-stored record cannot be read under `unreadable` with the reason; reading or proposing from such a document returns 500
+stored record cannot be read, or no longer matches the size and SHA-256 of its original bytes, under `unreadable` with the
+reason; reading or proposing from such a document returns 500
 with the code `unreadable_document`, and uploading the same file again rebuilds it. The research archive from
 `GET /api/runs/{key}/bundle/archive` carries each readable document under `author-documents/ID/`, as its original
 bytes and its record, so the passages an answer cites travel with it. Importing the unpacked archive through

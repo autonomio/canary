@@ -96,17 +96,30 @@ def _passages(raw: bytes, file_name: str, identifier: str) -> tuple[str, list[Pa
     return form, passages
 
 
+FORMATS = ('pdf', 'markdown', 'text')
+
+
 def _well_formed(record: object, identifier: str) -> bool:
-    """Whether a stored record has every field of its document and passages numbered from 1 under its own ID."""
-    try:
-        summary(record)
-        text = record['text']
-        return (record['id'] == identifier and isinstance(text, list) and record['passages'] == len(text) > 0
-                and all(isinstance(p, dict) and set(p) == {'id', 'page', 'text'} and p['id'] == f'{identifier}-p{n:04}'
-                        and isinstance(p['page'], (int, type(None))) and isinstance(p['text'], str) and p['text'].strip()
-                        for n, p in enumerate(text, 1)))
-    except (TypeError, KeyError):
+    """Whether a stored record has every field of its document with the right type, under its own ID, and passages
+    numbered from 1 under that ID."""
+    if not isinstance(record, dict) or set(record) != Stored.__required_keys__:
         return False
+    text, sha256 = record['text'], record['sha256']
+    return (record['id'] == identifier and record['kind'] in KINDS and record['format'] in FORMATS
+            and isinstance(sha256, str) and re.fullmatch('[0-9a-f]{64}', sha256) is not None
+            and identifier == f"{record['kind']}-{sha256[:16]}"
+            and isinstance(record['file_name'], str) and record['file_name'].strip() != ''
+            and isinstance(record['uploaded_at'], str)
+            and all(type(record[k]) is int and record[k] > 0 for k in ('bytes', 'passages'))
+            and isinstance(text, list) and record['passages'] == len(text)
+            and all(isinstance(p, dict) and set(p) == {'id', 'page', 'text'} and p['id'] == f'{identifier}-p{n:04}'
+                    and (p['page'] is None or type(p['page']) is int) and isinstance(p['text'], str) and p['text'].strip()
+                    for n, p in enumerate(text, 1)))
+
+
+def _matches(record: dict, raw: bytes) -> bool:
+    """Whether a record's original bytes are the ones it names."""
+    return record['bytes'] == len(raw) and record['sha256'] == hashlib.sha256(raw).hexdigest()
 
 
 def summary(document: Stored) -> Document:
@@ -123,9 +136,10 @@ def read(root: Path, key: str, identifier: str) -> Stored:
         raise KeyError(identifier)
     try:
         stored = json.loads(path.read_text(encoding='utf-8'))
+        intact = _well_formed(stored, identifier) and _matches(stored, (path.parent / 'original').read_bytes())
     except (OSError, ValueError):
-        stored = None
-    if not _well_formed(stored, identifier):
+        intact = False
+    if not intact:
         raise Unreadable(f'The stored record of {identifier} cannot be read; upload the same file again to rebuild it')
     return stored
 
@@ -164,9 +178,7 @@ def restore(bundle: Path, root: Path, key: str) -> list[str]:
         try:
             record = json.loads((source / name / 'document.json').read_text(encoding='utf-8'))
             raw = (source / name / 'original').read_bytes()
-            sha256 = hashlib.sha256(raw).hexdigest()
-            if not IDENTIFIER.fullmatch(name) or not _well_formed(record, name) or record['sha256'] != sha256 \
-                    or record['bytes'] != len(raw) or name != f"{record['kind']}-{sha256[:16]}" \
+            if not IDENTIFIER.fullmatch(name) or not _well_formed(record, name) or not _matches(record, raw) \
                     or _passages(raw, record['file_name'], name) != (record['format'], record['text']):
                 raise ValueError
         except (OSError, ValueError):

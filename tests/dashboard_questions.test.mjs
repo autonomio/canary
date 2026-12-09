@@ -560,6 +560,39 @@ test("checklist paints once with the author's documents and keeps them when a la
   assert.equal(requests.length, 0);
 });
 
+test("a refresh keeps an answer being typed and reopens the sections that were open", async () => {
+  const { elements, respond, location, route, requests } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/prisma";
+  route();
+  await openWithDocument(respond, "lake", [protocolDocument]);
+  const content = elements.get("checklist-content");
+  elements.set("checklist-document-status", element());
+  const typed = {value: "Half an answer", defaultValue: ""};
+  content.querySelectorAll = selector => selector.startsWith("form ") ? [typed] : [];
+  const button = {dataset:{proposeDocument:protocolDocument.id}, disabled:false};
+  const target = {closest:selector => selector === "[data-propose-document]" ? button : null};
+  for (const handler of content.every.get("click")) handler({currentTarget:content, target});
+  await new Promise(setImmediate);
+  const posted = requests.splice(requests.findIndex(r => r.method === "POST"), 1)[0];
+  posted.resolve({ok:true, status:202, json:async () => ({id:"p1", status:"complete", entries:["e9"], left_out:[], note:null})});
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 0);
+  typed.value = "";
+  const section = {id:"checklist-item-7", open:true};
+  content.querySelectorAll = selector => selector.startsWith("details") ? [section] : [];
+  for (const handler of content.every.get("click")) handler({currentTarget:content, target});
+  await new Promise(setImmediate);
+  requests.splice(requests.findIndex(r => r.method === "POST"), 1)[0]
+    .resolve({ok:true, status:202, json:async () => ({id:"p2", status:"complete", entries:["e10"], left_out:[], note:null})});
+  await new Promise(setImmediate);
+  const reopened = {open:false};
+  content.contains = () => true;
+  elements.set("checklist-item-7", reopened);
+  await openWithDocument(respond, "lake", [protocolDocument]);
+  assert.equal(reopened.open, true);
+});
+
 test("one document that cannot be read leaves the others listed and is named", async () => {
   const { elements, respond, location, route } = openQuestions();
   await respond(200, { runs });

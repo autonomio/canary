@@ -2104,7 +2104,7 @@
       const INTERFACE_NAMES = {dashboard: "Dashboard", cli: "CLI", mcp: "MCP", file_import: "File import", not_recorded: "Interface not recorded"};
       const ANSWER_CHOICES = {reported: "Answered", partial: "Partly answered", not_used: "Didn’t apply"};
       const PERSON_KEY = "canary-checklist-person";
-      const checklistAuthor = {key: null, questions: null, landing: null, documents: [], documentsError: null, unreadable: []};
+      const checklistAuthor = {key: null, questions: null, landing: null, documents: [], documentsError: null, unreadable: [], open: []};
 
       function rememberedPerson() {
         try {
@@ -2479,6 +2479,13 @@
 
         function refresh(key, element) {
           if (S.selected !== key || S.tab !== "checklist") return;
+          const typing = [...content.querySelectorAll("form textarea, form input[type=text], form input:not([type])")]
+            .some(field => field.value !== field.defaultValue);
+          if (typing && !element) {
+            toast("Your answer in progress is kept; reload the checklist to see the change.");
+            return;
+          }
+          checklistAuthor.open = [...content.querySelectorAll("details[open][id]")].map(section => section.id);
           if (element) checklistAuthor.landing = "item-" + element.split(":")[0];
           loadChecklist(key);
         }
@@ -2943,6 +2950,10 @@
           checklistAuthor.documentsError = read?.error || null;
           if (read?.unreadable) checklistAuthor.unreadable = read.unreadable;
           content.innerHTML = checklistHtml(report, key, questions);
+          for (const id of checklistAuthor.open.splice(0)) {
+            const section = document.getElementById(id);
+            if (section && content.contains(section)) section.open = true;
+          }
           const fragment = checklistAuthor.landing || location.hash.split("/")[3];
           checklistAuthor.landing = null;
           if (!fragment) return;

@@ -201,3 +201,25 @@ def test_a_record_with_malformed_passages_is_unreadable_and_an_archived_record_m
     row = client.post('/api/runs/import', json={'server_path': str(tmp_path / 'unpacked')}).json()
     assert row['documents_not_kept'] == [f"{stored['id']} does not match its record, so it was not kept"]
     assert client.get(f"/api/runs/{row['key']}/documents").json()['documents'] == []
+
+
+def test_a_record_must_match_its_original_and_a_bad_archived_record_is_named_not_fatal(tmp_path, review_client):  # noqa: F811
+    import io
+    import zipfile
+    client, registry, root, _ = review_client
+    key = adopted(tmp_path, registry)
+    stored = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'p.md', 'text': PROTOCOL}).json()
+    folder = author_documents._folder(root, key) / stored['id']
+    (folder / 'original').write_bytes(b'Different bytes.')
+    assert [u['id'] for u in client.get(f'/api/runs/{key}/documents').json()['unreadable']] == [stored['id']]
+    (folder / 'original').unlink()
+    assert client.get(f"/api/runs/{key}/documents/{stored['id']}").status_code == 500
+    assert client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'p.md', 'text': PROTOCOL}).status_code == 201
+    assert client.get(f'/api/runs/{key}/documents').json()['unreadable'] == []
+    with zipfile.ZipFile(io.BytesIO(client.get(f'/api/runs/{key}/bundle/archive').content)) as archive:
+        archive.extractall(tmp_path / 'unpacked')
+    archived = tmp_path / 'unpacked' / 'author-documents' / stored['id'] / 'document.json'
+    archived.write_text(json.dumps(dict(json.loads(archived.read_text()), file_name=None)))
+    imported = client.post('/api/runs/import', json={'server_path': str(tmp_path / 'unpacked')})
+    assert imported.status_code == 201
+    assert imported.json()['documents_not_kept'] == [f"{stored['id']} does not match its record, so it was not kept"]
