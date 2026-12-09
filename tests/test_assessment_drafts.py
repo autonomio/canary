@@ -1,0 +1,133 @@
+import copy
+import io
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import httpx
+import jsonschema
+import pytest
+
+from canary import api_contract, assessment_drafts, dashboard, discussion_draft, mcp_server, runs
+import romyasamit_review as fixture
+
+PERSON = {'kind': 'person', 'name': 'A. Lee', 'role': 'author', 'identity': 'self_declared'}
+RESULT = 'itt_eradication-Islek'
+
+
+@pytest.fixture
+def drafting(tmp_path, monkeypatch):
+    registry, root = tmp_path / 'registry.json', tmp_path / 'service'
+    root.mkdir()
+    supervisor = SimpleNamespace(registry=registry, root=root, export_cache=None, assessment_drafts=discussion_draft.Drafts(
+        root, None, 'assessment-drafts', assessment_drafts.draft, assessment_drafts.PROMPT_REFERENCE, assessment_drafts.FIELDS))
+    sessions, replies = [], []
+
+    def session(workspace, role, model, effort, prompt, shape, **kwargs):
+        sessions.append({'input': __import__('json').loads((Path(workspace) / 'draft-input.json').read_text()),
+                         'shape': shape, 'review': kwargs['review']})
+        return replies.pop(0), {'model': model, 'reasoning_effort': effort, 'started_at': 't0', 'ended_at': 't1'}
+    monkeypatch.setattr(assessment_drafts.engine, 'scientific_session', session)
+
+    def dispatch(request):
+        handler = object.__new__(dashboard.Handler)
+        handler.supervisor = supervisor
+        handler.server = SimpleNamespace(server_port=8789)
+        handler.path = request.url.raw_path.decode()
+        handler.headers = request.headers
+        handler.rfile = io.BytesIO(request.content)
+        handler._send = Mock()
+        getattr(handler, 'do_' + request.method)()
+        status, data = handler._send.call_args.args[:2]
+        return httpx.Response(status, json=data)
+
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    fixture.build(workspace)
+    key = runs.adopt_bundle(workspace, 'Synbiotic review', '', registry)['key']
+    with httpx.Client(base_url='http://127.0.0.1:8789', transport=httpx.MockTransport(dispatch)) as client:
+        last = 'initial'
+        for request_id, decision in fixture.decisions(workspace):
+            if not decision['subject_id'].startswith(('bias:', 'certainty:', 'missing:')):
+                last = client.post(f'/api/runs/{key}/review-decisions', json={
+                    'request_id': request_id, 'expected_last_entry': last, 'decision': decision}).json()['last_entry']
+        yield client, key, workspace, replies, sessions
+
+
+def finish(client, key, started):
+    for _ in range(200):
+        receipt = client.get(f"/api/runs/{key}/assessment-drafts/{started['id']}").json()
+        if receipt['status'] != 'pending':
+            return receipt
+        __import__('time').sleep(0.01)
+    raise AssertionError('The draft did not finish')
+
+
+def cited(value, location):
+    if isinstance(value, dict):
+        return {k: ([dict(e, location=location) for e in v] if k == 'evidence' else cited(v, location)) for k, v in value.items()}
+    return [cited(v, location) for v in value] if isinstance(value, list) else value
+
+
+def rob2(workspace):
+    authors = next(d for r, d in fixture.decisions(workspace) if r == 'bias-Islek')['assessment']
+    return cited(copy.deepcopy(authors), RESULT)
+
+
+def items(client, key):
+    report = client.get(f'/api/runs/{key}/prisma/checklist').json()
+    return {f"{i['id']}:{n}": e for i in report['items'] for n, e in enumerate(i['elements'], 1)}
+
+
+def test_a_drafted_bias_assessment_is_a_proposal_that_answers_nothing_until_a_person_decides_it(drafting):
+    client, key, workspace, replies, sessions = drafting
+    before = {k: e['status'] for k, e in items(client, key).items() if k.split(':')[0] in ('11', '18')}
+    replies.append(rob2(workspace))
+    started = client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT})
+    assert started.status_code == 202
+    jsonschema.validate(started.json(), {'$ref': '#/components/schemas/AssessmentDraft',
+                                         'components': {'schemas': api_contract.schemas()}})
+    receipt = finish(client, key, started.json())
+    assert receipt['status'] == 'complete', receipt
+    assert receipt['kind'] == 'bias' and receipt['target'] == RESULT
+    assert [r['id'] for r in sessions[0]['input']['records']] == [RESULT, 'S1']
+    entries = client.get(f'/api/runs/{key}/review-decisions').json()['entries']
+    proposal = next(e for e in entries if e['id'] == receipt['entry'])['decision']
+    assert proposal['status'] == 'proposed' and proposal['decided_by'] is None
+    assert proposal['proposed_by'] == {'kind': 'software', 'name': 'Canary', 'model_version': proposal['proposed_by']['model_version'],
+                                       'prompt_reference': assessment_drafts.PROMPT_REFERENCE}
+    assert proposal['subject_id'] == f'bias:S1/result:{RESULT}' and proposal['evidence'] == [RESULT]
+    shown = client.get(f'/api/runs/{key}/assessments').json()
+    study = next(s for s in shown['studies'] if s['study_id'] == 'S1')
+    assert [p['standing'] for a in study['assessments'] for p in a['proposals']] == ['proposed, not checked']
+    assert {k: e['status'] for k, e in items(client, key).items() if k.split(':')[0] in ('11', '18')} == before
+    last = client.get(f'/api/runs/{key}/review-decisions').json()['last_entry']
+    accepted = dict(proposal, status='accepted', decided_by=PERSON)
+    client.post(f'/api/runs/{key}/review-decisions', json={'request_id': 'accept', 'expected_last_entry': last,
+                                                           'replaces': receipt['entry'], 'decision': accepted}).raise_for_status()
+    decided = next(a for s in client.get(f'/api/runs/{key}/assessments').json()['studies'] if s['study_id'] == 'S1'
+                   for a in s['assessments'] if a['current'])['current'][0]
+    assert decided['counts_as_review_assessment'] and decided['proposer'].startswith('software Canary (')
+
+
+def test_a_draft_citing_outside_its_input_or_leaving_out_a_study_is_not_proposed(drafting):
+    client, key, workspace, replies, sessions = drafting
+    replies.append(cited(rob2(workspace), 'elsewhere-p0001'))
+    receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT}).json())
+    assert receipt['status'] == 'failed' and 'Evidence cites elsewhere-p0001' in receipt['error']
+    assert sessions[0]['review'](cited(rob2(workspace), 'elsewhere-p0001')).startswith('Evidence cites elsewhere-p0001')
+    certainty = next(d for r, d in fixture.decisions(workspace) if r == 'certainty-itt_eradication')['certainty']
+    replies.append(cited(dict(certainty, study_ids=['S1']), 'itt_eradication'))
+    receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts',
+                                              json={'kind': 'certainty', 'target': 'itt_eradication'}).json())
+    assert receipt['status'] == 'failed' and 'It covers the studies S1; the synthesis combines S1, S2' in receipt['error']
+
+
+def test_unknown_targets_kinds_and_bodies_are_refused(drafting):
+    client, key, _, _, _ = drafting
+    assert client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': 'nothing'}).status_code == 404
+    assert client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'grade', 'target': RESULT}).status_code == 400
+    assert client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias'}).status_code == 400
+    assert client.get(f'/api/runs/{key}/assessment-drafts/{"0" * 32}').status_code == 404
+    tools = mcp_server.tool_catalog(api_contract.document())
+    assert tools['canary_draft_assessment']['path'] == '/api/runs/{key}/assessment-drafts'

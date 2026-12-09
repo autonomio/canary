@@ -118,6 +118,9 @@ class Supervisor:
         from . import document_proposals
         self.proposals = Drafts(self.root, self.execution, 'document-proposals', document_proposals.propose,
                                 document_proposals.PROMPT_REFERENCE, document_proposals.FIELDS)
+        from . import assessment_drafts
+        self.assessment_drafts = Drafts(self.root, self.execution, 'assessment-drafts', assessment_drafts.draft,
+                                        assessment_drafts.PROMPT_REFERENCE, assessment_drafts.FIELDS)
 
     def footprint(self, *, refresh=False):
         from . import footprint
@@ -1771,6 +1774,46 @@ class Handler(BaseHTTPRequestHandler):
             return workspace, store, view, rated, edition
         self._send(202, self.supervisor.drafts.start(key, read))
 
+    def _assessment_draft(self, path: str, body: dict | None = None) -> None:
+        from . import assessment_drafts, assessments, missing_results
+        parts = path.split('/')
+        key = unquote(parts[3])
+        row = runs.get(key, self.supervisor.registry)
+        if not row:
+            self._send(404, {'error': 'Unknown research run', 'code': 'unknown_run'})
+            return
+        if body is None:
+            try:
+                self._send(200, self.supervisor.assessment_drafts.receipt(key, parts[5]), headers={'Cache-Control': 'no-store'})
+            except KeyError:
+                self._send(404, {'error': 'Unknown assessment draft', 'code': 'unknown_draft'})
+            return
+        if not isinstance(body, dict) or set(body) != {'kind', 'target'}:
+            raise ValueError('Expected the kind of assessment and its target')
+        if not row.get('bundle') or not Path(row['bundle']).is_dir() or bundle_store.read(Path(row['bundle']))['state'] != 'finished':
+            self._send(409, {'error': 'Assessments are drafted from a finished review bundle', 'code': 'drafts_unavailable'})
+            return
+        workspace, store = self._decision_paths(row)
+        kind, identifier = body['kind'], body['target']
+
+        def read():
+            with review_history.reading(workspace):
+                manifest = bundle_store.read(workspace)
+                view = research_bundle(workspace)
+                appendix = methods.for_bundle(workspace, manifest, store, view)
+            edition = review_history.edition(workspace, store=store)
+            ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
+            graph = view.get('answer') or {}
+            reviewed = {'bias': assessments.review(graph, edition['entries'], ledger, edition['last_entry']),
+                        'missing': missing_results.review(graph, edition['entries'], edition['last_entry'])}
+            return workspace, store, graph, reviewed, edition, kind, identifier
+        try:
+            assessment_drafts.target(read()[2], kind, identifier)
+        except KeyError:
+            self._send(404, {'error': 'Unknown ' + ('study result' if kind == 'bias' else 'synthesis'), 'code': 'unknown_target'})
+            return
+        self._send(202, self.supervisor.assessment_drafts.start(key, read, kind=kind, target=identifier))
+
     def _documents(self, path: str, body: dict | None = None) -> None:
         from . import author_documents
         parts = path.split('/')
@@ -2070,6 +2113,8 @@ class Handler(BaseHTTPRequestHandler):
                                'text/html; charset=utf-8')
                 else:
                     self._send(200, result)
+            elif re.fullmatch(r"/api/runs/[^/]+/assessment-drafts/[^/]+", parsed.path):
+                self._assessment_draft(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/discussion/drafts/[^/]+", parsed.path):
                 self._discussion_draft(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/documents(/[^/]+(/proposals/[^/]+)?)?", parsed.path):
@@ -2233,6 +2278,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Expected a JSON object")
             if parsed.path == '/api/actions':
                 self._send(200 if body.get('command') == 'inspect' else 201, self.supervisor.start_action(body))
+            elif re.fullmatch(r'/api/runs/[^/]+/assessment-drafts', parsed.path):
+                self._assessment_draft(parsed.path, body)
             elif re.fullmatch(r'/api/runs/[^/]+/discussion/drafts', parsed.path):
                 self._discussion_draft(parsed.path, body)
             elif re.fullmatch(r'/api/runs/[^/]+/documents(/[^/]+/proposals)?', parsed.path):

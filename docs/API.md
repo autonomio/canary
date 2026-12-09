@@ -487,6 +487,25 @@ its implications for practice, policy and future research; it is complete when b
 the reasons beside each rating, each outcome's rating in full, and the discussion. Ratings and
 the discussion are not part of the Resolvent export.
 
+## Drafted assessments
+
+`POST /api/runs/{key}/assessment-drafts` (MCP `canary_draft_assessment`) asks Canary to draft one assessment of a
+finished review as a software proposal: `kind` `bias` with a study result's ID as `target` drafts a result-level RoB 2
+assessment, and `kind` `missing_results` or `certainty` with a synthesis ID drafts its missing-results assessment or its
+GRADE certainty rating. The session reads only the target's records (the study result and its study, or the synthesis
+with its study results and studies, and for certainty the decided bias and missing-results assessments of those studies)
+and the passages they cite, each by its ID, and writes the kind's own assessment object. Canary sets the fields that bind
+it to its target: the study and result, the synthesis, the study-table edition. A draft whose evidence cites anything
+outside the input, that is not a valid decision of its kind, or, for a synthesis, that leaves out or adds a study, is
+returned to the session once with every problem and otherwise not proposed; so is one that finishes after a person decided
+its subject or after the records it drew on changed. A finished draft is recorded as a `proposed` decision on its subject,
+under the subject's recorded name, proposed by software Canary with its model and a prompt reference, never the prompt
+text. A bias draft uses a result's outcome name as its subject when an assessment is already recorded so. It counts
+nowhere until a person accepts, edits or rejects it. The call returns a receipt at once; read it with
+`GET /api/runs/{key}/assessment-drafts/{draft_id}` (MCP `canary_assessment_draft`): `status` is `pending`, `complete`,
+`failed` or `interrupted`, with the `kind`, `target`, the `edition` it drew on and the `entry` it recorded. An unknown
+target returns 404, and a review that is not finished 409.
+
 ## Findings and exact source reconstruction
 
 `research.answer` is the researcher-facing graph. Follow these IDs:

@@ -486,6 +486,14 @@ def schemas():
                                      oneOf=[{'required':['input_id']},{'required':['text']}],
                                      description='A text document is sent in a body of at most 64 KiB; a larger file is '
                                                  'uploaded to /api/inputs and sent by its input_id.'),
+        'AssessmentDraftRequest':obj({'kind':{'enum':['bias','missing_results','certainty']},'target':dict(S,pattern=r'\S')},
+                                     ['kind','target']),
+        'AssessmentDraft':obj({'id':S,'key':S,'status':{'enum':['pending','complete','failed','interrupted']},
+                               'created_at':S,'updated_at':S,'kind':{'enum':['bias','missing_results','certainty']},'target':S,
+                               'edition':nullable(S),'entry':nullable(S),'error':nullable(S),'model':S,'reasoning_effort':S,
+                               'prompt_reference':S,'session':O},
+                              ['id','key','status','created_at','kind','target','edition','entry','error','model',
+                               'reasoning_effort','prompt_reference']),
         'DiscussionDraft':obj({'id':S,'key':S,'status':{'enum':['pending','complete','failed','interrupted']},
                                'created_at':S,'updated_at':S,'edition':nullable(S),'inputs':nullable(O),
                                'entry':nullable(S),'error':nullable(S),'model':S,'reasoning_effort':S,'prompt_reference':S,
@@ -639,6 +647,14 @@ def document():
        'Draft the review\'s discussion as a software proposal from its recorded ratings, assessments, limitations, summary '
        'and claims; a person then accepts, edits or rejects it','DiscussionDraft',params=[key],body='DiscussionDraftRequest',
        status=202,mcp=True)
+    op('draft_assessment','post','/api/runs/{key}/assessment-drafts',
+       'Draft a risk-of-bias assessment for a study result (kind bias, target its id), a missing-results assessment or a '
+       'certainty rating for a synthesis (target its id) as a software proposal citing the records and passages it rests '
+       'on; it counts only once a person accepts or edits it','AssessmentDraft',params=[key],body='AssessmentDraftRequest',
+       status=202,mcp=True)
+    op('assessment_draft','get','/api/runs/{key}/assessment-drafts/{draft_id}',
+       'Read an assessment draft: its status, the edition it drew on and the proposal it recorded','AssessmentDraft',
+       params=[key,('draft_id','path',S,True)],mcp=True)
     op('author_documents','get','/api/runs/{key}/documents',
        'List the protocols, registration records and manuscripts an author uploaded for a run','AuthorDocuments',params=[key],mcp=True)
     op('author_document','get','/api/runs/{key}/documents/{document_id}',
