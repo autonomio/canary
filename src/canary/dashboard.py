@@ -1788,7 +1788,7 @@ class Handler(BaseHTTPRequestHandler):
             except KeyError:
                 self._send(404, {'error': 'Unknown author document', 'code': 'unknown_document'})
         else:
-            self._send(200, {'key': key, 'documents': author_documents.listed(self.supervisor.root, key)},
+            self._send(200, {'key': key, **author_documents.listed(self.supervisor.root, key)},
                        headers={'Cache-Control': 'no-store'})
 
     def _document_proposals(self, key: str, parts: list[str], body: dict | None) -> None:

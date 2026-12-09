@@ -200,3 +200,22 @@ def test_an_interrupted_proposal_session_is_called_a_session(tmp_path):
     folder.mkdir(parents=True)
     (folder / 'receipt.json').write_text(json.dumps({'key': 'k', 'status': 'pending', 'document': 'protocol-0123456789abcdef'}))
     assert drafts.receipt('k', 'a' * 32)['error'] == 'The service stopped before this session finished.'
+
+
+def test_a_reply_with_some_bad_answers_proposes_the_good_ones_and_names_every_bad_one(proposing):
+    client, key, document, replies, sessions = proposing
+    good = {'element': '7:2', 'judgement': 'partial', 'text': 'No limits.', 'passages': [f"{document['id']}-p0003"]}
+    bad = [{'element': '99:1', 'judgement': 'reported', 'text': 'x', 'passages': [f"{document['id']}-p0003"]},
+           {'element': '8:3', 'judgement': 'reported', 'text': 'Translated.', 'passages': ['elsewhere-p0001']}]
+    offered = document_proposals.material(client.get(f"/api/runs/{key}/documents/{document['id']}").json(), ['7:2', '8:3'])
+    assert document_proposals.problem({'answers': [good, *bad]}, offered) == (
+        'It answers 99:1, which was not offered. Its answer to 8:3 cites elsewhere-p0001, not a passage of the document.')
+    replies.append({'answers': [good, *bad]})
+    receipt = finish(client, key, document, client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={}).json())
+    assert receipt['status'] == 'complete' and len(receipt['entries']) == 1
+    assert receipt['left_out'] == ['It answers 99:1, which was not offered.',
+                                   'Its answer to 8:3 cites elsewhere-p0001, not a passage of the document.']
+    questions = client.get(f'/api/runs/{key}/prisma/questions').json()
+    proposal = next(a for g in questions['groups'] for q in g['elements'] if q['element'] == '7:2'
+                    for a in q['answers'] if a['label'] == 'Software proposal')
+    assert proposal['proposed_by']['kind'] == 'software' and proposal['proposed_by']['prompt_reference'] == document_proposals.PROMPT_REFERENCE

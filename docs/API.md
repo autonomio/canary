@@ -694,9 +694,11 @@ Many author answers are already written in a review's protocol, its registration
 `manuscript`), its `file_name`, and either the `input_id` of a file uploaded to `/api/inputs` or the `text`
 of a text or markdown file. A PDF is read for its text; any other file must be UTF-8 text or markdown. A document of up to 20 MiB is kept with its SHA-256 under the ID `KIND-` and the first
 16 characters of that hash, so the same file uploaded again is the same document, and its text is split into
-passages at blank lines, each with an ID such as `protocol-…-p0003` and its PDF page. A PDF with no text,
+passages at blank lines, each with an ID such as `protocol-…-p0003` and its PDF page; a PDF's page markers give each
+passage its page and are not passages themselves. A PDF with no text,
 such as a scan, is refused as needing its text recognised, a PDF that cannot be parsed as unreadable, and a
-text file with no words as having no text. `GET /api/runs/{key}/documents` lists a run's documents and
+text file with no words as having no text. `GET /api/runs/{key}/documents` lists a run's documents, with any whose
+stored record cannot be read under `unreadable` with the reason, and
 `GET /api/runs/{key}/documents/{document_id}` returns one with its passages under `text`. From the CLI,
 `canary documents KEY` lists them, `canary documents KEY --upload FILE --kind KIND` uploads one and
 `--read DOCUMENT_ID` reads one; the MCP tools are `canary_author_documents`, `canary_author_document` and
@@ -709,14 +711,18 @@ It runs a model session that reads only the document's passages and those elemen
 once; read it with `GET /api/runs/{key}/documents/{document_id}/proposals/{proposal_id}` (MCP
 `canary_document_proposals`): `status` is `pending`, `complete`, `failed` or `interrupted`, `document` is the
 document it reads, and any other document ID in the path returns 404; `edition` is the edition it drew on,
-`entries` the proposals it recorded and `note` why there are none, including when everything the document
+`entries` the proposals it recorded, `left_out` why each other answer in the reply was not proposed, and `note` why
+there are none, including when everything the document
 answers was answered or proposed while the session ran. Each answer is a
 `prisma:ITEM:N` decision with status `proposed`, its judgement, its text as the reason and the passages it
 rests on as evidence, proposed by software Canary with its model and a prompt reference, never the prompt
-text. A reply that names an element not offered, a judgement the element does not take, or a passage that
-is not in the document proposes nothing; an element a person answers meanwhile is left out. A proposal
+text. An answer that names an element not offered or already answered in the reply, a judgement the element does
+not take, no text, or a passage that is not in the document is left out with its reason, and the session is asked
+once to correct every such answer; the others are proposed. A reply none of whose answers can be proposed fails. An
+element a person answers meanwhile is left out. A proposal
 answers nothing until a person decides it: accept it by recording the same decision as `accepted` by that
-person with `replaces` naming the proposal, edit it as `modified`, or reject it as `rejected`. A rejected
+person with `replaces` naming the proposal, edit it as `modified`, or reject it as `rejected`; each keeps the proposal's
+`proposed_by`, which the questions list gives with every software proposal. A rejected
 proposal stays in the history and leaves its element unanswered. Through `POST /api/runs/{key}/prisma/answers`, an
 answer that `replaces` a software proposal keeps the software as its proposer and is recorded as `accepted` when its
 judgement, text and evidence are the proposal's, or `modified` otherwise.

@@ -12,6 +12,7 @@ from .research_bundle import write_json
 KINDS = ('protocol', 'registration', 'manuscript')
 LARGEST = 20 * 1024 * 1024
 SCANNED = 'The PDF has no text to read; its pages need their text recognised first'
+PAGE = re.compile(r'\[PDF page \d+\]')
 IDENTIFIER = re.compile(r'(?:protocol|registration|manuscript)-[0-9a-f]{16}')
 
 
@@ -70,7 +71,8 @@ def store(root: Path, key: str, raw: bytes, kind: str, file_name: str) -> Docume
     if (directory / 'document.json').is_file():
         return summary(read(root, key, identifier))
     text, form = _readable(raw, file_name)
-    passages = [Passage(id=p['id'], page=p['page'], text=p['text']) for p in canonical_passages(text, identifier)]
+    found = [p for p in canonical_passages(text, identifier) if not PAGE.fullmatch(p['text'])]
+    passages = [Passage(id=f'{identifier}-p{n:04}', page=p['page'], text=p['text']) for n, p in enumerate(found, 1)]
     if not passages:
         raise ValueError(SCANNED if form == 'pdf' else 'The file has no text to read')
     directory.mkdir(parents=True, exist_ok=True)
@@ -88,19 +90,33 @@ def summary(document: Stored) -> Document:
 
 
 def read(root: Path, key: str, identifier: str) -> Stored:
-    """One stored document with its passages; KeyError when the run has no such document."""
+    """One stored document with its passages; KeyError when the run has no such document, ValueError when its record
+    cannot be read."""
     path = _folder(root, key) / identifier / 'document.json'
     if not IDENTIFIER.fullmatch(identifier) or not path.is_file():
         raise KeyError(identifier)
-    return json.loads(path.read_text(encoding='utf-8'))
+    try:
+        stored = json.loads(path.read_text(encoding='utf-8'))
+        summary(stored)
+        if not isinstance(stored['text'], list):
+            raise TypeError
+    except (OSError, ValueError, TypeError, KeyError):
+        raise ValueError(f'The stored record of {identifier} cannot be read') from None
+    return stored
 
 
-def listed(root: Path, key: str) -> list[Document]:
-    """The run's documents, oldest first."""
+def listed(root: Path, key: str) -> dict:
+    """The run's documents, oldest first, and each one whose stored record cannot be read."""
     folder = _folder(root, key)
-    found = [read(root, key, p.name) for p in folder.iterdir()
-             if IDENTIFIER.fullmatch(p.name) and (p / 'document.json').is_file()] if folder.is_dir() else []
-    return [summary(d) for d in sorted(found, key=lambda d: d['uploaded_at'])]
+    names = sorted(p.name for p in folder.iterdir() if IDENTIFIER.fullmatch(p.name) and (p / 'document.json').is_file()) \
+        if folder.is_dir() else []
+    found, unreadable = [], []
+    for name in names:
+        try:
+            found.append(read(root, key, name))
+        except ValueError as error:
+            unreadable.append({'id': name, 'problem': str(error)})
+    return {'documents': [summary(d) for d in sorted(found, key=lambda d: d['uploaded_at'])], 'unreadable': unreadable}
 
 
 def upload(root: Path, key: str, body: object) -> Document:

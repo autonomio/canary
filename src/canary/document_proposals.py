@@ -29,7 +29,7 @@ Leave out every element the document does not address. Answer each element at mo
 Persist {protocol.verification_output('audit', None).as_posix()} as specified in audit-schema.json.
 """
 PROMPT_REFERENCE = 'canary:document-proposals:' + hashlib.sha256(PROMPT.encode()).hexdigest()[:16]
-FIELDS = {'document': None, 'edition': None, 'entries': [], 'note': None}
+FIELDS = {'document': None, 'edition': None, 'entries': [], 'left_out': [], 'note': None}
 
 
 def material(document: dict, elements: list[str]) -> dict:
@@ -40,32 +40,44 @@ def material(document: dict, elements: list[str]) -> dict:
                          for e in elements]}
 
 
-def problem(response: object, offered: dict) -> str | None:
-    """Why a reply cannot be proposed, or None: every answer names an offered element once, with a judgement it takes,
-    some text, and passages of this document only."""
+def _unproposable(answer: dict, allowed: dict[str, list[str]], passages: set[str], seen: set[str]) -> str | None:
+    element = answer['element']
+    if element not in allowed:
+        return f'It answers {element}, which was not offered.'
+    if element in seen:
+        return f'It answers {element} twice.'
+    if answer['judgement'] not in allowed[element]:
+        return f"It answers {element} as {answer['judgement']}; that element takes {' or '.join(allowed[element])}."
+    if not answer['text'].strip():
+        return f'Its answer to {element} has no text.'
+    unknown = [p for p in answer['passages'] if p not in passages]
+    if not answer['passages'] or unknown:
+        return f"Its answer to {element} cites {', '.join(unknown[:3]) or 'no passage'}, not a passage of the document."
+    return None
+
+
+def sort(response: object, offered: dict) -> tuple[list[dict], list[str]]:
+    """The answers that can be proposed, and why each other one cannot: an answer must name an offered element not
+    answered before it, with a judgement that element takes, some text, and passages of this document only. A reply
+    without the required shape gives no answers and its one reason."""
     if not isinstance(response, dict):
-        return 'The reply is not a JSON object.'
+        return [], ['The reply is not a JSON object.']
     error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(SHAPE).iter_errors(response))
     if error is not None:
-        return f'The reply does not have the required shape at {error.json_path}: {error.message[:160]}'
+        return [], [f'The reply does not have the required shape at {error.json_path}: {error.message[:160]}']
     passages = {p['id'] for p in offered['document']['passages']}
     allowed = {e['id']: e['judgements'] for e in offered['elements']}
-    seen = set()
+    kept, left, seen = [], [], set()
     for answer in response['answers']:
-        element = answer['element']
-        if element not in allowed:
-            return f'It answers {element}, which was not offered.'
-        if element in seen:
-            return f'It answers {element} twice.'
-        seen.add(element)
-        if answer['judgement'] not in allowed[element]:
-            return f"It answers {element} as {answer['judgement']}; that element takes {' or '.join(allowed[element])}."
-        if not answer['text'].strip():
-            return f'Its answer to {element} has no text.'
-        unknown = [p for p in answer['passages'] if p not in passages]
-        if not answer['passages'] or unknown:
-            return f"Its answer to {element} cites {', '.join(unknown[:3]) or 'no passage'}, not a passage of the document."
-    return None
+        reason = _unproposable(answer, allowed, passages, seen)
+        seen.add(answer['element'])
+        (left if reason else kept).append(reason or answer)
+    return kept, left
+
+
+def problem(response: object, offered: dict) -> str | None:
+    """Every reason some of a reply cannot be proposed, or None, so a retry can correct them all at once."""
+    return ' '.join(sort(response, offered)[1]) or None
 
 
 def decision(answer: dict, document: dict) -> dict:
@@ -102,13 +114,13 @@ def propose(read: Callable[[], tuple[Path, Path | None, dict, dict]], execution:
         except (RuntimeError, ValueError, OSError) as error:
             save(status='failed', error=f'The proposal session could not complete ({type(error).__name__}).')
             return
-    reason = problem(response, offered)
-    if reason:
-        save(status='failed', error='Nothing was proposed. ' + reason)
+    proposable, left_out = sort(response, offered)
+    if left_out and not proposable:
+        save(status='failed', error='Nothing was proposed. ' + ' '.join(left_out), left_out=left_out)
         return
     _, _, _, latest = read()
     still_open = set(prisma_questions.unanswered(latest['entries']))
-    answers = [a for a in response['answers'] if a['element'] in still_open]
+    answers = [a for a in proposable if a['element'] in still_open]
     try:
         with review_history.batch(workspace, request_id='document-proposals-' + directory.name,
                                   expected_last_entry=latest['last_entry'], store=store) as batch:
@@ -118,6 +130,6 @@ def propose(read: Callable[[], tuple[Path, Path | None, dict, dict]], execution:
                                     'Propose again from the newer edition.')
         return
     note = None if entries else ('Every element the document answers was answered or proposed while this session ran.'
-                                 if response['answers'] else 'The document answers none of the open elements.')
-    save(status='complete', entries=entries, note=note,
+                                 if proposable else 'The document answers none of the open elements.')
+    save(status='complete', entries=entries, note=note, left_out=left_out,
          session={key: native[key] for key in ('started_at', 'ended_at', 'model', 'reasoning_effort', 'usage') if key in native})

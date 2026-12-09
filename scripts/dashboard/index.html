@@ -2103,7 +2103,7 @@
       const INTERFACE_NAMES = {dashboard: "Dashboard", cli: "CLI", mcp: "MCP", file_import: "File import", not_recorded: "Interface not recorded"};
       const ANSWER_CHOICES = {reported: "Answered", partial: "Partly answered", not_used: "Didn’t apply"};
       const PERSON_KEY = "canary-checklist-person";
-      const checklistAuthor = {key: null, questions: null, landing: null, documents: [], documentsError: null};
+      const checklistAuthor = {key: null, questions: null, landing: null, documents: [], documentsError: null, unreadable: []};
 
       function rememberedPerson() {
         try {
@@ -2141,7 +2141,7 @@
           <p class="hint">Remembered in this browser only.</p>
           ${open ? `<button type="button" class="btn primary" data-guided-start>Answer the gaps</button>` : ""}
           <p class="hint" id="checklist-author-status" role="status"></p>
-          ${authorDocumentsHtml(checklistAuthor.documents, checklistAuthor.documentsError)}
+          ${authorDocumentsHtml(checklistAuthor.documents, checklistAuthor.documentsError, checklistAuthor.unreadable)}
         </section>`;
       }
 
@@ -2151,15 +2151,19 @@
         try {
           const root = "/api/runs/" + encodeURIComponent(key) + "/documents";
           const listed = await api(root);
-          return {documents: await Promise.all(listed.documents.map(d => api(root + "/" + encodeURIComponent(d.id))))};
+          const reads = await Promise.allSettled(listed.documents.map(d => api(root + "/" + encodeURIComponent(d.id))));
+          const failed = [...listed.unreadable.map(u => u.problem),
+            ...reads.flatMap((r, i) => r.status === "rejected" ? [`${listed.documents[i].file_name}: ${r.reason.message}`] : [])];
+          return {documents: reads.filter(r => r.status === "fulfilled").map(r => r.value), unreadable: failed};
         } catch (error) { return {error: error.message}; }
       }
 
-      function authorDocumentsHtml(documents, error) {
+      function authorDocumentsHtml(documents, error, unreadable = []) {
         const rows = documents.map(d => `<li><strong>${esc(DOCUMENT_KINDS[d.kind] || d.kind)}</strong> · ${esc(d.file_name)} · ${d.passages.toLocaleString()} ${d.passages === 1 ? "passage" : "passages"} · <span class="hint" title="SHA-256 ${esc(d.sha256)}">${esc(d.sha256.slice(0, 12))}</span> <button type="button" class="btn small" data-propose-document="${esc(d.id)}">Propose answers</button></li>`).join("");
         return `<div class="checklist-documents"><h3>Your documents</h3>
           <p class="hint">Upload the review's protocol, registration record or manuscript. Canary proposes answers from it, each quoting the passage it rests on; none counts until you accept it.</p>
           ${error ? `<p class="hint" role="alert">Your documents could not be read: ${esc(error)}.${documents.length ? " These are from the last read." : ""}</p>` : ""}
+          ${unreadable.length ? `<div class="hint" role="alert"><p>These documents could not be read:</p><ul>${unreadable.map(u => `<li>${esc(u)}</li>`).join("")}</ul></div>` : ""}
           ${rows ? `<ul class="checklist-document-list">${rows}</ul>` : ""}
           <form class="checklist-document-upload"><div class="field"><label for="document-kind">Document</label><select id="document-kind" name="kind">${Object.entries(DOCUMENT_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
           <div class="field"><label for="document-file">File (PDF, markdown or text)</label><input id="document-file" name="file" type="file" accept=".pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain"></div>
@@ -2420,7 +2424,7 @@
               request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
               expected_last_entry: checklistAuthor.questions.edition, interface: "dashboard", replaces: proposal.entry,
               decision: {subject: "PRISMA " + form.dataset.element, subject_id: "prisma:" + form.dataset.element, judgement: proposal.judgement,
-                status: "rejected", reason, evidence: proposal.evidence, proposed_by: null,
+                status: "rejected", reason, evidence: proposal.evidence, proposed_by: proposal.proposed_by,
                 decided_by: {kind: "person", ...person, identity: "self_declared"}, checked_by: null}}));
             toast(`Rejected the proposed answer to ${form.dataset.element}; it stays on record.`);
             refresh(key, form.dataset.element);
@@ -2461,7 +2465,8 @@
               receipt = await api(route + "/" + receipt.id);
             }
             if (receipt.status !== "complete") throw new Error(receipt.error || "The proposals did not finish.");
-            toast(receipt.entries.length ? `${receipt.entries.length} answers proposed; accept, edit or reject each.` : receipt.note);
+            toast((receipt.entries.length ? `${receipt.entries.length} answers proposed; accept, edit or reject each.` : receipt.note)
+              + (receipt.left_out.length ? ` ${receipt.left_out.length} left out: ${receipt.left_out.join(" ")}` : ""));
             refresh(key);
           } catch (error) {
             status.textContent = error.message;
@@ -2928,11 +2933,12 @@
             content.innerHTML = download + flowHtml(report.flow) + report.sections.map(section => methodsSectionHtml(section, key)).join("");
             return;
           }
-          if (checklistAuthor.key !== key) checklistAuthor.documents = [];
+          if (checklistAuthor.key !== key) Object.assign(checklistAuthor, {documents: [], unreadable: []});
           checklistAuthor.key = key;
           checklistAuthor.questions = questions;
           checklistAuthor.documents = read?.documents || checklistAuthor.documents;
           checklistAuthor.documentsError = read?.error || null;
+          if (read?.unreadable) checklistAuthor.unreadable = read.unreadable;
           content.innerHTML = checklistHtml(report, key, questions);
           const fragment = checklistAuthor.landing || location.hash.split("/")[3];
           checklistAuthor.landing = null;

@@ -111,3 +111,25 @@ def test_the_cli_and_mcp_upload_list_and_read_documents(tmp_path, review_client,
     assert tools['canary_author_documents']['tool'].annotations.readOnlyHint
     assert tools['canary_upload_author_document']['path'] == '/api/runs/{key}/documents'
     assert author_documents.KINDS == ('protocol', 'registration', 'manuscript')
+
+
+def test_pdf_page_markers_are_pages_not_passages(tmp_path, monkeypatch):
+    from canary import coverage_sources
+    monkeypatch.setattr(coverage_sources, '_pdf_text', lambda raw: ('[PDF page 1]\n\nSearches.\n\n[PDF page 2]\n\nSelection.', 2, ()))
+    stored = author_documents.store(tmp_path, 'k', b'%PDF-1.4 text', 'protocol', 'p.pdf')
+    assert stored['passages'] == 2
+    text = author_documents.read(tmp_path, 'k', stored['id'])['text']
+    assert [(p['id'][-5:], p['page'], p['text']) for p in text] == [('p0001', 1, 'Searches.'), ('p0002', 2, 'Selection.')]
+
+
+def test_an_unreadable_record_is_listed_apart_and_the_others_still_list(tmp_path, review_client):  # noqa: F811
+    client, registry, root, _ = review_client
+    key = adopted(tmp_path, registry)
+    good = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'p.md', 'text': PROTOCOL}).json()
+    bad = client.post(f'/api/runs/{key}/documents', json={'kind': 'manuscript', 'file_name': 'm.md', 'text': 'Other.'}).json()
+    (author_documents._folder(root, key) / bad['id'] / 'document.json').write_text('{"half', encoding='utf-8')
+    listed = client.get(f'/api/runs/{key}/documents')
+    assert listed.status_code == 200
+    contract(listed.json(), 'AuthorDocuments')
+    assert [d['id'] for d in listed.json()['documents']] == [good['id']]
+    assert listed.json()['unreadable'] == [{'id': bad['id'], 'problem': f"The stored record of {bad['id']} cannot be read"}]

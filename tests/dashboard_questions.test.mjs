@@ -78,7 +78,7 @@ function openQuestions({ mobile = false, storage = new Map(), href = "http://loc
 
   async function respond(status, body, path = "/api/runs", method = "GET") {
     while (requests[0]?.path.endsWith("/documents") && !path.endsWith("/documents")) {
-      requests.shift().resolve({ ok: true, status: 200, json: async () => ({ documents: [] }) });
+      requests.shift().resolve({ ok: true, status: 200, json: async () => ({ documents: [], unreadable: [] }) });
       await new Promise(setImmediate);
     }
     if (requests[0]?.path.endsWith("/prisma/questions") && !path.endsWith("/prisma/questions")) {
@@ -533,7 +533,7 @@ const protocolDocument = {id:"protocol-0123456789abcdef", kind:"protocol", file_
   sha256:"a".repeat(64), bytes:10, uploaded_at:"t", passages:1, text:[{id:"protocol-0123456789abcdef-p0001", page:null, text:"Searches."}]};
 
 async function openWithDocument(respond, key, documents) {
-  await respond(200, {key, documents}, `/api/runs/${key}/documents`);
+  await respond(200, {key, documents, unreadable: []}, `/api/runs/${key}/documents`);
   await respond(200, {edition:"e1", groups:[]}, `/api/runs/${key}/prisma/questions`);
   await respond(200, {question:"Q", citation:"Page et al.", counts:[], items:[]}, `/api/runs/${key}/prisma/checklist`);
   for (const d of documents) await respond(200, protocolDocument, `/api/runs/${key}/documents/${d.id}`);
@@ -545,7 +545,7 @@ test("checklist paints once with the author's documents and keeps them when a la
   location.hash = "#research/lake/prisma";
   route();
   const content = elements.get("checklist-content");
-  await respond(200, {key:"lake", documents:[protocolDocument]}, "/api/runs/lake/documents");
+  await respond(200, {key:"lake", documents:[protocolDocument], unreadable:[]}, "/api/runs/lake/documents");
   await respond(200, {edition:"e1", groups:[]}, "/api/runs/lake/prisma/questions");
   await respond(200, {question:"Q", citation:"Page et al.", counts:[], items:[]}, "/api/runs/lake/prisma/checklist");
   assert.doesNotMatch(content.innerHTML || "", /Author answers/);
@@ -558,6 +558,23 @@ test("checklist paints once with the author's documents and keeps them when a la
   assert.match(content.innerHTML, /&lt;protocol&gt;\.md/);
   assert.match(content.innerHTML, /role="alert">Your documents could not be read: The store is busy\. These are from the last read\./);
   assert.equal(requests.length, 0);
+});
+
+test("one document that cannot be read leaves the others listed and is named", async () => {
+  const { elements, respond, location, route } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/prisma";
+  route();
+  const second = {...protocolDocument, id:"manuscript-0123456789abcdef", kind:"manuscript", file_name:"draft.md"};
+  await respond(200, {key:"lake", documents:[protocolDocument, second], unreadable:[{id:"registration-0123456789abcdef", problem:"The stored record of registration-0123456789abcdef cannot be read"}]}, "/api/runs/lake/documents");
+  await respond(200, {edition:"e1", groups:[]}, "/api/runs/lake/prisma/questions");
+  await respond(200, {question:"Q", citation:"Page et al.", counts:[], items:[]}, "/api/runs/lake/prisma/checklist");
+  await respond(200, protocolDocument, "/api/runs/lake/documents/protocol-0123456789abcdef");
+  await respond(500, {error:"Disk error"}, "/api/runs/lake/documents/manuscript-0123456789abcdef");
+  const content = elements.get("checklist-content");
+  assert.match(content.innerHTML, /&lt;protocol&gt;\.md/);
+  assert.doesNotMatch(content.innerHTML, /<strong>Manuscript<\/strong>/);
+  assert.match(content.innerHTML, /These documents could not be read:<\/p><ul><li>The stored record of registration-0123456789abcdef cannot be read<\/li><li>draft\.md: Disk error<\/li><\/ul>/);
 });
 
 test("a proposal that finishes after the reader moved to another run leaves that run's checklist alone", async () => {

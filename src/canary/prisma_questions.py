@@ -1,6 +1,6 @@
 """The PRISMA checklist elements an author answers, grouped as an author would meet them, with what is recorded for each."""
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from . import prisma
 
@@ -44,6 +44,7 @@ class Answer(TypedDict):
     by: str | None
     recorded_at: str | None
     interface: str | None
+    proposed_by: NotRequired[dict]
 
 
 class Prefill(TypedDict):
@@ -130,7 +131,7 @@ def _proposals(entries: list[dict]) -> dict[str, list[Answer]]:
             found.setdefault(subject.removeprefix('prisma:'), []).append(Answer(
                 label='Software proposal', text=decision['reason'], evidence=list(decision['evidence']),
                 judgement=decision['judgement'], entry=row['id'], by=_named(decision), recorded_at=row.get('recorded_at'),
-                interface=row.get('interface')))
+                interface=row.get('interface'), proposed_by=decision['proposed_by']))
     return found
 
 
