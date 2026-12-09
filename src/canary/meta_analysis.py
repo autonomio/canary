@@ -1,16 +1,25 @@
 """Inverse-variance pooling that Canary runs itself to check a recorded statistical synthesis."""
 from decimal import Decimal
 import math
+import re
 
 MODELS = ('inverse_variance_fixed', 'dersimonian_laird_random', 'other')
 Z_95 = 1.959963984540054
 REPORTED = {'inverse_variance_fixed': ('q', 'i2'), 'dersimonian_laird_random': ('q', 'i2', 'tau2')}
 FIGURES = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
+DECIMAL = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?')
+
+
+def figure(value):
+    """The number a statistic records: exact decimal text such as 0.10, or a finite number saved before 0.24.0."""
+    if isinstance(value, str):
+        return float(value) if DECIMAL.fullmatch(value) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
 
 
 def usable(value):
-    """A finite number that is not a boolean."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    """Exact decimal text, or a finite number that is not a boolean."""
+    return figure(value) is not None
 
 
 def pool(inputs, model):
@@ -34,8 +43,8 @@ def pool(inputs, model):
 
 
 def tolerance(value):
-    """Half a unit in the last decimal place the figure was reported to."""
-    exponent = Decimal(repr(value)).as_tuple().exponent
+    """Half a unit in the last decimal place the figure was reported to; 0.10 is reported to two places."""
+    exponent = Decimal(value if isinstance(value, str) else repr(value)).as_tuple().exponent
     return 0.5 * 10.0 ** exponent + 1e-9 if isinstance(exponent, int) else 1e-9
 
 
@@ -43,4 +52,4 @@ def differences(recorded, computed):
     """Each reported figure that does not round from Canary's own result at the precision it was reported."""
     return [{'field': name, 'recorded': recorded.get(name), 'recomputed': round(computed[name], 4)}
             for name in FIGURES
-            if usable(recorded.get(name)) and abs(recorded[name] - computed[name]) > tolerance(recorded[name])]
+            if usable(recorded.get(name)) and abs(figure(recorded[name]) - computed[name]) > tolerance(recorded[name])]

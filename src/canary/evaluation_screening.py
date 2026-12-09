@@ -44,7 +44,13 @@ def _rows(value: object) -> list[dict]:
 
 
 def _number(value: object) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    from .meta_analysis import usable
+    return usable(value)
+
+
+def _figure(value: object) -> float | None:
+    from .meta_analysis import figure
+    return figure(value)
 
 
 def _text(value: object) -> str | None:
@@ -96,7 +102,7 @@ def syntheses(graph: dict) -> list[dict]:
                       'comparison': _text(synthesis.get('comparison')),
                       'method': _text((synthesis.get('method') or {}).get('kind') if isinstance(synthesis.get('method'), dict) else None),
                       'effect_measure': _text(synthesis.get('effect_measure')),
-                      'estimate': {k: primary[k] for k in ('estimate', 'lower', 'upper')} if primary else None,
+                      'estimate': {k: _figure(primary[k]) for k in ('estimate', 'lower', 'upper')} if primary else None,
                       'scale': 'analysis' if primary else None,
                       'direction': _text(statistics.get('direction')) or _text(explanation.get('direction')),
                       'works': sorted(keys)})

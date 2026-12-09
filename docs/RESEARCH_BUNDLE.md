@@ -515,7 +515,10 @@ explanation. A SWiM summary of effect estimates needs at least one result that r
 counting and combined p-values do not. A statistical synthesis records the rationale for its model,
 the software and version, the code run, one estimate and standard error per contributing result,
 each analysis with its estimate, 95% interval, Q, I² and τ², the direction of the combined effect,
-and any subgroup, meta-regression or sensitivity analyses with their results. Canary reruns
+and any subgroup, meta-regression or sensitivity analyses with their results. Each input and analysis figure is exact
+decimal text, so `0.10` stays `0.10` and is checked to two decimal places; syntheses saved before 0.24.0 keep plain
+numbers. A figure written any other way, such as `1e-3` or `+0.4`, is flagged as `figure_not_decimal`, and an analysis
+using it, as an input or as one of its own figures, is never marked reproduced: its status is `not_decimal`. Canary reruns
 inverse-variance fixed-effect and DerSimonian–Laird random-effects analyses from those inputs,
 using each study once, and flags a reported figure it cannot reproduce. Further reports of a study
 with the same values are left out and named; reports of one study with different values stop the

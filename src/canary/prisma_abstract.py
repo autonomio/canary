@@ -1,5 +1,4 @@
 """PRISMA 2020 for Abstracts answers and the availability statement, read from the saved review and its methods appendix."""
-import math
 from typing import TypedDict
 
 from .disclosures import FIELDS, MATERIALS, Disclosure, public_link, statement_lines
@@ -134,7 +133,12 @@ def _name(synthesis: dict) -> str:
 
 
 def _number(value: object) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    from .meta_analysis import usable
+    return usable(value)
+
+
+def _figure(value: object) -> str:
+    return value if isinstance(value, str) else f'{value:g}'
 
 
 def _primary(synthesis: dict) -> dict | None:
@@ -177,7 +181,7 @@ def syntheses(view: dict) -> dict[str, Answer]:
             primary = _primary(synthesis)
             measure = ' '.join(_texts(synthesis.get('effect_measure')))
             estimates.append((primary is not None, _passage(
-                f"{name}: {measure + ' ' if measure else ''}{primary['estimate']:g} (95% interval {primary['lower']:g} to {primary['upper']:g}), "
+                f"{name}: {measure + ' ' if measure else ''}{_figure(primary['estimate'])} (95% interval {_figure(primary['lower'])} to {_figure(primary['upper'])}), "
                 f"{primary.get('model')}." if primary else f"{name}: no summary estimate was recorded.", path + '/statistics')))
         direction = ' '.join(_texts((synthesis.get('statistics') or {}).get('direction'))) or \
             ' '.join(_texts((synthesis.get('explanation') or {}).get('direction')))

@@ -105,16 +105,17 @@ def differences(kind: str, entry: dict, result: dict) -> list[dict]:
     found = computed(result) if recorded.get('estimate_basis') == 'independent_groups' else None
     if found is None or kind not in CANDIDATES:
         return []
-    estimate, error = entry.get('estimate'), entry.get('standard_error')
+    from .meta_analysis import figure
+    estimate, error = figure(entry.get('estimate')), figure(entry.get('standard_error'))
     best = []
     for candidate in CANDIDATES[kind]:
         expected = found[candidate]
         gaps = []
-        if isinstance(estimate, (int, float)) and not any(
+        if estimate is not None and not any(
                 _close(estimate, sign * expected['estimate'], ESTIMATE_TOLERANCE[candidate]) for sign in (1, -1)):
-            gaps.append({'field': 'estimate', 'recorded': estimate, 'computed': round(expected['estimate'], 4), 'formula': candidate})
-        if isinstance(error, (int, float)) and not _close(error, expected['standard_error'], ERROR_TOLERANCE[candidate]):
-            gaps.append({'field': 'standard_error', 'recorded': error, 'computed': round(expected['standard_error'], 4),
+            gaps.append({'field': 'estimate', 'recorded': entry.get('estimate'), 'computed': round(expected['estimate'], 4), 'formula': candidate})
+        if error is not None and not _close(error, expected['standard_error'], ERROR_TOLERANCE[candidate]):
+            gaps.append({'field': 'standard_error', 'recorded': entry.get('standard_error'), 'computed': round(expected['standard_error'], 4),
                          'formula': candidate})
         if not gaps:
             return []
