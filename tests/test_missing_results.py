@@ -208,6 +208,7 @@ def test_the_dashboard_shows_what_is_known_about_each_gap(tmp_path):
                   + json.dumps(rated) + r''';
 const card=synthesesHtml(graph);
 assert.match(card,/<dt>Missing results<\/dt><dd><div class="bias-assessment" data-qa="missing-e1"><p><strong>Some concerns<\/strong> · ROB-ME 2023/);
+assert.match(card,/<div class="assessment-scroll"><table class="bias-table missing-studies">/);
 assert.match(card,/<td>S1<\/td><td>Outcome omitted<\/td><td>Outcome omitted: Sleep quality was planned in NCT00000001/);
 assert.match(card,/The authors say sleep diaries were incomplete\./);
 assert.match(card,/Searched: Trial registries for completed trials without results \(ClinicalTrials\.gov\)/);

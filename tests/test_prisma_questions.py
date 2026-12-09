@@ -351,7 +351,10 @@ def test_the_dashboard_labels_each_answer_and_offers_answers_only_where_an_autho
                                                                          'source': 'The translation method recorded for the run'}),
                      question('8:8', True, [{'label': 'Software proposal', 'text': 'No crowdsourcing.', 'evidence': ['/y'],
                                              'judgement': 'not_used', 'entry': 'E2', 'by': 'Canary (software)', 'recorded_at': None,
-                                             'interface': None}])]}]}
+                                             'interface': None}]),
+                     question('8:1', False, [{'label': 'Software proposal', 'text': 'Two screened.', 'evidence': ['/z'],
+                                              'judgement': 'reported', 'entry': 'E3', 'by': 'Canary (software)', 'recorded_at': None,
+                                              'interface': None}])]}]}
     report = {'items': [item], 'counts': [], 'availability': [], 'title': None, 'selection_summary': [],
               'links': {'edition': 'E1', 'checked': 1, 'resolved': 1, 'unresolved': [], 'unchecked': []}}
     run_dashboard(tmp_path, {'report': report, 'questions': questions}, r'''
@@ -366,11 +369,21 @@ assert.match(shown,/data-answer-element="8:3" data-use-prefill>Use this answer/)
 assert.match(shown,/data-answer-element="8:3" data-not-used>Didn’t apply/);
 assert.match(shown,/Shares a question with 9:4/);
 assert.match(shown,/<span class="checklist-supplier" data-supplier="proposal">Software proposal<\/span> Canary \(software\) · Didn’t apply · Proposed, not checked\. It counts once you accept it\./);
-assert.match(shown,/2 of the 3 elements only an author can answer have no author answer yet\./);
+assert.match(shown,/3 of the 4 elements only an author can answer have no author answer yet\./);
 assert.match(shown,/id="checklist-person-name" autocomplete="name" value="A\. Lee"/);
 assert.match(shown,/data-guided-start>Answer the gaps/);
 assert.match(shown,/<h4>Not reported<\/h4>.*Automation\./s);
 assert.doesNotMatch(checklistHtml(graph.report,"review"),/checklist-author|data-answer-element/);
+const element=key=>shown.split(`data-element="${key}">`)[1].split('</li>')[0];
+const panel=(html,name)=>{const start=html.indexOf(`<div class="${name}">`) >= 0 ? html.indexOf(`<div class="${name}">`) : html.search(new RegExp(`<div[^>]* class="${name}">`));
+  if(start<0) return null; let depth=0; const tags=/<\/?div\b[^>]*>/g; tags.lastIndex=start; let m;
+  while((m=tags.exec(html))){ depth+=m[0][1]==='/' ? -1 : 1; if(!depth) return html.slice(start,tags.lastIndex); } return null;};
+assert.equal(panel(element('8:8'),'checklist-answer'),null);
+assert.match(panel(element('8:8'),'checklist-proposal'),/No crowdsourcing\./);
+const answered=panel(element('8:1'),'checklist-answer');
+assert.match(answered,/Screened by the research session\./);
+assert.doesNotMatch(answered,/checklist-proposal|Two screened/);
+assert.ok(element('8:1').indexOf(answered)+answered.length<=element('8:1').indexOf('<div class="checklist-proposal">'));
 ''')
 
 
