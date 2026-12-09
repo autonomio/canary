@@ -3,7 +3,7 @@
 ## v0.23.1 on 9th of December, 2026
 
 - Fix every discussion draft, document proposal and assessment draft being cancelled before its model session started. A draft's session runs under the draft's id, which the service refused to start unless it named an active run.
-- Fix risk-of-bias and certainty assessments in the dashboard squeezing their judgements into a column a few letters wide. Each domain is shown as a block with its judgement, reasons and evidence, and risk-of-bias judgements are coloured by level.
+- Fix risk-of-bias and certainty assessments in the dashboard squeezing their judgements into a column a few letters wide. Each domain is shown as a block with its judgement, reasons and evidence, and RoB 2 judgements are coloured by level.
 - Fix a proposed checklist answer showing inside the box labelled Answer before anyone had accepted it, and align the rows of the author's documents and the upload form.
 - Fix the methods appendix's Drafted assessments entry showing its first drafted assessment in bold. The note that the drafts have not been tested comes first.
 
