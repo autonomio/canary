@@ -197,6 +197,10 @@ def draft(read: Reader, execution: Any, directory: Path, save: Callable[..., Non
                                                                                'reasoning_effort', 'usage') if key in native})
 
 
+class Running(Exception):
+    """Another session holds the same claim; its id is the argument."""
+
+
 class Drafts:
     """Own asynchronous model sessions that propose review decisions, and publish each one's receipt. By default each
     drafts the discussion; `work` runs another kind under `folder`, with its own receipt `fields`."""
@@ -207,12 +211,21 @@ class Drafts:
         self.prompt_reference = prompt_reference
         self.fields = {'edition': None, 'inputs': None, 'entry': None} if fields is None else fields
         self.active: set[str] = set()
+        self.claims: dict[str, str] = {}
         self.lock = threading.Lock()
 
-    def start(self, key: str, read: Callable[[], Any], **fields: Any) -> dict:
-        identifier = uuid.uuid4().hex
-        directory = self.root / self.folder / identifier
-        directory.mkdir(parents=True)
+    def start(self, key: str, read: Callable[[], Any], claim: str | None = None, **fields: Any) -> dict:
+        """Start a session and return its receipt. A `claim` reserves what the session works on: while one session holds
+        it, starting another with the same claim raises Running with the holder's id and starts nothing."""
+        with self.lock:
+            holder = self.claims.get(claim) if claim is not None else None
+            if holder is not None:
+                raise Running(holder)
+            identifier = uuid.uuid4().hex
+            directory = self.root / self.folder / identifier
+            directory.mkdir(parents=True)
+            if claim is not None:
+                self.claims[claim] = identifier
         receipt = {'id': identifier, 'key': key, 'status': 'pending', 'created_at': engine.now(), **self.fields, **fields,
                    'error': None, 'model': protocol.AUDIT_MODEL, 'reasoning_effort': protocol.AUDIT_EFFORT,
                    'prompt_reference': self.prompt_reference}
@@ -230,12 +243,32 @@ class Drafts:
             finally:
                 with self.lock:
                     self.active.discard(identifier)
+                    if claim is not None and self.claims.get(claim) == identifier:
+                        del self.claims[claim]
 
         with self.lock:
-            save()
-            self.active.add(identifier)
-            threading.Thread(target=work, daemon=True).start()
+            try:
+                save()
+                self.active.add(identifier)
+                threading.Thread(target=work, daemon=True).start()
+            except BaseException:
+                self.active.discard(identifier)
+                if claim is not None and self.claims.get(claim) == identifier:
+                    del self.claims[claim]
+                raise
         return dict(receipt)
+
+    def pending(self, key: str) -> list[dict]:
+        """The receipts of this run's sessions still running."""
+        with self.lock:
+            running = list(self.active)
+        found = []
+        for identifier in running:
+            try:
+                found.append(self.receipt(key, identifier))
+            except (KeyError, OSError, ValueError):
+                continue
+        return [r for r in found if r['status'] == 'pending']
 
     def receipt(self, key: str, identifier: str) -> dict:
         if not re.fullmatch('[a-f0-9]{32}', identifier):

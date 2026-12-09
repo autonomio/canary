@@ -817,6 +817,7 @@ th, td { padding: 8px; }
 .discussion-form { margin: 12px 0; padding: 14px 16px; border: 1px solid var(--blue); border-radius: 6px; background: var(--paper); }
 .discussion-form h4 { margin: 0 0 10px; color: var(--strong); }
 .discussion-form textarea, .discussion-form input:not([type]) { width: 100%; }
+.assessment-decision textarea[name=value] { font-family: var(--font-mono); font-size: 13px; line-height: 1.45; white-space: pre; overflow-x: auto; }
 .discussion-limits { margin: 0 0 14px; padding: 0; border: 0; }
 .discussion-limits legend { margin-bottom: 6px; font-size: 15px; }
 .discussion-limit { margin: 0 0 10px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
