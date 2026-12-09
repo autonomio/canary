@@ -473,3 +473,17 @@ def test_a_draft_finishing_after_another_proposal_on_its_subject_is_not_recorded
     replies.append(proposed_meanwhile)
     receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT}).json())
     assert receipt['status'] == 'failed' and 'A proposal for this was recorded while the draft was being written' in receipt['error']
+
+
+def test_a_draft_pins_the_study_table_edition_by_its_sha256(tmp_path):
+    from canary import review_decisions
+    from canary.dashboard import research_bundle
+    workspace = tmp_path / 'r'
+    workspace.mkdir()
+    fixture.build(workspace)
+    graph = dict(research_bundle(workspace)['answer'], study_table_edition={'number': 2, 'sha256': 'a' * 64})
+    found = assessment_drafts.material(graph, 'bias', RESULT, {})
+    assert assessment_drafts.problems('bias', rob2(workspace), found) == []
+    decision = assessment_drafts.proposal('bias', rob2(workspace), found, [])
+    review_decisions.validate(decision)
+    assert decision['assessment']['basis'] == {'study_table_edition': 'a' * 64}

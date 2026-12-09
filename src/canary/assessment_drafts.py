@@ -109,7 +109,13 @@ def material(graph: dict, kind: str, identifier: str, reviewed: dict) -> dict:
     contributors = [found.get('study_id')] if kind == 'bias' else ids
     return {'kind': kind, 'target': identifier, 'guidance': GUIDANCE[kind], 'records': records, 'passages': passages,
             'studies': contributors, 'not_in_table': [i for i in contributors if i not in studies],
-            'study_table_edition': graph.get('study_table_edition')}
+            'study_table_edition': _edition(graph.get('study_table_edition'))}
+
+
+def _edition(value: object) -> str | None:
+    """The study-table edition a draft is pinned to, by its SHA-256 as recorded assessments name it."""
+    found = value.get('sha256') if isinstance(value, dict) else value
+    return found if isinstance(found, str) and found.strip() else None
 
 
 def citable(found: dict) -> set[str]:
