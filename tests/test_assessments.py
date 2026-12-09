@@ -634,6 +634,10 @@ assert.match(studyTableHtml(graph),/data-judgement="">High</);
 assert.doesNotMatch(studyTableHtml(graph),/data-judgement="high"/);
 S.assessments.k=JSON.parse(JSON.stringify(S.assessments.k).replaceAll('"Synthetic tool"','"RoB 2"'));
 assert.match(studyTableHtml(graph),/data-judgement="high">High</);
+S.assessments.k=JSON.parse(JSON.stringify(S.assessments.k).replaceAll('"RoB 2"','"RoB-2"'));
+assert.match(studyTableHtml(graph),/data-judgement="high">High</);
+S.assessments.k=JSON.parse(JSON.stringify(S.assessments.k).replaceAll('"RoB-2"','"RoB2"'));
+assert.match(studyTableHtml(graph),/data-judgement="">High</);
 ''')
 
 
