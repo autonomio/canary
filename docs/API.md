@@ -728,7 +728,8 @@ element a person answers, or another session proposes, meanwhile is left out and
 checklist, an accepted or edited proposal's answer names the person and the software that proposed it. A proposal
 answers nothing until a person decides it: accept it by recording the same decision as `accepted` by that
 person with `replaces` naming the proposal, edit it as `modified`, or reject it as `rejected`. Once an element has an
-author's answer, its open proposals are no longer offered, and the dashboard's Answer replaces an open proposal; each keeps the proposal's
+author's answer, its open proposals are no longer offered. An author's answer that names no entry, from any client and
+including a shared question's answer for each of its elements, replaces the element's open proposal; each keeps the proposal's
 `proposed_by`, which the questions list gives with every software proposal. A rejected
 proposal stays in the history and leaves its element unanswered. Through `POST /api/runs/{key}/prisma/answers`, an
 answer that `replaces` a software proposal keeps the software as its proposer and is recorded as `accepted` when its

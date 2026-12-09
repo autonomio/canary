@@ -276,3 +276,25 @@ def test_an_element_the_author_answers_directly_no_longer_offers_its_proposal(pr
     questions = client.get(f'/api/runs/{key}/prisma/questions').json()
     labels = next([a['label'] for a in q['answers']] for g in questions['groups'] for q in g['elements'] if q['element'] == '7:2')
     assert labels == ['Author']
+    entries = client.get(f'/api/runs/{key}/review-decisions').json()['entries']
+    proposal = next(e for e in entries if e['decision']['status'] == 'proposed')
+    answer = next(e for e in entries if e['decision']['reason'] == 'My own answer.')
+    assert answer['replaces'] == proposal['id']
+    assert (answer['decision']['status'], answer['decision']['proposed_by']['kind']) == ('modified', 'software')
+
+
+def test_a_shared_answer_replaces_the_open_proposals_of_its_elements(proposing):
+    client, key, document, replies, _ = proposing
+    passage = f"{document['id']}-p0005"
+    replies.append({'answers': [{'element': '8:3', 'judgement': 'reported', 'text': 'DeepL.', 'passages': [passage]}]})
+    finish(client, key, document, client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={}).json())
+    history = client.get(f'/api/runs/{key}/review-decisions').json()
+    proposal = next(e['id'] for e in history['entries'] if e['decision']['status'] == 'proposed')
+    saved = client.post(f'/api/runs/{key}/prisma/answers', json={
+        'request_id': 'shared', 'expected_last_entry': history['last_entry'], 'by': {'name': 'A. Lee', 'role': 'author'},
+        'interface': 'dashboard', 'answers': [{'question': 'translation', 'judgement': 'reported', 'text': 'DeepL, then checked.'}]}).json()
+    assert saved['results'][0]['status'] == 'saved', saved
+    entries = {e['id']: e for e in client.get(f'/api/runs/{key}/review-decisions').json()['entries']}
+    replacing = [e for e in entries.values() if e.get('replaces') == proposal]
+    assert len(replacing) == 1 and replacing[0]['subject_id'] == 'prisma:8:3'
+    assert not [e for e in entries.values() if e['subject_id'] == 'prisma:9:4' and e.get('replaces')]

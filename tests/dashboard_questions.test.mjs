@@ -575,6 +575,13 @@ test("one document that cannot be read leaves the others listed and is named", a
   assert.match(content.innerHTML, /&lt;protocol&gt;\.md/);
   assert.doesNotMatch(content.innerHTML, /<strong>Manuscript<\/strong>/);
   assert.match(content.innerHTML, /These documents could not be read:<\/p><ul><li>The stored record of registration-0123456789abcdef cannot be read<\/li><li>draft\.md: Disk error<\/li><\/ul>/);
+  location.hash = "#research/lake/methods";
+  route();
+  await respond(200, {question:"Q", sections:[]}, "/api/runs/lake/prisma/methods");
+  location.hash = "#research/lake/prisma";
+  route();
+  await openWithDocument(respond, "lake", [protocolDocument]);
+  assert.doesNotMatch(content.innerHTML, /These documents could not be read/);
 });
 
 test("a read that finds no documents clears the list, and leaving the checklist closes the guide without reloading it", async () => {
