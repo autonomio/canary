@@ -15,6 +15,7 @@
   --red: #F2A19C;
   --green-soft: color-mix(in srgb, #4A8E5E 22%, var(--paper));
   --red-soft: color-mix(in srgb, #B85048 22%, var(--paper));
+  --amber: #E3BF74;
   --font-ui: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-display: "Zen Maru Gothic", var(--font-ui);
   --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
@@ -43,6 +44,7 @@
   --accent: #2F64A3;
   --green: #326840;
   --red: #8D3832;
+  --amber: #85600F;
   --shadow-panel: 0 12px 24px rgb(0 0 0 / .12), 0 4px 8px rgb(0 0 0 / .06);
 }
 
@@ -587,7 +589,28 @@ th, td { padding: 8px; }
 .study-fields dd p { margin: 0; }
 .study-fields .source-actions { margin: 3px 0 0; gap: 4px 12px; }
 .bias-assessment { margin: 0 0 14px; }
-.bias-table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 14px; }
+.bias-table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 14px; overflow-wrap: normal; }
+.bias-table th, .bias-table td { overflow-wrap: break-word; }
+.study-fields dt:has(+ dd .bias-assessment), .study-fields dd:has(.bias-assessment) { grid-column: 1 / -1; }
+.study-fields dt:has(+ dd .bias-assessment) { color: var(--ink); font-weight: 600; }
+.assessment-parts { margin: 12px 0 10px; border-top: 1px solid var(--line); }
+.assessment-part { padding: 12px 0 13px; border-bottom: 1px solid var(--line); }
+.assessment-part-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
+.assessment-part-name { font-weight: 600; color: var(--strong); font-size: 14px; line-height: 1.4; overflow-wrap: break-word; min-width: 0; flex: 1 1 16em; }
+.assessment-judgement { flex: none; font-size: 12px; font-weight: 600; line-height: 1.6; padding: 0 9px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+.assessment-judgement[data-judgement=low] { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
+.assessment-judgement[data-judgement=some_concerns] { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 50%, transparent); background: color-mix(in srgb, var(--amber) 10%, transparent); }
+.assessment-judgement[data-judgement=high] { color: var(--red); border-color: color-mix(in srgb, var(--red) 50%, transparent); background: color-mix(in srgb, var(--red) 10%, transparent); }
+.assessment-part .hint, .assessment-effect { margin: 4px 0 0; font-size: 13px; }
+.assessment-effect { color: var(--muted); }
+.assessment-reasons { margin-top: 8px; font-size: 14px; line-height: 1.55; max-width: 62ch; overflow-wrap: break-word; color: var(--ink); }
+.bias-assessment .assessment-reasons p { margin: 0 0 8px; }
+.bias-assessment .assessment-reasons p:last-child { margin-bottom: 0; }
+.assessment-evidence { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.assessment-evidence-label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin-right: 8px; }
+.assessment-overall { margin-top: 10px; padding: 12px 14px 13px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.assessment-scroll { overflow-x: auto; max-width: 100%; }
+.bias-assessment > p > .notice { display: inline-block; padding: 0 6px; border-radius: 4px; line-height: 1.5; }
 .bias-table td:first-child { width: 34%; }
 .bias-table th, .bias-table td { text-align: left; vertical-align: top; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line, #ddd); }
 .study-fields .text-action, .study-fields .hint { font-size: 13px; }

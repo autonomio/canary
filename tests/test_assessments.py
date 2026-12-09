@@ -569,7 +569,7 @@ def test_both_renderers_show_proposer_evidence_answers_and_notices(tmp_path):
     run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(view) + r''';
 const html=studyTableHtml(graph);
 assert.match(html,/data-qa="proposer">Proposed by software Fixture proposer/);
-assert.match(html,/<td>Synthetic trial, Table 1<\/td>/);
+assert.match(html,/<span class=\"assessment-evidence-label\">Evidence<\/span>Synthetic trial, Table 1<\/p>/);
 assert.match(html,/Methods, para 2/);
 assert.match(html,/Canary tried to retrieve it on 2026-12-01T10:00:00Z/);
 assert.match(html,/The current assessments disagree/);
@@ -629,7 +629,7 @@ def test_both_renderers_name_the_overall_rule_version_and_the_report_keeps_earli
     assert '<details><summary>Earlier entries for bias:S1/result:R1 (1)</summary>' in html
     assert html.count('Entry e1, recorded') == 1
     run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(view) + r''';
-assert.match(studyTableHtml(graph),/<td>Overall · Worst domain \(version 1\)<\/td>/);
+assert.match(studyTableHtml(graph),/<div class=\"assessment-part assessment-overall\"><div class=\"assessment-part-head\"><span class=\"assessment-part-name\">Overall · Worst domain \(version 1\)<\/span>/);
 ''')
 
 
