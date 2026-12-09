@@ -201,6 +201,14 @@ def problems(kind: str, response: object, found: dict) -> list[str]:
         if drafted != expected:
             found_problems.append(f"It covers the studies {', '.join(sorted(map(str, drafted))) or 'none'}; the synthesis "
                                   f"combines {', '.join(sorted(expected)) or 'none'}.")
+    if kind == 'missing_results':
+        unheld = set(found['not_in_table'])
+        claimed = [study.get('study_id') for study in response.get('studies') or [] if isinstance(study, dict)
+                   and study.get('study_id') in unheld and (study.get('status') != 'unclear'
+                                                             or any(study.get(k) for k in ('records', 'planned', 'reported', 'omitted')))]
+        if claimed:
+            found_problems.append(f"It gives {', '.join(map(str, claimed))} a status or records, though the input holds no record "
+                                  'of them; a study it holds no record of is unclear, with no records or outcomes.')
     return found_problems
 
 

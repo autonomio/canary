@@ -268,3 +268,26 @@ def test_every_location_must_be_in_the_input_studies_come_from_the_synthesis_and
     proposed = assessment_drafts.proposal('certainty', unrelated, rating, [])
     synthesis = next(s for s in graph['syntheses'] if s['id'] == 'itt_eradication')
     assert proposed['certainty']['outcome'] == synthesis['outcome'] != 'Unrelated mortality outcome'
+
+
+def test_a_study_the_input_holds_no_record_of_is_only_ever_unclear(tmp_path):
+    from canary.dashboard import research_bundle
+    workspace = tmp_path / 'r'
+    workspace.mkdir()
+    fixture.build(workspace)
+    graph = research_bundle(workspace)['answer']
+    gone = dict(graph, studies=[s for s in graph['studies'] if s['id'] != 'S6'])
+    found = assessment_drafts.material(gone, 'missing_results', 'itt_eradication', {})
+    assert found['not_in_table'] == ['S6']
+    base = cited(copy.deepcopy(next(d for r, d in fixture.decisions(workspace) if r == 'missing-itt_eradication')['missing_results']),
+                 'itt_eradication')
+    unclear = {'status': 'unclear', 'records': [], 'planned': [], 'reported': [], 'omitted': [], 'explanation': 'No record held.'}
+    honest = dict(base, studies=[dict(unclear, study_id=f'S{n}') for n in range(1, 7)])
+    assert assessment_drafts.problems('missing_results', honest, found) == []
+    reported = dict(unclear, study_id='S6', status='reported',
+                    records=[{'id': 'r1', 'kind': 'report', 'document': 'Trial report', 'location': 'itt_eradication', 'accessible': True}],
+                    reported=[{'outcome': 'Eradication', 'record': 'r1', 'value': None}])
+    claimed = dict(base, studies=[*honest['studies'][:5], reported])
+    assert assessment_drafts.problems('missing_results', claimed, found) == [
+        'It gives S6 a status or records, though the input holds no record of them; a study it holds no record of is '
+        'unclear, with no records or outcomes.']
