@@ -7,6 +7,7 @@ from .methods import UNEVALUATED
 from .methods_automation import EARLIER_RESEARCH_LABELS, ROLES
 from .review_history import subject_id
 from .source_adapters import LABELS, NAMES
+from .study_table import PRECISION_PARTS, describe_precision, typed_precision
 
 SOURCES = {'openalex': 'OpenAlex', 'local_text': 'Local text library', **LABELS}
 
@@ -483,11 +484,15 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
     complete = 0
     for index, result in results:
         found = _dict(result.get('outcome_result'))
-        values = {key: _said(found.get(key)) for key in VALUES}
+        precision = found.get('precision')
+        values = {'estimate': _said(found.get('estimate')), 'precision': describe_precision(precision)}
         complete += all(values.values())
         lines.append(f"{_result_name(result)}: estimate {values['estimate'] or 'not recorded'}; "
                      f"precision {values['precision'] or 'not recorded'}.")
-        evidence.extend(f'/answer/study_results/{index}/outcome_result/{key}' for key in VALUES if values[key])
+        place = f'/answer/study_results/{index}/outcome_result'
+        evidence.extend(f'{place}/{key}' for key in VALUES if values[key] and not (key == 'precision' and typed_precision(precision)))
+        if values['precision'] and typed_precision(precision):
+            evidence.extend(f'{place}/precision/{part}' for part in PRECISION_PARTS if _said(precision.get(part)))
     answers['19:2'] = (_status(complete, len(results)), [_passage('\n'.join(lines), *(evidence or ['/answer/study_results']))])
     kinds: dict[tuple[str | None, str | None], str | None] = {}
     for study in studies:

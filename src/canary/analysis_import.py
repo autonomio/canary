@@ -7,7 +7,7 @@ import jsonschema
 
 from .coverage_runtime import now, read, write
 from .meta_analysis import MODELS, REPORTED
-from .study_table import _outcome_name, _rows, _text, _unit
+from .study_table import _outcome_name, _rows, _text, _unit, describe_precision
 
 FILE = 'analysis-imports.json'
 FOLDER = 'analysis-imports'
@@ -166,7 +166,7 @@ def check(record, editions, outcomes):
     outcome_names = {o.get('id'): o.get('name') for o in _rows(outcomes)}
     mismatches = _mismatches(record, table, outcome_names)
     unverified = [{'field': 'standard_error', 'study_result_id': e.get('study_result_id'), 'imported': e.get('standard_error'),
-                   'table': _text((table.get(e.get('study_result_id')) or {}).get('precision'))}
+                   'table': describe_precision((table.get(e.get('study_result_id')) or {}).get('precision'))}
                   for e in record.get('inputs', []) if isinstance(table.get(e.get('study_result_id')), dict)]
     own = {e.get('study_result_id'): {'study_id': e.get('study_id')} for e in record.get('inputs', [])}
     reproduction = reproduce({'statistics': {'inputs': record.get('inputs', []), 'analyses': record.get('analyses', [])}}, own)

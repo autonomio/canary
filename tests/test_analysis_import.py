@@ -344,3 +344,11 @@ def test_a_changed_or_missing_stored_file_and_an_unknown_edition_are_flagged(tmp
     assert [i['file_status'] for i in checked['analysis_imports']] == ['missing', 'changed']
     assert sorted((i['kind'], i['status']) for i in checked['binding_issues'] if 'status' in i) == [
         ('import_edition_unknown', 'unknown'), ('import_file_unverified', 'changed'), ('import_file_unverified', 'missing')]
+
+
+def test_a_typed_precision_is_shown_in_words_beside_an_unverified_standard_error():
+    typed = {'kind': 'standard_deviation', 'level': None, 'low': None, 'high': None, 'text': None,
+             'number': {'text': '0.4', 'passage_ids': ['R1-p1']}}
+    results = [dict(r, outcome_result=dict(r['outcome_result'], precision=typed)) for r in RESULTS]
+    found = checked(analysis(), results)
+    assert [(u['study_result_id'], u['table']) for u in found['inputs_match']['unverified']] == [('SR1', 'SD 0.4'), ('SR2', 'SD 0.4')]

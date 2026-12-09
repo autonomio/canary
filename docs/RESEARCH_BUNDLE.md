@@ -448,7 +448,10 @@ latest protocol version words it. Canary links that name to the outcome ID and t
 protocol version when it checks, records and exports the table; the saved investigation keeps the
 name. A name that matches no outcome, or more than one, is listed with the table. The result records the time point, effect measure,
 each group's value, standard deviation (for a continuous outcome) and denominator, the effect estimate and its
-precision as reported, and which group a larger value favours. A standard deviation the study gives only as a group's
+precision, and which group a larger value favours. Precision is typed by its kind: a confidence interval with its level
+and bounds, a standard deviation or standard error with its number, an interquartile range with its quartiles, or
+`other` with the precision as reported, for a form such as a range. Each part is a value with its own passages, and
+results saved before 0.24.0 keep precision as one value as reported. A standard deviation the study gives only as a group's
 standard error or confidence interval is calculated from it and the group size, and Canary re-runs that calculation like
 any other. Where that protocol version defines a unit, Canary compares the
 result's unit with it, treating equivalent units such as N/mm² and MPa as the same, and lists a
@@ -536,9 +539,9 @@ and each analysis with its estimate, 95% interval, Q, I² and τ². Canary keeps
 under its SHA-256 with the study table edition current at import, and reports three checks each
 time the run is read, so an import into a finished run is checked without rewriting its saved
 answer. Inputs match when each study is used once and each result's study, outcome, unit, time
-point, effect measure and estimate agree with the latest study table edition. The study table keeps
-precision as reported, which may be a standard deviation or interval, so standard errors are
-listed as unverified beside it and the input check reads unverified rather than matched. Imports
+point, effect measure and estimate agree with the latest study table edition. The study table's
+precision may be a standard deviation, interval or other form, so standard errors are
+listed as unverified beside it, with the precision in words and the input check reads unverified rather than matched. Imports
 are kept when a finished run is compacted, and compacted runs accept new imports. Each read checks
 that the stored file still has its SHA-256 and runs the checks on that file; a missing or changed
 file, or an import whose study table edition the run does not have, is flagged. Reported figures

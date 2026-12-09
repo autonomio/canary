@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .coverage_runtime import now, read, write
 from .research_spec import digest
-from .study_table import CHARACTERISTICS, _rows, _values, document_versions, value_documents
+from .study_table import CHARACTERISTICS, PRECISION_PARTS, _rows, _values, document_versions, typed_precision, value_documents
 
 FILE = 'study-table-editions.json'
 
@@ -50,6 +50,10 @@ def _details(result, owners, references):
     details['availability'] = _cited(recorded.get('availability'), ('status', 'basis'))
     details['larger value favours'] = _cited(recorded.get('larger_value_favours'), ('group_id', 'basis'))
     details.update({name: _value(value, owners, references) for name, value in _values(result)})
+    precision = recorded.get('precision')
+    if typed_precision(precision):
+        details['precision'] = {'kind': precision['kind'],
+                                **{part: details.pop('precision ' + part) for part in PRECISION_PARTS}}
     fields = result.get('fields') if isinstance(result.get('fields'), dict) else {}
     details.update({name: _value(field, owners, references) for name, field in fields.items() if name != 'units'})
     return details

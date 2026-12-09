@@ -408,7 +408,8 @@ def test_calculated_values_are_re_run_and_mismatches_listed():
             outcome_result=dict(record['outcome_result'], groups=[], time_point=None, effect_measure=None, qualitative=None,
                                 availability={'status': 'reported', 'basis': 'Table 2.', 'passage_ids': ['R1-p1']},
                                 protocol_agreement={'time_point': 'same', 'effect_measure': 'same', 'explanation': ''},
-                                precision={'text': '0.1', 'passage_ids': ['R1-p1'], 'origin': 'reported', 'calculation': None},
+                                precision=precision('standard_error', number={'text': '0.1', 'passage_ids': ['R1-p1'],
+                                                                             'origin': 'reported', 'calculation': None}),
                                 larger_value_favours=None, estimate_basis='not_reported')))
         assert result_kinds([record]) == kinds_found
 
@@ -635,4 +636,76 @@ assert.ok(html.indexOf('G1 value')<html.indexOf('G1 standard deviation') && html
 assert.doesNotMatch(html,/Estimate compares/);
 const paired=outcomeResultHtml(graph,{...graph.study_results[0],outcome_result:{...graph.study_results[0].outcome_result,estimate_basis:'within_participants'}});
 assert.match(paired,/<dt>Estimate compares<\/dt><dd><p>The same participants: paired, crossover or repeated measures<\/p><\/dd>/);
+''')
+
+
+def precision(kind, **parts):
+    return {'kind': kind, **{part: parts.get(part) for part in study_table.PRECISION_PARTS}}
+
+
+def test_precision_is_typed_by_its_kind_and_each_part_cites_its_passages():
+    from canary import coverage_protocol
+    shape = coverage_protocol.investigation_schema()['properties']['study_results']['items']['properties']['outcome_result'][
+        'anyOf'][0]['properties']['precision']['anyOf'][0]
+    assert shape['properties']['kind']['enum'] == ['confidence_interval', 'standard_deviation', 'standard_error',
+                                                   'interquartile_range', 'other']
+    assert shape['required'] == ['kind', 'level', 'low', 'high', 'number', 'text']
+    assert 'Type the precision by its kind' in coverage_protocol.research_prompt('Q', 'tools')
+    interval = precision('confidence_interval', level=field('R1-p1') | {'text': '95'}, low=field('R1-p1') | {'text': '1.2'},
+                         high=field('R2-p1') | {'text': '3.4'})
+    record = result(outcome_result=dict(result()['outcome_result'], precision=interval))
+    assert result_kinds([record]) == [('undeclared_result_reference', 'precision high')]
+    assert study_table.describe_precision(interval) == '95% CI 1.2 to 3.4'
+    assert study_table.describe_precision(precision('standard_error', number=field('R1-p1') | {'text': '0.4'})) == 'SE 0.4'
+    assert study_table.describe_precision(precision('interquartile_range', low=field('R1-p1') | {'text': '2'})) == \
+        'IQR 2 to not recorded'
+    assert study_table.describe_precision(precision('other', text=field('R1-p1') | {'text': 'range 1 to 9'})) == 'range 1 to 9'
+    assert study_table.describe_precision(precision('standard_deviation')) is None
+    assert study_table.describe_precision(field('R1-p1') | {'text': '95% CI 1 to 2'}) == '95% CI 1 to 2'
+    exported = study_table.export_result(record)['outcome_result']['precision']
+    assert exported['kind'] == 'confidence_interval'
+    assert exported['low'] == {'value': '1.2', 'paragraph_ids': ['R1-p1']} and exported['number'] is None
+    assert study_table.describe_precision(exported) == '95% CI 1.2 to 3.4'
+
+
+def test_a_calculated_precision_part_is_re_run():
+    part = deviation('6.0')
+    record = result(outcome_result=dict(result()['outcome_result'], precision=precision('standard_deviation', number=part)))
+    assert result_kinds([record]) == []
+    part = deviation('7.5')
+    record = result(outcome_result=dict(result()['outcome_result'], precision=precision('standard_deviation', number=part)))
+    assert result_kinds([record]) == [('calculation_not_reproduced', 'precision number')]
+
+
+def test_a_study_table_edition_keeps_a_typed_precision_together():
+    from canary import study_editions
+    interval = precision('confidence_interval', level=field('R1-p1') | {'text': '95'}, low=field('R1-p1') | {'text': '1.2'},
+                         high=field('R1-p1') | {'text': '3.4'})
+    record = result(outcome_result=dict(result()['outcome_result'], precision=interval))
+    details = study_editions.contents({'study_results': [record]}, {})['results']['SR1']
+    assert details['precision']['kind'] == 'confidence_interval'
+    assert details['precision']['low']['text'] == '1.2' and details['precision']['text'] is None
+    assert not any(name.startswith('precision ') for name in details)
+    assert study_table.describe_precision(details['precision']) == '95% CI 1.2 to 3.4'
+    older = study_editions.contents({'study_results': [result(outcome_result=dict(
+        result()['outcome_result'], precision=field('R1-p1') | {'text': 'SD 4'}))]}, {})['results']['SR1']
+    assert older['precision']['text'] == 'SD 4'
+
+
+def test_the_dashboard_shows_a_typed_precision_part_by_part(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    interval = precision('confidence_interval', level=field('R1-p1') | {'text': '95'}, low=field('R1-p1') | {'text': '1.2'},
+                         high=field('R1-p1') | {'text': '3.4'})
+    typed = result(outcome_result=dict(result()['outcome_result'], precision=interval))
+    older = result(id='SR2', outcome_result=dict(result()['outcome_result'], precision=field('R1-p1') | {'text': 'SD 4'}))
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
+             'study_results': [dict(r, fields={}, **study_table.export_result(r)) for r in (typed, older)]}
+    run_dashboard(tmp_path, graph, r'''
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/<dt>Precision<\/dt><dd><p>Confidence interval<\/p><\/dd>/);
+assert.match(html,/<dt>Precision level \(%\)<\/dt><dd><p>95/);
+assert.match(html,/<dt>Precision lower bound<\/dt><dd><p>1\.2/);
+assert.match(html,/<dt>Precision upper bound<\/dt><dd><p>3\.4/);
+assert.doesNotMatch(html,/Precision value|Precision as reported/);
+assert.match(outcomeResultHtml(graph,graph.study_results[1]),/<dt>Precision<\/dt><dd><p>SD 4/);
 ''')

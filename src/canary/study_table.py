@@ -6,6 +6,8 @@ SUBJECTS = ('participants', 'specimens', 'experiments', 'datasets', 'other')
 MATCHES = ('confirmed', 'uncertain', 'disputed')
 REPORT_KINDS = ('registration', 'protocol', 'interim', 'primary', 'follow_up', 'secondary_analysis', 'other')
 CHARACTERISTICS = ('design', 'setting', 'population', 'sample_size', 'follow_up', 'funding')
+PRECISION_KINDS = ('confidence_interval', 'standard_deviation', 'standard_error', 'interquartile_range', 'other')
+PRECISION_PARTS = ('level', 'low', 'high', 'number', 'text')
 
 
 def _rows(value):
@@ -98,10 +100,42 @@ def _text(field):
     return field.get('text') if isinstance(field, dict) else None
 
 
+def typed_precision(precision):
+    """Whether a precision is typed by its kind; one saved before 0.24.0 is a single value as reported."""
+    return isinstance(precision, dict) and 'kind' in precision
+
+
+def _part_text(part):
+    if not isinstance(part, dict):
+        return None
+    found = part.get('value') if 'value' in part else part.get('text')
+    return found.strip() or None if isinstance(found, str) else None
+
+
+def describe_precision(precision):
+    """A precision in words, such as 95% CI 1.2 to 3.4, or None when nothing is recorded."""
+    if not typed_precision(precision):
+        return _part_text(precision)
+    part = {name: _part_text(precision.get(name)) for name in PRECISION_PARTS}
+    bounds = f"{part['low'] or 'not recorded'} to {part['high'] or 'not recorded'}"
+    words = {'confidence_interval': f"{part['level'] + '% ' if part['level'] else ''}CI {bounds}",
+             'interquartile_range': f'IQR {bounds}',
+             'standard_deviation': f"SD {part['number'] or 'not recorded'}",
+             'standard_error': f"SE {part['number'] or 'not recorded'}"}.get(precision.get('kind'))
+    if precision.get('kind') == 'other' or words is None:
+        return part['text']
+    return words if any(part.values()) else None
+
+
 def _values(result):
     recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
-    for name in ('estimate', 'precision'):
-        yield name, recorded.get(name)
+    yield 'estimate', recorded.get('estimate')
+    precision = recorded.get('precision')
+    if typed_precision(precision):
+        for part in PRECISION_PARTS:
+            yield 'precision ' + part, precision.get(part)
+    else:
+        yield 'precision', precision
     for group in _rows(recorded.get('groups')):
         yield 'group ' + str(group.get('group_id')) + ' value', group.get('value')
         yield 'group ' + str(group.get('group_id')) + ' standard deviation', group.get('standard_deviation')
@@ -310,8 +344,11 @@ def export_result(result, owners=None, references=None):
         return exported
     favours = recorded.get('larger_value_favours')
     availability = recorded.get('availability')
+    precision = recorded.get('precision')
     return {'outcome_result': dict(recorded, **{name: bound(recorded.get(name)) for name in
-                                                ('qualitative', 'time_point', 'effect_measure', 'estimate', 'precision')},
+                                                ('qualitative', 'time_point', 'effect_measure', 'estimate')},
+                                   precision=dict(kind=precision['kind'], **{part: bound(precision.get(part)) for part in PRECISION_PARTS})
+                                   if typed_precision(precision) else bound(precision),
                                    availability=dict(availability, paragraph_ids=list(availability.get('passage_ids', [])))
                                    if isinstance(availability, dict) else None,
                                    groups=[dict(g, value=bound(g.get('value')), denominator=bound(g.get('denominator')),
