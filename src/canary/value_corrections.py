@@ -120,15 +120,45 @@ def _step(node: Any, step: str) -> Any:
     raise ValueError('The corrected field does not exist in the sent record: ' + step)
 
 
-def _passages(payload: dict) -> dict[str, dict]:
-    return {p['id']: {'reference_id': p.get('reference_id', p.get('source_id'))}
-            for p in payload.get('passages', []) if isinstance(p, dict) and isinstance(p.get('id'), str)}
+def held_passages(payload: dict, workspace=None) -> dict[str, dict]:
+    """The passages a correction may cite: those the contribution quotes, and the run's own passages that still match
+    their source text."""
+    found = {}
+    def walk(node):
+        if isinstance(node, dict):
+            for item in node.get('verbatims', []) if isinstance(node.get('verbatims'), list) else []:
+                if isinstance(item, dict) and isinstance(item.get('id'), str):
+                    found[item['id']] = item
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(payload)
+    if workspace is not None:
+        from pathlib import Path
+        from . import jsonl
+        root = Path(workspace)
+        references = {r['id']: r for r in payload.get('references', []) if isinstance(r, dict) and r.get('text_file')}
+        texts = {}
+        for path in sorted((root / 'passages').glob('*.jsonl')):
+            for row in jsonl.records(path):
+                reference = references.get(row.get('reference_id'))
+                if reference is None or row.get('id') in found:
+                    continue
+                if row['reference_id'] not in texts:
+                    source = root / reference['text_file']
+                    texts[row['reference_id']] = source.read_text(encoding='utf-8') if source.is_file() else ''
+                start, end = row.get('start'), row.get('end')
+                if type(start) is int and type(end) is int and texts[row['reference_id']][start:end] == row.get('text'):
+                    found[row['id']] = row
+    return found
 
 
-def _issues(payload: dict, record: str, identifier: str) -> list[tuple]:
+def _issues(payload: dict, record: str, identifier: str, held: dict[str, dict]) -> list[tuple]:
     from .study_table import issues, result_issues
     studies = _session(payload.get('studies', []))
-    passages = _passages(payload)
+    passages = {pid: {'reference_id': row.get('reference_id')} for pid, row in held.items()}
     if record == 'result':
         results = [r for r in _session(payload.get('study_results', [])) if r.get('id') == identifier]
         found = result_issues(results, studies, versions=None, passages=passages)
@@ -164,7 +194,7 @@ def pointers(payload: dict, claim: str) -> list[str]:
     return found
 
 
-def apply(payload: dict, decision: dict) -> tuple[dict, dict]:
+def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) -> tuple[dict, dict]:
     """The payload with one correction applied, checked as an extracted value is, and what it changed.
 
     Raises ValueError when the field cannot be corrected, the value fails a check the original passed, the claims
@@ -181,26 +211,29 @@ def apply(payload: dict, decision: dict) -> tuple[dict, dict]:
     rows = [r for r in payload.get(collection, []) if isinstance(r, dict) and r.get('id') == identifier]
     if len(rows) != 1:
         raise ValueError(f'No single sent {"study result" if record == "result" else "study"} {identifier}')
-    known = _passages(payload)
+    known = held_passages(payload) if held is None else held
     cited = [pid for pid in _session(correction['value']).get('passage_ids', [])] \
         if isinstance(correction['value'], dict) else []
     missing = [pid for pid in cited if pid not in known]
     if missing:
         raise ValueError('The corrected value cites passages the run does not hold: ' + ', '.join(missing))
-    before = _issues(payload, record, identifier)
+    before = _issues(payload, record, identifier, known)
     corrected = deepcopy(payload)
     row = next(r for r in corrected[collection] if isinstance(r, dict) and r.get('id') == identifier)
     parent, key = _locate(row, path)
     old = deepcopy(parent[key])
-    if old == correction['value']:
+    if {k: v for k, v in old.items() if k != 'verbatims'} == correction['value'] if isinstance(old, dict) else \
+            old == correction['value']:
         raise ValueError('The corrected value is the value already sent')
     parent[key] = deepcopy(correction['value'])
+    if isinstance(old, dict) and 'verbatims' in old and isinstance(parent[key], dict):
+        parent[key]['verbatims'] = [known[pid] for pid in cited]
     if kind == 'value' and record == 'result':
         from .study_table import calculation_check
         check = calculation_check(_session(correction['value']))
         if check is not None and check['status'] == 'not_reproduced':
             raise ValueError(f"The corrected calculation does not reproduce its value; Canary computes {check['computed']}")
-    added = sorted(set(_issues(corrected, record, identifier)) - set(before))
+    added = sorted(set(_issues(corrected, record, identifier, known)) - set(before))
     if added:
         raise ValueError('The corrected value fails a check the sent value passes: ' + '; '.join(added)[:400])
     linked = linked_claims(payload, record, identifier)

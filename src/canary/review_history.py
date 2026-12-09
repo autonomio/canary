@@ -414,11 +414,21 @@ def _writing(workspace: str | Path, store: Path | None) -> Iterator[tuple[sqlite
                     if new:
                         _initialize(db, bundle_id, checksum)
                     yield db, bundle_id, checksum
+                    _contribution_edition(root, db, bundle_id, checksum)
                 if new:
                     target.replace(path)
             finally:
                 if new:
                     target.unlink(missing_ok=True)
+
+
+def _contribution_edition(root: Path, db: sqlite3.Connection, bundle_id: str, checksum: str | None) -> None:
+    """Store the contribution edition the decisions just recorded make, refusing them all if it cannot be built."""
+    from . import contribution_editions
+    entries: list[Record] = []
+    _verify_entries(db, bundle_id, entries=entries)
+    if entries:
+        contribution_editions.record(root, db, entries, _header(db, bundle_id, checksum))
 
 
 class Batch:
