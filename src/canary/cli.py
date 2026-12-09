@@ -21,6 +21,12 @@ from .muse_client import MuseClient, RequestBlocked
 from .spec import Cancelled, InvalidSpec, RunBudget, RunSpec
 
 
+def _drafting(parser, target: str, what: str) -> None:
+    asked = parser.add_mutually_exclusive_group()
+    asked.add_argument("--draft", metavar=target, help=f"draft {what} for a person to decide, and wait for it")
+    asked.add_argument("--read-draft", metavar="DRAFT_ID", help="read an assessment draft's receipt")
+
+
 def _post_assess(journal: Journal, out_dir: str, enabled: bool, outcome: str,
                  client: MuseClient) -> None:
     """Auxiliary post-completion assessment: never fails completed research."""
@@ -121,8 +127,10 @@ def argument_parser():
     syntheses.add_argument("key", help="research run key")
     assessments = sub.add_parser("assessments", help="read the recorded bias assessments beside a review's studies")
     assessments.add_argument("key", help="research run key")
+    _drafting(assessments, "RESULT_ID", "a risk-of-bias assessment of a study result")
     certainty = sub.add_parser("certainty", help="read the recorded certainty of the evidence for each outcome and the discussion")
     certainty.add_argument("key", help="research run key")
+    _drafting(certainty, "SYNTHESIS_ID", "a certainty rating for a synthesis's outcome")
     explored = sub.add_parser("investigations", help="read the heterogeneity, sensitivity and small-study-effect analyses recorded beside each synthesis")
     explored.add_argument("key", help="research run key")
     explored.add_argument("--import", dest="import_csv", metavar="CSV", help="import the analyses an analysis program exported as CSV")
@@ -134,6 +142,7 @@ def argument_parser():
     explored.add_argument("--role", help="the role of the person importing, such as author")
     missing = sub.add_parser("missing-results", help="read the recorded assessments of bias from missing results for each synthesis")
     missing.add_argument("key", help="research run key")
+    _drafting(missing, "SYNTHESIS_ID", "an assessment of bias from missing results for a synthesis")
     analyses = sub.add_parser("analyses", help="read or import analyses run outside Canary for a review's syntheses")
     analyses.add_argument("key", help="research run key")
     analyses.add_argument("--import", dest="import_file", help="analysis file (JSON) to import")

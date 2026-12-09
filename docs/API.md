@@ -506,6 +506,12 @@ nowhere until a person accepts, edits or rejects it. The call returns a receipt 
 `failed` or `interrupted`, with the `kind`, `target`, the `edition` it drew on and the `entry` it recorded. An unknown
 target returns 404, and a review that is not finished 409.
 
+Drafts are made only on request. From the CLI, `canary assessments KEY --draft RESULT_ID`,
+`canary missing-results KEY --draft SYNTHESIS_ID` and `canary certainty KEY --draft SYNTHESIS_ID` request one and wait,
+printing the receipt, and `--read-draft DRAFT_ID` reads one. In the dashboard, each study result in the study table has a
+button to draft its risk-of-bias assessment, and each synthesis has buttons to draft its missing-results assessment and
+its certainty rating; the button shows the draft running and, when it was not made, why.
+
 In the dashboard, each open proposal of these three kinds, drafted by Canary or proposed by anyone else, shows as
 proposed, not checked, with its proposer and three actions. Accept records the proposal as the named person's `accepted`
 decision; Edit opens its assessment as JSON to change before saving it as `modified`; Reject asks why and records

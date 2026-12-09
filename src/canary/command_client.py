@@ -11,6 +11,7 @@ import httpx
 from .api_client import endpoint
 
 DRAFT_POLL_SECONDS = 5
+DRAFTED = {'assessments': 'bias', 'certainty': 'certainty', 'missing-results': 'missing_results'}
 
 
 def run(args, port):
@@ -85,6 +86,17 @@ def run(args, port):
                     'by': {'name': args.by, 'role': args.role}, 'interface': 'cli', 'synthesis_id': args.synthesis,
                     'kind': args.kind, 'csv': source.read_text(encoding='utf-8-sig'), 'file_name': source.name,
                     'factor': args.factor, 'pre_specified': {'yes': True, 'no': False}.get(args.pre_specified)})
+            elif args.cmd in DRAFTED and (args.draft or args.read_draft):
+                root = '/api/runs/' + quote(args.key, safe='') + '/assessment-drafts'
+                if args.read_draft:
+                    value = request(client, 'GET', root + '/' + quote(args.read_draft, safe=''))
+                else:
+                    value = request(client, 'POST', root, json={'kind': DRAFTED[args.cmd], 'target': args.draft})
+                    print(f"Drafting {args.cmd.replace('-', ' ')} {value['id']} for {args.draft}; this runs a model session "
+                          "and can take several minutes.", file=sys.stderr)
+                    while value['status'] == 'pending':
+                        time.sleep(DRAFT_POLL_SECONDS)
+                        value = request(client, 'GET', root + '/' + value['id'])
             elif args.cmd in ('studies', 'syntheses', 'assessments', 'certainty', 'missing-results', 'investigations'):
                 value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/' + args.cmd)
             elif args.cmd == 'discussion':

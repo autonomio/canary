@@ -187,3 +187,31 @@ def test_undecided_drafts_answer_no_checklist_item_and_feed_no_rating_discussion
     assert after == before
     assert [p['status'] for s in client.get(f'/api/runs/{key}/assessments').json()['studies'] if s['study_id'] == 'S1'
             for a in s['assessments'] for p in a['proposals']] == ['proposed']
+
+
+def test_the_cli_drafts_and_reads_an_assessment_and_the_dashboard_offers_and_follows_a_draft(drafting, monkeypatch, capsys, tmp_path):
+    import json
+    from canary import cli, command_client
+    from test_coverage_evidence_ui import run_dashboard
+    client, key, workspace, replies, _ = drafting
+    replies.append(rob2(workspace))
+    real = httpx.Client
+    monkeypatch.setattr(command_client.httpx, 'Client', lambda **kwargs: real(transport=client._transport, **kwargs))
+    monkeypatch.setattr(command_client, 'DRAFT_POLL_SECONDS', 0.01)
+    assert cli.main(['assessments', key, '--draft', RESULT]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    assert (receipt['status'], receipt['kind'], receipt['target']) == ('complete', 'bias', RESULT)
+    assert cli.main(['assessments', key, '--read-draft', receipt['id']]) == 0
+    assert json.loads(capsys.readouterr().out)['entry'] == receipt['entry']
+    assert cli.main(['assessments', key]) == 0
+    assert 'studies' in json.loads(capsys.readouterr().out)
+    run_dashboard(tmp_path, {}, r'''
+S.selected='k';
+assert.match(assessmentDraftHtml('certainty','Y1','Draft a certainty rating'),/data-assessment-draft="certainty" data-target="Y1">Draft a certainty rating/);
+S.assessmentDrafts['k:certainty:Y1']={status:'pending'};
+assert.doesNotMatch(assessmentDraftHtml('certainty','Y1','Draft'),/<button/);
+assert.match(assessmentDraftHtml('certainty','Y1','Draft'),/role="status">Drafting/);
+S.assessmentDrafts['k:certainty:Y1']={status:'failed',error:'It covers the studies S1.'};
+assert.match(assessmentDraftHtml('certainty','Y1','Draft'),/role="alert">The draft was not made. It covers the studies S1\./);
+assert.match(assessmentDraftHtml('certainty','Y1','Draft'),/<button/);
+''')

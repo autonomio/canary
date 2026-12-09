@@ -1365,6 +1365,7 @@
         refreshQueued: {},
         signature: "",
         detailSignature: "",
+        assessmentDrafts: {},
         logs: {},
         logErrors: {},
         logsLoading: {},
@@ -3073,6 +3074,7 @@
           S.missing[key],
           S.investigations[key],
           S.discussionDrafts[key],
+          S.assessmentDrafts,
           S.tab,
           S.errors[key],
           S.tab === "issue"
@@ -3955,10 +3957,27 @@
             decided_by: {kind: "person", name, role, identity: "self_declared"}, checked_by: null, [field]: value}};
       }
 
+      async function draftAssessment(key, kind, target) {
+        const job = `${key}:${kind}:${target}`, route = `/api/runs/${encodeURIComponent(key)}/assessment-drafts`;
+        const show = receipt => { S.assessmentDrafts[job] = receipt; if (S.selected === key) renderDetail(); };
+        try {
+          let receipt = await api(route, jsonPost({kind, target}));
+          show(receipt);
+          while (receipt.status === "pending") {
+            await new Promise(resolve => setTimeout(resolve, 3000));
+            receipt = await api(`${route}/${encodeURIComponent(receipt.id)}`);
+          }
+          show(receipt);
+          if (receipt.status === "complete") { toast("Draft ready; accept, edit or reject it."); await loadAssessments(key); }
+        } catch (error) { show({status: "failed", error: error.message}); }
+      }
+
       function setUpAssessmentProposals() {
         document.addEventListener("click", async event => {
           const cancel = event.target.closest("[data-assessment-cancel]");
           if (cancel) { cancel.closest("form").remove(); return; }
+          const drafting = event.target.closest("[data-assessment-draft]");
+          if (drafting) { draftAssessment(S.selected, drafting.dataset.assessmentDraft, drafting.dataset.target); return; }
           const button = event.target.closest("[data-assessment-proposal]");
           if (!button) return;
           const key = S.selected, entry = button.dataset.entry;
@@ -4798,7 +4817,7 @@
       const plural=(n,word)=>`${n} ${word}${n===1 ? '' : 's'}`, subjects=Number.isInteger(st.subject_count) ? `${fmt(st.subject_count)} ${st.subject || ''}` : `${st.subject || 'subjects'} not counted`;
       const overall=(reading?.assessments || []).flatMap(a=>a.current).map(e=>e.overall?.judgement.text).filter(Boolean);
       const facts=[subjects,plural((st.reports || []).length,'report'),plural(linked.length,'result'),...(Object.keys(unheld).length ? ['No text held by Canary'] : []),...(overall.length ? [`risk of bias ${overall.join(' / ').toLowerCase()}`] : []),...(flagged.length ? [plural(flagged.length,'flag')] : [])];
-      return `<details class="study-record" data-detail="study-${esc(st.id)}"><summary>${esc(st.id)} · ${esc(st.citation || st.id)} <span class="hint">${facts.map(esc).join(' · ')}</span></summary>${alerts}${copies ? `<p class="hint">Read from ${copies}</p>` : ''}<dl class="study-fields"><dt>Reports</dt><dd>${reports || '<span class="muted">No reports recorded</span>'}</dd><dt>Subjects</dt><dd>${Number.isInteger(st.subject_count) ? `<p>${esc(fmt(st.subject_count))} ${esc(st.subject || '')}</p>` : `<span class="muted">Not counted</span>`}</dd>${columns.map(([k,label])=>`<dt>${label}</dt><dd>${cell(st.characteristics?.[k])}</dd>`).join('')}<dt>Groups</dt><dd>${groups}</dd><dt>Planned variables</dt><dd>${variables}</dd><dt>Shared with</dt><dd>${shared}</dd><dt>Results</dt><dd>${reading?.canary_reading_note ? `<p class="muted">${esc(reading.canary_reading_note)}</p>` : ''}<div class="source-actions">${results}</div></dd><dt>Risk of bias</dt><dd>${assessed?.error ? `<p role="alert">${esc(assessed.error)}</p>` : biasHtml(assessed ? reading || {assessments:[]} : null)}</dd></dl></details>`;
+      return `<details class="study-record" data-detail="study-${esc(st.id)}"><summary>${esc(st.id)} · ${esc(st.citation || st.id)} <span class="hint">${facts.map(esc).join(' · ')}</span></summary>${alerts}${copies ? `<p class="hint">Read from ${copies}</p>` : ''}<dl class="study-fields"><dt>Reports</dt><dd>${reports || '<span class="muted">No reports recorded</span>'}</dd><dt>Subjects</dt><dd>${Number.isInteger(st.subject_count) ? `<p>${esc(fmt(st.subject_count))} ${esc(st.subject || '')}</p>` : `<span class="muted">Not counted</span>`}</dd>${columns.map(([k,label])=>`<dt>${label}</dt><dd>${cell(st.characteristics?.[k])}</dd>`).join('')}<dt>Groups</dt><dd>${groups}</dd><dt>Planned variables</dt><dd>${variables}</dd><dt>Shared with</dt><dd>${shared}</dd><dt>Results</dt><dd>${reading?.canary_reading_note ? `<p class="muted">${esc(reading.canary_reading_note)}</p>` : ''}<div class="source-actions">${results}</div></dd><dt>Risk of bias</dt><dd>${assessed?.error ? `<p role="alert">${esc(assessed.error)}</p>` : biasHtml(assessed ? reading || {assessments:[]} : null)}${linked.map(x=>assessmentDraftHtml('bias',x.id,`Draft a risk-of-bias assessment of ${x.id}`)).join('')}</dd></dl></details>`;
     }).join('');
     const rowIds=new Set(studies.map(st=>st.id)), loose=issues.filter(i=>!rowIds.has(i.study_id));
     const callout=(title,found)=>found.length ? `<div class="study-callout" role="alert"><p>${title} (${found.length})</p><ul>${found.map(i=>`<li>${esc(studyIssueText(i))}</li>`).join('')}</ul></div>` : '';
@@ -5004,6 +5023,14 @@
     }).join(' ');
   }
   const DISCUSSION_PERSON='canary-checklist-person';
+  function assessmentDraftHtml(kind, target, label) {
+    const job=S.assessmentDrafts[`${S.selected}:${kind}:${target}`];
+    const status=job?.status==='pending' ? `<p class="discussion-job" role="status">Drafting. The model session can take several minutes; you can leave this page.</p>`
+      : job?.status==='failed' || job?.status==='interrupted' ? `<p class="discussion-job" role="alert">The draft was not made. ${esc(job.error || '')}</p>`
+      : job?.status==='complete' ? `<p class="hint" role="status">Drafted; it is shown above as proposed, not checked.</p>` : '';
+    const button=job?.status==='pending' ? '' : `<button type="button" class="btn small" data-assessment-draft="${esc(kind)}" data-target="${esc(target)}">${esc(label)}</button>`;
+    return `<div class="assessment-draft">${status}${button}</div>`;
+  }
   function proposalActionsHtml(e) {
     if (!e.open) return '';
     const button=(mode,label,primary)=>`<button type="button" class="btn small${primary ? ' primary' : ''}" data-assessment-proposal="${mode}" data-entry="${esc(e.entry_id)}">${label}</button>`;
@@ -5101,7 +5128,7 @@
       const precisions=unchecked.length ? `<p class="hint">Standard errors beside the study table's precision as reported</p>${unchecked.map(u=>`<p class="hint">${esc(u.study_result_id)} · SE ${num(u.imported)} · table: ${esc(u.table ?? 'not reported')}</p>`).join('')}` : '';
       const swimmed=swim ? `<p class="hint">${esc(techniques[swim.technique] || 'Technique not recorded')}</p><p class="hint">Prioritised by</p>${text(swim.prioritisation)}<p class="hint">Limitations</p>${text(swim.limitations)}` : '';
       const facts=[decision.toLowerCase(),`${studies.length} ${studies.length===1 ? 'study' : 'studies'}`,(methods[method.kind] || 'method not recorded').toLowerCase(),...(flagged.length ? [`${flagged.length} flag${flagged.length===1 ? '' : 's'}`] : [])];
-      return `<details class="study-record" data-detail="synthesis-${esc(s.id)}"><summary>${esc(s.id)} · ${esc(s.outcome || 'Outside the planned outcomes')}${s.comparison ? ` — ${esc(s.comparison)}` : ''} <span class="hint">${facts.map(esc).join(' · ')}</span></summary>${alerts}<dl class="study-fields"><dt>Certainty</dt><dd>${certaintyHtml(S.certainty[S.selected], s.id)}</dd><dt>Missing results</dt><dd>${missingHtml(S.missing[S.selected], s.id)}</dd><dt>Heterogeneity, sensitivity and small-study effects</dt><dd>${investigationsHtml(S.investigations[S.selected], s.id)}</dd><dt>Grouping</dt><dd><p>${decision}</p>${text(grouping.reason)}${apart ? `<p class="hint">Kept apart from ${apart}</p>` : ''}</dd><dt>Studies</dt><dd>${studies.length ? `<p>${studies.map(esc).join(', ')}</p>` : ''}<div class="source-actions">${results}</div></dd><dt>Time points</dt><dd>${text(s.time_points)}</dd><dt>Effect measure</dt><dd>${text(s.effect_measure)}</dd><dt>Missing values</dt><dd>${text(s.missing_values)}</dd><dt>Method</dt><dd><p>${esc(methods[method.kind] || 'Not recorded')}</p>${text(method.description)}${swimmed}</dd>${explained}${statistical}${imported ? `<dt>Imported analyses</dt><dd>${imported}${precisions}</dd>` : ''}<dt>Display</dt><dd>${text(s.display)}</dd><dt>Claims</dt><dd><div class="finding-links">${claims}</div></dd></dl></details>`;
+      return `<details class="study-record" data-detail="synthesis-${esc(s.id)}"><summary>${esc(s.id)} · ${esc(s.outcome || 'Outside the planned outcomes')}${s.comparison ? ` — ${esc(s.comparison)}` : ''} <span class="hint">${facts.map(esc).join(' · ')}</span></summary>${alerts}<dl class="study-fields"><dt>Certainty</dt><dd>${certaintyHtml(S.certainty[S.selected], s.id)}${assessmentDraftHtml('certainty',s.id,'Draft a certainty rating')}</dd><dt>Missing results</dt><dd>${missingHtml(S.missing[S.selected], s.id)}${assessmentDraftHtml('missing_results',s.id,'Draft a missing-results assessment')}</dd><dt>Heterogeneity, sensitivity and small-study effects</dt><dd>${investigationsHtml(S.investigations[S.selected], s.id)}</dd><dt>Grouping</dt><dd><p>${decision}</p>${text(grouping.reason)}${apart ? `<p class="hint">Kept apart from ${apart}</p>` : ''}</dd><dt>Studies</dt><dd>${studies.length ? `<p>${studies.map(esc).join(', ')}</p>` : ''}<div class="source-actions">${results}</div></dd><dt>Time points</dt><dd>${text(s.time_points)}</dd><dt>Effect measure</dt><dd>${text(s.effect_measure)}</dd><dt>Missing values</dt><dd>${text(s.missing_values)}</dd><dt>Method</dt><dd><p>${esc(methods[method.kind] || 'Not recorded')}</p>${text(method.description)}${swimmed}</dd>${explained}${statistical}${imported ? `<dt>Imported analyses</dt><dd>${imported}${precisions}</dd>` : ''}<dt>Display</dt><dd>${text(s.display)}</dd><dt>Claims</dt><dd><div class="finding-links">${claims}</div></dd></dl></details>`;
     }).join('');
     const loose=issues.filter(i=>!ids.has(i.synthesis_id)||i.kind==='duplicate_synthesis_id');
     const callout=loose.length ? `<div class="study-callout" role="alert"><p>Synthesis issues (${loose.length})</p><ul>${loose.map(i=>`<li>${esc(synthesisIssueText(i))}</li>`).join('')}</ul></div>` : '';
