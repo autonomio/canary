@@ -577,6 +577,43 @@ test("one document that cannot be read leaves the others listed and is named", a
   assert.match(content.innerHTML, /These documents could not be read:<\/p><ul><li>The stored record of registration-0123456789abcdef cannot be read<\/li><li>draft\.md: Disk error<\/li><\/ul>/);
 });
 
+test("a read that finds no documents clears the list, and leaving the checklist closes the guide without reloading it", async () => {
+  const { elements, respond, location, route, requests } = openQuestions();
+  await respond(200, { runs });
+  location.hash = "#research/lake/prisma";
+  route();
+  await openWithDocument(respond, "lake", [protocolDocument]);
+  const content = elements.get("checklist-content");
+  assert.match(content.innerHTML, /data-propose-document=/);
+  location.hash = "#research/lake/methods";
+  route();
+  await respond(200, {question:"Q", sections:[]}, "/api/runs/lake/prisma/methods");
+  location.hash = "#research/lake/prisma";
+  route();
+  await respond(200, {key:"lake", documents:[], unreadable:[{id:protocolDocument.id, problem:"The stored record cannot be read"}]}, "/api/runs/lake/documents");
+  const question = {element:"7:2", title:"Search limits", requirement:"Limits", judgements:["reported","partial"], answers:[], status:"missing"};
+  await respond(200, {edition:"e1", shared:[], groups:[{title:"Searches", elements:[question]}]}, "/api/runs/lake/prisma/questions");
+  await respond(200, {question:"Q", citation:"Page et al.", counts:[], items:[]}, "/api/runs/lake/prisma/checklist");
+  assert.doesNotMatch(content.innerHTML, /data-propose-document=/);
+  assert.match(content.innerHTML, /These documents could not be read/);
+  elements.set("checklist-person-name", {value:"A. Lee"});
+  elements.set("checklist-author-status", element());
+  const guide = elements.get("checklist-guide");
+  guide.showModal = () => { guide.open = true; };
+  elements.get("checklist-guide-body").querySelector = () => null;
+  guide.close = () => { guide.open = false; for (const handler of guide.every.get("close")) handler(); };
+  const target = {closest:selector => selector === "[data-guided-start]" ? {} : null};
+  for (const handler of content.every.get("click")) handler({currentTarget:content, target});
+  assert.equal(guide.open, true);
+  content.innerHTML = "checklist still shown";
+  location.hash = "#research/lake/methods";
+  route();
+  assert.equal(guide.open, false);
+  await respond(200, {question:"Q", sections:[]}, "/api/runs/lake/prisma/methods");
+  assert.equal(requests.length, 0);
+  assert.notEqual(content.innerHTML, "checklist still shown");
+});
+
 test("a proposal that finishes after the reader moved to another run leaves that run's checklist alone", async () => {
   const { elements, respond, location, route, requests } = openQuestions();
   await respond(200, { runs });

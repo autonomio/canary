@@ -1960,6 +1960,7 @@
         if (S.selected !== key && S.inspector) closeInspector();
         S.selected = key;
         S.tab = tab;
+        if (document.getElementById("checklist-guide").open) document.getElementById("checklist-guide").close();
         S.detailSignature = "";
         document.getElementById("composer").hidden = page !== "research" || !!key;
         const checklist = !!key && PRISMA_TABS.includes(tab);
@@ -2499,7 +2500,7 @@
           const reached = pass.saved + pass.skipped;
           toast(`${pass.saved} saved · ${pass.skipped} skipped` + (pass.steps.length > reached ? ` · ${pass.steps.length - reached} left for later` : ""));
           pass.steps = [];
-          loadChecklist(checklistAuthor.key);
+          refresh(pass.key);
         });
         document.getElementById("checklist-guide-close").addEventListener("click", () => guide.close());
 
@@ -2563,7 +2564,7 @@
               steps.push({...elementStep(q, {prefill: !!q.prefill, text: q.prefill?.text, evidence: q.prefill?.evidence,
                 judgement: q.prefill ? "reported" : undefined}), together: null, group: group.title});
             }
-            Object.assign(pass, {steps, at: 0, saved: 0, skipped: 0, edition: questions.edition});
+            Object.assign(pass, {steps, at: 0, saved: 0, skipped: 0, edition: questions.edition, key: checklistAuthor.key});
             guide.showModal();
             showStep();
             return;
@@ -2938,7 +2939,7 @@
           if (checklistAuthor.key !== key) Object.assign(checklistAuthor, {documents: [], unreadable: []});
           checklistAuthor.key = key;
           checklistAuthor.questions = questions;
-          checklistAuthor.documents = read?.documents || checklistAuthor.documents;
+          checklistAuthor.documents = read?.documents ?? checklistAuthor.documents;
           checklistAuthor.documentsError = read?.error || null;
           if (read?.unreadable) checklistAuthor.unreadable = read.unreadable;
           content.innerHTML = checklistHtml(report, key, questions);
