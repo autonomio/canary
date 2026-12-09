@@ -209,3 +209,72 @@ def summary(edition: Record) -> Record:
         metadata = _expanded(edition['body'])['method_metadata']['contribution_edition']
         found.update(previous_sha256=metadata['previous_sha256'], corrections=metadata['corrections'])
     return found
+
+
+def _exported(node):
+    """A value in the shape the dashboard and export show, from the shape the research session records."""
+    if isinstance(node, list):
+        return [_exported(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    found = {('paragraph_ids' if key == 'passage_ids' else key): _exported(value) for key, value in node.items()
+             if key != 'verbatims'}
+    if 'text' in found and 'paragraph_ids' in found and 'name' not in found:
+        found['value'] = found.pop('text')
+    return found
+
+
+def annotate(answer: Record, workspace: Path, *, store: Path | None = None) -> Record:
+    """The run's findings as the latest contribution edition sends them: each corrected value in place and marked with
+    the value it replaced, each revised or withdrawn claim marked, and each synthesis using a corrected result flagged."""
+    from . import review_history
+    rows = review_history.contribution_rows(workspace, store=store)
+    if len(rows) < 2 or not isinstance(answer, dict):
+        return answer
+    latest = summary(rows[-1])
+    answer = deepcopy(answer)
+    first: dict[tuple, Record] = {}
+    last: dict[tuple, Record] = {}
+    for change in latest['corrections']:
+        key = (change['record'], change['id'], change['field'])
+        first.setdefault(key, change)
+        last[key] = change
+    corrected_results = set()
+    for key, change in last.items():
+        record, identifier, field = key
+        rows_of = answer.get('study_results' if record == 'result' else 'studies') or []
+        row = next((r for r in rows_of if isinstance(r, dict) and r.get('id') == identifier), None)
+        if row is None:
+            continue
+        corrected_results.update({identifier} if record == 'result' else
+                                 {r.get('id') for r in answer.get('study_results') or [] if r.get('study_id') == identifier})
+        mark = {'entry_id': change['entry_id'], 'old': _exported(first[key]['old']), 'reason': change['reason'],
+                'decided_by': change['decided_by']}
+        try:
+            parent, place = value_corrections._locate(row, field.split('/'))
+        except ValueError:
+            continue
+        new = _exported(change['new'])
+        if isinstance(new, dict):
+            parent[place] = dict(new, corrected=mark)
+        else:
+            parent[place] = new
+            if isinstance(parent, dict):
+                parent.setdefault('corrected_fields', {})[place] = mark
+    outcomes = {c['claim_id']: (c, change) for change in latest['corrections'] for c in change['claims']}
+    for claim in answer.get('claims') or []:
+        found = outcomes.get(claim.get('id'))
+        if found and found[0]['outcome'] != 'unchanged':
+            answer_claim, change = found
+            claim['corrected'] = {'entry_id': change['entry_id'], 'outcome': answer_claim['outcome'], 'old_text': claim.get('text')}
+            if answer_claim['outcome'] == 'revised':
+                claim['text'] = answer_claim['text']
+    issues = answer.setdefault('binding_issues', [])
+    for synthesis in answer.get('syntheses') or []:
+        for result in synthesis.get('study_result_ids') or []:
+            if result in corrected_results:
+                issues.append({'kind': 'synthesis_uses_corrected_value', 'section': 'syntheses',
+                               'synthesis_id': synthesis.get('id'), 'study_result_id': result,
+                               'edition': latest['number']})
+    answer['contribution_edition'] = {k: latest[k] for k in ('number', 'sha256', 'previous_sha256', 'last_entry')}
+    return answer

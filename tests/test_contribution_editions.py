@@ -166,3 +166,45 @@ def test_the_cli_lists_editions_and_writes_an_edition_s_exact_bytes(tmp_path, re
     assert cli.main(['bundle', key, '--editions', '--port', '8789']) == 0
     assert json.loads(capsysbinary.readouterr().out)['editions'][0]['number'] == 1
     assert cli.main(['bundle', key, '--edition', '1', '--connector', 'resolvent', '--port', '8789']) == 1
+
+
+def test_the_findings_show_each_corrected_value_and_flag_syntheses_that_used_the_old_one(tmp_path):
+    finish(tmp_path)
+    entry = record(tmp_path, correction('Corrected value', revised()))
+    answer = {'study_results': [{'id': 'S1', 'fields': {'value': {'value': 'Synthetic value', 'paragraph_ids': ['W1-p0001']}}}],
+              'studies': [], 'claims': [{'id': 'C1', 'text': 'Original claim.'}, {'id': 'C2', 'text': 'Other.'}],
+              'syntheses': [{'id': 'Y1', 'study_result_ids': ['S1']}, {'id': 'Y2', 'study_result_ids': ['S9']}],
+              'binding_issues': []}
+    shown = contribution_editions.annotate(answer, tmp_path)
+    value = shown['study_results'][0]['fields']['value']
+    assert value['value'] == 'Corrected value' and value['paragraph_ids'] == ['W1-p0001']
+    assert value['corrected']['entry_id'] == entry and value['corrected']['old']['value'] == 'Synthetic value'
+    assert shown['claims'][0]['text'] == 'Revised claim.'
+    assert shown['claims'][0]['corrected'] == {'entry_id': entry, 'outcome': 'revised', 'old_text': 'Original claim.'}
+    assert 'corrected' not in shown['claims'][1]
+    assert shown['binding_issues'] == [{'kind': 'synthesis_uses_corrected_value', 'section': 'syntheses',
+                                        'synthesis_id': 'Y1', 'study_result_id': 'S1', 'edition': 2}]
+    assert shown['contribution_edition']['number'] == 2
+    assert answer['claims'][0]['text'] == 'Original claim.'
+
+
+def test_the_dashboard_marks_corrected_values_claims_and_counts(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    mark = {'entry_id': 'e1', 'old': {'value': '4.2', 'paragraph_ids': ['R1-p1']}, 'reason': 'Table 2 gives 4.3.',
+            'decided_by': PERSON}
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
+             'studies': [{'id': 'S1', 'citation': 'Rivera 2020', 'subject': 'participants', 'subject_count': 42,
+                          'corrected_fields': {'subject_count': {'entry_id': 'e2', 'old': 40, 'reason': 'Flow chart.',
+                                                                 'decided_by': PERSON}},
+                          'reports': [], 'characteristics': {}, 'groups': [], 'planned_variables': [], 'shared_with': []}],
+             'study_results': [{'id': 'SR1', 'study_id': 'S1', 'outcome': None, 'fields': {},
+                                'outcome_result': {'estimate': {'value': '4.3', 'paragraph_ids': ['R1-p1'], 'corrected': mark}}}]}
+    run_dashboard(tmp_path, graph, r'''
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/<dt>Effect estimate<\/dt><dd><p>4\.3[\s\S]*?<p class="hint"><span class="badge">Corrected<\/span> was 4\.2 · Table 2 gives 4\.3\. · decided by Reviewer<\/p><\/dd>/);
+const table=studyTableHtml(graph);
+assert.match(table,/<dt>Subjects<\/dt><dd><p>42 participants<\/p><p class="hint"><span class="badge">Corrected<\/span> was 40 · Flow chart\./);
+assert.match(claimCorrectionHtml({corrected:{outcome:'revised',old_text:'Force rose by 4.2 N.'}}),/Revised after the audit<\/span> by a value correction · was: Force rose by 4\.2 N\./);
+assert.match(claimCorrectionHtml({corrected:{outcome:'withdrawn'}}),/Withdrawn after the audit<\/span> by a value correction · left out of the contribution/);
+assert.equal(synthesisIssueText({kind:'synthesis_uses_corrected_value',synthesis_id:'Y1',study_result_id:'SR1',edition:2}),'Synthesis Y1 uses result SR1, which a correction in contribution edition 2 changed; its figures use the earlier value.');
+''')

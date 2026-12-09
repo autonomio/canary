@@ -2241,6 +2241,13 @@ class Handler(BaseHTTPRequestHandler):
                         except (ValueError, KeyError, OSError, TypeError):
                             # Bundle inspection remains available if a saved export fails its integrity checks.
                             pass
+                    if bundle['state'] == 'finished' and isinstance(research.get('answer'), dict):
+                        from . import contribution_editions
+                        try:
+                            workspace, store = self._decision_paths(row)
+                            research['answer'] = contribution_editions.annotate(research['answer'], workspace, store=store)
+                        except (ValueError, KeyError, OSError, TypeError) as error:
+                            research['contribution_edition_error'] = str(error)[:300]
                     data = {'key': key, 'live': live, 'bundle': bundle, 'research': research}
                     if bundle['state'] == 'running':
                         from .review_protocol import FILE
