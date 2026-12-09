@@ -2175,13 +2175,14 @@
       function passageHtml(id) {
         const document = checklistAuthor.documents.find(d => id.startsWith(d.id + "-p"));
         const passage = document?.text.find(p => p.id === id);
-        if (!passage) return `<p class="hint">Cites ${esc(id)}, a passage not loaded</p>`;
+        if (!passage) return `<p class="hint" role="alert">Cites ${esc(id)}, whose document cannot be read now. Accept it once the document is listed again.</p>`;
         const number = Number(id.slice(document.id.length + 2));
         return `<blockquote class="checklist-quote">${esc(passage.text)}</blockquote><p class="hint">${esc(document.file_name)} · passage ${number}${passage.page ? ` · page ${passage.page}` : ""}</p>`;
       }
 
       function proposalHtml(a, element) {
-        return `<div class="checklist-proposal"><p class="checklist-passage">${esc(a.text)}</p><p class="hint checklist-source">${supplierTag("proposal")} ${esc(a.by || "Software")} · ${esc(ANSWER_CHOICES[a.judgement] || a.judgement || "")} · Proposed, not checked. It counts once you accept it.</p>${(a.evidence || []).map(passageHtml).join("")}<div class="checklist-actions"><button type="button" class="btn small primary" data-proposal="accept" data-element="${esc(element)}" data-entry="${esc(a.entry)}">Accept</button><button type="button" class="btn small" data-proposal="edit" data-element="${esc(element)}" data-entry="${esc(a.entry)}">Edit</button><button type="button" class="btn small" data-proposal="reject" data-element="${esc(element)}" data-entry="${esc(a.entry)}">Reject</button></div></div>`;
+        const unseen = (a.evidence || []).some(id => !checklistAuthor.documents.some(d => d.text.some(p => p.id === id)));
+        return `<div class="checklist-proposal"><p class="checklist-passage">${esc(a.text)}</p><p class="hint checklist-source">${supplierTag("proposal")} ${esc(a.by || "Software")} · ${esc(ANSWER_CHOICES[a.judgement] || a.judgement || "")} · Proposed, not checked. It counts once you accept it.</p>${(a.evidence || []).map(passageHtml).join("")}<div class="checklist-actions"><button type="button" class="btn small primary" data-proposal="accept" data-element="${esc(element)}" data-entry="${esc(a.entry)}"${unseen ? " disabled" : ""}>Accept</button><button type="button" class="btn small" data-proposal="edit" data-element="${esc(element)}" data-entry="${esc(a.entry)}">Edit</button><button type="button" class="btn small" data-proposal="reject" data-element="${esc(element)}" data-entry="${esc(a.entry)}">Reject</button></div></div>`;
       }
 
       function supplierTag(kind) {
@@ -2585,7 +2586,7 @@
             if (acting.dataset.proposal === "accept") { acceptProposal(acting, q, proposal); return; }
             slot.innerHTML = acting.dataset.proposal === "edit"
               ? answerFormHtml(elementStep(q, {replaces: proposal.entry, judgement: proposal.judgement, text: proposal.text, evidence: proposal.evidence}))
-              : `<form class="proposal-reject" data-element="${esc(q.element)}" data-entry="${esc(proposal.entry)}"><div class="field"><label for="reject-reason">Why this proposal is wrong</label><textarea id="reject-reason" name="reason" rows="2"></textarea></div><p class="hint answer-status" role="status"></p><div class="checklist-actions"><button type="submit" class="btn small">Reject proposal</button><button type="button" class="btn small" data-answer-cancel>Cancel</button></div></form>`;
+              : `<form class="proposal-reject" data-element="${esc(q.element)}" data-entry="${esc(proposal.entry)}"><div class="field"><label for="reject-reason-${esc(q.element.replace(":", "-"))}">Why this proposal is wrong</label><textarea id="reject-reason-${esc(q.element.replace(":", "-"))}" name="reason" rows="2"></textarea></div><p class="hint answer-status" role="status"></p><div class="checklist-actions"><button type="submit" class="btn small">Reject proposal</button><button type="button" class="btn small" data-answer-cancel>Cancel</button></div></form>`;
             slot.querySelector("textarea").focus();
             return;
           }
