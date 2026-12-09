@@ -1778,6 +1778,13 @@ class Handler(BaseHTTPRequestHandler):
         if not runs.get(key, self.supervisor.registry):
             self._send(404, {'error': 'Unknown research run', 'code': 'unknown_run'})
             return
+        try:
+            self._document_route(key, parts, body)
+        except author_documents.Unreadable as error:
+            self._send(500, {'error': str(error), 'code': 'unreadable_document'})
+
+    def _document_route(self, key: str, parts: list[str], body: dict | None) -> None:
+        from . import author_documents
         if len(parts) >= 7:
             self._document_proposals(key, parts, body)
         elif body is not None:

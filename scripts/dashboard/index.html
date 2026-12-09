@@ -2326,9 +2326,11 @@
         const questions = checklistAuthor.questions;
         const shared = q.shared ? questions.shared.find(entry => entry.id === q.shared) : null;
         const asked = askedElements(questions);
-        const open = shared && !options.replaces && shared.elements.every(id => asked.has(id) && !authorAnswered(asked.get(id)));
+        const proposal = q.answers.find(answer => answer.label === "Software proposal");
+        const replaces = options.replaces || proposal?.entry;
+        const open = shared && !replaces && shared.elements.every(id => asked.has(id) && !authorAnswered(asked.get(id)));
         return {kind: "element", id: q.element, heading: `${q.element} · ${q.title}`, prompt: q.requirement, judgements: q.judgements,
-          together: open ? shared : null, ...options, prefill: options.prefill ? q.prefill : null};
+          together: open ? shared : null, ...options, replaces, prefill: options.prefill ? q.prefill : null};
       }
 
       function answerPerson(status) {

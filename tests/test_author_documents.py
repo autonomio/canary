@@ -132,7 +132,14 @@ def test_an_unreadable_record_is_listed_apart_and_the_others_still_list(tmp_path
     assert listed.status_code == 200
     contract(listed.json(), 'AuthorDocuments')
     assert [d['id'] for d in listed.json()['documents']] == [good['id']]
-    assert listed.json()['unreadable'] == [{'id': bad['id'], 'problem': f"The stored record of {bad['id']} cannot be read"}]
+    assert listed.json()['unreadable'] == [{'id': bad['id'], 'problem': f"The stored record of {bad['id']} cannot be read; "
+                                                                      'upload the same file again to rebuild it'}]
+    damaged = client.get(f"/api/runs/{key}/documents/{bad['id']}")
+    assert damaged.status_code == 500 and damaged.json()['code'] == 'unreadable_document'
+    assert client.post(f"/api/runs/{key}/documents/{bad['id']}/proposals", json={}).status_code == 500
+    rebuilt = client.post(f'/api/runs/{key}/documents', json={'kind': 'manuscript', 'file_name': 'm.md', 'text': 'Other.'})
+    assert rebuilt.status_code == 201 and rebuilt.json()['id'] == bad['id']
+    assert client.get(f'/api/runs/{key}/documents').json()['unreadable'] == []
 
 
 def test_a_large_input_is_refused_before_it_is_read_and_a_large_text_body_gets_a_size_error(tmp_path, review_client, monkeypatch):  # noqa: F811

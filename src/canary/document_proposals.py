@@ -70,7 +70,8 @@ def sort(response: object, offered: dict) -> tuple[list[dict], list[str]]:
     kept, left, seen = [], [], set()
     for answer in response['answers']:
         reason = _unproposable(answer, allowed, passages, seen)
-        seen.add(answer['element'])
+        if not reason:
+            seen.add(answer['element'])
         (left if reason else kept).append(reason or answer)
     return kept, left
 
@@ -114,6 +115,7 @@ def propose(read: Callable[[], tuple[Path, Path | None, dict, dict]], execution:
         except (RuntimeError, ValueError, OSError) as error:
             save(status='failed', error=f'The proposal session could not complete ({type(error).__name__}).')
             return
+    save(session={key: native[key] for key in ('started_at', 'ended_at', 'model', 'reasoning_effort', 'usage') if key in native})
     proposable, left_out = sort(response, offered)
     if left_out and not proposable:
         save(status='failed', error='Nothing was proposed. ' + ' '.join(left_out), left_out=left_out)
@@ -133,5 +135,4 @@ def propose(read: Callable[[], tuple[Path, Path | None, dict, dict]], execution:
         return
     note = None if entries else ('Every element the document answers was answered or proposed while this session ran.'
                                  if proposable else 'The document answers none of the open elements.')
-    save(status='complete', entries=entries, note=note, left_out=left_out,
-         session={key: native[key] for key in ('started_at', 'ended_at', 'model', 'reasoning_effort', 'usage') if key in native})
+    save(status='complete', entries=entries, note=note, left_out=left_out)

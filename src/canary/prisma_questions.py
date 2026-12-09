@@ -119,9 +119,10 @@ def _named(decision: dict) -> str | None:
 def _proposals(entries: list[dict]) -> dict[str, list[Answer]]:
     from .methods import _history, _superseded
     by_subject, replaced, proposals = _history(entries)
+    answered = set(prisma._declarations(entries))
     found: dict[str, list[Answer]] = {}
     for subject, rows in by_subject.items():
-        if not subject.startswith('prisma:'):
+        if not subject.startswith('prisma:') or subject.removeprefix('prisma:') in answered:
             continue
         for row in rows:
             decision = row['decision']

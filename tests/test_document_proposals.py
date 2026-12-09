@@ -190,6 +190,11 @@ assert.match(shown,/p&lt;1&gt;\.md · passage 1 · page 2/);
 assert.match(shown,/No limits &lt;script&gt;/);
 assert.match(shown,/data-proposal="accept" data-element="7:2" data-entry="e1"/);
 assert.match(authorDocumentsHtml(checklistAuthor.documents),/data-propose-document="protocol-0123456789abcdef"/);
+checklistAuthor.questions={edition:'e0',shared:[],groups:[{title:'Searches',elements:[]}]};
+const q={element:'7:2',title:'Search limits',requirement:'Limits',judgements:['reported','partial'],answers:[proposal]};
+assert.equal(elementStep(q).replaces,'e1');
+assert.equal(elementStep(q,{replaces:'e9'}).replaces,'e9');
+assert.equal(elementStep({...q,answers:[]}).replaces,undefined);
 ''')
 
 
@@ -244,3 +249,30 @@ def test_an_answer_taken_meanwhile_is_named_and_an_accepted_proposal_names_its_s
                                                'evidence': [passage], 'replaces': receipt['entries'][0]}]})
     shown = elements(client, key)['7:2']['passages'][-1]
     assert shown['by'] == f"A. Lee, author; proposed by Canary ({document_proposals.protocol.AUDIT_MODEL} ({document_proposals.protocol.AUDIT_EFFORT}))"
+
+
+def test_a_bad_answer_does_not_shadow_a_good_one_and_a_failed_session_keeps_its_usage(proposing):
+    client, key, document, replies, _ = proposing
+    passage = f"{document['id']}-p0003"
+    offered = document_proposals.material(client.get(f"/api/runs/{key}/documents/{document['id']}").json(), ['7:2'])
+    bad, good = ({'element': '7:2', 'judgement': 'partial', 'text': 'x', 'passages': ['elsewhere-p0001']},
+                 {'element': '7:2', 'judgement': 'partial', 'text': 'No limits.', 'passages': [passage]})
+    assert document_proposals.sort({'answers': [bad, good]}, offered)[0] == [good]
+    replies.append({'answers': [bad]})
+    receipt = finish(client, key, document, client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={}).json())
+    assert receipt['status'] == 'failed' and receipt['session'] == {'started_at': 't0', 'ended_at': 't1',
+                                                                    'model': receipt['model'], 'reasoning_effort': receipt['reasoning_effort']}
+
+
+def test_an_element_the_author_answers_directly_no_longer_offers_its_proposal(proposing):
+    client, key, document, replies, _ = proposing
+    passage = f"{document['id']}-p0003"
+    replies.append({'answers': [{'element': '7:2', 'judgement': 'partial', 'text': 'Proposed.', 'passages': [passage]}]})
+    finish(client, key, document, client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={}).json())
+    last = client.get(f'/api/runs/{key}/review-decisions').json()['last_entry']
+    client.post(f'/api/runs/{key}/prisma/answers', json={
+        'request_id': 'own', 'expected_last_entry': last, 'by': {'name': 'A. Lee', 'role': 'author'}, 'interface': 'dashboard',
+        'answers': [{'element': '7:2', 'judgement': 'reported', 'text': 'My own answer.', 'evidence': [passage]}]})
+    questions = client.get(f'/api/runs/{key}/prisma/questions').json()
+    labels = next([a['label'] for a in q['answers']] for g in questions['groups'] for q in g['elements'] if q['element'] == '7:2')
+    assert labels == ['Author']

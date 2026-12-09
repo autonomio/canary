@@ -33,6 +33,10 @@ class Document(TypedDict):
     passages: int
 
 
+class Unreadable(RuntimeError):
+    """A stored document whose record cannot be read: damage on the server, not a bad request."""
+
+
 class Stored(Document):
     text: list[Passage]
 
@@ -43,9 +47,8 @@ def _readable(raw: bytes, file_name: str) -> tuple[str, str]:
         from .coverage_sources import AccessFailure, _pdf_text
         try:
             return _pdf_text(raw)[0], 'pdf'
-        except Exception as error:
-            scanned = isinstance(error, AccessFailure) and 'no extractable text' in str(error)
-            raise ValueError(SCANNED if scanned else 'The PDF could not be read') from None
+        except AccessFailure as error:
+            raise ValueError(SCANNED if 'no extractable text' in str(error) else 'The PDF could not be read') from None
     try:
         text = raw.decode('utf-8-sig')
     except UnicodeDecodeError:
@@ -69,7 +72,10 @@ def store(root: Path, key: str, raw: bytes, kind: str, file_name: str) -> Docume
     identifier = f'{kind}-{sha256[:16]}'
     directory = _folder(root, key) / identifier
     if (directory / 'document.json').is_file():
-        return summary(read(root, key, identifier))
+        try:
+            return summary(read(root, key, identifier))
+        except Unreadable:
+            pass
     text, form = _readable(raw, file_name)
     found = [p for p in canonical_passages(text, identifier) if not PAGE.fullmatch(p['text'])]
     passages = [Passage(id=f'{identifier}-p{n:04}', page=p['page'], text=p['text']) for n, p in enumerate(found, 1)]
@@ -90,7 +96,7 @@ def summary(document: Stored) -> Document:
 
 
 def read(root: Path, key: str, identifier: str) -> Stored:
-    """One stored document with its passages; KeyError when the run has no such document, ValueError when its record
+    """One stored document with its passages; KeyError when the run has no such document, Unreadable when its record
     cannot be read."""
     path = _folder(root, key) / identifier / 'document.json'
     if not IDENTIFIER.fullmatch(identifier) or not path.is_file():
@@ -101,7 +107,7 @@ def read(root: Path, key: str, identifier: str) -> Stored:
         if not isinstance(stored['text'], list):
             raise TypeError
     except (OSError, ValueError, TypeError, KeyError):
-        raise ValueError(f'The stored record of {identifier} cannot be read') from None
+        raise Unreadable(f'The stored record of {identifier} cannot be read; upload the same file again to rebuild it') from None
     return stored
 
 
@@ -114,7 +120,7 @@ def listed(root: Path, key: str) -> dict:
     for name in names:
         try:
             found.append(read(root, key, name))
-        except ValueError as error:
+        except Unreadable as error:
             unreadable.append({'id': name, 'problem': str(error)})
     return {'documents': [summary(d) for d in sorted(found, key=lambda d: d['uploaded_at'])], 'unreadable': unreadable}
 

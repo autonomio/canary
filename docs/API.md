@@ -698,7 +698,8 @@ passages at blank lines, each with an ID such as `protocol-…-p0003` and its PD
 passage its page and are not passages themselves. A PDF with no text,
 such as a scan, is refused as needing its text recognised, a PDF that cannot be parsed as unreadable, and a
 text file with no words as having no text. `GET /api/runs/{key}/documents` lists a run's documents, with any whose
-stored record cannot be read under `unreadable` with the reason, and
+stored record cannot be read under `unreadable` with the reason; reading or proposing from such a document returns 500
+with the code `unreadable_document`, and uploading the same file again rebuilds it.
 `GET /api/runs/{key}/documents/{document_id}` returns one with its passages under `text`. From the CLI,
 `canary documents KEY` lists them, `canary documents KEY --upload FILE --kind KIND` uploads one and
 `--read DOCUMENT_ID` reads one; the MCP tools are `canary_author_documents`, `canary_author_document` and
@@ -722,7 +723,8 @@ once to correct every such answer; the others are proposed. A reply none of whos
 element a person answers, or another session proposes, meanwhile is left out and named under `left_out`. In the
 checklist, an accepted or edited proposal's answer names the person and the software that proposed it. A proposal
 answers nothing until a person decides it: accept it by recording the same decision as `accepted` by that
-person with `replaces` naming the proposal, edit it as `modified`, or reject it as `rejected`; each keeps the proposal's
+person with `replaces` naming the proposal, edit it as `modified`, or reject it as `rejected`. Once an element has an
+author's answer, its open proposals are no longer offered, and the dashboard's Answer replaces an open proposal; each keeps the proposal's
 `proposed_by`, which the questions list gives with every software proposal. A rejected
 proposal stays in the history and leaves its element unanswered. Through `POST /api/runs/{key}/prisma/answers`, an
 answer that `replaces` a software proposal keeps the software as its proposer and is recorded as `accepted` when its
