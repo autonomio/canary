@@ -42,13 +42,15 @@ def schema() -> dict[str, Any]:
 def _assessed() -> list[tuple]:
     """Each kind of recorded assessment: its subject prefix, the field that carries it, its subject pattern, its
     schema and its validator."""
-    from . import assessments, certainty, discussion, investigations, missing_results
+    from . import assessments, certainty, discussion, investigations, missing_results, value_corrections
     return [('bias:', 'assessment', assessments.SUBJECT_SCHEMA_PATTERN, assessments.schema, assessments.validate),
             ('certainty:', 'certainty', certainty.SUBJECT_SCHEMA_PATTERN, certainty.schema, certainty.validate),
             ('missing:', 'missing_results', missing_results.SUBJECT_SCHEMA_PATTERN, missing_results.schema,
              missing_results.validate),
             ('discussion:', 'discussion', '^' + discussion.SUBJECT + '$', discussion.schema, discussion.validate),
-            ('investigation:', 'investigation', investigations.SUBJECT_SCHEMA_PATTERN, investigations.schema, investigations.validate)]
+            ('investigation:', 'investigation', investigations.SUBJECT_SCHEMA_PATTERN, investigations.schema, investigations.validate),
+            ('value:', 'correction', value_corrections.SUBJECT_SCHEMA_PATTERN, value_corrections.schema,
+             value_corrections.validate)]
 
 
 def validate(decision: object) -> None:
