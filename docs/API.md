@@ -692,7 +692,7 @@ field leaves the element missing. Correct an earlier declaration with
 Many author answers are already written in a review's protocol, its registration record or a manuscript.
 `POST /api/runs/{key}/documents` stores one for a run: send its `kind` (`protocol`, `registration` or
 `manuscript`), its `file_name`, and either the `input_id` of a file uploaded to `/api/inputs` or the `text`
-of a text or markdown file. A PDF is read for its text; any other file must be UTF-8 text or markdown. A document of up to 20 MiB is kept with its SHA-256 under the ID `KIND-` and the first
+of a text or markdown file, in a body of at most 64 KiB (a larger body is refused with 413). A PDF is read for its text; any other file must be UTF-8 text or markdown. A document of up to 20 MiB is kept with its SHA-256 under the ID `KIND-` and the first
 16 characters of that hash, so the same file uploaded again is the same document, and its text is split into
 passages at blank lines, each with an ID such as `protocol-…-p0003` and its PDF page; a PDF's page markers give each
 passage its page and are not passages themselves. A PDF with no text,
@@ -719,7 +719,8 @@ rests on as evidence, proposed by software Canary with its model and a prompt re
 text. An answer that names an element not offered or already answered in the reply, a judgement the element does
 not take, no text, or a passage that is not in the document is left out with its reason, and the session is asked
 once to correct every such answer; the others are proposed. A reply none of whose answers can be proposed fails. An
-element a person answers meanwhile is left out. A proposal
+element a person answers, or another session proposes, meanwhile is left out and named under `left_out`. In the
+checklist, an accepted or edited proposal's answer names the person and the software that proposed it. A proposal
 answers nothing until a person decides it: accept it by recording the same decision as `accepted` by that
 person with `replaces` naming the proposal, edit it as `modified`, or reject it as `rejected`; each keeps the proposal's
 `proposed_by`, which the questions list gives with every software proposal. A rejected

@@ -132,6 +132,8 @@ def upload(root: Path, key: str, body: object) -> Document:
         if not isinstance(body['input_id'], str) or not re.fullmatch(r'[0-9a-f]{32}', body['input_id']):
             raise ValueError('Expected the input_id an upload to /api/inputs returned')
         source = root / 'inputs' / body['input_id']
+        if source.is_file() and source.stat().st_size > LARGEST:
+            raise ValueError(f'Expected a document of 1 byte to {LARGEST // (1024 * 1024)} MiB')
         if not source.is_file():
             raise ValueError('No uploaded input has that ID')
         raw = source.read_bytes()

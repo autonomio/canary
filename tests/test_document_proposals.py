@@ -219,3 +219,28 @@ def test_a_reply_with_some_bad_answers_proposes_the_good_ones_and_names_every_ba
     proposal = next(a for g in questions['groups'] for q in g['elements'] if q['element'] == '7:2'
                     for a in q['answers'] if a['label'] == 'Software proposal')
     assert proposal['proposed_by']['kind'] == 'software' and proposal['proposed_by']['prompt_reference'] == document_proposals.PROMPT_REFERENCE
+
+
+def test_an_answer_taken_meanwhile_is_named_and_an_accepted_proposal_names_its_software(proposing):
+    client, key, document, replies, _ = proposing
+    passage = f"{document['id']}-p0003"
+
+    def answered_meanwhile():
+        last = client.get(f'/api/runs/{key}/review-decisions').json()['last_entry']
+        client.post(f'/api/runs/{key}/prisma/answers', json={
+            'request_id': 'meanwhile-8', 'expected_last_entry': last, 'by': {'name': 'A. Lee', 'role': 'author'},
+            'interface': 'dashboard', 'answers': [{'element': '8:3', 'judgement': 'reported', 'text': 'DeepL.',
+                                                   'evidence': [passage]}]})
+        return {'answers': [{'element': '7:2', 'judgement': 'partial', 'text': 'No limits.', 'passages': [passage]},
+                            {'element': '8:3', 'judgement': 'reported', 'text': 'Translated.', 'passages': [passage]}]}
+    replies.append(answered_meanwhile)
+    receipt = finish(client, key, document, client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={}).json())
+    assert len(receipt['entries']) == 1
+    assert receipt['left_out'] == ['A person answered 8:3, or it was proposed, while this session ran.']
+    history = client.get(f'/api/runs/{key}/review-decisions').json()
+    client.post(f'/api/runs/{key}/prisma/answers', json={
+        'request_id': 'accept', 'expected_last_entry': history['last_entry'], 'by': {'name': 'A. Lee', 'role': 'author'},
+        'interface': 'dashboard', 'answers': [{'element': '7:2', 'judgement': 'partial', 'text': 'No limits.',
+                                               'evidence': [passage], 'replaces': receipt['entries'][0]}]})
+    shown = elements(client, key)['7:2']['passages'][-1]
+    assert shown['by'] == f"A. Lee, author; proposed by Canary ({document_proposals.protocol.AUDIT_MODEL} ({document_proposals.protocol.AUDIT_EFFORT}))"

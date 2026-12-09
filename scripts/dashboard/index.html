@@ -2444,7 +2444,7 @@
             const input = await api("/api/inputs", {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file});
             const stored = await api("/api/runs/" + encodeURIComponent(key) + "/documents",
               jsonPost({kind: form.elements.kind.value, file_name: file.name, input_id: input.id}));
-            toast(`${DOCUMENT_KINDS[stored.kind]} stored with ${stored.passages} passages.`);
+            toast(`${DOCUMENT_KINDS[stored.kind]} stored with ${stored.passages} ${stored.passages === 1 ? "passage" : "passages"}.`);
             refresh(key);
           } catch (error) {
             status.textContent = error.message;
@@ -2465,7 +2465,7 @@
               receipt = await api(route + "/" + receipt.id);
             }
             if (receipt.status !== "complete") throw new Error(receipt.error || "The proposals did not finish.");
-            toast((receipt.entries.length ? `${receipt.entries.length} answers proposed; accept, edit or reject each.` : receipt.note)
+            toast((receipt.entries.length ? `${receipt.entries.length} ${receipt.entries.length === 1 ? "answer" : "answers"} proposed; accept, edit or reject each.` : receipt.note)
               + (receipt.left_out.length ? ` ${receipt.left_out.length} left out: ${receipt.left_out.join(" ")}` : ""));
             refresh(key);
           } catch (error) {

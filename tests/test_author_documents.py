@@ -133,3 +133,18 @@ def test_an_unreadable_record_is_listed_apart_and_the_others_still_list(tmp_path
     contract(listed.json(), 'AuthorDocuments')
     assert [d['id'] for d in listed.json()['documents']] == [good['id']]
     assert listed.json()['unreadable'] == [{'id': bad['id'], 'problem': f"The stored record of {bad['id']} cannot be read"}]
+
+
+def test_a_large_input_is_refused_before_it_is_read_and_a_large_text_body_gets_a_size_error(tmp_path, review_client, monkeypatch):  # noqa: F811
+    from pathlib import Path
+    client, registry, root, _ = review_client
+    key = adopted(tmp_path, registry)
+    (root / 'inputs').mkdir(parents=True, exist_ok=True)
+    with (root / 'inputs' / ('3' * 32)).open('wb') as big:
+        big.truncate(author_documents.LARGEST + 1)
+    monkeypatch.setattr(Path, 'read_bytes', lambda self: (_ for _ in ()).throw(AssertionError('read')))
+    refused = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'a.pdf', 'input_id': '3' * 32})
+    assert refused.status_code == 400 and 'Expected a document of 1 byte to 20 MiB' in refused.json()['error']
+    monkeypatch.undo()
+    long = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'a.md', 'text': 'x' * 70000})
+    assert long.status_code == 413 and long.json()['code'] == 'document_too_large'

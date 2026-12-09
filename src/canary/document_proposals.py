@@ -121,6 +121,8 @@ def propose(read: Callable[[], tuple[Path, Path | None, dict, dict]], execution:
     _, _, _, latest = read()
     still_open = set(prisma_questions.unanswered(latest['entries']))
     answers = [a for a in proposable if a['element'] in still_open]
+    left_out += [f"A person answered {a['element']}, or it was proposed, while this session ran."
+                 for a in proposable if a['element'] not in still_open]
     try:
         with review_history.batch(workspace, request_id='document-proposals-' + directory.name,
                                   expected_last_entry=latest['last_entry'], store=store) as batch:

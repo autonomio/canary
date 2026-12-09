@@ -2227,6 +2227,11 @@ class Handler(BaseHTTPRequestHandler):
             elif re.fullmatch(r'/api/runs/[^/]+/discussion/drafts', parsed.path):
                 self._discussion_draft(parsed.path, body)
             elif re.fullmatch(r'/api/runs/[^/]+/documents(/[^/]+/proposals)?', parsed.path):
+                if int(self.headers.get('Content-Length') or 0) > MAX_BODY:
+                    self._send(413, {'error': 'A document sent as text is limited to 64 KiB; upload a larger file to '
+                                              '/api/inputs and send its input_id', 'code': 'document_too_large',
+                                     'limit_bytes': MAX_BODY})
+                    return
                 self._documents(parsed.path, body)
             elif parsed.path == '/api/footprint/refresh':
                 if body: raise ValueError('Footprint refresh uses the configured server roots; expected an empty object')
