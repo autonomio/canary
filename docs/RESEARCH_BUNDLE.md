@@ -417,6 +417,13 @@ Each report shows whether its match to the study is confirmed, uncertain or disp
 basis and passages for that match. Subjects shared by separate studies are recorded in
 `shared_with` and leave the study identity unchanged.
 
+From 0.24.0 each study lists its `registrations`: each registration number the reports give, with its registry, such
+as `nct` or `isrctn` (or `other` with the registry's name), and the passages that show it. Canary checks each number
+against its registry's format, such as NCT followed by eight digits, and flags one that does not fit as
+`registration_number_format`, keeping it as recorded; the export marks it with `number_fits`. A registration recorded
+for two studies is flagged as `registration_in_two_studies`. Each exported report carries `identifiers`: its DOI,
+OpenAlex work ID and PubMed ID, filled from the reference metadata and null when unknown.
+
 Each study records its citation, design, setting, population, sample size, follow-up, funding,
 groups and the other variables named in the protocol. Each value cites passages from the
 study's own reports, or is null when the reports do not give it.

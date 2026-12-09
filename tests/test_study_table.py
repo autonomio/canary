@@ -17,7 +17,7 @@ def study(**changes):
               'characteristics': {'design': field('R1-p1'), 'setting': None, 'population': field('R2-p1'),
                                   'sample_size': field('R1-p1'), 'follow_up': field('R2-p1'), 'funding': None},
               'groups': [{'id': 'G1', 'description': field('R1-p1'), 'sample_size': field('R1-p1')}],
-              'planned_variables': [{'name': 'Age', 'value': None}], 'shared_with': []}
+              'planned_variables': [{'name': 'Age', 'value': None}], 'shared_with': [], 'registrations': []}
     record.update(changes)
     return record
 
@@ -821,4 +821,66 @@ const html=outcomeResultHtml(graph,graph.study_results[0]);
 assert.match(html,/<dt>Effect estimate<\/dt><dd><p class="muted">Not measured<\/p><p class="hint">The report says so\.<\/p><\/dd>/);
 assert.match(html,/<dt>Precision<\/dt><dd><p>Kind not reported<\/p><\/dd><dt>Precision value \(±\)<\/dt><dd><p>2\.1/);
 assert.equal(studyIssueText({kind:'confidence_level_missing',study_result_id:'SR1'}),'Result SR1 records a confidence interval without its level or a state saying the level is not reported.');
+''')
+
+
+def registration(registry, number, *passage_ids, name=None):
+    return {'registry': registry, 'registry_name': name, 'number': number, 'passage_ids': list(passage_ids or ['R1-p1'])}
+
+
+def test_each_registration_is_recorded_with_its_registry_and_checked_against_its_format():
+    from canary import coverage_protocol
+    prompt = coverage_protocol.research_prompt('Q', 'tools')
+    assert "check the number against its registry's format before recording it" in prompt
+    assert 'Canary adds them to each report from its reference metadata' in prompt
+    shape = coverage_protocol.investigation_schema()['properties']['studies']['items']['properties']['registrations']
+    assert set(shape['items']['properties']) == {'registry', 'registry_name', 'number', 'passage_ids'}
+    good = [registration('nct', 'NCT01234567'), registration('isrctn', 'ISRCTN12345678'),
+            registration('euctr', '2004-123456-12'), registration('ctri', 'CTRI/2020/05/012345'),
+            registration('prospero', 'CRD42020123456'), registration('other', 'ABC-1', name='Local registry')]
+    assert [k for k in kinds([study(registrations=good)]) if k[0] in
+            ('registration_number_format', 'registry_not_named', 'lacks_study_passage')] == []
+    bad = [registration('nct', 'NCT0123456'), registration('nct', 'nct01234567'), registration('isrctn', 'NCT01234567'),
+           registration('other', 'ABC-1')]
+    found = study_table.issues([study(registrations=bad)], references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)
+    assert [(i['kind'], i['number']) for i in found if i['kind'] in ('registration_number_format', 'registry_not_named')] == [
+        ('registration_number_format', 'NCT0123456'), ('registration_number_format', 'nct01234567'),
+        ('registration_number_format', 'NCT01234567'), ('registry_not_named', 'ABC-1')]
+    exported = study_table.export([study(registrations=bad[:1] + good[:1])])[0]['registrations']
+    assert [(r['number'], r['number_fits'], r['paragraph_ids']) for r in exported] == [
+        ('NCT0123456', False, ['R1-p1']), ('NCT01234567', True, ['R1-p1'])]
+
+
+def test_a_registration_recorded_for_two_studies_is_flagged():
+    shared = registration('nct', 'NCT01234567')
+    second = study(id='S2', reports=study()['reports'][:1], registrations=[shared])
+    found = study_table.issues([study(registrations=[shared]), second], references=REFERENCES, passages=PASSAGES,
+                               reviews=REVIEWS, plan=PLAN)
+    assert [i for i in found if i['kind'] == 'registration_in_two_studies'] == [
+        {'kind': 'registration_in_two_studies', 'registry': 'nct', 'number': 'NCT01234567', 'study_ids': ['S1', 'S2']}]
+
+
+def test_each_report_gets_its_doi_openalex_and_pubmed_ids_from_reference_metadata():
+    references = {'R1': {'doi': 'https://doi.org/10.1000/ABC', 'openalex_id': 'https://openalex.org/W123',
+                         'paper_metadata': {'provider_id': 'https://openalex.org/W123',
+                                            'attributes': {'ids': {'pmid': 'https://pubmed.ncbi.nlm.nih.gov/31043290'}}}},
+                  'R2': {'paper_metadata': {'attributes': {'ids': {'pmid': 'not a number'}}}}}
+    reports = study_table.export([study()], references)[0]['reports']
+    assert [r['identifiers'] for r in reports] == [{'doi': '10.1000/abc', 'openalex': 'W123', 'pmid': '31043290'},
+                                                   {'doi': None, 'openalex': None, 'pmid': None}]
+    assert study_table.report_identifiers(None) == {'doi': None, 'openalex': None, 'pmid': None}
+
+
+def test_the_dashboard_shows_registrations_and_report_identifiers(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    references = {'R1': {'doi': '10.1000/abc', 'openalex_id': 'W123'}}
+    record = study(reports=study()['reports'][:1], registrations=[registration('nct', 'NCT0123456')])
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'binding_issues': [],
+             'studies': study_table.export([record], references), 'study_summary': study_table.summary([record])}
+    run_dashboard(tmp_path, graph, r'''
+const html=studyTableHtml(graph);
+assert.match(html,/<p class="hint"><a href="https:\/\/doi.org\/10.1000\/abc" target="_blank" rel="noopener">DOI 10.1000\/abc<\/a> · <a href="https:\/\/openalex.org\/W123" target="_blank" rel="noopener">OpenAlex W123<\/a><\/p>/);
+assert.match(html,/<dt>Registrations<\/dt><dd><p>NCT0123456 <span class="hint">ClinicalTrials.gov<\/span> <span role="alert">does not fit the registry's format<\/span><\/p>/);
+assert.equal(studyIssueText({kind:'registration_number_format',study_id:'S1',registry:'nct',number:'NCT0123456'}),'Study S1 records a NCT registration “NCT0123456” that does not fit its registry\'s format.');
+assert.equal(studyIssueText({kind:'registration_in_two_studies',registry:'nct',number:'NCT01234567',study_ids:['S1','S2']}),'Registration NCT01234567 (nct) is recorded for studies S1, S2; they may be one study.');
 ''')

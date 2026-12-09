@@ -1403,7 +1403,7 @@ def legacy_study():
     return {'id': 'S1', 'citation': 'Synthetic 2026 study', 'subject': 'participants', 'subject_count': None,
             'reports': [{'reference_id': 'W1', 'status': 'confirmed', 'basis': 'Single report.', 'passage_ids': []}],
             'characteristics': {name: None for name in ('design', 'setting', 'population', 'sample_size', 'follow_up', 'funding')},
-            'groups': [], 'planned_variables': [], 'shared_with': []}
+            'groups': [], 'planned_variables': [], 'shared_with': [], 'registrations': []}
 
 
 def test_an_investigation_saved_before_report_kinds_is_still_read(tmp_path):

@@ -1,4 +1,5 @@
 """Studies behind the reviewed reports, bound to the passages that describe them."""
+import re
 from collections import Counter
 from typing import TypedDict
 
@@ -9,6 +10,12 @@ CHARACTERISTICS = ('design', 'setting', 'population', 'sample_size', 'follow_up'
 PRECISION_KINDS = ('confidence_interval', 'standard_deviation', 'standard_error', 'interquartile_range', 'range',
                    'not_reported', 'other')
 FIELD_STATES = ('not_measured', 'measured_not_reported', 'unclear')
+REGISTRY_NUMBERS = {
+    'nct': r'NCT[0-9]{8}', 'isrctn': r'ISRCTN[0-9]{8}', 'euctr': r'[0-9]{4}-[0-9]{6}-[0-9]{2}',
+    'ctis': r'[0-9]{4}-[0-9]{6}-[0-9]{2}-[0-9]{2}', 'actrn': r'ACTRN[0-9]{14}', 'chictr': r'ChiCTR(-[A-Z]{3,5}-)?[0-9]{8,10}',
+    'drks': r'DRKS[0-9]{8}', 'ctri': r'CTRI/[0-9]{4}/[0-9]{2,3}/[0-9]{6}', 'jrct': r'jRCT[0-9s][0-9]{9}',
+    'umin': r'UMIN[0-9]{9}', 'pactr': r'PACTR[0-9]{15}', 'irct': r'IRCT[0-9]+N[0-9]+', 'prospero': r'CRD[0-9]{11}'}
+REGISTRIES = (*REGISTRY_NUMBERS, 'other')
 STATE_WORDS = {'not_measured': 'not measured', 'measured_not_reported': 'measured but not reported', 'unclear': 'unclear'}
 PRECISION_PARTS = ('level', 'low', 'high', 'number', 'text')
 
@@ -59,6 +66,14 @@ def issues(studies, *, references, passages, reviews, plan):
         for report in _rows(study.get('reports')):
             found.extend(_cited(identifier, 'report ' + str(report.get('reference_id')), report.get('passage_ids', []),
                                 passages, [report.get('reference_id')]))
+        for entry in _rows(study.get('registrations')):
+            place = {'study_id': identifier, 'registry': entry.get('registry'), 'number': entry.get('number')}
+            found.extend(_cited(identifier, 'registration ' + str(entry.get('number')), entry.get('passage_ids', []),
+                                passages, reports))
+            if not registration_number_fits(entry.get('registry'), entry.get('number')):
+                found.append({'kind': 'registration_number_format', **place})
+            if entry.get('registry') == 'other' and not str(entry.get('registry_name') or '').strip():
+                found.append({'kind': 'registry_not_named', **place})
         for name, field in _fields(study):
             if isinstance(field, dict) and not field_state(field):
                 found.extend(_cited(identifier, name, field.get('passage_ids', []), passages, reports))
@@ -81,6 +96,14 @@ def issues(studies, *, references, passages, reviews, plan):
             if shared == identifier or shared not in counts:
                 found.append({'kind': 'unknown_shared_study', 'study_id': identifier, 'shared_study_id': shared})
             found.extend(_cited(identifier, 'shared with ' + str(shared), link.get('passage_ids', []), passages, None))
+    registered = {}
+    for study in studies:
+        for entry in _rows(study.get('registrations')):
+            key = (entry.get('registry'), str(entry.get('registry_name') or '').strip().casefold(), entry.get('number'))
+            registered.setdefault(key, []).append(study.get('id'))
+    found.extend({'kind': 'registration_in_two_studies', 'registry': registry, 'number': number,
+                  'study_ids': list(dict.fromkeys(owners))}
+                 for (registry, _, number), owners in registered.items() if len(set(owners)) > 1)
     for review in reviews:
         reference = review.get('work_id')
         declared = {s for s in review.get('related_study_ids', []) if isinstance(s, str)}
@@ -109,6 +132,32 @@ def _text(field):
 def field_state(field):
     """Why a field holds no value: not_measured, measured_not_reported or unclear; None for a value, or a null field."""
     return field.get('state') if isinstance(field, dict) and field.get('state') in FIELD_STATES else None
+
+
+def registration_number_fits(registry, number):
+    """Whether a number has its registry's format, such as NCT and eight digits; a registry Canary does not list
+    has no format to check, so its number fits when it is written at all."""
+    if not isinstance(number, str) or not number.strip():
+        return False
+    pattern = REGISTRY_NUMBERS.get(registry)
+    return pattern is None or re.fullmatch(pattern, number) is not None
+
+
+def report_identifiers(reference):
+    """A report's DOI, OpenAlex work ID and PubMed ID from its reference metadata, each null when unknown."""
+    from .retrieval import normalize_doi
+    reference = reference if isinstance(reference, dict) else {}
+    metadata = reference.get('paper_metadata') if isinstance(reference.get('paper_metadata'), dict) else {}
+    attributes = metadata.get('attributes') if isinstance(metadata.get('attributes'), dict) else {}
+    ids = attributes.get('ids') if isinstance(attributes.get('ids'), dict) else {}
+    def last(value, pattern):
+        found = re.search(r'(?:^|/)(' + pattern + r')/?$', value.strip()) if isinstance(value, str) else None
+        return found.group(1) if found else None
+    doi = normalize_doi(reference.get('doi') or attributes.get('doi') or ids.get('doi')) or None
+    openalex = next((found for value in (reference.get('openalex_id'), metadata.get('provider_id'), ids.get('openalex'))
+                     if (found := last(value, r'W[1-9][0-9]*'))), None)
+    pmid = last(ids.get('pmid') or reference.get('pmid'), r'[1-9][0-9]*')
+    return {'doi': doi, 'openalex': openalex, 'pmid': pmid}
 
 
 def typed_precision(precision):
@@ -501,10 +550,15 @@ def export(studies, references=None):
     for study in _rows(studies):
         characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
         exported.append(dict(study, characteristics={name: bound(characteristics.get(name)) for name in CHARACTERISTICS},
+                             registrations=[dict(r, paragraph_ids=list(r.get('passage_ids', [])),
+                                                 number_fits=registration_number_fits(r.get('registry'), r.get('number')))
+                                            for r in _rows(study.get('registrations'))],
                              groups=[dict(g, description=bound(g.get('description')), sample_size=bound(g.get('sample_size')))
                                      for g in _rows(study.get('groups'))],
                              planned_variables=[dict(v, value=bound(v.get('value'))) for v in _rows(study.get('planned_variables'))]))
         if references is not None:
             exported[-1]['document_versions'] = document_versions(
                 [r.get('reference_id') for r in _rows(study.get('reports'))], references)
+            exported[-1]['reports'] = [dict(r, identifiers=report_identifiers(references.get(r.get('reference_id'))))
+                                       for r in _rows(study.get('reports'))]
     return exported

@@ -67,6 +67,7 @@ def _study(study, owners, references):
     reports = _rows(study.get('reports'))
     record = {'citation': study.get('citation'), 'subject': study.get('subject'), 'subject_count': study.get('subject_count'),
               'reports': [_cited(r, ('reference_id', 'status', 'basis')) for r in reports],
+              'registrations': [_cited(r, ('registry', 'registry_name', 'number')) for r in _rows(study.get('registrations'))],
               'documents': [v['text_sha256'] for v in document_versions([r.get('reference_id') for r in reports], references)]}
     record.update({name: _value(characteristics.get(name), owners, references) for name in CHARACTERISTICS})
     groups = _rows(study.get('groups'))
