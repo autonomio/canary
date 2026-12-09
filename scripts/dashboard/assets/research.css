@@ -840,3 +840,18 @@ th, td { padding: 8px; }
 .checklist-proposal { margin: 10px 0; padding: 10px 14px; border: 1px dashed var(--line); border-radius: 6px; }
 .checklist-proposal .checklist-passage { margin: 0 0 4px; white-space: pre-wrap; }
 .checklist-quote { margin: 8px 0 2px; padding: 4px 0 4px 12px; border-left: 3px solid var(--line); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.investigation + .investigation { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.investigation p { margin: 0 0 4px; }
+.investigation-scroll { overflow-x: auto; max-width: 100%; }
+.investigation-form [hidden] { display: none; }
+.investigation-rows { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.investigation-rows li { padding: 6px 10px; border-left: 2px solid var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); }
+.investigation-table { min-width: 400px; }
+.investigation-table td:first-child { width: auto; }
+.investigation-table th, .investigation-table td { overflow-wrap: normal; word-break: normal; }
+.investigation-table th { white-space: nowrap; font-weight: 600; }
+.investigation-standing { margin-top: 6px !important; }
+.investigation-earlier { margin-top: 10px; }
+.investigation-earlier > summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.investigation-version { margin: 8px 0 0 4px; padding-left: 12px; border-left: 2px solid var(--line); }
+.investigation-entry + .investigation-entry { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }

@@ -1024,12 +1024,16 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
             issues.append(issue)
             for identifier in record["claim_ids"]:
                 claim_issues.setdefault(identifier, []).append(issue)
+    study_accounting_issues = []
     if read(workspace / "run.json", {}).get("study_table_version"):
         from .review_protocol import readable_versions
         from .study_table import issues as study_issues, message, resolve_outcomes, result_issues
-        issues.extend(message(issue) for issue in study_issues(
-            raw.get("studies"), references=references, passages=passages,
-            reviews=admitted + additional_admitted, plan=plan))
+        study_checks = study_issues(raw.get("studies"), references=references, passages=passages,
+                                   reviews=admitted + additional_admitted, plan=plan)
+        issues.extend(message(issue) for issue in study_checks)
+        study_accounting_issues = [message(issue) for issue in study_checks
+                                   if issue["kind"] in ("report_without_study", "study_membership_mismatch",
+                                                        "duplicate_study_id")]
         recorded, unreadable = readable_versions(workspace)
         if unreadable:
             issues.append("Study table: review protocol unreadable (" + unreadable + ")")
@@ -1054,6 +1058,7 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
                   **({"passage_issues": passage_issues} if passage_issues else {}),
                   **({"evidence_issues": evidence_issues} if evidence_issues else {}),
                   **({"study_result_issues": study_result_issues} if study_result_issues else {}),
+                  **({"study_accounting_issues": study_accounting_issues} if study_accounting_issues else {}),
                   "scope": "Identity/span/hash/graph/record checks; does not certify scientific interpretation, relevance or population coverage."}
     payload["raw_investigation_sha256"] = hashlib.sha256((workspace / "investigation.json").read_bytes()).hexdigest()
     payload["mechanical_audit"] = mechanical
@@ -2098,7 +2103,7 @@ def record_verified_result(workspace, payload, manifest):
         event(workspace, "screen_all_incomplete", unscreened=unscreened_left,
               text=f"Research ended with {unscreened_left} retrieved records unscreened and no access, time or budget stop recorded.")
     partial = (target == "unmet" or manifest.get("screen_all_incomplete") or verification.get("failure") or verification.get("run_findings")
-               or verification.get("pending_correction"))
+               or verification.get("pending_correction") or verification.get("study_accounting_issues"))
     manifest.update(status="partial" if partial else "complete", minimum_target_status=target,
                     audit_complete=audit.get("audit_complete", False), answered=bool(payload.get("claims")),
                     scientific_acceptance="See individual independent claim checks and audit limitations")
