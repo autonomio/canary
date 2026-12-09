@@ -215,3 +215,22 @@ S.assessmentDrafts['k:certainty:Y1']={status:'failed',error:'It covers the studi
 assert.match(assessmentDraftHtml('certainty','Y1','Draft'),/role="alert">The draft was not made. It covers the studies S1\./);
 assert.match(assessmentDraftHtml('certainty','Y1','Draft'),/<button/);
 ''')
+
+
+def test_the_methods_appendix_names_the_drafting_software_and_says_the_drafts_are_untested(drafting):
+    from canary import methods
+    client, key, workspace, replies, _ = drafting
+    replies.append(rob2(workspace))
+    receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT}).json())
+    entries = client.get(f'/api/runs/{key}/review-decisions').json()
+    proposal = next(e for e in entries['entries'] if e['id'] == receipt['entry'])['decision']
+    accepted = client.post(f'/api/runs/{key}/review-decisions', json={
+        'request_id': 'accept', 'expected_last_entry': entries['last_entry'], 'replaces': receipt['entry'],
+        'decision': dict(proposal, status='accepted', decided_by=PERSON)}).json()
+    appendix = client.get(f'/api/runs/{key}/prisma/methods').json()
+    drafted = [e for s in appendix['sections'] for e in s['entries'] if e['label'] == 'Drafted assessments']
+    assert len(drafted) == 1
+    assert drafted[0]['text'].startswith(f"Entry {accepted['last_entry']}, the risk-of-bias assessment of S1/result:{RESULT}: drafted by "
+                                         f"software Canary (")
+    assert assessment_drafts.PROMPT_REFERENCE in drafted[0]['text'] and 'decided by A. Lee, author' in drafted[0]['text']
+    assert drafted[0]['text'].endswith(methods.DRAFTS_UNTESTED)

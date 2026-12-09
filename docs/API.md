@@ -512,6 +512,11 @@ printing the receipt, and `--read-draft DRAFT_ID` reads one. In the dashboard, e
 button to draft its risk-of-bias assessment, and each synthesis has buttons to draft its missing-results assessment and
 its certainty rating; the button shows the draft running and, when it was not made, why.
 
+The methods appendix's reviewer roles list, under Drafted assessments, every accepted or edited risk-of-bias,
+missing-results or certainty decision that software proposed, naming the software with its model and prompt reference
+and the person who decided it, and say that these drafts have not been tested, since no published evaluation covers them
+yet.
+
 In the dashboard, each open proposal of these three kinds, drafted by Canary or proposed by anyone else, shows as
 proposed, not checked, with its proposer and three actions. Accept records the proposal as the named person's `accepted`
 decision; Edit opens its assessment as JSON to change before saving it as `modified`; Reject asks why and records

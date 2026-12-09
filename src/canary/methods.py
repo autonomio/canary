@@ -691,6 +691,11 @@ def _superseded(identifier: str, replaced: dict[str, str], proposals: set[str]) 
     return False
 
 
+DRAFTED = {'bias': 'risk-of-bias assessment', 'missing': 'missing-results assessment', 'certainty': 'certainty rating'}
+DRAFTS_UNTESTED = ('The software drafts listed here have not been tested: no published evaluation covers them yet. '
+                   'Each counts only as the decision of the person named.')
+
+
 def recorded_roles(entries: list[dict]) -> list[Entry]:
     """List the decision history for each review step, keeping replaced and competing decisions."""
     from .review_history import subject_id
@@ -738,6 +743,14 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
     if screeners:
         result.insert(0, entry('Recorded screening decision-makers',
                                f"{len(screeners)}: " + '; '.join(str(name) for name in screeners) + '.'))
+    drafted = [(row, subjects[row['id']]) for row in entries if subjects[row['id']].partition(':')[0] in DRAFTED
+               and row['decision']['status'] in ('accepted', 'modified')
+               and (row['decision'].get('proposed_by') or {}).get('kind') == 'software']
+    if drafted:
+        result.append(entry('Drafted assessments', '\n'.join(
+            f"Entry {row['id']}, the {DRAFTED[subject.partition(':')[0]]} of {subject.partition(':')[2]}: drafted by "
+            f"{_actor(row['decision']['proposed_by'])}; {'accepted' if row['decision']['status'] == 'accepted' else 'edited'} "
+            f"and decided by {_actor(row['decision']['decided_by'])}." for row, subject in drafted) + '\n' + DRAFTS_UNTESTED))
     return result
 
 
