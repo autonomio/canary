@@ -161,3 +161,29 @@ assert.equal(rejected.decision.reason,'Wrong study.');
 assert.equal(rejected.decision.judgement,'low');
 assert.match(proposalFormHtml('edit','e1',decision),/&quot;moderate&quot;|&quot;low&quot;/);
 ''')
+
+
+def test_undecided_drafts_answer_no_checklist_item_and_feed_no_rating_discussion_or_abstract(drafting):
+    from canary import discussion_draft
+    client, key, workspace, _, _ = drafting
+
+    def counted():
+        report = client.get(f'/api/runs/{key}/prisma/checklist').json()
+        statuses = {f"{i['id']}:{n}": (e['status'], [p['text'] for p in e['passages'] if 'propos' not in p['text'].lower()])
+                    for i in report['items'] for n, e in enumerate(i['elements'], 1)}
+        rated = client.get(f'/api/runs/{key}/certainty').json()
+        rated['assessments'] = client.get(f'/api/runs/{key}/assessments').json()
+        return statuses, discussion_draft.inputs({'answer': {}}, rated), [
+            [e['entry_id'] for e in (row.get('certainty') or {}).get('current') or []] for row in rated['syntheses']]
+    before = counted()
+    software = {'kind': 'software', 'name': 'Canary', 'model_version': 'm', 'prompt_reference': assessment_drafts.PROMPT_REFERENCE}
+    last = client.get(f'/api/runs/{key}/review-decisions').json()['last_entry']
+    for request_id in ('bias-Islek', 'certainty-itt_eradication', 'missing-itt_eradication'):
+        decision = next(d for r, d in fixture.decisions(workspace) if r == request_id)
+        last = client.post(f'/api/runs/{key}/review-decisions', json={
+            'request_id': 'draft-' + request_id, 'expected_last_entry': last,
+            'decision': dict(decision, status='proposed', proposed_by=software, decided_by=None, checked_by=None)}).json()['last_entry']
+    after = counted()
+    assert after == before
+    assert [p['status'] for s in client.get(f'/api/runs/{key}/assessments').json()['studies'] if s['study_id'] == 'S1'
+            for a in s['assessments'] for p in a['proposals']] == ['proposed']
