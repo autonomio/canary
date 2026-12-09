@@ -131,3 +131,33 @@ def test_unknown_targets_kinds_and_bodies_are_refused(drafting):
     assert client.get(f'/api/runs/{key}/assessment-drafts/{"0" * 32}').status_code == 404
     tools = mcp_server.tool_catalog(api_contract.document())
     assert tools['canary_draft_assessment']['path'] == '/api/runs/{key}/assessment-drafts'
+
+
+def test_the_dashboard_offers_accept_edit_and_reject_on_a_draft_and_builds_each_decision(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r'''
+const proposed={entry_id:'e1',status:'proposed',open:true};
+assert.match(proposalActionsHtml(proposed),/data-assessment-proposal="accept" data-entry="e1">Accept/);
+assert.match(proposalActionsHtml(proposed),/data-assessment-proposal="reject" data-entry="e1">Reject/);
+assert.equal(proposalActionsHtml({entry_id:'e2',status:'proposed'}),'');
+const decision={subject:'Certainty · Pain',subject_id:'certainty:Y1',judgement:'low',status:'proposed',reason:'Drafted.',evidence:['Y1'],
+  proposed_by:{kind:'software',name:'Canary',model_version:'m',prompt_reference:'p'},decided_by:null,checked_by:null,
+  certainty:{rating:{level:'low'},synthesis_id:'Y1'}};
+const held={decision,last:'e1',key:'k'};
+const form=mode=>({dataset:{mode,entry:'e1'},querySelector:()=>({textContent:''}),elements:{name:{value:'A. Lee'},role:{value:''},
+  value:{value:JSON.stringify({rating:{level:'moderate'},synthesis_id:'Y1'})},reason:{value:'Wrong study.'}}});
+const accepted=assessmentDecision(form('accept'),held);
+assert.equal(accepted.replaces,'e1');
+assert.equal(accepted.decision.status,'accepted');
+assert.deepEqual(accepted.decision.proposed_by,decision.proposed_by);
+assert.deepEqual(accepted.decision.decided_by,{kind:'person',name:'A. Lee',role:'author',identity:'self_declared'});
+const edited=assessmentDecision(form('edit'),held);
+assert.equal(edited.decision.status,'modified');
+assert.equal(edited.decision.judgement,'moderate');
+assert.equal(edited.decision.certainty.rating.level,'moderate');
+const rejected=assessmentDecision(form('reject'),held);
+assert.equal(rejected.decision.status,'rejected');
+assert.equal(rejected.decision.reason,'Wrong study.');
+assert.equal(rejected.decision.judgement,'low');
+assert.match(proposalFormHtml('edit','e1',decision),/&quot;moderate&quot;|&quot;low&quot;/);
+''')

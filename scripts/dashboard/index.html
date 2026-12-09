@@ -3926,6 +3926,74 @@
         return request;
       }
 
+      const assessmentDrafts = new Map();
+      const ASSESSED = ["assessment", "missing_results", "certainty"];
+
+      function assessmentJudgement(field, value) {
+        return {assessment: value?.overall?.judgement, missing_results: value?.judgement?.text, certainty: value?.rating?.level}[field];
+      }
+
+      function assessmentDecision(form, held) {
+        const status = form.querySelector(".discussion-status"), mode = form.dataset.mode;
+        const name = form.elements.name.value.trim(), role = form.elements.role.value.trim() || "author";
+        if (!name) { status.textContent = "Give your name; the decision is recorded as yours."; form.elements.name.focus(); return null; }
+        try { localStorage.setItem(DISCUSSION_PERSON, JSON.stringify({name, role})); } catch {}
+        const field = ASSESSED.find(k => held.decision[k]);
+        let value = held.decision[field];
+        if (mode === "edit") {
+          try { value = JSON.parse(form.elements.value.value); }
+          catch { status.textContent = "The assessment is not valid JSON; correct it and save again."; form.elements.value.focus(); return null; }
+        }
+        const reason = mode === "reject" ? form.elements.reason.value.trim()
+          : mode === "edit" ? "Edited the draft before deciding it." : "Accepted the draft as it stands.";
+        if (!reason) { status.textContent = "Say why the draft is wrong."; form.elements.reason.focus(); return null; }
+        const bytes = crypto.getRandomValues(new Uint8Array(12));
+        return {request_id: "dashboard-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""),
+          expected_last_entry: held.last, replaces: form.dataset.entry, interface: "dashboard",
+          decision: {...held.decision, status: {accept: "accepted", edit: "modified", reject: "rejected"}[mode], reason,
+            judgement: mode === "reject" ? held.decision.judgement : assessmentJudgement(field, value) ?? held.decision.judgement,
+            decided_by: {kind: "person", name, role, identity: "self_declared"}, checked_by: null, [field]: value}};
+      }
+
+      function setUpAssessmentProposals() {
+        document.addEventListener("click", async event => {
+          const cancel = event.target.closest("[data-assessment-cancel]");
+          if (cancel) { cancel.closest("form").remove(); return; }
+          const button = event.target.closest("[data-assessment-proposal]");
+          if (!button) return;
+          const key = S.selected, entry = button.dataset.entry;
+          const slot = document.querySelector(`[data-assessment-slot="${CSS.escape(entry)}"]`);
+          try {
+            const history = await api(`/api/runs/${encodeURIComponent(key)}/review-decisions`);
+            const row = history.entries.find(e => e.id === entry);
+            if (!row) throw new Error("This draft is no longer in the decision history; reload the run.");
+            assessmentDrafts.set(entry, {decision: row.decision, last: history.last_entry || "initial", key});
+            slot.innerHTML = proposalFormHtml(button.dataset.assessmentProposal, entry, row.decision);
+            slot.querySelector("textarea, input")?.focus();
+          } catch (error) { toast(error.message); }
+        });
+        document.addEventListener("submit", async event => {
+          const form = event.target.closest("form.assessment-decision");
+          if (!form) return;
+          event.preventDefault();
+          const held = assessmentDrafts.get(form.dataset.entry), request = held && assessmentDecision(form, held);
+          if (!request) return;
+          const submit = form.querySelector('button[type="submit"]'), status = form.querySelector(".discussion-status");
+          submit.disabled = true;
+          status.textContent = "Saving…";
+          try {
+            await api(`/api/runs/${encodeURIComponent(held.key)}/review-decisions`, jsonPost(request));
+            toast({accept: "Draft accepted; it now counts as your decision.", edit: "Edited draft saved as your decision.",
+              reject: "Draft rejected; it stays on record and counts nowhere."}[form.dataset.mode]);
+            assessmentDrafts.delete(form.dataset.entry);
+            await loadAssessments(held.key);
+          } catch (error) {
+            status.textContent = error.message + (/newer review edition/.test(error.message) ? " Reload the run to see it." : "");
+            submit.disabled = false;
+          }
+        });
+      }
+
       function setUpDiscussion() {
         document.addEventListener("click", async event => {
           const button = event.target.closest("[data-discussion]");
@@ -4702,12 +4770,12 @@
     const result=e.result ? [e.result.outcome, e.result.study_result_id ? `result ${e.result.study_result_id}` : null, e.result.description].filter(Boolean).join(' · ') : 'Whole study';
     const evidence=(e.evidence || []).map(x=>`${esc(x.document)}, ${esc(x.location)}`).join('; ');
     const questions=d=>(d.questions || []).length ? `<details><summary>Signalling questions (${d.questions.length})</summary><ul>${d.questions.map(q=>`<li>${esc(q.id)} ${esc(q.text)} · <strong>${esc(q.answer.text)}</strong>${(q.evidence || []).length ? ` <span class="hint">${q.evidence.map(x=>`${esc(x.document)}, ${esc(x.location)}`).join('; ')}</span>` : ''}</li>`).join('')}</ul></details>` : '';
-    return `<div class="bias-assessment" data-qa="bias-${esc(e.entry_id)}"><p><strong>${esc(e.method.name)} ${esc(e.method.version)}</strong> · ${esc(e.level==='result' ? 'result' : 'study')} · ${esc(result)} · <span class="${e.status==='proposed' ? 'notice' : 'hint'}">${esc(e.standing)}</span></p>${e.proposer ? `<p class="hint" data-qa="proposer">Proposed by ${esc(e.proposer)}</p>` : ''}<p class="hint">Affects ${esc((e.outcomes || []).join(', '))}${e.effect ? ` · effect of ${esc(e.effect)}` : ''} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p><table class="bias-table"><thead><tr><th>Domain</th><th>Judgement</th><th>Reasons</th><th>Evidence</th></tr></thead><tbody>${e.domains.map(d=>biasJudgedHtml(d,`${d.id} ${d.name}`)).join('')}${e.overall ? biasJudgedHtml(e.overall,`Overall · ${e.overall.rule.name} (version ${e.overall.rule.version})`) : ''}</tbody></table>${e.domains.map(questions).join('')}<p class="hint">Evidence: ${evidence}</p>${(e.method_changes || []).length ? `<p class="hint">Changes to the method: ${esc(e.method_changes.join('; '))}</p>` : ''}${e.resolution ? `<p>Resolves ${esc(e.resolution.resolves.join(', '))}: ${esc(e.resolution.how)}</p>` : ''}<p class="hint">${esc(e.reason)}</p></div>`;
+    return `<div class="bias-assessment" data-qa="bias-${esc(e.entry_id)}"><p><strong>${esc(e.method.name)} ${esc(e.method.version)}</strong> · ${esc(e.level==='result' ? 'result' : 'study')} · ${esc(result)} · <span class="${e.status==='proposed' ? 'notice' : 'hint'}">${esc(e.standing)}</span></p>${e.proposer ? `<p class="hint" data-qa="proposer">Proposed by ${esc(e.proposer)}</p>` : ''}<p class="hint">Affects ${esc((e.outcomes || []).join(', '))}${e.effect ? ` · effect of ${esc(e.effect)}` : ''} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p><table class="bias-table"><thead><tr><th>Domain</th><th>Judgement</th><th>Reasons</th><th>Evidence</th></tr></thead><tbody>${e.domains.map(d=>biasJudgedHtml(d,`${d.id} ${d.name}`)).join('')}${e.overall ? biasJudgedHtml(e.overall,`Overall · ${e.overall.rule.name} (version ${e.overall.rule.version})`) : ''}</tbody></table>${e.domains.map(questions).join('')}<p class="hint">Evidence: ${evidence}</p>${(e.method_changes || []).length ? `<p class="hint">Changes to the method: ${esc(e.method_changes.join('; '))}</p>` : ''}${e.resolution ? `<p>Resolves ${esc(e.resolution.resolves.join(', '))}: ${esc(e.resolution.how)}</p>` : ''}<p class="hint">${esc(e.reason)}</p>${proposalActionsHtml(e)}</div>`;
   }
   function biasHtml(found) {
     if(!found) return '<span class="muted">Assessments are loading</span>';
     if(!found.assessments.length) return '<span class="muted">No risk-of-bias assessment recorded</span>';
-    return found.assessments.map(a=>`${a.dispute ? `<p role="alert">${esc(a.dispute)}</p>` : ''}${(a.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(a.binding || []).map(x=>['unknown_result','other_study'].includes(x.kind) ? `<p role="alert">${esc(x.text)}</p>` : `<p class="hint">${esc(x.text)}</p>`).join('')}${(a.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(a.dependents_to_recheck.map(x=>`${x.kind} ${x.id}`).join(', '))}: they were written before this assessment changed or while it is disputed.</p>` : ''}${a.current.map(biasEntryHtml).join('')}${a.proposals.map(biasEntryHtml).join('')}${a.earlier.length ? `<details><summary>Earlier entries (${a.earlier.length})</summary>${a.earlier.map(biasEntryHtml).join('')}</details>` : ''}`).join('') + '<p class="hint">The auditor\u2019s uncertainty grade for each claim is a separate judgement and does not change these assessments.</p>';
+    return found.assessments.map(a=>`${a.dispute ? `<p role="alert">${esc(a.dispute)}</p>` : ''}${(a.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(a.binding || []).map(x=>['unknown_result','other_study'].includes(x.kind) ? `<p role="alert">${esc(x.text)}</p>` : `<p class="hint">${esc(x.text)}</p>`).join('')}${(a.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(a.dependents_to_recheck.map(x=>`${x.kind} ${x.id}`).join(', '))}: they were written before this assessment changed or while it is disputed.</p>` : ''}${a.current.map(biasEntryHtml).join('')}${a.proposals.map(e=>biasEntryHtml({...e,open:true})).join('')}${a.earlier.length ? `<details><summary>Earlier entries (${a.earlier.length})</summary>${a.earlier.map(biasEntryHtml).join('')}</details>` : ''}`).join('') + '<p class="hint">The auditor\u2019s uncertainty grade for each claim is a separate judgement and does not change these assessments.</p>';
   }
   function studyTableHtml(g) {
     if(!Array.isArray(g?.studies)) return '';
@@ -4784,13 +4852,13 @@
     const moved=d=>d.direction==='none' ? 'None' : `${d.direction==='down' ? 'Down' : 'Up'} ${d.steps==null ? 'by an unrecorded number of levels' : `${d.steps} level${d.steps===1 ? '' : 's'}`}`;
     const algorithm=e.rating.algorithm && e.rating.algorithm.differs ? `<p class="hint" data-qa="grade-differs">GRADE count from the recorded steps: ${esc(e.rating.algorithm.level.text)}. The recorded rating stands.</p>` : '';
     const summary=e.summary ? `<p class="hint">${[e.summary.studies!=null ? `${esc(e.summary.studies)} studies` : null, e.summary.participants!=null ? `${esc(e.summary.participants)} participants` : null, e.summary.relative_effect ? `relative effect ${esc(e.summary.relative_effect)}` : null, e.summary.absolute_effect ? `absolute effect ${esc(e.summary.absolute_effect)}` : null].filter(Boolean).join(' · ')}</p>` : '';
-    return `<div class="bias-assessment" data-qa="certainty-${esc(e.entry_id)}"><p><strong>${esc(e.rating.level.text)}</strong> · ${esc(e.method.name)} ${esc(e.method.version)} · <span class="${e.status==='proposed' ? 'notice' : 'hint'}">${esc(e.standing)}</span></p>${e.proposer ? `<p class="hint" data-qa="proposer">Proposed by ${esc(e.proposer)}</p>` : ''}<p class="hint">Supporting studies ${esc(e.study_ids.join(', '))} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p>${summary}${e.starting_level ? `<p class="hint">Starting level ${esc(e.starting_level.level.text)}</p>${why(e.starting_level)}` : ''}<table class="bias-table"><thead><tr><th>Domain</th><th>Judgement</th><th>Effect on the rating</th><th>Reasons</th><th>Evidence</th></tr></thead><tbody>${e.domains.map(d=>`<tr><td>${esc(d.name)}</td><td>${esc(d.judgement.text)}</td><td>${esc(moved(d))}</td><td>${why(d)}</td><td>${cited(d.evidence)}</td></tr>`).join('')}<tr><td>Rating · ${esc(e.rating.rule.name)} (version ${esc(e.rating.rule.version)})</td><td>${esc(e.rating.level.text)}${algorithm}</td><td></td><td>${why(e.rating)}</td><td></td></tr></tbody></table>${(e.levels || []).length ? `<p class="hint">Levels: ${esc(e.levels.map(l=>`${l.level}: ${l.meaning}`).join('; '))}</p>` : ''}${(e.phrases || []).length ? `<p class="hint">Phrases: ${esc(e.phrases.map(x=>`“${x.phrase}”: ${x.meaning}`).join('; '))}</p>` : ''}<p class="hint">Evidence: ${cited(e.evidence)}</p>${(e.method_changes || []).length ? `<p class="hint">Changes to the method: ${esc(e.method_changes.join('; '))}</p>` : ''}${e.resolution ? `<p>Resolves ${esc(e.resolution.resolves.join(', '))}: ${esc(e.resolution.how)}</p>` : ''}<p class="hint">${esc(e.reason)}</p></div>`;
+    return `<div class="bias-assessment" data-qa="certainty-${esc(e.entry_id)}"><p><strong>${esc(e.rating.level.text)}</strong> · ${esc(e.method.name)} ${esc(e.method.version)} · <span class="${e.status==='proposed' ? 'notice' : 'hint'}">${esc(e.standing)}</span></p>${e.proposer ? `<p class="hint" data-qa="proposer">Proposed by ${esc(e.proposer)}</p>` : ''}<p class="hint">Supporting studies ${esc(e.study_ids.join(', '))} · entry <code>${esc(e.entry_id.slice(0,12))}</code></p>${summary}${e.starting_level ? `<p class="hint">Starting level ${esc(e.starting_level.level.text)}</p>${why(e.starting_level)}` : ''}<table class="bias-table"><thead><tr><th>Domain</th><th>Judgement</th><th>Effect on the rating</th><th>Reasons</th><th>Evidence</th></tr></thead><tbody>${e.domains.map(d=>`<tr><td>${esc(d.name)}</td><td>${esc(d.judgement.text)}</td><td>${esc(moved(d))}</td><td>${why(d)}</td><td>${cited(d.evidence)}</td></tr>`).join('')}<tr><td>Rating · ${esc(e.rating.rule.name)} (version ${esc(e.rating.rule.version)})</td><td>${esc(e.rating.level.text)}${algorithm}</td><td></td><td>${why(e.rating)}</td><td></td></tr></tbody></table>${(e.levels || []).length ? `<p class="hint">Levels: ${esc(e.levels.map(l=>`${l.level}: ${l.meaning}`).join('; '))}</p>` : ''}${(e.phrases || []).length ? `<p class="hint">Phrases: ${esc(e.phrases.map(x=>`“${x.phrase}”: ${x.meaning}`).join('; '))}</p>` : ''}<p class="hint">Evidence: ${cited(e.evidence)}</p>${(e.method_changes || []).length ? `<p class="hint">Changes to the method: ${esc(e.method_changes.join('; '))}</p>` : ''}${e.resolution ? `<p>Resolves ${esc(e.resolution.resolves.join(', '))}: ${esc(e.resolution.how)}</p>` : ''}<p class="hint">${esc(e.reason)}</p>${proposalActionsHtml(e)}</div>`;
   }
   function missingEntryHtml(e) {
     const cited=items=>(items || []).map(x=>`${esc(x.document)}, ${esc(x.location)}`).join('; ');
     const why=(e.judgement.reasons || []).map(r=>`<p>${esc(r.text)} <span class="hint">${esc(r.location)}${r.source ? ` · from the ${esc(r.source)}` : ''}</span></p>`).join('') || `<p class="muted" data-qa="no-reason">${esc(e.judgement.reason_text)}</p>`;
     const statuses={reported:'Reported',outcome_omitted:'Outcome omitted',completed_no_results:'Completed, no results located',ongoing:'Ongoing',reported_zero:'Reported zero',protocol_inaccessible:'Protocol inaccessible',unclear:'Unclear'};
-    return `<div class="bias-assessment" data-qa="missing-${esc(e.entry_id)}"><p><strong>${esc(e.judgement.text)}</strong> · ${esc(e.method.name)} ${esc(e.method.version)}${e.formal_assessment ? '' : ' · no formal tool'} · <span class="${e.status==='proposed' ? 'notice' : 'hint'}">${esc(e.standing)}</span></p>${e.proposer ? `<p class="hint" data-qa="proposer">Proposed by ${esc(e.proposer)}</p>` : ''}${why}${(e.studies || []).length ? `<table class="bias-table"><thead><tr><th>Study</th><th>Status</th><th>What Canary knows</th></tr></thead><tbody>${e.studies.map(x=>`<tr><td>${esc(x.study_id)}</td><td>${esc(statuses[x.status] || x.status)}</td><td>${esc(x.description)}${x.explanation ? `<p class="hint">${esc(x.explanation)}</p>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}${(e.answers || []).length ? `<ul>${e.answers.map(a=>`<li>${esc(a.id)} ${esc(a.text)} · <strong>${esc(a.answer)}</strong>${(a.evidence || []).length ? ` <span class="hint">${cited(a.evidence)}</span>` : ''}</li>`).join('')}</ul>` : ''}${e.search ? `<p class="hint">Searched: ${esc(e.search.description)}${e.search.sources.length ? ` (${esc(e.search.sources.join(', '))})` : ''}</p>` : ''}${(e.access_limits || []).map(a=>`<p class="hint">Access limit · ${esc(a.record)}: ${esc(a.limit)}</p>`).join('')}${(e.alternatives || []).map(a=>`<p class="hint">Other explanation: ${esc(a)}</p>`).join('')}${e.impact ? `<p class="hint">Effect on the synthesis: ${esc(e.impact)}</p>` : ''}<p class="hint">Evidence: ${cited(e.evidence)}</p>${(e.method_changes || []).length ? `<p class="hint">Changes to the method: ${esc(e.method_changes.join('; '))}</p>` : ''}${e.resolution ? `<p>Resolves ${esc(e.resolution.resolves.join(', '))}: ${esc(e.resolution.how)}</p>` : ''}<p class="hint">${esc(e.reason)}</p></div>`;
+    return `<div class="bias-assessment" data-qa="missing-${esc(e.entry_id)}"><p><strong>${esc(e.judgement.text)}</strong> · ${esc(e.method.name)} ${esc(e.method.version)}${e.formal_assessment ? '' : ' · no formal tool'} · <span class="${e.status==='proposed' ? 'notice' : 'hint'}">${esc(e.standing)}</span></p>${e.proposer ? `<p class="hint" data-qa="proposer">Proposed by ${esc(e.proposer)}</p>` : ''}${why}${(e.studies || []).length ? `<table class="bias-table"><thead><tr><th>Study</th><th>Status</th><th>What Canary knows</th></tr></thead><tbody>${e.studies.map(x=>`<tr><td>${esc(x.study_id)}</td><td>${esc(statuses[x.status] || x.status)}</td><td>${esc(x.description)}${x.explanation ? `<p class="hint">${esc(x.explanation)}</p>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}${(e.answers || []).length ? `<ul>${e.answers.map(a=>`<li>${esc(a.id)} ${esc(a.text)} · <strong>${esc(a.answer)}</strong>${(a.evidence || []).length ? ` <span class="hint">${cited(a.evidence)}</span>` : ''}</li>`).join('')}</ul>` : ''}${e.search ? `<p class="hint">Searched: ${esc(e.search.description)}${e.search.sources.length ? ` (${esc(e.search.sources.join(', '))})` : ''}</p>` : ''}${(e.access_limits || []).map(a=>`<p class="hint">Access limit · ${esc(a.record)}: ${esc(a.limit)}</p>`).join('')}${(e.alternatives || []).map(a=>`<p class="hint">Other explanation: ${esc(a)}</p>`).join('')}${e.impact ? `<p class="hint">Effect on the synthesis: ${esc(e.impact)}</p>` : ''}<p class="hint">Evidence: ${cited(e.evidence)}</p>${(e.method_changes || []).length ? `<p class="hint">Changes to the method: ${esc(e.method_changes.join('; '))}</p>` : ''}${e.resolution ? `<p>Resolves ${esc(e.resolution.resolves.join(', '))}: ${esc(e.resolution.how)}</p>` : ''}<p class="hint">${esc(e.reason)}</p>${proposalActionsHtml(e)}</div>`;
   }
   const INVESTIGATION_KINDS={subgroup:'Subgroup analysis',meta_regression:'Meta-regression',sensitivity:'Sensitivity analysis',informal:'Informal exploration of heterogeneity',funnel_plot:'Funnel plot',asymmetry_test:'Funnel plot asymmetry test',not_done:'Not done'};
   const INVESTIGATION_FAMILIES={heterogeneity:'Exploring heterogeneity',sensitivity:'Sensitivity analyses',small_study_effects:'Small-study effects'};
@@ -4909,7 +4977,7 @@
     if(gaps.error) return `<p role="alert">${esc(gaps.error)}</p>`;
     const m=(gaps.syntheses || []).find(x=>x.synthesis_id===id)?.missing_results;
     if(!m) return '<span class="muted">No assessment of bias from missing results recorded</span>';
-    return `${m.dispute ? `<p role="alert">${esc(m.dispute)}</p>` : ''}${(m.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(m.binding || []).map(x=>`<p role="alert">${esc(x.text)}</p>`).join('')}${(m.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(m.dependents_to_recheck.map(x=>`${x.kind.replaceAll('_',' ')} ${x.id}`).join(', '))}.</p>` : ''}${m.current.map(missingEntryHtml).join('')}${m.proposals.map(missingEntryHtml).join('')}${m.earlier.length ? `<details><summary>Earlier entries (${m.earlier.length})</summary>${m.earlier.map(missingEntryHtml).join('')}</details>` : ''}`;
+    return `${m.dispute ? `<p role="alert">${esc(m.dispute)}</p>` : ''}${(m.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(m.binding || []).map(x=>`<p role="alert">${esc(x.text)}</p>`).join('')}${(m.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(m.dependents_to_recheck.map(x=>`${x.kind.replaceAll('_',' ')} ${x.id}`).join(', '))}.</p>` : ''}${m.current.map(missingEntryHtml).join('')}${m.proposals.map(e=>missingEntryHtml({...e,open:true})).join('')}${m.earlier.length ? `<details><summary>Earlier entries (${m.earlier.length})</summary>${m.earlier.map(missingEntryHtml).join('')}</details>` : ''}`;
   }
   function certaintyNoticesHtml(c) {
     return `${c.dispute ? `<p role="alert">${esc(c.dispute)}</p>` : ''}${(c.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(c.binding || []).map(x=>`<p role="alert">${esc(x.text)}</p>`).join('')}${[...(c.bias_changes || []), ...(c.missing_changes || [])].map(x=>`<p role="alert">${esc(x)}</p>`).join('')}${(c.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(c.dependents_to_recheck.map(x=>`${x.kind.replaceAll('_',' ')} ${x.id}`).join(', '))}.</p>` : ''}`;
@@ -4920,7 +4988,7 @@
     const row=(rated.syntheses || []).find(x=>x.synthesis_id===id), c=row?.certainty;
     if(!c) return '<span class="muted">No certainty rating recorded</span>';
     const gap=c.missing_results ? `<p class="hint" data-qa="certainty-missing">Missing results: ${c.missing_results.judgement ? esc(c.missing_results.judgement) : c.missing_results.disputed ? 'disputed' : 'not decided'} (${esc(c.missing_results.subject_id)})</p>` : '';
-    return `${certaintyNoticesHtml(c)}${gap}${c.current.map(certaintyEntryHtml).join('')}${c.proposals.map(certaintyEntryHtml).join('')}${c.earlier.length ? `<details><summary>Earlier entries (${c.earlier.length})</summary>${c.earlier.map(certaintyEntryHtml).join('')}</details>` : ''}<p class="hint">${esc(rated.separate_from)}</p>`;
+    return `${certaintyNoticesHtml(c)}${gap}${c.current.map(certaintyEntryHtml).join('')}${c.proposals.map(e=>certaintyEntryHtml({...e,open:true})).join('')}${c.earlier.length ? `<details><summary>Earlier entries (${c.earlier.length})</summary>${c.earlier.map(certaintyEntryHtml).join('')}</details>` : ''}<p class="hint">${esc(rated.separate_from)}</p>`;
   }
   function certaintyStatements(rated, paragraph) {
     return certaintyFor(rated, r=>r.summary_paragraphs.includes(paragraph));
@@ -4936,6 +5004,18 @@
     }).join(' ');
   }
   const DISCUSSION_PERSON='canary-checklist-person';
+  function proposalActionsHtml(e) {
+    if (!e.open) return '';
+    const button=(mode,label,primary)=>`<button type="button" class="btn small${primary ? ' primary' : ''}" data-assessment-proposal="${mode}" data-entry="${esc(e.entry_id)}">${label}</button>`;
+    return `<div class="discussion-actions">${button('accept','Accept',true)}${button('edit','Edit')}${button('reject','Reject')}</div><div data-assessment-slot="${esc(e.entry_id)}"></div>`;
+  }
+  function proposalFormHtml(mode, entry, decision) {
+    const person=discussionPerson(), field=['assessment','missing_results','certainty'].find(k=>decision[k]);
+    const id=`proposal-${esc(entry.slice(0,12))}`;
+    const body=mode==='edit' ? `<div class="field"><label for="${id}-value">The assessment as recorded, to change before deciding it</label><textarea id="${id}-value" name="value" rows="14" spellcheck="false">${esc(JSON.stringify(decision[field],null,2))}</textarea></div>`
+      : mode==='reject' ? `<div class="field"><label for="${id}-reason">Why this draft is wrong</label><textarea id="${id}-reason" name="reason" rows="2"></textarea></div>` : '';
+    return `<form class="discussion-form assessment-decision" data-mode="${mode}" data-entry="${esc(entry)}"><h4>${{accept:'Accept this draft',edit:'Edit, then decide',reject:'Reject this draft'}[mode]}</h4>${body}<div class="discussion-person"><div class="field"><label for="${id}-name">Your name</label><input id="${id}-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="${id}-role">Your role</label><input id="${id}-role" name="role" placeholder="author" value="${esc(person.role)}"></div></div><p class="hint discussion-status" role="status"></p><div class="discussion-buttons"><button type="submit" class="btn primary">${{accept:'Accept',edit:'Save as edited',reject:'Reject'}[mode]}</button><button type="button" class="btn" data-assessment-cancel>Cancel</button></div></form>`;
+  }
   function discussionPerson() {
     try { const saved=JSON.parse(localStorage.getItem(DISCUSSION_PERSON) || 'null'); return {name:String(saved?.name || ''), role:String(saved?.role || '')}; }
     catch { return {name:'', role:''}; }
@@ -5746,6 +5826,7 @@
       function boot() {
         openReviewDialog = setUpReviewDialog();
         setUpDiscussion();
+        setUpAssessmentProposals();
         setUpInvestigations();
         setUpChecklistAnswers();
         const refreshRecheck = setUpRecheck();

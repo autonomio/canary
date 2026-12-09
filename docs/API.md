@@ -506,6 +506,12 @@ nowhere until a person accepts, edits or rejects it. The call returns a receipt 
 `failed` or `interrupted`, with the `kind`, `target`, the `edition` it drew on and the `entry` it recorded. An unknown
 target returns 404, and a review that is not finished 409.
 
+In the dashboard, each open proposal of these three kinds, drafted by Canary or proposed by anyone else, shows as
+proposed, not checked, with its proposer and three actions. Accept records the proposal as the named person's `accepted`
+decision; Edit opens its assessment as JSON to change before saving it as `modified`; Reject asks why and records
+`rejected`. Each replaces the proposal through `POST /api/runs/{key}/review-decisions` and keeps its `proposed_by`, so the
+software stays named as the proposer.
+
 ## Findings and exact source reconstruction
 
 `research.answer` is the researcher-facing graph. Follow these IDs:
