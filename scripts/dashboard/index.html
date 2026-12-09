@@ -4759,6 +4759,7 @@
       outcome_definition_mismatch:()=>`Result ${i.study_result_id} ${i.field.replace('_',' ')} is ${sentence(i.recorded_value) || 'not recorded'}; the protocol defines ${i.protocol_value}.`,
       unknown_result_group:()=>`Result ${i.study_result_id} names group ${i.group_id}, which its study does not record.`,
       undeclared_result_reference:()=>`Result ${i.study_result_id} ${i.field} cites ${i.reference_id}, which is not among the result's references.`,
+      other_precision_without_text:()=>`Result ${i.study_result_id} records its precision as another form but gives no text for it.`,
       calculation_missing:()=>`Result ${i.study_result_id} ${i.field} is marked calculated but records no inputs or formula.`,
       calculation_not_reproduced:()=>`Result ${i.study_result_id} ${i.field} is recorded as ${i.recorded_value}; its formula gives ${i.computed_value}.`,
       reported_result_without_value:()=>`Result ${i.study_result_id} is marked reported but records no value or words.`,

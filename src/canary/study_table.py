@@ -280,6 +280,9 @@ def result_issues(results, studies, *, versions, passages):
                                     'undeclared_result_reference'))
         if isinstance(recorded, dict):
             found.extend(_availability_issues(owner, result, recorded, passages))
+        precision = recorded.get('precision') if isinstance(recorded, dict) else None
+        if typed_precision(precision) and precision.get('kind') == 'other' and not _part_text(precision.get('text')):
+            found.append({'kind': 'other_precision_without_text', **owner})
         for name, value in _values(result):
             check = calculation_check(value)
             if check is not None and value.get('calculation') is None:

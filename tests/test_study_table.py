@@ -732,3 +732,17 @@ const html=outcomeResultHtml(graph,graph.study_results[0]);
 assert.match(html,/<dt>Precision<\/dt><dd><p>Range<\/p><\/dd><dt>Precision minimum<\/dt><dd><p>1/);
 assert.match(html,/<dt>Precision maximum<\/dt><dd><p>9/);
 ''')
+
+
+def test_an_other_precision_without_its_text_is_flagged_and_no_precision_is_left_empty():
+    from canary import coverage_protocol
+    assert 'other always has its text' in coverage_protocol.research_prompt('Q', 'tools')
+    empty = result(outcome_result=dict(result()['outcome_result'], precision=precision('other', text=field('R1-p1') | {'text': ' '})))
+    missing = result(outcome_result=dict(result()['outcome_result'], precision=precision('other')))
+    written = result(outcome_result=dict(result()['outcome_result'],
+                                         precision=precision('other', text=field('R1-p1') | {'text': 'CV 12%'})))
+    absent = result(outcome_result=dict(result()['outcome_result'], precision=None))
+    assert 'other_precision_without_text' in [k for k, _ in result_kinds([empty])]
+    assert 'other_precision_without_text' in [k for k, _ in result_kinds([missing])]
+    assert 'other_precision_without_text' not in [k for k, _ in result_kinds([written])]
+    assert 'other_precision_without_text' not in [k for k, _ in result_kinds([absent])]
