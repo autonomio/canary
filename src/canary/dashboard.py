@@ -1922,8 +1922,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
             return
         workspace, store = self._decision_paths(row)
+        from . import contribution_editions
         try:
             self._send(200, recorder.record(workspace, body, store=store))
+        except contribution_editions.EditionRefused as error:
+            self._send(400, {'error': str(error)[:600], 'code': 'edition_refused'})
         except review_history.ReviewConflict as error:
             self._send(409, {'error': str(error), 'code': 'review_conflict'})
         except (review_history.ReviewStorageError, OSError):
@@ -1931,7 +1934,29 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._send(400, {'error': str(error)[:300], 'code': 'invalid_import' if recorder is investigations_import else 'invalid_answers'})
 
+    def _contribution_editions(self, path: str) -> None:
+        from . import contribution_editions
+        parts = path.split('/')
+        row = runs.get(unquote(parts[3]), self.supervisor.registry)
+        if not row or not row.get('bundle') or not Path(row['bundle']).is_dir():
+            self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
+            return
+        workspace, store = self._decision_paths(row)
+        try:
+            if len(parts) == 5:
+                self._send(200, {'editions': contribution_editions.listing(workspace, store=store)},
+                           headers={'Cache-Control': 'no-store'})
+            else:
+                self._send(200, contribution_editions.body(workspace, int(parts[5]), store=store))
+        except KeyError:
+            self._send(404, {'error': 'Unknown contribution edition', 'code': 'unknown_contribution_edition'})
+        except (review_history.ReviewStorageError, contribution_editions.EditionRefused, OSError):
+            self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
+        except ValueError as error:
+            self._send(400, {'error': str(error)[:300], 'code': 'no_contribution'})
+
     def _review_decisions(self, path: str, *, edition: str | None = None, body: dict | None = None) -> None:
+        from . import contribution_editions
         row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
         if not row or not row.get('bundle'):
             self._send(404, {'error': 'Unknown research bundle'})
@@ -1950,6 +1975,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Expected a request ID, last entry and recorded decision')
                 last_entry = review_history.append(workspace, store=store, **body)
                 self._send(200, {'last_entry': last_entry})
+        except contribution_editions.EditionRefused as error:
+            self._send(400, {'error': str(error)[:600], 'code': 'edition_refused'})
         except review_history.UnknownEdition:
             self._send(404, {'error': 'Unknown review edition', 'code': 'unknown_review_edition'})
         except (review_history.ReviewStorageError, OSError):
@@ -2139,6 +2166,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._assessments(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/review-decisions", parsed.path):
                 self._review_decisions(parsed.path, edition=query.get('last_entry', [None])[0])
+            elif re.fullmatch(r"/api/runs/[^/]+/contribution-editions(/[1-9][0-9]*)?", parsed.path):
+                self._contribution_editions(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/revisions/[0-9]+/(research|audit|correction)", parsed.path):
                 parts = parsed.path.split('/')
                 row = runs.get(unquote(parts[3]), self.supervisor.registry)

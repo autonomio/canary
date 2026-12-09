@@ -536,6 +536,14 @@ def schemas():
         'ReviewEdition':obj({'version':I,'bundle_id':S,'base_sha256':nullable(S),'last_entry':S,
                              'entries':arr(ref('ReviewEntry'))}, ['version','bundle_id','base_sha256','last_entry','entries']),
         'ReviewReceipt':obj({'last_entry':S}, ['last_entry']),
+        'ContributionEditions':obj({'editions':arr(obj({
+            'number':I,'last_entry':nullable(S),'sha256':S,'previous_sha256':nullable(S),
+            'corrections':arr(obj({'entry_id':S,'recorded_at':nullable(S),'record':{'enum':['result','study']},'id':S,
+                                   'field':S,'old':{},'new':{},'claims':arr(obj({'claim_id':S,'outcome':{'enum':['revised','unchanged','withdrawn']},
+                                                                              'text':nullable(S)},['claim_id','outcome','text'])),
+                                   'reason':S,'evidence':arr(S),'decided_by':O,'checked_by':{}},
+                                  ['entry_id','record','id','field','old','new','claims','reason','evidence','decided_by']))},
+            ['number','last_entry','sha256','previous_sha256','corrections']))}, ['editions']),
         'ReviewDecisionRequest':obj({'decision':ref('ReviewDecision'),'replaces':nullable(S),
             'interface':{'enum':list(review_history.INTERFACES),'description':'The interface the decision came through'},
             'request_id':{'type':'string','minLength':1,'maxLength':128,'not':{'pattern':r'\s'}},'expected_last_entry':dict(S,minLength=1)},
@@ -701,6 +709,13 @@ def document():
     ):
         result['paths'][decisions][method]['responses'][status] = {
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
+    op('contribution_editions','get','/api/runs/{key}/contribution-editions',
+       'List the contribution editions: edition 1 is the sealed export; each later one is the complete export with the '
+       'decided value corrections applied, listing them, its number and the SHA-256 of the edition before it',
+       'ContributionEditions',params=[key],mcp=True)
+    op('contribution_edition','get','/api/runs/{key}/contribution-editions/{number}',
+       'Download the exact bytes of one contribution edition','Object',
+       params=[key,('number','path',dict(I,minimum=1),True)],mcp=True)
     op('archive','get','/api/runs/{key}/bundle/archive','Download a finished bundle with exact saved materials',params=[key],media='application/zip')
     op('artifact','get','/api/runs/{key}/bundle/artifacts/{artifact_path}','Download one hash-checked inventoried artifact',params=[key,('artifact_path','path',S,True)],media='application/octet-stream')
     op('export','get','/api/runs/{key}/exports/{connector}',

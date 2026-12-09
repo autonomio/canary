@@ -187,6 +187,8 @@ def argument_parser():
     bundle.add_argument("--representation", choices=['compact','expanded'], default='compact',
                         help='connector JSON: compact file or export parts manifest (default), or expanded for reading')
     bundle.add_argument("--part", type=int, help="download one numbered part of a compact export")
+    bundle.add_argument("--editions", action="store_true", help="list the contribution editions and their corrections")
+    bundle.add_argument("--edition", type=int, help="download the exact bytes of one contribution edition")
     bundle.add_argument("--port", type=int, default=None)
     claim_recheck = sub.add_parser("recheck", help="recheck withheld claims from a Canary archive or verification export")
     recheck_actions = claim_recheck.add_subparsers(dest="recheck_cmd", required=True)

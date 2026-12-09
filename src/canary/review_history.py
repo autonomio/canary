@@ -308,6 +308,21 @@ def edition(workspace: str | Path, last_entry: str | None = None, *, store: Path
                 return _edition(db, bundle_id, checksum, last_entry)
 
 
+def contribution_rows(workspace: str | Path, *, store: Path | None = None) -> list[Record]:
+    """The stored contribution editions with their bytes, oldest first; none before a decision changes what is sent."""
+    from . import contribution_editions
+    root = Path(workspace).resolve()
+    with reading(root):
+        bundle_id, checksum = _base(root)
+        with _directory(root, bundle_id, checksum, store) as directory:
+            path = directory / NAME
+            if not path.exists():
+                return []
+            _recover_binding(root, directory, bundle_id, checksum)
+            with _connect(path, mode=_read_mode(path)) as db:
+                return contribution_editions.stored(db)
+
+
 def _initialize(db: sqlite3.Connection, bundle_id: str, checksum: str | None) -> None:
     db.execute('CREATE TABLE history(version INTEGER, bundle_id TEXT, base_sha256 TEXT, last_entry TEXT)')
     db.execute('CREATE TABLE entries(id TEXT PRIMARY KEY, body TEXT NOT NULL)')

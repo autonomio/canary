@@ -179,6 +179,28 @@ def record(workspace: Path, db: sqlite3.Connection, entries: list[Record], head:
     return {'number': number, 'sha256': _sha(body)}
 
 
+def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
+    """Every contribution edition of a sealed run, oldest first, without their bytes. Edition 1 is the sealed export."""
+    from . import review_history
+    rows = review_history.contribution_rows(workspace, store=store)
+    if not rows:
+        sealed = sealed_bytes(Path(workspace))
+        rows = [{'number': 1, 'last_entry': None, 'sha256': _sha(sealed), 'body': sealed}]
+    return [summary(row) for row in rows]
+
+
+def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
+    """The exact bytes of one contribution edition."""
+    from . import review_history
+    rows = review_history.contribution_rows(workspace, store=store)
+    if number == 1 and not rows:
+        return sealed_bytes(Path(workspace))
+    for row in rows:
+        if row['number'] == number:
+            return row['body']
+    raise KeyError(number)
+
+
 def summary(edition: Record) -> Record:
     """An edition without its bytes."""
     found = {k: edition[k] for k in ('number', 'last_entry', 'sha256')}

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from canary import bundle_encoding, contribution_editions, review_history
 from test_verified_exports import finish
+from test_review_decisions_api import review_client
 
 PERSON = {'kind': 'person', 'name': 'Reviewer', 'role': 'review author', 'identity': 'self_declared'}
 
@@ -114,3 +115,54 @@ def test_corrections_recorded_as_one_batch_make_one_edition(tmp_path):
     one, two = editions(tmp_path)
     corrections = document(two['body'])['method_metadata']['contribution_edition']['corrections']
     assert [c['entry_id'] for c in corrections] == [second] and corrections[0]['new']['text'] == 'Corrected again'
+
+
+def test_the_api_and_mcp_serve_each_edition_and_refuse_a_correction_that_fails(tmp_path, review_client):
+    from canary import api_contract, mcp_server, runs
+    client, registry, root, _ = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    route = '/api/runs/' + key
+    catalog = mcp_server.tool_catalog(api_contract.document())
+    listed = catalog['canary_contribution_editions']
+    assert listed['path'].replace('{key}', key) == route + '/contribution-editions'
+    first = client.get(route + '/contribution-editions').json()
+    jsonschema.validate(first, listed['tool'].outputSchema)
+    assert [e['number'] for e in first['editions']] == [1]
+    assert client.get(route + '/contribution-editions/1').content == contribution_editions.sealed_bytes(workspace)
+    refused = client.post(route + '/review-decisions', json={'request_id': 'bad', 'expected_last_entry': 'initial',
+                                                             'decision': correction('Corrected value', [])})
+    assert refused.status_code == 400 and refused.json()['code'] == 'edition_refused'
+    saved = client.post(route + '/review-decisions', json={'request_id': 'r1', 'expected_last_entry': 'initial',
+                                                           'decision': correction('Corrected value', revised())})
+    assert saved.status_code == 200
+    second = client.get(route + '/contribution-editions').json()
+    jsonschema.validate(second, listed['tool'].outputSchema)
+    one, two = second['editions']
+    assert two['previous_sha256'] == one['sha256'] and two['last_entry'] == saved.json()['last_entry']
+    assert two['corrections'][0]['new']['text'] == 'Corrected value'
+    body = client.get(route + '/contribution-editions/2').content
+    assert hashlib.sha256(body).hexdigest() == two['sha256']
+    assert client.get(route + '/contribution-editions/1').content == contribution_editions.sealed_bytes(workspace)
+    assert client.get(route + '/contribution-editions/3').status_code == 404
+    assert client.get(route + '/exports/resolvent').content.rstrip(b'\n') == contribution_editions.sealed_bytes(workspace).rstrip(b'\n')
+
+
+def test_the_cli_lists_editions_and_writes_an_edition_s_exact_bytes(tmp_path, review_client, monkeypatch, capsysbinary):
+    import httpx
+    from canary import cli, research_cli, runs
+    _, registry, _, dispatch = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    real = httpx.Client
+    monkeypatch.setattr(research_cli.httpx, 'Client',
+                        lambda **options: real(base_url='http://127.0.0.1:8789', transport=httpx.MockTransport(dispatch)))
+    assert cli.main(['bundle', key, '--edition', '1', '--port', '8789']) == 0
+    assert capsysbinary.readouterr().out == contribution_editions.sealed_bytes(workspace)
+    assert cli.main(['bundle', key, '--editions', '--port', '8789']) == 0
+    assert json.loads(capsysbinary.readouterr().out)['editions'][0]['number'] == 1
+    assert cli.main(['bundle', key, '--edition', '1', '--connector', 'resolvent', '--port', '8789']) == 1
