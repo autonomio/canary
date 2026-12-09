@@ -487,3 +487,29 @@ def test_a_draft_pins_the_study_table_edition_by_its_sha256(tmp_path):
     decision = assessment_drafts.proposal('bias', rob2(workspace), found, [])
     review_decisions.validate(decision)
     assert decision['assessment']['basis'] == {'study_table_edition': 'a' * 64}
+
+
+def test_a_running_draft_session_may_start_its_model_session_and_none_may_after_it_ends(tmp_path):
+    import time
+    server = dashboard.make_server(0, registry=tmp_path / 'registry.json', root=tmp_path / 'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    try:
+        seen = {}
+        for name in ('drafts', 'proposals', 'assessment_drafts'):
+            drafts = getattr(supervisor, name)
+
+            def work(read, execution, directory, save, name=name):
+                seen[name] = (directory.name, supervisor._can_execute(directory.name))
+                save(status='complete')
+            drafts.work = work
+            drafts.start('k', lambda: None)
+        for _ in range(200):
+            if len(seen) == 3 and not any(getattr(supervisor, n).active for n in seen):
+                break
+            time.sleep(0.01)
+        assert {name: allowed for name, (_, allowed) in seen.items()} == {
+            'drafts': True, 'proposals': True, 'assessment_drafts': True}
+        assert not any(supervisor._can_execute(identifier) for identifier, _ in seen.values())
+    finally:
+        supervisor.auth.close()
+        server.server_close()
