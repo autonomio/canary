@@ -648,7 +648,7 @@ def test_precision_is_typed_by_its_kind_and_each_part_cites_its_passages():
     shape = coverage_protocol.investigation_schema()['properties']['study_results']['items']['properties']['outcome_result'][
         'anyOf'][0]['properties']['precision']['anyOf'][0]
     assert shape['properties']['kind']['enum'] == ['confidence_interval', 'standard_deviation', 'standard_error',
-                                                   'interquartile_range', 'other']
+                                                   'interquartile_range', 'range', 'other']
     assert shape['required'] == ['kind', 'level', 'low', 'high', 'number', 'text']
     assert 'Type the precision by its kind' in coverage_protocol.research_prompt('Q', 'tools')
     interval = precision('confidence_interval', level=field('R1-p1') | {'text': '95'}, low=field('R1-p1') | {'text': '1.2'},
@@ -708,4 +708,27 @@ assert.match(html,/<dt>Precision lower bound<\/dt><dd><p>1\.2/);
 assert.match(html,/<dt>Precision upper bound<\/dt><dd><p>3\.4/);
 assert.doesNotMatch(html,/Precision value|Precision as reported/);
 assert.match(outcomeResultHtml(graph,graph.study_results[1]),/<dt>Precision<\/dt><dd><p>SD 4/);
+''')
+
+
+def test_a_range_is_typed_by_its_minimum_and_maximum():
+    from canary import coverage_protocol
+    assert 'a range with its minimum as low and maximum as high' in coverage_protocol.research_prompt('Q', 'tools')
+    spread = precision('range', low=field('R1-p1') | {'text': '1'}, high=field('R1-p1') | {'text': '9'})
+    record = result(outcome_result=dict(result()['outcome_result'], precision=spread))
+    assert result_kinds([record]) == []
+    assert study_table.describe_precision(spread) == 'range 1 to 9'
+    assert study_table.describe_precision(study_table.export_result(record)['outcome_result']['precision']) == 'range 1 to 9'
+
+
+def test_the_dashboard_shows_a_range_s_minimum_and_maximum(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    spread = precision('range', low=field('R1-p1') | {'text': '1'}, high=field('R1-p1') | {'text': '9'})
+    record = result(outcome_result=dict(result()['outcome_result'], precision=spread))
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
+             'study_results': [dict(record, fields={}, **study_table.export_result(record))]}
+    run_dashboard(tmp_path, graph, r'''
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/<dt>Precision<\/dt><dd><p>Range<\/p><\/dd><dt>Precision minimum<\/dt><dd><p>1/);
+assert.match(html,/<dt>Precision maximum<\/dt><dd><p>9/);
 ''')

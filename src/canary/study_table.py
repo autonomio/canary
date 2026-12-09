@@ -6,7 +6,7 @@ SUBJECTS = ('participants', 'specimens', 'experiments', 'datasets', 'other')
 MATCHES = ('confirmed', 'uncertain', 'disputed')
 REPORT_KINDS = ('registration', 'protocol', 'interim', 'primary', 'follow_up', 'secondary_analysis', 'other')
 CHARACTERISTICS = ('design', 'setting', 'population', 'sample_size', 'follow_up', 'funding')
-PRECISION_KINDS = ('confidence_interval', 'standard_deviation', 'standard_error', 'interquartile_range', 'other')
+PRECISION_KINDS = ('confidence_interval', 'standard_deviation', 'standard_error', 'interquartile_range', 'range', 'other')
 PRECISION_PARTS = ('level', 'low', 'high', 'number', 'text')
 
 
@@ -119,7 +119,7 @@ def describe_precision(precision):
     part = {name: _part_text(precision.get(name)) for name in PRECISION_PARTS}
     bounds = f"{part['low'] or 'not recorded'} to {part['high'] or 'not recorded'}"
     words = {'confidence_interval': f"{part['level'] + '% ' if part['level'] else ''}CI {bounds}",
-             'interquartile_range': f'IQR {bounds}',
+             'interquartile_range': f'IQR {bounds}', 'range': f'range {bounds}',
              'standard_deviation': f"SD {part['number'] or 'not recorded'}",
              'standard_error': f"SE {part['number'] or 'not recorded'}"}.get(precision.get('kind'))
     if precision.get('kind') == 'other' or words is None:

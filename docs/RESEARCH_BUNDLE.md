@@ -449,8 +449,9 @@ protocol version when it checks, records and exports the table; the saved invest
 name. A name that matches no outcome, or more than one, is listed with the table. The result records the time point, effect measure,
 each group's value, standard deviation (for a continuous outcome) and denominator, the effect estimate and its
 precision, and which group a larger value favours. Precision is typed by its kind: a confidence interval with its level
-and bounds, a standard deviation or standard error with its number, an interquartile range with its quartiles, or
-`other` with the precision as reported, for a form such as a range. Each part is a value with its own passages, and
+and bounds, a standard deviation or standard error with its number, an interquartile range with its quartiles, a range
+with its minimum and maximum, or `other` with the precision exactly as reported, for a rarer form such as a coefficient of
+variation. Each part is a value with its own passages, and
 results saved before 0.24.0 keep precision as one value as reported. A standard deviation the study gives only as a group's
 standard error or confidence interval is calculated from it and the group size, and Canary re-runs that calculation like
 any other. Where that protocol version defines a unit, Canary compares the
