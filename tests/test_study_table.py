@@ -884,3 +884,8 @@ assert.match(html,/<dt>Registrations<\/dt><dd><p>NCT0123456 <span class="hint">C
 assert.equal(studyIssueText({kind:'registration_number_format',study_id:'S1',registry:'nct',number:'NCT0123456'}),'Study S1 records a NCT registration “NCT0123456” that does not fit its registry\'s format.');
 assert.equal(studyIssueText({kind:'registration_in_two_studies',registry:'nct',number:'NCT01234567',study_ids:['S1','S2']}),'Registration NCT01234567 (nct) is recorded for studies S1, S2; they may be one study.');
 ''')
+
+
+def test_registration_passages_are_kept_with_the_study_table():
+    record = study(registrations=[registration('nct', 'NCT01234567', 'R3-p1')])
+    assert 'R3-p1' in set(study_table.passage_ids([record]))

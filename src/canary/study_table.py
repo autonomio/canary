@@ -451,10 +451,12 @@ def result_passage_ids(results):
 
 
 def passage_ids(studies):
-    """Every passage the recorded studies cite for their reports, shared subjects and characteristics."""
+    """Every passage the recorded studies cite for their reports, registrations, shared subjects and characteristics."""
     for study in _rows(studies):
         for report in _rows(study.get('reports')):
             yield from report.get('passage_ids', [])
+        for entry in _rows(study.get('registrations')):
+            yield from entry.get('passage_ids', [])
         for link in _rows(study.get('shared_with')):
             yield from link.get('passage_ids', [])
         for _, field in _fields(study):
