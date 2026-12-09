@@ -630,6 +630,10 @@ def test_both_renderers_name_the_overall_rule_version_and_the_report_keeps_earli
     assert html.count('Entry e1, recorded') == 1
     run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(view) + r''';
 assert.match(studyTableHtml(graph),/<div class=\"assessment-part assessment-overall\"><div class=\"assessment-part-head\"><span class=\"assessment-part-name\">Overall · Worst domain \(version 1\)<\/span>/);
+assert.match(studyTableHtml(graph),/data-judgement="">High</);
+assert.doesNotMatch(studyTableHtml(graph),/data-judgement="high"/);
+S.assessments.k=JSON.parse(JSON.stringify(S.assessments.k).replaceAll('"Synthetic tool"','"RoB 2"'));
+assert.match(studyTableHtml(graph),/data-judgement="high">High</);
 ''')
 
 
