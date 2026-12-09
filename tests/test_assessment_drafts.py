@@ -291,3 +291,38 @@ def test_a_study_the_input_holds_no_record_of_is_only_ever_unclear(tmp_path):
     assert assessment_drafts.problems('missing_results', claimed, found) == [
         'It gives S6 a status or records, though the input holds no record of them; a study it holds no record of is '
         'unclear, with no records or outcomes.']
+
+
+def test_a_malformed_draft_is_named_for_the_retry_and_certainty_reads_the_decided_missing_results(drafting):
+    client, key, workspace, replies, sessions = drafting
+    good = rob2(workspace)
+    malformed = [dict(good, overall='High'), dict(good, result='x'), cited(good, ['P1', 'P2'])]
+    replies.append(malformed[0])
+    receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT}).json())
+    assert receipt['status'] == 'failed' and receipt['error'].startswith('The draft was not proposed. The draft does not have the required shape.')
+    for reply in malformed:
+        assert sessions[0]['review'](reply).startswith('The draft does not have the required shape.')
+    certainty = next(d for r, d in fixture.decisions(workspace) if r == 'certainty-itt_eradication')['certainty']
+    found = assessment_drafts.material(__import__('canary.dashboard', fromlist=['x']).research_bundle(workspace)['answer'],
+                                       'certainty', 'itt_eradication', {})
+    assert assessment_drafts.problems('certainty', dict(cited(certainty, 'itt_eradication'), study_ids=[['S1']]), found)[0] == \
+        'The draft does not have the required shape.'
+    last = client.get(f'/api/runs/{key}/review-decisions').json()['last_entry']
+    missing = next(d for r, d in fixture.decisions(workspace) if r == 'missing-itt_eradication')
+    last = client.post(f'/api/runs/{key}/review-decisions', json={'request_id': 'missing', 'expected_last_entry': last,
+                                                                  'decision': missing}).json()['last_entry']
+    replies.append(cited(certainty, 'itt_eradication'))
+    finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'certainty', 'target': 'itt_eradication'}).json())
+    assert [r['id'] for r in sessions[-1]['input']['records'] if r['kind'] == 'missing_results_assessment'] == [last]
+    assert client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': ['bias'], 'target': RESULT}).status_code == 400
+
+
+def test_a_synthesis_draft_covers_the_studies_the_synthesis_names(tmp_path):
+    from canary.dashboard import research_bundle
+    workspace = tmp_path / 'r'
+    workspace.mkdir()
+    fixture.build(workspace)
+    graph = research_bundle(workspace)['answer']
+    named = dict(graph, syntheses=[dict(s, study_ids=['S1', 'S2', 'S3', 'S4', 'S5']) if s['id'] == 'itt_eradication' else s
+                                   for s in graph['syntheses']])
+    assert assessment_drafts.material(named, 'certainty', 'itt_eradication', {})['studies'] == ['S1', 'S2', 'S3', 'S4', 'S5']

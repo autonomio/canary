@@ -495,10 +495,10 @@ assessment, and `kind` `missing_results` or `certainty` with a synthesis ID draf
 GRADE certainty rating. The session reads only the target's records (the study result and its study, or the synthesis
 with its study results and studies, and for certainty the decided bias and missing-results assessments of those studies)
 and the passages they cite, each by its ID, and writes the kind's own assessment object. A synthesis's studies are the ones
-it names, with any the study table does not hold listed under `not_in_table`; a missing-results draft must give such a
+it names in `study_ids` (or, when it names none, the studies of its results), with any the study table does not hold listed under `not_in_table`; a missing-results draft must give such a
 study the status unclear, with no records or outcomes. Canary sets the fields that bind it to its
-target: the study and result, or the synthesis and its outcome, and the study-table edition. A draft with any location,
-in evidence, reasons or records, outside the input, that is not a valid decision of its kind, or, for a synthesis, that leaves out or adds a study, is
+target: the study and result, or the synthesis and its outcome, and the study-table edition. A draft that does not have the
+kind's shape, or that has any location, in evidence, reasons or records, outside the input, that is not a valid decision of its kind, or, for a synthesis, that leaves out or adds a study, is
 returned to the session once with every problem and otherwise not proposed; so is one that finishes after a person decided
 its subject or after the records it drew on changed. A finished draft is recorded as a `proposed` decision on its subject,
 under the subject's recorded name, proposed by software Canary with its model and a prompt reference, never the prompt
@@ -512,7 +512,8 @@ Drafts are made only on request. From the CLI, `canary assessments KEY --draft R
 `canary missing-results KEY --draft SYNTHESIS_ID` and `canary certainty KEY --draft SYNTHESIS_ID` request one and wait,
 printing the receipt, and `--read-draft DRAFT_ID` reads one. In the dashboard, each study result in the study table has a
 button to draft its risk-of-bias assessment, and each synthesis has buttons to draft its missing-results assessment and
-its certainty rating; the button shows the draft running and, when it was not made, why.
+its certainty rating; the button shows the draft running and, when it was not made, why. A draft that finishes while
+an Accept, Edit or Reject form is open appears once that decision is made, so an edit in progress is kept.
 
 The methods appendix's reviewer roles list, under Drafted assessments, every accepted or edited risk-of-bias,
 missing-results or certainty decision that software proposed, naming the software with its model and prompt reference

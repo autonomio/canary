@@ -3074,7 +3074,6 @@
           S.missing[key],
           S.investigations[key],
           S.discussionDrafts[key],
-          S.assessmentDrafts,
           S.tab,
           S.errors[key],
           S.tab === "issue"
@@ -3959,7 +3958,11 @@
 
       async function draftAssessment(key, kind, target) {
         const job = `${key}:${kind}:${target}`, route = `/api/runs/${encodeURIComponent(key)}/assessment-drafts`;
-        const show = receipt => { S.assessmentDrafts[job] = receipt; if (S.selected === key) renderDetail(); };
+        const show = receipt => {
+          S.assessmentDrafts[job] = receipt;
+          const slot = document.querySelector(`[data-assessment-job="${CSS.escape(job)}"]`);
+          if (slot && S.selected === key) slot.outerHTML = assessmentDraftHtml(kind, target, slot.dataset.label);
+        };
         try {
           let receipt = await api(route, jsonPost({kind, target}));
           show(receipt);
@@ -3968,7 +3971,13 @@
             receipt = await api(`${route}/${encodeURIComponent(receipt.id)}`);
           }
           show(receipt);
-          if (receipt.status === "complete") { toast("Draft ready; accept, edit or reject it."); await loadAssessments(key); }
+          if (receipt.status !== "complete") return;
+          if (document.querySelector("form.assessment-decision")) {
+            toast("Draft ready. It appears once you finish the decision you have open, or when you reload the run.");
+            return;
+          }
+          toast("Draft ready; accept, edit or reject it.");
+          await loadAssessments(key);
         } catch (error) { show({status: "failed", error: error.message}); }
       }
 
@@ -4046,7 +4055,7 @@
           slot.querySelector("textarea, button[type=submit]").focus();
         });
         document.addEventListener("submit", async event => {
-          const form = event.target.closest(".discussion-form");
+          const form = event.target.closest(".discussion-form:not(.assessment-decision)");
           if (!form) return;
           event.preventDefault();
           const key = form.closest("[data-discussion-key]").dataset.discussionKey;
@@ -5029,7 +5038,7 @@
       : job?.status==='failed' || job?.status==='interrupted' ? `<p class="discussion-job" role="alert">The draft was not made. ${esc(job.error || '')}</p>`
       : job?.status==='complete' ? `<p class="hint" role="status">Drafted; it is shown above as proposed, not checked.</p>` : '';
     const button=job?.status==='pending' ? '' : `<button type="button" class="btn small" data-assessment-draft="${esc(kind)}" data-target="${esc(target)}">${esc(label)}</button>`;
-    return `<div class="assessment-draft">${status}${button}</div>`;
+    return `<div class="assessment-draft" data-assessment-job="${esc(`${S.selected}:${kind}:${target}`)}" data-label="${esc(label)}">${status}${button}</div>`;
   }
   function proposalActionsHtml(e) {
     if (!e.open) return '';

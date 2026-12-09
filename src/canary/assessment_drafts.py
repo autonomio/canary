@@ -9,6 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+import jsonschema
+
 from . import assessments, certainty, coverage_protocol as protocol, coverage_runtime as engine, missing_results
 from . import research_bundle, review_decisions, review_history
 from .evaluation import normalised_label
@@ -68,7 +70,7 @@ def _decided(entries: list[dict], study_ids: set[str]) -> list[dict]:
 
 def target(graph: dict, kind: str, identifier: object) -> dict:
     """The study result or synthesis a draft of this kind is for; ValueError names what is wrong."""
-    if kind not in KINDS:
+    if not isinstance(kind, str) or kind not in KINDS:
         raise ValueError(f"Expected the kind as one of {', '.join(KINDS)}")
     if not isinstance(identifier, str) or not identifier.strip():
         raise ValueError('Expected the target: a study result id for bias, a synthesis id otherwise')
@@ -90,8 +92,8 @@ def material(graph: dict, kind: str, identifier: str, reviewed: dict) -> dict:
                                                           kind='study')]
     else:
         members = [results[i] for i in found.get('study_result_ids') or [] if i in results]
-        ids = list(dict.fromkeys([*(i for i in found.get('study_ids') or [] if isinstance(i, str)),
-                                  *(r['study_id'] for r in members if r.get('study_id'))]))
+        named = [i for i in found.get('study_ids') or [] if isinstance(i, str)]
+        ids = list(dict.fromkeys(named or [r['study_id'] for r in members if r.get('study_id')]))
         records = [dict(found, kind='synthesis'), *(dict(r, kind='study_result') for r in members),
                    *(dict(studies[i], kind='study') for i in ids if i in studies)]
         if kind == 'certainty':
@@ -99,7 +101,7 @@ def material(graph: dict, kind: str, identifier: str, reviewed: dict) -> dict:
             records += [{'id': e['entry_id'], 'kind': 'missing_results_assessment', 'judgement': e.get('judgement'),
                          'studies': e.get('studies')}
                         for row in (reviewed.get('missing') or {}).get('syntheses') or [] if row.get('synthesis_id') == identifier
-                        for e in row.get('current') or [] if e.get('counts_as_review_assessment')]
+                        for e in (row.get('missing_results') or {}).get('current') or [] if e.get('counts_as_review_assessment')]
     texts = {p['id']: p for p in graph.get('passages') or [] if isinstance(p, dict) and p.get('id')}
     passages = [{'id': p, 'source_id': texts[p].get('source_id'), 'page': texts[p].get('page'), 'text': texts[p].get('text')}
                 for p in dict.fromkeys(_cited(records)) if p in texts]
@@ -184,6 +186,10 @@ def problems(kind: str, response: object, found: dict) -> list[str]:
     and every evidence item must cite an id of the input."""
     if not isinstance(response, dict):
         return ['The draft is not a JSON object.']
+    shape = [f'At {error.json_path}: {error.message[:160]}'
+             for error in jsonschema.Draft202012Validator(KINDS[kind][1].schema()).iter_errors(response)]
+    if shape:
+        return ['The draft does not have the required shape.', *shape[:10]]
     decision = proposal(kind, response, found, [])
     found_problems = []
     try:
