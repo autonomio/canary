@@ -467,6 +467,7 @@ def audit_schema():
         "evidence_checks": arr(obj({"evidence_id": S, "assessment": enum("independent", "same_study_family", "unknown"),
             "reason": S, "reference_ids": SS, "passage_ids": SS, "study_family_ids": SS, "family_basis": S})),
         "findings": arr(obj({"id": S, "severity": enum("material", "minor", "uncertain"),
+            "scope": enum("study_accounting", "other"),
             "description": S, "claim_ids": SS, "reference_ids": SS, "passage_ids": SS})),
         "scores": obj({area: obj({"score": {"type": "integer", "minimum": 0, "maximum": 5}, "reason": S})
             for area in ("selection_defensibility", "question_relevance", "scientific_fidelity", "evidence_coverage", "information_value")}),
@@ -692,7 +693,8 @@ Context wording and possible duplicate checks are review cues, not semantic verd
 Audit claim_links and evidence premise_claim_ids for source support, direction, scope and dependencies. For each claim, trace which other claims, if any, its reasoning relies on. Check for omitted relationships even when both arrays are empty.
 Check that a distinct conclusion in the executive summary is represented by a claim and has its actual premises recorded. Summary citations that restate existing findings do not establish relationships among those findings.
 For missing or incorrect relationships, set correction_needed and use issue_types claim_relationship for the affected claim. Cite the source passages and name the affected claims. In relationship_repairs list only existing records that need repair: {{"claim_link_id": LINK_ID}} or {{"evidence_id": EVIDENCE_ID, "premise_claim_id": CLAIM_ID}}. Use [] for omitted relationships and when no existing record needs repair. For a distinct summary conclusion without a claim, flag the summary's linked claim IDs and identify the unbound conclusion.
-Check studies against the sources: which reports describe each study, the status and basis of each match, shared subjects and each recorded characteristic. Report a material defect as a finding.
+Check studies against the sources: which reports describe each study, the status and basis of each match, shared subjects and each recorded characteristic.
+Give a finding scope study_accounting when a study or report is missing, assigned to the wrong study, counted incorrectly, or omits documented shared ancestry. Cite the inspected reference and passage IDs. Distinguish shared methods or benchmarks from shared data or subjects, and record uncertainty where the source leaves overlap unsettled. Use scope other for findings outside study accounting.
 Audit the actual claim/result scope, exact source meaning, arithmetic, experiment attribution, selection/coverage and paper-role/family counts.
 Findings name only current claim IDs from audit-input.json; a defect in specific claims names them and is reflected in their claim_checks. Use claim_ids [] only for a run-level finding, such as a selection, coverage or count defect, that no claim's correction can resolve; it is reported with the run and changes no claim verdict.
 Do not reward paper quantity or confidence; identify irrelevant padding, preview inclusion, important adverse alternatives and unsupported claims.

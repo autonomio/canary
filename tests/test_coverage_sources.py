@@ -1,4 +1,5 @@
 """Synthetic public-source/extraction contracts; no live scientific validation."""
+import hashlib
 import io
 import socket
 import textwrap
@@ -68,6 +69,30 @@ def test_native_pdf_extraction_keeps_table_layout_and_blank_pages(monkeypatch):
     assert pages == 3 and blank == (2,)
     assert "Group    Outcome" in text and "A        12" in text
     assert "[PDF page 2]" in text and "[PDF page 3]" in text
+
+
+def test_native_pdf_extraction_reads_prose_columns_in_order(monkeypatch):
+    monkeypatch.setattr(sources.shutil, "which", lambda command: "/synthetic/pdftotext")
+    rows = [
+        ("Left heading", "Right heading"),
+        ("The left column begins with this line", "The right column begins with this line"),
+        ("", "The right side keeps reading here"),
+        ("and then it continues down this side", "and then it continues down that side"),
+        ("until every line has been read.", "until every line has been read."),
+    ]
+    layout = "\n".join(f"{left:48}{right}" for left, right in rows)
+    original = "\n\n".join(("[PDF page 1]\n\n" + layout, "[PDF page 2]\n\nGroup    Outcome\nA        12"))
+    monkeypatch.setattr(sources.subprocess, "run", lambda *a, **k: SimpleNamespace(
+        stdout=(layout + "\n\fGroup    Outcome\nA        12\n\f").encode("utf-8")))
+
+    text, pages, blank = sources._pdf_text(b"%PDF synthetic")
+
+    expected = "\n\n".join(("[PDF page 1]", "\n".join(left for left, _ in rows),
+                             "\n".join(right for _, right in rows), "[PDF page 2]", "Group    Outcome\nA        12"))
+    assert text == expected
+    assert (pages, blank) == (2, ())
+    old_hash = hashlib.sha256(original.encode("utf-8")).hexdigest()
+    assert sources._pdf_text(b"%PDF synthetic", historical_text_sha256=old_hash) == (original, pages, blank)
 
 
 def test_xml_requires_full_body_and_keeps_abstract_and_references():

@@ -310,6 +310,8 @@ def schemas():
             'candidate_claims':I,'supported_claims':I,'withheld_claims':I,
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
+            'study_accounting_issues':dict(arr(S),
+                description='Unresolved report and study accounting defects that prevent a Resolvent verification receipt.'),
             'summary_notes':dict(arr(S),
                 description='Summary paragraph omissions by recorded position and audit round, the provenance of '
                     'restored paragraphs, or the reason the answer is pending.'),
@@ -650,7 +652,8 @@ def document():
     op('archive','get','/api/runs/{key}/bundle/archive','Download a finished bundle with exact saved materials',params=[key],media='application/zip')
     op('artifact','get','/api/runs/{key}/bundle/artifacts/{artifact_path}','Download one hash-checked inventoried artifact',params=[key,('artifact_path','path',S,True)],media='application/octet-stream')
     op('export','get','/api/runs/{key}/exports/{connector}',
-       'Download a compact export within 10 MiB. An oversized verified compact export returns a manifest. '
+       'Download a compact export within 10 MiB. An oversized verified compact export returns a manifest, '
+       'including when admission is held for unresolved study accounting. '
        'Request each numbered part with part, then verify and reassemble the exact file. Expanded returns a reading copy.',
        response='ExportResponse',
        params=[key,('connector','path',{'enum':['resolvent']},True),

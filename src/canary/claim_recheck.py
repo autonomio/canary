@@ -137,7 +137,11 @@ def reacquire(reference, body_sha, root):
     if hashlib.sha256(raw).hexdigest() != body_sha:
         raise ValueError('Original body SHA-256 mismatch.')
     try:
-        text, *_ = engine._extract(raw, kind or detected_kind, work)
+        kind = kind or detected_kind
+        if kind == 'application/pdf' and adapter not in source_adapters.NAMES:
+            text, *_ = coverage_sources._pdf_text(raw, historical_text_sha256=reference['text_sha256'])
+        else:
+            text, *_ = engine._extract(raw, kind, work)
     except Exception as error:
         raise ValueError(f'Could not rebuild canonical source text ({type(error).__name__}).') from error
     return raw, text.replace('\r\n', '\n').replace('\r', '\n').encode('utf-8')
