@@ -1,6 +1,6 @@
 """The PRISMA checklist elements an author answers, grouped as an author would meet them, with what is recorded for each."""
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from . import prisma
 
@@ -35,7 +35,7 @@ INTERFACES = ('dashboard', 'cli', 'mcp')
 Label = Literal['Author', 'Canary record', 'Software proposal']
 
 
-class Answer(TypedDict):
+class _Answer(TypedDict):
     label: Label
     text: str
     evidence: list[str]
@@ -44,7 +44,10 @@ class Answer(TypedDict):
     by: str | None
     recorded_at: str | None
     interface: str | None
-    proposed_by: NotRequired[dict]
+
+
+class Answer(_Answer, total=False):
+    proposed_by: dict
 
 
 class Prefill(TypedDict):
