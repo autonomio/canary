@@ -1366,6 +1366,7 @@
         signature: "",
         detailSignature: "",
         assessmentDrafts: {},
+        assessmentsStale: {},
         logs: {},
         logErrors: {},
         logsLoading: {},
@@ -2072,7 +2073,11 @@
           try { store[key] = await api(`/api/runs/${encodeURIComponent(key)}/${path}`); }
           catch (e) { store[key] = {error: e.message}; }
         };
+        delete S.assessmentsStale[key];
         await Promise.all([read('assessments',S.assessments), read('certainty',S.certainty), read('missing-results',S.missing), read('investigations',S.investigations)]);
+        api(`/api/runs/${encodeURIComponent(key)}/assessment-drafts`).then(found => found.drafts.forEach(receipt => {
+          if (S.assessmentDrafts[`${key}:${receipt.kind}:${receipt.target}`]?.status !== "pending") followAssessmentDraft(key, receipt);
+        })).catch(() => {});
         if (S.selected === key) renderDetail();
       }
       function bundleEncodingHtml(b) {
@@ -3930,6 +3935,12 @@
       const assessmentDrafts = new Map();
       const ASSESSED = ["assessment", "missing_results", "certainty"];
 
+      function assessmentLocations(value) {
+        if (Array.isArray(value)) return value.flatMap(assessmentLocations);
+        if (!value || typeof value !== "object") return [];
+        return Object.entries(value).flatMap(([name, item]) => name === "location" && typeof item === "string" ? [item] : assessmentLocations(item));
+      }
+
       function assessmentJudgement(field, value) {
         return {assessment: value?.overall?.judgement, missing_results: value?.judgement?.text, certainty: value?.rating?.level}[field];
       }
@@ -3940,10 +3951,12 @@
         if (!name) { status.textContent = "Give your name; the decision is recorded as yours."; form.elements.name.focus(); return null; }
         try { localStorage.setItem(DISCUSSION_PERSON, JSON.stringify({name, role})); } catch {}
         const field = ASSESSED.find(k => held.decision[k]);
-        let value = held.decision[field];
+        let value = held.decision[field], evidence = held.decision.evidence;
         if (mode === "edit") {
           try { value = JSON.parse(form.elements.value.value); }
           catch { status.textContent = "The assessment is not valid JSON; correct it and save again."; form.elements.value.focus(); return null; }
+          const located = [...new Set(assessmentLocations(value))];
+          evidence = located.length ? located : ["Author statement"];
         }
         const reason = mode === "reject" ? form.elements.reason.value.trim()
           : mode === "edit" ? "Edited the draft before deciding it." : "Accepted the draft as it stands.";
@@ -3953,36 +3966,49 @@
           expected_last_entry: held.last, replaces: form.dataset.entry, interface: "dashboard",
           decision: {...held.decision, status: {accept: "accepted", edit: "modified", reject: "rejected"}[mode], reason,
             judgement: mode === "reject" ? held.decision.judgement : assessmentJudgement(field, value) ?? held.decision.judgement,
-            decided_by: {kind: "person", name, role, identity: "self_declared"}, checked_by: null, [field]: value}};
+            evidence, decided_by: {kind: "person", name, role, identity: "self_declared"}, checked_by: null, [field]: value}};
+      }
+
+      function showAssessmentDraft(key, receipt) {
+        const job = `${key}:${receipt.kind}:${receipt.target}`;
+        S.assessmentDrafts[job] = receipt;
+        const slot = document.querySelector(`[data-assessment-job="${CSS.escape(job)}"]`);
+        if (slot && S.selected === key) slot.outerHTML = assessmentDraftHtml(receipt.kind, receipt.target, slot.dataset.label);
+      }
+
+      function formsOpen() {
+        return document.querySelector("#detail form.discussion-form, #detail form.investigation-form, #detail form.investigation-import");
+      }
+
+      async function followAssessmentDraft(key, receipt) {
+        const route = `/api/runs/${encodeURIComponent(key)}/assessment-drafts/${encodeURIComponent(receipt.id)}`;
+        showAssessmentDraft(key, receipt);
+        while (receipt.status === "pending") {
+          await new Promise(resolve => setTimeout(resolve, 3000));
+          try { receipt = await api(route); }
+          catch { continue; }
+          showAssessmentDraft(key, receipt);
+        }
+        if (receipt.status !== "complete") return;
+        if (formsOpen()) {
+          S.assessmentsStale[key] = true;
+          toast("Draft ready. It appears once you save or close the form you have open.");
+          return;
+        }
+        toast("Draft ready; accept, edit or reject it.");
+        await loadAssessments(key);
       }
 
       async function draftAssessment(key, kind, target) {
-        const job = `${key}:${kind}:${target}`, route = `/api/runs/${encodeURIComponent(key)}/assessment-drafts`;
-        const show = receipt => {
-          S.assessmentDrafts[job] = receipt;
-          const slot = document.querySelector(`[data-assessment-job="${CSS.escape(job)}"]`);
-          if (slot && S.selected === key) slot.outerHTML = assessmentDraftHtml(kind, target, slot.dataset.label);
-        };
         try {
-          let receipt = await api(route, jsonPost({kind, target}));
-          show(receipt);
-          while (receipt.status === "pending") {
-            await new Promise(resolve => setTimeout(resolve, 3000));
-            receipt = await api(`${route}/${encodeURIComponent(receipt.id)}`);
-          }
-          show(receipt);
-          if (receipt.status !== "complete") return;
-          if (document.querySelector("form.assessment-decision")) {
-            toast("Draft ready. It appears once you finish the decision you have open, or when you reload the run.");
-            return;
-          }
-          toast("Draft ready; accept, edit or reject it.");
-          await loadAssessments(key);
-        } catch (error) { show({status: "failed", error: error.message}); }
+          await followAssessmentDraft(key, await api(`/api/runs/${encodeURIComponent(key)}/assessment-drafts`, jsonPost({kind, target})));
+        } catch (error) { showAssessmentDraft(key, {kind, target, status: "failed", error: error.message}); }
       }
 
       function setUpAssessmentProposals() {
         document.addEventListener("click", async event => {
+          const closing = event.target.closest("[data-assessment-cancel], [data-investigation=\"cancel\"], [data-discussion=\"cancel\"]");
+          if (closing && S.assessmentsStale[S.selected]) setTimeout(() => { if (!formsOpen()) loadAssessments(S.selected); });
           const cancel = event.target.closest("[data-assessment-cancel]");
           if (cancel) { cancel.closest("form").remove(); return; }
           const drafting = event.target.closest("[data-assessment-draft]");

@@ -495,9 +495,10 @@ assessment, and `kind` `missing_results` or `certainty` with a synthesis ID draf
 GRADE certainty rating. The session reads only the target's records (the study result and its study, or the synthesis
 with its study results and studies, and for certainty the decided bias and missing-results assessments of those studies)
 and the passages they cite, each by its ID, and writes the kind's own assessment object. A synthesis's studies are the ones
-it names in `study_ids` (or, when it names none, the studies of its results), with any the study table does not hold listed under `not_in_table`; a missing-results draft must give such a
+it names in `study_ids`, with any the study table does not hold listed under `not_in_table`; a missing-results draft must give such a
 study the status unclear, with no records or outcomes. Canary sets the fields that bind it to its
-target: the study and result, or the synthesis and its outcome, and the study-table edition. A draft that does not have the
+target: the study and result, or the synthesis and its outcome, and the study-table edition; a missing-results draft
+records no search and no access limits, since its session searches nothing. A draft that does not have the
 kind's shape, or that has any location, in evidence, reasons or records, outside the input, that is not a valid decision of its kind, or, for a synthesis, that leaves out or adds a study, is
 returned to the session once with every problem and otherwise not proposed; so is one that finishes after a person decided
 its subject or after the records it drew on changed. A finished draft is recorded as a `proposed` decision on its subject,
@@ -506,17 +507,21 @@ text. A bias draft uses a result's outcome name as its subject when an assessmen
 nowhere until a person accepts, edits or rejects it. The call returns a receipt at once; read it with
 `GET /api/runs/{key}/assessment-drafts/{draft_id}` (MCP `canary_assessment_draft`): `status` is `pending`, `complete`,
 `failed` or `interrupted`, with the `kind`, `target`, the `edition` it drew on and the `entry` it recorded. An unknown
-target returns 404, and a review that is not finished 409.
+target returns 404, a synthesis that names no studies 400, and a review that is not finished 409. While a draft for the
+same target is being written, or a proposal on its subject awaits a decision, another is refused with 409 (`draft_running`
+or `proposal_open`). `GET /api/runs/{key}/assessment-drafts` (MCP `canary_assessment_drafts`) lists the drafts still being
+written, and the dashboard follows them after a reload.
 
 Drafts are made only on request. From the CLI, `canary assessments KEY --draft RESULT_ID`,
 `canary missing-results KEY --draft SYNTHESIS_ID` and `canary certainty KEY --draft SYNTHESIS_ID` request one and wait,
 printing the receipt, and `--read-draft DRAFT_ID` reads one. In the dashboard, each study result in the study table has a
 button to draft its risk-of-bias assessment, and each synthesis has buttons to draft its missing-results assessment and
 its certainty rating; the button shows the draft running and, when it was not made, why. A draft that finishes while
-an Accept, Edit or Reject form is open appears once that decision is made, so an edit in progress is kept.
+a form is open on the run appears once that form is saved or closed, so writing in progress is kept. An edit's evidence is
+the locations of the edited assessment.
 
 The methods appendix's reviewer roles list, under Drafted assessments, every accepted or edited risk-of-bias,
-missing-results or certainty decision that software proposed, naming the software with its model and prompt reference
+missing-results or certainty decision that software proposed and that still stands, naming the software with its model and prompt reference
 and the person who decided it, and say that these drafts have not been tested, since no published evaluation covers them
 yet.
 

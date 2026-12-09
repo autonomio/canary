@@ -1782,6 +1782,9 @@ class Handler(BaseHTTPRequestHandler):
         if not row:
             self._send(404, {'error': 'Unknown research run', 'code': 'unknown_run'})
             return
+        if body is None and len(parts) == 5:
+            self._send(200, {'key': key, 'drafts': self.supervisor.assessment_drafts.pending(key)}, headers={'Cache-Control': 'no-store'})
+            return
         if body is None:
             try:
                 self._send(200, self.supervisor.assessment_drafts.receipt(key, parts[5]), headers={'Cache-Control': 'no-store'})
@@ -1807,10 +1810,20 @@ class Handler(BaseHTTPRequestHandler):
             reviewed = {'bias': assessments.review(graph, edition['entries'], ledger, edition['last_entry']),
                         'missing': missing_results.review(graph, edition['entries'], edition['last_entry'])}
             return workspace, store, graph, reviewed, edition, kind, identifier
+        _, _, graph, _, edition, _, _ = read()
         try:
-            assessment_drafts.target(read()[2], kind, identifier)
+            proposed = assessment_drafts.open_proposal(kind, graph, identifier, edition['entries'])
         except KeyError:
             self._send(404, {'error': 'Unknown ' + ('study result' if kind == 'bias' else 'synthesis'), 'code': 'unknown_target'})
+            return
+        running = next((r for r in self.supervisor.assessment_drafts.pending(key)
+                        if (r.get('kind'), r.get('target')) == (kind, identifier)), None)
+        if running:
+            self._send(409, {'error': 'A draft of this is already being written', 'code': 'draft_running', 'draft': running['id']})
+            return
+        if proposed:
+            self._send(409, {'error': 'A proposal for this awaits a decision; accept, edit or reject it first',
+                             'code': 'proposal_open', 'entry': proposed})
             return
         self._send(202, self.supervisor.assessment_drafts.start(key, read, kind=kind, target=identifier))
 
@@ -2113,7 +2126,7 @@ class Handler(BaseHTTPRequestHandler):
                                'text/html; charset=utf-8')
                 else:
                     self._send(200, result)
-            elif re.fullmatch(r"/api/runs/[^/]+/assessment-drafts/[^/]+", parsed.path):
+            elif re.fullmatch(r"/api/runs/[^/]+/assessment-drafts(/[^/]+)?", parsed.path):
                 self._assessment_draft(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/discussion/drafts/[^/]+", parsed.path):
                 self._discussion_draft(parsed.path)

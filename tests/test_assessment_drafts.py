@@ -26,7 +26,8 @@ def drafting(tmp_path, monkeypatch):
     def session(workspace, role, model, effort, prompt, shape, **kwargs):
         sessions.append({'input': __import__('json').loads((Path(workspace) / 'draft-input.json').read_text()),
                          'shape': shape, 'review': kwargs['review']})
-        return replies.pop(0), {'model': model, 'reasoning_effort': effort, 'started_at': 't0', 'ended_at': 't1'}
+        reply = replies.pop(0)
+        return reply() if callable(reply) else reply, {'model': model, 'reasoning_effort': effort, 'started_at': 't0', 'ended_at': 't1'}
     monkeypatch.setattr(assessment_drafts.engine, 'scientific_session', session)
 
     def dispatch(request):
@@ -326,3 +327,103 @@ def test_a_synthesis_draft_covers_the_studies_the_synthesis_names(tmp_path):
     named = dict(graph, syntheses=[dict(s, study_ids=['S1', 'S2', 'S3', 'S4', 'S5']) if s['id'] == 'itt_eradication' else s
                                    for s in graph['syntheses']])
     assert assessment_drafts.material(named, 'certainty', 'itt_eradication', {})['studies'] == ['S1', 'S2', 'S3', 'S4', 'S5']
+
+
+
+def test_a_draft_is_not_recorded_when_its_material_changes_a_person_decides_or_the_edition_moves(drafting, monkeypatch):
+    from canary import review_history
+    client, key, workspace, replies, _ = drafting
+    certainty = cited(next(d for r, d in fixture.decisions(workspace) if r == 'certainty-itt_eradication')['certainty'],
+                      'itt_eradication')
+
+    def post(request_id, decision):
+        last = client.get(f'/api/runs/{key}/review-decisions').json()['last_entry']
+        return client.post(f'/api/runs/{key}/review-decisions', json={'request_id': request_id, 'expected_last_entry': last,
+                                                                      'decision': decision})
+
+    def assessed():
+        post('bias-meanwhile', next(d for r, d in fixture.decisions(workspace) if r == 'bias-Islek'))
+        return certainty
+    replies.append(assessed)
+
+    def start():
+        return client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'certainty', 'target': 'itt_eradication'}).json()
+    receipt = finish(client, key, start())
+    assert receipt['status'] == 'failed' and 'changed while it was being written' in receipt['error']
+
+    def decided():
+        post('certainty-meanwhile', next(d for r, d in fixture.decisions(workspace) if r == 'certainty-itt_eradication'))
+        return certainty
+    replies.append(decided)
+    receipt = finish(client, key, start())
+    assert receipt['status'] == 'failed' and 'A person decided this' in receipt['error']
+
+    def conflict(*args, **kwargs):
+        raise review_history.ReviewConflict('newer')
+    monkeypatch.setattr(assessment_drafts.review_history, 'append', conflict)
+    replies.append(rob2(workspace))
+    receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT}).json())
+    assert receipt['status'] == 'failed' and 'A newer edition was recorded' in receipt['error']
+
+
+def test_one_draft_runs_at_a_time_for_a_target_and_an_open_proposal_must_be_decided_first(drafting):
+    client, key, workspace, replies, _ = drafting
+    seen = {}
+
+    def again():
+        seen['second'] = client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT})
+        seen['listed'] = client.get(f'/api/runs/{key}/assessment-drafts').json()
+        return rob2(workspace)
+    replies.append(again)
+    receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT}).json())
+    assert receipt['status'] == 'complete'
+    assert seen['second'].status_code == 409 and seen['second'].json()['code'] == 'draft_running'
+    assert [(d['kind'], d['target'], d['status']) for d in seen['listed']['drafts']] == [('bias', RESULT, 'pending')]
+    opened = client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT})
+    assert opened.status_code == 409 and opened.json() == {'error': 'A proposal for this awaits a decision; accept, edit or '
+                                                                    'reject it first', 'code': 'proposal_open',
+                                                           'entry': receipt['entry']}
+    assert client.get(f'/api/runs/{key}/assessment-drafts').json()['drafts'] == []
+
+
+def test_a_missing_results_draft_claims_no_search_and_a_synthesis_naming_no_studies_is_refused(tmp_path):
+    from canary.dashboard import research_bundle
+    workspace = tmp_path / 'r'
+    workspace.mkdir()
+    fixture.build(workspace)
+    graph = research_bundle(workspace)['answer']
+    found = assessment_drafts.material(graph, 'missing_results', 'itt_eradication', {})
+    draft = cited(next(d for r, d in fixture.decisions(workspace) if r == 'missing-itt_eradication')['missing_results'],
+                  'itt_eradication')
+    draft = dict(draft, search={'description': 'Searched ClinicalTrials.gov', 'sources': ['ClinicalTrials.gov']},
+                 access_limits=[{'record': 'r1', 'limit': 'Paywalled'}])
+    proposed = assessment_drafts.proposal('missing_results', draft, found, [])['missing_results']
+    assert (proposed['search'], proposed['access_limits']) == (None, [])
+    unnamed = dict(graph, syntheses=[dict(s, study_ids=[]) for s in graph['syntheses']])
+    with pytest.raises(ValueError, match='names no studies'):
+        assessment_drafts.target(unnamed, 'certainty', 'itt_eradication')
+
+
+def test_a_replaced_drafted_decision_leaves_the_appendix_and_an_edit_cites_its_own_locations(drafting, tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    client, key, workspace, replies, _ = drafting
+    replies.append(rob2(workspace))
+    receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT}).json())
+    history = client.get(f'/api/runs/{key}/review-decisions').json()
+    proposal = next(e for e in history['entries'] if e['id'] == receipt['entry'])['decision']
+    accepted = client.post(f'/api/runs/{key}/review-decisions', json={
+        'request_id': 'accept', 'expected_last_entry': history['last_entry'], 'replaces': receipt['entry'],
+        'decision': dict(proposal, status='accepted', decided_by=PERSON)}).json()['last_entry']
+    own = dict(proposal, status='modified', proposed_by=None, decided_by=PERSON, reason='Reassessed.')
+    client.post(f'/api/runs/{key}/review-decisions', json={'request_id': 'own', 'expected_last_entry': accepted,
+                                                           'replaces': accepted, 'decision': own}).raise_for_status()
+    appendix = client.get(f'/api/runs/{key}/prisma/methods').json()
+    assert not [e for s in appendix['sections'] for e in s['entries'] if e['label'] == 'Drafted assessments']
+    run_dashboard(tmp_path, {}, r'''
+const decision={subject:'Bias',subject_id:'bias:S1/result:R1',judgement:'Low',status:'proposed',reason:'Drafted.',evidence:['R1','S1'],
+  proposed_by:{kind:'software',name:'Canary',model_version:'m',prompt_reference:'p'},decided_by:null,checked_by:null,
+  assessment:{overall:{judgement:'Low'},evidence:[{location:'R1'}]}};
+const form={dataset:{mode:'edit',entry:'e1'},querySelector:()=>({textContent:''}),elements:{name:{value:'A. Lee'},role:{value:''},
+  value:{value:JSON.stringify({overall:{judgement:'High',reasons:[{location:'S1-p0002'}]},evidence:[{location:'S1-p0001'}]})}}};
+assert.deepEqual(assessmentDecision(form,{decision,last:'e1',key:'k'}).decision.evidence,['S1-p0002','S1-p0001']);
+''')

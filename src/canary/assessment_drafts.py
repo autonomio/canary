@@ -78,6 +78,8 @@ def target(graph: dict, kind: str, identifier: object) -> dict:
     found = next((r for r in rows or [] if isinstance(r, dict) and r.get('id') == identifier), None)
     if found is None:
         raise KeyError(identifier)
+    if kind != 'bias' and not [i for i in found.get('study_ids') or [] if isinstance(i, str)]:
+        raise ValueError('The synthesis names no studies, so there is nothing to assess')
     return found
 
 
@@ -92,8 +94,7 @@ def material(graph: dict, kind: str, identifier: str, reviewed: dict) -> dict:
                                                           kind='study')]
     else:
         members = [results[i] for i in found.get('study_result_ids') or [] if i in results]
-        named = [i for i in found.get('study_ids') or [] if isinstance(i, str)]
-        ids = list(dict.fromkeys(named or [r['study_id'] for r in members if r.get('study_id')]))
+        ids = list(dict.fromkeys(i for i in found.get('study_ids') or [] if isinstance(i, str)))
         records = [dict(found, kind='synthesis'), *(dict(r, kind='study_result') for r in members),
                    *(dict(studies[i], kind='study') for i in ids if i in studies)]
         if kind == 'certainty':
@@ -136,6 +137,8 @@ def _bound(kind: str, drafted: dict, found: dict) -> dict:
                              'description': (value.get('result') or {}).get('description')})
     else:
         value.update(synthesis_id=record['id'], outcome=record.get('outcome') or record['id'])
+    if kind == 'missing_results':
+        value.update(search=None, access_limits=[])
     value.update(method_changes=[], resolution=None, basis={'study_table_edition': found['study_table_edition']})
     return value
 
@@ -216,6 +219,19 @@ def problems(kind: str, response: object, found: dict) -> list[str]:
             found_problems.append(f"It gives {', '.join(map(str, claimed))} a status or records, though the input holds no record "
                                   'of them; a study it holds no record of is unclear, with no records or outcomes.')
     return found_problems
+
+
+def open_proposal(kind: str, graph: dict, identifier: str, entries: list[dict]) -> str | None:
+    """The entry of an open proposal already on the subject a draft for this target would propose for, if any."""
+    subject = subject_id(kind, {'records': [target(graph, kind, identifier)]}, entries)
+    subjects: dict[str, str] = {}
+    replaced = {row['replaces'] for row in entries if row.get('replaces')}
+    open_entries = []
+    for row in entries:
+        own = subjects[row['id']] = review_history.subject_id(row, subjects.get(row.get('replaces'), row['id']))
+        if own == subject and row['decision']['status'] == 'proposed':
+            open_entries.append(row['id'])
+    return next((e for e in reversed(open_entries) if e not in replaced), None)
 
 
 def _decided_since(entries: list[dict], start: str, subject: str) -> bool:

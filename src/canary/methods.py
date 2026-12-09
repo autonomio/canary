@@ -744,7 +744,7 @@ def recorded_roles(entries: list[dict]) -> list[Entry]:
         result.insert(0, entry('Recorded screening decision-makers',
                                f"{len(screeners)}: " + '; '.join(str(name) for name in screeners) + '.'))
     drafted = [(row, subjects[row['id']]) for row in entries if subjects[row['id']].partition(':')[0] in DRAFTED
-               and row['decision']['status'] in ('accepted', 'modified')
+               and row['decision']['status'] in ('accepted', 'modified') and not _superseded(row['id'], replaced, proposals)
                and (row['decision'].get('proposed_by') or {}).get('kind') == 'software']
     if drafted:
         result.append(entry('Drafted assessments', '\n'.join(

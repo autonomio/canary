@@ -494,6 +494,7 @@ def schemas():
                                'prompt_reference':S,'session':O},
                               ['id','key','status','created_at','kind','target','edition','entry','error','model',
                                'reasoning_effort','prompt_reference']),
+        'AssessmentDrafts':obj({'key':S,'drafts':arr(ref('AssessmentDraft'))},['key','drafts']),
         'DiscussionDraft':obj({'id':S,'key':S,'status':{'enum':['pending','complete','failed','interrupted']},
                                'created_at':S,'updated_at':S,'edition':nullable(S),'inputs':nullable(O),
                                'entry':nullable(S),'error':nullable(S),'model':S,'reasoning_effort':S,'prompt_reference':S,
@@ -652,6 +653,8 @@ def document():
        'certainty rating for a synthesis (target its id) as a software proposal citing the records and passages it rests '
        'on; it counts only once a person accepts or edits it','AssessmentDraft',params=[key],body='AssessmentDraftRequest',
        status=202,mcp=True)
+    op('assessment_drafts','get','/api/runs/{key}/assessment-drafts',
+       'List the assessment drafts still being written for a run','AssessmentDrafts',params=[key],mcp=True)
     op('assessment_draft','get','/api/runs/{key}/assessment-drafts/{draft_id}',
        'Read an assessment draft: its status, the edition it drew on and the proposal it recorded','AssessmentDraft',
        params=[key,('draft_id','path',S,True)],mcp=True)

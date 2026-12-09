@@ -237,6 +237,18 @@ class Drafts:
             threading.Thread(target=work, daemon=True).start()
         return dict(receipt)
 
+    def pending(self, key: str) -> list[dict]:
+        """The receipts of this run's sessions still running."""
+        with self.lock:
+            running = list(self.active)
+        found = []
+        for identifier in running:
+            try:
+                found.append(self.receipt(key, identifier))
+            except (KeyError, OSError, ValueError):
+                continue
+        return [r for r in found if r['status'] == 'pending']
+
     def receipt(self, key: str, identifier: str) -> dict:
         if not re.fullmatch('[a-f0-9]{32}', identifier):
             raise KeyError(identifier)
