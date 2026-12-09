@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.23.0 on 9th of December, 2026
+
+- Add `POST /api/runs/{key}/assessment-drafts`, `GET /api/runs/{key}/assessment-drafts/{draft_id}`, the MCP tools `canary_draft_assessment` and `canary_assessment_draft`, and `--draft` and `--read-draft` on `canary assessments`, `canary missing-results` and `canary certainty`: on request, Canary drafts a risk-of-bias assessment for a study result, or a missing-results assessment or certainty rating for a synthesis, citing the records and passages it rests on, as a software proposal with the model and a prompt reference. A draft counts nowhere until a person decides it.
+- Add Accept, Edit and Reject to each proposed risk-of-bias, missing-results and certainty assessment in the dashboard, recording the person's decision and keeping the software as proposer, and buttons to request a draft beside each study result and synthesis.
+- Add a Drafted assessments entry to the methods appendix, naming the software that drafted each decided assessment and saying the drafts have not been tested.
+
 ## v0.22.0 on 9th of December, 2026
 
 - Add `POST /api/runs/{key}/documents`, `GET /api/runs/{key}/documents`, `GET /api/runs/{key}/documents/{document_id}`, `canary documents KEY` and the MCP tools `canary_upload_author_document`, `canary_author_documents` and `canary_author_document`: an author's protocol, registration record or manuscript, as a PDF, text or markdown file, kept with its SHA-256 and split into passages that can be cited. The research archive carries the documents, and importing it restores them.
