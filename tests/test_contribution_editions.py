@@ -12,11 +12,14 @@ from test_review_decisions_api import review_client
 PERSON = {'kind': 'person', 'name': 'Reviewer', 'role': 'review author', 'identity': 'self_declared'}
 
 
-def correction(text, claims, subject='value:result:S1/fields/value', status='accepted'):
+UNCHANGED = [{'index': 1, 'outcome': 'unchanged', 'text': None}]
+
+
+def correction(text, claims, subject='value:result:S1/fields/value', status='accepted', summary=UNCHANGED):
     return {'subject': 'Corrected value', 'subject_id': subject, 'judgement': 'Corrected', 'status': status,
             'reason': 'The table gives another value.', 'evidence': ['W1-p0001'], 'proposed_by': None,
             'decided_by': PERSON, 'checked_by': None,
-            'correction': {'value': {'text': text, 'passage_ids': ['W1-p0001']}, 'claims': claims}}
+            'correction': {'value': {'text': text, 'passage_ids': ['W1-p0001']}, 'claims': claims, 'summary': summary}}
 
 
 def revised(text='Revised claim.'):
@@ -57,7 +60,13 @@ def test_a_correction_makes_a_second_edition_and_leaves_the_first_byte_identical
     assert listed['claims'] == [{'claim_id': 'C1', 'outcome': 'revised', 'text': 'Revised claim.'}]
     assert listed['decided_by'] == PERSON and listed['reason'] == 'The table gives another value.'
     assert edition['claims'][0]['statement'] == 'Revised claim.'
-    assert metadata['claim_metadata']['c1']['corrected_after_audit'] == {'entry_id': entry, 'outcome': 'revised'}
+    marked = metadata['claim_metadata']['c1']['corrected_after_audit']
+    assert (marked['entry_id'], marked['outcome'], marked['audited']) == (entry, 'revised', False)
+    assert 'neither the audit nor the verification receipt covers this text' in marked['note']
+    unaudited = metadata['contribution_edition']['not_audited']
+    assert unaudited['claim_ids'] == ['c1'] and unaudited['executive_summary_entries'] == []
+    assert unaudited['note'] in edition['result']['limitations']
+    assert listed['summary'] == UNCHANGED and edition['result']['summary'] == 'Synthetic summary.'
     assert metadata['study_results'][0]['fields']['value']['text'] == 'Corrected value'
     research = json.loads(next(a for a in edition['result']['artifacts'] if a['name'] == 'canary-research.json')['content'])
     assert research['study_results'][0]['fields']['value']['text'] == 'Corrected value'
@@ -204,7 +213,55 @@ const html=outcomeResultHtml(graph,graph.study_results[0]);
 assert.match(html,/<dt>Effect estimate<\/dt><dd><p>4\.3[\s\S]*?<p class="hint"><span class="badge">Corrected<\/span> was 4\.2 · Table 2 gives 4\.3\. · decided by Reviewer<\/p><\/dd>/);
 const table=studyTableHtml(graph);
 assert.match(table,/<dt>Subjects<\/dt><dd><p>42 participants<\/p><p class="hint"><span class="badge">Corrected<\/span> was 40 · Flow chart\./);
-assert.match(claimCorrectionHtml({corrected:{outcome:'revised',old_text:'Force rose by 4.2 N.'}}),/Revised after the audit<\/span> by a value correction · was: Force rose by 4\.2 N\./);
+assert.match(claimCorrectionHtml({corrected:{outcome:'revised',old_text:'Force rose by 4.2 N.'}}),/Revised after the audit<\/span> by a value correction · not covered by the audit · was: Force rose by 4\.2 N\./);
 assert.match(claimCorrectionHtml({corrected:{outcome:'withdrawn'}}),/Withdrawn after the audit<\/span> by a value correction · left out of the contribution/);
+assert.match(summaryCorrectionHtml({text:'Force rose.',corrected:{old_text:'Force rose by 4.2 N.'}}),/Revised after the audit<\/span> by a value correction · not covered by the audit · was: Force rose by 4\.2 N\./);
+assert.equal(summaryCorrectionHtml({text:'x'}),'');
 assert.equal(synthesisIssueText({kind:'synthesis_uses_corrected_value',synthesis_id:'Y1',study_result_id:'SR1',edition:2}),'Synthesis Y1 uses result SR1, which a correction in contribution edition 2 changed; its figures use the earlier value.');
 ''')
+
+
+def test_a_revised_summary_entry_is_sent_marked_as_not_audited_and_shown_corrected(tmp_path):
+    finish(tmp_path)
+    entry = record(tmp_path, correction('Corrected value', revised(),
+                                        summary=[{'index': 1, 'outcome': 'revised', 'text': 'Corrected summary.'}]))
+    edition = document(editions(tmp_path)[-1]['body'])
+    research = json.loads(edition['result']['artifacts'][1]['content'])
+    assert research['executive_summary'][0]['text'] == 'Corrected summary.'
+    assert edition['result']['summary'] == 'Corrected summary.'
+    assert edition['method_metadata']['contribution_edition']['not_audited']['executive_summary_entries'] == [1]
+    shown = contribution_editions.annotate({'executive_summary': [{'text': 'Synthetic summary.', 'claim_ids': ['C1']}],
+                                            'claims': [], 'syntheses': []}, tmp_path)
+    assert shown['executive_summary'][0] == {'text': 'Corrected summary.', 'claim_ids': ['C1'],
+                                             'corrected': {'entry_id': entry, 'old_text': 'Synthetic summary.'}}
+
+
+def test_a_later_unchanged_answer_keeps_a_claim_marked_as_revised(tmp_path):
+    finish(tmp_path)
+    first = record(tmp_path, correction('Corrected value', revised()))
+    record(tmp_path, correction('Corrected again', [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]), 'r2')
+    edition = document(editions(tmp_path)[-1]['body'])
+    marked = edition['method_metadata']['claim_metadata']['c1']['corrected_after_audit']
+    assert (marked['entry_id'], marked['outcome'], marked['audited']) == (first, 'revised', False)
+    assert edition['claims'][0]['statement'] == 'Revised claim.'
+    shown = contribution_editions.annotate({'claims': [{'id': 'C1', 'text': 'Original claim.'}], 'syntheses': []}, tmp_path)
+    assert shown['claims'][0]['text'] == 'Revised claim.' and shown['claims'][0]['corrected']['outcome'] == 'revised'
+
+
+def test_an_edition_above_the_file_limit_is_stored_and_refused_whole(tmp_path, review_client, monkeypatch):
+    from canary import bundle_connectors, runs
+    client, registry, _, _ = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    route = '/api/runs/' + key
+    record(workspace, correction('Corrected value', revised()))
+    second = editions(workspace)[-1]
+    monkeypatch.setattr(bundle_connectors, 'CONTRIBUTION_LIMIT_BYTES', len(second['body']) - 1)
+    listed = client.get(route + '/contribution-editions').json()['editions'][-1]
+    assert (listed['bytes'], listed['within_limit']) == (len(second['body']), False)
+    refused = client.get(route + '/contribution-editions/2')
+    assert refused.status_code == 422 and refused.json() == {
+        'error': refused.json()['error'], 'code': 'contribution_too_large', 'bytes': len(second['body']),
+        'limit_bytes': len(second['body']) - 1}

@@ -27,7 +27,18 @@ def schema() -> dict[str, Any]:
     """The correction carried by a decision whose subject is value:result:ID/PATH or value:study:ID/PATH."""
     claim = obj({'claim_id': {'type': 'string', 'pattern': r'\S'}, 'outcome': enum(*OUTCOMES),
                  'text': {'type': ['string', 'null']}})
-    return obj({'value': {}, 'claims': arr(claim)})
+    entry = obj({'index': {'type': 'integer', 'minimum': 1}, 'outcome': enum('revised', 'unchanged'),
+                 'text': {'type': ['string', 'null']}})
+    found = obj({'value': {}, 'claims': arr(claim), 'summary': arr(entry)})
+    found['required'] = ['value', 'claims']
+    return found
+
+
+def summary_entries(payload: dict, claims: list[str]) -> list[int]:
+    """The executive summary entries, numbered from 1, that cite any of `claims`."""
+    rows = payload.get('executive_summary')
+    return [index for index, row in enumerate(rows if isinstance(rows, list) else [], 1)
+            if isinstance(row, dict) and set(row.get('claim_ids') or []) & set(claims)]
 
 
 def validate(decision: dict) -> None:
@@ -46,6 +57,13 @@ def validate(decision: dict) -> None:
         revised = claim['outcome'] == 'revised'
         if revised != (isinstance(claim['text'], str) and bool(claim['text'].strip())):
             raise ValueError(f"Claim {claim['claim_id']}: a revised claim gives its corrected text, and only a revised one")
+    indexes = [e['index'] for e in correction.get('summary', [])]
+    if len(set(indexes)) != len(indexes):
+        raise ValueError('A value correction names each executive summary entry once')
+    for entry in correction.get('summary', []):
+        revised = entry['outcome'] == 'revised'
+        if revised != (isinstance(entry['text'], str) and bool(entry['text'].strip())):
+            raise ValueError(f"Summary entry {entry['index']}: a revised entry gives its corrected text, and only a revised one")
 
 
 def target(subject: str) -> tuple[str, str, list[str]]:
@@ -242,6 +260,16 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
         left, extra = sorted(set(linked) - set(answered)), sorted(set(answered) - set(linked))
         raise ValueError('The correction must answer for each claim using this record'
                          + (': missing ' + ', '.join(left) if left else '') + (': not linked ' + ', '.join(extra) if extra else ''))
+    entries = summary_entries(payload, linked)
+    summarised = {e['index']: e for e in correction.get('summary', [])}
+    if sorted(summarised) != entries:
+        left, extra = sorted(set(entries) - set(summarised)), sorted(set(summarised) - set(entries))
+        raise ValueError('The correction must answer for each executive summary entry citing a claim using this record'
+                         + (': missing ' + ', '.join(map(str, left)) if left else '')
+                         + (': not citing one ' + ', '.join(map(str, extra)) if extra else ''))
+    for index, entry in summarised.items():
+        if entry['outcome'] == 'revised':
+            corrected['executive_summary'][index - 1]['text'] = entry['text']
     withdrawn = {c for c, a in answered.items() if a['outcome'] == 'withdrawn'}
     for claim in corrected.get('claims', []):
         if answered.get(claim['id'], {}).get('outcome') == 'revised':
@@ -252,5 +280,6 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
         if held:
             raise ValueError(f'Claim {claim} cannot be withdrawn while {", ".join(held)} still points at it')
     change = {'record': record, 'id': identifier, 'field': joined, 'old': old, 'new': deepcopy(correction['value']),
-              'claims': [{'claim_id': c, 'outcome': answered[c]['outcome'], 'text': answered[c]['text']} for c in linked]}
+              'claims': [{'claim_id': c, 'outcome': answered[c]['outcome'], 'text': answered[c]['text']} for c in linked],
+              'summary': [{'index': i, 'outcome': summarised[i]['outcome'], 'text': summarised[i]['text']} for i in entries]}
     return corrected, change

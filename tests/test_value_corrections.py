@@ -30,10 +30,13 @@ def payload():
 HELD = {'R1-p1': {'id': 'R1-p1', 'reference_id': 'R1'}, 'R1-p2': {'id': 'R1-p2', 'reference_id': 'R1'}}
 
 
-def correction(subject, value, claims, status='accepted'):
-    return {'subject': 'Corrected value', 'subject_id': subject, 'judgement': 'Corrected', 'status': status,
-            'reason': 'The table gives 4.3.', 'evidence': ['R1-p2'], 'proposed_by': None, 'decided_by': PERSON,
-            'checked_by': None, 'correction': {'value': value, 'claims': claims}}
+def correction(subject, value, claims, status='accepted', summary=None):
+    found = {'subject': 'Corrected value', 'subject_id': subject, 'judgement': 'Corrected', 'status': status,
+             'reason': 'The table gives 4.3.', 'evidence': ['R1-p2'], 'proposed_by': None, 'decided_by': PERSON,
+             'checked_by': None, 'correction': {'value': value, 'claims': claims}}
+    if summary is not None:
+        found['correction']['summary'] = summary
+    return found
 
 
 def revised(text='Force rose by 4.3 N.'):
@@ -110,7 +113,29 @@ def test_a_claim_still_pointed_at_cannot_be_withdrawn():
     with pytest.raises(ValueError, match='/evidence/0/premise_claim_ids, /executive_summary/0/claim_ids'):
         value_corrections.apply(held, correction('value:result:SR1/outcome_result/estimate',
                                                  {'text': '4.3', 'passage_ids': ['R1-p2']},
-                                                 [{'claim_id': 'C1', 'outcome': 'withdrawn', 'text': None}]), HELD)
+                                                 [{'claim_id': 'C1', 'outcome': 'withdrawn', 'text': None}],
+                                                 summary=[{'index': 1, 'outcome': 'unchanged', 'text': None}]), HELD)
+
+
+def test_each_summary_entry_citing_an_answered_claim_is_answered_and_revised_in_place():
+    held = payload()
+    held['executive_summary'] = [{'text': 'Force rose by 4.2 N.', 'claim_ids': ['C1']}, {'text': 'Other.', 'claim_ids': ['C9']}]
+    value = {'text': '4.3', 'passage_ids': ['R1-p2']}
+    with pytest.raises(ValueError, match='each executive summary entry citing a claim using this record: missing 1'):
+        value_corrections.apply(held, correction('value:result:SR1/outcome_result/estimate', value, revised()), HELD)
+    with pytest.raises(ValueError, match='not citing one 2'):
+        value_corrections.apply(held, correction('value:result:SR1/outcome_result/estimate', value, revised(),
+                                                 summary=[{'index': 1, 'outcome': 'unchanged', 'text': None},
+                                                          {'index': 2, 'outcome': 'unchanged', 'text': None}]), HELD)
+    with pytest.raises(ValueError, match='a revised entry gives its corrected text'):
+        value_corrections.validate(correction('value:result:SR1/outcome_result/estimate', value, revised(),
+                                              summary=[{'index': 1, 'outcome': 'revised', 'text': ' '}]))
+    corrected, change = value_corrections.apply(held, correction(
+        'value:result:SR1/outcome_result/estimate', value, revised(),
+        summary=[{'index': 1, 'outcome': 'revised', 'text': 'Force rose by 4.3 N.'}]), HELD)
+    assert [row['text'] for row in corrected['executive_summary']] == ['Force rose by 4.3 N.', 'Other.']
+    assert change['summary'] == [{'index': 1, 'outcome': 'revised', 'text': 'Force rose by 4.3 N.'}]
+    assert held['executive_summary'][0]['text'] == 'Force rose by 4.2 N.'
 
 
 def test_counts_and_registrations_are_corrected_with_their_own_checks():

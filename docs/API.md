@@ -194,11 +194,14 @@ session records, with the passages that show it:
  "proposed_by": null, "decided_by": {"kind": "person", "name": "A. Reviewer", "role": "review author",
  "identity": "self_declared"}, "checked_by": null,
  "correction": {"value": {"text": "4.3", "passage_ids": ["W1-p0012"]},
-                "claims": [{"claim_id": "C1", "outcome": "revised", "text": "Breaking force rose by 4.3 N."}]}}
+                "claims": [{"claim_id": "C1", "outcome": "revised", "text": "Breaking force rose by 4.3 N."}],
+                "summary": [{"index": 1, "outcome": "revised", "text": "Breaking force rose by about 4 N."}]}}
 ```
 
 `claims` answers for every claim that uses the corrected study result or, for a study record, any of that study's
-results: `revised` with its corrected text, `unchanged`, or `withdrawn`. Canary refuses a correction that leaves one out,
+results: `revised` with its corrected text, `unchanged`, or `withdrawn`. `summary` answers the same way for each
+executive summary entry, numbered from 1, that cites one of those claims: `revised` with its corrected text, or
+`unchanged`; it can be left out when no entry cites them. Canary refuses a correction that leaves a claim or entry out,
 cites a passage the run does not hold, fails a check the sent value passed (such as a calculation that does not
 reproduce), or withdraws a claim that evidence, the executive summary or anything else still sent points at. A person
 decides a correction. To change a sent correction, record a new one to the same field that replaces it.
@@ -209,12 +212,17 @@ it in the same step, runs the sealed export's final checks and size limit on it,
 decisions are refused with code `edition_refused` and nothing is recorded. Decisions recorded as one batch make one
 edition. Each later edition carries `method_metadata.contribution_edition`: its number, the SHA-256 of the edition before
 it, the last review entry it was built from, which fixes the whole decision history before it, and every correction
-since edition 1 with its field, old and new value, claim outcomes, reason and who decided. The final checks run with the
-audited claim text and study records in place, and each claim a correction touches is marked `corrected_after_audit` in
-its `claim_metadata`, because the audit covered the earlier value.
+since edition 1 with its field, old and new value, claim and summary outcomes, reason and who decided. The final checks
+run with the audited claim text, summary text and study records in place. Neither the audit nor the verification receipt
+covers what a correction changed, and the edition says so: `contribution_edition.not_audited` lists the revised claims,
+the revised summary entries and the claims whose text is audited but whose study values were corrected, with a note that
+is also added to `result.limitations`; and each claim a correction touches is marked `corrected_after_audit` in its
+`claim_metadata`, with `audited: false` and a note saying what the audit does not cover. Revised summary entries also
+replace `result.summary`.
 
 `GET /api/runs/{key}/contribution-editions` lists the editions; `GET /api/runs/{key}/contribution-editions/{number}`
-returns one edition's exact bytes. The MCP tools are `canary_contribution_editions` and `canary_contribution_edition`,
+returns one edition's exact bytes. An edition above the file size Resolvent accepts is stored, listed with its `bytes`
+and `within_limit: false`, and refused whole with the export's `contribution_too_large` response. The MCP tools are `canary_contribution_editions` and `canary_contribution_edition`,
 and `canary bundle KEY --editions` and `canary bundle KEY --edition N` do the same from the command line. The export at
 `/api/runs/{key}/exports/resolvent` is unchanged and still returns the sealed export.
 

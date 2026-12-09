@@ -1950,6 +1950,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, contribution_editions.body(workspace, int(parts[5]), store=store))
         except KeyError:
             self._send(404, {'error': 'Unknown contribution edition', 'code': 'unknown_contribution_edition'})
+        except bundle_connectors.ContributionTooLarge as error:
+            self._send(422, {'error': str(error), 'code': 'contribution_too_large', 'bytes': error.size,
+                             'limit_bytes': error.limit})
         except (review_history.ReviewStorageError, contribution_editions.EditionRefused, OSError):
             self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
         except ValueError as error:
