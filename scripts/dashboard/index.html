@@ -2166,7 +2166,7 @@
       }
 
       function authorDocumentsHtml(documents, error, unreadable = []) {
-        const rows = documents.map(d => `<li><strong>${esc(DOCUMENT_KINDS[d.kind] || d.kind)}</strong> · ${esc(d.file_name)} · ${d.passages.toLocaleString()} ${d.passages === 1 ? "passage" : "passages"} · <span class="hint" title="SHA-256 ${esc(d.sha256)}">${esc(d.sha256.slice(0, 12))}</span> <button type="button" class="btn small" data-propose-document="${esc(d.id)}">Propose answers</button></li>`).join("");
+        const rows = documents.map(d => `<li><span class="checklist-document-name"><strong>${esc(DOCUMENT_KINDS[d.kind] || d.kind)}</strong> · ${esc(d.file_name)} · ${d.passages.toLocaleString()} ${d.passages === 1 ? "passage" : "passages"} · <code class="checklist-document-hash" title="SHA-256 ${esc(d.sha256)}">${esc(d.sha256.slice(0, 12))}</code></span><button type="button" class="btn small" data-propose-document="${esc(d.id)}">Propose answers</button></li>`).join("");
         return `<div class="checklist-documents"><h3>Your documents</h3>
           <p class="hint">Upload the review's protocol, registration record or manuscript. Canary proposes answers from it, each quoting the passage it rests on; none counts until you accept it.</p>
           ${error ? `<p class="hint" role="alert">Your documents could not be read: ${esc(error)}.${documents.length ? " These are from the last read." : ""}</p>` : ""}
@@ -2263,9 +2263,10 @@
                 : `<p class="checklist-passage">${block(lines)}</p>`;
               const quoted = author ? p.evidence.slice(1).filter(id => /^(protocol|registration|manuscript)-[0-9a-f]{16}-p\d+$/.test(id)).map(passageHtml).join("") : "";
               return `${shown}<p class="hint checklist-source" title="${esc(p.evidence.join(" · "))}">${supplierTag(author ? "author" : "record")} ${who}${source}${change}</p>${quoted}`;
-            }).join("") + (q ? q.answers.filter(a => a.label === "Software proposal").map(a => proposalHtml(a, elementKey)).join("") : "");
+            }).join("");
+            const proposals = q ? q.answers.filter(a => a.label === "Software proposal").map(a => proposalHtml(a, elementKey)).join("") : "";
             const target = answer && !inline ? ` id="checklist-${esc(answer)}" tabindex="-1"` : "";
-            const passage = references ? `<div${target} class="checklist-answer"><span class="checklist-answer-label">Answer</span>${references}</div>` : "";
+            const passage = (references ? `<div${target} class="checklist-answer"><span class="checklist-answer-label">Answer</span>${references}</div>` : "") + proposals;
             const note = element.basis === "not_used" && element.status === "inapplicable"
               ? "Didn’t apply, for the reason the author gives." : basisText[element.basis];
             const status = mixed ? ` <small class="hint">(${esc(element.status)})</small>` : "";

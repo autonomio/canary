@@ -231,10 +231,10 @@ def test_the_methods_appendix_names_the_drafting_software_and_says_the_drafts_ar
     appendix = client.get(f'/api/runs/{key}/prisma/methods').json()
     drafted = [e for s in appendix['sections'] for e in s['entries'] if e['label'] == 'Drafted assessments']
     assert len(drafted) == 1
-    assert drafted[0]['text'].startswith(f"Entry {accepted['last_entry']}, the risk-of-bias assessment of S1/result:{RESULT}: drafted by "
-                                         f"software Canary (")
+    assert drafted[0]['text'].splitlines()[1].startswith(f"Entry {accepted['last_entry']}, the risk-of-bias assessment of S1/result:{RESULT}: "
+                                                         f"drafted by software Canary (")
     assert assessment_drafts.PROMPT_REFERENCE in drafted[0]['text'] and 'decided by A. Lee, author' in drafted[0]['text']
-    assert drafted[0]['text'].endswith(methods.DRAFTS_UNTESTED)
+    assert drafted[0]['text'].startswith(methods.DRAFTS_UNTESTED)
 
 
 def test_every_location_must_be_in_the_input_studies_come_from_the_synthesis_and_the_outcome_is_bound(tmp_path):
