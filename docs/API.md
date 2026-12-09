@@ -699,7 +699,11 @@ passage its page and are not passages themselves. A PDF with no text,
 such as a scan, is refused as needing its text recognised, a PDF that cannot be parsed as unreadable, and a
 text file with no words as having no text. `GET /api/runs/{key}/documents` lists a run's documents, with any whose
 stored record cannot be read under `unreadable` with the reason; reading or proposing from such a document returns 500
-with the code `unreadable_document`, and uploading the same file again rebuilds it.
+with the code `unreadable_document`, and uploading the same file again rebuilds it. The research archive from
+`GET /api/runs/{key}/bundle/archive` carries each readable document under `author-documents/ID/`, as its original
+bytes and its record, so the passages an answer cites travel with it. Importing the unpacked archive through
+`POST /api/runs/import` keeps each document whose bytes match its record and ID, and names any other under
+`documents_not_kept`.
 `GET /api/runs/{key}/documents/{document_id}` returns one with its passages under `text`. From the CLI,
 `canary documents KEY` lists them, `canary documents KEY --upload FILE --kind KIND` uploads one and
 `--read DOCUMENT_ID` reads one; the MCP tools are `canary_author_documents`, `canary_author_document` and

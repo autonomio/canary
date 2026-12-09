@@ -2120,7 +2120,9 @@ class Handler(BaseHTTPRequestHandler):
                         path = Path(directory) / 'research-bundle.zip'
                         workspace, store = self._decision_paths(row)
                         try:
-                            bundle_store.archive(workspace, path, review_store=store)
+                            from . import author_documents
+                            bundle_store.archive(workspace, path, review_store=store, include=lambda output:
+                                                 author_documents.archive(self.supervisor.root, key, output))
                         except OSError:
                             self._send(500, {'error': 'Could not create the research archive',
                                              'code': 'archive_storage_error'})
@@ -2260,8 +2262,10 @@ class Handler(BaseHTTPRequestHandler):
                 store = self._decision_paths(existing)[1] if existing else self.supervisor.root / 'review-decisions'
                 if store is not None:
                     review_history.import_history(path, store)
-                self._send(200 if existing else 201, existing or runs.adopt_bundle(
-                    path, body.get('name',''), body.get('brief',''), self.supervisor.registry))
+                from . import author_documents
+                row = existing or runs.adopt_bundle(path, body.get('name',''), body.get('brief',''), self.supervisor.registry)
+                skipped = author_documents.restore(path, self.supervisor.root, row['key'])
+                self._send(200 if existing else 201, dict(row, documents_not_kept=skipped) if skipped else row)
             elif parsed.path == "/api/runs/compile" or (parsed.path == "/api/runs" and ('yaml' in body or 'spec' in body)):
                 if self.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
                     self._send(415, {'error': 'Expected application/json', 'code': 'invalid_request'})

@@ -155,3 +155,27 @@ def test_a_large_input_is_refused_before_it_is_read_and_a_large_text_body_gets_a
     monkeypatch.undo()
     long = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'a.md', 'text': 'x' * 70000})
     assert long.status_code == 413 and long.json()['code'] == 'document_too_large'
+
+
+def test_an_archive_carries_the_documents_and_an_import_restores_them(tmp_path, review_client):  # noqa: F811
+    import io
+    import zipfile
+    client, registry, root, _ = review_client
+    key = adopted(tmp_path, registry)
+    stored = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'p.md', 'text': PROTOCOL}).json()
+    other = client.post(f'/api/runs/{key}/documents', json={'kind': 'manuscript', 'file_name': 'm.md', 'text': 'Other.'}).json()
+    contents = client.get(f'/api/runs/{key}/bundle/archive').raise_for_status().content
+    with zipfile.ZipFile(io.BytesIO(contents)) as archive:
+        names = set(archive.namelist())
+        assert {f"author-documents/{stored['id']}/original", f"author-documents/{stored['id']}/document.json"} <= names
+        unpacked = tmp_path / 'unpacked'
+        archive.extractall(unpacked)
+    (unpacked / 'author-documents' / other['id'] / 'original').write_bytes(b'Tampered.')
+    imported = client.post('/api/runs/import', json={'server_path': str(unpacked)})
+    assert imported.status_code == 201
+    row = imported.json()
+    assert row['key'] != key
+    assert row['documents_not_kept'] == [f"{other['id']} does not match its record, so it was not kept"]
+    restored = client.get(f"/api/runs/{row['key']}/documents/{stored['id']}").json()
+    assert restored == client.get(f"/api/runs/{key}/documents/{stored['id']}").json()
+    assert [d['id'] for d in client.get(f"/api/runs/{row['key']}/documents").json()['documents']] == [stored['id']]

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 from typing import TypedDict
+from zipfile import ZipFile
 
 from .coverage_runtime import canonical_passages, now
 from .research_bundle import write_json
@@ -123,6 +124,41 @@ def listed(root: Path, key: str) -> dict:
         except Unreadable as error:
             unreadable.append({'id': name, 'problem': str(error)})
     return {'documents': [summary(d) for d in sorted(found, key=lambda d: d['uploaded_at'])], 'unreadable': unreadable}
+
+
+ARCHIVED = 'author-documents'
+
+
+def archive(root: Path, key: str, output: ZipFile) -> None:
+    """Add each readable document of a run to a research archive, as its original bytes and its record."""
+    folder = _folder(root, key)
+    for document in listed(root, key)['documents']:
+        output.write(folder / document['id'] / 'original', f"{ARCHIVED}/{document['id']}/original")
+        output.write(folder / document['id'] / 'document.json', f"{ARCHIVED}/{document['id']}/document.json")
+
+
+def restore(bundle: Path, root: Path, key: str) -> list[str]:
+    """Keep the documents an imported archive carries for its run, each only when its bytes match its record and its ID.
+    Returns why each other one was not kept."""
+    source, skipped = Path(bundle) / ARCHIVED, []
+    names = sorted(p.name for p in source.iterdir() if p.is_dir()) if source.is_dir() else []
+    for name in names:
+        try:
+            record = json.loads((source / name / 'document.json').read_text(encoding='utf-8'))
+            raw = (source / name / 'original').read_bytes()
+            summary(record)
+            sha256 = hashlib.sha256(raw).hexdigest()
+            if not IDENTIFIER.fullmatch(name) or record['id'] != name or record['sha256'] != sha256 \
+                    or name != f"{record['kind']}-{sha256[:16]}" or not isinstance(record['text'], list):
+                raise ValueError
+        except (OSError, ValueError, TypeError, KeyError):
+            skipped.append(f'{name} does not match its record, so it was not kept')
+            continue
+        directory = _folder(root, key) / name
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / 'original').write_bytes(raw)
+        write_json(directory / 'document.json', record)
+    return skipped
 
 
 def upload(root: Path, key: str, body: object) -> Document:

@@ -14,7 +14,7 @@ import subprocess
 import time
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
-from typing import BinaryIO, TypedDict
+from typing import BinaryIO, Callable, TypedDict
 
 from . import review_history
 from .research_spec import verify_compiled, digest
@@ -231,14 +231,17 @@ def validate_manifest(value):
     return value
 
 
-def archive(workspace: str | Path, target: str | Path | BinaryIO, *, review_store: Path | None = None) -> None:
-    """Write a verified research archive with the decisions held for this bundle."""
+def archive(workspace: str | Path, target: str | Path | BinaryIO, *, review_store: Path | None = None,
+            include: Callable[[zipfile.ZipFile], None] | None = None) -> None:
+    """Write a verified research archive with the decisions held for this bundle, and whatever `include` adds that the
+    service keeps beside it."""
     workspace = Path(workspace)
     with review_history.reading(workspace):
-        _archive(workspace, target, review_store)
+        _archive(workspace, target, review_store, include)
 
 
-def _archive(workspace: Path, target: str | Path | BinaryIO, review_store: Path | None) -> None:
+def _archive(workspace: Path, target: str | Path | BinaryIO, review_store: Path | None,
+             include: Callable[[zipfile.ZipFile], None] | None = None) -> None:
     manifest = read(workspace)
     if manifest['state'] != 'finished':
         raise ValueError('Only a finished versioned bundle can be archived')
@@ -260,6 +263,8 @@ def _archive(workspace: Path, target: str | Path | BinaryIO, review_store: Path 
             if name not in output.namelist():
                 output.write(workspace / name, name)
         record = review_history.archive(workspace, output, manifest, store=review_store)
+        if include is not None:
+            include(output)
         if 'methods-appendix.json' not in output.namelist():
             from . import methods
             appendix = methods.with_history(methods.for_bundle(workspace, manifest, review_store),
