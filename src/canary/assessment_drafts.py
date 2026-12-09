@@ -278,6 +278,9 @@ def draft(read: Reader, execution: Any, directory: Path, save: Callable[..., Non
                                     'Draft again from the current record.')
         return
     decision = proposal(kind, response, found, latest['entries'])
+    if open_proposal(kind, graph_now, identifier, latest['entries']):
+        save(status='failed', error='A proposal for this was recorded while the draft was being written, so it was not proposed.')
+        return
     if _decided_since(latest['entries'], edition['last_entry'], decision['subject_id']):
         save(status='failed', error='A person decided this while the draft was being written, so it was not proposed.')
         return

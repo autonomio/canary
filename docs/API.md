@@ -509,7 +509,8 @@ nowhere until a person accepts, edits or rejects it. The call returns a receipt 
 `failed` or `interrupted`, with the `kind`, `target`, the `edition` it drew on and the `entry` it recorded. An unknown
 target returns 404, a synthesis that names no studies 400, and a review that is not finished 409. While a draft for the
 same target is being written, or a proposal on its subject awaits a decision, another is refused with 409 (`draft_running`
-or `proposal_open`). `GET /api/runs/{key}/assessment-drafts` (MCP `canary_assessment_drafts`) lists the drafts still being
+or `proposal_open`) before any session starts; starting a draft reserves its target, so simultaneous requests start one
+session. A draft that finishes after another proposal was recorded on its subject is not proposed. `GET /api/runs/{key}/assessment-drafts` (MCP `canary_assessment_drafts`) lists the drafts still being
 written, and the dashboard follows them after a reload.
 
 Drafts are made only on request. From the CLI, `canary assessments KEY --draft RESULT_ID`,

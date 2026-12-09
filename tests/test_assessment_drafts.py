@@ -427,3 +427,49 @@ const form={dataset:{mode:'edit',entry:'e1'},querySelector:()=>({textContent:''}
   value:{value:JSON.stringify({overall:{judgement:'High',reasons:[{location:'S1-p0002'}]},evidence:[{location:'S1-p0001'}]})}}};
 assert.deepEqual(assessmentDecision(form,{decision,last:'e1',key:'k'}).decision.evidence,['S1-p0002','S1-p0001']);
 ''')
+
+
+def test_simultaneous_requests_for_one_target_start_one_session(tmp_path):
+    import threading
+    release = threading.Event()
+    calls = []
+
+    def work(read, execution, directory, save):
+        calls.append(directory.name)
+        release.wait(5)
+        save(status='complete')
+    drafts = discussion_draft.Drafts(tmp_path, None, 'assessment-drafts', work, 'p', assessment_drafts.FIELDS)
+    barrier, outcomes = threading.Barrier(8), []
+
+    def request():
+        barrier.wait()
+        try:
+            outcomes.append(('started', drafts.start('k', lambda: None, claim='k\nbias\nR1')['id']))
+        except discussion_draft.Running as holder:
+            outcomes.append(('running', holder.args[0]))
+    threads = [threading.Thread(target=request) for _ in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    started = [i for kind, i in outcomes if kind == 'started']
+    assert len(started) == 1 and {i for kind, i in outcomes if kind == 'running'} == set(started)
+    release.set()
+    for _ in range(200):
+        if not drafts.active:
+            break
+        __import__('time').sleep(0.01)
+    assert drafts.start('k', lambda: None, claim='k\nbias\nR1')['id'] not in started
+
+
+def test_a_draft_finishing_after_another_proposal_on_its_subject_is_not_recorded(drafting):
+    client, key, workspace, replies, _ = drafting
+    software = {'kind': 'software', 'name': 'Other', 'model_version': 'm', 'prompt_reference': 'p'}
+
+    def proposed_meanwhile():
+        last = client.get(f'/api/runs/{key}/review-decisions').json()['last_entry']
+        decision = next(d for r, d in fixture.decisions(workspace) if r == 'bias-Islek')
+        client.post(f'/api/runs/{key}/review-decisions', json={'request_id': 'other', 'expected_last_entry': last, 'decision': dict(
+            decision, status='proposed', proposed_by=software, decided_by=None, checked_by=None)}).raise_for_status()
+        return rob2(workspace)
+    replies.append(proposed_meanwhile)
+    receipt = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json={'kind': 'bias', 'target': RESULT}).json())
+    assert receipt['status'] == 'failed' and 'A proposal for this was recorded while the draft was being written' in receipt['error']

@@ -1816,16 +1816,18 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             self._send(404, {'error': 'Unknown ' + ('study result' if kind == 'bias' else 'synthesis'), 'code': 'unknown_target'})
             return
-        running = next((r for r in self.supervisor.assessment_drafts.pending(key)
-                        if (r.get('kind'), r.get('target')) == (kind, identifier)), None)
-        if running:
-            self._send(409, {'error': 'A draft of this is already being written', 'code': 'draft_running', 'draft': running['id']})
-            return
         if proposed:
             self._send(409, {'error': 'A proposal for this awaits a decision; accept, edit or reject it first',
                              'code': 'proposal_open', 'entry': proposed})
             return
-        self._send(202, self.supervisor.assessment_drafts.start(key, read, kind=kind, target=identifier))
+        from .discussion_draft import Running
+        try:
+            started = self.supervisor.assessment_drafts.start(key, read, claim=f'{key}\n{kind}\n{identifier}',
+                                                              kind=kind, target=identifier)
+        except Running as holder:
+            self._send(409, {'error': 'A draft of this is already being written', 'code': 'draft_running', 'draft': holder.args[0]})
+            return
+        self._send(202, started)
 
     def _documents(self, path: str, body: dict | None = None) -> None:
         from . import author_documents
