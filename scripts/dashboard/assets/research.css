@@ -612,6 +612,7 @@ th, td { padding: 8px; }
 .assessment-scroll { overflow-x: auto; max-width: 100%; }
 .bias-assessment > p > .notice { display: inline-block; padding: 0 6px; border-radius: 4px; line-height: 1.5; }
 .bias-table td:first-child { width: 34%; }
+.bias-table.missing-studies td:first-child, .bias-table.missing-studies td:nth-child(2) { width: auto; white-space: nowrap; }
 .bias-table th, .bias-table td { text-align: left; vertical-align: top; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line, #ddd); }
 .study-fields .text-action, .study-fields .hint { font-size: 13px; }
 .study-overview { display: grid; gap: 6px; margin: 12px 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--paper); color: var(--ink); }
