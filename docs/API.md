@@ -702,7 +702,8 @@ stored record cannot be read under `unreadable` with the reason; reading or prop
 with the code `unreadable_document`, and uploading the same file again rebuilds it. The research archive from
 `GET /api/runs/{key}/bundle/archive` carries each readable document under `author-documents/ID/`, as its original
 bytes and its record, so the passages an answer cites travel with it. Importing the unpacked archive through
-`POST /api/runs/import` keeps each document whose bytes match its record and ID, and names any other under
+`POST /api/runs/import` keeps each document whose bytes match its ID and whose record, passages included, is what
+those bytes give, and names any other under
 `documents_not_kept`.
 `GET /api/runs/{key}/documents/{document_id}` returns one with its passages under `text`. From the CLI,
 `canary documents KEY` lists them, `canary documents KEY --upload FILE --kind KIND` uploads one and
@@ -711,7 +712,8 @@ bytes and its record, so the passages an answer cites travel with it. Importing 
 
 `POST /api/runs/{key}/documents/{document_id}/proposals` (MCP `canary_propose_document_answers`; CLI
 `canary documents KEY --propose DOCUMENT_ID`, which waits) asks Canary to propose answers from one stored
-document to the elements only an author answers that have neither an author's answer nor an open proposal.
+document to the elements only an author answers that have neither an author's answer nor an open proposal; the run's
+review must be finished, or the request is refused with 409.
 It runs a model session that reads only the document's passages and those elements, and returns a receipt at
 once; read it with `GET /api/runs/{key}/documents/{document_id}/proposals/{proposal_id}` (MCP
 `canary_document_proposals`): `status` is `pending`, `complete`, `failed` or `interrupted`, `document` is the
@@ -721,7 +723,7 @@ there are none, including when everything the document
 answers was answered or proposed while the session ran. Each answer is a
 `prisma:ITEM:N` decision with status `proposed`, its judgement, its text as the reason and the passages it
 rests on as evidence, proposed by software Canary with its model and a prompt reference, never the prompt
-text. An answer that names an element not offered or already answered in the reply, a judgement the element does
+text. An answer without the answer's shape, or one that names an element not offered or already answered in the reply, a judgement the element does
 not take, no text, or a passage that is not in the document is left out with its reason, and the session is asked
 once to correct every such answer; the others are proposed. A reply none of whose answers can be proposed fails. An
 element a person answers, or another session proposes, meanwhile is left out and named under `left_out`. In the

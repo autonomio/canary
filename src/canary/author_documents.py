@@ -77,17 +77,36 @@ def store(root: Path, key: str, raw: bytes, kind: str, file_name: str) -> Docume
             return summary(read(root, key, identifier))
         except Unreadable:
             pass
-    text, form = _readable(raw, file_name)
-    found = [p for p in canonical_passages(text, identifier) if not PAGE.fullmatch(p['text'])]
-    passages = [Passage(id=f'{identifier}-p{n:04}', page=p['page'], text=p['text']) for n, p in enumerate(found, 1)]
-    if not passages:
-        raise ValueError(SCANNED if form == 'pdf' else 'The file has no text to read')
+    form, passages = _passages(raw, file_name, identifier)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / 'original').write_bytes(raw)
     stored = Stored(id=identifier, kind=kind, file_name=file_name.strip(), format=form, sha256=sha256, bytes=len(raw),
                     uploaded_at=now(), passages=len(passages), text=passages)
     write_json(directory / 'document.json', stored)
     return summary(stored)
+
+
+def _passages(raw: bytes, file_name: str, identifier: str) -> tuple[str, list[Passage]]:
+    """A document's format and its numbered passages, from its bytes alone."""
+    text, form = _readable(raw, file_name)
+    found = [p for p in canonical_passages(text, identifier) if not PAGE.fullmatch(p['text'])]
+    passages = [Passage(id=f'{identifier}-p{n:04}', page=p['page'], text=p['text']) for n, p in enumerate(found, 1)]
+    if not passages:
+        raise ValueError(SCANNED if form == 'pdf' else 'The file has no text to read')
+    return form, passages
+
+
+def _well_formed(record: object, identifier: str) -> bool:
+    """Whether a stored record has every field of its document and passages numbered from 1 under its own ID."""
+    try:
+        summary(record)
+        text = record['text']
+        return (record['id'] == identifier and isinstance(text, list) and record['passages'] == len(text) > 0
+                and all(isinstance(p, dict) and set(p) == {'id', 'page', 'text'} and p['id'] == f'{identifier}-p{n:04}'
+                        and isinstance(p['page'], (int, type(None))) and isinstance(p['text'], str) and p['text'].strip()
+                        for n, p in enumerate(text, 1)))
+    except (TypeError, KeyError):
+        return False
 
 
 def summary(document: Stored) -> Document:
@@ -104,11 +123,10 @@ def read(root: Path, key: str, identifier: str) -> Stored:
         raise KeyError(identifier)
     try:
         stored = json.loads(path.read_text(encoding='utf-8'))
-        summary(stored)
-        if not isinstance(stored['text'], list):
-            raise TypeError
-    except (OSError, ValueError, TypeError, KeyError):
-        raise Unreadable(f'The stored record of {identifier} cannot be read; upload the same file again to rebuild it') from None
+    except (OSError, ValueError):
+        stored = None
+    if not _well_formed(stored, identifier):
+        raise Unreadable(f'The stored record of {identifier} cannot be read; upload the same file again to rebuild it')
     return stored
 
 
@@ -138,20 +156,20 @@ def archive(root: Path, key: str, output: ZipFile) -> None:
 
 
 def restore(bundle: Path, root: Path, key: str) -> list[str]:
-    """Keep the documents an imported archive carries for its run, each only when its bytes match its record and its ID.
-    Returns why each other one was not kept."""
+    """Keep the documents an imported archive carries for its run, each only when its bytes match its ID and its record,
+    passages included, is what those bytes give. Returns why each other one was not kept."""
     source, skipped = Path(bundle) / ARCHIVED, []
     names = sorted(p.name for p in source.iterdir() if p.is_dir()) if source.is_dir() else []
     for name in names:
         try:
             record = json.loads((source / name / 'document.json').read_text(encoding='utf-8'))
             raw = (source / name / 'original').read_bytes()
-            summary(record)
             sha256 = hashlib.sha256(raw).hexdigest()
-            if not IDENTIFIER.fullmatch(name) or record['id'] != name or record['sha256'] != sha256 \
-                    or name != f"{record['kind']}-{sha256[:16]}" or not isinstance(record['text'], list):
+            if not IDENTIFIER.fullmatch(name) or not _well_formed(record, name) or record['sha256'] != sha256 \
+                    or record['bytes'] != len(raw) or name != f"{record['kind']}-{sha256[:16]}" \
+                    or _passages(raw, record['file_name'], name) != (record['format'], record['text']):
                 raise ValueError
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError):
             skipped.append(f'{name} does not match its record, so it was not kept')
             continue
         directory = _folder(root, key) / name

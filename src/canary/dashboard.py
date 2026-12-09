@@ -1817,8 +1817,8 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             self._send(404, {'error': 'Unknown author document', 'code': 'unknown_document'})
             return
-        if not row.get('bundle') or not Path(row['bundle']).is_dir():
-            self._send(409, {'error': 'Answers are proposed for a run with a saved review', 'code': 'proposals_unavailable'})
+        if not row.get('bundle') or not Path(row['bundle']).is_dir() or bundle_store.read(Path(row['bundle']))['state'] != 'finished':
+            self._send(409, {'error': 'Answers are proposed for a run with a finished, saved review', 'code': 'proposals_unavailable'})
             return
         workspace, store = self._decision_paths(row)
 

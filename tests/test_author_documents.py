@@ -179,3 +179,25 @@ def test_an_archive_carries_the_documents_and_an_import_restores_them(tmp_path, 
     restored = client.get(f"/api/runs/{row['key']}/documents/{stored['id']}").json()
     assert restored == client.get(f"/api/runs/{key}/documents/{stored['id']}").json()
     assert [d['id'] for d in client.get(f"/api/runs/{row['key']}/documents").json()['documents']] == [stored['id']]
+
+
+def test_a_record_with_malformed_passages_is_unreadable_and_an_archived_record_must_be_what_its_bytes_give(tmp_path, review_client):  # noqa: F811
+    import io
+    import zipfile
+    client, registry, root, _ = review_client
+    key = adopted(tmp_path, registry)
+    stored = client.post(f'/api/runs/{key}/documents', json={'kind': 'protocol', 'file_name': 'p.md', 'text': PROTOCOL}).json()
+    record_path = author_documents._folder(root, key) / stored['id'] / 'document.json'
+    record = json.loads(record_path.read_text())
+    record_path.write_text(json.dumps(dict(record, text=[{}] * record['passages'])))
+    assert [u['id'] for u in client.get(f'/api/runs/{key}/documents').json()['unreadable']] == [stored['id']]
+    record_path.write_text(json.dumps(record))
+    with zipfile.ZipFile(io.BytesIO(client.get(f'/api/runs/{key}/bundle/archive').content)) as archive:
+        archive.extractall(tmp_path / 'unpacked')
+    archived = tmp_path / 'unpacked' / 'author-documents' / stored['id'] / 'document.json'
+    edited = json.loads(archived.read_text())
+    edited['text'][2]['text'] = 'We searched only English reports.'
+    archived.write_text(json.dumps(edited))
+    row = client.post('/api/runs/import', json={'server_path': str(tmp_path / 'unpacked')}).json()
+    assert row['documents_not_kept'] == [f"{stored['id']} does not match its record, so it was not kept"]
+    assert client.get(f"/api/runs/{row['key']}/documents").json()['documents'] == []

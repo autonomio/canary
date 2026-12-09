@@ -298,3 +298,16 @@ def test_a_shared_answer_replaces_the_open_proposals_of_its_elements(proposing):
     replacing = [e for e in entries.values() if e.get('replaces') == proposal]
     assert len(replacing) == 1 and replacing[0]['subject_id'] == 'prisma:8:3'
     assert not [e for e in entries.values() if e['subject_id'] == 'prisma:9:4' and e.get('replaces')]
+
+
+def test_a_malformed_answer_is_left_out_beside_good_ones_and_an_unfinished_review_proposes_nothing(proposing, monkeypatch):
+    client, key, document, replies, _ = proposing
+    passage = f"{document['id']}-p0003"
+    offered = document_proposals.material(client.get(f"/api/runs/{key}/documents/{document['id']}").json(), ['7:2'])
+    good = {'element': '7:2', 'judgement': 'partial', 'text': 'No limits.', 'passages': [passage]}
+    kept, left = document_proposals.sort({'answers': [{'element': '7:2'}, good]}, offered)
+    assert kept == [good] and left == ["Answer 1 does not have the required shape at $: 'judgement' is a required property"]
+    real = dashboard.bundle_store.read
+    monkeypatch.setattr(dashboard.bundle_store, 'read', lambda path: dict(real(path), state='running'))
+    refused = client.post(f"/api/runs/{key}/documents/{document['id']}/proposals", json={})
+    assert refused.status_code == 409 and refused.json()['code'] == 'proposals_unavailable'
