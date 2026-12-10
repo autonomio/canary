@@ -115,6 +115,39 @@ def test_rejecting_a_sent_correction_is_refused(tmp_path):
                               request_id='r2', expected_last_entry=last, replaces=first)
 
 
+def test_a_proposal_replacing_a_sent_correction_is_recorded_and_sent_only_once_decided(tmp_path):
+    finish(tmp_path)
+    first = record(tmp_path, correction('Corrected value', revised()))
+    sent = editions(tmp_path)
+    proposal = dict(correction('Corrected again', revised('Revised twice.'), status='proposed'),
+                    proposed_by=PERSON, decided_by=None)
+    last = review_history.edition(tmp_path)['last_entry']
+    proposed = review_history.append(tmp_path, proposal, request_id='r2', expected_last_entry=last, replaces=first)
+    assert editions(tmp_path) == sent
+    last = review_history.edition(tmp_path)['last_entry']
+    decided = review_history.append(tmp_path, correction('Corrected again', revised('Revised twice.'), status='modified'),
+                                    request_id='r3', expected_last_entry=last, replaces=proposed)
+    one, two, three = editions(tmp_path)
+    assert (one, two) == tuple(sent)
+    metadata = document(three['body'])['method_metadata']['contribution_edition']
+    assert [c['entry_id'] for c in metadata['corrections']] == [first, decided]
+    assert metadata['corrections'][1]['old']['text'] == 'Corrected value'
+
+
+def test_rejecting_a_proposal_leaves_the_sent_correction_in_place(tmp_path):
+    finish(tmp_path)
+    first = record(tmp_path, correction('Corrected value', revised()))
+    sent = editions(tmp_path)
+    proposal = dict(correction('Corrected again', revised('Revised twice.'), status='proposed'),
+                    proposed_by=PERSON, decided_by=None)
+    last = review_history.edition(tmp_path)['last_entry']
+    proposed = review_history.append(tmp_path, proposal, request_id='r2', expected_last_entry=last, replaces=first)
+    last = review_history.edition(tmp_path)['last_entry']
+    review_history.append(tmp_path, correction('Corrected again', revised('Revised twice.'), status='rejected'),
+                          request_id='r3', expected_last_entry=last, replaces=proposed)
+    assert editions(tmp_path) == sent
+
+
 def test_corrections_recorded_as_one_batch_make_one_edition(tmp_path):
     finish(tmp_path)
     last = review_history.edition(tmp_path)['last_entry']

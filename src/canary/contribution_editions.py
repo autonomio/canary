@@ -66,7 +66,7 @@ def _corrections(entries: list[Record], every: list[Record]) -> list[Record]:
         subject = entry.get('subject_id') or decision.get('subject_id') or ''
         if not subject.startswith('value:'):
             continue
-        if status.get(entry.get('replaces')) in APPLIED and decision['status'] not in APPLIED:
+        if status.get(entry.get('replaces')) in APPLIED and decision['status'] == 'rejected':
             raise EditionRefused('A sent correction is changed by recording a new correction to the same field, not by '
                                  'rejecting it')
         if decision['status'] in APPLIED and entry['id'] not in replaced:

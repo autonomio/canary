@@ -207,7 +207,10 @@ field, and is stored as the research session records it (`text` and `passage_ids
 the field's shape, cites a passage the run does not hold (a calculation input's included), leaves a result field without
 a passage from its own reports, fails a check the sent value passed (such as a calculation that does not reproduce), or
 withdraws a claim that evidence, the executive summary or anything else still sent points at. A person
-decides a correction. To change a sent correction, record a new one to the same field that replaces it.
+decides a correction. To change a sent correction, record a new one to the same field that replaces it; rejecting a
+sent correction is refused. A proposal can replace a sent correction: it is recorded, the sent correction stays in the
+edition, and the next edition is made once a person accepts or modifies it. Rejecting the proposal leaves the sent
+correction in place.
 
 A contribution edition is the complete contribution with the decided corrections applied. Edition 1 is the sealed
 export, byte for byte. When recorded decisions change what is sent, Canary builds the next edition from the one before
