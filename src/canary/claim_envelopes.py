@@ -22,6 +22,12 @@ def resolvent_schema() -> Record:
     return json.loads(files('canary').joinpath('resolvent_envelope_1_4.json').read_text(encoding='utf-8'))
 
 
+@lru_cache(maxsize=4)
+def _validator(name: str):
+    from jsonschema import Draft202012Validator
+    return Draft202012Validator(definition(name))
+
+
 def definition(name: str) -> Record:
     """One 1.4 definition, self-contained, for validating a single envelope or study record."""
     found = resolvent_schema()
@@ -516,9 +522,9 @@ def decided_envelopes(entries: list[Record]) -> dict[str, Record]:
 
 
 def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, certainty: Record,
-          decided: dict[str, Record]) -> tuple[list[Record], list[Record]]:
-    """One record per claim: its 1.4 envelope or why it has none, the passages beside it and its issues; and the 1.4
-    study records the envelopes name."""
+          decided: dict[str, Record]) -> tuple[list[Record], list[Record], list[Record]]:
+    """One record per claim: its 1.4 envelope or why it has none, the passages beside it and its issues; the 1.4 study
+    records the envelopes name; and any study record that does not meet the 1.4 schema, with why."""
     values = Values(null_applies)
     results = {r.get('id'): r for r in _rows(graph.get('study_results'))}
     studies = {s.get('id'): s for s in _rows(graph.get('studies'))}
@@ -526,7 +532,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
     syntheses = _rows(graph.get('syntheses'))
     named: set[str] = set()
     out = []
-    for claim in _rows(graph.get('claims')):
+    def one(claim: Record) -> Record:
         issues: list[Record] = []
         person = decided.get(claim.get('id')) or {}
         recorded = {'asserted_scope': person['asserted_scope'] if 'asserted_scope' in person else claim.get('asserted_scope'),
@@ -536,8 +542,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         if person:
             row['decision'] = {'entry_id': person['entry_id'], 'decided_by': person['decided_by']}
         if (claim.get('corrected') or {}).get('outcome') == 'withdrawn':
-            out.append(dict(row, envelope=None, reason='The claim was withdrawn by a value correction.', issues=[], passages={}))
-            continue
+            return dict(row, envelope=None, reason='The claim was withdrawn by a value correction.', issues=[], passages={})
         own = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         issues.extend({'kind': 'unknown_study_result', 'study_result_id': i}
                       for i in claim.get('study_result_ids') or [] if i not in results)
@@ -602,10 +607,30 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         issues.extend({'kind': 'studies_share_identifier', 'key': key, 'study_ids': owners}
                       for key, owners in sorted(shared.items()) if len(owners) > 1)
         reason = None if own or synthesis else 'The claim rests on no study result, so its envelope holds only what the claim records.'
-        out.append(dict(row, envelope=envelope, reason=reason, issues=issues, passages=passages(own),
-                        **({'synthesis_id': synthesis.get('id')} if synthesis else {})))
-    records = [study_record(studies[s], keys, values) for s in studies if s in named]
-    return out, records
+        problems = [e.json_path + ': ' + e.message[:200] for e in _validator('envelope').iter_errors(envelope)]
+        if problems:
+            issues.append({'kind': 'envelope_not_valid', 'errors': problems[:5]})
+            envelope, reason = None, 'The envelope built for this claim does not meet the 1.4 schema, so none is sent.'
+        return dict(row, envelope=envelope, reason=reason, issues=issues, passages=passages(own),
+                    **({'synthesis_id': synthesis.get('id')} if synthesis else {}))
+
+    for claim in _rows(graph.get('claims')):
+        try:
+            out.append(one(claim))
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+            out.append({'claim_id': claim.get('id'), 'statement': claim.get('text'), 'envelope': None,
+                        'reason': 'Canary could not build an envelope from what this claim records.',
+                        'issues': [{'kind': 'envelope_not_built', 'error': f'{type(error).__name__}: {str(error)[:200]}'}],
+                        'passages': {}})
+    records, unsent = [], []
+    for identifier in [s for s in studies if s in named]:
+        record = study_record(studies[identifier], keys, values)
+        problems = [e.json_path + ': ' + e.message[:200] for e in _validator('study').iter_errors(record)]
+        if problems:
+            unsent.append({'study_id': identifier, 'key': record['id'], 'errors': problems[:5]})
+        else:
+            records.append(record)
+    return out, records, unsent
 
 
 def null_applies(workspace) -> bool:
@@ -642,13 +667,13 @@ def read(view: Record, workspace, entries: list[Record], ledger: Record | None, 
     bias = assessments.review(answer, entries, ledger, last_entry)
     gaps = missing_results.review(answer, entries, last_entry)
     rated = certainty.read(shown, entries, ledger, last_entry)
-    claims, studies = build(answer, null_applies=null_applies(workspace), bias=bias, missing=gaps, certainty=rated,
+    claims, studies, unsent = build(answer, null_applies=null_applies(workspace), bias=bias, missing=gaps, certainty=rated,
                             decided=decided_envelopes(entries))
     known = {c['claim_id'] for c in claims}
     unattached = [{'claim_id': claim, 'entry_id': found['entry_id']} for claim, found in decided_envelopes(entries).items()
                   if claim not in known]
     return {'protocol': '1.4', 'edition': edition(answer, workspace), 'last_entry': last_entry, 'claims': claims,
-            'studies': studies, 'unattached': unattached,
+            'studies': studies, 'studies_not_sent': unsent, 'unattached': unattached,
             'counts': {'claims': len(claims), 'with_envelope': sum(c['envelope'] is not None for c in claims),
                        'with_issues': sum(bool(c['issues']) for c in claims),
                        'values': sum(c.get('anchors', {}).get('values', 0) for c in claims),

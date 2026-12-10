@@ -64,14 +64,13 @@ def built(graph, *, null_applies=True, decided=None, **views):
     base = {'protocol_outcomes': [{'id': 'O1', 'protocol_version': 'v1', 'name': 'H. pylori eradication', 'unit': None}],
             'claims': [claim(text='Eradication was 1.22 times as likely with the synbiotic.')],
             'study_results': [result()], 'studies': [study()], 'syntheses': []}
-    rows, studies = envelopes.build(dict(base, **graph), null_applies=null_applies,
+    rows, studies, unsent = envelopes.build(dict(base, **graph), null_applies=null_applies,
                                     bias=views.get('bias', {}), missing=views.get('missing', {}),
                                     certainty=views.get('certainty', {}), decided=decided or {})
     for row in rows:
         if row['envelope'] is not None:
             assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope']), row['envelope']
-    for record in studies:
-        assert Draft202012Validator(envelopes.definition('study')).is_valid(record), record
+    assert unsent == []
     return rows, studies
 
 
@@ -354,3 +353,28 @@ def test_a_value_type_the_result_cannot_give_is_listed():
     rows, _ = built({'claims': [claim(assertion=dict(ASSERTION, value_type='interval'))]})
     assert {'kind': 'value_type_not_in_result', 'value_type': 'interval', 'study_result_id': 'R1'} in rows[0]['issues']
     assert rows[0]['envelope']['assertion']['value']['low']['state'] == 'unknown'
+
+
+def test_a_claim_is_still_sent_when_its_envelope_cannot_be_built_or_is_not_valid(monkeypatch):
+    def broken(*args, **kwargs):
+        raise KeyError('estimate')
+    monkeypatch.setattr(envelopes, 'outcome', broken)
+    rows, _ = built({})
+    assert rows[0]['envelope'] is None and rows[0]['statement'] == 'Eradication was 1.22 times as likely with the synbiotic.'
+    assert rows[0]['issues'] == [{'kind': 'envelope_not_built', 'error': "KeyError: 'estimate'"}]
+    monkeypatch.setattr(envelopes, 'outcome', lambda *args: {'name': ''})
+    rows, _ = built({})
+    assert rows[0]['envelope'] is None and rows[0]['issues'][-1]['kind'] == 'envelope_not_valid'
+    assert rows[0]['reason'] == 'The envelope built for this claim does not meet the 1.4 schema, so none is sent.'
+
+
+def test_a_withdrawn_claim_is_listed_with_no_envelope():
+    rows, _ = built({'claims': [claim(corrected={'outcome': 'withdrawn'})]})
+    assert rows[0]['envelope'] is None and rows[0]['reason'] == 'The claim was withdrawn by a value correction.'
+
+
+def test_a_study_record_that_does_not_meet_the_schema_is_listed_not_dropped(monkeypatch):
+    monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values: {'id': keys[study['id']], 'identifiers': {}})
+    graph = {'protocol_outcomes': [], 'claims': [claim()], 'study_results': [result()], 'studies': [study()], 'syntheses': []}
+    _, studies, unsent = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})
+    assert studies == [] and unsent[0]['study_id'] == 'S1' and unsent[0]['key'] == 'doi:10.1000/x' and unsent[0]['errors']
