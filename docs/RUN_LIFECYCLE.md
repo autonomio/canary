@@ -62,7 +62,9 @@ saved audit checkpoint without repeating research. When the run reports
 verified result and unfinished bundle, **Finish saving verified results** uses
 the same action. It checks the original audit and compiled inputs, keeps the
 cancellation, and completes packaging without starting research or another audit.
-The export still requires a finished inventory and verifies its recorded sources.
+If the run summary was never saved, the worker requires the saved audit to match
+the immutable bound audit for the recorded round. The export still requires a
+finished inventory and verifies its recorded sources.
 
 Transient model capacity (`server_overloaded`) is the one native error a role waits out:
 the service pauses it with a bounded backoff, then resumes the same native session on the
