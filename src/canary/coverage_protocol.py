@@ -400,13 +400,13 @@ SCOPE_TEXTS = ("population", "setting", "time")
 SCOPE_LISTS = ("interventions", "comparators", "conditions")
 
 
-def _asserted_scope_schema():
+def _asserted_scope_schema() -> dict:
     text, texts = {"anyOf": [S, {"type": "null"}]}, {"anyOf": [SS, {"type": "null"}]}
     return {"anyOf": [obj({**{name: text for name in SCOPE_TEXTS}, **{name: texts for name in SCOPE_LISTS}}),
                       {"type": "null"}]}
 
 
-def _assertion_schema():
+def _assertion_schema() -> dict:
     return {"anyOf": [obj({"relation": {"anyOf": [enum(*RELATIONS), {"type": "null"}]},
                            "value_type": {"anyOf": [enum(*VALUE_TYPES), {"type": "null"}]},
                            "direction": {"anyOf": [enum(*DIRECTIONS), {"type": "null"}]},

@@ -1,11 +1,15 @@
 """Claim envelopes in Resolvent contribution protocol 1.4, built from what Canary recorded for each claim."""
 import json
 import re
+from collections.abc import Iterator
 from functools import lru_cache
 from importlib.resources import files
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS
+
+if TYPE_CHECKING:
+    from jsonschema import Draft202012Validator
 
 Record = dict[str, Any]
 DECIMAL = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?')
@@ -23,7 +27,7 @@ def resolvent_schema() -> Record:
 
 
 @lru_cache(maxsize=4)
-def _validator(name: str):
+def _validator(name: str) -> 'Draft202012Validator':
     from jsonschema import Draft202012Validator
     return Draft202012Validator(definition(name))
 
@@ -71,7 +75,7 @@ class Values:
     """How one run's fields without a value read: `null_applies` when the run records states, so null means the field
     does not apply; otherwise null means nothing was recorded and the field is left out."""
 
-    def __init__(self, null_applies: bool):
+    def __init__(self, null_applies: bool) -> None:
         self.null_applies = null_applies
 
     def text(self, field: Any) -> Any:
@@ -476,7 +480,7 @@ def passages(results: list[Record]) -> Record:
     return found
 
 
-def _numbers(node: Any, path: str = ''):
+def _numbers(node: Any, path: str = '') -> Iterator[tuple[str, Record]]:
     """Each 1.4 number in an envelope's assertion, with its path."""
     if isinstance(node, dict):
         if 'decimal' in node and isinstance(node.get('decimal'), str):
