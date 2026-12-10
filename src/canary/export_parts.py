@@ -29,9 +29,9 @@ def count(size, limit):
     return (size + capacity - 1) // capacity
 
 
-def manifest(body, size):
+def manifest(body, size, *, sha256=None):
     return {'format': MANIFEST_FORMAT, 'bytes': size['bytes'], 'limit_bytes': size['limit_bytes'],
-            'part_count': size['part_count'], 'sha256': hashlib.sha256(body).hexdigest()}
+            'part_count': size['part_count'], 'sha256': sha256 or hashlib.sha256(body).hexdigest()}
 
 
 def part(body, limit, number):

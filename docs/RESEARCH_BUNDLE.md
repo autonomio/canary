@@ -88,6 +88,10 @@ details show stored/expanded byte counts and the lossless saving, plus an expand
 download for compatibility. Manifest `encoding` fields are typed in OpenAPI.
 Old plain bundles remain readable; re-export can encode them without rewriting
 their stored files or checksums. Encoding is omitted when it would increase size.
+Very large verified research artifacts use the same numbered downloads with the
+original JSON values and a file checksum. Their retained JSON escapes non-ASCII
+characters to keep subsequent reads bounded. The dashboard still shows the
+complete answer and the bundle manifest reports the delivered byte count.
 
 Canary measures the compact export as UTF-8 JSON followed by one newline. At up
 to 10 MiB it returns the single file. Above 10 MiB, a verified export returns a

@@ -24,6 +24,9 @@ COMPRESSED = 'canary-bundle.json'
 COMPRESSION = 'xz'
 COMPRESSED_LIMIT = 256 * 1024 * 1024  # A bundle file is untrusted input: never inflate it beyond this.
 DECOMPRESSION_MEMORY = 128 * 1024 * 1024
+# Large verified artifacts already have lossless multipart transport. Decoding,
+# packing and reconstructing several copies offers no benefit to their delivery.
+REFERENCE_PACKING_LIMIT = 64 * 1024 * 1024
 
 
 class BundleEncoding(TypedDict):
@@ -63,6 +66,16 @@ class ReferenceEncoding(_ReferenceEncoding, total=False):
 
 def dumps(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+
+
+def json_bytes(value, *, ensure_ascii=False):
+    encoder = json.JSONEncoder(ensure_ascii=ensure_ascii, separators=(',', ':'))
+    for fragment in encoder.iterencode(value):
+        yield fragment.encode('utf-8')
+
+
+def serialized_size(value):
+    return sum(map(len, json_bytes(value)))
 
 
 def _key(value):
@@ -136,10 +149,19 @@ def _inflate(item, content):
     return text
 
 
+def prefer_multipart(value):
+    verification = value['method_metadata'].get('verification', {})
+    return bool(verification.get('version') == 1 or verification.get('study_accounting_issues')) and any(
+        item.get('name') in ARTIFACTS and isinstance(item.get('content'), str)
+        and len(item['content']) > REFERENCE_PACKING_LIMIT for item in value['result']['artifacts'])
+
+
 def encode(value):
     """Return a smaller contribution when possible; never change the input."""
     if header(value) is not None:
         expand(value)  # Re-export only a supported, reconstructible contribution.
+        return value
+    if prefer_multipart(value):
         return value
     result = copy.deepcopy(value)
     metadata = result['method_metadata']
@@ -230,11 +252,11 @@ def encode(value):
         metadata['canary_view'] = pack(view)
     # Resolvent checks this digest over the listed artifacts and view; compressed ones carry their own.
     metadata['canary_encoding'] = {'format': FORMAT, 'version': VERSION, 'values': values,
-        'artifacts': artifacts, 'view': has_view, 'expanded_bytes': len(dumps(value).encode('utf-8')),
+        'artifacts': artifacts, 'view': has_view, 'expanded_bytes': serialized_size(value),
         'sha256': _digest(_extensions(value, artifacts, has_view))}
     if compressed:
         metadata['canary_encoding']['compressed'] = compressed
-    if len(dumps(result).encode('utf-8')) >= metadata['canary_encoding']['expanded_bytes']:
+    if serialized_size(result) >= metadata['canary_encoding']['expanded_bytes']:
         return value
     if expand(result) != value:
         raise ValueError('Canary bundle encoding changed the original content')

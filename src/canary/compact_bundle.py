@@ -48,9 +48,12 @@ def payload(contribution):
 
 
 def manifest(workspace):
+    return _manifest(workspace, read(workspace))
+
+
+def _manifest(workspace, result):
     from .bundle_connectors import compact, contribution
     from .research_spec import verify_recorded
-    result = read(workspace)
     decoded = bundle_encoding.expand(result)
     value = json.loads(next(a['content'] for a in decoded['result']['artifacts']
                             if a['name'] == 'canary-bundle.json'))
@@ -66,9 +69,11 @@ def manifest(workspace):
     if encoding is not None:
         value['encoding'] = {'format': encoding['format'], 'version': encoding['version'],
                              'stored_bytes': (Path(workspace) / NAME).stat().st_size,
-                             'expanded_bytes': len(bundle_encoding.dumps(decoded).encode('utf-8'))}
+                             'expanded_bytes': bundle_encoding.serialized_size(decoded)}
     # Report the delivery size and part count after any repacking of the saved layout.
-    value['contribution'] = contribution(compact(result, decoded))
+    delivery = compact(result, decoded)
+    value['contribution'] = contribution(
+        delivery, size=value['artifacts'][0]['bytes'] if delivery is result else None)
     return value
 
 
@@ -142,7 +147,7 @@ def _sealed_inventory(workspace):
 
 
 def _retain(workspace):
-    from . import bundle_connectors, dashboard, evaluation_results, methods, review_history, runs
+    from . import bundle_connectors, dashboard, evaluation_results, methods, research_bundle, review_history, runs
     if exists(workspace):
         retained = manifest(workspace)
         if (workspace / '.run-reservation').is_file():
@@ -165,42 +170,57 @@ def _retain(workspace):
     if pending.get('round_limit'):
         raise ValueError('Corrections remain pending; frozen sources must remain available')
     inventory = _sealed_inventory(workspace)
-    run = json.loads((workspace / 'run.json').read_text())
-    view = dashboard.question_research_bundle(workspace, run)
     parsed = runs.parse_bundle(workspace)
     summary = dashboard.research_summary({'bundle': str(workspace)})
-    # Keep the existing, verified graph so the frontend does not reinterpret research.
-    saved = {key: copy.deepcopy(view.get(key)) for key in
+    kept = (json.dumps(evaluation_results.inputs(workspace), ensure_ascii=False) + '\n').encode()
+    run = json.loads((workspace / 'run.json').read_text())
+    view = dashboard.question_research_bundle(workspace, run)
+    appendix = methods.report(view, workspace, inventory)
+    # Copy only the references whose local paths are removed from the saved view.
+    saved = {key: view.get(key) for key in
              ('answer', 'run', 'peer_review', 'profile', 'usage', 'source_efficiency', 'startup_error')}
-    for reference in saved['answer'].get('references', []):
-        reference.get('paper', {}).get('extra', {}).pop('local_file', None)
-        for alias in reference.get('paper', {}).get('extra', {}).get('source_aliases', []):
-            alias.pop('local_file', None)
-        reference['source_retention'] = 'excerpts_only'
+    if 'references' in saved['answer']:
+        references = copy.deepcopy(saved['answer']['references'])
+        for reference in references:
+            reference.get('paper', {}).get('extra', {}).pop('local_file', None)
+            for alias in reference.get('paper', {}).get('extra', {}).get('source_aliases', []):
+                alias.pop('local_file', None)
+            reference['source_retention'] = 'excerpts_only'
+        saved['answer'] = dict(saved['answer'], references=references)
+    del view
     retention = {'mode': 'bundle_only', 'source_bytes_retained': False,
                  'verbatim_retained': True, 'limitation': LIMITATION}
-    kept = (json.dumps(evaluation_results.inputs(workspace), ensure_ascii=False) + '\n').encode()
     contribution['method_metadata'].update(retention=retention, canary_view=saved,
         canary_record=dict(parsed, log_files=[], retention=retention, research_summary=summary))
     contribution['result']['limitations'] = [line for line in contribution['result']['limitations']
         if not line.startswith('Preserve the accompanying neutral bundle archive')]
     contribution['result']['limitations'].append(LIMITATION)
     contribution = bundle_encoding.encode(contribution)
-    body = (bundle_encoding.dumps(contribution) + '\n').encode()
     temporary = workspace / (NAME + '.tmp')
+    digest = hashlib.sha256()
+    # An ASCII wire representation prevents an occasional supplementary character
+    # from widening the whole JSON input during a later read of a large file.
+    ascii_wire = bundle_encoding.prefer_multipart(contribution)
     with temporary.open('wb') as stream:
-        stream.write(body)
+        for chunk in bundle_encoding.json_bytes(contribution, ensure_ascii=ascii_wire):
+            stream.write(chunk)
+            digest.update(chunk)
+        stream.write(b'\n')
+        digest.update(b'\n')
         stream.flush()
         import os
         os.fsync(stream.fileno())
+    del saved
+    checksum = digest.hexdigest()
     (workspace / INPUTS_CHECKSUM).write_text(hashlib.sha256(kept).hexdigest() + '\n')
     _durable(workspace / INPUTS, kept).replace(workspace / INPUTS)
-    (workspace / CHECKSUM).write_text(hashlib.sha256(body).hexdigest() + '\n')
+    (workspace / CHECKSUM).write_text(checksum + '\n')
     temporary.replace(workspace / NAME)
     try:
-        retained = manifest(workspace)  # Verify inputs and reconstruction before release.
-        review_history.bind(workspace, retained['id'], (workspace / CHECKSUM).read_text().strip(),
-                            methods.report(view, workspace, inventory))
+        # Check the committed bytes against the exact data used to build the manifest.
+        verify_checksum(workspace, research_bundle.file_hash(workspace / NAME))
+        retained = _manifest(workspace, contribution)
+        review_history.bind(workspace, retained['id'], checksum, appendix)
     except Exception:
         # Leave the working bundle available for inspection and a corrected retry.
         for name in (NAME, CHECKSUM, INPUTS, INPUTS_CHECKSUM):
