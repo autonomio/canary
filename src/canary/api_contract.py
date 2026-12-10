@@ -723,6 +723,16 @@ def document():
     result['paths']['/api/runs/{key}/contribution-editions/{number}']['get']['responses']['422'] = {
         'description':'Edition above the file size Resolvent accepts; it is stored but not served whole',
         'content':{'application/json':{'schema':ref('ContributionTooLarge')}}}
+    for path, status, description in (
+        ('/api/runs/{key}/contribution-editions', '400', 'The run has no contribution'),
+        ('/api/runs/{key}/contribution-editions', '404', 'Unknown research bundle'),
+        ('/api/runs/{key}/contribution-editions', '500', 'The stored contribution editions could not be read'),
+        ('/api/runs/{key}/contribution-editions/{number}', '400', 'The run has no contribution'),
+        ('/api/runs/{key}/contribution-editions/{number}', '404', 'Unknown research bundle or contribution edition'),
+        ('/api/runs/{key}/contribution-editions/{number}', '500', 'The stored contribution editions could not be read'),
+    ):
+        result['paths'][path]['get']['responses'][status] = {
+            'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     op('archive','get','/api/runs/{key}/bundle/archive','Download a finished bundle with exact saved materials',params=[key],media='application/zip')
     op('artifact','get','/api/runs/{key}/bundle/artifacts/{artifact_path}','Download one hash-checked inventoried artifact',params=[key,('artifact_path','path',S,True)],media='application/octet-stream')
     op('export','get','/api/runs/{key}/exports/{connector}',
