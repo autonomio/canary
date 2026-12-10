@@ -40,11 +40,13 @@ def stored(db: sqlite3.Connection, numbers: list[int] | None = None) -> list[Rec
     count, first, latest = db.execute(f'SELECT COUNT(*), MIN(number), MAX(number) FROM {TABLE}').fetchone()
     if count and (first, latest) != (1, count):
         raise EditionRefused('A stored contribution edition has changed since it was recorded')
+    if not count:
+        return []
     query = f'SELECT number, last_entry, sha256, body FROM {TABLE}'
     if numbers is None:
         rows = db.execute(query + ' ORDER BY number').fetchall()
     else:
-        wanted = sorted({latest if n == -1 else n for n in numbers if latest is not None})
+        wanted = sorted({latest if n == -1 else n for n in numbers})
         rows = db.execute(query + f" WHERE number IN ({','.join('?' * len(wanted))}) ORDER BY number", wanted).fetchall()
     found = []
     for number, last_entry, sha256, body in rows:

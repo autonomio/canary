@@ -425,3 +425,10 @@ def test_serving_and_showing_an_edition_reads_only_the_editions_it_needs(tmp_pat
     assert len(hashed) == 1 and shown['contribution_edition']['number'] == 3
     with pytest.raises(KeyError):
         contribution_editions.body(tmp_path, 4)
+
+
+def test_an_empty_editions_table_reads_as_no_editions():
+    import sqlite3
+    db = sqlite3.connect(':memory:')
+    db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, sha256 TEXT, body BLOB)')
+    assert contribution_editions.stored(db) == [] and contribution_editions.stored(db, [1, -1]) == []
