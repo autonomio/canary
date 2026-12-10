@@ -44,6 +44,21 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None, ev
     return final,original
 
 
+def test_large_verified_research_artifact_keeps_unicode_without_widening(tmp_path, monkeypatch):
+    payload, _ = finish(tmp_path)
+    payload['fixture_context'] = ['Context with a supplementary character: \U0001f4d6']
+    engine.write(tmp_path/'payload.json', payload)
+    research_bundle.seal(tmp_path)
+    monkeypatch.setattr(bundle_connectors.bundle_encoding, 'REFERENCE_PACKING_LIMIT', 0)
+
+    report = bundle_connectors.resolvent(tmp_path)
+    artifact = next(item['content'] for item in report['result']['artifacts']
+                    if item['name'] == 'canary-research.json')
+    assert artifact.isascii()
+    assert json.loads(artifact) == payload
+    assert report['method_metadata']['verification']['version'] == 1
+
+
 def test_verified_projection_does_not_decode_an_unused_investigation(tmp_path, monkeypatch):
     final, _ = finish(tmp_path)
     load = coverage_export._load

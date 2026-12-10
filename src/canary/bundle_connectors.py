@@ -213,6 +213,9 @@ def resolvent(workspace, *, verified_artifacts=None):
         'Freshness, gaps, residue, evidence relations and audit scope are retained in the full research artifact and metadata.',
         'Preserve the accompanying neutral bundle archive for original materials; public source URLs alone do not preserve its bytes.']))
     limitations.append(UNCERTAINTY_POLICY)
+    # A supplementary character widens the entire nested JSON string. Preserve the decoded
+    # artifact using escapes when it is already large enough for multipart delivery.
+    ascii_research = verified and inventory['payload.json']['bytes'] > bundle_encoding.REFERENCE_PACKING_LIMIT
     result = {'schema_version': '1.0', 'id': 'RUN-' + bundle['id'].removeprefix('RB-'),
         'input_method': 'source_material', 'created_at': bundle['created_at'], 'researcher': 'Canary',
         'title': scope[:200], 'scope': scope, 'origin': {'mode': 'retrospective', 'coverage': 'partial',
@@ -221,7 +224,7 @@ def resolvent(workspace, *, verified_artifacts=None):
         'result': {'summary': summary or 'Saved Canary research bundle; inspect findings and recorded completion limits.',
             'acceptance_outcomes': [], 'limitations': limitations,
             'artifacts': [{'name': 'canary-bundle.json', 'content': json.dumps(bundle, ensure_ascii=False)},
-                          {'name': 'canary-research.json', 'content': json.dumps(payload, ensure_ascii=False)}]},
+                          {'name': 'canary-research.json', 'content': json.dumps(payload, ensure_ascii=ascii_research)}]},
         'sources': sources, 'evidence': evidence, 'claims': claims, 'connectors': [], 'questions': [],
         'handoff': {'summary': 'Normalize this source contribution through Resolvent admission. Preserve provenance and retained residue. '
                     'Explicitly accept, override or defer each assessed claim_metadata.uncertainty_review with a reason; '
