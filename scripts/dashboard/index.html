@@ -4898,7 +4898,10 @@
   function correctedHtml(mark) {
     if(!mark) return '';
     const old=mark.old, words={not_measured:'not measured',measured_not_reported:'measured but not reported',unclear:'unclear'};
-    const was=old==null ? 'not recorded' : typeof old!=='object' ? String(old) : old.state ? (words[old.state] || old.state) : old.kind ? old.kind.replaceAll('_',' ') : (old.value ?? 'not recorded');
+    const part=v=>v==null ? null : typeof v!=='object' ? String(v) : v.state ? (words[v.state] || v.state) : (v.value ?? null);
+    const precision=o=>{const kind=o.kind.replaceAll('_',' '), level=part(o.level), low=part(o.low), high=part(o.high);
+      return [level!=null ? `${level}% ${kind}` : kind, low!=null || high!=null ? `${low ?? '?'} to ${high ?? '?'}` : null, part(o.number), part(o.text)].filter(Boolean).join(' ');};
+    const was=old==null ? 'not recorded' : typeof old!=='object' ? String(old) : old.state ? (words[old.state] || old.state) : old.kind ? precision(old) : (old.value ?? 'not recorded');
     return `<p class="hint"><span class="badge">Corrected</span> was ${esc(was)}${mark.reason ? ` · ${esc(mark.reason)}` : ''}${mark.decided_by?.name ? ` · decided by ${esc(mark.decided_by.name)}` : ''}</p>`;
   }
   function fieldStateHtml(f,links) {

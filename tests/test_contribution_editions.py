@@ -217,6 +217,8 @@ assert.match(claimCorrectionHtml({corrected:{outcome:'revised',old_text:'Force r
 assert.match(claimCorrectionHtml({corrected:{outcome:'withdrawn'}}),/Withdrawn after the audit<\/span> by a value correction · left out of the contribution/);
 assert.match(summaryCorrectionHtml({text:'Force rose.',corrected:{old_text:'Force rose by 4.2 N.'}}),/Revised after the audit<\/span> by a value correction · not covered by the audit · was: Force rose by 4\.2 N\./);
 assert.equal(summaryCorrectionHtml({text:'x'}),'');
+assert.match(correctedHtml({old:{kind:'confidence_interval',level:{value:'95'},low:{value:'1.2'},high:{value:'3.4'}}}),/was 95% confidence interval 1\.2 to 3\.4</);
+assert.match(correctedHtml({old:{kind:'standard_deviation',number:{value:'2.1'}}}),/was standard deviation 2\.1</);
 assert.equal(synthesisIssueText({kind:'synthesis_uses_corrected_value',synthesis_id:'Y1',study_result_id:'SR1',edition:2}),'Synthesis Y1 uses result SR1, which a correction in contribution edition 2 changed; its figures use the earlier value.');
 ''')
 
