@@ -430,7 +430,19 @@ A study is the group of participants, specimens, experiments or datasets behind 
 reports. Registrations, interim reports and follow-ups of the same study are listed together.
 Each report shows whether its match to the study is confirmed, uncertain or disputed, with the
 basis and passages for that match. Subjects shared by separate studies are recorded in
-`shared_with` and leave the study identity unchanged.
+`shared_with` and leave the study identity unchanged. From 0.24.0 each link lists, for each outcome both studies
+report with shared subjects, how many subjects are shared and how many count in each study's result for that outcome,
+with null for a number the reports do not give. A shared count larger than either size is flagged as
+`shared_count_exceeds_size`, and two records of one pair that give different numbers for an outcome and the same kind of
+shared subject as `shared_counts_disagree`.
+
+From 0.24.0 each study lists its `registrations`: each registration number the reports give, with its registry, such
+as `nct` or `isrctn` (or `other` with the registry's name), and the passages that show it. Canary checks each number
+against its registry's format, such as NCT followed by eight digits, and flags one that does not fit as
+`registration_number_format`, keeping it as recorded; the export marks it with `number_fits`. A registration recorded
+for two studies is flagged as `registration_in_two_studies`: a listed registry's registration is its registry and number,
+and an `other` registration is also told apart by its registry name. Each exported report carries `identifiers`: its DOI,
+OpenAlex work ID and PubMed ID, filled from the reference metadata and null when unknown.
 
 Each study records its citation, design, setting, population, sample size, follow-up, funding,
 groups and the other variables named in the protocol. Each value cites passages from the
@@ -467,7 +479,21 @@ latest protocol version words it. Canary links that name to the outcome ID and t
 protocol version when it checks, records and exports the table; the saved investigation keeps the
 name. A name that matches no outcome, or more than one, is listed with the table. The result records the time point, effect measure,
 each group's value, standard deviation (for a continuous outcome) and denominator, the effect estimate and its
-precision as reported, and which group a larger value favours. A standard deviation the study gives only as a group's
+precision, and which group a larger value favours. Precision is typed by its kind: a confidence interval with its level
+and bounds, a standard deviation or standard error with its number, an interquartile range with its quartiles, a range
+with its minimum and maximum, or `other` with the precision exactly as reported, for a rarer form such as a coefficient of
+variation. An `other` always has its text, and Canary flags one without it as `other_precision_without_text`. A ± value
+whose kind the study does not say has the kind `not_reported` and keeps its number; Canary never treats it as a standard
+deviation, and a calculation that does records the assumption. A confidence interval always has its level, or the
+level's state when the study does not say it; one without either is flagged as `confidence_level_missing`. Each part is
+a value with its own passages, and results saved before 0.24.0 keep precision as one value as reported.
+
+From 0.24.0, a study characteristic, group description or size, planned variable or result value with no value has a
+state instead: `not_measured` when the study did not measure it, `measured_not_reported` when it was measured but the
+report does not give it, or `unclear`, each with its basis and any passages that show it. The export gives the state,
+basis and `paragraph_ids` in place of `value`, and a study that reports no precision gives the precision a state. Null
+means the field does not apply, such as a standard deviation for a binary outcome. Fields saved before 0.24.0 are null
+whenever no value was recorded, whatever the reason. A standard deviation the study gives only as a group's
 standard error or confidence interval is calculated from it and the group size, and Canary re-runs that calculation like
 any other. Where that protocol version defines a unit, Canary compares the
 result's unit with it, treating equivalent units such as N/mm² and MPa as the same, and lists a
@@ -531,7 +557,10 @@ explanation. A SWiM summary of effect estimates needs at least one result that r
 counting and combined p-values do not. A statistical synthesis records the rationale for its model,
 the software and version, the code run, one estimate and standard error per contributing result,
 each analysis with its estimate, 95% interval, Q, I² and τ², the direction of the combined effect,
-and any subgroup, meta-regression or sensitivity analyses with their results. Canary reruns
+and any subgroup, meta-regression or sensitivity analyses with their results. Each input and analysis figure is exact
+decimal text, so `0.10` stays `0.10` and is checked to two decimal places; syntheses saved before 0.24.0 keep plain
+numbers. A figure written any other way, such as `1e-3` or `+0.4`, is flagged as `figure_not_decimal`, and an analysis
+using it, as an input or as one of its own figures, is never marked reproduced: its status is `not_decimal`. Canary reruns
 inverse-variance fixed-effect and DerSimonian–Laird random-effects analyses from those inputs,
 using each study once, and flags a reported figure it cannot reproduce. Further reports of a study
 with the same values are left out and named; reports of one study with different values stop the
@@ -555,9 +584,9 @@ and each analysis with its estimate, 95% interval, Q, I² and τ². Canary keeps
 under its SHA-256 with the study table edition current at import, and reports three checks each
 time the run is read, so an import into a finished run is checked without rewriting its saved
 answer. Inputs match when each study is used once and each result's study, outcome, unit, time
-point, effect measure and estimate agree with the latest study table edition. The study table keeps
-precision as reported, which may be a standard deviation or interval, so standard errors are
-listed as unverified beside it and the input check reads unverified rather than matched. Imports
+point, effect measure and estimate agree with the latest study table edition. The study table's
+precision may be a standard deviation, interval or other form, so standard errors are
+listed as unverified beside it, with the precision in words and the input check reads unverified rather than matched. Imports
 are kept when a finished run is compacted, and compacted runs accept new imports. Each read checks
 that the stored file still has its SHA-256 and runs the checks on that file; a missing or changed
 file, or an import whose study table edition the run does not have, is flagged. Reported figures

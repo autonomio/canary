@@ -17,7 +17,7 @@ def study(**changes):
               'characteristics': {'design': field('R1-p1'), 'setting': None, 'population': field('R2-p1'),
                                   'sample_size': field('R1-p1'), 'follow_up': field('R2-p1'), 'funding': None},
               'groups': [{'id': 'G1', 'description': field('R1-p1'), 'sample_size': field('R1-p1')}],
-              'planned_variables': [{'name': 'Age', 'value': None}], 'shared_with': []}
+              'planned_variables': [{'name': 'Age', 'value': None}], 'shared_with': [], 'registrations': []}
     record.update(changes)
     return record
 
@@ -408,7 +408,8 @@ def test_calculated_values_are_re_run_and_mismatches_listed():
             outcome_result=dict(record['outcome_result'], groups=[], time_point=None, effect_measure=None, qualitative=None,
                                 availability={'status': 'reported', 'basis': 'Table 2.', 'passage_ids': ['R1-p1']},
                                 protocol_agreement={'time_point': 'same', 'effect_measure': 'same', 'explanation': ''},
-                                precision={'text': '0.1', 'passage_ids': ['R1-p1'], 'origin': 'reported', 'calculation': None},
+                                precision=precision('standard_error', number={'text': '0.1', 'passage_ids': ['R1-p1'],
+                                                                             'origin': 'reported', 'calculation': None}),
                                 larger_value_favours=None, estimate_basis='not_reported')))
         assert result_kinds([record]) == kinds_found
 
@@ -427,6 +428,11 @@ def test_a_calculation_canary_cannot_run_stays_pending():
     word = dict(calculated(), calculation=dict(calculated()['calculation'], inputs=[
         dict(calculated()['calculation']['inputs'][0], value='twelve')]))
     assert study_table.calculation_check(word)['reason'] == 'Input mean is not a plain number: twelve'
+    for value in ('nan', 'inf', '-inf', '1' + '0' * 400):
+        unbounded = dict(calculated(), calculation=dict(calculated()['calculation'], inputs=[
+            dict(calculated()['calculation']['inputs'][0], value=value)]))
+        assert study_table.calculation_check(unbounded) == {
+            'status': 'pending', 'computed': None, 'reason': f'Input mean is not a plain number: {value}'}
     for text in ('about 0.12', 'nan'):
         assert study_table.calculation_check(calculated(text))['status'] == 'pending'
     assert study_table.calculation_check(calculated('1.2e-1'))['status'] == 'reproduced'
@@ -635,4 +641,330 @@ assert.ok(html.indexOf('G1 value')<html.indexOf('G1 standard deviation') && html
 assert.doesNotMatch(html,/Estimate compares/);
 const paired=outcomeResultHtml(graph,{...graph.study_results[0],outcome_result:{...graph.study_results[0].outcome_result,estimate_basis:'within_participants'}});
 assert.match(paired,/<dt>Estimate compares<\/dt><dd><p>The same participants: paired, crossover or repeated measures<\/p><\/dd>/);
+''')
+
+
+def precision(kind, **parts):
+    return {'kind': kind, **{part: parts.get(part) for part in study_table.PRECISION_PARTS}}
+
+
+def test_precision_is_typed_by_its_kind_and_each_part_cites_its_passages():
+    from canary import coverage_protocol
+    shape = coverage_protocol.investigation_schema()['properties']['study_results']['items']['properties']['outcome_result'][
+        'anyOf'][0]['properties']['precision']['anyOf'][0]
+    assert shape['properties']['kind']['enum'] == ['confidence_interval', 'standard_deviation', 'standard_error',
+                                                   'interquartile_range', 'range', 'not_reported', 'other']
+    assert shape['required'] == ['kind', 'level', 'low', 'high', 'number', 'text']
+    assert 'Type the precision by its kind' in coverage_protocol.research_prompt('Q', 'tools')
+    interval = precision('confidence_interval', level=field('R1-p1') | {'text': '95'}, low=field('R1-p1') | {'text': '1.2'},
+                         high=field('R2-p1') | {'text': '3.4'})
+    record = result(outcome_result=dict(result()['outcome_result'], precision=interval))
+    assert result_kinds([record]) == [('undeclared_result_reference', 'precision high')]
+    assert study_table.describe_precision(interval) == '95% CI 1.2 to 3.4'
+    assert study_table.describe_precision(precision('standard_error', number=field('R1-p1') | {'text': '0.4'})) == 'SE 0.4'
+    assert study_table.describe_precision(precision('interquartile_range', low=field('R1-p1') | {'text': '2'})) == \
+        'IQR 2 to not recorded'
+    assert study_table.describe_precision(precision('other', text=field('R1-p1') | {'text': 'range 1 to 9'})) == 'range 1 to 9'
+    assert study_table.describe_precision(precision('standard_deviation')) is None
+    assert study_table.describe_precision(field('R1-p1') | {'text': '95% CI 1 to 2'}) == '95% CI 1 to 2'
+    exported = study_table.export_result(record)['outcome_result']['precision']
+    assert exported['kind'] == 'confidence_interval'
+    assert exported['low'] == {'value': '1.2', 'paragraph_ids': ['R1-p1']} and exported['number'] is None
+    assert study_table.describe_precision(exported) == '95% CI 1.2 to 3.4'
+
+
+def test_a_calculated_precision_part_is_re_run():
+    part = deviation('6.0')
+    record = result(outcome_result=dict(result()['outcome_result'], precision=precision('standard_deviation', number=part)))
+    assert result_kinds([record]) == []
+    part = deviation('7.5')
+    record = result(outcome_result=dict(result()['outcome_result'], precision=precision('standard_deviation', number=part)))
+    assert result_kinds([record]) == [('calculation_not_reproduced', 'precision number')]
+
+
+def test_a_study_table_edition_keeps_a_typed_precision_together():
+    from canary import study_editions
+    interval = precision('confidence_interval', level=field('R1-p1') | {'text': '95'}, low=field('R1-p1') | {'text': '1.2'},
+                         high=field('R1-p1') | {'text': '3.4'})
+    record = result(outcome_result=dict(result()['outcome_result'], precision=interval))
+    details = study_editions.contents({'study_results': [record]}, {})['results']['SR1']
+    assert details['precision']['kind'] == 'confidence_interval'
+    assert details['precision']['low']['text'] == '1.2' and details['precision']['text'] is None
+    assert not any(name.startswith('precision ') for name in details)
+    assert study_table.describe_precision(details['precision']) == '95% CI 1.2 to 3.4'
+    older = study_editions.contents({'study_results': [result(outcome_result=dict(
+        result()['outcome_result'], precision=field('R1-p1') | {'text': 'SD 4'}))]}, {})['results']['SR1']
+    assert older['precision']['text'] == 'SD 4'
+
+
+def test_the_dashboard_shows_a_typed_precision_part_by_part(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    interval = precision('confidence_interval', level=field('R1-p1') | {'text': '95'}, low=field('R1-p1') | {'text': '1.2'},
+                         high=field('R1-p1') | {'text': '3.4'})
+    typed = result(outcome_result=dict(result()['outcome_result'], precision=interval))
+    older = result(id='SR2', outcome_result=dict(result()['outcome_result'], precision=field('R1-p1') | {'text': 'SD 4'}))
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
+             'study_results': [dict(r, fields={}, **study_table.export_result(r)) for r in (typed, older)]}
+    run_dashboard(tmp_path, graph, r'''
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/<dt>Precision<\/dt><dd><p>Confidence interval<\/p><\/dd>/);
+assert.match(html,/<dt>Precision level \(%\)<\/dt><dd><p>95/);
+assert.match(html,/<dt>Precision lower bound<\/dt><dd><p>1\.2/);
+assert.match(html,/<dt>Precision upper bound<\/dt><dd><p>3\.4/);
+assert.doesNotMatch(html,/Precision value|Precision as reported/);
+assert.match(outcomeResultHtml(graph,graph.study_results[1]),/<dt>Precision<\/dt><dd><p>SD 4/);
+''')
+
+
+def test_a_range_is_typed_by_its_minimum_and_maximum():
+    from canary import coverage_protocol
+    assert 'a range with its minimum as low and maximum as high' in coverage_protocol.research_prompt('Q', 'tools')
+    spread = precision('range', low=field('R1-p1') | {'text': '1'}, high=field('R1-p1') | {'text': '9'})
+    record = result(outcome_result=dict(result()['outcome_result'], precision=spread))
+    assert result_kinds([record]) == []
+    assert study_table.describe_precision(spread) == 'range 1 to 9'
+    assert study_table.describe_precision(study_table.export_result(record)['outcome_result']['precision']) == 'range 1 to 9'
+
+
+def test_the_dashboard_shows_a_range_s_minimum_and_maximum(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    spread = precision('range', low=field('R1-p1') | {'text': '1'}, high=field('R1-p1') | {'text': '9'})
+    record = result(outcome_result=dict(result()['outcome_result'], precision=spread))
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
+             'study_results': [dict(record, fields={}, **study_table.export_result(record))]}
+    run_dashboard(tmp_path, graph, r'''
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/<dt>Precision<\/dt><dd><p>Range<\/p><\/dd><dt>Precision minimum<\/dt><dd><p>1/);
+assert.match(html,/<dt>Precision maximum<\/dt><dd><p>9/);
+''')
+
+
+def test_an_other_precision_without_its_text_is_flagged_and_no_precision_is_left_empty():
+    from canary import coverage_protocol
+    assert 'other always has its text' in coverage_protocol.research_prompt('Q', 'tools')
+    empty = result(outcome_result=dict(result()['outcome_result'], precision=precision('other', text=field('R1-p1') | {'text': ' '})))
+    missing = result(outcome_result=dict(result()['outcome_result'], precision=precision('other')))
+    written = result(outcome_result=dict(result()['outcome_result'],
+                                         precision=precision('other', text=field('R1-p1') | {'text': 'CV 12%'})))
+    absent = result(outcome_result=dict(result()['outcome_result'], precision=None))
+    assert 'other_precision_without_text' in [k for k, _ in result_kinds([empty])]
+    assert 'other_precision_without_text' in [k for k, _ in result_kinds([missing])]
+    assert 'other_precision_without_text' not in [k for k, _ in result_kinds([written])]
+    assert 'other_precision_without_text' not in [k for k, _ in result_kinds([absent])]
+
+
+def state(name, *passage_ids):
+    return {'state': name, 'basis': 'The report says so.', 'passage_ids': list(passage_ids)}
+
+
+def test_each_study_field_and_result_value_may_give_its_state_instead_of_a_value():
+    from canary import coverage_protocol
+    prompt = coverage_protocol.research_prompt('Q', 'tools')
+    assert 'not_measured when the study did not measure it, measured_not_reported' in prompt
+    assert 'Use null only for a field that does not apply' in prompt
+    schema = coverage_protocol.investigation_schema()
+    studies = schema['properties']['studies']['items']['properties']
+    shapes = [studies['characteristics']['properties']['funding'], studies['groups']['items']['properties']['sample_size'],
+              studies['planned_variables']['items']['properties']['value']]
+    outcome = schema['properties']['study_results']['items']['properties']['outcome_result']['anyOf'][0]['properties']
+    shapes += [outcome['estimate'], outcome['precision'], outcome['time_point'],
+               outcome['groups']['items']['properties']['denominator']]
+    for shape in shapes:
+        assert any(set(option.get('properties', {})) == {'state', 'basis', 'passage_ids'} for option in shape['anyOf'])
+    record = study(characteristics=dict(study()['characteristics'], setting=state('not_measured'),
+                                        funding=state('measured_not_reported', 'R1-p1')),
+                   groups=[{'id': 'G1', 'description': field('R1-p1'), 'sample_size': state('unclear')}],
+                   planned_variables=[{'name': 'Age', 'value': state('measured_not_reported')}])
+    assert [k for k in kinds([record]) if k[0] == 'lacks_study_passage'] == []
+    assert [k for k in kinds([study(characteristics=dict(study()['characteristics'], funding=state('unclear', 'R9-p1')))])
+            if k[0] == 'missing_study_passage'] == [('missing_study_passage', 'funding')]
+    exported = study_table.export([record])[0]
+    assert exported['characteristics']['setting'] == {'state': 'not_measured', 'basis': 'The report says so.', 'paragraph_ids': []}
+    assert exported['characteristics']['funding']['paragraph_ids'] == ['R1-p1']
+    assert exported['groups'][0]['sample_size']['state'] == 'unclear'
+    assert exported['planned_variables'][0]['value']['state'] == 'measured_not_reported'
+    stated = result(outcome_result=dict(result()['outcome_result'], estimate=state('measured_not_reported'),
+                                        precision=state('measured_not_reported')))
+    assert [k for k in result_kinds([stated]) if k[0] in ('lacks_result_passage', 'calculation_missing')] == []
+    out = study_table.export_result(stated)['outcome_result']
+    assert out['estimate'] == {'state': 'measured_not_reported', 'basis': 'The report says so.', 'paragraph_ids': []}
+    assert study_table.describe_precision(out['precision']) == 'precision measured but not reported'
+
+
+def test_a_plus_or_minus_value_of_unstated_kind_keeps_its_number_and_is_never_a_standard_deviation():
+    from canary import coverage_protocol
+    assert 'never treated as a standard deviation unless a calculation records that assumption' in \
+        coverage_protocol.research_prompt('Q', 'tools')
+    spread = precision('not_reported', number=field('R1-p1') | {'text': '2.1'})
+    record = result(outcome_result=dict(result()['outcome_result'], precision=spread))
+    assert result_kinds([record]) == []
+    assert study_table.describe_precision(spread) == '± 2.1 (kind not reported)'
+
+
+def test_a_confidence_interval_gives_its_level_or_the_level_s_state():
+    bounds = {'low': field('R1-p1') | {'text': '1'}, 'high': field('R1-p1') | {'text': '3'}}
+    unstated = precision('confidence_interval', level=state('measured_not_reported'), **bounds)
+    missing = precision('confidence_interval', **bounds)
+    flagged = lambda p: [k for k, _ in result_kinds([result(outcome_result=dict(result()['outcome_result'], precision=p))])]
+    assert 'confidence_level_missing' not in flagged(unstated)
+    assert 'confidence_level_missing' in flagged(missing)
+    assert study_table.describe_precision(unstated) == 'CI (level measured but not reported) 1 to 3'
+
+
+def test_the_dashboard_shows_a_field_s_state_with_its_basis(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    record = study(characteristics=dict(study()['characteristics'], funding=state('measured_not_reported', 'R1-p1')))
+    stated = result(outcome_result=dict(result()['outcome_result'], estimate=state('not_measured'),
+                                        precision=precision('not_reported', number=field('R1-p1') | {'text': '2.1'})))
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
+             'studies': study_table.export([record]),
+             'study_results': [dict(stated, fields={}, **study_table.export_result(stated))]}
+    run_dashboard(tmp_path, graph, r'''
+const table=studyTableHtml(graph);
+assert.match(table,/<dt>Funding<\/dt><dd><p class="muted">Measured but not reported<\/p><p class="hint">The report says so\.<\/p><div class="source-actions">/);
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/<dt>Effect estimate<\/dt><dd><p class="muted">Not measured<\/p><p class="hint">The report says so\.<\/p><\/dd>/);
+assert.match(html,/<dt>Precision<\/dt><dd><p>Kind not reported<\/p><\/dd><dt>Precision value \(±\)<\/dt><dd><p>2\.1/);
+assert.equal(studyIssueText({kind:'confidence_level_missing',study_result_id:'SR1'}),'Result SR1 records a confidence interval without its level or a state saying the level is not reported.');
+''')
+
+
+def registration(registry, number, *passage_ids, name=None):
+    return {'registry': registry, 'registry_name': name, 'number': number, 'passage_ids': list(passage_ids or ['R1-p1'])}
+
+
+def test_each_registration_is_recorded_with_its_registry_and_checked_against_its_format():
+    from canary import coverage_protocol
+    prompt = coverage_protocol.research_prompt('Q', 'tools')
+    assert "check the number against its registry's format before recording it" in prompt
+    assert 'Canary adds them to each report from its reference metadata' in prompt
+    shape = coverage_protocol.investigation_schema()['properties']['studies']['items']['properties']['registrations']
+    assert set(shape['items']['properties']) == {'registry', 'registry_name', 'number', 'passage_ids'}
+    good = [registration('nct', 'NCT01234567'), registration('isrctn', 'ISRCTN12345678'),
+            registration('euctr', '2004-123456-12'), registration('ctri', 'CTRI/2020/05/012345'),
+            registration('prospero', 'CRD42020123456'), registration('prospero', 'CRD420251164534'),
+            registration('irct', 'IRCT20160118026100N1'), registration('irct', 'IRCT138711051556N1'),
+            registration('ctri', 'CTRI/2009/091/000530'), registration('chictr', 'ChiCTR2000031234'),
+            registration('chictr', 'ChiCTR-TRC-14004123'), registration('other', 'ABC-1', name='Local registry')]
+    assert [k for k in kinds([study(registrations=good)]) if k[0] in
+            ('registration_number_format', 'registry_not_named', 'lacks_study_passage')] == []
+    bad = [registration('nct', 'NCT0123456'), registration('nct', 'nct01234567'), registration('isrctn', 'NCT01234567'),
+           registration('other', 'ABC-1')]
+    found = study_table.issues([study(registrations=bad)], references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)
+    assert [(i['kind'], i['number']) for i in found if i['kind'] in ('registration_number_format', 'registry_not_named')] == [
+        ('registration_number_format', 'NCT0123456'), ('registration_number_format', 'nct01234567'),
+        ('registration_number_format', 'NCT01234567'), ('registry_not_named', 'ABC-1')]
+    unissued = [('irct', 'IRCT1N1'), ('ctri', 'CTRI/2020/100/012345'), ('ctri', 'CTRI/2020/13/012345'),
+                ('chictr', 'ChiCTR123456789'), ('prospero', 'CRD4202511645341')]
+    assert [study_table.registration_number_fits(r, n) for r, n in unissued] == [False] * len(unissued)
+    exported = study_table.export([study(registrations=bad[:1] + good[:1])])[0]['registrations']
+    assert [(r['number'], r['number_fits'], r['paragraph_ids']) for r in exported] == [
+        ('NCT0123456', False, ['R1-p1']), ('NCT01234567', True, ['R1-p1'])]
+
+
+def test_a_registration_recorded_for_two_studies_is_flagged():
+    shared = registration('nct', 'NCT01234567')
+    second = study(id='S2', reports=study()['reports'][:1], registrations=[shared])
+    found = study_table.issues([study(registrations=[shared]), second], references=REFERENCES, passages=PASSAGES,
+                               reviews=REVIEWS, plan=PLAN)
+    assert [i for i in found if i['kind'] == 'registration_in_two_studies'] == [
+        {'kind': 'registration_in_two_studies', 'registry': 'nct', 'number': 'NCT01234567', 'study_ids': ['S1', 'S2']}]
+    named = dict(shared, registry_name='ClinicalTrials.gov')
+    found = study_table.issues([study(registrations=[shared]), dict(second, registrations=[named])], references=REFERENCES,
+                               passages=PASSAGES, reviews=REVIEWS, plan=PLAN)
+    assert [i['study_ids'] for i in found if i['kind'] == 'registration_in_two_studies'] == [['S1', 'S2']]
+    local, other = registration('other', 'ABC-1', name='Local registry'), registration('other', 'ABC-1', name='Other registry')
+    found = study_table.issues([study(registrations=[local]), dict(second, registrations=[other])], references=REFERENCES,
+                               passages=PASSAGES, reviews=REVIEWS, plan=PLAN)
+    assert [i for i in found if i['kind'] == 'registration_in_two_studies'] == []
+
+
+def test_each_report_gets_its_doi_openalex_and_pubmed_ids_from_reference_metadata():
+    references = {'R1': {'doi': 'https://doi.org/10.1000/ABC', 'openalex_id': 'https://openalex.org/W123',
+                         'paper_metadata': {'provider_id': 'https://openalex.org/W123',
+                                            'attributes': {'ids': {'pmid': 'https://pubmed.ncbi.nlm.nih.gov/31043290'}}}},
+                  'R2': {'paper_metadata': {'attributes': {'ids': {'pmid': 'not a number'}}}}}
+    reports = study_table.export([study()], references)[0]['reports']
+    assert [r['identifiers'] for r in reports] == [{'doi': '10.1000/abc', 'openalex': 'W123', 'pmid': '31043290'},
+                                                   {'doi': None, 'openalex': None, 'pmid': None}]
+    assert study_table.report_identifiers(None) == {'doi': None, 'openalex': None, 'pmid': None}
+
+
+def test_the_dashboard_shows_registrations_and_report_identifiers(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    references = {'R1': {'doi': '10.1000/abc', 'openalex_id': 'W123'}}
+    record = study(reports=study()['reports'][:1], registrations=[registration('nct', 'NCT0123456')])
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'binding_issues': [],
+             'studies': study_table.export([record], references), 'study_summary': study_table.summary([record])}
+    run_dashboard(tmp_path, graph, r'''
+const html=studyTableHtml(graph);
+assert.match(html,/<p class="hint"><a href="https:\/\/doi.org\/10.1000\/abc" target="_blank" rel="noopener">DOI 10.1000\/abc<\/a> · <a href="https:\/\/openalex.org\/W123" target="_blank" rel="noopener">OpenAlex W123<\/a><\/p>/);
+assert.match(html,/<dt>Registrations<\/dt><dd><p>NCT0123456 <span class="hint">ClinicalTrials.gov<\/span> <span role="alert">does not fit the registry's format<\/span><\/p>/);
+assert.equal(studyIssueText({kind:'registration_number_format',study_id:'S1',registry:'nct',number:'NCT0123456'}),'Study S1 records a NCT registration “NCT0123456” that does not fit its registry\'s format.');
+assert.equal(studyIssueText({kind:'registration_in_two_studies',registry:'nct',number:'NCT01234567',study_ids:['S1','S2']}),'Registration NCT01234567 (nct) is recorded for studies S1, S2; they may be one study.');
+''')
+
+
+def test_registration_passages_are_kept_with_the_study_table():
+    record = study(registrations=[registration('nct', 'NCT01234567', 'R3-p1')])
+    assert 'R3-p1' in set(study_table.passage_ids([record]))
+
+
+def sharing(other, *outcomes, passage='R1-p1'):
+    return {'study_id': other, 'shares': 'participants', 'status': 'confirmed', 'basis': 'Same cohort.',
+            'passage_ids': [passage], 'outcomes': [dict(zip(('outcome', 'shared', 'size', 'other_size'), o),
+                                                        basis='Table 2.', passage_ids=[passage]) for o in outcomes]}
+
+
+def pair(first, second):
+    return [study(shared_with=[first]), study(id='S2', reports=study()['reports'][:1], shared_with=[second] if second else [])]
+
+
+def shared_kinds(studies):
+    return [(i['kind'], i.get('outcome')) for i in study_table.issues(studies, references=REFERENCES, passages=PASSAGES,
+                                                                      reviews=REVIEWS, plan=PLAN)
+            if i['kind'] in ('duplicate_shared_outcome', 'shared_count_exceeds_size', 'shared_counts_disagree',
+                             'lacks_study_passage')]
+
+
+def test_each_shared_link_gives_the_shared_count_and_both_sizes_for_each_outcome():
+    from canary import coverage_protocol
+    assert 'how many subjects count in both studies\' results for it (shared)' in coverage_protocol.research_prompt('Q', 'tools')
+    shape = coverage_protocol.investigation_schema()['properties']['studies']['items']['properties']['shared_with']
+    assert set(shape['items']['properties']['outcomes']['items']['properties']) == {
+        'outcome', 'shared', 'size', 'other_size', 'basis', 'passage_ids'}
+    agreed = pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 12, 30, 40)))
+    assert shared_kinds(agreed) == []
+    assert shared_kinds(pair(sharing('S2', ('Pain', None, 40, None)), None)) == []
+    assert 'R1-p1' in set(study_table.passage_ids(agreed))
+
+
+def test_shared_counts_that_cannot_hold_or_disagree_are_flagged():
+    assert shared_kinds(pair(sharing('S2', ('Pain', 45, 40, 50)), None)) == [('shared_count_exceeds_size', 'Pain')]
+    assert shared_kinds(pair(sharing('S2', ('Pain', 12, 40, 30), ('Pain', 12, 40, 30)), None)) == [
+        ('duplicate_shared_outcome', 'Pain')]
+    assert shared_kinds(pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 10, 30, 40)))) == [
+        ('shared_counts_disagree', 'Pain')]
+    specimens = dict(sharing('S2', ('Pain', 2, 10, 8)), shares='specimens')
+    both = pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 12, 30, 40)))
+    both[0]['shared_with'].append(specimens)
+    assert shared_kinds(both) == []
+    both[1]['shared_with'][0]['outcomes'][0]['shared'] = 10
+    assert [(i['shares'], i['outcome']) for i in study_table.issues(both, references=REFERENCES, passages=PASSAGES,
+                                                                    reviews=REVIEWS, plan=PLAN)
+            if i['kind'] == 'shared_counts_disagree'] == [('participants', 'Pain')]
+    unsourced = sharing('S2', ('Pain', 12, 40, 30))
+    unsourced['outcomes'][0]['passage_ids'] = []
+    assert shared_kinds(pair(unsourced, None)) == [('lacks_study_passage', None)]
+
+
+def test_the_dashboard_shows_shared_counts_and_sizes(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    studies = pair(sharing('S2', ('Pain', 12, 40, None)), None)
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'binding_issues': [],
+             'studies': study_table.export(studies), 'study_summary': study_table.summary(studies)}
+    run_dashboard(tmp_path, graph, r'''
+const html=studyTableHtml(graph);
+assert.match(html,/<p>Pain: 12 shared · 40 in S1 · not reported in S2<\/p><p class="hint">Table 2\.<\/p>/);
+assert.equal(studyIssueText({kind:'shared_count_exceeds_size',study_id:'S1',shared_study_id:'S2',outcome:'Pain',shared:45,size:40,other_size:50}),'Study S1 shares 45 subjects with study S2 for Pain, more than its own 40.');
 ''')

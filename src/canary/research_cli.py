@@ -31,6 +31,30 @@ def run(args, port):
 
 def fetch_bundle(args, port):
     from urllib.parse import quote
+    if getattr(args, 'editions', False) or getattr(args, 'edition', None) is not None:
+        if args.connector or args.round is not None or args.phase is not None or args.part is not None or \
+                (args.editions and args.edition is not None):
+            print('--editions and --edition N take no other bundle option', file=sys.stderr)
+            return 1
+        suffix = '/contribution-editions' + ('' if args.edition is None else f'/{args.edition}')
+        try:
+            with httpx.Client(base_url=endpoint(port), timeout=30, trust_env=False) as client:
+                response = client.get('/api/runs/' + quote(args.key, safe='') + suffix)
+            if response.is_error:
+                print(response.json().get('error', f'HTTP {response.status_code}'), file=sys.stderr)
+                return 1
+            if args.edition is None:
+                print(json.dumps(response.json(), ensure_ascii=False, indent=2))
+            else:
+                stream = getattr(sys.stdout, 'buffer', None)
+                if stream is None:
+                    sys.stdout.write(response.content.decode('utf-8'))
+                else:
+                    stream.write(response.content)
+            return 0
+        except (httpx.HTTPError, ValueError):
+            print('Cannot read the contribution editions from the API.', file=sys.stderr)
+            return 1
     suffix = '/exports/' + args.connector if args.connector else '/bundle'
     if args.round is not None or args.phase is not None:
         if args.round is None or args.round < 0 or args.phase is None or args.connector:

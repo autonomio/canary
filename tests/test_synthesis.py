@@ -95,14 +95,23 @@ def statistical(**changes):
                             statistics=statistics)
 
 
+def as_text(record):
+    """A synthesis with each statistic written as exact decimal text, as a session records it."""
+    def text(entry):
+        return {k: str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v for k, v in entry.items()}
+    statistics = record['statistics']
+    return dict(record, statistics=dict(statistics, inputs=[text(e) for e in statistics['inputs']],
+                                        analyses=[text(a) for a in statistics['analyses']]))
+
+
 def test_canary_reproduces_the_fixed_and_random_effects_reference_analysis():
     fixed, random = (meta_analysis.pool([(2, 1), (4, 1)], model) for model in meta_analysis.MODELS[:2])
     assert {k: round(v, 2) for k, v in fixed.items()} == {'estimate': 3.0, 'lower': 1.61, 'upper': 4.39, 'q': 2.0, 'i2': 50.0, 'tau2': 1.0}
     assert {k: round(v, 2) for k, v in random.items()} == {'estimate': 3.0, 'lower': 1.04, 'upper': 4.96, 'q': 2.0, 'i2': 50.0, 'tau2': 1.0}
     assert meta_analysis.pool([(2, 1)], 'other') is None
     shape = coverage_protocol.investigation_schema()['properties']['syntheses']['items']
-    jsonschema.Draft202012Validator(shape).validate(statistical())
-    assert kinds([statistical()]) == []
+    jsonschema.Draft202012Validator(shape).validate(as_text(statistical()))
+    assert kinds([statistical()]) == [] and kinds([as_text(statistical())]) == []
     exported, = synthesis.export([statistical()], RESULTS)
     assert [(c['model'], c['status'], c['study_result_ids']) for c in exported['reproduction']] == [
         ('inverse_variance_fixed', 'reproduced', ['SR1', 'SR2']), ('dersimonian_laird_random', 'reproduced', ['SR1', 'SR2'])]
@@ -380,3 +389,97 @@ def test_only_an_estimate_comparing_independent_groups_is_checked_against_them()
     del older['outcome_result']['estimate_basis']
     from canary import effect_sizes
     assert effect_sizes.differences('md', {'estimate': 9.0, 'standard_error': 9.0}, older) == []
+
+
+def test_synthesis_statistics_are_exact_decimal_text_checked_at_their_written_places():
+    shape = coverage_protocol.investigation_schema()['properties']['syntheses']['items']['properties']['statistics']['anyOf'][0]
+    assert shape['properties']['inputs']['items']['properties']['estimate'] == {'type': 'string'}
+    assert shape['properties']['analyses']['items']['properties']['tau2'] == {'anyOf': [{'type': 'string'}, {'type': 'null'}]}
+    assert 'exact decimal text' in coverage_protocol.research_prompt('Q', 'tools')
+    assert [meta_analysis.figure(v) for v in ('0.10', '-1.25', '3', 2, 1.5)] == [0.1, -1.25, 3.0, 2.0, 1.5]
+    assert [meta_analysis.figure(v) for v in ('1e-3', '+0.4', '.5', '01', '0.1\n', ' 2', 'NaN', True, float('inf'))] == [None] * 9
+    assert meta_analysis.tolerance('0.10') < meta_analysis.tolerance(0.1)
+    exported, = synthesis.export([as_text(statistical())], RESULTS)
+    assert exported['statistics']['analyses'][0]['estimate'] == '3.0'
+    assert [c['status'] for c in exported['reproduction']] == ['reproduced', 'reproduced']
+    tighter = as_text(statistical())
+    tighter['statistics']['analyses'][0]['lower'] = '1.60'
+    assert [c['differences'] for c in synthesis.export([tighter], RESULTS)[0]['reproduction']][0] == [
+        {'field': 'lower', 'recorded': '1.60', 'recomputed': 1.6141}]
+    looser = as_text(statistical())
+    looser['statistics']['analyses'][0]['lower'] = '1.6'
+    assert synthesis.export([looser], RESULTS)[0]['reproduction'][0]['status'] == 'reproduced'
+
+
+def test_the_dashboard_shows_text_statistics_exactly_as_written(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    pooled = as_text(statistical())
+    pooled['statistics']['inputs'][0]['standard_error'] = '1.00'
+    pooled['statistics']['analyses'][0]['lower'] = '1.614'
+    graph = {'syntheses': synthesis.export([pooled], RESULTS), 'claims': [{'id': 'C1'}], 'binding_issues': []}
+    run_dashboard(tmp_path, graph, r'''
+const html=synthesesHtml(graph);
+assert.match(html,/Inverse-variance fixed effect · primary: 3\.0 \[1\.614, 4\.39\] · Q 2\.0 · I² 50\.0% · τ² —<\/p>/);
+assert.match(html,/<dt>Inputs<\/dt><dd><p>SR1 · 2 \(SE 1\.00\)<\/p>/);
+''')
+
+
+def figure_issues(record):
+    return [{k: i[k] for k in ('field', 'recorded', 'model', 'study_result_id') if k in i}
+            for i in synthesis.issues([record], RESULTS, CLAIMS, VERSIONS) if i['kind'] == 'figure_not_decimal']
+
+
+def test_an_analysis_estimate_not_written_as_a_plain_decimal_is_flagged_and_never_reproduced():
+    record = as_text(statistical())
+    record['statistics']['analyses'][0]['estimate'] = '3e0'
+    check = synthesis.export([record], RESULTS)[0]['reproduction'][0]
+    assert (check['status'], check['not_decimal'], check['differences']) == ('not_decimal', ['estimate'], [])
+    assert figure_issues(record) == [{'field': 'estimate', 'recorded': '3e0', 'model': 'inverse_variance_fixed'}]
+
+
+def test_a_tau2_not_written_as_a_plain_decimal_is_flagged_not_reported_missing():
+    record = as_text(statistical())
+    record['statistics']['analyses'][1]['tau2'] = '1e-4'
+    check = synthesis.export([record], RESULTS)[0]['reproduction'][1]
+    assert (check['status'], check['unreported'], check['not_decimal']) == ('not_decimal', [], ['tau2'])
+    assert figure_issues(record) == [{'field': 'tau2', 'recorded': '1e-4', 'model': 'dersimonian_laird_random'}]
+    assert ('analysis_missing_variation', None) not in kinds([record])
+
+
+def test_an_input_not_written_as_a_plain_decimal_is_flagged_and_no_analysis_is_reproduced():
+    record = as_text(statistical(inputs=[{'study_result_id': 'SR1', 'estimate': 2, 'standard_error': 1},
+                                         {'study_result_id': 'SR2', 'estimate': 4, 'standard_error': 1},
+                                         {'study_result_id': 'SR3', 'estimate': 3, 'standard_error': 1}]))
+    record['study_result_ids'] = ['SR1', 'SR2', 'SR3']
+    results = RESULTS + [result(id='SR3', study_id='S3')]
+    record['statistics']['inputs'][2]['standard_error'] = '1e0'
+    checks = synthesis.export([record], results)[0]['reproduction']
+    assert [(c['status'], c['not_decimal']) for c in checks] == [('not_decimal', ['SR3']), ('not_decimal', ['SR3'])]
+    assert checks[0]['excluded'] == [{'study_result_id': 'SR3', 'reason': 'not_decimal'}]
+    issues = synthesis.issues([record], results, CLAIMS, VERSIONS)
+    assert [i['study_result_id'] for i in issues if i['kind'] == 'figure_not_decimal'] == ['SR3']
+    assert not [i for i in issues if i['kind'] == 'invalid_statistics_input']
+
+
+def test_the_dashboard_says_why_an_analysis_with_a_figure_not_written_as_a_decimal_is_not_reproduced(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    record = as_text(statistical())
+    record['statistics']['analyses'][1]['tau2'] = '1e-4'
+    graph = {'syntheses': synthesis.export([record], RESULTS), 'claims': [{'id': 'C1'}], 'binding_issues': []}
+    run_dashboard(tmp_path, graph, r'''
+const html=synthesesHtml(graph);
+assert.match(html,/τ² 1e-4<\/p><p class="hint">Not reproduced: a figure is not plain decimal text · /);
+assert.equal(synthesisIssueText({kind:'figure_not_decimal',synthesis_id:'Y1',model:'dersimonian_laird_random',field:'tau2',recorded:'1e-4'}),'Synthesis Y1 writes τ² of the random-effects analysis as “1e-4”, which is not plain decimal text; Canary cannot check it.');
+assert.equal(synthesisIssueText({kind:'figure_not_decimal',synthesis_id:'Y1',study_result_id:'SR3',field:'standard_error',recorded:'1e0'}),'Synthesis Y1 writes the standard error for result SR3 as “1e0”, which is not plain decimal text; Canary cannot check it.');
+''')
+
+
+def test_a_decimal_too_large_to_be_a_finite_number_is_not_usable():
+    from canary import meta_analysis
+    huge = '1' + '0' * 400
+    assert meta_analysis.figure(huge) is None and not meta_analysis.usable(huge)
+    assert meta_analysis.figure('-' + huge) is None and meta_analysis.figure('0.10') == 0.1
+    record = as_text(statistical())
+    record['statistics']['analyses'][0]['estimate'] = huge
+    check = synthesis.export([record], RESULTS)[0]['reproduction'][0]
+    assert (check['status'], check['not_decimal']) == ('not_decimal', ['estimate'])

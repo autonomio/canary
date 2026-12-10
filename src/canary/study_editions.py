@@ -6,7 +6,8 @@ from pathlib import Path
 
 from .coverage_runtime import now, read, write
 from .research_spec import digest
-from .study_table import CHARACTERISTICS, _rows, _values, document_versions, value_documents
+from .study_table import (CHARACTERISTICS, PRECISION_PARTS, _rows, _values, document_versions, field_state, typed_precision,
+                          value_documents)
 
 FILE = 'study-table-editions.json'
 
@@ -18,6 +19,8 @@ def _cited(record, keys):
 def _value(field, owners, references):
     if not isinstance(field, dict):
         return None
+    if field_state(field):
+        return {'state': field['state'], 'basis': field.get('basis'), 'passages': list(field.get('passage_ids', []))}
     calculation = field.get('calculation') if isinstance(field.get('calculation'), dict) else None
     return {'text': field.get('text'), 'origin': field.get('origin'),
             'calculation': {'formula': calculation.get('formula'), 'assumptions': calculation.get('assumptions', []),
@@ -50,6 +53,10 @@ def _details(result, owners, references):
     details['availability'] = _cited(recorded.get('availability'), ('status', 'basis'))
     details['larger value favours'] = _cited(recorded.get('larger_value_favours'), ('group_id', 'basis'))
     details.update({name: _value(value, owners, references) for name, value in _values(result)})
+    precision = recorded.get('precision')
+    if typed_precision(precision):
+        details['precision'] = {'kind': precision['kind'],
+                                **{part: details.pop('precision ' + part) for part in PRECISION_PARTS}}
     fields = result.get('fields') if isinstance(result.get('fields'), dict) else {}
     details.update({name: _value(field, owners, references) for name, field in fields.items() if name != 'units'})
     return details
@@ -61,6 +68,8 @@ def _study(study, owners, references):
     record = {'citation': study.get('citation'), 'subject': study.get('subject'), 'subject_count': study.get('subject_count'),
               'reports': [_cited(r, ('reference_id', 'status', 'basis')) for r in reports],
               'documents': [v['text_sha256'] for v in document_versions([r.get('reference_id') for r in reports], references)]}
+    if 'registrations' in study:
+        record['registrations'] = [_cited(r, ('registry', 'registry_name', 'number')) for r in _rows(study.get('registrations'))]
     record.update({name: _value(characteristics.get(name), owners, references) for name in CHARACTERISTICS})
     groups = _rows(study.get('groups'))
     repeated = {key for key, count in Counter(g.get('id') for g in groups).items() if count > 1}
@@ -72,7 +81,10 @@ def _study(study, owners, references):
                               for g in groups if g.get('id') in repeated),
                             *((f"variable {v.get('name')}", _value(v.get('value'), owners, references))
                               for v in _rows(study.get('planned_variables'))),
-                            *((f"shared with {link.get('study_id')} ({link.get('shares')})", _cited(link, ('shares', 'status', 'basis')))
+                            *((f"shared with {link.get('study_id')} ({link.get('shares')})",
+                               dict(_cited(link, ('shares', 'status', 'basis')),
+                                    **({'outcomes': [_cited(o, ('outcome', 'shared', 'size', 'other_size', 'basis'))
+                                                     for o in _rows(link.get('outcomes'))]} if 'outcomes' in link else {})))
                               for link in _rows(study.get('shared_with')))]))
     return record
 

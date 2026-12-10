@@ -737,3 +737,44 @@ def test_a_standard_deviation_recorded_on_a_ratio_or_count_result_does_not_make_
         assert passage['text'] == 'R1 · S1 · Recall: G1 value 12, SD 3.1, n 45; G2 value 20, n 44.', measure
     status, [passage] = prisma_records.studies_and_results({'answer': {'study_results': [measured(None)]}})['19:1']
     assert status == 'missing' and 'G2 mean 20, n 44, SD not recorded' in passage['text']
+
+
+def test_a_typed_precision_is_answered_in_words_and_cites_each_part():
+    parts = {'kind': 'confidence_interval', 'level': reported('95'), 'low': reported('0.4'), 'high': reported('3.8'),
+             'number': None, 'text': None}
+    typed = dict(result('R1', 'S1', 'MD 2.1'), outcome_result={'estimate': reported('MD 2.1'), 'precision': parts, 'groups': []})
+    found = prisma_records.studies_and_results({'answer': {'study_results': [typed]}})
+    status, [answer] = found['19:2']
+    assert status == 'complete'
+    assert answer['text'] == 'R1 · S1 · Recall: estimate MD 2.1; precision 95% CI 0.4 to 3.8.'
+    assert answer['evidence'] == ['/answer/study_results/0/outcome_result/estimate',
+                                  *(f'/answer/study_results/0/outcome_result/precision/{part}' for part in ('level', 'low', 'high'))]
+
+
+def test_a_synthesis_written_as_decimal_text_reports_its_estimate_and_interval_as_recorded():
+    view = syntheses()
+    pooled = view['answer']['syntheses'][1]
+    pooled['statistics']['analyses'][0].update(estimate='3.0', lower='1.610', upper='4.39', q='2.0', i2='50.0')
+    pooled['statistics']['analyses'][1].update(estimate='1' + '0' * 400, lower=None, upper=None)
+    found = prisma_records.synthesis_results(view)
+    lines = found['20b:2'][1][0]['text'].splitlines()
+    assert any(line.endswith(': 3.0 (95% interval 1.610 to 4.39).') for line in lines), lines
+    assert any(line.endswith(': no estimate, interval not recorded.') for line in lines), lines
+    assert any('Q 2.0' in line and 'I² 50.0' in line for line in found['20b:3'][1][0]['text'].splitlines())
+
+
+def test_a_state_recorded_for_an_estimate_a_precision_part_or_a_group_value_is_said_and_cited():
+    unclear = {'value': None, 'state': 'unclear', 'basis': 'Table 2 is cut off.', 'passage_ids': []}
+    parts = {'kind': 'confidence_interval', 'level': dict(unclear, state='measured_not_reported'), 'low': reported('0.4'),
+             'high': reported('3.8'), 'number': None, 'text': None}
+    typed = dict(result('R1', 'S1', 'MD 2.1'), outcome_result={
+        'estimate': unclear, 'precision': parts,
+        'groups': [{'group_id': 'G1', 'value': reported('4'), 'denominator': dict(unclear, state='not_measured')}]})
+    found = prisma_records.studies_and_results({'answer': {'study_results': [typed]}})
+    status, [answer] = found['19:2']
+    assert status == 'missing'
+    assert answer['text'].startswith('R1 · S1 · Recall: estimate unclear; precision ')
+    place = '/answer/study_results/0/outcome_result'
+    assert answer['evidence'] == [f'{place}/estimate', *(f'{place}/precision/{p}' for p in ('level', 'low', 'high'))]
+    _, [groups] = found['19:1']
+    assert 'G1 value 4, n not measured' in groups['text'] and f'{place}/groups/0/denominator' in groups['evidence']

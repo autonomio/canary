@@ -2,7 +2,7 @@
 from collections import Counter
 
 from . import effect_sizes
-from .meta_analysis import REPORTED, differences, pool, usable
+from .meta_analysis import FIGURES, REPORTED, differences, figure, pool, usable
 from .study_table import _outcome_name, _rows
 
 DECISIONS = ('combined', 'kept_separate')
@@ -49,22 +49,40 @@ def _contributing(synthesis, results):
     return [results[i] for i in dict.fromkeys(synthesis.get('study_result_ids', [])) if i in results]
 
 
+def unwritten(value):
+    """Text that is not a plain decimal, such as 1e-3: a figure recorded in a form Canary cannot check."""
+    return isinstance(value, str) and figure(value) is None
+
+
+INPUT_FIGURES = ('estimate', 'standard_error')
+
+
+def unreadable_figures(statistics):
+    """Each input and analysis figure written as text that is not a plain decimal, with where it is."""
+    found = [{'study_result_id': e.get('study_result_id'), 'field': name, 'recorded': e[name]}
+             for e in _rows(statistics.get('inputs')) for name in INPUT_FIGURES if unwritten(e.get(name))]
+    found += [{'model': a.get('model'), 'field': name, 'recorded': a[name]}
+              for a in _rows(statistics.get('analyses')) for name in FIGURES if unwritten(a.get(name))]
+    return found
+
+
 def _valid(entry):
-    return usable(entry.get('estimate')) and usable(entry.get('standard_error')) and entry['standard_error'] > 0
+    return usable(entry.get('estimate')) and usable(entry.get('standard_error')) and figure(entry['standard_error']) > 0
 
 
 def _pooled_inputs(statistics, results):
     """One input per study, the rows left out with the reason, and studies whose reports give different values."""
     studies, excluded = {}, []
     for entry in _rows(statistics.get('inputs')):
-        if not _valid(entry):
-            excluded.append({'study_result_id': entry.get('study_result_id'), 'reason': 'invalid'})
+        if any(unwritten(entry.get(name)) for name in INPUT_FIGURES) or not _valid(entry):
+            reason = 'not_decimal' if any(unwritten(entry.get(name)) for name in INPUT_FIGURES) else 'invalid'
+            excluded.append({'study_result_id': entry.get('study_result_id'), 'reason': reason})
             continue
         study = (results.get(entry.get('study_result_id')) or {}).get('study_id')
         studies.setdefault(('result', entry.get('study_result_id')) if study is None else ('study', study), []).append(entry)
     kept, conflicts = [], []
     for (_, key), entries in studies.items():
-        if len({(e['estimate'], e['standard_error']) for e in entries}) > 1:
+        if len({(figure(e['estimate']), figure(e['standard_error'])) for e in entries}) > 1:
             conflicts.append({'study_id': key, 'study_result_ids': [e.get('study_result_id') for e in entries]})
             continue
         kept.append(entries[0])
@@ -73,13 +91,14 @@ def _pooled_inputs(statistics, results):
 
 
 def reproduce(synthesis, results):
-    """Canary's own pooling of each recorded analysis, one input per study."""
+    """Canary's own pooling of each recorded analysis, one input per study. An analysis with an input or a figure of its
+    own written as text that is not a plain decimal is never reproduced: its status is not_decimal."""
     statistics = synthesis.get('statistics')
     if not isinstance(statistics, dict):
         return []
     results = results if isinstance(results, dict) else {r.get('id'): r for r in _rows(results)}
     inputs, excluded, conflicts = _pooled_inputs(statistics, results)
-    pairs = [(entry['estimate'], entry['standard_error']) for entry in inputs]
+    pairs = [(figure(entry['estimate']), figure(entry['standard_error'])) for entry in inputs]
     found = []
     for analysis in _rows(statistics.get('analyses')):
         computed = None if conflicts else pool(pairs, analysis.get('model'))
@@ -88,9 +107,13 @@ def reproduce(synthesis, results):
                           **({'conflicts': conflicts} if conflicts and analysis.get('model') in REPORTED else {})})
             continue
         gaps = differences(analysis, computed)
-        unreported = [name for name in REPORTED[analysis['model']] if not usable(analysis.get(name))]
-        found.append({'model': analysis['model'], 'status': 'differs' if gaps else 'incomplete' if unreported else 'reproduced',
-                      'differences': gaps, 'unreported': unreported,
+        unreported = [name for name in REPORTED[analysis['model']]
+                      if not usable(analysis.get(name)) and not unwritten(analysis.get(name))]
+        unchecked = [e['study_result_id'] for e in excluded if e['reason'] == 'not_decimal'] + \
+            [name for name in FIGURES if unwritten(analysis.get(name))]
+        status = 'differs' if gaps else 'not_decimal' if unchecked else 'incomplete' if unreported else 'reproduced'
+        found.append({'model': analysis['model'], 'status': status,
+                      'differences': gaps, 'unreported': unreported, 'not_decimal': unchecked,
                       'recomputed': {k: round(v, 4) for k, v in computed.items()},
                       'study_result_ids': [entry['study_result_id'] for entry in inputs], 'excluded': excluded})
     return found
@@ -108,7 +131,8 @@ def _statistical(synthesis, results, owner):
     found.extend({'kind': 'statistics_input_outside_synthesis', **owner, 'study_result_id': key} for key in given if key not in cited)
     found.extend({'kind': 'statistics_input_missing', **owner, 'study_result_id': key} for key in cited if key in results and key not in given)
     found.extend({'kind': 'invalid_statistics_input', **owner, 'study_result_id': entry.get('study_result_id')} for entry in entries
-                 if not _valid(entry))
+                 if not _valid(entry) and not any(unwritten(entry.get(name)) for name in INPUT_FIGURES))
+    found.extend({'kind': 'figure_not_decimal', **owner, **place} for place in unreadable_figures(statistics))
     measure = effect_sizes.measure(synthesis.get('effect_measure'))
     if measure in effect_sizes.CANDIDATES:
         for entry in entries:

@@ -179,6 +179,66 @@ shown above. The corresponding MCP tools are `canary_review_edition` and
 `canary_record_review_decision`. For the original research and audit rounds,
 use `GET /api/runs/{key}/revisions/{round}/{kind}`.
 
+## Value corrections and contribution editions
+
+A value correction is a review decision that corrects one field the contribution sends: a study result's value,
+precision or group figure, or a study's characteristic, group, planned variable, subject count, registration or shared
+count. Filling in a value the study did not report, or changing a field's state, is a correction too. Its subject names
+the field by its path in the sent record, such as `value:result:SR1/outcome_result/estimate` or
+`value:study:S1/shared_with/0/outcomes/0/shared`, and its `correction` gives the new value in the shape the research
+session records, with the passages that show it:
+
+```json
+{"subject": "Effect estimate of SR1", "subject_id": "value:result:SR1/outcome_result/estimate",
+ "judgement": "Corrected", "status": "accepted", "reason": "Table 2 gives 4.3.", "evidence": ["W1-p0012"],
+ "proposed_by": null, "decided_by": {"kind": "person", "name": "A. Reviewer", "role": "review author",
+ "identity": "self_declared"}, "checked_by": null,
+ "correction": {"value": {"text": "4.3", "passage_ids": ["W1-p0012"]},
+                "claims": [{"claim_id": "C1", "outcome": "revised", "text": "Breaking force rose by 4.3 N."}],
+                "summary": [{"index": 1, "outcome": "revised", "text": "Breaking force rose by about 4 N."}]}}
+```
+
+`claims` answers for every claim that uses the corrected study result or, for a study record, any of that study's
+results: `revised` with its corrected text, `unchanged`, or `withdrawn`. `summary` answers the same way for each
+executive summary entry, numbered from 1, that cites one of those claims: `revised` with its corrected text, or
+`unchanged`; it can be left out when no entry cites them. The corrected value takes the shape the extraction gives that
+field, and is stored as the research session records it (`text` and `passage_ids`; a value in the exported shape, with
+`value` and `paragraph_ids`, is converted). Canary refuses a correction that leaves a claim or entry out, does not have
+the field's shape, cites a passage the run does not hold (a calculation input's included, and each passage the
+decision's `evidence` names), leaves a result field without
+a passage from its own reports, fails a check the sent value passed (such as a calculation that does not reproduce), or
+withdraws a claim that evidence, the executive summary or anything else still sent points at. A person
+decides a correction. To change a sent correction, record a new one to the same field that replaces it; rejecting a
+sent correction is refused. A proposal can replace a sent correction: it is recorded, the sent correction stays in the
+edition, and the next edition is made once a person accepts or modifies it. Rejecting the proposal leaves the sent
+correction in place.
+
+A contribution edition is the complete contribution with the decided corrections applied. Edition 1 is the sealed
+export, byte for byte. When recorded decisions change what is sent, Canary builds the next edition from the one before
+it in the same step, runs the sealed export's final checks on it, and stores it; if the checks fail, the decisions are
+refused with code `edition_refused` and nothing is recorded. A retained bundle's findings view, `canary_view.answer`,
+takes the corrected studies, study results, claim text and executive summary too. A run saved before Canary recorded a verification has no
+final checks, in its sealed export or its editions; a run recording a verification Canary cannot check is refused
+corrections the same way. The size limit is applied when an edition is served,
+described below. Decisions recorded as one batch make one
+edition, and importing the bundle again brings the editions built since with their decisions. Each later edition carries `method_metadata.contribution_edition`: its number, the SHA-256 of the edition before
+it, the last review entry it was built from, which fixes the whole decision history before it, and every correction
+since edition 1 with its field, old and new value, claim and summary outcomes, reason and who decided. The final checks
+run with the audited claim text, summary text and study records in place. Neither the audit nor the verification receipt
+covers what a correction changed, and the edition says so: `contribution_edition.not_audited` lists the revised claims,
+the revised summary entries and the claims whose text is audited but whose study values were corrected, with a note that
+is also added to `result.limitations`; and each claim a correction touches is marked `corrected_after_audit` in its
+`claim_metadata`, with `audited: false`, the decision that last revised it (or, if none did, the first that touched it)
+and a note saying what the audit does not cover. The findings show corrections in the order they were decided, and
+flag a synthesis that pools a corrected study result as `synthesis_uses_corrected_value`. Revised summary entries also
+replace `result.summary`.
+
+`GET /api/runs/{key}/contribution-editions` lists the editions; `GET /api/runs/{key}/contribution-editions/{number}`
+returns one edition's exact bytes. An edition above the file size Resolvent accepts is stored, listed with its `bytes`
+and `within_limit: false`, and refused whole with the export's `contribution_too_large` response. The MCP tools are `canary_contribution_editions` and `canary_contribution_edition`,
+and `canary bundle KEY --editions` and `canary bundle KEY --edition N` do the same from the command line. The export at
+`/api/runs/{key}/exports/resolvent` is unchanged and still returns the sealed export.
+
 ## Risk-of-bias assessments
 
 A risk-of-bias assessment is a review decision whose subject ID begins with `bias:` and

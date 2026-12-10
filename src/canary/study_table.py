@@ -1,4 +1,6 @@
 """Studies behind the reviewed reports, bound to the passages that describe them."""
+import math
+import re
 from collections import Counter
 from typing import TypedDict
 
@@ -6,6 +8,20 @@ SUBJECTS = ('participants', 'specimens', 'experiments', 'datasets', 'other')
 MATCHES = ('confirmed', 'uncertain', 'disputed')
 REPORT_KINDS = ('registration', 'protocol', 'interim', 'primary', 'follow_up', 'secondary_analysis', 'other')
 CHARACTERISTICS = ('design', 'setting', 'population', 'sample_size', 'follow_up', 'funding')
+PRECISION_KINDS = ('confidence_interval', 'standard_deviation', 'standard_error', 'interquartile_range', 'range',
+                   'not_reported', 'other')
+FIELD_STATES = ('not_measured', 'measured_not_reported', 'unclear')
+REGISTRY_NUMBERS = {
+    'nct': r'NCT[0-9]{8}', 'isrctn': r'ISRCTN[0-9]{8}', 'euctr': r'[0-9]{4}-[0-9]{6}-[0-9]{2}',
+    'ctis': r'[0-9]{4}-[0-9]{6}-[0-9]{2}-[0-9]{2}', 'actrn': r'ACTRN[0-9]{14}',
+    'chictr': r'ChiCTR([0-9]{10}|-[A-Z]{3,4}-[0-9]{8})', 'drks': r'DRKS[0-9]{8}',
+    'ctri': r'CTRI/(19|20)[0-9]{2}/(0[1-9]|1[0-2]|091)/[0-9]{6}', 'jrct': r'jRCT[0-9s][0-9]{9}',
+    'umin': r'UMIN[0-9]{9}', 'pactr': r'PACTR[0-9]{15}', 'irct': r'IRCT(1[34]|20)[0-9]{6}[0-9]{1,8}N[0-9]{1,3}',
+    'prospero': r'CRD[0-9]{11,12}'}
+REGISTRIES = (*REGISTRY_NUMBERS, 'other')
+SHARED_COUNTS = ('shared', 'size', 'other_size')
+STATE_WORDS = {'not_measured': 'not measured', 'measured_not_reported': 'measured but not reported', 'unclear': 'unclear'}
+PRECISION_PARTS = ('level', 'low', 'high', 'number', 'text')
 
 
 def _rows(value):
@@ -54,9 +70,20 @@ def issues(studies, *, references, passages, reviews, plan):
         for report in _rows(study.get('reports')):
             found.extend(_cited(identifier, 'report ' + str(report.get('reference_id')), report.get('passage_ids', []),
                                 passages, [report.get('reference_id')]))
+        for entry in _rows(study.get('registrations')):
+            place = {'study_id': identifier, 'registry': entry.get('registry'), 'number': entry.get('number')}
+            found.extend(_cited(identifier, 'registration ' + str(entry.get('number')), entry.get('passage_ids', []),
+                                passages, reports))
+            if not registration_number_fits(entry.get('registry'), entry.get('number')):
+                found.append({'kind': 'registration_number_format', **place})
+            if entry.get('registry') == 'other' and not str(entry.get('registry_name') or '').strip():
+                found.append({'kind': 'registry_not_named', **place})
         for name, field in _fields(study):
-            if isinstance(field, dict):
+            if isinstance(field, dict) and not field_state(field):
                 found.extend(_cited(identifier, name, field.get('passage_ids', []), passages, reports))
+            elif field_state(field) and field.get('passage_ids'):
+                found.extend(issue for issue in _cited(identifier, name, field['passage_ids'], passages, reports)
+                             if issue['kind'] != 'lacks_study_passage')
         groups = Counter(g.get('id') for g in _rows(study.get('groups')))
         found.extend({'kind': 'duplicate_study_group', 'study_id': identifier, 'group_id': key}
                      for key, count in groups.items() if count > 1)
@@ -73,6 +100,39 @@ def issues(studies, *, references, passages, reviews, plan):
             if shared == identifier or shared not in counts:
                 found.append({'kind': 'unknown_shared_study', 'study_id': identifier, 'shared_study_id': shared})
             found.extend(_cited(identifier, 'shared with ' + str(shared), link.get('passage_ids', []), passages, None))
+            place = {'study_id': identifier, 'shared_study_id': shared}
+            outcomes = _rows(link.get('outcomes'))
+            found.extend({'kind': 'duplicate_shared_outcome', **place, 'outcome': name}
+                         for name, count in Counter(o.get('outcome') for o in outcomes).items() if count > 1)
+            for entry in outcomes:
+                numbers = [entry.get(k) for k in SHARED_COUNTS]
+                if any(n is not None for n in numbers):
+                    found.extend(_cited(identifier, f"shared with {shared} for {entry.get('outcome')}",
+                                        entry.get('passage_ids', []), passages, None))
+                if type(entry.get('shared')) is int and any(type(entry.get(k)) is int and entry['shared'] > entry[k]
+                                                             for k in ('size', 'other_size')):
+                    found.append({'kind': 'shared_count_exceeds_size', **place, 'outcome': entry.get('outcome'),
+                                  **{k: entry.get(k) for k in SHARED_COUNTS}})
+    counted = {}
+    for study in studies:
+        for link in _rows(study.get('shared_with')):
+            for entry in _rows(link.get('outcomes')):
+                pair = (study.get('id'), link.get('study_id'))
+                key = (*sorted(pair, key=str), link.get('shares'), entry.get('outcome'))
+                sizes = (entry.get('size'), entry.get('other_size'))
+                own = sizes if pair[0] == key[0] else sizes[::-1]
+                counted.setdefault(key, set()).add((entry.get('shared'), *own))
+    found.extend({'kind': 'shared_counts_disagree', 'study_ids': [first, second], 'shares': shares, 'outcome': outcome}
+                 for (first, second, shares, outcome), seen in counted.items() if len(seen) > 1)
+    registered = {}
+    for study in studies:
+        for entry in _rows(study.get('registrations')):
+            named = str(entry.get('registry_name') or '').strip().casefold() if entry.get('registry') == 'other' else ''
+            key = (entry.get('registry'), named, entry.get('number'))
+            registered.setdefault(key, []).append(study.get('id'))
+    found.extend({'kind': 'registration_in_two_studies', 'registry': registry, 'number': number,
+                  'study_ids': list(dict.fromkeys(owners))}
+                 for (registry, _, number), owners in registered.items() if len(set(owners)) > 1)
     found.extend(_membership_issues(reviews, members))
     return found
 
@@ -115,10 +175,78 @@ def _text(field):
     return field.get('text') if isinstance(field, dict) else None
 
 
+def field_state(field):
+    """Why a field holds no value: not_measured, measured_not_reported or unclear; None for a value, or a null field."""
+    return field.get('state') if isinstance(field, dict) and field.get('state') in FIELD_STATES else None
+
+
+def registration_number_fits(registry, number):
+    """Whether a number has its registry's format, such as NCT and eight digits; a registry Canary does not list
+    has no format to check, so its number fits when it is written at all."""
+    if not isinstance(number, str) or not number.strip():
+        return False
+    pattern = REGISTRY_NUMBERS.get(registry)
+    return pattern is None or re.fullmatch(pattern, number) is not None
+
+
+def report_identifiers(reference):
+    """A report's DOI, OpenAlex work ID and PubMed ID from its reference metadata, each null when unknown."""
+    from .retrieval import normalize_doi
+    reference = reference if isinstance(reference, dict) else {}
+    metadata = reference.get('paper_metadata') if isinstance(reference.get('paper_metadata'), dict) else {}
+    attributes = metadata.get('attributes') if isinstance(metadata.get('attributes'), dict) else {}
+    ids = attributes.get('ids') if isinstance(attributes.get('ids'), dict) else {}
+    def last(value, pattern):
+        found = re.search(r'(?:^|/)(' + pattern + r')/?$', value.strip()) if isinstance(value, str) else None
+        return found.group(1) if found else None
+    doi = normalize_doi(reference.get('doi') or attributes.get('doi') or ids.get('doi')) or None
+    openalex = next((found for value in (reference.get('openalex_id'), metadata.get('provider_id'), ids.get('openalex'))
+                     if (found := last(value, r'W[1-9][0-9]*'))), None)
+    pmid = last(ids.get('pmid') or reference.get('pmid'), r'[1-9][0-9]*')
+    return {'doi': doi, 'openalex': openalex, 'pmid': pmid}
+
+
+def typed_precision(precision):
+    """Whether a precision is typed by its kind; one saved before 0.24.0 is a single value as reported."""
+    return isinstance(precision, dict) and 'kind' in precision
+
+
+def _part_text(part):
+    if not isinstance(part, dict):
+        return None
+    found = part.get('value') if 'value' in part else part.get('text')
+    return found.strip() or None if isinstance(found, str) else None
+
+
+def describe_precision(precision):
+    """A precision in words, such as 95% CI 1.2 to 3.4, or None when nothing is recorded."""
+    if field_state(precision):
+        return 'precision ' + STATE_WORDS[field_state(precision)]
+    if not typed_precision(precision):
+        return _part_text(precision)
+    part = {name: _part_text(precision.get(name)) for name in PRECISION_PARTS}
+    bounds = f"{part['low'] or 'not recorded'} to {part['high'] or 'not recorded'}"
+    level = part['level'] + '% ' if part['level'] else ''
+    level_words = ' (level ' + STATE_WORDS[field_state(precision.get('level'))] + ')' if field_state(precision.get('level')) else ''
+    words = {'confidence_interval': f"{level}CI{level_words} {bounds}",
+             'not_reported': f"± {part['number'] or 'not recorded'} (kind not reported)",
+             'interquartile_range': f'IQR {bounds}', 'range': f'range {bounds}',
+             'standard_deviation': f"SD {part['number'] or 'not recorded'}",
+             'standard_error': f"SE {part['number'] or 'not recorded'}"}.get(precision.get('kind'))
+    if precision.get('kind') == 'other' or words is None:
+        return part['text']
+    return words if any(part.values()) else None
+
+
 def _values(result):
     recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
-    for name in ('estimate', 'precision'):
-        yield name, recorded.get(name)
+    yield 'estimate', recorded.get('estimate')
+    precision = recorded.get('precision')
+    if typed_precision(precision):
+        for part in PRECISION_PARTS:
+            yield 'precision ' + part, precision.get(part)
+    else:
+        yield 'precision', precision
     for group in _rows(recorded.get('groups')):
         yield 'group ' + str(group.get('group_id')) + ' value', group.get('value')
         yield 'group ' + str(group.get('group_id')) + ' standard deviation', group.get('standard_deviation')
@@ -133,7 +261,10 @@ def _result_fields(result):
         if not isinstance(value, dict):
             continue
         calculation = value.get('calculation') if isinstance(value.get('calculation'), dict) else {}
-        if value.get('origin') != 'calculated' or value.get('passage_ids'):
+        if field_state(value):
+            if value.get('passage_ids'):
+                yield name, value
+        elif value.get('origin') != 'calculated' or value.get('passage_ids'):
             yield name, value
         for item in _rows(calculation.get('inputs')):
             yield name + ' input ' + str(item.get('name')), item
@@ -154,6 +285,8 @@ def calculation_check(value):
                     'reason': f"Input {item.get('name')} is recorded more than once."}
         try:
             inputs[item.get('name')] = float(item.get('value'))
+            if not math.isfinite(inputs[item.get('name')]):
+                raise ValueError(item.get('value'))
         except (TypeError, ValueError):
             return {'status': 'pending', 'computed': None,
                     'reason': f"Input {item.get('name')} is not a plain number: {item.get('value')}"}
@@ -263,6 +396,11 @@ def result_issues(results, studies, *, versions, passages):
                                     'undeclared_result_reference'))
         if isinstance(recorded, dict):
             found.extend(_availability_issues(owner, result, recorded, passages))
+        precision = recorded.get('precision') if isinstance(recorded, dict) else None
+        if typed_precision(precision) and precision.get('kind') == 'other' and not _part_text(precision.get('text')):
+            found.append({'kind': 'other_precision_without_text', **owner})
+        if typed_precision(precision) and precision.get('kind') == 'confidence_interval' and precision.get('level') is None:
+            found.append({'kind': 'confidence_level_missing', **owner})
         for name, value in _values(result):
             check = calculation_check(value)
             if check is not None and value.get('calculation') is None:
@@ -308,6 +446,11 @@ def value_documents(field, owners, references):
     return document_versions([owners[pid] for pid in value_passage_ids(field) if pid in owners], references)
 
 
+def export_state(field):
+    """A field's state as the export names it: the state, its basis and the passages that show it."""
+    return {'state': field['state'], 'basis': field.get('basis'), 'paragraph_ids': list(field.get('passage_ids', []))}
+
+
 def export_result(result, owners=None, references=None):
     """Name outcome passage links the way exported result fields do."""
     recorded = result.get('outcome_result')
@@ -316,6 +459,8 @@ def export_result(result, owners=None, references=None):
     def bound(field):
         if not isinstance(field, dict):
             return None
+        if field_state(field):
+            return export_state(field)
         exported = {'value': field.get('text'), 'paragraph_ids': list(field.get('passage_ids', []))}
         if owners is not None and references is not None:
             exported['document_versions'] = value_documents(field, owners, references)
@@ -327,8 +472,11 @@ def export_result(result, owners=None, references=None):
         return exported
     favours = recorded.get('larger_value_favours')
     availability = recorded.get('availability')
+    precision = recorded.get('precision')
     return {'outcome_result': dict(recorded, **{name: bound(recorded.get(name)) for name in
-                                                ('qualitative', 'time_point', 'effect_measure', 'estimate', 'precision')},
+                                                ('qualitative', 'time_point', 'effect_measure', 'estimate')},
+                                   precision=dict(kind=precision['kind'], **{part: bound(precision.get(part)) for part in PRECISION_PARTS})
+                                   if typed_precision(precision) else bound(precision),
                                    availability=dict(availability, paragraph_ids=list(availability.get('passage_ids', [])))
                                    if isinstance(availability, dict) else None,
                                    groups=[dict(g, value=bound(g.get('value')), denominator=bound(g.get('denominator')),
@@ -352,12 +500,16 @@ def result_passage_ids(results):
 
 
 def passage_ids(studies):
-    """Every passage the recorded studies cite for their reports, shared subjects and characteristics."""
+    """Every passage the recorded studies cite for their reports, registrations, shared subjects and characteristics."""
     for study in _rows(studies):
         for report in _rows(study.get('reports')):
             yield from report.get('passage_ids', [])
+        for entry in _rows(study.get('registrations')):
+            yield from entry.get('passage_ids', [])
         for link in _rows(study.get('shared_with')):
             yield from link.get('passage_ids', [])
+            for entry in _rows(link.get('outcomes')):
+                yield from entry.get('passage_ids', [])
         for _, field in _fields(study):
             if isinstance(field, dict):
                 yield from field.get('passage_ids', [])
@@ -444,15 +596,22 @@ def message(issue):
 def export(studies, references=None):
     """Name passage links the way exported study results do."""
     def bound(field):
+        if field_state(field):
+            return export_state(field)
         return {'value': field.get('text'), 'paragraph_ids': list(field.get('passage_ids', []))} if isinstance(field, dict) else None
     exported = []
     for study in _rows(studies):
         characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
         exported.append(dict(study, characteristics={name: bound(characteristics.get(name)) for name in CHARACTERISTICS},
+                             registrations=[dict(r, paragraph_ids=list(r.get('passage_ids', [])),
+                                                 number_fits=registration_number_fits(r.get('registry'), r.get('number')))
+                                            for r in _rows(study.get('registrations'))],
                              groups=[dict(g, description=bound(g.get('description')), sample_size=bound(g.get('sample_size')))
                                      for g in _rows(study.get('groups'))],
                              planned_variables=[dict(v, value=bound(v.get('value'))) for v in _rows(study.get('planned_variables'))]))
         if references is not None:
             exported[-1]['document_versions'] = document_versions(
                 [r.get('reference_id') for r in _rows(study.get('reports'))], references)
+            exported[-1]['reports'] = [dict(r, identifiers=report_identifiers(references.get(r.get('reference_id'))))
+                                       for r in _rows(study.get('reports'))]
     return exported

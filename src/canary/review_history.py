@@ -190,8 +190,26 @@ def _merge_history(stored: sqlite3.Connection, incoming: sqlite3.Connection, bun
     appendix = _methods(incoming, bundle_id)
     if appendix is not None:
         _store_methods(stored, bundle_id, appendix)
+    _merge_editions(stored, incoming)
     if saved_anchor is None and incoming_anchor is not None:
         stored.execute('UPDATE history SET base_sha256 = ?', (incoming_anchor,))
+
+
+def _merge_editions(stored: sqlite3.Connection, incoming: sqlite3.Connection) -> None:
+    """Take the imported contribution editions the service's copy lacks, so each edition arrives with its decisions."""
+    from . import contribution_editions
+    try:
+        ours, theirs = contribution_editions.stored(stored), contribution_editions.stored(incoming)
+    except contribution_editions.EditionRefused as error:
+        raise ReviewStorageError(str(error)) from error
+    if any(mine['sha256'] != other['sha256'] for mine, other in zip(ours, theirs)):
+        raise ReviewConflict('The imported and saved contribution editions differ')
+    if len(theirs) <= len(ours):
+        return
+    stored.execute(f'CREATE TABLE IF NOT EXISTS {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+                   'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+    stored.executemany(f'INSERT INTO {contribution_editions.TABLE} VALUES (?, ?, ?, ?)',
+                       [(e['number'], e['last_entry'], e['sha256'], e['body']) for e in theirs[len(ours):]])
 
 
 def _import_history(root: Path, target: Path, bundle_id: str, checksum: str | None) -> None:
@@ -308,6 +326,22 @@ def edition(workspace: str | Path, last_entry: str | None = None, *, store: Path
                 return _edition(db, bundle_id, checksum, last_entry)
 
 
+def contribution_rows(workspace: str | Path, *, store: Path | None = None, numbers: list[int] | None = None) -> list[Record]:
+    """The stored contribution editions with their bytes, oldest first, or only those in `numbers` (-1 is the latest);
+    none before a decision changes what is sent."""
+    from . import contribution_editions
+    root = Path(workspace).resolve()
+    with reading(root):
+        bundle_id, checksum = _base(root)
+        with _directory(root, bundle_id, checksum, store) as directory:
+            path = directory / NAME
+            if not path.exists():
+                return []
+            _recover_binding(root, directory, bundle_id, checksum)
+            with _connect(path, mode=_read_mode(path)) as db:
+                return contribution_editions.stored(db, numbers)
+
+
 def _initialize(db: sqlite3.Connection, bundle_id: str, checksum: str | None) -> None:
     db.execute('CREATE TABLE history(version INTEGER, bundle_id TEXT, base_sha256 TEXT, last_entry TEXT)')
     db.execute('CREATE TABLE entries(id TEXT PRIMARY KEY, body TEXT NOT NULL)')
@@ -414,11 +448,21 @@ def _writing(workspace: str | Path, store: Path | None) -> Iterator[tuple[sqlite
                     if new:
                         _initialize(db, bundle_id, checksum)
                     yield db, bundle_id, checksum
+                    _contribution_edition(root, db, bundle_id, checksum)
                 if new:
                     target.replace(path)
             finally:
                 if new:
                     target.unlink(missing_ok=True)
+
+
+def _contribution_edition(root: Path, db: sqlite3.Connection, bundle_id: str, checksum: str | None) -> None:
+    """Store the contribution edition the decisions just recorded make, refusing them all if it cannot be built."""
+    from . import contribution_editions
+    entries: list[Record] = []
+    _verify_entries(db, bundle_id, entries=entries)
+    if entries:
+        contribution_editions.record(root, db, entries, _header(db, bundle_id, checksum))
 
 
 class Batch:

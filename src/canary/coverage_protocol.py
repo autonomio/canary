@@ -202,18 +202,28 @@ def published_question_plan(plan):
                 screening_instructions=instructions)
 
 
+def _state_schema():
+    from .study_table import FIELD_STATES
+    return obj({"state": enum(*FIELD_STATES), "basis": S, "passage_ids": SS})
+
+
 def _studies_schema(field):
-    from .study_table import CHARACTERISTICS, MATCHES, REPORT_KINDS, SUBJECTS
-    optional = {"anyOf": [field, {"type": "null"}]}
+    from .study_table import CHARACTERISTICS, MATCHES, REGISTRIES, REPORT_KINDS, SUBJECTS
+    optional = {"anyOf": [field, _state_schema(), {"type": "null"}]}
     evidence = {"status": enum(*MATCHES), "basis": S, "passage_ids": SS}
+    count = {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
     return arr(obj({
         "id": S, "citation": S, "subject": enum(*SUBJECTS),
         "subject_count": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
         "reports": arr(obj({"reference_id": S, "kind": enum(*REPORT_KINDS), **evidence})),
+        "registrations": arr(obj({"registry": enum(*REGISTRIES), "registry_name": {"anyOf": [S, {"type": "null"}]},
+                                  "number": S, "passage_ids": SS})),
         "characteristics": obj({name: optional for name in CHARACTERISTICS}),
         "groups": arr(obj({"id": S, "description": optional, "sample_size": optional})),
         "planned_variables": arr(obj({"name": S, "value": optional})),
-        "shared_with": arr(obj({"study_id": S, "shares": enum(*SUBJECTS[:-1]), **evidence})),
+        "shared_with": arr(obj({"study_id": S, "shares": enum(*SUBJECTS[:-1]), **evidence,
+                                "outcomes": arr(obj({"outcome": S, "shared": count, "size": count, "other_size": count,
+                                                     "basis": S, "passage_ids": SS}))})),
     }))
 
 
@@ -249,6 +259,7 @@ INVESTIGATION_SCHEMAS = {
     "163d72410aedc2c0edd8b877f797d4edb331a84d0084356006c815fe0858a1cc": "0.9.0 with safety declines (#339)",
     "6c23ecfede1f674ca31ef8efbdf3da1fc2d465bca22dc6477d39c08fd086ce28": "0.10.0 with report kinds (#342)",
     "e4ca710e318b9136d72459dde789286a62a90ee658b8bad0e5c0b3170fa2b3d2": "0.20.0 with group standard deviations and estimate bases (#372)",
+    "33eb0fac094579d72b0f083f0eb6f40d87fd79992a7262f6b8281b4d8307f4ca": "0.24.0 with typed precision, ranges, exact synthesis statistics, field states, registrations and shared counts (#368)",
 }
 
 
@@ -324,14 +335,20 @@ def _value_schema():
     calculation = obj({"inputs": arr(obj({"name": S, "value": S, "unit": S, "passage_ids": SS})),
                        "formula": S, "assumptions": SS})
     return {"anyOf": [obj({"text": S, "passage_ids": SS, "origin": enum("reported", "calculated"),
-                           "calculation": {"anyOf": [calculation, {"type": "null"}]}}), {"type": "null"}]}
+                           "calculation": {"anyOf": [calculation, {"type": "null"}]}}), _state_schema(), {"type": "null"}]}
 
 
 ESTIMATE_BASES = ("independent_groups", "within_participants", "adjusted", "other", "not_reported")
 
 
+def _precision_schema(value):
+    from .study_table import PRECISION_KINDS, PRECISION_PARTS
+    return {"anyOf": [obj({"kind": enum(*PRECISION_KINDS), **{part: value for part in PRECISION_PARTS}}), _state_schema(),
+                      {"type": "null"}]}
+
+
 def _outcome_result_schema(field):
-    optional = {"anyOf": [field, {"type": "null"}]}
+    optional = {"anyOf": [field, _state_schema(), {"type": "null"}]}
     nullable = {"anyOf": [S, {"type": "null"}]}
     value = _value_schema()
     return {
@@ -343,7 +360,7 @@ def _outcome_result_schema(field):
             "qualitative": optional,
             "time_point": optional, "effect_measure": optional,
             "groups": arr(obj({"group_id": S, "value": value, "standard_deviation": value, "denominator": value})),
-            "estimate": value, "precision": value,
+            "estimate": value, "precision": _precision_schema(value),
             "estimate_basis": enum(*ESTIMATE_BASES),
             "larger_value_favours": {"anyOf": [obj({"group_id": nullable, "basis": S, "passage_ids": SS}),
                                                {"type": "null"}]},
@@ -354,7 +371,7 @@ def _outcome_result_schema(field):
 def _syntheses_schema():
     from .meta_analysis import MODELS
     from .synthesis import DECISIONS, METHODS, SWIM_TECHNIQUES
-    number, maybe = {"type": "number"}, {"anyOf": [{"type": "number"}, {"type": "null"}]}
+    number, maybe = S, {"anyOf": [S, {"type": "null"}]}
     return arr(obj({
         "id": S, "outcome": {"anyOf": [S, {"type": "null"}]}, "comparison": S, "study_result_ids": SS,
         "grouping": obj({"decision": enum(*DECISIONS), "reason": S, "kept_apart_from": SS}),
@@ -642,11 +659,11 @@ If fewer than {minimum_papers} remain, edit question-plan-draft.json with target
 A timeout or inaccessible copy alone does not prove topic scarcity. The target is not {minimum_papers} independent trials: role/family accounting is essential.
 5. Save investigation.json conforming to investigation-schema.json. That saved file is your final research result.
 Claims -> evidence -> canonical passages -> references; executive prose links claims. Study-result fields each cite actual supporting passages or are null.
-Record one studies entry per underlying study and list each of its reports: registrations, interim reports and follow-ups that describe the same participants, specimens, experiments or datasets. Use these study IDs as related_study_ids in reviewed-papers.json; every included report belongs to a study. Give each report its kind: registration, protocol, interim, primary, follow_up, secondary_analysis or other. Mark each report match confirmed, uncertain or disputed and give its basis: the registration number, authors, sites, dates, sample or dataset the reports share, and the passages that show it. Record subjects that separate studies share in shared_with, with the same status, basis and passages. Each characteristic, group and planned variable cites passages from the study's own reports or is null when unreported. List every other_variables entry from question-plan.json in planned_variables. subject_count is the number of distinct subjects the study reports, or null.
-Give each study result its study_id. For a planned outcome, set outcome to that outcome's name exactly as the latest version in review-protocol.json gives it; Canary links the name to the outcome and protocol version. Record outcome_result: time point, effect measure, each group's value, standard deviation and denominator, the effect estimate and its precision as reported, and which group a larger value favours (group_id null when neither). For a continuous outcome, record each group's standard deviation as reported; when the study reports only a group's standard error or confidence interval, calculate the standard deviation from it and its group size, with origin calculated, the inputs and the formula. Use null for a binary outcome or when neither is reported. In estimate_basis, say what the effect estimate compares: independent_groups for separate groups compared without adjustment; within_participants for paired, crossover or repeated measurements on the same participants; adjusted for an estimate adjusted for baseline or other covariates; other; or not_reported. Use the protocol's unit, time point and effect measure for that outcome; if the study reports a different one, record what the study reports. In protocol_agreement, state whether the study's time point and effect measure are the same as the protocol's, differ, or are not reported, and explain any difference. Record the unit as a unit only, such as MPa. Leave outcome and outcome_result null for a result outside the planned outcomes.
+Record one studies entry per underlying study and list each of its reports: registrations, interim reports and follow-ups that describe the same participants, specimens, experiments or datasets. Use these study IDs as related_study_ids in reviewed-papers.json; every included report belongs to a study. Give each report its kind: registration, protocol, interim, primary, follow_up, secondary_analysis or other. Mark each report match confirmed, uncertain or disputed and give its basis: the registration number, authors, sites, dates, sample or dataset the reports share, and the passages that show it. Record every registration number the reports give for the study in registrations, with its registry and the passages that show it, written exactly as the registry issues it, such as NCT followed by eight digits; check the number against its registry's format before recording it. Use registry other, with registry_name, for a registry not listed. Do not record DOIs, OpenAlex or PubMed IDs: Canary adds them to each report from its reference metadata. Record subjects that separate studies share in shared_with, with the same status, basis and passages. In its outcomes, give each outcome both studies report with shared subjects: the outcome's name as the latest protocol version gives it, how many subjects count in both studies' results for it (shared), how many count in this study's result (size) and in the other study's (other_size), with the basis and passages; use null for a number the reports do not give, and record the same numbers when the other study records the link too. Each characteristic, group and planned variable cites passages from the study's own reports or is null when unreported. List every other_variables entry from question-plan.json in planned_variables. subject_count is the number of distinct subjects the study reports, or null.
+Give each study result its study_id. For a planned outcome, set outcome to that outcome's name exactly as the latest version in review-protocol.json gives it; Canary links the name to the outcome and protocol version. Record outcome_result: time point, effect measure, each group's value, standard deviation and denominator, the effect estimate and its precision, and which group a larger value favours (group_id null when neither). Give every study characteristic, group description and size, planned variable and result value either the value with its passages, or, when there is none, its state: not_measured when the study did not measure it, measured_not_reported when it was measured but the report does not give it, or unclear, each with the basis and any passages that show it. Use null only for a field that does not apply, such as a standard deviation for a binary outcome or a part the precision's kind does not use. Type the precision by its kind: a confidence_interval with its level (such as 95), low and high, giving the level the state measured_not_reported when the study does not say it; a standard_deviation or standard_error with its number; an interquartile_range with its low and high; a range with its minimum as low and maximum as high; not_reported with its number for a ± value whose kind the study does not say, never treated as a standard deviation unless a calculation records that assumption; or other, with the precision exactly as reported in text, only for a rarer form the study names that none of these fit, such as a coefficient of variation or a 10th–90th percentile interval; other always has its text. When the study reports no precision, give precision its state rather than recording an other without text. Leave the parts a kind does not use null. For a continuous outcome, record each group's standard deviation as reported; when the study reports only a group's standard error or confidence interval, calculate the standard deviation from it and its group size, with origin calculated, the inputs and the formula. Use null for a binary outcome or when neither is reported. In estimate_basis, say what the effect estimate compares: independent_groups for separate groups compared without adjustment; within_participants for paired, crossover or repeated measurements on the same participants; adjusted for an estimate adjusted for baseline or other covariates; other; or not_reported. Use the protocol's unit, time point and effect measure for that outcome; if the study reports a different one, record what the study reports. In protocol_agreement, state whether the study's time point and effect measure are the same as the protocol's, differ, or are not reported, and explain any difference. Record the unit as a unit only, such as MPa. Leave outcome and outcome_result null for a result outside the planned outcomes.
 Mark each outcome value reported when the study states it, or calculated when you derived it. For a calculated value, record each published input with its unit and passages, the formula over the input names using + - * / ** and sqrt, log, log10, exp or abs, and every assumption. Give the value to the precision you report; Canary re-runs the formula and lists values it cannot reproduce.
 Record an outcome_result for every planned outcome in every study. Set availability.status to reported when the study gives the result, not_measured when the study did not measure the outcome, measured_not_reported when it measured the outcome but gives no result, or unclear when the reports do not settle which applies; give the basis and the passages that establish it. Keep a result stated in words in qualitative, in the study's terms; leave values null rather than inventing numbers.
-Record one syntheses entry for each comparison a conclusion rests on. Give the planned outcome's name (or null), the comparison, the study results it draws on, and whether they were combined or kept separate with the reason; name the syntheses a group was kept apart from, for example a six-week result kept apart from a six-month one. State the time points, effect measure, how missing values were treated, the method (narrative, swim, statistical, imported or other) with a description, how results are displayed, and the claims that state the finding. A combined synthesis uses each study once. For a synthesis in words (narrative or swim), give an explanation: the direction of the findings, their size where results report it (else null), important differences between studies, and how design or risk of bias affects interpretation; otherwise explanation may be null. Use swim when summarising quantitative intervention effects without meta-analysis, naming the technique (summary of effect estimates, combined p-values or vote counting on direction of effect), the criteria used to prioritise results and the limitations of that technique; otherwise swim is null. For other questions choose a method that suits them and describe it. For a statistical synthesis give statistics: the rationale for the model, the software and its version, the code run, one input per contributing study result (estimate and standard error on the analysis scale), each analysis (inverse_variance_fixed, dersimonian_laird_random or other; exactly one primary) with its estimate, 95% interval and Q, I² in percent and τ² where computed, the direction of the combined effect, and any subgroup, meta-regression or sensitivity analyses with their results; otherwise statistics is null. Canary recomputes inverse-variance fixed-effect and DerSimonian–Laird analyses from the inputs, using each study once.
+Record one syntheses entry for each comparison a conclusion rests on. Give the planned outcome's name (or null), the comparison, the study results it draws on, and whether they were combined or kept separate with the reason; name the syntheses a group was kept apart from, for example a six-week result kept apart from a six-month one. State the time points, effect measure, how missing values were treated, the method (narrative, swim, statistical, imported or other) with a description, how results are displayed, and the claims that state the finding. A combined synthesis uses each study once. For a synthesis in words (narrative or swim), give an explanation: the direction of the findings, their size where results report it (else null), important differences between studies, and how design or risk of bias affects interpretation; otherwise explanation may be null. Use swim when summarising quantitative intervention effects without meta-analysis, naming the technique (summary of effect estimates, combined p-values or vote counting on direction of effect), the criteria used to prioritise results and the limitations of that technique; otherwise swim is null. For other questions choose a method that suits them and describe it. For a statistical synthesis give statistics: the rationale for the model, the software and its version, the code run, one input per contributing study result (estimate and standard error on the analysis scale), each analysis (inverse_variance_fixed, dersimonian_laird_random or other; exactly one primary) with its estimate, 95% interval and Q, I² in percent and τ² where computed, the direction of the combined effect, and any subgroup, meta-regression or sensitivity analyses with their results; otherwise statistics is null. Canary recomputes inverse-variance fixed-effect and DerSimonian–Laird analyses from the inputs, using each study once. Write each input and analysis figure as exact decimal text with the decimal places you obtained, such as 0.10 or -1.25, with no exponent, sign before a positive number, units or percent sign; Canary checks a figure at the places it is written to.
 Include typed contradictions, gaps, residue, justified next questions, caveats and honest reviewed scope.
 Residue preserves relevant material that is neither a claim nor a gap: what must not be lost. Bind its basis, claim/evidence links and scope; do not require a resolution, alternative explanation or follow-up test. Gaps describe what remains unanswered and what would resolve it.
 {previous}

@@ -1,0 +1,196 @@
+import pytest
+
+from canary import review_decisions, study_table, value_corrections
+
+PERSON = {'kind': 'person', 'name': 'Reviewer', 'role': 'review author', 'identity': 'self_declared'}
+
+
+def field(text, *passages):
+    return {'text': text, 'passage_ids': list(passages or ['R1-p1'])}
+
+
+def payload():
+    result = {'id': 'SR1', 'study_id': 'S1', 'reference_ids': ['R1'], 'outcome': None, 'fields': {},
+              'outcome_result': {'time_point': field('24 hours'), 'effect_measure': field('Mean difference'),
+                                 'groups': [{'group_id': 'G1', 'value': field('4.2'), 'denominator': field('40')}],
+                                 'estimate': field('4.2'), 'precision': None, 'larger_value_favours': None}}
+    study = {'id': 'S1', 'citation': 'Rivera 2020', 'subject': 'participants', 'subject_count': 40,
+             'reports': [{'reference_id': 'R1', 'kind': 'primary', 'status': 'confirmed', 'basis': 'Same trial.',
+                          'passage_ids': ['R1-p1']}],
+             'characteristics': {name: None for name in study_table.CHARACTERISTICS},
+             'groups': [{'id': 'G1', 'description': field('Grid infill'), 'sample_size': field('40')}],
+             'planned_variables': [], 'shared_with': [], 'registrations': []}
+    return {'studies': [study],
+            'study_results': [result],
+            'claims': [{'id': 'C1', 'text': 'Force rose by 4.2 N.', 'study_result_ids': ['SR1'], 'evidence_ids': ['E1']},
+                       {'id': 'C2', 'text': 'Unrelated.', 'study_result_ids': [], 'evidence_ids': ['E1']}],
+            'evidence': [{'id': 'E1', 'premise_claim_ids': []}], 'executive_summary': []}
+
+
+HELD = {'R1-p1': {'id': 'R1-p1', 'reference_id': 'R1'}, 'R1-p2': {'id': 'R1-p2', 'reference_id': 'R1'}}
+
+
+def correction(subject, value, claims, status='accepted', summary=None):
+    found = {'subject': 'Corrected value', 'subject_id': subject, 'judgement': 'Corrected', 'status': status,
+             'reason': 'The table gives 4.3.', 'evidence': ['R1-p2'], 'proposed_by': None, 'decided_by': PERSON,
+             'checked_by': None, 'correction': {'value': value, 'claims': claims}}
+    if summary is not None:
+        found['correction']['summary'] = summary
+    return found
+
+
+def revised(text='Force rose by 4.3 N.'):
+    return [{'claim_id': 'C1', 'outcome': 'revised', 'text': text}]
+
+
+def test_a_value_correction_is_a_review_decision_naming_its_field():
+    decision = correction('value:result:SR1/outcome_result/estimate', {'text': '4.3', 'passage_ids': ['R1-p2']}, revised())
+    review_decisions.validate(decision)
+    with pytest.raises(ValueError, match='decided_by'):
+        review_decisions.validate(dict(decision, decided_by={'kind': 'software', 'name': 'x', 'model_version': 'y',
+                                                             'prompt_reference': 'z'}))
+    with pytest.raises(ValueError, match='corrected text'):
+        review_decisions.validate(correction('value:result:SR1/outcome_result/estimate', None,
+                                             [{'claim_id': 'C1', 'outcome': 'revised', 'text': None}]))
+    with pytest.raises(ValueError):
+        review_decisions.validate(correction('value:claim:C1', None, []))
+
+
+def test_a_correction_replaces_the_value_and_revises_each_linked_claim():
+    decision = correction('value:result:SR1/outcome_result/estimate', {'text': '4.3', 'passage_ids': ['R1-p2']}, revised())
+    corrected, change = value_corrections.apply(payload(), decision, HELD)
+    assert corrected['study_results'][0]['outcome_result']['estimate'] == {'text': '4.3', 'passage_ids': ['R1-p2']}
+    assert corrected['claims'][0]['text'] == 'Force rose by 4.3 N.'
+    assert (change['field'], change['old']['text'], change['new']['text']) == ('outcome_result/estimate', '4.2', '4.3')
+    assert change['claims'] == [{'claim_id': 'C1', 'outcome': 'revised', 'text': 'Force rose by 4.3 N.'}]
+
+
+def test_filling_in_an_unreported_value_is_a_correction_and_a_state_can_be_corrected_too():
+    filled = correction('value:study:S1/characteristics/funding', {'text': 'Public grant.', 'passage_ids': ['R1-p2']},
+                        [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}])
+    corrected, change = value_corrections.apply(payload(), filled, HELD)
+    assert corrected['studies'][0]['characteristics']['funding']['text'] == 'Public grant.' and change['old'] is None
+    stated = correction('value:result:SR1/outcome_result/estimate',
+                        {'state': 'measured_not_reported', 'basis': 'Only a figure.', 'passage_ids': []},
+                        [{'claim_id': 'C1', 'outcome': 'withdrawn', 'text': None}])
+    corrected, _ = value_corrections.apply(payload(), stated, HELD)
+    assert [c['id'] for c in corrected['claims']] == ['C2']
+
+
+@pytest.mark.parametrize('subject,value,message', [
+    ('value:result:SR1/outcome_result/estimate', {'text': '4.3', 'passage_ids': ['R9-p1']}, 'passages the run does not hold'),
+    ('value:result:SR1/outcome_result/estimate', {'text': '4.3', 'passage_ids': []}, 'fails a check'),
+    ('value:result:SR1/outcome_result/estimate', 4.3, 'shape of this field'),
+    ('value:result:SR1/outcome_result/estimate', {'text': '4.2', 'passage_ids': ['R1-p1']}, 'already sent'),
+    ('value:result:SR9/outcome_result/estimate', {'text': '4.3', 'passage_ids': ['R1-p2']}, 'No single sent'),
+    ('value:result:SR1/outcome_result/groups/3/value', {'text': '4.3', 'passage_ids': ['R1-p2']}, 'does not exist'),
+    ('value:result:SR1/study_id', 'S2', 'cannot correct this field'),
+    ('value:result:SR1/outcome_result/estimate',
+     {'text': '4.3', 'passage_ids': [], 'origin': 'calculated',
+      'calculation': {'inputs': [{'name': 'a', 'value': '2', 'unit': 'N', 'passage_ids': ['R1-p1']}],
+                      'formula': 'a * 2', 'assumptions': []}}, 'does not reproduce'),
+    ('value:result:SR1/outcome_result/estimate',
+     {'text': '4', 'passage_ids': [], 'origin': 'calculated',
+      'calculation': {'inputs': [{'name': 'a', 'value': '2', 'unit': 'N', 'passage_ids': ['NOT-HELD']}],
+                      'formula': 'a * 2', 'assumptions': []}}, 'passages the run does not hold: NOT-HELD'),
+    ('value:study:S1/groups/0/sample_size',
+     {'text': '4.3', 'passage_ids': ['R1-p2'], 'origin': 'calculated',
+      'calculation': {'inputs': [{'name': 'a', 'value': '2', 'unit': '', 'passage_ids': ['R1-p1']}],
+                      'formula': 'a * 2', 'assumptions': []}}, 'shape of this field'),
+    ('value:result:SR1/fields/dose', {'text': '6 mg', 'passage_ids': []}, 'cites the passage it is read from'),
+    ('value:result:SR1/fields/dose', {'text': '6 mg', 'passage_ids': ['R2-p1']}, 'outside its reports: R2-p1'),
+    ('value:result:SR1/fields/dose', {'state': 'unclear', 'basis': 'x', 'passage_ids': []}, 'shape of this field'),
+])
+def test_a_correction_that_fails_an_extraction_check_is_refused(subject, value, message):
+    held = payload()
+    held['study_results'][0]['fields'] = {'dose': field('5 mg')}
+    with pytest.raises(ValueError, match=message):
+        value_corrections.apply(held, correction(subject, value, revised()), dict(HELD, **{'R2-p1': {'id': 'R2-p1', 'reference_id': 'R2'}}))
+
+
+def test_a_correction_sent_in_the_exported_shape_is_stored_as_the_session_records_it():
+    unchanged = [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]
+    funding = correction('value:study:S1/characteristics/funding', {'value': 'Public grant.', 'paragraph_ids': ['R1-p2']},
+                         unchanged)
+    corrected, change = value_corrections.apply(payload(), funding, HELD)
+    stored = corrected['studies'][0]['characteristics']['funding']
+    assert stored == change['new'] == {'text': 'Public grant.', 'passage_ids': ['R1-p2']}
+    assert study_table.export(corrected['studies'])[0]['characteristics']['funding'] == {
+        'value': 'Public grant.', 'paragraph_ids': ['R1-p2']}
+    calculated = {'value': '0.12', 'paragraph_ids': [], 'origin': 'calculated',
+                  'calculation': {'inputs': [{'name': 'mean', 'value': '12.5', 'unit': 'kgf', 'paragraph_ids': ['R1-p2']}],
+                                  'formula': 'mean * 9.81 / 1000', 'assumptions': ['Standard gravity.']}}
+    corrected, _ = value_corrections.apply(payload(), correction('value:result:SR1/outcome_result/estimate', calculated,
+                                                                 revised()), HELD)
+    estimate = corrected['study_results'][0]['outcome_result']['estimate']
+    assert estimate['text'] == '0.12' and estimate['calculation']['inputs'][0]['passage_ids'] == ['R1-p2']
+    assert study_table.calculation_check(estimate)['status'] == 'reproduced'
+
+
+def test_each_claim_using_the_record_must_be_answered():
+    value = {'text': '4.3', 'passage_ids': ['R1-p2']}
+    with pytest.raises(ValueError, match='missing C1'):
+        value_corrections.apply(payload(), correction('value:result:SR1/outcome_result/estimate', value, []), HELD)
+    with pytest.raises(ValueError, match='not linked C2'):
+        value_corrections.apply(payload(), correction('value:result:SR1/outcome_result/estimate', value,
+                                                      revised() + [{'claim_id': 'C2', 'outcome': 'unchanged', 'text': None}]), HELD)
+    with pytest.raises(ValueError, match='missing C1'):
+        value_corrections.apply(payload(), correction('value:study:S1/groups/0/sample_size', value, []), HELD)
+
+
+def test_a_claim_still_pointed_at_cannot_be_withdrawn():
+    held = payload()
+    held['evidence'][0]['premise_claim_ids'] = ['C1']
+    held['executive_summary'] = [{'text': 'Force rose.', 'claim_ids': ['C1']}]
+    with pytest.raises(ValueError, match='/evidence/0/premise_claim_ids, /executive_summary/0/claim_ids'):
+        value_corrections.apply(held, correction('value:result:SR1/outcome_result/estimate',
+                                                 {'text': '4.3', 'passage_ids': ['R1-p2']},
+                                                 [{'claim_id': 'C1', 'outcome': 'withdrawn', 'text': None}],
+                                                 summary=[{'index': 1, 'outcome': 'unchanged', 'text': None}]), HELD)
+
+
+def test_each_summary_entry_citing_an_answered_claim_is_answered_and_revised_in_place():
+    held = payload()
+    held['executive_summary'] = [{'text': 'Force rose by 4.2 N.', 'claim_ids': ['C1']}, {'text': 'Other.', 'claim_ids': ['C9']}]
+    value = {'text': '4.3', 'passage_ids': ['R1-p2']}
+    with pytest.raises(ValueError, match='each executive summary entry citing a claim using this record: missing 1'):
+        value_corrections.apply(held, correction('value:result:SR1/outcome_result/estimate', value, revised()), HELD)
+    with pytest.raises(ValueError, match='not citing one 2'):
+        value_corrections.apply(held, correction('value:result:SR1/outcome_result/estimate', value, revised(),
+                                                 summary=[{'index': 1, 'outcome': 'unchanged', 'text': None},
+                                                          {'index': 2, 'outcome': 'unchanged', 'text': None}]), HELD)
+    with pytest.raises(ValueError, match='a revised entry gives its corrected text'):
+        value_corrections.validate(correction('value:result:SR1/outcome_result/estimate', value, revised(),
+                                              summary=[{'index': 1, 'outcome': 'revised', 'text': ' '}]))
+    corrected, change = value_corrections.apply(held, correction(
+        'value:result:SR1/outcome_result/estimate', value, revised(),
+        summary=[{'index': 1, 'outcome': 'revised', 'text': 'Force rose by 4.3 N.'}]), HELD)
+    assert [row['text'] for row in corrected['executive_summary']] == ['Force rose by 4.3 N.', 'Other.']
+    assert change['summary'] == [{'index': 1, 'outcome': 'revised', 'text': 'Force rose by 4.3 N.'}]
+    assert held['executive_summary'][0]['text'] == 'Force rose by 4.2 N.'
+
+
+def test_counts_and_registrations_are_corrected_with_their_own_checks():
+    value_corrections.apply(payload(), correction('value:study:S1/subject_count', 42,
+                                                  [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]), HELD)
+    with pytest.raises(ValueError, match='shape of this field'):
+        value_corrections.apply(payload(), correction('value:study:S1/subject_count', -1,
+                                                      [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]), HELD)
+    registered = payload()
+    registered['studies'][0]['registrations'] = [{'registry': 'nct', 'registry_name': None, 'number': 'NCT01234567',
+                                                  'passage_ids': ['R1-p1']}]
+    with pytest.raises(ValueError, match='registration_number_format'):
+        value_corrections.apply(registered, correction('value:study:S1/registrations/0/number', 'NCT0123',
+                                                       [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]), HELD)
+
+
+def test_a_correction_s_evidence_names_passages_the_run_holds_even_for_a_scalar_value():
+    count = correction('value:study:S1/subject_count', 42, [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}])
+    corrected, _ = value_corrections.apply(payload(), count, HELD)
+    assert corrected['studies'][0]['subject_count'] == 42
+    for evidence in (['R9-p1'], ['R1-p2', 'Table 2 of the report']):
+        with pytest.raises(ValueError, match='evidence names passages the run holds'):
+            value_corrections.apply(payload(), dict(count, evidence=evidence), HELD)
+    estimate = correction('value:result:SR1/outcome_result/estimate', {'text': '4.3', 'passage_ids': ['R1-p2']}, revised())
+    with pytest.raises(ValueError, match='R9-p1'):
+        value_corrections.apply(payload(), dict(estimate, evidence=['R1-p2', 'R9-p1']), HELD)

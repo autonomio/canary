@@ -1,0 +1,370 @@
+"""Contribution editions: the sealed export, then each complete export with the run's decided corrections applied."""
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+from typing import Any
+
+from . import value_corrections
+
+TABLE = 'contribution_editions'
+RESEARCH = 'canary-research.json'
+APPLIED = ('accepted', 'modified')
+Record = dict[str, Any]
+
+
+class EditionRefused(ValueError):
+    """The decisions would make an edition that fails the sealed export's final checks."""
+
+
+def _table(db: sqlite3.Connection) -> bool:
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (TABLE,)).fetchone() is not None
+
+
+def sealed_bytes(workspace: Path) -> bytes:
+    """Edition 1: the sealed export, exactly as the export endpoint serves it."""
+    from . import bundle_connectors, export_parts
+    return export_parts.file_bytes(bundle_connectors.compact(bundle_connectors.resolvent(workspace)))
+
+
+def _sha(body: bytes) -> str:
+    return hashlib.sha256(body).hexdigest()
+
+
+def stored(db: sqlite3.Connection, numbers: list[int] | None = None) -> list[Record]:
+    """The stored editions, oldest first, with their bytes: all of them, or only those in `numbers`, where -1 is the
+    latest. Only the editions read are loaded and checked against their SHA-256."""
+    if not _table(db):
+        return []
+    count, first, latest = db.execute(f'SELECT COUNT(*), MIN(number), MAX(number) FROM {TABLE}').fetchone()
+    if count and (first, latest) != (1, count):
+        raise EditionRefused('A stored contribution edition has changed since it was recorded')
+    if not count:
+        return []
+    query = f'SELECT number, last_entry, sha256, body FROM {TABLE}'
+    if numbers is None:
+        rows = db.execute(query + ' ORDER BY number').fetchall()
+    else:
+        wanted = sorted({latest if n == -1 else n for n in numbers})
+        rows = db.execute(query + f" WHERE number IN ({','.join('?' * len(wanted))}) ORDER BY number", wanted).fetchall()
+    found = []
+    for number, last_entry, sha256, body in rows:
+        if _sha(body) != sha256:
+            raise EditionRefused('A stored contribution edition has changed since it was recorded')
+        found.append({'number': number, 'last_entry': last_entry, 'sha256': sha256, 'body': bytes(body)})
+    return found
+
+
+def _expanded(body: bytes) -> Record:
+    from . import bundle_encoding
+    return bundle_encoding.expand(json.loads(body))
+
+
+def _research(document: Record) -> tuple[int, Record]:
+    for index, artifact in enumerate(document['result']['artifacts']):
+        if artifact.get('name') == RESEARCH:
+            return index, json.loads(artifact['content'])
+    raise EditionRefused('The contribution carries no research payload to correct')
+
+
+def _corrections(entries: list[Record], every: list[Record]) -> list[Record]:
+    replaced = {e['replaces'] for e in entries if e.get('replaces')}
+    status = {e['id']: e['decision']['status'] for e in every}
+    chosen = []
+    for entry in entries:
+        decision = entry['decision']
+        subject = entry.get('subject_id') or decision.get('subject_id') or ''
+        if not subject.startswith('value:'):
+            continue
+        if status.get(entry.get('replaces')) in APPLIED and decision['status'] == 'rejected':
+            raise EditionRefused('A sent correction is changed by recording a new correction to the same field, not by '
+                                 'rejecting it')
+        if decision['status'] in APPLIED and entry['id'] not in replaced:
+            chosen.append(entry)
+    return chosen
+
+
+def _view(metadata: Record, research: Record) -> None:
+    """Carry the corrected values, claim text and summary into the researcher-facing findings a retained bundle keeps
+    in canary_view: each study and study result is the corrected record, each claim takes its corrected text and a
+    withdrawn claim is left out."""
+    view = metadata.get('canary_view')
+    answer = view.get('answer') if isinstance(view, dict) else None
+    if not isinstance(answer, dict):
+        return
+    for name in ('studies', 'study_results'):
+        if isinstance(answer.get(name), list):
+            corrected = {r.get('id'): r for r in research.get(name, []) if isinstance(r, dict)}
+            answer[name] = [deepcopy(corrected.get(r.get('id'), r)) if isinstance(r, dict) else r for r in answer[name]]
+    if isinstance(answer.get('claims'), list):
+        texts = {c['id']: c['text'] for c in research.get('claims', [])}
+        answer['claims'] = [dict(c, text=texts[c.get('id')]) if isinstance(c, dict) and c.get('id') in texts else c
+                            for c in answer['claims'] if not isinstance(c, dict) or c.get('id') in texts]
+    if 'executive_summary' in answer and 'executive_summary' in research:
+        answer['executive_summary'] = deepcopy(research['executive_summary'])
+
+
+def _change(entry: Record, change: Record) -> Record:
+    decision = entry['decision']
+    return {'entry_id': entry['id'], 'recorded_at': entry.get('recorded_at'), **change, 'reason': decision['reason'],
+            'evidence': decision['evidence'], 'decided_by': decision['decided_by'], 'checked_by': decision.get('checked_by')}
+
+
+def _verify(research: Record, sealed: Record) -> None:
+    """The sealed export's final checks, run on the corrected contribution with the audited text and study records in
+    place: the audit covered those, and each claim a correction touches is marked as corrected after it."""
+    if 'verification' not in research and 'verification' not in sealed:
+        return
+    if research.get('verification', {}).get('version') != 1:
+        raise ValueError('the run records a verification Canary cannot check, so no corrected edition can be checked as '
+                         'the sealed export was')
+    from .corrections import verify_final
+    original = {c['id']: c['text'] for c in sealed.get('claims', [])}
+    checked = deepcopy(research)
+    for claim in checked.get('claims', []):
+        claim['text'] = original.get(claim['id'], claim['text'])
+    audited_summary = sealed.get('executive_summary') or []
+    for index, row in enumerate(checked.get('executive_summary') or []):
+        if isinstance(row, dict) and index < len(audited_summary) and isinstance(audited_summary[index], dict):
+            row['text'] = audited_summary[index].get('text', row.get('text'))
+    for name in ('study_results', 'studies'):
+        audited = {r.get('id'): r for r in sealed.get(name, []) if isinstance(r, dict)}
+        checked[name] = [audited.get(r.get('id'), r) if isinstance(r, dict) else r for r in checked.get(name, [])]
+    verify_final(checked)
+
+
+def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, last_entry: str,
+          earlier: list[Record], workspace: Path | None = None) -> tuple[bytes, list[Record]]:
+    """Edition `number`: edition number−1 with each correction in `entries` applied, checked as the sealed export is."""
+    from . import bundle_connectors, export_parts
+    document = _expanded(previous)
+    index, research = _research(document)
+    _, original = _research(_expanded(sealed))
+    changes = []
+    held = value_corrections.held_passages(research, workspace)
+    for entry in entries:
+        try:
+            research, change = value_corrections.apply(research, entry['decision'], held)
+        except ValueError as error:
+            raise EditionRefused(str(error)) from error
+        changes.append(_change(entry, change))
+    try:
+        _verify(research, original)
+    except ValueError as error:
+        raise EditionRefused('The corrected contribution fails a final check: ' + str(error)) from error
+    escaped = document['result']['artifacts'][index]['content'].isascii()
+    document['result']['artifacts'][index] = dict(document['result']['artifacts'][index],
+                                                  content=json.dumps(research, ensure_ascii=escaped))
+    metadata = document['method_metadata']
+    mapping = metadata.get('id_map', {}).get('claims', {})
+    texts = {c['id']: c['text'] for c in research.get('claims', [])}
+    kept = {mapping.get(identifier, identifier) for identifier in texts}
+    touched = {}
+    for change in [*earlier, *changes]:
+        for claim in change['claims']:
+            local = mapping.get(claim['claim_id'], claim['claim_id'])
+            if claim['outcome'] == 'revised' or touched.get(local, {}).get('outcome') != 'revised':
+                touched[local] = {'entry_id': change['entry_id'], 'outcome': claim['outcome']}
+    for claim in document.get('claims', []):
+        canary = next((k for k, v in mapping.items() if v == claim['id']), claim['id'])
+        if canary in texts:
+            claim['statement'] = texts[canary]
+    document['claims'] = [c for c in document.get('claims', []) if c['id'] in kept]
+    claim_metadata = metadata.get('claim_metadata', {})
+    for identifier in list(claim_metadata):
+        if identifier not in kept:
+            del claim_metadata[identifier]
+        elif identifier in touched:
+            canary = next((k for k, v in mapping.items() if v == identifier), identifier)
+            claim_metadata[identifier]['corrected_after_audit'] = dict(touched[identifier], audited=False,
+                                                                       note=_NOTES[touched[identifier]['outcome']])
+            if 'statement_sha256' in claim_metadata[identifier]:
+                claim_metadata[identifier]['statement_sha256'] = hashlib.sha256(texts[canary].encode()).hexdigest()
+    _view(metadata, research)
+    if 'study_results' in metadata:
+        results = {r['id']: r for r in research.get('study_results', [])}
+        metadata['study_results'] = [dict(results.get(r['id'], r), claim_ids=[c for c in r.get('claim_ids', []) if c in kept])
+                                     for r in metadata['study_results']]
+    listed = earlier + changes
+    summary_texts = [row.get('text') for row in research.get('executive_summary') or [] if isinstance(row, dict)]
+    if any(summary_texts):
+        document['result']['summary'] = '\n\n'.join(text for text in summary_texts if text)
+    revised = sorted({mapping.get(c['claim_id'], c['claim_id']) for change in listed for c in change['claims']
+                      if c['outcome'] == 'revised'} & kept)
+    restated = sorted({e['index'] for change in listed for e in change.get('summary', []) if e['outcome'] == 'revised'})
+    based = sorted({mapping.get(c['claim_id'], c['claim_id']) for change in listed for c in change['claims']
+                    if c['outcome'] == 'unchanged'} & kept)
+    metadata['contribution_edition'] = {
+        'number': number, 'previous_sha256': _sha(previous), 'last_entry': last_entry,
+        'not_audited': {'claim_ids': revised, 'executive_summary_entries': restated, 'claims_on_corrected_values': based,
+                        'note': UNAUDITED},
+        'corrections': listed}
+    limitations = document['result'].setdefault('limitations', [])
+    if UNAUDITED not in limitations and (revised or restated or based):
+        limitations.append(UNAUDITED)
+    return export_parts.file_bytes(bundle_connectors.compact(document)), listed
+
+
+UNAUDITED = ('This contribution edition carries value corrections a person decided after the independent audit. '
+             'Neither the audit nor the verification receipt covers the corrected values, the revised text of the claims in '
+             'not_audited.claim_ids or of the executive summary entries in not_audited.executive_summary_entries, or the '
+             'claims in not_audited.claims_on_corrected_values, whose text is audited but whose study values were corrected. '
+             'Treat them as unaudited.')
+_NOTES = {'revised': 'Revised by a value correction after the independent audit; neither the audit nor the verification '
+                     'receipt covers this text.',
+          'unchanged': 'Its text is audited, but a value correction changed a study value it uses after the independent '
+                       'audit; neither the audit nor the verification receipt covers the corrected value.'}
+
+
+def record(workspace: Path, db: sqlite3.Connection, entries: list[Record], head: str) -> Record | None:
+    """Store the next edition when the decisions after the latest one change what is sent. Called inside the
+    transaction that records them, so a refused edition refuses the decisions."""
+    editions = stored(db, [1, -1])
+    since = editions[-1]['last_entry'] if editions else None
+    seen = [e['id'] for e in entries]
+    fresh = entries[seen.index(since) + 1:] if since in seen else entries
+    chosen = _corrections(fresh, entries)
+    if not chosen:
+        return None
+    sealed = editions[0]['body'] if editions else sealed_bytes(workspace)
+    if not editions:
+        db.execute(f'CREATE TABLE IF NOT EXISTS {TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, sha256 TEXT NOT NULL, '
+                   'body BLOB NOT NULL)')
+        db.execute(f'INSERT INTO {TABLE} VALUES (1, NULL, ?, ?)', (_sha(sealed), sealed))
+        editions = stored(db, [1])
+    latest = editions[-1]
+    listed = _expanded(latest['body'])['method_metadata']['contribution_edition']['corrections'] \
+        if latest['number'] > 1 else []
+    number = latest['number'] + 1
+    body, _ = build(latest['body'], sealed, chosen, number, head, listed, workspace)
+    db.execute(f'INSERT INTO {TABLE} VALUES (?, ?, ?, ?)', (number, head, _sha(body), body))
+    return {'number': number, 'sha256': _sha(body)}
+
+
+def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
+    """Every contribution edition of a sealed run, oldest first, without their bytes. Edition 1 is the sealed export."""
+    from . import review_history
+    rows = review_history.contribution_rows(workspace, store=store)
+    if not rows:
+        sealed = sealed_bytes(Path(workspace))
+        rows = [{'number': 1, 'last_entry': None, 'sha256': _sha(sealed), 'body': sealed}]
+    return [summary(row) for row in rows]
+
+
+def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
+    """The exact bytes of one contribution edition."""
+    from . import bundle_connectors, review_history
+    rows = review_history.contribution_rows(workspace, store=store, numbers=[number])
+    if not rows and number == 1:
+        rows = [{'number': 1, 'body': sealed_bytes(Path(workspace))}]
+    if not rows:
+        raise KeyError(number)
+    found = rows[0]['body']
+    if len(found) > bundle_connectors.CONTRIBUTION_LIMIT_BYTES:
+        raise bundle_connectors.ContributionTooLarge(len(found))
+    return found
+
+
+def summary(edition: Record) -> Record:
+    """An edition without its bytes."""
+    from . import bundle_connectors
+    found = {k: edition[k] for k in ('number', 'last_entry', 'sha256')}
+    found.update(bytes=len(edition['body']), within_limit=len(edition['body']) <= bundle_connectors.CONTRIBUTION_LIMIT_BYTES)
+    found.update(previous_sha256=None, corrections=[])
+    if edition['number'] > 1:
+        metadata = _expanded(edition['body'])['method_metadata']['contribution_edition']
+        found.update(previous_sha256=metadata['previous_sha256'], corrections=metadata['corrections'])
+    return found
+
+
+def _exported(node):
+    """A value in the shape the dashboard and export show, from the shape the research session records."""
+    if isinstance(node, list):
+        return [_exported(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    found = {('paragraph_ids' if key == 'passage_ids' else key): _exported(value) for key, value in node.items()
+             if key != 'verbatims'}
+    if 'text' in found and 'paragraph_ids' in found and 'name' not in found:
+        found['value'] = found.pop('text')
+    return found
+
+
+def _shown(record: str, field: str) -> str:
+    """The path of a corrected field in the findings the dashboard reads, which name some result fields differently."""
+    from .coverage_export import RESULT_FIELD_NAMES
+    kind, _, name = field.partition('/')
+    return f'fields/{RESULT_FIELD_NAMES.get(name, name)}' if record == 'result' and kind == 'fields' else field
+
+
+def annotate(answer: Record, workspace: Path, *, store: Path | None = None) -> Record:
+    """The run's findings as the latest contribution edition sends them: each corrected value in place and marked with
+    the value it replaced, each revised or withdrawn claim marked, and each synthesis using a corrected result flagged."""
+    from . import review_history
+    if not isinstance(answer, dict):
+        return answer
+    rows = review_history.contribution_rows(workspace, store=store, numbers=[-1])
+    if not rows or rows[-1]['number'] < 2:
+        return answer
+    latest = summary(rows[-1])
+    answer = deepcopy(answer)
+    first: dict[tuple, Any] = {}
+    corrected_results = set()
+    for change in latest['corrections']:
+        record, identifier, field = key = (change['record'], change['id'], change['field'])
+        for replaced in [k for k in first if k[:2] == key[:2] and k[2].startswith(field + '/')]:
+            del first[replaced]
+        first.setdefault(key, change['old'])
+        rows_of = answer.get('study_results' if record == 'result' else 'studies') or []
+        row = next((r for r in rows_of if isinstance(r, dict) and r.get('id') == identifier), None)
+        if row is None:
+            continue
+        if record == 'result':
+            corrected_results.add(identifier)
+        mark = {'entry_id': change['entry_id'], 'old': _exported(first[key]), 'reason': change['reason'],
+                'decided_by': change['decided_by']}
+        try:
+            parent, place = value_corrections._locate(row, _shown(record, field).split('/'))
+        except ValueError:
+            continue
+        new = _exported(change['new'])
+        if isinstance(new, dict):
+            parent[place] = dict(new, corrected=mark)
+        else:
+            parent[place] = new
+            if isinstance(parent, dict):
+                parent.setdefault('corrected_fields', {})[place] = mark
+    outcomes = {}
+    for change in latest['corrections']:
+        for c in change['claims']:
+            if c['outcome'] != 'unchanged' or c['claim_id'] not in outcomes:
+                outcomes[c['claim_id']] = (c, change)
+    for claim in answer.get('claims') or []:
+        found = outcomes.get(claim.get('id'))
+        if found and found[0]['outcome'] != 'unchanged':
+            answer_claim, change = found
+            claim['corrected'] = {'entry_id': change['entry_id'], 'outcome': answer_claim['outcome'], 'old_text': claim.get('text')}
+            if answer_claim['outcome'] == 'revised':
+                claim['text'] = answer_claim['text']
+    restated = {}
+    for change in latest['corrections']:
+        for entry in change.get('summary', []):
+            if entry['outcome'] == 'revised':
+                restated.setdefault(entry['index'], {'entry_id': change['entry_id'], 'text': entry['text']})
+                restated[entry['index']].update(entry_id=change['entry_id'], text=entry['text'])
+    rows = answer.get('executive_summary') if isinstance(answer.get('executive_summary'), list) else []
+    for index, found in restated.items():
+        if index <= len(rows) and isinstance(rows[index - 1], dict):
+            row = rows[index - 1]
+            row['corrected'] = {'entry_id': found['entry_id'], 'old_text': row.get('text')}
+            row['text'] = found['text']
+    issues = answer.setdefault('binding_issues', [])
+    for synthesis in answer.get('syntheses') or []:
+        for result in synthesis.get('study_result_ids') or []:
+            if result in corrected_results:
+                issues.append({'kind': 'synthesis_uses_corrected_value', 'section': 'syntheses',
+                               'synthesis_id': synthesis.get('id'), 'study_result_id': result,
+                               'edition': latest['number']})
+    answer['contribution_edition'] = {k: latest[k] for k in ('number', 'sha256', 'previous_sha256', 'last_entry')}
+    return answer
