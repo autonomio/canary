@@ -247,7 +247,8 @@ provenance and the assessments decided for them. `GET /api/runs/{key}/claim-enve
 run with its envelope, or `envelope: null` and the `reason` it has none. The envelopes are built from the latest
 contribution edition, named in `edition` by its number and SHA-256, so a corrected value or a revised claim is the one
 enveloped and a withdrawn claim has no envelope. The 1.4 study records the envelopes name are in `studies`; a study
-record that does not meet the 1.4 schema is listed in `studies_not_sent` with its errors, and no envelope names it: a
+record that does not meet the 1.4 schema, or cannot be built from what the study records, is listed in
+`studies_not_sent` with its errors, and no envelope names it: a
 claim citing it lists `study_record_not_sent` and sends no assessment of it. The MCP tool is
 `canary_claim_envelopes`, and `canary bundle KEY --envelopes` prints the same response. A run that has not finished
 returns 409 `envelopes_unavailable`.
@@ -263,7 +264,8 @@ entry's value, and so are the assertion's: the fields people agree on are kept, 
 type, direction or presence is sent as `unknown` naming each entry's value. A differing value type sends the value as
 `unknown`, never one inferred from a study result. The issue's `fields` names every differing field with that note,
 including a direction or presence the value has no place for, as a quantitative value does not. `recorded_by` says
-`people disagree`.
+`people disagree`. Claims that share one ID carry `claim_occurrence`; a decision on that ID cannot say which it means,
+so it is not applied and each such claim lists `claim_id_ambiguous`.
 
 The relation and value type come from that record. The value type picks the value: the estimate for `quantitative`,
 the effect measure and estimate for `distributional`, the reported range for `interval`, the result in words for
