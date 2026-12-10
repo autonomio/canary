@@ -378,3 +378,52 @@ def test_a_study_record_that_does_not_meet_the_schema_is_listed_not_dropped(monk
     graph = {'protocol_outcomes': [], 'claims': [claim()], 'study_results': [result()], 'studies': [study()], 'syntheses': []}
     _, studies, unsent = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})
     assert studies == [] and unsent[0]['study_id'] == 'S1' and unsent[0]['key'] == 'doi:10.1000/x' and unsent[0]['errors']
+
+
+from test_review_decisions_api import review_client  # noqa: E402,F401
+
+
+def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition(tmp_path, review_client, monkeypatch, capsys):
+    import hashlib
+    import json
+
+    import httpx
+    import jsonschema
+    from test_contribution_editions import correction, revised
+    from test_verified_exports import finish
+
+    from canary import api_contract, cli, contribution_editions, mcp_server, research_cli, runs
+    client, registry, _, dispatch = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    route = '/api/runs/' + key
+    listed = mcp_server.tool_catalog(api_contract.document())['canary_claim_envelopes']
+    assert listed['path'].replace('{key}', key) == route + '/claim-envelopes'
+    first = client.get(route + '/claim-envelopes').json()
+    jsonschema.validate(first, listed['tool'].outputSchema)
+    assert first['edition'] == {'number': 1, 'sha256': hashlib.sha256(contribution_editions.sealed_bytes(workspace)).hexdigest()}
+    assert [c['claim_id'] for c in first['claims']] == ['C1'] and first['protocol'] == '1.4'
+    for row in first['claims']:
+        assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope'])
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    client.post(route + '/review-decisions', json={'request_id': 'r1', 'expected_last_entry': last,
+                                                   'decision': correction('Corrected value', revised())})
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    posted = client.post(route + '/review-decisions', json={'request_id': 'r2', 'expected_last_entry': last,
+                                                            'decision': envelope_decision({'assertion': ASSERTION})})
+    assert posted.status_code == 200, posted.json()
+    second = client.get(route + '/claim-envelopes').json()
+    stored = client.get(route + '/contribution-editions').json()['editions'][-1]
+    assert second['edition'] == {'number': 2, 'sha256': stored['sha256']}
+    assert second['claims'][0]['statement'] == 'Revised claim.'
+    assert second['claims'][0]['envelope']['assertion']['relation'] == 'comparative'
+    assert second['claims'][0]['recorded_by']['assertion'] == 'person'
+    real = httpx.Client
+    monkeypatch.setattr(research_cli.httpx, 'Client',
+                        lambda **options: real(base_url='http://127.0.0.1:8789', transport=httpx.MockTransport(dispatch)))
+    assert cli.main(['bundle', key, '--envelopes', '--port', '8789']) == 0
+    assert json.loads(capsys.readouterr().out)['edition']['number'] == 2
+    assert cli.main(['bundle', key, '--envelopes', '--editions', '--port', '8789']) == 1
+    assert client.get('/api/runs/missing/claim-envelopes').status_code == 404

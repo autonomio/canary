@@ -1946,6 +1946,30 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._send(400, {'error': str(error)[:300], 'code': 'invalid_import' if recorder is investigations_import else 'invalid_answers'})
 
+    def _claim_envelopes(self, path: str) -> None:
+        from . import claim_envelopes
+        row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
+        if not row or not row.get('bundle') or not Path(row['bundle']).is_dir():
+            self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
+            return
+        workspace, store = self._decision_paths(row)
+        try:
+            with review_history.reading(workspace):
+                manifest = bundle_store.read(workspace)
+                if manifest['state'] != 'finished':
+                    self._send(409, {'error': 'Claim envelopes are built from a finished research bundle',
+                                     'code': 'envelopes_unavailable'})
+                    return
+                view = research_bundle(workspace)
+                appendix = methods.for_bundle(workspace, manifest, store, view)
+            edition = review_history.edition(workspace, store=store)
+            ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
+            found = claim_envelopes.read(view, workspace, edition['entries'], ledger, edition['last_entry'], store=store)
+        except (review_history.ReviewStorageError, OSError):
+            self._send(500, {'error': 'Could not read the recorded review history', 'code': 'review_storage_error'})
+            return
+        self._send(200, dict(key=row['key'], **found), headers={'Cache-Control': 'no-store'})
+
     def _contribution_editions(self, path: str) -> None:
         from . import contribution_editions
         parts = path.split('/')
@@ -2183,6 +2207,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._review_decisions(parsed.path, edition=query.get('last_entry', [None])[0])
             elif re.fullmatch(r"/api/runs/[^/]+/contribution-editions(/[1-9][0-9]*)?", parsed.path):
                 self._contribution_editions(parsed.path)
+            elif re.fullmatch(r"/api/runs/[^/]+/claim-envelopes", parsed.path):
+                self._claim_envelopes(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/revisions/[0-9]+/(research|audit|correction)", parsed.path):
                 parts = parsed.path.split('/')
                 row = runs.get(unquote(parts[3]), self.supervisor.registry)
