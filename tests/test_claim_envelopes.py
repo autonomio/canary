@@ -1,4 +1,5 @@
 from jsonschema import Draft202012Validator
+from test_review_decisions_api import review_client  # noqa: F401
 
 from canary import coverage_protocol as protocol
 
@@ -380,8 +381,6 @@ def test_a_study_record_that_does_not_meet_the_schema_is_listed_not_dropped(monk
     assert studies == [] and unsent[0]['study_id'] == 'S1' and unsent[0]['key'] == 'doi:10.1000/x' and unsent[0]['errors']
 
 
-from test_review_decisions_api import review_client  # noqa: E402,F401
-
 
 def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition(tmp_path, review_client, monkeypatch, capsys):
     import hashlib
@@ -392,7 +391,14 @@ def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition
     from test_contribution_editions import correction, revised
     from test_verified_exports import finish
 
-    from canary import api_contract, cli, contribution_editions, mcp_server, research_cli, runs
+    from canary import (
+        api_contract,
+        cli,
+        contribution_editions,
+        mcp_server,
+        research_cli,
+        runs,
+    )
     client, registry, _, dispatch = review_client
     workspace = tmp_path / 'review'
     workspace.mkdir()
