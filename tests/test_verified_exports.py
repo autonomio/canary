@@ -200,6 +200,12 @@ assert.doesNotMatch(html, /Admission held/);
 """)
 
 
+def test_malformed_legacy_study_accounting_issue_stays_unscoped():
+    issue = ['malformed ledger row']
+    payload = {'replay_study_accounting': True, 'mechanical_audit': {'study_accounting_issues': [issue]}}
+    assert list(corrections.study_accounting_scopes(payload, {})) == [(issue, None)]
+
+
 def test_export_preserves_normal_engine_v2_summary(tmp_path, monkeypatch):
     _, manifest = prepared(tmp_path, rounds=0)
     raw = engine.read(tmp_path/'investigation.json')
