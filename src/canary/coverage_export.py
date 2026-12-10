@@ -25,6 +25,10 @@ from .study_table import StudyCount, distinct
 EXECUTION_MODE = "coverage-guided full-paper research"
 
 
+RESULT_FIELD_NAMES = {"system": "setup", "intervention": "intervention", "comparator": "comparator",
+                      "conditions": "conditions", "endpoint": "outcome", "value": "value", "units": "units",
+                      "sample_size": "sample_size", "reported_uncertainty": "uncertainty"}
+
 def _study_count(investigation: dict, reviewed: list) -> StudyCount | None:
     studies = _rows(investigation.get("studies"))
     if not studies:
@@ -693,9 +697,7 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
         if identifier in duplicate_claim_ids:
             record["claim_occurrence"] = occurrence
         graph["claims"].append(record)
-    field_map = {"system": "setup", "intervention": "intervention", "comparator": "comparator",
-                 "conditions": "conditions", "endpoint": "outcome", "value": "value", "units": "units",
-                 "sample_size": "sample_size", "reported_uncertainty": "uncertainty"}
+    field_map = RESULT_FIELD_NAMES
     type_map = {"measured": "observed_measurement", "fitted": "fitted_estimate", "simulated": "predicted_contrast"}
     study_occurrences = Counter()
     for record in raw_study_results:

@@ -256,6 +256,13 @@ def _exported(node):
     return found
 
 
+def _shown(record: str, field: str) -> str:
+    """The path of a corrected field in the findings the dashboard reads, which name some result fields differently."""
+    from .coverage_export import RESULT_FIELD_NAMES
+    kind, _, name = field.partition('/')
+    return f'fields/{RESULT_FIELD_NAMES.get(name, name)}' if record == 'result' and kind == 'fields' else field
+
+
 def annotate(answer: Record, workspace: Path, *, store: Path | None = None) -> Record:
     """The run's findings as the latest contribution edition sends them: each corrected value in place and marked with
     the value it replaced, each revised or withdrawn claim marked, and each synthesis using a corrected result flagged."""
@@ -279,7 +286,7 @@ def annotate(answer: Record, workspace: Path, *, store: Path | None = None) -> R
         mark = {'entry_id': change['entry_id'], 'old': _exported(first[key]), 'reason': change['reason'],
                 'decided_by': change['decided_by']}
         try:
-            parent, place = value_corrections._locate(row, field.split('/'))
+            parent, place = value_corrections._locate(row, _shown(record, field).split('/'))
         except ValueError:
             continue
         new = _exported(change['new'])
