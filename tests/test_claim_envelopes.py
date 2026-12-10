@@ -248,7 +248,7 @@ def test_a_study_without_an_identifier_is_listed_and_not_named_in_the_design():
     assert rows[0]['envelope']['design']['state'] == 'unknown' and studies == []
     assert {'kind': 'study_without_identifier', 'study_ids': ['S1']} in rows[0]['issues']
     assert {'kind': 'bias_not_sent', 'study_id': 'S1',
-            'reason': 'The study is not sent: it has no identifier with a study record 1.4 accepts.'} in rows[0]['issues']
+            'reason': 'The study has no study record that can be sent, so the assessment cannot name it.'} in rows[0]['issues']
 
 
 def test_a_registration_names_the_study_before_its_report():
@@ -443,7 +443,7 @@ def test_a_study_record_that_does_not_meet_the_schema_is_listed_not_dropped(monk
     rows, studies, unsent = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})
     assert studies == [] and unsent[0]['study_id'] == 'S1' and unsent[0]['key'] == 'doi:10.1000/x' and unsent[0]['errors']
     row, = rows
-    assert row['envelope']['design'] == {'state': 'unknown', 'note': 'Studies S1 have no identifier with a study record 1.4 accepts.'}
+    assert row['envelope']['design'] == {'state': 'unknown', 'note': 'Studies S1 have no study record that can be sent.'}
     assert {'kind': 'study_record_not_sent', 'study_id': 'S1', 'key': 'doi:10.1000/x'} in row['issues']
     assert not [i for i in row['issues'] if i['kind'] == 'study_without_identifier']
     assert [i['study_id'] for i in row['issues'] if i['kind'] == 'bias_not_sent'] == ['S1']
@@ -787,6 +787,30 @@ assert.equal(claimEnvelopeHtml('C1'),'');
 S.envelopes.k={claims:[{claim_id:'C1',statement:'x',reason:'only',issues:[],passages:{},envelope:null}]};
 assert.match(claimEnvelopeHtml('C1',null),/only/);
 ''')
+
+
+def test_a_result_or_study_id_recorded_twice_is_never_resolved_to_one_record():
+    twin = result(estimate=dict(bound('9.99', 'W1-p9'), origin='reported'))
+    rows, _ = built({'study_results': [result(), twin], 'claims': [claim()]})
+    row = rows[0]
+    assert {'kind': 'ambiguous_study_result', 'study_result_id': 'R1', 'records': 2} in row['issues']
+    assert '9.99' not in json.dumps(row) and '1.22' not in json.dumps(row['envelope'])
+    assert not [i for i in row['issues'] if i['kind'] == 'unknown_study_result']
+    graph = dict(synthesis_graph(**statistics('reproduced')), study_results=[result(), twin],
+                 claims=[claim(study_result_ids=[])])
+    rows, _ = built(graph)
+    assert {'kind': 'ambiguous_study_result', 'study_result_id': 'R1', 'records': 2} in rows[0]['issues']
+    other = study(population=bound('Adults'))
+    other['characteristics'] = {'population': bound('Adults')}
+    graph = {'protocol_outcomes': [], 'claims': [claim()], 'study_results': [result()], 'studies': [study(), other], 'syntheses': []}
+    rows, studies, unsent = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})
+    row = rows[0]
+    assert row['envelope']['scope']['observed']['population'] == {
+        'state': 'unknown', 'note': 'Study S1 is recorded more than once.'}
+    assert row['envelope']['design'] == {'state': 'unknown', 'note': 'Studies S1 have no study record that can be sent.'}
+    assert {'kind': 'ambiguous_study', 'study_id': 'S1', 'records': 2} in row['issues']
+    assert not [i for i in row['issues'] if i['kind'] == 'study_without_identifier']
+    assert studies == [] and unsent == []
 
 
 def test_a_value_takes_no_span_inside_scientific_notation():

@@ -124,11 +124,17 @@ def _merge_lists(found: list[Any], field: str) -> Any:
     return _merge(found, field)
 
 
-def observed_scope(results: list[Record], studies: dict[str, Record], values: Values) -> tuple[Record, list[str]]:
-    """Where the evidence was gathered, from the claim's study results and their studies, with notes on sources."""
+def observed_scope(results: list[Record], studies: dict[str, Record], values: Values,
+                   shared: frozenset = frozenset()) -> tuple[Record, list[str]]:
+    """Where the evidence was gathered, from the claim's study results and their studies, with notes on sources. A study
+    ID recorded more than once names no one study, so its population is unknown."""
     notes = []
     populations = []
     for result in results:
+        if result.get('study_id') in shared:
+            populations.append(unstated('unknown', f"Study {result['study_id']} is recorded more than once."))
+            notes.append(f"Population for {result['id']} is unknown: its study ID {result['study_id']} is recorded more than once.")
+            continue
         study = studies.get(result.get('study_id')) or {}
         characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
         found = values.text(characteristics['population']) if 'population' in characteristics else None
@@ -427,7 +433,7 @@ def study_assessments(study_ids: list[str], keys: dict[str, str], bias: Record, 
     for identifier in study_ids:
         if identifier not in keys:
             issues.append({'kind': 'bias_not_sent', 'study_id': identifier,
-                           'reason': 'The study is not sent: it has no identifier with a study record 1.4 accepts.'})
+                           'reason': 'The study has no study record that can be sent, so the assessment cannot name it.'})
             continue
         subjects = _rows((views.get(identifier) or {}).get('assessments'))
         if not subjects:
@@ -669,8 +675,11 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
     """One record per claim: its 1.4 envelope or why it has none, the passages beside it and its issues; the 1.4 study
     records the envelopes name; and any study record that does not meet the 1.4 schema, with why."""
     values = Values(null_applies)
-    results = {r.get('id'): r for r in _rows(graph.get('study_results'))}
-    studies = {s.get('id'): s for s in _rows(graph.get('studies'))}
+    counted = {name: [r.get('id') for r in _rows(graph.get(name))] for name in ('study_results', 'studies')}
+    shared_results = frozenset(i for i in counted['study_results'] if counted['study_results'].count(i) > 1)
+    shared_studies = frozenset(i for i in counted['studies'] if counted['studies'].count(i) > 1)
+    results = {r.get('id'): r for r in _rows(graph.get('study_results')) if r.get('id') not in shared_results}
+    studies = {s.get('id'): s for s in _rows(graph.get('studies')) if s.get('id') not in shared_studies}
     keys: dict[str, str] = {}
     records, unsent = {}, {}
     for identifier, study in studies.items():
@@ -726,20 +735,28 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                       for part, found in disputed.items())
         if (claim.get('corrected') or {}).get('outcome') == 'withdrawn':
             return dict(row, envelope=None, reason='The claim was withdrawn by a value correction.', issues=issues, passages={})
-        own = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
+        def linked(ids: list[Any]) -> list[Record]:
+            for i in ids:
+                if i in shared_results:
+                    issues.append({'kind': 'ambiguous_study_result', 'study_result_id': i,
+                                   'records': counted['study_results'].count(i)})
+            return [results[i] for i in ids if i in results]
+        own = linked(claim.get('study_result_ids') or [])
         issues.extend({'kind': 'unknown_study_result', 'study_result_id': i}
-                      for i in claim.get('study_result_ids') or [] if i not in results)
+                      for i in claim.get('study_result_ids') or [] if i not in results and i not in shared_results)
         using = [s for s in syntheses if claim.get('id') in (s.get('claim_ids') or [])]
         if len(using) > 1:
             issues.append({'kind': 'several_syntheses', 'synthesis_ids': [s.get('id') for s in using]})
         synthesis = using[0] if len(using) == 1 else None
         if synthesis is not None:
+            mine = set(claim.get('study_result_ids') or [])
             drawn = list(dict.fromkeys([*(synthesis.get('study_result_ids') or []), *(r['id'] for r in own)]))
-            own = [results[i] for i in drawn if i in results]
+            own = linked([i for i in drawn if i not in mine]) + own
+            own = sorted(own, key=lambda r: drawn.index(r['id']))
         envelope: Record = {}
         asserted = merged['asserted_scope'][0] if 'asserted_scope' in merged else asserted_scope(recorded['asserted_scope'])
         if own:
-            observed, notes = observed_scope(own, studies, values)
+            observed, notes = observed_scope(own, studies, values, shared_studies)
             row['scope_notes'] = notes
             envelope['scope'] = {'observed': observed, **({'asserted': asserted} if asserted is not None else {})}
             envelope['outcome'] = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values, issues)
@@ -777,11 +794,14 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         if study_ids:
             sent = [named_keys[s] for s in study_ids if s in named_keys]
             unnamed = [s for s in study_ids if s not in named_keys]
-            if [s for s in unnamed if s not in unsent]:
-                issues.append({'kind': 'study_without_identifier', 'study_ids': [s for s in unnamed if s not in unsent]})
+            lacking = [s for s in unnamed if s not in unsent and s not in shared_studies]
+            if lacking:
+                issues.append({'kind': 'study_without_identifier', 'study_ids': lacking})
+            issues.extend({'kind': 'ambiguous_study', 'study_id': s, 'records': counted['studies'].count(s)}
+                          for s in unnamed if s in shared_studies)
             issues.extend({'kind': 'study_record_not_sent', 'study_id': s, 'key': unsent[s]['key']} for s in unnamed if s in unsent)
             envelope['design'] = {'study_ids': list(dict.fromkeys(sent))} if sent else unstated(
-                'unknown', 'Studies ' + ', '.join(unnamed) + ' have no identifier with a study record 1.4 accepts.')
+                'unknown', 'Studies ' + ', '.join(unnamed) + ' have no study record that can be sent.')
             named.update(s for s in study_ids if s in named_keys)
         found_provenance = provenance(claim, own, synthesis)
         if found_provenance:
