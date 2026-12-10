@@ -365,3 +365,45 @@ def test_each_import_brings_the_editions_built_from_its_decisions(tmp_path):
     served = review_history.contribution_rows(workspace, store=store)
     assert [r['sha256'] for r in served] == [e['sha256'] for e in editions(workspace)] and len(served) == 3
     assert contribution_editions.body(workspace, 3, store=store) == editions(workspace)[2]['body']
+
+
+def test_a_corrected_result_field_is_shown_under_the_name_the_findings_use(monkeypatch):
+    cited = lambda text: {'text': text, 'passage_ids': ['W1-p0001']}
+    shown = lambda text: {'value': text, 'paragraph_ids': ['W1-p0001']}
+    corrections = [change('e1', 'result', 'SR1', 'fields/system', cited('Bench rig'), cited('Corrected rig')),
+                   change('e2', 'result', 'SR1', 'fields/endpoint', cited('Force'), cited('Torque')),
+                   change('e3', 'result', 'SR1', 'fields/reported_uncertainty', cited('SD 1.0'), cited('SD 2.0')),
+                   change('e4', 'result', 'SR1', 'fields/value', cited('4.2'), cited('4.3'))]
+    answer = {'study_results': [{'id': 'SR1', 'fields': {'setup': shown('Bench rig'), 'outcome': shown('Force'),
+                                                         'uncertainty': shown('SD 1.0'), 'value': shown('4.2')}}],
+              'syntheses': []}
+    fields = shown_with(monkeypatch, corrections, answer)['study_results'][0]['fields']
+    assert {name: fields[name]['value'] for name in fields} == {
+        'setup': 'Corrected rig', 'outcome': 'Torque', 'uncertainty': 'SD 2.0', 'value': '4.3'}
+    assert fields['setup']['corrected']['old']['value'] == 'Bench rig'
+
+
+def test_the_result_panel_marks_each_corrected_value_and_precision(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    mark = lambda old: {'entry_id': 'e1', 'old': old, 'reason': 'Table 2.', 'decided_by': PERSON}
+    graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
+             'references': [], 'studies': [],
+             'study_results': [{'id': 'SR1', 'study_id': 'S1', 'outcome': None,
+                                'fields': {'value': {'value': '4.3', 'paragraph_ids': ['R1-p1'],
+                                                     'corrected': mark({'value': '4.2'})},
+                                           'units': None, 'corrected_fields': {'units': mark('N')}},
+                                'outcome_result': {'estimate': None, 'corrected_fields': {'estimate': mark({'value': '1.0'})},
+                                                   'precision': {'kind': 'standard_deviation',
+                                                                 'number': {'value': '2.1', 'paragraph_ids': ['R1-p1']},
+                                                                 'corrected': mark({'kind': 'confidence_interval', 'level': {'value': '95'},
+                                                                                    'low': {'value': '1.2'}, 'high': {'value': '3.4'}})},
+                                                   'groups': []}}]}
+    run_dashboard(tmp_path, graph, r'''
+const r=graph.study_results[0];
+const record=studyResultRecordHtml(graph,r,'');
+assert.match(record,/<dt>Value<\/dt><dd><p>4\.3<\/p>[\s\S]*?<span class="badge">Corrected<\/span> was 4\.2 · Table 2\./);
+assert.match(record,/<dt>Units<\/dt><dd><span class="muted">Not extracted<\/span><p class="hint"><span class="badge">Corrected<\/span> was N · /);
+const html=outcomeResultHtml(graph,r);
+assert.match(html,/<dt>Precision<\/dt><dd><p>Standard deviation<\/p><p class="hint"><span class="badge">Corrected<\/span> was 95% confidence interval 1\.2 to 3\.4 · /);
+assert.match(html,/<dt>Effect estimate<\/dt><dd>[\s\S]*?<span class="badge">Corrected<\/span> was 1\.0 · /);
+''')
