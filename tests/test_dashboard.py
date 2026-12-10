@@ -137,6 +137,26 @@ def test_native_run_detail_reads_only_the_requested_answer(server, native_answer
     assert native_answers == {'current': 1}
 
 
+def test_native_research_streams_the_same_complete_json(server, native_answers, monkeypatch):
+    dumps = json.dumps
+    bundle = server['root'] / 'current'
+    (bundle / 'answer.json').write_text(dumps({
+        'claims': [{'text': 'Synthetic finding \U0001f4d6', 'evidence_ids': ['E1']}],
+        'references': [{'paper': {'title': 'A synthetic source'}}],
+    }), encoding='utf-8')
+    expected = {'key': 'current', 'live': True,
+                'research': dashboard.research_bundle(bundle)}
+
+    def no_buffered_research(value, *args, **kwargs):
+        assert not isinstance(value, dict) or 'research' not in value
+        return dumps(value, *args, **kwargs)
+
+    monkeypatch.setattr(json, 'dumps', no_buffered_research)
+    response = server['client'].get('/api/runs/current/research').raise_for_status()
+    assert response.content == dumps(expected).encode('utf-8')
+    assert int(response.headers['Content-Length']) == len(response.content)
+
+
 def test_native_run_list_reuses_summaries_and_observes_replaced_answer(server, native_answers):
     def summaries():
         rows = server['client'].get('/api/runs').raise_for_status().json()['runs']

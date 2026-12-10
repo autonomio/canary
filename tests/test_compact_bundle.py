@@ -385,19 +385,32 @@ def test_explicit_empty_optional_sources_survive_release_and_archive(tmp_path, n
         assert json.loads(zipped.read('bundle.json'))['specification']['source_yaml'] == packet['source_yaml'].replace('\r\n', '\n')
 
 
-def test_manifest_validation_failure_preserves_sources_and_allows_retry(tmp_path, monkeypatch):
+@pytest.mark.parametrize('failure', ['manifest', 'checksum'])
+def test_retention_validation_failure_preserves_sources_and_allows_retry(tmp_path, monkeypatch, failure):
     prepared(tmp_path)
     originals = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
-    manifest = compact_bundle.manifest
-    def invalid(_):
+    file_hash = research_bundle.file_hash
+
+    def invalid(_workspace, _result):
         raise ValueError('Synthetic manifest validation failure')
+
+    def corrupt(path):
+        if path == tmp_path / compact_bundle.NAME:
+            path.write_bytes(b'Synthetic corruption after commit')
+        return file_hash(path)
+
     with monkeypatch.context() as patch:
-        patch.setattr(compact_bundle, 'manifest', invalid)
-        with pytest.raises(ValueError, match='Synthetic manifest validation failure'):
+        if failure == 'manifest':
+            patch.setattr(compact_bundle, '_manifest', invalid)
+            message = 'Synthetic manifest validation failure'
+        else:
+            patch.setattr(research_bundle, 'file_hash', corrupt)
+            message = 'Retained research bundle changed since completion'
+        with pytest.raises(ValueError, match=message):
             compact_bundle.retain(tmp_path)
     assert {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()} == originals
     assert not compact_bundle.exists(tmp_path)
-    assert compact_bundle.retain(tmp_path) == manifest(tmp_path)
+    assert compact_bundle.retain(tmp_path) == compact_bundle.manifest(tmp_path)
 
 
 def test_frontend_explains_source_release_validation(tmp_path):
