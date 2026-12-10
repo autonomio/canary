@@ -1,5 +1,3 @@
-import copy
-
 from jsonschema import Draft202012Validator
 
 from canary import coverage_protocol as protocol
@@ -34,3 +32,198 @@ def test_the_research_prompt_asks_for_the_asserted_scope_and_assertion():
     assert 'Give each claim its asserted_scope' in protocol.SCIENTIFIC_RULES
     assert 'Give each claim its assertion' in protocol.SCIENTIFIC_RULES
     assert set(protocol.RELATIONS) == {'causal', 'associative', 'descriptive', 'comparative', 'predictive', 'existential'}
+
+
+from canary import claim_envelopes as envelopes
+
+EMPTY = {'studies': [], 'syntheses': []}
+
+
+def bound(text, *ids):
+    return {'value': text, 'paragraph_ids': list(ids)}
+
+
+def result(identifier='R1', study='S1', **recorded):
+    return {'id': identifier, 'study_id': study, 'source_ids': ['W1'],
+            'outcome': {'id': 'O1', 'protocol_version': 'v1', 'name': 'Eradication'},
+            'fields': {'intervention': bound('Synbiotic'), 'comparator': bound('Triple therapy'), 'setup': bound('Children')},
+            'outcome_result': {'effect_measure': bound('Risk ratio'), 'time_point': bound('6 weeks'),
+                               'estimate': dict(bound('1.22', 'W1-p1'), origin='reported'), **recorded}}
+
+
+def study(identifier='S1', **fields):
+    return {'id': identifier, 'reports': [{'reference_id': 'W1', 'kind': 'primary', 'identifiers': {'doi': '10.1000/x'}}],
+            'registrations': [], 'characteristics': {'population': bound('Children aged 6 to 16'), 'setting': None}, **fields}
+
+
+def built(graph, *, null_applies=True, decided=None, **views):
+    base = {'protocol_outcomes': [{'id': 'O1', 'protocol_version': 'v1', 'name': 'H. pylori eradication', 'unit': None}],
+            'claims': [claim(text='Eradication was 1.22 times as likely with the synbiotic.')],
+            'study_results': [result()], 'studies': [study()], 'syntheses': []}
+    rows, studies = envelopes.build(dict(base, **graph), null_applies=null_applies,
+                                    bias=views.get('bias', {}), missing=views.get('missing', {}),
+                                    certainty=views.get('certainty', {}), decided=decided or {})
+    for row in rows:
+        if row['envelope'] is not None:
+            assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope']), row['envelope']
+    for record in studies:
+        assert Draft202012Validator(envelopes.definition('study')).is_valid(record), record
+    return rows, studies
+
+
+def test_an_envelope_holds_the_observed_scope_outcome_value_design_and_provenance():
+    precision = {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('1.0'), 'high': bound('1.49')}
+    rows, studies = built({'study_results': [result(precision=precision)]})
+    envelope = rows[0]['envelope']
+    assert envelope['scope']['observed'] == {'population': 'Children aged 6 to 16', 'interventions': ['Synbiotic'],
+                                             'comparators': ['Triple therapy'], 'time': '6 weeks',
+                                             'setting': {'state': 'not_applicable', 'note': 'Recorded as not applying.'},
+                                             'conditions': {'state': 'not_applicable', 'note': 'Recorded as not applying.'}}
+    assert rows[0]['scope_notes'] == ["Population for R1 is study S1's population."]
+    assert envelope['outcome'] == {'name': 'H. pylori eradication', 'metric': 'Risk ratio', 'time_point': '6 weeks',
+                                   'unit': {'state': 'not_applicable', 'note': 'Recorded as not applying.'}}
+    assert envelope['assertion']['value'] == {'type': 'quantitative', 'number': {'decimal': '1.22'}}
+    assert envelope['assertion']['uncertainty'] == {'kind': 'confidence_interval', 'level': '95',
+                                                    'low': {'decimal': '1.0'}, 'high': {'decimal': '1.49'}}
+    assert envelope['design'] == {'study_ids': ['doi:10.1000/x']}
+    assert envelope['provenance'] == {'evidence_ids': ['E1'], 'source_ids': ['W1'], 'derivation': {'kind': 'reported'}}
+    assert rows[0]['passages']['R1']['outcome_result/estimate'] == {'passage_ids': ['W1-p1'], 'report_copies': []}
+    assert studies[0]['id'] == 'doi:10.1000/x' and studies[0]['identifiers']['reports'][0]['main'] is True
+
+
+def test_the_population_falls_back_to_the_results_system_and_says_so():
+    rows, _ = built({'studies': [study(characteristics={})]})
+    assert rows[0]['envelope']['scope']['observed']['population'] == 'Children'
+    assert rows[0]['scope_notes'] == ["Population for R1 is the result's system, as the study records no population."]
+
+
+def test_no_value_states_map_to_resolvent_states_and_not_measured_is_never_unreported():
+    texts = envelopes.Values(True)
+    assert texts.text({'state': 'measured_not_reported'}) == {'state': 'unreported'}
+    assert texts.text({'state': 'unclear'}) == {'state': 'unknown'}
+    assert texts.text({'state': 'not_measured'}) == {'state': 'not_applicable', 'note': 'Not measured by the study.'}
+    assert texts.text(None) == {'state': 'not_applicable', 'note': 'Recorded as not applying.'}
+    assert envelopes.Values(False).text(None) is None
+
+
+def test_a_run_from_before_field_states_leaves_null_fields_out():
+    rows, _ = built({'studies': [study()]}, null_applies=False)
+    assert 'setting' not in rows[0]['envelope']['scope']['observed']
+    assert 'unit' not in rows[0]['envelope']['outcome']
+
+
+def test_differing_values_are_named_and_lists_are_merged():
+    graph = {'study_results': [result(), dict(result('R2', 'S2'), fields={'intervention': bound('Probiotic')})],
+             'studies': [study(), study('S2', characteristics={'population': bound('Adults')},
+                                        reports=[{'reference_id': 'W2', 'kind': 'primary', 'identifiers': {'pmid': '42'}}])],
+             'syntheses': [{'id': 'Y1', 'claim_ids': ['C1'], 'study_result_ids': ['R1', 'R2'], 'study_ids': ['S1', 'S2'],
+                            'method': {'kind': 'narrative', 'description': 'Both favoured the synbiotic.'}}]}
+    observed = built(graph)[0][0]['envelope']['scope']['observed']
+    assert observed['interventions'] == ['Synbiotic', 'Probiotic']
+    assert observed['population'] == {'state': 'unknown', 'note': 'The study results record different values for '
+                                                                  'population: Children aged 6 to 16; Adults.'}
+
+
+def test_a_value_that_is_not_a_plain_decimal_is_sent_without_a_number_and_listed():
+    rows, _ = built({'study_results': [result(estimate=bound('RR 1.22 (95% CI 1.0-1.49)'))]})
+    assert rows[0]['envelope']['assertion']['value']['number'] == {
+        'state': 'unknown', 'note': 'Recorded as "RR 1.22 (95% CI 1.0-1.49)", which is not a plain decimal.'}
+    assert rows[0]['issues'] == [{'kind': 'value_not_decimal', 'where': 'estimate', 'text': 'RR 1.22 (95% CI 1.0-1.49)'}]
+
+
+def statistics(status):
+    return {'statistics': {'analyses': [{'model': 'random', 'primary': True, 'estimate': '1.18', 'lower': '1.04', 'upper': '1.34'},
+                                        {'model': 'fixed', 'primary': False, 'estimate': '1.20', 'lower': '1.1', 'upper': '1.3'}]},
+            'reproduction': [{'model': 'random', 'status': status}, {'model': 'fixed', 'status': 'reproduced'}]}
+
+
+def synthesis_graph(**fields):
+    return {'syntheses': [{'id': 'Y1', 'claim_ids': ['C1'], 'study_result_ids': ['R1'], 'study_ids': ['S1'],
+                           'outcome': 'H. pylori eradication', 'comparison': 'Synbiotic against triple therapy',
+                           'method': {'kind': 'statistical', 'description': 'Random effects.'}, **fields}]}
+
+
+def test_a_synthesis_sends_its_primary_pooled_estimate_only_when_canary_reproduced_it():
+    rows, _ = built(synthesis_graph(**statistics('reproduced')))
+    assertion = rows[0]['envelope']['assertion']
+    assert assertion['value'] == {'type': 'quantitative', 'number': {'decimal': '1.18'}}
+    assert assertion['uncertainty']['low'] == {'decimal': '1.04'} and assertion['uncertainty']['level']['state'] == 'unreported'
+    assert rows[0]['synthesis_id'] == 'Y1' and rows[0]['envelope']['outcome']['comparison'] == 'Synbiotic against triple therapy'
+    rows, _ = built(synthesis_graph(**statistics('differs')))
+    assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown' and 'uncertainty' not in rows[0]['envelope']['assertion']
+    assert rows[0]['issues'] == [{'kind': 'pooled_estimate_not_reproduced', 'synthesis_id': 'Y1', 'model': 'random',
+                                  'status': 'differs'}]
+
+
+def test_a_synthesis_in_words_gives_a_qualitative_or_directional_value_and_no_number():
+    words = synthesis_graph(statistics=None, explanation={'direction': 'Favours the synbiotic.'}, method={'kind': 'narrative'})
+    assert built(words)[0][0]['envelope']['assertion']['value'] == {'type': 'qualitative', 'text': 'Favours the synbiotic.'}
+    directional = dict(ASSERTION, value_type='directional', direction='increase')
+    rows, _ = built(dict(words, claims=[claim(text='Eradication increased.', assertion=directional)]))
+    assert rows[0]['envelope']['assertion'] == {'relation': 'comparative', 'value': {'type': 'directional', 'direction': 'increase'}}
+
+
+def test_assessments_left_out_are_sent_as_not_assessed_with_the_reason():
+    view = lambda **f: {'subject_id': 'x', 'current': [], 'proposals': [], 'disputed': False, **f}
+    rows, _ = built(synthesis_graph(**statistics('reproduced')),
+                    bias={'studies': [{'study_id': 'S1', 'assessments': [view(proposals=[{}])]}]},
+                    missing={'syntheses': [{'synthesis_id': 'Y1', 'missing_results': view(disputed=True)}]},
+                    certainty={'syntheses': []})
+    judged = {a['kind']: a['judgement'] for a in rows[0]['envelope']['assessments']}
+    assert judged == {'study_bias': {'state': 'unknown', 'note': 'Not assessed: only a proposal no one has decided.'},
+                      'missing_results_bias': {'state': 'unknown', 'note': 'Not assessed: the current missing-results '
+                                                                           'assessments disagree and no resolution was recorded.'},
+                      'certainty': {'state': 'unknown', 'note': 'Not assessed: no certainty rating was recorded.'}}
+
+
+def test_a_study_without_an_identifier_is_listed_and_not_named_in_the_design():
+    rows, studies = built({'studies': [dict(study(), reports=[])]})
+    assert rows[0]['envelope']['design']['state'] == 'unknown' and studies == []
+    assert {'kind': 'study_without_identifier', 'study_ids': ['S1']} in rows[0]['issues']
+    assert {'kind': 'bias_not_sent', 'study_id': 'S1',
+            'reason': 'The study has no registration number, DOI, OpenAlex or PubMed ID to name it by.'} in rows[0]['issues']
+
+
+def test_a_registration_names_the_study_before_its_report():
+    registered = study(registrations=[{'registry': 'nct', 'number': 'NCT01234567'}, {'registry': 'nct', 'number': 'NCT1'}])
+    rows, studies = built({'studies': [registered]})
+    assert rows[0]['envelope']['design'] == {'study_ids': ['nct:NCT01234567']}
+    assert studies[0]['identifiers']['registrations'] == ['nct:NCT01234567']
+
+
+def test_the_fixture_review_gives_valid_envelopes():
+    import tempfile
+    from pathlib import Path
+
+    import romyasamit_review as fixture
+
+    from canary import review_history
+    from canary.dashboard import research_bundle
+    workspace = Path(tempfile.mkdtemp()) / 'r'
+    workspace.mkdir()
+    fixture.build(workspace)
+    last = 'initial'
+    for request_id, decision in fixture.decisions(workspace):
+        last = review_history.append(workspace, decision, request_id=request_id, expected_last_entry=last)
+    edition = review_history.edition(workspace)
+    found = envelopes.read(research_bundle(workspace), workspace, edition['entries'], None, edition['last_entry'])
+    assert found['counts']['claims'] == 2 and found['edition']['number'] == 1
+    for row in found['claims']:
+        assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope'])
+    synthesised = next(r for r in found['claims'] if r['claim_id'] == 'C2')
+    assert {a['kind'] for a in synthesised['envelope']['assessments']} == {'study_bias', 'missing_results_bias', 'certainty'}
+
+
+def test_an_identifier_that_does_not_fit_its_1_4_pattern_does_not_name_a_study():
+    assert envelopes.study_key(study(reports=[{'reference_id': 'W1', 'kind': 'primary', 'identifiers': {'doi': '10.1/x'}}])) is None
+    assert envelopes.study_key(study(reports=[{'reference_id': 'W1', 'kind': 'primary',
+                                               'identifiers': {'doi': '10.1/x', 'pmid': '123'}}])) == 'pmid:123'
+
+
+def test_two_studies_with_one_identifier_are_listed():
+    graph = {'study_results': [result(), result('R2', 'S2')], 'studies': [study(), study('S2')],
+             'syntheses': [{'id': 'Y1', 'claim_ids': ['C1'], 'study_result_ids': ['R1', 'R2'], 'study_ids': ['S1', 'S2'],
+                            'method': {'kind': 'narrative', 'description': 'Both favoured the synbiotic.'}}]}
+    rows, _ = built(graph)
+    assert rows[0]['envelope']['design'] == {'study_ids': ['doi:10.1000/x']}
+    assert {'kind': 'studies_share_identifier', 'key': 'doi:10.1000/x', 'study_ids': ['S1', 'S2']} in rows[0]['issues']

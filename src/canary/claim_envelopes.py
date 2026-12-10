@@ -1,0 +1,587 @@
+"""Claim envelopes in Resolvent contribution protocol 1.4, built from what Canary recorded for each claim."""
+import json
+import re
+from functools import lru_cache
+from importlib.resources import files
+from typing import Any
+
+from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS
+
+Record = dict[str, Any]
+DECIMAL = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?')
+STATES = {'measured_not_reported': ('unreported', None), 'unclear': ('unknown', None),
+          'not_measured': ('not_applicable', 'Not measured by the study.')}
+UNCERTAINTY_KINDS = ('confidence_interval', 'standard_deviation', 'standard_error', 'interquartile_range')
+SUBJECT = re.compile(r'envelope:(?P<claim>[^/\s]+)')
+SUBJECT_SCHEMA_PATTERN = r'^envelope:[^/\s]+$'
+
+
+@lru_cache(maxsize=1)
+def resolvent_schema() -> Record:
+    """The envelope and study record definitions of Resolvent contribution protocol 1.4."""
+    return json.loads(files('canary').joinpath('resolvent_envelope_1_4.json').read_text(encoding='utf-8'))
+
+
+def definition(name: str) -> Record:
+    """One 1.4 definition, self-contained, for validating a single envelope or study record."""
+    found = resolvent_schema()
+    return {'$schema': found['$schema'], '$defs': found['$defs'], '$ref': '#/$defs/' + name}
+
+
+def unstated(state: str, note: str | None = None) -> Record:
+    return {'state': state, **({'note': note} if note else {})}
+
+
+def _rows(value: Any) -> list[Record]:
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def _text(value: Any) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+class Values:
+    """How one run's fields without a value read: `null_applies` when the run records states, so null means the field
+    does not apply; otherwise null means nothing was recorded and the field is left out."""
+
+    def __init__(self, null_applies: bool):
+        self.null_applies = null_applies
+
+    def text(self, field: Any) -> Any:
+        """A bound field as text or its unstated state; None when the envelope leaves it out."""
+        if isinstance(field, dict) and field.get('state') in STATES:
+            state, note = STATES[field['state']]
+            return unstated(state, note)
+        if isinstance(field, dict) and _text(field.get('value')):
+            return field['value'].strip()
+        if field is None and self.null_applies:
+            return unstated('not_applicable', 'Recorded as not applying.')
+        return None
+
+
+def number(field: Any, values: Values, issues: list[Record], where: str) -> Any:
+    """A bound value as a 1.4 number of exact decimal text, or its unstated state."""
+    found = values.text(field)
+    if isinstance(found, str):
+        if DECIMAL.fullmatch(found):
+            return {'decimal': found}
+        issues.append({'kind': 'value_not_decimal', 'where': where, 'text': found})
+        return unstated('unknown', f'Recorded as "{found}", which is not a plain decimal.')
+    return found if found is not None else unstated('unknown', 'Not recorded.')
+
+
+def _merge(found: list[Any], field: str) -> Any:
+    """One value from several study results: their shared value, or the differing values named in a note."""
+    known = [f for f in found if f is not None]
+    if not known:
+        return None
+    distinct = list(dict.fromkeys(json.dumps(f, sort_keys=True) for f in known))
+    if len(distinct) == 1:
+        return known[0]
+    texts = [f if isinstance(f, str) else 'state ' + f['state'] for f in known]
+    return unstated('unknown', f'The study results record different values for {field}: ' + '; '.join(
+        dict.fromkeys(texts)) + '.')
+
+
+def _merge_lists(found: list[Any]) -> Any:
+    items = [item for f in found if isinstance(f, str) for item in [f]]
+    if items:
+        return list(dict.fromkeys(items))
+    return next((f for f in found if f is not None), None)
+
+
+def observed_scope(results: list[Record], studies: dict[str, Record], values: Values) -> tuple[Record, list[str]]:
+    """Where the evidence was gathered, from the claim's study results and their studies, with notes on sources."""
+    notes = []
+    populations = []
+    for result in results:
+        study = studies.get(result.get('study_id')) or {}
+        characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
+        found = values.text(characteristics['population']) if 'population' in characteristics else None
+        if found is not None:
+            populations.append(found)
+            notes.append(f"Population for {result['id']} is study {study['id']}'s population.")
+        else:
+            populations.append(values.text((result.get('fields') or {}).get('setup')))
+            notes.append(f"Population for {result['id']} is the result's system, as the study records no population.")
+    fields = [result.get('fields') or {} for result in results]
+    outcomes = [result.get('outcome_result') or {} for result in results]
+    scope = {'population': _merge(populations, 'population'),
+             'interventions': _merge_lists([values.text(f.get('intervention')) for f in fields]),
+             'comparators': _merge_lists([values.text(f.get('comparator')) for f in fields]),
+             'setting': _merge([values.text(((studies.get(r.get('study_id')) or {}).get('characteristics') or {}).get('setting'))
+                                if studies.get(r.get('study_id')) else None for r in results], 'setting'),
+             'conditions': _merge_lists([values.text(f.get('conditions')) for f in fields]),
+             'time': _merge([values.text(o.get('time_point')) for o in outcomes], 'time')}
+    for name in SCOPE_LISTS:
+        if isinstance(scope[name], str):
+            scope[name] = [scope[name]]
+    return {k: v for k, v in scope.items() if v is not None}, notes
+
+
+def asserted_scope(recorded: Any) -> Record | None:
+    """The scope a claim asserts, as recorded; a field the statement does not name is left out."""
+    if not isinstance(recorded, dict):
+        return None
+    scope = {}
+    for name in SCOPE_TEXTS:
+        if _text(recorded.get(name)):
+            scope[name] = recorded[name].strip()
+    for name in SCOPE_LISTS:
+        items = [i.strip() for i in recorded.get(name) or [] if _text(i)]
+        if items:
+            scope[name] = list(dict.fromkeys(items))
+    return scope
+
+
+def outcome(results: list[Record], protocol: list[Record], synthesis: Record | None, values: Values) -> Record:
+    """What was measured: the planned outcome from the protocol, with the results' metric, unit and time point."""
+    defined = {(o.get('id'), o.get('protocol_version')): o for o in _rows(protocol)}
+    names, metrics, units, times = [], [], [], []
+    for result in results:
+        link = result.get('outcome') if isinstance(result.get('outcome'), dict) else {}
+        planned = defined.get((link.get('id'), link.get('protocol_version'))) or {}
+        recorded = result.get('outcome_result') or {}
+        fields = result.get('fields') or {}
+        names.append(_text(planned.get('name')) or _text(link.get('name')) or values.text(fields.get('outcome')))
+        metrics.append(values.text(recorded.get('effect_measure')) if 'effect_measure' in recorded
+                       else _text(planned.get('effect_measure')))
+        units.append(_text(planned.get('unit')) or values.text(fields.get('units')))
+        times.append(values.text(recorded.get('time_point')) if 'time_point' in recorded else _text(planned.get('time_point')))
+    if synthesis is not None:
+        names = [_text(synthesis.get('outcome'))] if _text(synthesis.get('outcome')) else names
+        metrics = [_text(synthesis.get('effect_measure'))] if _text(synthesis.get('effect_measure')) else metrics
+    found = {'name': _merge(names, 'the outcome'), 'metric': _merge(metrics, 'the effect measure'),
+             'unit': _merge(units, 'the unit'), 'time_point': _merge(times, 'the time point'),
+             'comparison': _text((synthesis or {}).get('comparison'))}
+    return {k: v for k, v in found.items() if v is not None}
+
+
+def uncertainty(precision: Any, values: Values, issues: list[Record]) -> Any:
+    """A result's precision as 1.4 statistical uncertainty, typed as reported."""
+    if precision is None:
+        return unstated('not_applicable', 'Recorded as not applying.') if values.null_applies else None
+    if not isinstance(precision, dict):
+        return None
+    if precision.get('state') in STATES:
+        return values.text(precision)
+    kind = precision.get('kind')
+    if kind is None:
+        text = values.text(precision)
+        return unstated('unknown', f'Recorded before precision was typed, as "{text}".') if isinstance(text, str) else None
+    if kind not in UNCERTAINTY_KINDS:
+        words = {'range': 'a range', 'not_reported': 'a ± value of unstated kind', 'other': 'another kind'}[kind] \
+            if kind in ('range', 'not_reported', 'other') else kind
+        return unstated('unknown', f'The study reports {words}, which 1.4 has no statistical uncertainty type for.')
+    part = lambda name: number(precision.get(name), values, issues, 'precision/' + name)
+    if kind == 'confidence_interval':
+        level = part('level')
+        return {'kind': kind, 'level': level.get('decimal', level), 'low': part('low'), 'high': part('high')}
+    if kind == 'interquartile_range':
+        return {'kind': kind, 'low': part('low'), 'high': part('high')}
+    return {'kind': kind, 'number': part('number')}
+
+
+def recorded_assertion(claim: Record) -> Record:
+    found = claim.get('assertion')
+    return found if isinstance(found, dict) else {}
+
+
+def _value_type(recorded: Record, result: Record | None) -> str | None:
+    if recorded.get('value_type'):
+        return recorded['value_type']
+    found = (result or {}).get('outcome_result') or {}
+    if isinstance(found.get('estimate'), dict) and 'value' in found['estimate']:
+        return 'quantitative'
+    if isinstance(found.get('qualitative'), dict) and 'value' in found['qualitative']:
+        return 'qualitative'
+    return None
+
+
+def result_value(kind: str | None, recorded: Record, result: Record, values: Values, issues: list[Record]) -> Any:
+    """The assertion's value from one study result, for the value type the claim records."""
+    found = result.get('outcome_result') or {}
+    fields = result.get('fields') or {}
+    estimate = found['estimate'] if 'estimate' in found else fields.get('value')
+    if kind == 'quantitative':
+        return {'type': kind, 'number': number(estimate, values, issues, 'estimate')}
+    if kind == 'distributional':
+        statistic = values.text(found.get('effect_measure'))
+        return {'type': kind, 'statistic': statistic if statistic is not None else unstated('unknown', 'No effect measure recorded.'),
+                'centre': number(estimate, values, issues, 'estimate')}
+    if kind == 'interval':
+        precision = found.get('precision') if isinstance(found.get('precision'), dict) else {}
+        if precision.get('kind') != 'range':
+            issues.append({'kind': 'value_type_not_in_result', 'value_type': kind, 'study_result_id': result['id']})
+            note = unstated('unknown', 'The study result records no range for this value.')
+            return {'type': kind, 'low': note, 'high': note}
+        return {'type': kind, 'low': number(precision.get('low'), values, issues, 'precision/low'),
+                'high': number(precision.get('high'), values, issues, 'precision/high')}
+    if kind == 'qualitative':
+        text = values.text(found.get('qualitative')) if 'qualitative' in found else values.text(fields.get('value'))
+        return {'type': kind, 'text': text if text is not None else unstated('unknown', 'No result in words recorded.')}
+    return recorded_only(kind, recorded, issues)
+
+
+def recorded_only(kind: str | None, recorded: Record, issues: list[Record]) -> Any:
+    """A directional or boolean value, which only the claim's own record can give."""
+    if kind == 'directional':
+        direction = recorded.get('direction')
+        return {'type': kind, 'direction': direction or unstated('unknown', 'No direction was recorded for this claim.')}
+    if kind == 'boolean':
+        present = recorded.get('present')
+        return {'type': kind, 'present': present if isinstance(present, bool) else unstated('unknown', 'Not recorded.')}
+    if kind is None:
+        return unstated('unknown', 'No value type was recorded for this claim.')
+    issues.append({'kind': 'value_type_not_in_result', 'value_type': kind})
+    return unstated('unknown', f'The claim records a {kind} value that its study results do not give.')
+
+
+def synthesis_value(kind: str | None, recorded: Record, synthesis: Record, issues: list[Record]) -> tuple[Any, Any]:
+    """The assertion's value and uncertainty from a synthesis: a pooled estimate only from its primary analysis when
+    Canary reproduced it; a synthesis in words gives a directional or qualitative value."""
+    statistics = synthesis.get('statistics') if isinstance(synthesis.get('statistics'), dict) else None
+    if statistics is None:
+        words = _text((synthesis.get('explanation') or {}).get('direction')) or _text((synthesis.get('method') or {}).get('description'))
+        if kind == 'directional':
+            return recorded_only(kind, recorded, issues), None
+        return {'type': 'qualitative', 'text': words or unstated('unknown', 'The synthesis records no result in words.')}, None
+    analyses = _rows(statistics.get('analyses'))
+    checks = synthesis.get('reproduction') if isinstance(synthesis.get('reproduction'), list) else []
+    primary = [(a, checks[i] if i < len(checks) else {}) for i, a in enumerate(analyses) if a.get('primary') is True]
+    if len(primary) != 1:
+        issues.append({'kind': 'no_primary_analysis', 'synthesis_id': synthesis.get('id'), 'primary': len(primary)})
+        return unstated('unknown', 'The synthesis has no single primary analysis.'), None
+    analysis, check = primary[0]
+    if check.get('status') != 'reproduced':
+        issues.append({'kind': 'pooled_estimate_not_reproduced', 'synthesis_id': synthesis.get('id'),
+                       'model': analysis.get('model'), 'status': check.get('status')})
+        return unstated('unknown', 'Canary did not reproduce the primary analysis, so no pooled estimate is sent.'), None
+    decimal = lambda text: {'decimal': text} if isinstance(text, str) and DECIMAL.fullmatch(text) else \
+        unstated('unknown', 'Not recorded as a plain decimal.')
+    value = {'type': 'quantitative', 'number': decimal(analysis.get('estimate'))}
+    interval = {'kind': 'confidence_interval', 'level': unstated('unreported', 'The analysis records no interval level.'),
+                'low': decimal(analysis.get('lower')), 'high': decimal(analysis.get('upper'))}
+    return value, interval
+
+
+def fits(name: str, key: str) -> bool:
+    """Whether a key matches the 1.4 pattern for its kind, such as doi_key."""
+    pattern = resolvent_schema()['$defs'][name]
+    return isinstance(key, str) and len(key) <= pattern['maxLength'] and re.match(pattern['pattern'], key) is not None
+
+
+def registration_keys(study: Record) -> list[str]:
+    """A study's registrations as 1.4 keys, such as nct:NCT01234567; only numbers that fit their registry."""
+    from .study_table import registration_number_fits
+    keys = []
+    for entry in _rows(study.get('registrations')):
+        registry, found = entry.get('registry'), _text(entry.get('number'))
+        if registry != 'other' and found and registration_number_fits(registry, found) \
+                and fits('registration_key', f'{registry}:{found}'):
+            keys.append(f'{registry}:{found}')
+    return list(dict.fromkeys(keys))
+
+
+def _report_keys(report: Record) -> Record:
+    ids = report.get('identifiers') if isinstance(report.get('identifiers'), dict) else {}
+    return {name: f'{name}:{ids[name]}' for name in ('doi', 'openalex', 'pmid')
+            if _text(ids.get(name)) and fits(name + '_key', f'{name}:{ids[name]}')}
+
+
+def study_key(study: Record) -> str | None:
+    """The identifier a study already has: its registration number, else its main report's DOI, else its OpenAlex or
+    PubMed ID."""
+    registrations = registration_keys(study)
+    if registrations:
+        return registrations[0]
+    main = next((r for r in _rows(study.get('reports')) if r.get('kind') == 'primary'), None)
+    keys = _report_keys(main) if main else {}
+    return next((keys[name] for name in ('doi', 'openalex', 'pmid') if name in keys), None)
+
+
+def study_record(study: Record, keys: dict[str, str], values: Values) -> Record:
+    """A study as a 1.4 study record: its key, every identifier it has, its design and what it shares."""
+    main = next((r for r in _rows(study.get('reports')) if r.get('kind') == 'primary'), None)
+    reports = [dict(main=r is main, **_report_keys(r), source_ids=[r['reference_id']]) if _text(r.get('reference_id'))
+               else dict(main=r is main, **_report_keys(r)) for r in _rows(study.get('reports')) if _report_keys(r)]
+    if reports and not any(r['main'] for r in reports):
+        reports = []
+    characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
+    size = values.text(characteristics.get('sample_size'))
+    design = {'type': values.text(characteristics.get('design')), 'population': values.text(characteristics.get('population')),
+              'sample_size': int(size) if isinstance(size, str) and size.isdigit() else
+              (size if isinstance(size, dict) else None),
+              'funding': values.text(characteristics.get('funding'))}
+    record = {'id': keys[study['id']], 'identifiers': {'registrations': registration_keys(study), 'reports': reports},
+              'design': {k: v for k, v in design.items() if v is not None}}
+    sharing = []
+    for link in _rows(study.get('shared_with')):
+        other = keys.get(link.get('study_id'))
+        outcomes = [{'outcome': {'name': o['outcome'], 'time_point': unstated('unknown', 'Not recorded for the sharing.')},
+                     **{n: o[n] if type(o.get(n)) is int else unstated('unknown', 'Not recorded.')
+                        for n in ('shared', 'size', 'other_size')}}
+                    for o in _rows(link.get('outcomes')) if _text(o.get('outcome'))]
+        if other and outcomes:
+            shares = link.get('shares') if link.get('shares') in ('participants', 'data') else unstated('unknown')
+            sharing.append({'study_id': other, 'shares': shares, 'outcomes': outcomes})
+    if sharing:
+        record['sharing'] = sharing
+    return record
+
+
+def _actor(entry: Record) -> str | None:
+    actor = entry.get('decided_by') if isinstance(entry.get('decided_by'), dict) else {}
+    name = _text(actor.get('name'))
+    return f"{name}, {actor['role']}" if name and _text(actor.get('role')) else name
+
+
+def _method(entry: Record) -> Any:
+    method = entry.get('method') if isinstance(entry.get('method'), dict) else {}
+    name = _text(method.get('name'))
+    return ' '.join(filter(None, [name, _text(method.get('version'))])) if name else unstated('unknown')
+
+
+def not_assessed(kind: str, reason: str, **place: str) -> Record:
+    return {'kind': kind, 'method': unstated('unknown'), 'judgement': unstated('unknown', 'Not assessed: ' + reason),
+            'decided_by': unstated('unknown'), **place}
+
+
+def assessed(kind: str, view: Record | None, judgement, subject: str, **place: str) -> Record:
+    """A decided, undisputed assessment, or one marked not assessed with the reason a reader needs."""
+    if not view:
+        return not_assessed(kind, f'no {subject} was recorded.', **place)
+    if view.get('disputed'):
+        return not_assessed(kind, f'the current {subject}s disagree and no resolution was recorded.', **place)
+    decided = [e for e in view.get('current') or [] if e.get('counts_as_review_assessment')]
+    if not decided:
+        reason = 'only a proposal no one has decided.' if view.get('proposals') else f'no {subject} was decided.'
+        return not_assessed(kind, reason, **place)
+    entry = decided[-1]
+    return {'kind': kind, 'method': _method(entry), 'judgement': judgement(entry) or unstated('unknown'),
+            'decided_by': _actor(entry) or unstated('unknown'), **place,
+            'notes': [n for n in [_text(view.get('subject_id')), _text(entry.get('standing'))] if n]}
+
+
+def study_assessments(study_ids: list[str], keys: dict[str, str], bias: Record, issues: list[Record]) -> list[Record]:
+    views = {row.get('study_id'): row for row in _rows(bias.get('studies'))}
+    found = []
+    for identifier in study_ids:
+        if identifier not in keys:
+            issues.append({'kind': 'bias_not_sent', 'study_id': identifier,
+                           'reason': 'The study has no registration number, DOI, OpenAlex or PubMed ID to name it by.'})
+            continue
+        subjects = _rows((views.get(identifier) or {}).get('assessments'))
+        if not subjects:
+            found.append(not_assessed('study_bias', 'no risk-of-bias assessment was recorded.', study_id=keys[identifier]))
+        for view in subjects:
+            found.append(assessed('study_bias', view, lambda e: _text(((e.get('overall') or {}).get('judgement') or {}).get('text')),
+                                  'risk-of-bias assessment', study_id=keys[identifier]))
+    return found
+
+
+def synthesis_assessments(synthesis: Record, missing: Record, certainty: Record) -> list[Record]:
+    identifier = synthesis.get('id')
+    gap = next((r.get('missing_results') for r in _rows(missing.get('syntheses')) if r.get('synthesis_id') == identifier), None)
+    rated = next((r.get('certainty') for r in _rows(certainty.get('syntheses')) if r.get('synthesis_id') == identifier), None)
+    return [assessed('missing_results_bias', gap, lambda e: _text((e.get('judgement') or {}).get('text')),
+                     'missing-results assessment'),
+            assessed('certainty', rated, lambda e: _text(((e.get('rating') or {}).get('level') or {}).get('value')),
+                     'certainty rating')]
+
+
+def _derivation(result: Record) -> Any:
+    found = result.get('outcome_result') or {}
+    estimate = found.get('estimate') if isinstance(found.get('estimate'), dict) else None
+    if estimate is None or estimate.get('origin') not in ('reported', 'calculated'):
+        return None
+    if estimate['origin'] == 'reported':
+        return {'kind': 'reported'}
+    calculation = estimate.get('calculation') if isinstance(estimate.get('calculation'), dict) else {}
+    inputs = [f"{i.get('name')} = {i.get('value')}" for i in _rows(calculation.get('inputs'))]
+    return {'kind': 'calculated', 'method': _text(calculation.get('formula')) or unstated('unknown'),
+            'inputs': list(dict.fromkeys(inputs)) or unstated('unknown')}
+
+
+def provenance(claim: Record, results: list[Record], synthesis: Record | None) -> Record:
+    """Where the envelope comes from: the claim's evidence, the reports its results cite and how its value was got."""
+    sources = list(dict.fromkeys(s for r in results for s in r.get('source_ids') or [] if _text(s)))
+    found: Record = {}
+    if claim.get('evidence_ids'):
+        found['evidence_ids'] = list(dict.fromkeys(claim['evidence_ids']))
+    if sources:
+        found['source_ids'] = sources
+    if synthesis is not None:
+        method = synthesis.get('method') if isinstance(synthesis.get('method'), dict) else {}
+        found['derivation'] = {'kind': 'calculated', 'method': ': '.join(filter(None, [method.get('kind'), _text(method.get('description'))]))
+                               or unstated('unknown'), 'inputs': list(synthesis.get('study_result_ids') or []) or unstated('unknown')}
+    elif len(results) == 1 and _derivation(results[0]) is not None:
+        found['derivation'] = _derivation(results[0])
+    return found
+
+
+def passages(results: list[Record]) -> Record:
+    """The passages and report copies each part of the envelope was read from, kept beside it for the audit."""
+    from .study_table import PRECISION_PARTS
+    found = {}
+    for result in results:
+        recorded = result.get('outcome_result') or {}
+        named = {'fields/' + k: v for k, v in (result.get('fields') or {}).items() if isinstance(v, dict)}
+        named.update({'outcome_result/' + k: recorded.get(k) for k in ('estimate', 'qualitative', 'time_point', 'effect_measure')})
+        precision = recorded.get('precision')
+        if isinstance(precision, dict) and 'kind' in precision:
+            named.update({'outcome_result/precision/' + p: precision.get(p) for p in PRECISION_PARTS})
+        for path, field in named.items():
+            if isinstance(field, dict) and (field.get('paragraph_ids') or field.get('document_versions')):
+                found.setdefault(result['id'], {})[path] = {'passage_ids': list(field.get('paragraph_ids') or []),
+                                                            'report_copies': list(field.get('document_versions') or [])}
+    return found
+
+
+def decided_envelopes(entries: list[Record]) -> dict[str, Record]:
+    """Each claim's standing person decision on its asserted scope and assertion, by claim ID."""
+    found: dict[str, Record] = {}
+    replaced = {e.get('replaces') for e in entries if e.get('replaces')}
+    for entry in entries:
+        decision = entry.get('decision') if isinstance(entry.get('decision'), dict) else {}
+        match = SUBJECT.fullmatch(str(decision.get('subject_id') or ''))
+        if not match or entry.get('id') in replaced or decision.get('status') not in ('accepted', 'modified'):
+            continue
+        found[match['claim']] = dict(decision['envelope'], entry_id=entry.get('id'), decided_by=decision.get('decided_by'))
+    return found
+
+
+def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, certainty: Record,
+          decided: dict[str, Record]) -> tuple[list[Record], list[Record]]:
+    """One record per claim: its 1.4 envelope or why it has none, the passages beside it and its issues; and the 1.4
+    study records the envelopes name."""
+    values = Values(null_applies)
+    results = {r.get('id'): r for r in _rows(graph.get('study_results'))}
+    studies = {s.get('id'): s for s in _rows(graph.get('studies'))}
+    keys = {identifier: key for identifier, study in studies.items() if (key := study_key(study))}
+    syntheses = _rows(graph.get('syntheses'))
+    named: set[str] = set()
+    out = []
+    for claim in _rows(graph.get('claims')):
+        issues: list[Record] = []
+        person = decided.get(claim.get('id')) or {}
+        recorded = {'asserted_scope': person['asserted_scope'] if 'asserted_scope' in person else claim.get('asserted_scope'),
+                    'assertion': person['assertion'] if 'assertion' in person else claim.get('assertion')}
+        row = {'claim_id': claim.get('id'), 'statement': claim.get('text'),
+               'recorded_by': {k: ('person' if k in person else 'model' if claim.get(k) is not None else None) for k in recorded}}
+        if person:
+            row['decision'] = {'entry_id': person['entry_id'], 'decided_by': person['decided_by']}
+        if (claim.get('corrected') or {}).get('outcome') == 'withdrawn':
+            out.append(dict(row, envelope=None, reason='The claim was withdrawn by a value correction.', issues=[], passages={}))
+            continue
+        own = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
+        issues.extend({'kind': 'unknown_study_result', 'study_result_id': i}
+                      for i in claim.get('study_result_ids') or [] if i not in results)
+        using = [s for s in syntheses if claim.get('id') in (s.get('claim_ids') or [])]
+        if len(using) > 1:
+            issues.append({'kind': 'several_syntheses', 'synthesis_ids': [s.get('id') for s in using]})
+        synthesis = using[0] if len(using) == 1 else None
+        if synthesis is not None:
+            drawn = list(dict.fromkeys([*(synthesis.get('study_result_ids') or []), *(r['id'] for r in own)]))
+            own = [results[i] for i in drawn if i in results]
+        envelope: Record = {}
+        asserted = asserted_scope(recorded['asserted_scope'])
+        if own:
+            observed, notes = observed_scope(own, studies, values)
+            row['scope_notes'] = notes
+            envelope['scope'] = {'observed': observed, **({'asserted': asserted} if asserted is not None else {})}
+            envelope['outcome'] = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values)
+        elif asserted is not None:
+            envelope['scope'] = {'asserted': asserted}
+        claimed = recorded_assertion({'assertion': recorded['assertion']})
+        assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
+        if synthesis is not None:
+            assertion['value'], pooled = synthesis_value(claimed.get('value_type'), claimed, synthesis, issues)
+            if pooled is not None:
+                assertion['uncertainty'] = pooled
+        elif len(own) == 1:
+            kind = _value_type(claimed, own[0])
+            assertion['value'] = result_value(kind, claimed, own[0], values, issues)
+            spread = uncertainty((own[0].get('outcome_result') or {}).get('precision'), values, issues) \
+                if isinstance(own[0].get('outcome_result'), dict) else None
+            if spread is not None:
+                assertion['uncertainty'] = spread
+        elif own:
+            issues.append({'kind': 'several_results_without_synthesis', 'study_result_ids': [r['id'] for r in own]})
+            assertion['value'] = unstated('unknown', 'The claim rests on several study results and no synthesis of them.')
+        else:
+            assertion['value'] = recorded_only(claimed.get('value_type'), claimed, issues) \
+                if claimed.get('value_type') in ('directional', 'boolean') else \
+                unstated('not_applicable', 'The claim rests on no study result.')
+        envelope['assertion'] = assertion
+        study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
+        if study_ids:
+            sent = [keys[s] for s in study_ids if s in keys]
+            unnamed = [s for s in study_ids if s not in keys]
+            if unnamed:
+                issues.append({'kind': 'study_without_identifier', 'study_ids': unnamed})
+            envelope['design'] = {'study_ids': list(dict.fromkeys(sent))} if sent else unstated(
+                'unknown', 'Studies ' + ', '.join(unnamed) + ' have no registration number, DOI, OpenAlex or PubMed ID.')
+            named.update(s for s in study_ids if s in keys)
+        found_provenance = provenance(claim, own, synthesis)
+        if found_provenance:
+            envelope['provenance'] = found_provenance
+        assessments = study_assessments(study_ids, keys, bias, issues)
+        if synthesis is not None:
+            assessments.extend(synthesis_assessments(synthesis, missing, certainty))
+        assessments = list({json.dumps(a, sort_keys=True): a for a in assessments}.values())
+        if assessments:
+            envelope['assessments'] = assessments
+        shared = {key: [s for s in study_ids if keys.get(s) == key] for key in {keys[s] for s in study_ids if s in keys}}
+        issues.extend({'kind': 'studies_share_identifier', 'key': key, 'study_ids': owners}
+                      for key, owners in sorted(shared.items()) if len(owners) > 1)
+        reason = None if own or synthesis else 'The claim rests on no study result, so its envelope holds only what the claim records.'
+        out.append(dict(row, envelope=envelope, reason=reason, issues=issues, passages=passages(own),
+                        **({'synthesis_id': synthesis.get('id')} if synthesis else {})))
+    records = [study_record(studies[s], keys, values) for s in studies if s in named]
+    return out, records
+
+
+def null_applies(workspace) -> bool:
+    """Whether the run records why a field has no value, so a null field means it does not apply. Runs started before
+    0.24.0 wrote null for a value they did not record."""
+    from .coverage_protocol import started_investigation_schema
+    started = started_investigation_schema(workspace)
+    return started is not None and 'measured_not_reported' in json.dumps(started)
+
+
+def edition(answer: Record, workspace) -> Record:
+    """The contribution edition the envelopes were built from, by number and SHA-256."""
+    import hashlib
+
+    from .contribution_editions import sealed_bytes
+    found = answer.get('contribution_edition') if isinstance(answer.get('contribution_edition'), dict) else None
+    if found:
+        return {'number': found['number'], 'sha256': found['sha256']}
+    try:
+        return {'number': 1, 'sha256': hashlib.sha256(sealed_bytes(workspace)).hexdigest()}
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        return {'number': None, 'sha256': None, 'reason': 'The run has no sealed contribution: ' + str(error)[:200]}
+
+
+def read(view: Record, workspace, entries: list[Record], ledger: Record | None, last_entry: str | None, *,
+         store=None) -> Record:
+    """Every claim of a finished run with its 1.4 envelope or why it has none, built from the latest contribution
+    edition and the decided assessments, with the edition's number and SHA-256."""
+    from . import assessments, certainty, missing_results
+    from .contribution_editions import annotate
+    answer = view.get('answer') if isinstance(view.get('answer'), dict) else {}
+    answer = annotate(answer, workspace, store=store)
+    shown = dict(view, answer=answer)
+    bias = assessments.review(answer, entries, ledger, last_entry)
+    gaps = missing_results.review(answer, entries, last_entry)
+    rated = certainty.read(shown, entries, ledger, last_entry)
+    claims, studies = build(answer, null_applies=null_applies(workspace), bias=bias, missing=gaps, certainty=rated,
+                            decided=decided_envelopes(entries))
+    known = {c['claim_id'] for c in claims}
+    unattached = [{'claim_id': claim, 'entry_id': found['entry_id']} for claim, found in decided_envelopes(entries).items()
+                  if claim not in known]
+    return {'protocol': '1.4', 'edition': edition(answer, workspace), 'last_entry': last_entry, 'claims': claims,
+            'studies': studies, 'unattached': unattached,
+            'counts': {'claims': len(claims), 'with_envelope': sum(c['envelope'] is not None for c in claims),
+                       'with_issues': sum(bool(c['issues']) for c in claims)}}
