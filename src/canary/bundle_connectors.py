@@ -329,8 +329,8 @@ def verified_export(result, payload):
             evidence_ids=[mapping['evidence'][i] for i in record.get('evidence_ids', [])])
     verification = payload['verification']
     receipt = {k: v for k, v in verification.items() if k != 'audit_basis'}
-    if receipt.get('study_accounting_issues'):
-        # Keep the audited result readable without marking an inconsistent ledger ready for admission.
+    if receipt.get('study_accounting_issues') and (not receipt.get('study_accounting_scoped') or not result['claims']):
+        # Older receipts did not record claim scope. A scoped hold cannot admit an empty result.
         del receipt['version']
     metadata.update(connector_version=5, uncertainty_policy=VERIFIED_UNCERTAINTY_POLICY,
         evidence_independence=independence,

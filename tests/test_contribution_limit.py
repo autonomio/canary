@@ -393,7 +393,8 @@ def test_oversized_verified_export_with_study_accounting_issues(contract_api, tm
     research_bundle.seal(workspace)
     verification = final['verification']
     assert verification['version'] == 1 and verification['study_accounting_issues']
-    assert run['status'] == 'partial' and final['claims']
+    assert run['status'] == 'partial' and not final['claims']
+    assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
 
     key = 'study-accounting'
     connector = next(iter(bundle_connectors.EXPORTERS))
@@ -419,7 +420,7 @@ def test_oversized_verified_export_with_study_accounting_issues(contract_api, tm
     export = json.loads(restored)
     assert compact_bundle.payload(export) == final
     metadata = export['method_metadata']
-    assert metadata['claim_metadata']['c1']['uncertainty'] == final['claims'][0]['uncertainty']
+    assert metadata['withheld_claims'][0]['claim']['uncertainty'] == raw['claims'][0]['uncertainty']
     assert metadata['verification']['study_accounting_issues'] == verification['study_accounting_issues']
     assert 'version' not in metadata['verification']
     assert (workspace / compact_bundle.NAME).read_bytes() == saved

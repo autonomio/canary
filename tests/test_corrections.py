@@ -15,25 +15,30 @@ from test_audit_validation import review
 from test_coverage_evidence_ui import run_dashboard
 
 
-def researched(path):
+def researched(path, *, study_ledger=False):
     """The committed outputs of a synthetic research session on saved fixture bytes."""
     payload = seed(path)
     raw = json.loads((path/'investigation.json').read_text())
     raw['claims'][0]['kind'] = 'source_record'
     raw.update(claim_links=[], studies=[], syntheses=[])
+    if study_ledger:
+        study = legacy_study()
+        study['reports'][0].update(kind='primary', passage_ids=['W1-p0001'])
+        raw['studies'].append(study)
     for evidence in raw['evidence']: evidence['premise_claim_ids'] = []
     engine.write(path/'investigation.json', raw)
     (path/'download-receipts').mkdir()
     engine.write(path/'download-receipts/W1.json', {'reference': payload['references'][0]})
     engine.write(path/'selection.json', {'selected_for_review_ids': ['W1']})
     engine.write(path/'reviewed-papers.json', [{'work_id': 'W1', 'eligibility': 'core',
-        'passage_ids_read': ['W1-p0001'], 'investigated_sections': ['synthetic methods'], 'substantive_review_note': 'Synthetic fixture only.'}])
+        'passage_ids_read': ['W1-p0001'], 'investigated_sections': ['synthetic methods'],
+        'substantive_review_note': 'Synthetic fixture only.', **({'related_study_ids': ['S1']} if study_ledger else {})}])
 
 
 def prepared(path, rounds=3):
     research_bundle.initialize(path, research_spec.compile_mapping({'question': 'Synthetic fixture question?',
         'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': rounds}}))
-    researched(path)
+    researched(path, study_ledger=True)
     run = engine.read(path/'run.json');run.update(minimum_papers=1,max_correction_rounds=rounds,verification_version=1)
     engine.write(path/'run.json', run)
     payload = engine.bind_payload(path)
@@ -1243,7 +1248,7 @@ def run_research(tmp_path, monkeypatch, audit):
         if role != 'research':
             return audit(workspace, role, model, effort, prompt, shape, **kwargs)
         manifest = engine.read(workspace/'run.json')
-        researched(workspace)
+        researched(workspace, study_ledger=True)
         engine.write(workspace/'run.json', manifest)
         return engine.read(workspace/'investigation.json'), {'exit_code': 0}
     monkeypatch.setattr(engine, 'scientific_session', scientific)
