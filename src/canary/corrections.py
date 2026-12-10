@@ -47,7 +47,7 @@ def study_accounting_scopes(payload, audit):
 
     for issue in (payload.get('mechanical_audit') or {}).get('study_accounting_issues', []):
         if not isinstance(issue, dict):
-            matching = legacy.get(issue, [])
+            matching = legacy.get(issue, []) if isinstance(issue, str) else []
             if len(matching) != 1:
                 yield issue, None
                 continue
