@@ -129,7 +129,7 @@ def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, la
     for change in [*earlier, *changes]:
         for claim in change['claims']:
             local = mapping.get(claim['claim_id'], claim['claim_id'])
-            if touched.get(local, {}).get('outcome') != 'revised':
+            if claim['outcome'] == 'revised' or touched.get(local, {}).get('outcome') != 'revised':
                 touched[local] = {'entry_id': change['entry_id'], 'outcome': claim['outcome']}
     for claim in document.get('claims', []):
         canary = next((k for k, v in mapping.items() if v == claim['id']), claim['id'])
@@ -265,22 +265,18 @@ def annotate(answer: Record, workspace: Path, *, store: Path | None = None) -> R
         return answer
     latest = summary(rows[-1])
     answer = deepcopy(answer)
-    first: dict[tuple, Record] = {}
-    last: dict[tuple, Record] = {}
-    for change in latest['corrections']:
-        key = (change['record'], change['id'], change['field'])
-        first.setdefault(key, change)
-        last[key] = change
+    first: dict[tuple, Any] = {}
     corrected_results = set()
-    for key, change in last.items():
-        record, identifier, field = key
+    for change in latest['corrections']:
+        record, identifier, field = key = (change['record'], change['id'], change['field'])
+        first.setdefault(key, change['old'])
         rows_of = answer.get('study_results' if record == 'result' else 'studies') or []
         row = next((r for r in rows_of if isinstance(r, dict) and r.get('id') == identifier), None)
         if row is None:
             continue
-        corrected_results.update({identifier} if record == 'result' else
-                                 {r.get('id') for r in answer.get('study_results') or [] if r.get('study_id') == identifier})
-        mark = {'entry_id': change['entry_id'], 'old': _exported(first[key]['old']), 'reason': change['reason'],
+        if record == 'result':
+            corrected_results.add(identifier)
+        mark = {'entry_id': change['entry_id'], 'old': _exported(first[key]), 'reason': change['reason'],
                 'decided_by': change['decided_by']}
         try:
             parent, place = value_corrections._locate(row, field.split('/'))

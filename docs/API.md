@@ -201,9 +201,12 @@ session records, with the passages that show it:
 `claims` answers for every claim that uses the corrected study result or, for a study record, any of that study's
 results: `revised` with its corrected text, `unchanged`, or `withdrawn`. `summary` answers the same way for each
 executive summary entry, numbered from 1, that cites one of those claims: `revised` with its corrected text, or
-`unchanged`; it can be left out when no entry cites them. Canary refuses a correction that leaves a claim or entry out,
-cites a passage the run does not hold, fails a check the sent value passed (such as a calculation that does not
-reproduce), or withdraws a claim that evidence, the executive summary or anything else still sent points at. A person
+`unchanged`; it can be left out when no entry cites them. The corrected value takes the shape the extraction gives that
+field, and is stored as the research session records it (`text` and `passage_ids`; a value in the exported shape, with
+`value` and `paragraph_ids`, is converted). Canary refuses a correction that leaves a claim or entry out, does not have
+the field's shape, cites a passage the run does not hold (a calculation input's included), leaves a result field without
+a passage from its own reports, fails a check the sent value passed (such as a calculation that does not reproduce), or
+withdraws a claim that evidence, the executive summary or anything else still sent points at. A person
 decides a correction. To change a sent correction, record a new one to the same field that replaces it.
 
 A contribution edition is the complete contribution with the decided corrections applied. Edition 1 is the sealed
@@ -217,7 +220,9 @@ run with the audited claim text, summary text and study records in place. Neithe
 covers what a correction changed, and the edition says so: `contribution_edition.not_audited` lists the revised claims,
 the revised summary entries and the claims whose text is audited but whose study values were corrected, with a note that
 is also added to `result.limitations`; and each claim a correction touches is marked `corrected_after_audit` in its
-`claim_metadata`, with `audited: false` and a note saying what the audit does not cover. Revised summary entries also
+`claim_metadata`, with `audited: false`, the decision that last revised it (or, if none did, the first that touched it)
+and a note saying what the audit does not cover. The findings show corrections in the order they were decided, and
+flag a synthesis that pools a corrected study result as `synthesis_uses_corrected_value`. Revised summary entries also
 replace `result.summary`.
 
 `GET /api/runs/{key}/contribution-editions` lists the editions; `GET /api/runs/{key}/contribution-editions/{number}`

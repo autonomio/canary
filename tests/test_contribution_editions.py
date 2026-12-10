@@ -265,3 +265,52 @@ def test_an_edition_above_the_file_limit_is_stored_and_refused_whole(tmp_path, r
     assert refused.status_code == 422 and refused.json() == {
         'error': refused.json()['error'], 'code': 'contribution_too_large', 'bytes': len(second['body']),
         'limit_bytes': len(second['body']) - 1}
+
+
+def test_a_second_revision_is_marked_with_the_decision_that_sent_it(tmp_path):
+    finish(tmp_path)
+    first = record(tmp_path, correction('Corrected value', revised()))
+    last = review_history.edition(tmp_path)['last_entry']
+    second = review_history.append(tmp_path, correction('Corrected again', revised('Revised twice.'), status='modified'),
+                                   request_id='r2', expected_last_entry=last, replaces=first)
+    edition = document(editions(tmp_path)[-1]['body'])
+    marked = edition['method_metadata']['claim_metadata']['c1']['corrected_after_audit']
+    assert (marked['entry_id'], marked['outcome']) == (second, 'revised')
+    assert edition['claims'][0]['statement'] == 'Revised twice.'
+
+
+def shown_with(monkeypatch, corrections, answer):
+    monkeypatch.setattr(review_history, 'contribution_rows', lambda workspace, store=None: [{}, {}])
+    monkeypatch.setattr(contribution_editions, 'summary', lambda row: {
+        'number': 2, 'sha256': 'b', 'previous_sha256': 'a', 'last_entry': 'e', 'corrections': corrections})
+    return contribution_editions.annotate(answer, Path('.'))
+
+
+def change(entry, record, identifier, field, old, new):
+    return {'entry_id': entry, 'record': record, 'id': identifier, 'field': field, 'old': old, 'new': new,
+            'reason': 'r', 'decided_by': PERSON, 'claims': [], 'summary': []}
+
+
+def test_overlapping_corrections_are_shown_in_the_order_they_were_decided(monkeypatch):
+    part = lambda text: {'text': text, 'passage_ids': ['W1-p0001']}
+    whole = {'kind': 'standard_deviation', 'number': part('3')}
+    corrections = [change('e1', 'result', 'SR1', 'outcome_result/precision/number', part('1'), part('2')),
+                   change('e2', 'result', 'SR1', 'outcome_result/precision', {'kind': 'standard_deviation', 'number': part('2')},
+                          whole),
+                   change('e3', 'result', 'SR1', 'outcome_result/precision/number', part('3'), part('4'))]
+    answer = {'study_results': [{'id': 'SR1', 'outcome_result': {'precision': {
+        'kind': 'standard_deviation', 'number': {'value': '1', 'paragraph_ids': ['W1-p0001']}}}}], 'syntheses': []}
+    precision = shown_with(monkeypatch, corrections, answer)['study_results'][0]['outcome_result']['precision']
+    assert precision['number']['value'] == '4' and precision['number']['corrected']['entry_id'] == 'e3'
+    assert precision['corrected']['entry_id'] == 'e2'
+
+
+def test_a_study_field_correction_does_not_flag_a_synthesis(monkeypatch):
+    answer = {'studies': [{'id': 'S1', 'subject_count': 40, 'characteristics': {'funding': None}}],
+              'study_results': [{'id': 'SR1', 'study_id': 'S1'}], 'syntheses': [{'id': 'Y1', 'study_result_ids': ['SR1']}],
+              'binding_issues': []}
+    corrections = [change('e1', 'study', 'S1', 'subject_count', 40, 41),
+                   change('e2', 'study', 'S1', 'characteristics/funding', None, {'text': 'Grant.', 'passage_ids': ['W1-p0001']})]
+    shown = shown_with(monkeypatch, corrections, answer)
+    assert shown['binding_issues'] == []
+    assert shown['studies'][0]['subject_count'] == 41 and shown['studies'][0]['corrected_fields']['subject_count']['old'] == 40
