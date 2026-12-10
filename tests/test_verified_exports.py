@@ -45,7 +45,8 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None, ev
 
 
 @pytest.mark.parametrize('defect', [
-    'dangling-family', 'duplicate-study', 'missing-ancestry', 'legacy-accounting', 'unrelated-finding', 'clean',
+    'dangling-family', 'duplicate-study', 'malformed-duplicate-study', 'missing-ancestry',
+    'legacy-accounting', 'unrelated-finding', 'clean',
 ])
 def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findings(tmp_path, defect):
     from canary.study_table import message
@@ -79,8 +80,12 @@ def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findin
               groups=[], planned_variables=[])
         for identifier, work in [('S1', 'W1'), ('S3', 'W2')]
     ]
-    if defect == 'duplicate-study':
-        raw['studies'].append(deepcopy(raw['studies'][0]))
+    if defect in ('duplicate-study', 'malformed-duplicate-study'):
+        duplicate = deepcopy(raw['studies'][0])
+        if defect == 'malformed-duplicate-study':
+            duplicate['reports'].extend([None, {}])
+            raw['studies'].extend([None, {}])
+        raw['studies'].append(duplicate)
     engine.write(tmp_path/'investigation.json', raw)
     engine.write(tmp_path/'selection.json', {'selected_for_review_ids': ['W1', 'W2']})
     reviews = engine.read(tmp_path/'reviewed-papers.json')
@@ -115,7 +120,7 @@ def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findin
     coverage_export.export_bundle(tmp_path)
     research_bundle.seal(tmp_path)
 
-    affected = defect in ('dangling-family', 'duplicate-study', 'missing-ancestry')
+    affected = defect in ('dangling-family', 'duplicate-study', 'malformed-duplicate-study', 'missing-ancestry')
     legacy = defect == 'legacy-accounting'
     assert corrections.targets(payload, bound) == (['C1'] if affected else [])
     assert [claim['id'] for claim in final['claims']] == (['C2'] if affected else ['C1', 'C2', 'C3'])

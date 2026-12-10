@@ -33,7 +33,7 @@ def blocking_issues(payload):
 
 def study_accounting_scopes(payload, audit):
     """Keep the original messages for bundles saved before the issues carried scope."""
-    from .study_table import message
+    from .study_table import _rows, message
 
     for issue in (payload.get('mechanical_audit') or {}).get('study_accounting_issues', []):
         if not isinstance(issue, dict):
@@ -42,9 +42,12 @@ def study_accounting_scopes(payload, audit):
         study_ids = set(issue.get('study_ids', [])) ^ set(issue.get('review_study_ids', []))
         reference_ids = {issue['reference_id']} if 'reference_id' in issue else set()
         if 'study_id' in issue:
-            study_ids.add(issue['study_id'])
-            reference_ids.update(report['reference_id'] for study in payload.get('studies', [])
-                                 if study['id'] == issue['study_id'] for report in study['reports'])
+            study_id = issue['study_id']
+            if isinstance(study_id, str):
+                study_ids.add(study_id)
+            reference_ids.update(report['reference_id'] for study in _rows(payload.get('studies'))
+                                 if study.get('id') == study_id for report in _rows(study.get('reports'))
+                                 if isinstance(report.get('reference_id'), str))
         yield message(issue), {'reference_ids': reference_ids, 'study_ids': study_ids}
     for finding in audit.get('study_accounting_findings', []):
         scope = finding if isinstance(finding, dict) else None
