@@ -461,6 +461,10 @@ class Supervisor:
             if not row.get('live') and self._can_resume_research_output(row):
                 row.update(can_resume_finalization=True,
                            finalization={'phase': 'research_output', 'round': None, 'audit_round': None})
+            elif not row.get('live') and row.get('status') == 'cancelled':
+                progress = bundle_store.saved_packaging_progress(staged, row['bundle'])
+                if progress:
+                    row.update(can_resume_finalization=True, finalization=progress)
             row['correction'] = self.execution.correction_status(row['key']) if not row.get('cancel_requested_at') else None
         return rows
 
@@ -824,10 +828,17 @@ class Supervisor:
             row = runs.get(key, self.registry)
             if row is None:
                 raise KeyError(key)
-            if not row.get('can_resume_finalization') or key in self.owned or processes.live(row.get('worker')):
+            if key in self.owned or processes.live(row.get('worker')):
                 raise ValueError('Run has no stopped finalization available to resume')
-            staged = row['run_spec_path']
-            finalization.remember_resume(staged, row['finalization'])
+            staged = row.get('run_spec_path')
+            progress = row.get('finalization') if row.get('can_resume_finalization') else None
+            if row.get('status') == 'cancelled':
+                progress = bundle_store.saved_packaging_progress(staged, row['bundle'])
+                if progress:
+                    progress['saved_packaging'] = True
+            if not progress:
+                raise ValueError('Run has no stopped finalization available to resume')
+            finalization.remember_resume(staged, progress)
             if not row.get('execution_closed'):
                 row['execution_closed'] = True
                 runs.upsert(row, self.registry)

@@ -456,11 +456,58 @@ def finish_bundle(staged, workspace, *, continuation=False):
         retain(workspace)
 
 
+def saved_packaging_progress(staged, workspace):
+    """Recognize saved packaging work without loading the research payload in the service."""
+    from . import compact_bundle, corrections
+    workspace = Path(workspace)
+    if not staged or not Path(staged).is_file() or compact_bundle.exists(workspace):
+        return None
+    try:
+        run = json.loads((workspace/'run.json').read_text(encoding='utf-8'))
+        receipt = run.get('verification') if isinstance(run, dict) else None
+        if (not isinstance(receipt, dict) or run.get('answered') is not True
+                or receipt.get('version') != corrections.VERSION or receipt.get('failure') or receipt.get('stopped')
+                or not (workspace/'payload.json').is_file() or not (workspace/'audit.json').is_file()):
+            return None
+        bundle_path = workspace/'bundle.json'
+        if bundle_path.is_file():
+            bundle = json.loads(bundle_path.read_text(encoding='utf-8'))
+            if not isinstance(bundle, dict) or bundle.get('state') != 'running':
+                return None
+    except (OSError, ValueError):
+        return None
+    return {'phase': 'exporting', 'round': None, 'audit_round': None}
+
+
+def finish_saved_packaging(staged, workspace):
+    """Seal the existing verified projection without resuming science or changing its outcome."""
+    from . import corrections, coverage_runtime as engine
+    from .research_spec import verify_recorded
+    if not saved_packaging_progress(staged, workspace):
+        raise ValueError('Run has no saved verified result to package')
+    packet = verify_recorded(engine.read(Path(staged)))
+    report = engine.read(workspace/'compile-report.json')
+    if (report['spec_sha256'] != packet['spec_sha256']
+            or engine.read(workspace/'run-spec.json') != packet['resolved']
+            or (workspace/'research.yaml').read_text(encoding='utf-8') != packet['source_yaml']):
+        raise ValueError('Saved packaging inputs differ from the original compiled specification')
+    payload = engine.read(workspace/'payload.json')
+    verification = payload.get('verification') or {}
+    if (verification.get('failure') or verification.get('stopped')
+            or payload.get('independent_audit') != engine.read(workspace/'audit.json')):
+        raise ValueError('Saved packaging payload does not match the completed audit')
+    corrections.verify_final(payload)
+    del payload, verification
+    finish_bundle(staged, workspace)
+
+
 def resume_finalization(staged, workspace):
     from . import compact_bundle, correction_runtime, corrections, coverage_runtime as engine, finalization
     workspace = Path(workspace)
     progress = finalization.resume_origin(staged)
     finalization.cursor('recovering', progress['round'])
+    if progress.get('saved_packaging'):
+        return finish_saved_packaging(staged, workspace)
     if compact_bundle.exists(workspace):
         compact_bundle.retain(workspace)  # Its verified commit precedes source release.
         return
