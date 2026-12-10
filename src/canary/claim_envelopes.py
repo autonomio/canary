@@ -411,7 +411,7 @@ def study_assessments(study_ids: list[str], keys: dict[str, str], bias: Record, 
     for identifier in study_ids:
         if identifier not in keys:
             issues.append({'kind': 'bias_not_sent', 'study_id': identifier,
-                           'reason': 'The study has no registration number, DOI, OpenAlex or PubMed ID to name it by.'})
+                           'reason': 'The study is not sent: it has no identifier with a study record 1.4 accepts.'})
             continue
         subjects = _rows((views.get(identifier) or {}).get('assessments'))
         if not subjects:
@@ -624,8 +624,18 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
     results = {r.get('id'): r for r in _rows(graph.get('study_results'))}
     studies = {s.get('id'): s for s in _rows(graph.get('studies'))}
     keys = {identifier: key for identifier, study in studies.items() if (key := study_key(study))}
+    records, unsent = {}, {}
+    for identifier in keys:
+        record = study_record(studies[identifier], keys, values)
+        problems = [e.json_path + ': ' + e.message[:200] for e in _validator('study').iter_errors(record)]
+        if problems:
+            unsent[identifier] = {'study_id': identifier, 'key': record['id'], 'errors': problems[:5]}
+        else:
+            records[identifier] = record
+    named_keys = {identifier: keys[identifier] for identifier in records}
     syntheses = _rows(graph.get('syntheses'))
     named: set[str] = set()
+    cited: set[str] = set()
     out = []
     def one(claim: Record) -> Record:
         issues: list[Record] = []
@@ -640,7 +650,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         issues.extend({'kind': 'envelope_decisions_disagree', 'part': part, 'entry_ids': [entry for entry, _ in found]}
                       for part, found in disputed.items())
         if (claim.get('corrected') or {}).get('outcome') == 'withdrawn':
-            return dict(row, envelope=None, reason='The claim was withdrawn by a value correction.', issues=[], passages={})
+            return dict(row, envelope=None, reason='The claim was withdrawn by a value correction.', issues=issues, passages={})
         own = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         issues.extend({'kind': 'unknown_study_result', 'study_result_id': i}
                       for i in claim.get('study_result_ids') or [] if i not in results)
@@ -689,24 +699,27 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         envelope['assertion'] = assertion
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
+        cited.update(study_ids)
         if study_ids:
-            sent = [keys[s] for s in study_ids if s in keys]
-            unnamed = [s for s in study_ids if s not in keys]
-            if unnamed:
-                issues.append({'kind': 'study_without_identifier', 'study_ids': unnamed})
+            sent = [named_keys[s] for s in study_ids if s in named_keys]
+            unnamed = [s for s in study_ids if s not in named_keys]
+            if [s for s in unnamed if s not in unsent]:
+                issues.append({'kind': 'study_without_identifier', 'study_ids': [s for s in unnamed if s not in unsent]})
+            issues.extend({'kind': 'study_record_not_sent', 'study_id': s, 'key': unsent[s]['key']} for s in unnamed if s in unsent)
             envelope['design'] = {'study_ids': list(dict.fromkeys(sent))} if sent else unstated(
-                'unknown', 'Studies ' + ', '.join(unnamed) + ' have no registration number, DOI, OpenAlex or PubMed ID.')
-            named.update(s for s in study_ids if s in keys)
+                'unknown', 'Studies ' + ', '.join(unnamed) + ' have no identifier with a study record 1.4 accepts.')
+            named.update(s for s in study_ids if s in named_keys)
         found_provenance = provenance(claim, own, synthesis)
         if found_provenance:
             envelope['provenance'] = found_provenance
-        assessments = study_assessments(study_ids, keys, bias, issues)
+        assessments = study_assessments(study_ids, named_keys, bias, issues)
         if synthesis is not None:
             assessments.extend(synthesis_assessments(synthesis, missing, certainty))
         assessments = list({json.dumps(a, sort_keys=True): a for a in assessments}.values())
         if assessments:
             envelope['assessments'] = assessments
-        shared = {key: [s for s in study_ids if keys.get(s) == key] for key in {keys[s] for s in study_ids if s in keys}}
+        shared = {key: [s for s in study_ids if named_keys.get(s) == key]
+                  for key in {named_keys[s] for s in study_ids if s in named_keys}}
         issues.extend({'kind': 'studies_share_identifier', 'key': key, 'study_ids': owners}
                       for key, owners in sorted(shared.items()) if len(owners) > 1)
         reason = None if own or synthesis else 'The claim rests on no study result, so its envelope holds only what the claim records.'
@@ -725,15 +738,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                         'reason': 'Canary could not build an envelope from what this claim records.',
                         'issues': [{'kind': 'envelope_not_built', 'error': f'{type(error).__name__}: {str(error)[:200]}'}],
                         'passages': {}})
-    records, unsent = [], []
-    for identifier in [s for s in studies if s in named]:
-        record = study_record(studies[identifier], keys, values)
-        problems = [e.json_path + ': ' + e.message[:200] for e in _validator('study').iter_errors(record)]
-        if problems:
-            unsent.append({'study_id': identifier, 'key': record['id'], 'errors': problems[:5]})
-        else:
-            records.append(record)
-    return out, records, unsent
+    return out, [records[s] for s in studies if s in named], [unsent[s] for s in studies if s in unsent and s in cited]
 
 
 def null_applies(workspace) -> bool:

@@ -1,3 +1,5 @@
+import json
+
 from jsonschema import Draft202012Validator
 from test_review_decisions_api import review_client  # noqa: F401
 
@@ -186,7 +188,7 @@ def test_a_study_without_an_identifier_is_listed_and_not_named_in_the_design():
     assert rows[0]['envelope']['design']['state'] == 'unknown' and studies == []
     assert {'kind': 'study_without_identifier', 'study_ids': ['S1']} in rows[0]['issues']
     assert {'kind': 'bias_not_sent', 'study_id': 'S1',
-            'reason': 'The study has no registration number, DOI, OpenAlex or PubMed ID to name it by.'} in rows[0]['issues']
+            'reason': 'The study is not sent: it has no identifier with a study record 1.4 accepts.'} in rows[0]['issues']
 
 
 def test_a_registration_names_the_study_before_its_report():
@@ -378,8 +380,30 @@ def test_a_withdrawn_claim_is_listed_with_no_envelope():
 def test_a_study_record_that_does_not_meet_the_schema_is_listed_not_dropped(monkeypatch):
     monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values: {'id': keys[study['id']], 'identifiers': {}})
     graph = {'protocol_outcomes': [], 'claims': [claim()], 'study_results': [result()], 'studies': [study()], 'syntheses': []}
-    _, studies, unsent = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})
+    rows, studies, unsent = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})
     assert studies == [] and unsent[0]['study_id'] == 'S1' and unsent[0]['key'] == 'doi:10.1000/x' and unsent[0]['errors']
+    row, = rows
+    assert row['envelope']['design'] == {'state': 'unknown', 'note': 'Studies S1 have no identifier with a study record 1.4 accepts.'}
+    assert {'kind': 'study_record_not_sent', 'study_id': 'S1', 'key': 'doi:10.1000/x'} in row['issues']
+    assert not [i for i in row['issues'] if i['kind'] == 'study_without_identifier']
+    assert [i['study_id'] for i in row['issues'] if i['kind'] == 'bias_not_sent'] == ['S1']
+    assert 'doi:10.1000/x' not in json.dumps(row['envelope'])
+
+
+def test_a_study_no_claim_cites_is_not_listed_as_unsent(monkeypatch):
+    monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values: {'id': keys[study['id']], 'identifiers': {}})
+    graph = {'protocol_outcomes': [], 'claims': [], 'study_results': [result()], 'studies': [study()], 'syntheses': []}
+    assert envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})[2] == []
+
+
+def test_a_withdrawn_claim_keeps_the_disagreement_between_people():
+    graph = {'protocol_outcomes': [], 'claims': [claim(corrected={'outcome': 'withdrawn'})], 'study_results': [result()],
+             'studies': [study()], 'syntheses': []}
+    decided = {'C1': {'entry_id': 'e5', 'entry_ids': ['e1', 'e5'], 'decided_by': PERSON,
+                      'disagreements': {'assertion': [('e1', {'relation': 'causal'}), ('e5', {'relation': 'associative'})]}}}
+    row, = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided=decided)[0]
+    assert row['envelope'] is None
+    assert row['issues'] == [{'kind': 'envelope_decisions_disagree', 'part': 'assertion', 'entry_ids': ['e1', 'e5']}]
 
 
 
