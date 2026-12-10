@@ -459,6 +459,49 @@ def passages(results: list[Record]) -> Record:
     return found
 
 
+def _numbers(node: Any, path: str = ''):
+    """Each 1.4 number in an envelope's assertion, with its path."""
+    if isinstance(node, dict):
+        if 'decimal' in node and isinstance(node.get('decimal'), str):
+            yield path, node
+            return
+        for key, value in node.items():
+            yield from _numbers(value, f'{path}/{key}')
+
+
+def _digits(text: str) -> str:
+    return re.sub(r'[^0-9]', '', text)
+
+
+def check_span(statement: str, found: Record) -> bool:
+    """Whether a number's span lies in the statement, quotes it exactly, and its digits equal the value's."""
+    span = found.get('span')
+    return (isinstance(span, dict) and isinstance(statement, str) and 0 <= span.get('start', -1) < span.get('end', -1)
+            <= len(statement) and statement[span['start']:span['end']] == span.get('text')
+            and _digits(span['text']) == _digits(found['decimal']))
+
+
+def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
+    """Tie each value in the assertion to its words in the claim: the one place the claim writes its exact decimal
+    text. A value written nowhere, or in more than one place, keeps no span and is listed. Every span is then checked
+    against the statement before the envelope is served."""
+    counted = {'values': 0, 'anchored': 0}
+    text = statement if isinstance(statement, str) else ''
+    for path, found in _numbers(envelope.get('assertion') or {}, '/assertion'):
+        counted['values'] += 1
+        places = [m for m in re.finditer(r'(?<![0-9.])' + re.escape(found['decimal']) + r'(?![0-9]|\.[0-9])', text)]
+        if len(places) == 1:
+            found['span'] = {'start': places[0].start(), 'end': places[0].end(), 'text': places[0].group()}
+        else:
+            issues.append({'kind': 'value_not_in_claim' if not places else 'value_ambiguous_in_claim', 'where': path,
+                           'decimal': found['decimal'], **({'places': len(places)} if places else {})})
+        if 'span' in found and not check_span(text, found):
+            del found['span']
+            issues.append({'kind': 'span_check_failed', 'where': path, 'decimal': found['decimal']})
+        counted['anchored'] += 'span' in found
+    return counted
+
+
 def decided_envelopes(entries: list[Record]) -> dict[str, Record]:
     """Each claim's standing person decision on its asserted scope and assertion, by claim ID."""
     found: dict[str, Record] = {}
@@ -535,6 +578,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 if claimed.get('value_type') in ('directional', 'boolean') else \
                 unstated('not_applicable', 'The claim rests on no study result.')
         envelope['assertion'] = assertion
+        row['anchors'] = anchor(claim.get('text'), envelope, issues)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
         if study_ids:
             sent = [keys[s] for s in study_ids if s in keys]
@@ -605,4 +649,7 @@ def read(view: Record, workspace, entries: list[Record], ledger: Record | None, 
     return {'protocol': '1.4', 'edition': edition(answer, workspace), 'last_entry': last_entry, 'claims': claims,
             'studies': studies, 'unattached': unattached,
             'counts': {'claims': len(claims), 'with_envelope': sum(c['envelope'] is not None for c in claims),
-                       'with_issues': sum(bool(c['issues']) for c in claims)}}
+                       'with_issues': sum(bool(c['issues']) for c in claims),
+                       'values': sum(c.get('anchors', {}).get('values', 0) for c in claims),
+                       'values_without_span': sum(c.get('anchors', {}).get('values', 0) - c.get('anchors', {}).get('anchored', 0)
+                                                  for c in claims)}}

@@ -82,7 +82,8 @@ def test_an_envelope_holds_the_observed_scope_outcome_value_design_and_provenanc
     assert rows[0]['scope_notes'] == ["Population for R1 is study S1's population."]
     assert envelope['outcome'] == {'name': 'H. pylori eradication', 'metric': 'Risk ratio', 'time_point': '6 weeks',
                                    'unit': {'state': 'not_applicable', 'note': 'Recorded as not applying.'}}
-    assert envelope['assertion']['value'] == {'type': 'quantitative', 'number': {'decimal': '1.22'}}
+    assert envelope['assertion']['value'] == {'type': 'quantitative',
+                                              'number': {'decimal': '1.22', 'span': {'start': 16, 'end': 20, 'text': '1.22'}}}
     assert envelope['assertion']['uncertainty'] == {'kind': 'confidence_interval', 'level': '95',
                                                     'low': {'decimal': '1.0'}, 'high': {'decimal': '1.49'}}
     assert envelope['design'] == {'study_ids': ['doi:10.1000/x']}
@@ -272,3 +273,42 @@ def test_a_replaced_or_rejected_envelope_decision_no_longer_stands():
 def test_a_claim_with_no_study_result_keeps_its_asserted_scope():
     rows, _ = built({'claims': [claim(study_result_ids=[], asserted_scope=SCOPE)]})
     assert rows[0]['envelope']['scope'] == {'asserted': {k: v for k, v in SCOPE.items() if v is not None}}
+
+
+def anchored(text, **recorded):
+    precision = {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('1.0'), 'high': bound('1.49')}
+    rows, _ = built({'claims': [claim(text=text)], 'study_results': [result(precision=precision, **recorded)]})
+    return rows[0]
+
+
+def test_each_value_is_tied_to_the_one_place_the_claim_writes_it():
+    row = anchored('Eradication was more likely with the synbiotic (RR 1.22, 95% CI 1.0 to 1.49).')
+    assertion = row['envelope']['assertion']
+    statement = row['statement']
+    for found in (assertion['value']['number'], assertion['uncertainty']['low'], assertion['uncertainty']['high']):
+        assert statement[found['span']['start']:found['span']['end']] == found['decimal']
+    assert row['anchors'] == {'values': 3, 'anchored': 3} and row['issues'] == []
+
+
+def test_a_value_the_claim_does_not_write_or_writes_twice_keeps_no_span_and_is_listed():
+    row = anchored('Eradication rose from 1.0 to 1.0 with the synbiotic, a risk ratio of 1.220.')
+    assertion = row['envelope']['assertion']
+    assert 'span' not in assertion['value']['number'] and 'span' not in assertion['uncertainty']['low']
+    assert row['issues'] == [
+        {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.22'},
+        {'kind': 'value_ambiguous_in_claim', 'where': '/assertion/uncertainty/low', 'decimal': '1.0', 'places': 2},
+        {'kind': 'value_not_in_claim', 'where': '/assertion/uncertainty/high', 'decimal': '1.49'}]
+    assert row['anchors'] == {'values': 3, 'anchored': 0}
+
+
+def test_a_number_inside_a_longer_number_is_not_its_place():
+    row = anchored('The risk ratio was 11.22, with 95% CI 1.0 to 1.49.')
+    assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.22'} in row['issues']
+
+
+def test_a_span_is_checked_against_the_statement_before_it_is_served():
+    found = {'decimal': '1.22', 'span': {'start': 0, 'end': 4, 'text': '1.22'}}
+    assert envelopes.check_span('1.22 times', found)
+    assert not envelopes.check_span('1.23 times', found)
+    assert not envelopes.check_span('1.22', dict(found, span={'start': 0, 'end': 9, 'text': '1.22'}))
+    assert not envelopes.check_span('1.25', {'decimal': '1.22', 'span': {'start': 0, 'end': 4, 'text': '1.25'}})
