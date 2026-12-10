@@ -7,7 +7,7 @@ from .methods import UNEVALUATED
 from .methods_automation import EARLIER_RESEARCH_LABELS, ROLES
 from .review_history import subject_id
 from .source_adapters import LABELS, NAMES
-from .study_table import PRECISION_PARTS, describe_precision, typed_precision
+from .study_table import PRECISION_PARTS, STATE_WORDS, describe_precision, field_state, typed_precision
 
 SOURCES = {'openalex': 'OpenAlex', 'local_text': 'Local text library', **LABELS}
 
@@ -205,6 +205,11 @@ def variables(view: dict) -> dict[str, Answer]:
         lines.append('The protocol names these variables without defining them.')
         evidence.append('/query_net/other_variables')
     return {'10b:1': ('partial', [_passage('\n'.join(lines), *evidence)])}
+
+
+def _stated(value: object) -> str | None:
+    """A value's text, or the words for the state it records instead, such as measured but not reported."""
+    return _said(value) or (STATE_WORDS[field_state(value)] if field_state(value) else None)
 
 
 def _said(value: object) -> str | None:
@@ -452,13 +457,15 @@ def _group_statistics(index: int, result: dict) -> tuple[str, list[str], bool]:
     parts, evidence, complete = [], [], bool(groups)
     for g, group in groups:
         said = {key: _said(group.get(key)) for key in ('value', 'standard_deviation', 'denominator')}
+        states = {key: field_state(group.get(key)) for key in said}
         complete = complete and all(said[key] for key in needed)
-        stated = [f"{labels[key]} {said[key]}" for key in ('value', 'standard_deviation', 'denominator') if said[key]]
-        missing = [labels[key] for key in needed if not said[key]]
+        stated = [f"{labels[key]} {said[key] or STATE_WORDS[states[key]]}" for key in ('value', 'standard_deviation', 'denominator')
+                  if said[key] or states[key]]
+        missing = [labels[key] for key in needed if not said[key] and not states[key]]
         parts.append(f"{_text(group.get('group_id')) or 'unnamed group'} " + ', '.join(
             stated + ([f"{', '.join(missing[:-1]) + ' and ' + missing[-1] if len(missing) > 1 else missing[0]} not recorded"]
                       if missing else [])))
-        evidence.extend(f'/answer/study_results/{index}/outcome_result/groups/{g}/{key}' for key in said if said[key])
+        evidence.extend(f'/answer/study_results/{index}/outcome_result/groups/{g}/{key}' for key in said if said[key] or states[key])
     text = f"{_result_name(result)}: " + ('; '.join(parts) if parts else 'no group statistics recorded') + '.'
     return text, evidence, complete
 
@@ -485,14 +492,15 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
     for index, result in results:
         found = _dict(result.get('outcome_result'))
         precision = found.get('precision')
-        values = {'estimate': _said(found.get('estimate')), 'precision': describe_precision(precision)}
-        complete += all(values.values())
+        values = {'estimate': _stated(found.get('estimate')), 'precision': describe_precision(precision)}
+        complete += bool(_said(found.get('estimate'))) and bool(values['precision'])
         lines.append(f"{_result_name(result)}: estimate {values['estimate'] or 'not recorded'}; "
                      f"precision {values['precision'] or 'not recorded'}.")
         place = f'/answer/study_results/{index}/outcome_result'
         evidence.extend(f'{place}/{key}' for key in VALUES if values[key] and not (key == 'precision' and typed_precision(precision)))
         if values['precision'] and typed_precision(precision):
-            evidence.extend(f'{place}/precision/{part}' for part in PRECISION_PARTS if _said(precision.get(part)))
+            evidence.extend(f'{place}/precision/{part}' for part in PRECISION_PARTS
+                            if _said(precision.get(part)) or field_state(precision.get(part)))
     answers['19:2'] = (_status(complete, len(results)), [_passage('\n'.join(lines), *(evidence or ['/answer/study_results']))])
     kinds: dict[tuple[str | None, str | None], str | None] = {}
     for study in studies:
@@ -548,7 +556,8 @@ def studies_and_results(view: dict) -> dict[str, Answer]:
 
 
 def _number(value: object) -> str | None:
-    return f'{value:g}' if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    from .meta_analysis import usable
+    return (value if isinstance(value, str) else f'{value:g}') if usable(value) else None
 
 
 def _rows_answer(rows: list[tuple[str, str, bool]]) -> Answer:
