@@ -227,3 +227,48 @@ def test_two_studies_with_one_identifier_are_listed():
     rows, _ = built(graph)
     assert rows[0]['envelope']['design'] == {'study_ids': ['doi:10.1000/x']}
     assert {'kind': 'studies_share_identifier', 'key': 'doi:10.1000/x', 'study_ids': ['S1', 'S2']} in rows[0]['issues']
+
+
+PERSON = {'kind': 'person', 'name': 'A. Lee', 'role': 'author', 'identity': 'self_declared'}
+
+
+def envelope_decision(found, status='accepted', claim_id='C1'):
+    return {'subject': f'Envelope of {claim_id}', 'subject_id': f'envelope:{claim_id}', 'judgement': 'Recorded',
+            'status': status, 'reason': 'The statement compares two arms.', 'evidence': ['The claim text.'],
+            'proposed_by': None, 'decided_by': PERSON, 'checked_by': None, 'envelope': found}
+
+
+def test_a_person_records_a_claims_asserted_scope_and_assertion_which_replace_the_models():
+    from canary import review_decisions
+    review_decisions.validate(envelope_decision({'assertion': ASSERTION}))
+    review_decisions.validate(envelope_decision({'asserted_scope': SCOPE, 'assertion': ASSERTION}))
+    for wrong in ({}, {'assertion': dict(ASSERTION, relation='correlational')}, {'scope': SCOPE}):
+        try:
+            review_decisions.validate(envelope_decision(wrong))
+        except ValueError:
+            continue
+        raise AssertionError(wrong)
+    model = dict(SCOPE, population='Adults')
+    entries = [{'id': 'e1', 'decision': envelope_decision({'asserted_scope': SCOPE})},
+               {'id': 'e2', 'decision': envelope_decision({'assertion': ASSERTION}, status='proposed')},
+               {'id': 'e3', 'decision': envelope_decision({'assertion': ASSERTION}, claim_id='C9')}]
+    graph = {'claims': [claim(asserted_scope=model, assertion=dict(ASSERTION, relation='causal'))]}
+    rows, _ = built(graph, decided=envelopes.decided_envelopes(entries))
+    assert rows[0]['envelope']['scope']['asserted'] == {'population': 'Children with H. pylori infection',
+                                                        'interventions': ['Synbiotic with triple therapy'],
+                                                        'comparators': ['Triple therapy alone']}
+    assert rows[0]['envelope']['assertion']['relation'] == 'causal'
+    assert rows[0]['recorded_by'] == {'asserted_scope': 'person', 'assertion': 'model'}
+    assert rows[0]['decision'] == {'entry_id': 'e1', 'decided_by': PERSON}
+    assert set(envelopes.decided_envelopes(entries)) == {'C1', 'C9'}
+
+
+def test_a_replaced_or_rejected_envelope_decision_no_longer_stands():
+    entries = [{'id': 'e1', 'decision': envelope_decision({'asserted_scope': SCOPE})},
+               {'id': 'e2', 'replaces': 'e1', 'decision': envelope_decision({'asserted_scope': SCOPE}, status='rejected')}]
+    assert envelopes.decided_envelopes(entries) == {}
+
+
+def test_a_claim_with_no_study_result_keeps_its_asserted_scope():
+    rows, _ = built({'claims': [claim(study_result_ids=[], asserted_scope=SCOPE)]})
+    assert rows[0]['envelope']['scope'] == {'asserted': {k: v for k, v in SCOPE.items() if v is not None}}

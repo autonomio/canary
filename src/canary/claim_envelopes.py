@@ -28,6 +28,27 @@ def definition(name: str) -> Record:
     return {'$schema': found['$schema'], '$defs': found['$defs'], '$ref': '#/$defs/' + name}
 
 
+def schema() -> Record:
+    """What a person records for a claim under envelope:CLAIM: its asserted scope, its assertion, or both, each
+    replacing what the research model recorded."""
+    from .coverage_protocol import _asserted_scope_schema, _assertion_schema
+    return {'type': 'object', 'minProperties': 1, 'additionalProperties': False,
+            'properties': {'asserted_scope': _asserted_scope_schema()['anyOf'][0],
+                           'assertion': _assertion_schema()['anyOf'][0]}}
+
+
+def validate(decision: Record) -> None:
+    """Raise ValueError when a person's record of a claim's asserted scope or assertion cannot be recorded."""
+    import jsonschema
+    subject = str(decision.get('subject_id') or decision.get('subject') or '')
+    if not SUBJECT.fullmatch(subject):
+        raise ValueError('An envelope decision names its claim as envelope:CLAIM')
+    found = decision.get('envelope')
+    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema()).iter_errors(found))
+    if error is not None:
+        raise ValueError('Invalid envelope decision at ' + error.json_path + ': ' + error.message[:160])
+
+
 def unstated(state: str, note: str | None = None) -> Record:
     return {'state': state, **({'note': note} if note else {})}
 
