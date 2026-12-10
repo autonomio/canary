@@ -472,3 +472,14 @@ assert.match(html,/τ² 1e-4<\/p><p class="hint">Not reproduced: a figure is not
 assert.equal(synthesisIssueText({kind:'figure_not_decimal',synthesis_id:'Y1',model:'dersimonian_laird_random',field:'tau2',recorded:'1e-4'}),'Synthesis Y1 writes τ² of the random-effects analysis as “1e-4”, which is not plain decimal text; Canary cannot check it.');
 assert.equal(synthesisIssueText({kind:'figure_not_decimal',synthesis_id:'Y1',study_result_id:'SR3',field:'standard_error',recorded:'1e0'}),'Synthesis Y1 writes the standard error for result SR3 as “1e0”, which is not plain decimal text; Canary cannot check it.');
 ''')
+
+
+def test_a_decimal_too_large_to_be_a_finite_number_is_not_usable():
+    from canary import meta_analysis
+    huge = '1' + '0' * 400
+    assert meta_analysis.figure(huge) is None and not meta_analysis.usable(huge)
+    assert meta_analysis.figure('-' + huge) is None and meta_analysis.figure('0.10') == 0.1
+    record = as_text(statistical())
+    record['statistics']['analyses'][0]['estimate'] = huge
+    check = synthesis.export([record], RESULTS)[0]['reproduction'][0]
+    assert (check['status'], check['not_decimal']) == ('not_decimal', ['estimate'])
