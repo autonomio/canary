@@ -430,8 +430,12 @@ such as an included report with no study, are listed with the table and in the m
 audit. These issues preserve the independent claim verdicts. If included report
 membership disagrees with the study table, or the independent audit records a
 material study accounting defect with inspected passages, the run is partial.
-Its Resolvent export retains the research and the study accounting issues. It
-carries no version 1 receipt for mechanical admission.
+The finding is traced through report, study and passage IDs to the claims
+that rely on those records. Unresolved affected claims and their dependent
+claims are withheld through the existing claim projection. The Resolvent
+export keeps the findings and carries a version 1 receipt for any remaining
+supported claims. Saved results whose findings lack recorded scope keep their
+original admission hold.
 
 A report Canary holds no text of can still belong to an included study when people read it and
 recorded its inclusion, through `screening:` and `full-report:` decisions. Its download receipt

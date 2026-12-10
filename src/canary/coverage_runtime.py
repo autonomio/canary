@@ -1031,7 +1031,7 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
         study_checks = study_issues(raw.get("studies"), references=references, passages=passages,
                                    reviews=admitted + additional_admitted, plan=plan)
         issues.extend(message(issue) for issue in study_checks)
-        study_accounting_issues = [message(issue) for issue in study_checks
+        study_accounting_issues = [issue for issue in study_checks
                                    if issue["kind"] in ("report_without_study", "study_membership_mismatch",
                                                         "duplicate_study_id")]
         recorded, unreadable = readable_versions(workspace)
