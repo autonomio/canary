@@ -484,3 +484,13 @@ def test_an_edition_keeps_the_research_artifact_escaped_when_the_sealed_one_is(t
     assert research_content(sealed['body']).isascii()
     content = research_content(corrected['body'])
     assert content.isascii() and json.loads(content)['claims'][0]['text'] == 'Révised claim.'
+
+
+def test_an_edition_is_checked_unless_the_run_records_no_verification_and_an_unknown_one_is_refused():
+    import pytest
+    assert contribution_editions._verify({'claims': []}, {'claims': []}) is None
+    for recorded in ({'version': 2}, {}, {'version': None}):
+        with pytest.raises(ValueError, match='verification Canary cannot check'):
+            contribution_editions._verify({'claims': [], 'verification': recorded}, {'claims': [], 'verification': recorded})
+    with pytest.raises(ValueError, match='verification Canary cannot check'):
+        contribution_editions._verify({'claims': []}, {'claims': [], 'verification': {'version': 1}})
