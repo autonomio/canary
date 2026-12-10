@@ -56,6 +56,10 @@ def study(identifier='S1', **fields):
             'registrations': [], 'characteristics': {'population': bound('Children aged 6 to 16'), 'setting': None}, **fields}
 
 
+def value_issues(row):
+    return [i for i in row['issues'] if not i['kind'].endswith('_not_recorded')]
+
+
 def built(graph, *, null_applies=True, decided=None, **views):
     base = {'protocol_outcomes': [{'id': 'O1', 'protocol_version': 'v1', 'name': 'H. pylori eradication', 'unit': None}],
             'claims': [claim(text='Eradication was 1.22 times as likely with the synbiotic.')],
@@ -129,7 +133,7 @@ def test_a_value_that_is_not_a_plain_decimal_is_sent_without_a_number_and_listed
     rows, _ = built({'study_results': [result(estimate=bound('RR 1.22 (95% CI 1.0-1.49)'))]})
     assert rows[0]['envelope']['assertion']['value']['number'] == {
         'state': 'unknown', 'note': 'Recorded as "RR 1.22 (95% CI 1.0-1.49)", which is not a plain decimal.'}
-    assert rows[0]['issues'] == [{'kind': 'value_not_decimal', 'where': 'estimate', 'text': 'RR 1.22 (95% CI 1.0-1.49)'}]
+    assert value_issues(rows[0]) == [{'kind': 'value_not_decimal', 'where': 'estimate', 'text': 'RR 1.22 (95% CI 1.0-1.49)'}]
 
 
 def statistics(status):
@@ -152,7 +156,7 @@ def test_a_synthesis_sends_its_primary_pooled_estimate_only_when_canary_reproduc
     assert rows[0]['synthesis_id'] == 'Y1' and rows[0]['envelope']['outcome']['comparison'] == 'Synbiotic against triple therapy'
     rows, _ = built(synthesis_graph(**statistics('differs')))
     assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown' and 'uncertainty' not in rows[0]['envelope']['assertion']
-    assert rows[0]['issues'] == [{'kind': 'pooled_estimate_not_reproduced', 'synthesis_id': 'Y1', 'model': 'random',
+    assert value_issues(rows[0]) == [{'kind': 'pooled_estimate_not_reproduced', 'synthesis_id': 'Y1', 'model': 'random',
                                   'status': 'differs'}]
 
 
@@ -287,14 +291,14 @@ def test_each_value_is_tied_to_the_one_place_the_claim_writes_it():
     statement = row['statement']
     for found in (assertion['value']['number'], assertion['uncertainty']['low'], assertion['uncertainty']['high']):
         assert statement[found['span']['start']:found['span']['end']] == found['decimal']
-    assert row['anchors'] == {'values': 3, 'anchored': 3} and row['issues'] == []
+    assert row['anchors'] == {'values': 3, 'anchored': 3} and value_issues(row) == []
 
 
 def test_a_value_the_claim_does_not_write_or_writes_twice_keeps_no_span_and_is_listed():
     row = anchored('Eradication rose from 1.0 to 1.0 with the synbiotic, a risk ratio of 1.220.')
     assertion = row['envelope']['assertion']
     assert 'span' not in assertion['value']['number'] and 'span' not in assertion['uncertainty']['low']
-    assert row['issues'] == [
+    assert value_issues(row) == [
         {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.22'},
         {'kind': 'value_ambiguous_in_claim', 'where': '/assertion/uncertainty/low', 'decimal': '1.0', 'places': 2},
         {'kind': 'value_not_in_claim', 'where': '/assertion/uncertainty/high', 'decimal': '1.49'}]
@@ -312,3 +316,41 @@ def test_a_span_is_checked_against_the_statement_before_it_is_served():
     assert not envelopes.check_span('1.23 times', found)
     assert not envelopes.check_span('1.22', dict(found, span={'start': 0, 'end': 9, 'text': '1.22'}))
     assert not envelopes.check_span('1.25', {'decimal': '1.22', 'span': {'start': 0, 'end': 4, 'text': '1.25'}})
+
+
+def test_each_assertion_gives_its_relation_and_value_type_and_says_when_none_was_recorded():
+    rows, _ = built({})
+    assert rows[0]['envelope']['assertion']['relation'] == {'state': 'unknown', 'note': 'No relation was recorded for this claim.'}
+    assert {'kind': 'relation_not_recorded'} in rows[0]['issues'] and {'kind': 'value_type_not_recorded'} in rows[0]['issues']
+    assert rows[0]['envelope']['assertion']['value']['type'] == 'quantitative'
+    words = {'study_results': [result(estimate=None, qualitative=bound('Fewer relapses'))]}
+    assert built(words)[0][0]['envelope']['assertion']['value'] == {'type': 'qualitative', 'text': 'Fewer relapses'}
+
+
+def typed(kind, **recorded):
+    rows, _ = built({'claims': [claim(text='Eradication was 1.22 times as likely.',
+                                      assertion=dict(ASSERTION, value_type=kind, **recorded))],
+                     'study_results': [result(precision={'kind': 'range', 'low': bound('0.9'), 'high': bound('1.5')})]})
+    return rows[0]
+
+
+def test_each_value_type_takes_its_value_from_the_result_or_the_claims_record():
+    assert typed('distributional')['envelope']['assertion']['value'] == {
+        'type': 'distributional', 'statistic': 'Risk ratio',
+        'centre': {'decimal': '1.22', 'span': {'start': 16, 'end': 20, 'text': '1.22'}}}
+    assert typed('interval')['envelope']['assertion']['value'] == {'type': 'interval', 'low': {'decimal': '0.9'},
+                                                                  'high': {'decimal': '1.5'}}
+    assert typed('directional', direction='increase')['envelope']['assertion']['value'] == {'type': 'directional',
+                                                                                           'direction': 'increase'}
+    assert typed('boolean', present=True)['envelope']['assertion']['value'] == {'type': 'boolean', 'present': True}
+    assert typed('quantitative')['envelope']['assertion']['relation'] == 'comparative'
+    quantitative = typed('quantitative')
+    assert quantitative['issues'] == []
+    assert quantitative['envelope']['assertion']['uncertainty'] == {
+        'state': 'unknown', 'note': 'The study reports a range, which 1.4 has no statistical uncertainty type for.'}
+
+
+def test_a_value_type_the_result_cannot_give_is_listed():
+    rows, _ = built({'claims': [claim(assertion=dict(ASSERTION, value_type='interval'))]})
+    assert {'kind': 'value_type_not_in_result', 'value_type': 'interval', 'study_result_id': 'R1'} in rows[0]['issues']
+    assert rows[0]['envelope']['assertion']['value']['low']['state'] == 'unknown'

@@ -559,6 +559,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             envelope['scope'] = {'asserted': asserted}
         claimed = recorded_assertion({'assertion': recorded['assertion']})
         assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
+        issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
         if synthesis is not None:
             assertion['value'], pooled = synthesis_value(claimed.get('value_type'), claimed, synthesis, issues)
             if pooled is not None:
