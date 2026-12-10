@@ -45,8 +45,9 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None, ev
     return final,original
 
 
-@pytest.mark.parametrize('manifest_present', [True, False])
-def test_cancelled_verified_payload_finishes_packaging_without_a_checkpoint(api, tmp_path, monkeypatch, manifest_present):
+@pytest.mark.parametrize('manifest_present, summary_present', [(True, True), (False, True), (True, False)])
+def test_cancelled_verified_payload_finishes_packaging_without_a_checkpoint(
+        api, tmp_path, monkeypatch, manifest_present, summary_present):
     server, client, _ = api
     key = 'stopped-verified'
     workspace = tmp_path / 'container-out' / key
@@ -60,6 +61,10 @@ def test_cancelled_verified_payload_finishes_packaging_without_a_checkpoint(api,
     assert [claim['id'] for claim in final['claims']] == ['C2']
     assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
     engine.record_verified_result(workspace, final, run)
+    if not summary_present:
+        run.pop('verification')
+        run.update(audit_round=3, audit_status='complete')
+        engine.write(workspace/'rounds/003/audit-bound.json', audit)
     ended = engine.now()
     engine.write(workspace/'run.json', dict(run, status='cancelled', ended_at=ended))
     engine.write(workspace/'audit.json', audit)
@@ -79,6 +84,12 @@ def test_cancelled_verified_payload_finishes_packaging_without_a_checkpoint(api,
         research_bundle.finish_saved_packaging(staged, workspace)
     assert research_bundle.read(workspace)['state'] == ('running' if manifest_present else 'legacy_unversioned')
     engine.write(workspace/'audit.json', audit)
+    if not summary_present:
+        bound = workspace/'rounds/003/audit-bound.json'
+        engine.write(bound, dict(audit, scope_note='Changed bound audit'))
+        with pytest.raises(ValueError, match='does not match the completed audit'):
+            research_bundle.finish_saved_packaging(staged, workspace)
+        engine.write(bound, audit)
     row = client.get(path).raise_for_status().json()
     assert row['status'] == 'cancelled' and row['can_resume_finalization']
     run_dashboard(tmp_path, row, r'''

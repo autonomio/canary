@@ -456,6 +456,13 @@ def finish_bundle(staged, workspace, *, continuation=False):
         retain(workspace)
 
 
+def _packaging_round_audit(workspace, run):
+    number = run.get('audit_round')
+    if run.get('audit_status') == 'complete' and type(number) is int and number >= 0:
+        return workspace/'rounds'/f'{number:03d}'/'audit-bound.json'
+    return None
+
+
 def saved_packaging_progress(staged, workspace):
     """Recognize saved packaging work without loading the research payload in the service."""
     from . import compact_bundle, corrections
@@ -464,10 +471,17 @@ def saved_packaging_progress(staged, workspace):
         return None
     try:
         run = json.loads((workspace/'run.json').read_text(encoding='utf-8'))
-        receipt = run.get('verification') if isinstance(run, dict) else None
-        if (not isinstance(receipt, dict) or run.get('answered') is not True
-                or receipt.get('version') != corrections.VERSION or receipt.get('failure') or receipt.get('stopped')
+        if (not isinstance(run, dict) or run.get('answered') is not True
                 or not (workspace/'payload.json').is_file() or not (workspace/'audit.json').is_file()):
+            return None
+        receipt = run.get('verification')
+        if receipt is None:
+            # The verified payload can commit before the worker records its run summary.
+            audit = _packaging_round_audit(workspace, run)
+            if audit is None or not audit.is_file():
+                return None
+        elif (not isinstance(receipt, dict) or receipt.get('version') != corrections.VERSION
+                or receipt.get('failure') or receipt.get('stopped')):
             return None
         bundle_path = workspace/'bundle.json'
         if bundle_path.is_file():
@@ -491,13 +505,17 @@ def finish_saved_packaging(staged, workspace):
             or engine.read(workspace/'run-spec.json') != packet['resolved']
             or (workspace/'research.yaml').read_text(encoding='utf-8') != packet['source_yaml']):
         raise ValueError('Saved packaging inputs differ from the original compiled specification')
+    del packet, report
     payload = engine.read(workspace/'payload.json')
     verification = payload.get('verification') or {}
+    audit = engine.read(workspace/'audit.json')
+    run = engine.read(workspace/'run.json')
+    bound = _packaging_round_audit(workspace, run) if run.get('verification') is None else None
     if (verification.get('failure') or verification.get('stopped')
-            or payload.get('independent_audit') != engine.read(workspace/'audit.json')):
+            or payload.get('independent_audit') != audit or (bound is not None and engine.read(bound) != audit)):
         raise ValueError('Saved packaging payload does not match the completed audit')
     corrections.verify_final(payload)
-    del payload, verification
+    del payload, verification, audit, run
     finish_bundle(staged, workspace)
 
 
