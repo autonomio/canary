@@ -1,0 +1,31 @@
+{
+  "baseline_commit": "e9a97b2247042ce088a96d7c31999ee147e1d3e8",
+  "replay": "Saved synthetic audit, native resume, concurrent full HTTP research reads, retention and multipart delivery",
+  "environment": {
+    "memory_limit_bytes": 3221225472,
+    "swap_limit_bytes": 0,
+    "cpu_threads": 2,
+    "background_mib": 896,
+    "provider_calls": 0
+  },
+  "input": {
+    "payload_bytes": 129773434,
+    "answer_bytes": 102635893
+  },
+  "baseline": {
+    "peak_charged_bytes": 3221225472,
+    "oom_kills": 1,
+    "last_worker_stage": "encode",
+    "status": "failed"
+  },
+  "fixed": {
+    "peak_charged_bytes": 3221225472,
+    "oom_kills": 0,
+    "status": "answered",
+    "full_research_responses": 11,
+    "export_bytes": 231514232,
+    "verified_export_parts": 30,
+    "verification_version": 1,
+    "supported_claims": 1
+  }
+}

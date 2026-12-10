@@ -44,6 +44,19 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None, ev
     return final,original
 
 
+def test_verified_projection_does_not_decode_an_unused_investigation(tmp_path, monkeypatch):
+    final, _ = finish(tmp_path)
+    load = coverage_export._load
+
+    def only_needed_inputs(path, default):
+        assert path.name != 'investigation.json'
+        return load(path, default)
+
+    monkeypatch.setattr(coverage_export, '_load', only_needed_inputs)
+    answer = coverage_export.export_bundle(tmp_path)['answer']
+    assert [claim['text'] for claim in answer['claims']] == [claim['text'] for claim in final['claims']]
+
+
 @pytest.mark.parametrize('defect', [
     'dangling-family', 'duplicate-study', 'malformed-duplicate-study', 'missing-ancestry',
     'legacy-accounting', 'unrelated-finding', 'clean',
