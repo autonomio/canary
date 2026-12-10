@@ -13,7 +13,8 @@ DECIMAL = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?')
 def figure(value):
     """The number a statistic records: exact decimal text such as 0.10, or a finite number saved before 0.24.0."""
     if isinstance(value, str):
-        return float(value) if DECIMAL.fullmatch(value) else None
+        value = float(value) if DECIMAL.fullmatch(value) else None
+        return value if value is not None and math.isfinite(value) else None
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
 
 

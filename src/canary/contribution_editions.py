@@ -94,8 +94,11 @@ def _change(entry: Record, change: Record) -> Record:
 def _verify(research: Record, sealed: Record) -> None:
     """The sealed export's final checks, run on the corrected contribution with the audited text and study records in
     place: the audit covered those, and each claim a correction touches is marked as corrected after it."""
-    if research.get('verification', {}).get('version') != 1:
+    if 'verification' not in research and 'verification' not in sealed:
         return
+    if research.get('verification', {}).get('version') != 1:
+        raise ValueError('the run records a verification Canary cannot check, so no corrected edition can be checked as '
+                         'the sealed export was')
     from .corrections import verify_final
     original = {c['id']: c['text'] for c in sealed.get('claims', [])}
     checked = deepcopy(research)

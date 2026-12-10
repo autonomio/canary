@@ -1,4 +1,5 @@
 """Studies behind the reviewed reports, bound to the passages that describe them."""
+import math
 import re
 from collections import Counter
 from typing import TypedDict
@@ -284,6 +285,8 @@ def calculation_check(value):
                     'reason': f"Input {item.get('name')} is recorded more than once."}
         try:
             inputs[item.get('name')] = float(item.get('value'))
+            if not math.isfinite(inputs[item.get('name')]):
+                raise ValueError(item.get('value'))
         except (TypeError, ValueError):
             return {'status': 'pending', 'computed': None,
                     'reason': f"Input {item.get('name')} is not a plain number: {item.get('value')}"}

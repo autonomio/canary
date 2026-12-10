@@ -215,7 +215,9 @@ correction in place.
 A contribution edition is the complete contribution with the decided corrections applied. Edition 1 is the sealed
 export, byte for byte. When recorded decisions change what is sent, Canary builds the next edition from the one before
 it in the same step, runs the sealed export's final checks on it, and stores it; if the checks fail, the decisions are
-refused with code `edition_refused` and nothing is recorded. The size limit is applied when an edition is served,
+refused with code `edition_refused` and nothing is recorded. A run saved before Canary recorded a verification has no
+final checks, in its sealed export or its editions; a run recording a verification Canary cannot check is refused
+corrections the same way. The size limit is applied when an edition is served,
 described below. Decisions recorded as one batch make one
 edition, and importing the bundle again brings the editions built since with their decisions. Each later edition carries `method_metadata.contribution_edition`: its number, the SHA-256 of the edition before
 it, the last review entry it was built from, which fixes the whole decision history before it, and every correction

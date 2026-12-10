@@ -428,6 +428,11 @@ def test_a_calculation_canary_cannot_run_stays_pending():
     word = dict(calculated(), calculation=dict(calculated()['calculation'], inputs=[
         dict(calculated()['calculation']['inputs'][0], value='twelve')]))
     assert study_table.calculation_check(word)['reason'] == 'Input mean is not a plain number: twelve'
+    for value in ('nan', 'inf', '-inf', '1' + '0' * 400):
+        unbounded = dict(calculated(), calculation=dict(calculated()['calculation'], inputs=[
+            dict(calculated()['calculation']['inputs'][0], value=value)]))
+        assert study_table.calculation_check(unbounded) == {
+            'status': 'pending', 'computed': None, 'reason': f'Input mean is not a plain number: {value}'}
     for text in ('about 0.12', 'nan'):
         assert study_table.calculation_check(calculated(text))['status'] == 'pending'
     assert study_table.calculation_check(calculated('1.2e-1'))['status'] == 'reproduced'
