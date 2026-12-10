@@ -427,6 +427,7 @@ def value_documents(field, owners, references):
 
 
 def export_state(field):
+    """A field's state as the export names it: the state, its basis and the passages that show it."""
     return {'state': field['state'], 'basis': field.get('basis'), 'paragraph_ids': list(field.get('passage_ids', []))}
 
 
