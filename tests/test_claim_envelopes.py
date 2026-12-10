@@ -614,6 +614,28 @@ def test_each_standing_decision_supplies_its_part_and_differing_ones_are_sent_as
     assert {'kind': 'envelope_decisions_disagree', 'part': 'asserted_scope', 'entry_ids': ['e1', 'e5']} in rows[0]['issues']
 
 
+def test_a_disagreement_keeps_the_agreed_assertion_fields_and_infers_no_value():
+    def standing(*assertions):
+        rows = [{'id': f'e{n}', 'decision': envelope_decision({'assertion': dict(ASSERTION, **fields)})}
+                for n, fields in enumerate(assertions, 1)]
+        return built({'claims': [claim(assertion=ASSERTION)]}, decided=envelopes.decided_envelopes(rows))[0][0]
+    row = standing({'value_type': 'directional', 'direction': 'increase'}, {'value_type': 'directional', 'direction': 'decrease'})
+    assertion = row['envelope']['assertion']
+    assert assertion['relation'] == 'comparative'
+    assert assertion['value'] == {'type': 'directional', 'direction': {
+        'state': 'unknown', 'note': 'People recorded different directions: e1: increase; e2: decrease.'}}
+    assert {'kind': 'envelope_decisions_disagree', 'part': 'assertion', 'entry_ids': ['e1', 'e2']} in row['issues']
+    assert not [i for i in row['issues'] if i['kind'].endswith('_not_recorded')]
+    row = standing({'value_type': 'directional', 'direction': 'increase'}, {})
+    assert row['envelope']['assertion']['relation'] == 'comparative'
+    assert row['envelope']['assertion']['value'] == {'state': 'unknown', 'note':
+        'People recorded different value types: e1: directional; e2: quantitative.'}
+    assert '1.22' not in json.dumps(row['envelope']['assertion'])
+    row = standing({'value_type': 'boolean', 'present': True}, {'value_type': 'boolean', 'present': False})
+    assert row['envelope']['assertion']['value'] == {'type': 'boolean', 'present': {
+        'state': 'unknown', 'note': 'People recorded different presences: e1: true; e2: false.'}}
+
+
 def test_a_value_takes_no_span_inside_scientific_notation():
     for written in ('1.5e-3', '1.5E3', '1.5 e−3', '1.5×10^-3', '1.5 x 10⁻³', '1.5·10^3'):
         rows, _ = built({'claims': [claim(text=f'The estimate was {written}.')],

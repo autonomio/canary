@@ -272,7 +272,7 @@ def recorded_only(kind: str | None, recorded: Record, issues: list[Record]) -> A
         return {'type': kind, 'direction': direction or unstated('unknown', 'No direction was recorded for this claim.')}
     if kind == 'boolean':
         present = recorded.get('present')
-        return {'type': kind, 'present': present if isinstance(present, bool) else unstated('unknown', 'Not recorded.')}
+        return {'type': kind, 'present': present if isinstance(present, (bool, dict)) else unstated('unknown', 'Not recorded.')}
     if kind is None:
         return unstated('unknown', 'No value type was recorded for this claim.')
     issues.append({'kind': 'value_type_not_in_result', 'value_type': kind})
@@ -616,6 +616,26 @@ def disputed_scope(recorded: list[tuple[str, Any]]) -> Record:
     return merged
 
 
+ASSERTION_FIELDS = {'relation': 'relations', 'value_type': 'value types', 'direction': 'directions', 'present': 'presences'}
+
+
+def disputed_assertion(recorded: list[tuple[str, Any]]) -> Record:
+    """The assertion two or more standing decisions record differently: each field they agree on, and each field they
+    differ on as unknown with every recorded value and its entry named."""
+    given = [(entry, value if isinstance(value, dict) else {}) for entry, value in recorded]
+    merged: Record = {}
+    for name, plural in ASSERTION_FIELDS.items():
+        values = [(entry, value.get(name)) for entry, value in given]
+        distinct = list(dict.fromkeys(json.dumps(value) for _, value in values))
+        if len(distinct) == 1:
+            if values[0][1] is not None:
+                merged[name] = values[0][1]
+            continue
+        said = '; '.join(f"{entry}: {'not recorded' if value is None else str(value).lower()}" for entry, value in values)
+        merged[name] = unstated('unknown', f'People recorded different {plural}: {said}.')
+    return merged
+
+
 def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, certainty: Record,
           decided: dict[str, Record]) -> tuple[list[Record], list[Record], list[Record]]:
     """One record per claim: its 1.4 envelope or why it has none, the passages beside it and its issues; the 1.4 study
@@ -671,14 +691,13 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             envelope['outcome'] = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values, issues)
         elif asserted is not None:
             envelope['scope'] = {'asserted': asserted}
-        claimed = recorded_assertion({'assertion': recorded['assertion']})
-        if 'assertion' in disputed:
-            relations = '; '.join(f"{entry}: {value.get('relation')}" for entry, value in disputed['assertion'])
-            assertion: Record = {'relation': unstated('unknown', f'People recorded different assertions: {relations}.')}
-        else:
-            assertion = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
-            issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
-        if synthesis is not None:
+        claimed = disputed_assertion(disputed['assertion']) if 'assertion' in disputed \
+            else recorded_assertion({'assertion': recorded['assertion']})
+        assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
+        issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
+        if isinstance(claimed.get('value_type'), dict):
+            assertion['value'] = claimed['value_type']
+        elif synthesis is not None:
             assertion['value'], pooled = synthesis_value(claimed.get('value_type'), claimed, synthesis, issues)
             if pooled is not None:
                 assertion['uncertainty'] = pooled
