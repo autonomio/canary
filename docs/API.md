@@ -247,7 +247,8 @@ provenance and the assessments decided for them. `GET /api/runs/{key}/claim-enve
 run with its envelope, or `envelope: null` and the `reason` it has none. The envelopes are built from the latest
 contribution edition, named in `edition` by its number and SHA-256, so a corrected value or a revised claim is the one
 enveloped and a withdrawn claim has no envelope. The 1.4 study records the envelopes name are in `studies`; a study
-record that does not meet the 1.4 schema is listed in `studies_not_sent` with its errors. The MCP tool is
+record that does not meet the 1.4 schema is listed in `studies_not_sent` with its errors, and no envelope names it: a
+claim citing it lists `study_record_not_sent` and sends no assessment of it. The MCP tool is
 `canary_claim_envelopes`, and `canary bundle KEY --envelopes` prints the same response. A run that has not finished
 returns 409 `envelopes_unavailable`.
 
