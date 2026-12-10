@@ -130,8 +130,9 @@ def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, la
         _verify(research, original)
     except ValueError as error:
         raise EditionRefused('The corrected contribution fails a final check: ' + str(error)) from error
+    escaped = document['result']['artifacts'][index]['content'].isascii()
     document['result']['artifacts'][index] = dict(document['result']['artifacts'][index],
-                                                  content=json.dumps(research, ensure_ascii=False))
+                                                  content=json.dumps(research, ensure_ascii=escaped))
     metadata = document['method_metadata']
     mapping = metadata.get('id_map', {}).get('claims', {})
     texts = {c['id']: c['text'] for c in research.get('claims', [])}

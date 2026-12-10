@@ -432,3 +432,16 @@ def test_an_empty_editions_table_reads_as_no_editions():
     db = sqlite3.connect(':memory:')
     db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, sha256 TEXT, body BLOB)')
     assert contribution_editions.stored(db) == [] and contribution_editions.stored(db, [1, -1]) == []
+
+
+def research_content(body):
+    return next(a for a in document(body)['result']['artifacts'] if a['name'] == contribution_editions.RESEARCH)['content']
+
+
+def test_an_edition_keeps_the_research_artifact_escaped_when_the_sealed_one_is(tmp_path):
+    finish(tmp_path)
+    record(tmp_path, correction('Corrected value', revised('Révised claim.')))
+    sealed, corrected = editions(tmp_path)
+    assert research_content(sealed['body']).isascii()
+    content = research_content(corrected['body'])
+    assert content.isascii() and json.loads(content)['claims'][0]['text'] == 'Révised claim.'
