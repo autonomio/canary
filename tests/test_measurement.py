@@ -204,3 +204,35 @@ def test_the_api_mcp_and_cli_set_up_score_and_report_the_measurement(tmp_path, r
     assert cli.main(['measurement', key, '--score', 'C1/404/9', '--value', 'right', '--number-role', 'right',
                      '--scope', 'fine', *person]) == 1
     assert client.get('/api/runs/missing/measurement').status_code == 404
+
+
+def test_the_dashboard_shows_the_result_and_a_scoring_form_for_each_sampled_number(tmp_path, workspace):
+    from test_coverage_evidence_ui import run_dashboard
+    chosen = setup([verdict('1.04', result='fail'), verdict('86.5')])
+    joined = measurement.join({'claims': [claim()]}, workspace, chosen)
+    drawn = measurement.sample(joined['rows'], 7)
+    for row in joined['rows']:
+        row.update(sampled=row['id'] in drawn, score=None)
+    found = {'state': 'started', 'seed': 7, 'scored_edition': {'number': 2, 'sha256': SHA},
+             'edition': {'number': 2, 'sha256': SHA}, 'rows': joined['rows'], 'sample': drawn,
+             'unmatched_verdicts': [dict(verdict('9.9'), reason='The claim writes no such number.')],
+             'claims_sharing_id': [], 'result': measurement.result(joined['rows'], {}, drawn, chosen, {'sha256': SHA})}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.measurement.k=' + json.dumps(found) + r''';
+const html=measurementHtml();
+assert.match(html,/Measurement · <span class="badge">Scoring incomplete<\/span> · 0 of \d+ sampled numbers scored/);
+assert.match(html,/edition 2 · <code>aaaaaaaaaaaa<\/code>/);
+assert.match(html,/Margin<\/dt><dd>0\.06 numbers \(1% of 6\)/);
+assert.match(html,/1 Values verdicts name no number/);
+assert.match(html,/data-row="C1\/1\.04\/1"/);
+assert.match(html,/the lower bound of the uncertainty <code>1\.04<\/code> · confidence interval · causal/);
+assert.match(html,/95% CI <mark>1\.04<\/mark> to 1\.34/);
+assert.match(html,/name="score-role" value="wrong"/);
+assert.match(html,/<blockquote>95% CI 1\.04-1\.34<\/blockquote>/);
+S.measureFilter='all';
+assert.match(measurementHtml(),/No envelope value, so role and scope are not scored\./);
+S.measurement.k={state:'not_started', edition:{number:2, sha256:'ab'.repeat(32)}, reason:'x'};
+assert.match(measurementHtml(),/Measurement · not started<\/summary>.*pinned to contribution edition 2 <code>abababababab<\/code>/s);
+assert.match(measurementHtml(),/<form class="measure-setup">/);
+S.measurement.k={error:'Claim envelopes are built from a finished research bundle'};
+assert.match(measurementHtml(),/Measurement · <span class="muted">Claim envelopes are built/);
+''')
