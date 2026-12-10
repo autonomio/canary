@@ -538,6 +538,17 @@ def schemas():
         'ReviewEdition':obj({'version':I,'bundle_id':S,'base_sha256':nullable(S),'last_entry':S,
                              'entries':arr(ref('ReviewEntry'))}, ['version','bundle_id','base_sha256','last_entry','entries']),
         'ReviewReceipt':obj({'last_entry':S}, ['last_entry']),
+        'ClaimEnvelopes':obj({'key':S,'protocol':fixed('1.4'),
+            'edition':obj({'number':nullable(I),'sha256':nullable(S),'reason':S},['number','sha256'],closed=False),
+            'last_entry':nullable(S),
+            'claims':arr(obj({'claim_id':S,'statement':nullable(S),'envelope':{'anyOf':[O,{'type':'null'}],
+                                 'description':'The claim envelope in Resolvent contribution protocol 1.4, or null'},
+                              'reason':nullable(S),'issues':arr(O),'passages':O,'anchors':O,'recorded_by':O,
+                              'scope_notes':arr(S),'synthesis_id':S,'decision':O},
+                             ['claim_id','statement','envelope','reason','issues','passages'],closed=False)),
+            'studies':arr(O),'studies_not_sent':arr(O),'unattached':arr(O),
+            'counts':obj({'claims':I,'with_envelope':I,'with_issues':I,'values':I,'values_without_span':I})},
+            ['key','protocol','edition','last_entry','claims','studies','studies_not_sent','unattached','counts']),
         'ContributionEditions':obj({'editions':arr(obj({
             'number':I,'last_entry':nullable(S),'sha256':S,'previous_sha256':nullable(S),'bytes':I,'within_limit':B,
             'corrections':arr(obj({'entry_id':S,'recorded_at':nullable(S),'record':{'enum':['result','study']},'id':S,
@@ -712,6 +723,15 @@ def document():
         ('get', '500', 'Review storage error'),
     ):
         result['paths'][decisions][method]['responses'][status] = {
+            'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
+    op('claim_envelopes','get','/api/runs/{key}/claim-envelopes',
+       'Read every claim of a finished run with its claim envelope in Resolvent contribution protocol 1.4, or why it has '
+       'none: built from the latest contribution edition, named by its number and SHA-256, with each value tied to its '
+       'words in the claim where it can be, the passages beside it and the 1.4 study records the envelopes name',
+       'ClaimEnvelopes',params=[key],mcp=True)
+    for status, description in (('404', 'Unknown research bundle'), ('409', 'The research bundle has not finished'),
+                                ('500', 'The recorded review history or a stored contribution edition could not be read')):
+        result['paths']['/api/runs/{key}/claim-envelopes']['get']['responses'][status] = {
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     op('contribution_editions','get','/api/runs/{key}/contribution-editions',
        'List the contribution editions: edition 1 is the sealed export; each later one is the complete export with the '

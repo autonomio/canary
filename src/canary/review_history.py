@@ -1,5 +1,5 @@
 """Review editions kept alongside the sealed research bundle."""
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import fcntl
@@ -324,6 +324,32 @@ def edition(workspace: str | Path, last_entry: str | None = None, *, store: Path
             _recover_binding(root, directory, bundle_id, checksum)
             with _connect(path, mode=_read_mode(path)) as db:
                 return _edition(db, bundle_id, checksum, last_entry)
+
+
+def snapshot(workspace: str | Path, *, store: Path | None = None,
+             before: Callable[[], Any] | None = None) -> tuple[Record | None, list[Record], Any]:
+    """The decisions through the most recent entry and the latest contribution edition, read under one lock and in one
+    transaction, with whatever `before` reads from the bundle under the same lock, so no decision recorded between the
+    reads can mix two states. When `before` returns None nothing more is read."""
+    from . import contribution_editions
+    root = Path(workspace).resolve()
+    with reading(root):
+        seen = before() if before else None
+        if before and seen is None:
+            return None, [], None
+        bundle_id, checksum = _base(root)
+        with _directory(root, bundle_id, checksum, store) as directory:
+            path = directory / NAME
+            if not path.exists():
+                return {'version': VERSION, 'bundle_id': bundle_id, 'base_sha256': checksum, 'last_entry': INITIAL,
+                        'entries': []}, [], seen
+            _recover_binding(root, directory, bundle_id, checksum)
+            with _connect(path, mode=_read_mode(path)) as db:
+                db.execute('BEGIN')
+                try:
+                    return _edition(db, bundle_id, checksum, None), contribution_editions.stored(db, [-1]), seen
+                finally:
+                    db.rollback()
 
 
 def contribution_rows(workspace: str | Path, *, store: Path | None = None, numbers: list[int] | None = None) -> list[Record]:

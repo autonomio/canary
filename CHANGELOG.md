@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.25.0 on 10th of December, 2026
+
+- Add `GET /api/runs/{key}/claim-envelopes`, the MCP tool `canary_claim_envelopes` and `canary bundle KEY --envelopes`: every claim of a finished run with its claim envelope in Resolvent's contribution protocol 1.4, built from the latest contribution edition and naming its number and SHA-256, or the reason it has none, with the 1.4 study records the envelopes name and the passages behind each value.
+- Add each claim's asserted scope and its assertion's relation and value type to the research protocol, and the `envelope:CLAIM` review decision with which a person records or corrects them.
+- Add the span of each value in the claim's words: the one place the claim writes its exact decimal text, checked against the claim before it is served. A value with no span, or with several places, is listed and still sent.
+- Add `envelope_decisions_disagree`, `unit_differs_from_protocol` and `study_record_not_sent` to a claim's issues: standing envelope decisions that record different values for one part send those values as `unknown` naming each entry, a result keeps the unit it reports, and no envelope names a study whose 1.4 record is not sent.
+- Add each claim's envelope to its finding on the dashboard, with its values marked in the claim's words, its asserted and observed scope and its issues.
+
 ## v0.24.0 on 9th of December, 2026
 
 - Add the kind of each study result's precision: a confidence interval with its level and bounds, a standard deviation or standard error, an interquartile range, a range with its minimum and maximum, a ± value whose kind the study does not state (`not_reported`, never treated as a standard deviation), or `other` with the precision exactly as reported. Each part has its own passages. A confidence interval without its level or the level's state is flagged, and so is an `other` without its text. Results saved before 0.24.0 keep precision as one value.

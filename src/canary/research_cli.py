@@ -31,6 +31,22 @@ def run(args, port):
 
 def fetch_bundle(args, port):
     from urllib.parse import quote
+    if getattr(args, 'envelopes', False):
+        if args.connector or args.round is not None or args.phase is not None or args.part is not None or \
+                getattr(args, 'editions', False) or getattr(args, 'edition', None) is not None:
+            print('--envelopes takes no other bundle option', file=sys.stderr)
+            return 1
+        try:
+            with httpx.Client(base_url=endpoint(port), timeout=60, trust_env=False) as client:
+                response = client.get('/api/runs/' + quote(args.key, safe='') + '/claim-envelopes')
+            if response.is_error:
+                print(response.json().get('error', f'HTTP {response.status_code}'), file=sys.stderr)
+                return 1
+            print(json.dumps(response.json(), ensure_ascii=False, indent=2))
+            return 0
+        except (httpx.HTTPError, ValueError):
+            print('Cannot read the claim envelopes from the API.', file=sys.stderr)
+            return 1
     if getattr(args, 'editions', False) or getattr(args, 'edition', None) is not None:
         if args.connector or args.round is not None or args.phase is not None or args.part is not None or \
                 (args.editions and args.edition is not None):

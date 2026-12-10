@@ -260,6 +260,7 @@ INVESTIGATION_SCHEMAS = {
     "6c23ecfede1f674ca31ef8efbdf3da1fc2d465bca22dc6477d39c08fd086ce28": "0.10.0 with report kinds (#342)",
     "e4ca710e318b9136d72459dde789286a62a90ee658b8bad0e5c0b3170fa2b3d2": "0.20.0 with group standard deviations and estimate bases (#372)",
     "33eb0fac094579d72b0f083f0eb6f40d87fd79992a7262f6b8281b4d8307f4ca": "0.24.0 with typed precision, ranges, exact synthesis statistics, field states, registrations and shared counts (#368)",
+    "e87ca839e1a212dd653d23f274d16780bd56e1881760a97c83cfca264da34d5e": "0.25.0 with each claim's asserted scope and assertion (#368)",
 }
 
 
@@ -392,6 +393,26 @@ def _syntheses_schema():
     }))
 
 
+RELATIONS = ("causal", "associative", "descriptive", "comparative", "predictive", "existential")
+VALUE_TYPES = ("quantitative", "interval", "distributional", "directional", "boolean", "qualitative")
+DIRECTIONS = ("increase", "decrease", "no_change")
+SCOPE_TEXTS = ("population", "setting", "time")
+SCOPE_LISTS = ("interventions", "comparators", "conditions")
+
+
+def _asserted_scope_schema() -> dict:
+    text, texts = {"anyOf": [S, {"type": "null"}]}, {"anyOf": [SS, {"type": "null"}]}
+    return {"anyOf": [obj({**{name: text for name in SCOPE_TEXTS}, **{name: texts for name in SCOPE_LISTS}}),
+                      {"type": "null"}]}
+
+
+def _assertion_schema() -> dict:
+    return {"anyOf": [obj({"relation": {"anyOf": [enum(*RELATIONS), {"type": "null"}]},
+                           "value_type": {"anyOf": [enum(*VALUE_TYPES), {"type": "null"}]},
+                           "direction": {"anyOf": [enum(*DIRECTIONS), {"type": "null"}]},
+                           "present": {"type": ["boolean", "null"]}}), {"type": "null"}]}
+
+
 def investigation_schema():
     field = obj({"text": S, "passage_ids": SS})
     uncertainty = obj({"class": enum("low", "moderate", "high"),
@@ -432,6 +453,8 @@ def investigation_schema():
         "clarification": {"anyOf": [clarification_schema(), {"type": "null"}]},
     })
     schema["properties"]["decline"] = {"anyOf": [decline_schema(), {"type": "null"}]}
+    claim = schema["properties"]["claims"]["items"]["properties"]
+    claim.update(asserted_scope=_asserted_scope_schema(), assertion=_assertion_schema())
     return schema
 
 
@@ -499,6 +522,8 @@ Name what was studied, what was done, the comparator, the endpoint with timing a
 Identify the study by author/year or design/setting in the sentence. Never use unresolved references such as "that study", "the same cohort", "the reviewed evidence" or "this corpus".
 A conclusion about the literature states its own question and actual inspection scope. Never invent a source condition: unreported remains unknown.
 Write empirical reported_finding statements from their linked typed study_results; every reported_finding needs at least one study result.
+Give each claim its asserted_scope: the population, interventions, comparators, setting, conditions and time the statement says it applies to, in the statement's own terms, each null when the statement does not name it. It records what the claim asserts, which may be narrower or wider than where the evidence was gathered; never widen it beyond the statement.
+Give each claim its assertion: the relation the statement asserts (causal, associative, descriptive, comparative, predictive or existential) and the type of its value (quantitative, interval, distributional, directional, boolean or qualitative); direction (increase, decrease or no_change) for a directional value and present (true or false) for a boolean one, else null. Use null for anything the statement does not settle. Use assertion null and asserted_scope null only for a claim that asserts no finding.
 Use source_record for attributed registry plans, patent disclosures or other documentary facts that are not empirical results; do not manufacture study results.
 Keep recommendations distinct with kind recommendation and identify their evidential basis and limits.
 Record every source-justified relationship that affects interpretation within this run. Use claim_links for explicit dependencies (from_claim_id is a prerequisite of to_claim_id) and couplings (interdependence).

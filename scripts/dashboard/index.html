@@ -914,6 +914,24 @@
           gap: 0 12px;
         }
       }
+      .claim-envelope dl {
+        display: grid;
+        grid-template-columns: minmax(120px, max-content) 1fr;
+        gap: 4px 16px;
+        margin: 8px 0;
+      }
+      .claim-envelope dt {
+        color: var(--muted);
+      }
+      .claim-envelope dd {
+        margin: 0;
+      }
+      .claim-envelope mark {
+        background: var(--line);
+        color: var(--ink);
+        border-bottom: 2px solid var(--blue);
+        padding: 0 2px;
+      }
       @media (prefers-reduced-motion: no-preference) {
         button,
         a {
@@ -1360,6 +1378,7 @@
         certainty: {},
         missing: {},
         investigations: {},
+        envelopes: {},
         errors: {},
         loading: {},
         refreshQueued: {},
@@ -2074,7 +2093,7 @@
           catch (e) { store[key] = {error: e.message}; }
         };
         delete S.assessmentsStale[key];
-        await Promise.all([read('assessments',S.assessments), read('certainty',S.certainty), read('missing-results',S.missing), read('investigations',S.investigations)]);
+        await Promise.all([read('assessments',S.assessments), read('certainty',S.certainty), read('missing-results',S.missing), read('investigations',S.investigations), read('claim-envelopes',S.envelopes)]);
         api(`/api/runs/${encodeURIComponent(key)}/assessment-drafts`).then(found => found.drafts.forEach(receipt => {
           if (S.assessmentDrafts[`${key}:${receipt.kind}:${receipt.target}`]?.status !== "pending") followAssessmentDraft(key, receipt);
         })).catch(() => {});
@@ -3020,7 +3039,7 @@
             links.push(`<a class="text-action" href="${exportUrl}" download="resolvent-submission.json">Resolvent handoff</a>`);
           }
         }
-        return `<details class="coverage" data-detail="research-bundle"><summary>Research bundle · ${esc(b.state)}${b.execution?.status ? ` / ${esc(b.execution.status)}` : ''} · ${esc(p.spec_sha256.slice(0,12))}</summary><p class="hint">${esc(b.id || 'Input staged')} · compiler ${esc(p.compiler_version)}${retained ? " · Bundle only; full papers released" : ""}</p>${!retained ? '<p class="hint">Working sources are released only after the saved bundle passes integrity and input checks.</p>' : ""}${b.id ? '<button class="btn small" data-action="review-decisions">Review decisions</button>' : ''}${studyBriefHtml(spec)}${researchStateHtml(spec)}${bundleEncodingHtml(b)}${contributionHtml(b, d.answer?.verification)}${editionsHtml(d)}${localCorpusHtml(d)}${additionalSourcesHtml(d)}<p>${esc(spec.research.model)} / ${esc(spec.research.effort)} research · ${esc(spec.audit.model)} / ${esc(spec.audit.effort)} audit · ${esc(spec.retrieval.target_papers)} target papers · ${Number.isInteger(spec.audit.max_correction_rounds) ? `${esc(spec.audit.max_correction_rounds)} correction rounds · ` : ''}${spec.audit.budget_seconds === null ? 'No audit time limit' : Number.isFinite(spec.audit.budget_seconds) ? `${esc(spec.audit.budget_seconds)}s recorded audit limit` : 'Audit time limit not recorded'}</p><details><summary>Original YAML</summary><pre class="search-query">${esc(p.source_yaml)}</pre></details><details><summary>Resolved settings and recorded engine</summary><pre class="search-query">${esc(JSON.stringify({resolved:spec,engine:p.engine || null,checks:p.checks},null,2))}</pre></details><button class="btn small" data-action="repeat-bundle">Repeat these settings</button>${d.protocol_available ? protocolDownload(S.selected) : ''}${b.state==='finished' ? ` ${links.join(' · ')}<details><summary>Handoff semantics</summary><p class="hint">${d.answer?.export_policy?.connector_version>=4 ? "Audited reported findings export as source-attributed observed facts. Low uncertainty is retained only with audited independent, inspected supporting evidence; otherwise it remains at least medium. Revisions and withheld claims remain visible. " : "Original uncertainty and freshness are retained. Candidate uncertainty is at least medium until evidence independence is established. "}This is candidate input for Resolvent admission; export does not approve or publish findings.</p><p class="hint">Canary packs its own JSON losslessly and resolves it in code. Native Resolvent claims, evidence and sources remain readable in the smaller export. An oversized verified export is available in numbered parts with SHA-256 checksums for each part and the reassembled file. Native round records name each repeated payload snapshot by SHA-256; complete records stay in the research artifact and its round history.</p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/exports/resolvent?representation=expanded" download="research-bundle-expanded.json">Expanded JSON for reading (not size-bounded)</a></details>` : ''}<details><summary>Saved artifacts (${b.artifacts.length})</summary><ul>${b.artifacts.map(a=>`<li><a href="${root}/artifacts/${a.path.split('/').map(encodeURIComponent).join('/')}" download>${esc(a.path)}</a> · ${esc(a.bytes)} bytes · <code>${esc(a.sha256)}</code></li>`).join('')}</ul></details>${(b.limitations || []).map(x=>`<p class="hint">${esc(x)}</p>`).join('')}</details>`;
+        return `<details class="coverage" data-detail="research-bundle"><summary>Research bundle · ${esc(b.state)}${b.execution?.status ? ` / ${esc(b.execution.status)}` : ''} · ${esc(p.spec_sha256.slice(0,12))}</summary><p class="hint">${esc(b.id || 'Input staged')} · compiler ${esc(p.compiler_version)}${retained ? " · Bundle only; full papers released" : ""}</p>${!retained ? '<p class="hint">Working sources are released only after the saved bundle passes integrity and input checks.</p>' : ""}${b.id ? '<button class="btn small" data-action="review-decisions">Review decisions</button>' : ''}${studyBriefHtml(spec)}${researchStateHtml(spec)}${bundleEncodingHtml(b)}${contributionHtml(b, d.answer?.verification)}${editionsHtml(d)}${envelopesHtml()}${localCorpusHtml(d)}${additionalSourcesHtml(d)}<p>${esc(spec.research.model)} / ${esc(spec.research.effort)} research · ${esc(spec.audit.model)} / ${esc(spec.audit.effort)} audit · ${esc(spec.retrieval.target_papers)} target papers · ${Number.isInteger(spec.audit.max_correction_rounds) ? `${esc(spec.audit.max_correction_rounds)} correction rounds · ` : ''}${spec.audit.budget_seconds === null ? 'No audit time limit' : Number.isFinite(spec.audit.budget_seconds) ? `${esc(spec.audit.budget_seconds)}s recorded audit limit` : 'Audit time limit not recorded'}</p><details><summary>Original YAML</summary><pre class="search-query">${esc(p.source_yaml)}</pre></details><details><summary>Resolved settings and recorded engine</summary><pre class="search-query">${esc(JSON.stringify({resolved:spec,engine:p.engine || null,checks:p.checks},null,2))}</pre></details><button class="btn small" data-action="repeat-bundle">Repeat these settings</button>${d.protocol_available ? protocolDownload(S.selected) : ''}${b.state==='finished' ? ` ${links.join(' · ')}<details><summary>Handoff semantics</summary><p class="hint">${d.answer?.export_policy?.connector_version>=4 ? "Audited reported findings export as source-attributed observed facts. Low uncertainty is retained only with audited independent, inspected supporting evidence; otherwise it remains at least medium. Revisions and withheld claims remain visible. " : "Original uncertainty and freshness are retained. Candidate uncertainty is at least medium until evidence independence is established. "}This is candidate input for Resolvent admission; export does not approve or publish findings.</p><p class="hint">Canary packs its own JSON losslessly and resolves it in code. Native Resolvent claims, evidence and sources remain readable in the smaller export. An oversized verified export is available in numbered parts with SHA-256 checksums for each part and the reassembled file. Native round records name each repeated payload snapshot by SHA-256; complete records stay in the research artifact and its round history.</p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/exports/resolvent?representation=expanded" download="research-bundle-expanded.json">Expanded JSON for reading (not size-bounded)</a></details>` : ''}<details><summary>Saved artifacts (${b.artifacts.length})</summary><ul>${b.artifacts.map(a=>`<li><a href="${root}/artifacts/${a.path.split('/').map(encodeURIComponent).join('/')}" download>${esc(a.path)}</a> · ${esc(a.bytes)} bytes · <code>${esc(a.sha256)}</code></li>`).join('')}</ul></details>${(b.limitations || []).map(x=>`<p class="hint">${esc(x)}</p>`).join('')}</details>`;
       }
       function synthesisHtml(r, d) {
         const body = reportText(d.synthesis_md);
@@ -5096,6 +5115,73 @@
   function certaintyStatements(rated, paragraph) {
     return certaintyFor(rated, r=>r.summary_paragraphs.includes(paragraph));
   }
+  function envelopeUnstated(x) {
+    return x && typeof x==='object' && 'state' in x && !('decimal' in x) ? `<span class="muted">${x.note ? esc(x.note) : esc({unknown:'Unknown',unreported:'Not reported',not_applicable:'Does not apply'}[x.state] || x.state)}</span>` : '';
+  }
+  function envelopeText(x) {
+    if (x==null) return '<span class="muted">Not recorded</span>';
+    if (Array.isArray(x)) return x.map(esc).join('; ') || '<span class="muted">None</span>';
+    if (typeof x==='boolean') return x ? 'Present' : 'Absent';
+    if (typeof x!=='object') return esc(x);
+    if ('decimal' in x) return `${esc(x.decimal)}${x.span ? '' : ' <span class="muted">(not tied to the claim’s words)</span>'}`;
+    return envelopeUnstated(x) || esc(JSON.stringify(x));
+  }
+  function envelopeStatement(statement, envelope) {
+    const spans=[], walk=x=>{ if (x && typeof x==='object') { if (x.span && 'decimal' in x) spans.push(x.span); else Object.values(x).forEach(walk); } };
+    walk(envelope?.assertion);
+    const text=String(statement || ''), sorted=spans.filter(s=>text.slice(s.start,s.end)===s.text).sort((a,b)=>a.start-b.start);
+    let at=0, out='';
+    for (const s of sorted) { if (s.start<at) continue; out+=esc(text.slice(at,s.start))+`<mark>${esc(s.text)}</mark>`; at=s.end; }
+    return out+esc(text.slice(at));
+  }
+  function envelopeScope(scope) {
+    if (!scope || envelopeUnstated(scope)) return envelopeUnstated(scope) || '<span class="muted">Not recorded</span>';
+    const names={population:'Population',interventions:'Interventions',comparators:'Comparators',conditions:'Conditions',setting:'Setting',time:'Time'};
+    const rows=Object.keys(names).filter(k=>k in scope).map(k=>`${names[k]}: ${envelopeText(scope[k])}`);
+    return rows.length ? rows.join('<br>') : '<span class="muted">Nothing recorded</span>';
+  }
+  function envelopeValue(v) {
+    if (!v) return '<span class="muted">Not recorded</span>';
+    if (envelopeUnstated(v)) return envelopeUnstated(v);
+    const parts={quantitative:()=>envelopeText(v.number),distributional:()=>`${envelopeText(v.statistic)} ${envelopeText(v.centre)}`,interval:()=>`${envelopeText(v.low)} to ${envelopeText(v.high)}`,directional:()=>envelopeText(typeof v.direction==='string' ? v.direction.replaceAll('_',' ') : v.direction),boolean:()=>envelopeText(v.present),qualitative:()=>envelopeText(v.text)};
+    return `${esc(v.type)} · ${(parts[v.type] || (()=>esc(JSON.stringify(v))))()}`;
+  }
+  function envelopeUncertainty(u) {
+    if (!u) return '<span class="muted">None stated</span>';
+    if (envelopeUnstated(u)) return envelopeUnstated(u);
+    const kind={confidence_interval:'Confidence interval',credible_interval:'Credible interval',standard_error:'Standard error',standard_deviation:'Standard deviation',p_value:'P value',interquartile_range:'Interquartile range'}[u.kind] || u.kind;
+    const level=typeof u.level==='string' ? ` (${esc(u.level)}%)` : u.level ? ` (level ${envelopeText(u.level)})` : '';
+    const amount='number' in u ? envelopeText(u.number) : `${envelopeText(u.low)} to ${envelopeText(u.high)}`;
+    return `${esc(kind)}${level} · ${amount}`;
+  }
+  function envelopeIssue(i) {
+    const said={value_not_in_claim:'The claim does not write this value',value_ambiguous_in_claim:`The claim writes this value in ${i.places} places`,span_check_failed:'The span did not match the claim',relation_not_recorded:'No relation was recorded',value_type_not_recorded:'No value type was recorded',value_type_not_in_result:`The result cannot give a ${i.value_type} value`,pooled_estimate_not_reproduced:'The pooled estimate was not reproduced, so no number is sent',no_primary_analysis:'The synthesis has no primary analysis',bias_not_sent:'A risk-of-bias assessment is not sent: its study has no record that can be sent',study_without_identifier:'A study has no identifier 1.4 accepts',study_record_not_sent:'A study’s record does not meet the 1.4 schema, so the study is not named',studies_share_identifier:'Two studies share one identifier',envelope_not_valid:'The envelope did not meet the 1.4 schema',envelope_not_built:'The envelope could not be built',envelope_decisions_disagree:`People’s standing decisions disagree on the ${String(i.part).replaceAll('_',' ')}, so the differing values are sent as unknown`,unit_differs_from_protocol:`The result reports ${i.reported}; the protocol plans ${i.protocol}`,claim_id_ambiguous:'Several claims share this ID, so a person’s envelope decision on it is not applied',ambiguous_study_result:`${i.records} study results share this ID, so the claim's link to it is not used`,ambiguous_study:`${i.records} studies share this ID, so the study is not named`,synthesis_uses_corrected_value:`A study result the synthesis used was corrected in edition ${i.edition}, so no pooled value is sent`}[i.kind] || String(i.kind).replaceAll('_',' ');
+    const where=[i.where, i.decimal, i.study_id, i.key, i.study_result_id, i.synthesis_id, i.entry_id, ...(i.study_result_ids || []), ...(i.entry_ids || [])].filter(Boolean).map(esc).join(' · ');
+    const fields=Object.values(i.fields || {}).map(note=>`<li>${esc(note)}</li>`).join('');
+    return `<li>${esc(said)}${where ? ` <span class="hint">${where}</span>` : ''}${fields ? `<ul>${fields}</ul>` : ''}</li>`;
+  }
+  function claimEnvelopeHtml(id, occurrence) {
+    const found=S.envelopes[S.selected];
+    if (!found || found.error) return '';
+    const row=(found.claims || []).find(c=>c.claim_id===id && (c.claim_occurrence ?? null)===(occurrence ?? null));
+    if (!row) return '';
+    const e=row.envelope, issues=row.issues || [], a=row.anchors;
+    const issuesHtml=issues.length ? `<p class="hint">Issues (${issues.length})</p><ul>${issues.map(envelopeIssue).join('')}</ul>` : '';
+    if (!e) return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · <span class="muted">none sent</span></summary><p>${esc(row.reason || 'No envelope.')}</p>${issuesHtml}</details>`;
+    const as=e.assertion || {}, by=row.recorded_by || {}, who=k=>by[k]==='person' ? ' <span class="badge">Recorded by a person</span>' : by[k]==='people disagree' ? ' <span class="badge attention">People disagree</span>' : '';
+    const facts=[typeof as.relation==='string' ? as.relation : 'relation unknown', as.value?.type || 'no value', a?.values ? `${a.anchored} of ${a.values} values tied to the claim` : '', issues.length ? `${issues.length} ${issues.length===1 ? 'issue' : 'issues'}` : ''].filter(Boolean);
+    const design=e.design?.study_ids ? e.design.study_ids.map(k=>`<code>${esc(k)}</code>`).join(' ') : envelopeUnstated(e.design);
+    const assessments=(e.assessments || []).map(x=>`<li>${esc(String(x.kind).replaceAll('_',' '))}${x.study_id ? ` · <code>${esc(x.study_id)}</code>` : ''}: ${typeof x.judgement==='string' ? esc(x.judgement) : envelopeUnstated(x.judgement)}</li>`).join('');
+    const notes=(row.scope_notes || []).map(n=>`<p class="hint">${esc(n)}</p>`).join('');
+    return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · ${facts.map(esc).join(' · ')}</summary><p class="hint">Values tied to the claim’s words</p><p>${envelopeStatement(row.statement, e)}</p><dl><dt>Relation</dt><dd>${typeof as.relation==='string' ? esc(as.relation) : envelopeUnstated(as.relation)}${who('assertion')}</dd><dt>Value</dt><dd>${envelopeValue(as.value)}</dd><dt>Uncertainty</dt><dd>${envelopeUncertainty(as.uncertainty)}</dd><dt>Scope the claim asserts</dt><dd>${envelopeScope(e.scope?.asserted)}${who('asserted_scope')}</dd><dt>Scope the studies observed</dt><dd>${envelopeScope(e.scope?.observed)}${notes}</dd><dt>Outcome</dt><dd>${e.outcome ? envelopeText(e.outcome.name) : '<span class="muted">Not recorded</span>'}</dd><dt>Studies</dt><dd>${design || '<span class="muted">None</span>'}</dd>${assessments ? `<dt>Assessments</dt><dd><ul>${assessments}</ul></dd>` : ''}</dl>${issuesHtml}</details>`;
+  }
+  function envelopesHtml() {
+    const found=S.envelopes[S.selected];
+    if (!found) return '';
+    if (found.error) return `<p class="hint" data-qa="claim-envelopes">Claim envelopes: ${esc(found.error)}</p>`;
+    const n=found.counts || {}, x=found.edition || {};
+    return `<p class="hint" data-qa="claim-envelopes">Claim envelopes (Resolvent ${esc(found.protocol)}) · ${esc(n.with_envelope)} of ${esc(n.claims)} claims · ${esc(n.values - n.values_without_span)} of ${esc(n.values)} values tied to the claim’s words · ${esc(n.with_issues)} with issues · from contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code></p><p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/claim-envelopes" download="claim-envelopes.json">Download claim envelopes</a></p>`;
+  }
   function claimCertainty(id) {
     const found=certaintyFor(S.certainty[S.selected], r=>r.claim_ids.includes(id));
     return found ? `<p data-qa="claim-certainty">${found}</p>` : '';
@@ -5456,7 +5542,7 @@
     return `<h2 tabindex="-1">${esc(id)} · Ambiguous claim ID</h2><p role="alert">${records.length} recorded claims share this ID. ID-only links and audit judgments cannot identify one occurrence.</p>${records.map((c,i)=>`<section data-claim-occurrence="${esc(c.claim_occurrence || i+1)}">${claimRecordHtml(g,c,`<h3>Recorded claim ${esc(c.claim_occurrence || i+1)}</h3>`)}</section>`).join('')}`;
   }
   function claimRecordHtml(g,c,heading) {
-    return `${heading}${uncertaintyGauge(c)}${freshnessHtml(c,true)}${c.kind ? `<p class="hint">Record kind: ${esc(c.kind.replaceAll("_"," "))}</p>` : ""}<p class="finding-text">${esc(c.text)}</p>${claimCorrectionHtml(c)}${claimCertainty(c.id)}${qaProvenanceDetails(g,c)}${sourceCheckHtml(g,c)}${uncertaintyReviewHtml(g,c)}${claimLinksHtml(g,c.id)}<h3>Why this uncertainty?</h3><p>${esc(c.uncertainty_rationale || "Rationale not recorded.")}</p>${claimStudyResults(g,c).length ? `<h3>Study results</h3><div class="finding-links">${claimStudyResults(g,c).map(r=>studyResultButton(r.id,c.id)).join('')}</div>` : ''}<h3>Evidence packets</h3>${qaEvidencePackets(g,c.evidence_ids).map(packet => {
+    return `${heading}${uncertaintyGauge(c)}${freshnessHtml(c,true)}${c.kind ? `<p class="hint">Record kind: ${esc(c.kind.replaceAll("_"," "))}</p>` : ""}<p class="finding-text">${esc(c.text)}</p>${claimCorrectionHtml(c)}${claimCertainty(c.id)}${claimEnvelopeHtml(c.id,qaClaimOccurrence(g,c))}${qaProvenanceDetails(g,c)}${sourceCheckHtml(g,c)}${uncertaintyReviewHtml(g,c)}${claimLinksHtml(g,c.id)}<h3>Why this uncertainty?</h3><p>${esc(c.uncertainty_rationale || "Rationale not recorded.")}</p>${claimStudyResults(g,c).length ? `<h3>Study results</h3><div class="finding-links">${claimStudyResults(g,c).map(r=>studyResultButton(r.id,c.id)).join('')}</div>` : ''}<h3>Evidence packets</h3>${qaEvidencePackets(g,c.evidence_ids).map(packet => {
       const x = qaLinks(g,packet.id);
       return `<div class="inspector-quote">${qaEvidencePacketButton(packet)}<p class="hint">${esc(x.reference?.paper?.title || "Evidence")} · ${esc(x.reference?.paper?.year || "")} · ${x.passage ? (x.passage.kind === "abstract" ? "Abstract passage" : x.reference?.paper?.extra?.source_kind ? "Source record passage" : "Full paper passage") : packet.ambiguous ? "Ambiguous packet" : "No verbatim recorded"}</p></div>`;
     }).join("")}`;
@@ -5485,7 +5571,7 @@
   }
   function findingHtml(g,c) {
     const refs = new Set((c.evidence_ids || []).map(id=>qaLinks(g,id).reference?.id).filter(Boolean));
-    return `<article class="finding" id="claim-${esc(c.id)}${qaClaimOccurrence(g,c) ? `-${qaClaimOccurrence(g,c)}` : ''}"><div class="finding-meta">${qaButton("data-qa-claim",c.id,c.id)}${uncertaintyGauge(c)}${freshnessHtml(c)}${qaProvenanceNotice(g,c)}</div>${c.kind ? `<p class="hint">Record kind: ${esc(c.kind.replaceAll("_"," "))}</p>` : ""}<p class="finding-text">${esc(c.text)}</p>${claimCorrectionHtml(c)}${claimCertainty(c.id)}<div class="finding-links">${qaButton("data-qa-claim",c.id,"Why this uncertainty?")}${qaSourceCheck(g,c.id) ? qaButton("data-qa-claim",c.id,"Source check") : ""}${claimStudyResults(g,c).map(r=>studyResultButton(r.id,c.id)).join('')}${qaEvidencePackets(g,c.evidence_ids).map(qaEvidencePacketButton).join("")}<span class="hint">${refs.size} ${refs.size === 1 ? "source" : "sources"}</span></div></article>`;
+    return `<article class="finding" id="claim-${esc(c.id)}${qaClaimOccurrence(g,c) ? `-${qaClaimOccurrence(g,c)}` : ''}"><div class="finding-meta">${qaButton("data-qa-claim",c.id,c.id)}${uncertaintyGauge(c)}${freshnessHtml(c)}${qaProvenanceNotice(g,c)}</div>${c.kind ? `<p class="hint">Record kind: ${esc(c.kind.replaceAll("_"," "))}</p>` : ""}<p class="finding-text">${esc(c.text)}</p>${claimCorrectionHtml(c)}${claimCertainty(c.id)}${claimEnvelopeHtml(c.id,qaClaimOccurrence(g,c))}<div class="finding-links">${qaButton("data-qa-claim",c.id,"Why this uncertainty?")}${qaSourceCheck(g,c.id) ? qaButton("data-qa-claim",c.id,"Source check") : ""}${claimStudyResults(g,c).map(r=>studyResultButton(r.id,c.id)).join('')}${qaEvidencePackets(g,c.evidence_ids).map(qaEvidencePacketButton).join("")}<span class="hint">${refs.size} ${refs.size === 1 ? "source" : "sources"}</span></div></article>`;
   }
   function cliResearch(d) {
     return d?.run?.execution_mode==='coverage-guided full-paper research' || d?.run?.execution_mode==='saved full-paper Codex CLI research'  || (Number.isInteger(d?.run?.available_unique_sources) && d.run.keyword_requests===0 && typeof d.run.replay_of==='string');

@@ -1946,6 +1946,37 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._send(400, {'error': str(error)[:300], 'code': 'invalid_import' if recorder is investigations_import else 'invalid_answers'})
 
+    def _claim_envelopes(self, path: str) -> None:
+        from . import claim_envelopes, contribution_editions
+        row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
+        if not row or not row.get('bundle') or not Path(row['bundle']).is_dir():
+            self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
+            return
+        workspace, store = self._decision_paths(row)
+        def finished() -> tuple | None:
+            manifest = bundle_store.read(workspace)
+            if manifest['state'] != 'finished':
+                return None
+            view = research_bundle(workspace)
+            return view, methods.for_bundle(workspace, manifest, store, view)
+        try:
+            edition, editions, seen = review_history.snapshot(workspace, store=store, before=finished)
+            if seen is None:
+                self._send(409, {'error': 'Claim envelopes are built from a finished research bundle',
+                                 'code': 'envelopes_unavailable'})
+                return
+            view, appendix = seen
+            ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
+            found = claim_envelopes.read(view, workspace, edition['entries'], ledger, edition['last_entry'], store=store,
+                                         editions=editions)
+        except contribution_editions.EditionRefused:
+            self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
+            return
+        except (review_history.ReviewStorageError, OSError):
+            self._send(500, {'error': 'Could not read the recorded review history', 'code': 'review_storage_error'})
+            return
+        self._send(200, dict(key=row['key'], **found), headers={'Cache-Control': 'no-store'})
+
     def _contribution_editions(self, path: str) -> None:
         from . import contribution_editions
         parts = path.split('/')
@@ -2183,6 +2214,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._review_decisions(parsed.path, edition=query.get('last_entry', [None])[0])
             elif re.fullmatch(r"/api/runs/[^/]+/contribution-editions(/[1-9][0-9]*)?", parsed.path):
                 self._contribution_editions(parsed.path)
+            elif re.fullmatch(r"/api/runs/[^/]+/claim-envelopes", parsed.path):
+                self._claim_envelopes(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/revisions/[0-9]+/(research|audit|correction)", parsed.path):
                 parts = parsed.path.split('/')
                 row = runs.get(unquote(parts[3]), self.supervisor.registry)
