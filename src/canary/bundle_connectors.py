@@ -224,7 +224,9 @@ def _resolvent_projection(bundle, payload, check_passage):
     limitations.append(UNCERTAINTY_POLICY)
     # A supplementary character widens the entire nested JSON string. Preserve the decoded
     # artifact using escapes when it is already large enough for multipart delivery.
-    ascii_research = verified and inventory['payload.json']['bytes'] > bundle_encoding.REFERENCE_PACKING_LIMIT
+    ascii_research = verified and any(
+        item['path'] == 'payload.json' and item['bytes'] > bundle_encoding.REFERENCE_PACKING_LIMIT
+        for item in bundle['artifacts'])
     result = {'schema_version': '1.0', 'id': 'RUN-' + bundle['id'].removeprefix('RB-'),
         'input_method': 'source_material', 'created_at': bundle['created_at'], 'researcher': 'Canary',
         'title': scope[:200], 'scope': scope, 'origin': {'mode': 'retrospective', 'coverage': 'partial',
