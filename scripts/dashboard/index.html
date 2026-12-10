@@ -4757,7 +4757,7 @@
       registration_in_two_studies:()=>`Registration ${i.number} (${i.registry}) is recorded for studies ${(i.study_ids || []).join(', ')}; they may be one study.`,
       duplicate_shared_outcome:()=>`Study ${i.study_id} records the subjects it shares with study ${i.shared_study_id} for ${i.outcome} more than once.`,
       shared_count_exceeds_size:()=>`Study ${i.study_id} shares ${i.shared} subjects with study ${i.shared_study_id} for ${i.outcome}, more than ${i.shared > i.size ? `its own ${i.size}` : `the other study's ${i.other_size}`}.`,
-      shared_counts_disagree:()=>`Studies ${(i.study_ids || []).join(' and ')} give different shared counts or sizes for ${i.outcome}.`,
+      shared_counts_disagree:()=>`Studies ${(i.study_ids || []).join(' and ')} give different shared counts or sizes of ${i.shares || 'subjects'} for ${i.outcome}.`,
       duplicate_shared_link:()=>`Study ${i.study_id} records sharing ${i.shares} with study ${i.shared_study_id} more than once.`,
       missing_planned_variable:()=>`Planned variable ${i.variable} is not recorded.`,
       unknown_shared_study:()=>`Shared study ${i.shared_study_id} is not recorded.`,

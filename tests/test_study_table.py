@@ -837,7 +837,10 @@ def test_each_registration_is_recorded_with_its_registry_and_checked_against_its
     assert set(shape['items']['properties']) == {'registry', 'registry_name', 'number', 'passage_ids'}
     good = [registration('nct', 'NCT01234567'), registration('isrctn', 'ISRCTN12345678'),
             registration('euctr', '2004-123456-12'), registration('ctri', 'CTRI/2020/05/012345'),
-            registration('prospero', 'CRD42020123456'), registration('other', 'ABC-1', name='Local registry')]
+            registration('prospero', 'CRD42020123456'), registration('prospero', 'CRD420251164534'),
+            registration('irct', 'IRCT20160118026100N1'), registration('irct', 'IRCT138711051556N1'),
+            registration('ctri', 'CTRI/2009/091/000530'), registration('chictr', 'ChiCTR2000031234'),
+            registration('chictr', 'ChiCTR-TRC-14004123'), registration('other', 'ABC-1', name='Local registry')]
     assert [k for k in kinds([study(registrations=good)]) if k[0] in
             ('registration_number_format', 'registry_not_named', 'lacks_study_passage')] == []
     bad = [registration('nct', 'NCT0123456'), registration('nct', 'nct01234567'), registration('isrctn', 'NCT01234567'),
@@ -846,6 +849,9 @@ def test_each_registration_is_recorded_with_its_registry_and_checked_against_its
     assert [(i['kind'], i['number']) for i in found if i['kind'] in ('registration_number_format', 'registry_not_named')] == [
         ('registration_number_format', 'NCT0123456'), ('registration_number_format', 'nct01234567'),
         ('registration_number_format', 'NCT01234567'), ('registry_not_named', 'ABC-1')]
+    unissued = [('irct', 'IRCT1N1'), ('ctri', 'CTRI/2020/100/012345'), ('ctri', 'CTRI/2020/13/012345'),
+                ('chictr', 'ChiCTR123456789'), ('prospero', 'CRD4202511645341')]
+    assert [study_table.registration_number_fits(r, n) for r, n in unissued] == [False] * len(unissued)
     exported = study_table.export([study(registrations=bad[:1] + good[:1])])[0]['registrations']
     assert [(r['number'], r['number_fits'], r['paragraph_ids']) for r in exported] == [
         ('NCT0123456', False, ['R1-p1']), ('NCT01234567', True, ['R1-p1'])]
@@ -858,6 +864,14 @@ def test_a_registration_recorded_for_two_studies_is_flagged():
                                reviews=REVIEWS, plan=PLAN)
     assert [i for i in found if i['kind'] == 'registration_in_two_studies'] == [
         {'kind': 'registration_in_two_studies', 'registry': 'nct', 'number': 'NCT01234567', 'study_ids': ['S1', 'S2']}]
+    named = dict(shared, registry_name='ClinicalTrials.gov')
+    found = study_table.issues([study(registrations=[shared]), dict(second, registrations=[named])], references=REFERENCES,
+                               passages=PASSAGES, reviews=REVIEWS, plan=PLAN)
+    assert [i['study_ids'] for i in found if i['kind'] == 'registration_in_two_studies'] == [['S1', 'S2']]
+    local, other = registration('other', 'ABC-1', name='Local registry'), registration('other', 'ABC-1', name='Other registry')
+    found = study_table.issues([study(registrations=[local]), dict(second, registrations=[other])], references=REFERENCES,
+                               passages=PASSAGES, reviews=REVIEWS, plan=PLAN)
+    assert [i for i in found if i['kind'] == 'registration_in_two_studies'] == []
 
 
 def test_each_report_gets_its_doi_openalex_and_pubmed_ids_from_reference_metadata():
@@ -926,6 +940,14 @@ def test_shared_counts_that_cannot_hold_or_disagree_are_flagged():
         ('duplicate_shared_outcome', 'Pain')]
     assert shared_kinds(pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 10, 30, 40)))) == [
         ('shared_counts_disagree', 'Pain')]
+    specimens = dict(sharing('S2', ('Pain', 2, 10, 8)), shares='specimens')
+    both = pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 12, 30, 40)))
+    both[0]['shared_with'].append(specimens)
+    assert shared_kinds(both) == []
+    both[1]['shared_with'][0]['outcomes'][0]['shared'] = 10
+    assert [(i['shares'], i['outcome']) for i in study_table.issues(both, references=REFERENCES, passages=PASSAGES,
+                                                                    reviews=REVIEWS, plan=PLAN)
+            if i['kind'] == 'shared_counts_disagree'] == [('participants', 'Pain')]
     unsourced = sharing('S2', ('Pain', 12, 40, 30))
     unsourced['outcomes'][0]['passage_ids'] = []
     assert shared_kinds(pair(unsourced, None)) == [('lacks_study_passage', None)]

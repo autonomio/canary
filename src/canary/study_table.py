@@ -12,9 +12,11 @@ PRECISION_KINDS = ('confidence_interval', 'standard_deviation', 'standard_error'
 FIELD_STATES = ('not_measured', 'measured_not_reported', 'unclear')
 REGISTRY_NUMBERS = {
     'nct': r'NCT[0-9]{8}', 'isrctn': r'ISRCTN[0-9]{8}', 'euctr': r'[0-9]{4}-[0-9]{6}-[0-9]{2}',
-    'ctis': r'[0-9]{4}-[0-9]{6}-[0-9]{2}-[0-9]{2}', 'actrn': r'ACTRN[0-9]{14}', 'chictr': r'ChiCTR(-[A-Z]{3,5}-)?[0-9]{8,10}',
-    'drks': r'DRKS[0-9]{8}', 'ctri': r'CTRI/[0-9]{4}/[0-9]{2,3}/[0-9]{6}', 'jrct': r'jRCT[0-9s][0-9]{9}',
-    'umin': r'UMIN[0-9]{9}', 'pactr': r'PACTR[0-9]{15}', 'irct': r'IRCT[0-9]+N[0-9]+', 'prospero': r'CRD[0-9]{11}'}
+    'ctis': r'[0-9]{4}-[0-9]{6}-[0-9]{2}-[0-9]{2}', 'actrn': r'ACTRN[0-9]{14}',
+    'chictr': r'ChiCTR([0-9]{10}|-[A-Z]{3,4}-[0-9]{8})', 'drks': r'DRKS[0-9]{8}',
+    'ctri': r'CTRI/(19|20)[0-9]{2}/(0[1-9]|1[0-2]|091)/[0-9]{6}', 'jrct': r'jRCT[0-9s][0-9]{9}',
+    'umin': r'UMIN[0-9]{9}', 'pactr': r'PACTR[0-9]{15}', 'irct': r'IRCT(1[34]|20)[0-9]{6}[0-9]{1,8}N[0-9]{1,3}',
+    'prospero': r'CRD[0-9]{11,12}'}
 REGISTRIES = (*REGISTRY_NUMBERS, 'other')
 SHARED_COUNTS = ('shared', 'size', 'other_size')
 STATE_WORDS = {'not_measured': 'not measured', 'measured_not_reported': 'measured but not reported', 'unclear': 'unclear'}
@@ -115,16 +117,17 @@ def issues(studies, *, references, passages, reviews, plan):
         for link in _rows(study.get('shared_with')):
             for entry in _rows(link.get('outcomes')):
                 pair = (study.get('id'), link.get('study_id'))
-                key = (*sorted(pair, key=str), entry.get('outcome'))
+                key = (*sorted(pair, key=str), link.get('shares'), entry.get('outcome'))
                 sizes = (entry.get('size'), entry.get('other_size'))
                 own = sizes if pair[0] == key[0] else sizes[::-1]
                 counted.setdefault(key, set()).add((entry.get('shared'), *own))
-    found.extend({'kind': 'shared_counts_disagree', 'study_ids': [first, second], 'outcome': outcome}
-                 for (first, second, outcome), seen in counted.items() if len(seen) > 1)
+    found.extend({'kind': 'shared_counts_disagree', 'study_ids': [first, second], 'shares': shares, 'outcome': outcome}
+                 for (first, second, shares, outcome), seen in counted.items() if len(seen) > 1)
     registered = {}
     for study in studies:
         for entry in _rows(study.get('registrations')):
-            key = (entry.get('registry'), str(entry.get('registry_name') or '').strip().casefold(), entry.get('number'))
+            named = str(entry.get('registry_name') or '').strip().casefold() if entry.get('registry') == 'other' else ''
+            key = (entry.get('registry'), named, entry.get('number'))
             registered.setdefault(key, []).append(study.get('id'))
     found.extend({'kind': 'registration_in_two_studies', 'registry': registry, 'number': number,
                   'study_ids': list(dict.fromkeys(owners))}
