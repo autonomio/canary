@@ -169,7 +169,7 @@ def register_finish(key: str, status: str = "done", bundle: str = "",
         else:
             current.pop('finalization', None)
             current.pop('can_resume_finalization', None)
-        if status == 'done':
+        if status in ('done', 'cancelled'):
             current.pop('resuming_finalization', None)
         if status == FINALIZATION_TIMED_OUT:
             progress = current.get('finalization')

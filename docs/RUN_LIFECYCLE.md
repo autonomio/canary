@@ -58,9 +58,11 @@ automatic scientific retry. API tools also require the service to be available.
 If the run shows **Resume finalization**, use it to finish publishing from its
 saved audit checkpoint without repeating research. When the run reports
 `can_resume_finalization: true`, API clients can send an empty JSON object to
-`POST /api/runs/{key}/resume-finalization`. Older failures that cleared their checkpoints,
-including a Unicode separator error during initial finalization, cannot use this
-action.
+`POST /api/runs/{key}/resume-finalization`. For a cancelled run with a saved
+verified result and unfinished bundle, **Finish saving verified results** uses
+the same action. It checks the original audit and compiled inputs, keeps the
+cancellation, and completes packaging without starting research or another audit.
+The export still requires a finished inventory and verifies its recorded sources.
 
 Transient model capacity (`server_overloaded`) is the one native error a role waits out:
 the service pauses it with a bounded backoff, then resumes the same native session on the

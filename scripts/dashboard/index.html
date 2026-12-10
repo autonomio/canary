@@ -5658,7 +5658,8 @@
   }
   function resumeFinalizationControlHtml(row) {
     if (!row.can_resume_finalization) return "";
-    const label=row.finalization?.phase==="research_output" ? "Resume from saved research" : "Resume finalization";
+    const label=row.status==="cancelled" ? "Finish saving verified results"
+      : row.finalization?.phase==="research_output" ? "Resume from saved research" : "Resume finalization";
     return `<button class="text-action" data-action="resume-finalization">${label}</button>`;
   }
   function answerHtml(row,d) {
