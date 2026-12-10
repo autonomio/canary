@@ -262,6 +262,9 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
     missing = [pid for pid in cited if pid not in known]
     if missing:
         raise ValueError('The corrected value cites passages the run does not hold: ' + ', '.join(missing))
+    unheld = [str(pid) for pid in decision.get('evidence') or [] if not isinstance(pid, str) or pid not in known]
+    if unheld:
+        raise ValueError('A value correction\'s evidence names passages the run holds; it does not hold: ' + ', '.join(unheld))
     if path[0] == 'fields' and new is not None:
         declared = rows[0].get('reference_ids') or []
         if not new.get('passage_ids'):
