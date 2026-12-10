@@ -433,6 +433,22 @@ assert.match(html,/<dt>G1 standard deviation<\/dt><dd>[\s\S]*?<span class="badge
 assert.match(html,/<dt>Result in words<\/dt><dd>[\s\S]*?<span class="badge">Corrected<\/span> was Improved · /);
 ''')
 
+def test_a_covered_result_field_cleared_by_a_correction_keeps_its_row(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    mark = lambda old: {'entry_id': 'e1', 'old': old, 'reason': 'Table 2.', 'decided_by': PERSON}
+    graph = {'passages': [], 'protocol_outcomes': [], 'binding_issues': [], 'references': [], 'studies': [],
+             'study_results': [{'id': 'SR1', 'study_id': 'S1', 'outcome': None,
+                                'fields': {'value': None, 'sample_size': None, 'uncertainty': None,
+                                           'corrected_fields': {'value': mark({'value': '4.2'}), 'sample_size': mark({'value': '40'}),
+                                                                'uncertainty': mark({'value': 'SD 2.0'})}},
+                                'outcome_result': {'estimate': None, 'precision': None, 'groups': []}}]}
+    run_dashboard(tmp_path, graph, r'''
+const record=studyResultRecordHtml(graph,graph.study_results[0],'');
+for (const [label,old] of [['Value','4\\.2'],['Sample size','40'],['Uncertainty / statistics','SD 2\\.0']])
+  assert.match(record,new RegExp(`<dt>${label}</dt><dd><span class="muted">Not extracted</span><p class="hint"><span class="badge">Corrected</span> was ${old} · `));
+assert.doesNotMatch(studyResultRecordHtml(graph,{...graph.study_results[0],fields:{}},''),/<dt>Value<\/dt>/);
+''')
+
 def test_serving_and_showing_an_edition_reads_only_the_editions_it_needs(tmp_path, monkeypatch):
     finish(tmp_path)
     first = record(tmp_path, correction('Corrected value', revised()))

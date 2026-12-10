@@ -5256,7 +5256,7 @@
     const references=qaStudyReferences(g,r), missingReferences=[...new Set([r.source_id,...(r.source_ids || [])].filter(Boolean))].filter(id=>!(g.references || []).some(ref=>ref.id===id));
     const missingCitations=missingReferences.map(id=>`<p role="alert">Provenance failure: declared reference ${esc(id)} is not recorded; its citation is unavailable.</p>`).join('');
     const covered=r.outcome_result ? ['value','sample_size','uncertainty'] : [];
-    const fields=[['setup','Setup'],['intervention','Intervention'],['conditions','Conditions'],['comparator','Comparator'],['outcome','Outcome'],['value','Value'],['units','Units'],['sample_size','Sample size'],['uncertainty','Uncertainty / statistics']].filter(([name])=>!covered.includes(name) || (r.fields?.[name]?.value!=null && r.fields[name].value!==''));
+    const fields=[['setup','Setup'],['intervention','Intervention'],['conditions','Conditions'],['comparator','Comparator'],['outcome','Outcome'],['value','Value'],['units','Units'],['sample_size','Sample size'],['uncertainty','Uncertainty / statistics']].filter(([name])=>!covered.includes(name) || (r.fields?.[name]?.value!=null && r.fields[name].value!=='') || r.fields?.[name]?.corrected || r.fields?.corrected_fields?.[name]);
     const display=v=>esc(typeof v==='object' ? JSON.stringify(v) : String(v));
     const field=(name,label)=>{
       const f=r.fields?.[name],known=f?.value != null && f.value !== '';
