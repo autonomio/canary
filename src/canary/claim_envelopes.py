@@ -671,10 +671,21 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
     values = Values(null_applies)
     results = {r.get('id'): r for r in _rows(graph.get('study_results'))}
     studies = {s.get('id'): s for s in _rows(graph.get('studies'))}
-    keys = {identifier: key for identifier, study in studies.items() if (key := study_key(study))}
+    keys: dict[str, str] = {}
     records, unsent = {}, {}
-    for identifier in keys:
-        record = study_record(studies[identifier], keys, values)
+    for identifier, study in studies.items():
+        try:
+            if key := study_key(study):
+                keys[identifier] = key
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+            unsent[identifier] = {'study_id': identifier, 'key': None, 'errors': [f'{type(error).__name__}: {str(error)[:200]}']}
+    for identifier in list(keys):
+        try:
+            record = study_record(studies[identifier], keys, values)
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+            unsent[identifier] = {'study_id': identifier, 'key': keys[identifier],
+                                  'errors': [f'{type(error).__name__}: {str(error)[:200]}']}
+            continue
         problems = [e.json_path + ': ' + e.message[:200] for e in _validator('study').iter_errors(record)]
         if problems:
             unsent[identifier] = {'study_id': identifier, 'key': record['id'], 'errors': problems[:5]}
@@ -685,12 +696,25 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
     named: set[str] = set()
     cited: set[str] = set()
     out = []
-    def one(claim: Record) -> Record:
+    claims = _rows(graph.get('claims'))
+    shared_ids = {i for i in (c.get('id') for c in claims) if [c.get('id') for c in claims].count(i) > 1}
+    seen: dict[Any, int] = {}
+
+    def occurrence(claim: Record) -> Record:
+        if claim.get('id') not in shared_ids:
+            return {}
+        seen[claim.get('id')] = seen.get(claim.get('id'), 0) + 1
+        return {'claim_occurrence': claim.get('claim_occurrence') or seen[claim.get('id')]}
+
+    def one(claim: Record, place: Record) -> Record:
         issues: list[Record] = []
-        person = decided.get(claim.get('id')) or {}
+        if place and claim.get('id') in decided:
+            issues.append({'kind': 'claim_id_ambiguous', 'claim_occurrence': place['claim_occurrence'],
+                           'entry_id': decided[claim.get('id')]['entry_id']})
+        person = {} if place else decided.get(claim.get('id')) or {}
         disputed = person.get('disagreements') or {}
         recorded = {k: person[k] if k in person else None if k in disputed else claim.get(k) for k in ('asserted_scope', 'assertion')}
-        row = {'claim_id': claim.get('id'), 'statement': claim.get('text'),
+        row = {'claim_id': claim.get('id'), **place, 'statement': claim.get('text'),
                'recorded_by': {k: ('people disagree' if k in disputed else 'person' if k in person
                                    else 'model' if claim.get(k) is not None else None) for k in recorded}}
         if person:
@@ -780,11 +804,12 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         return dict(row, envelope=envelope, reason=reason, issues=issues, passages=passages(own),
                     **({'synthesis_id': synthesis.get('id')} if synthesis else {}))
 
-    for claim in _rows(graph.get('claims')):
+    for claim in claims:
+        place = occurrence(claim)
         try:
-            out.append(one(claim))
+            out.append(one(claim, place))
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
-            out.append({'claim_id': claim.get('id'), 'statement': claim.get('text'), 'envelope': None,
+            out.append({'claim_id': claim.get('id'), **place, 'statement': claim.get('text'), 'envelope': None,
                         'reason': 'Canary could not build an envelope from what this claim records.',
                         'issues': [{'kind': 'envelope_not_built', 'error': f'{type(error).__name__}: {str(error)[:200]}'}],
                         'passages': {}})

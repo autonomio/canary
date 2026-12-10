@@ -743,6 +743,52 @@ def test_no_exponent_digit_takes_a_span():
     assert not envelopes.check_span('1.5e-3', {'decimal': '-3', 'span': {'start': 4, 'end': 6, 'text': '-3'}})
 
 
+def test_claims_sharing_an_id_are_told_apart_and_take_no_decision_by_that_id():
+    first = claim(text='Eradication was 1.22 times as likely.', assertion=ASSERTION)
+    second = claim(text='Eradication rose 1.22 fold.', assertion=ASSERTION)
+    decided = envelopes.decided_envelopes([{'id': 'e1', 'decision': envelope_decision({'assertion': dict(ASSERTION, relation='causal')})}])
+    rows, _ = built({'claims': [first, second]}, decided=decided)
+    assert [r['claim_occurrence'] for r in rows] == [1, 2]
+    for row in rows:
+        assert row['envelope']['assertion']['relation'] == 'comparative' and row['recorded_by']['assertion'] == 'model'
+        assert 'decision' not in row
+    assert [i for i in rows[1]['issues'] if i['kind'] == 'claim_id_ambiguous'] == [
+        {'kind': 'claim_id_ambiguous', 'claim_occurrence': 2, 'entry_id': 'e1'}]
+    rows, _ = built({'claims': [dict(first, claim_occurrence=3), claim(id='C2')]}, decided=decided)
+    assert 'claim_occurrence' not in rows[0] and rows[0]['recorded_by']['assertion'] == 'person'
+
+
+def test_a_study_record_that_cannot_be_built_is_listed_and_the_other_claims_are_kept(monkeypatch):
+    real = envelopes.study_record
+    def broken(study, keys, values):
+        if study['id'] == 'S1':
+            raise KeyError('outcome')
+        return real(study, keys, values)
+    monkeypatch.setattr(envelopes, 'study_record', broken)
+    graph = {'protocol_outcomes': [], 'claims': [claim(), claim(id='C2', study_result_ids=['R2'])],
+             'study_results': [result(), result('R2', study='S2')],
+             'studies': [study(), study('S2', reports=[{'kind': 'primary', 'identifiers': {'doi': '10.1000/y'}}])],
+             'syntheses': []}
+    rows, studies, unsent = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})
+    assert [r['claim_id'] for r in rows] == ['C1', 'C2'] and rows[1]['envelope']['design'] == {'study_ids': ['doi:10.1000/y']}
+    assert unsent == [{'study_id': 'S1', 'key': 'doi:10.1000/x', 'errors': ["KeyError: 'outcome'"]}]
+    assert [s['id'] for s in studies] == ['doi:10.1000/y']
+    assert {'kind': 'study_record_not_sent', 'study_id': 'S1', 'key': 'doi:10.1000/x'} in rows[0]['issues']
+
+
+def test_the_dashboard_matches_an_envelope_to_its_claim_occurrence(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r'''
+const row=(n,text)=>({claim_id:'C1',claim_occurrence:n,statement:text,reason:'r'+n,issues:[],passages:{},envelope:null});
+S.selected='k'; S.envelopes.k={claims:[row(1,'first'),row(2,'second')]};
+assert.match(claimEnvelopeHtml('C1',2),/r2/);
+assert.match(claimEnvelopeHtml('C1',1),/r1/);
+assert.equal(claimEnvelopeHtml('C1'),'');
+S.envelopes.k={claims:[{claim_id:'C1',statement:'x',reason:'only',issues:[],passages:{},envelope:null}]};
+assert.match(claimEnvelopeHtml('C1',null),/only/);
+''')
+
+
 def test_a_value_takes_no_span_inside_scientific_notation():
     for written in ('1.5e-3', '1.5E3', '1.5 e−3', '1.5×10^-3', '1.5 x 10⁻³', '1.5·10^3'):
         rows, _ = built({'claims': [claim(text=f'The estimate was {written}.')],
