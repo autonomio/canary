@@ -410,6 +410,29 @@ assert.match(html,/<dt>Effect estimate<\/dt><dd>[\s\S]*?<span class="badge">Corr
 ''')
 
 
+def test_a_field_cleared_by_a_correction_keeps_its_notice(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    mark = lambda old: {'entry_id': 'e1', 'old': old, 'reason': 'Table 2.', 'decided_by': PERSON}
+    graph = {'passages': [], 'protocol_outcomes': [], 'binding_issues': [], 'references': [],
+             'studies': [{'id': 'S1', 'reports': [], 'characteristics': {}, 'registrations': [], 'planned_variables': [],
+                          'groups': [{'id': 'G1', 'description': None, 'sample_size': None,
+                                      'corrected_fields': {'description': mark({'value': 'Placebo arm'}),
+                                                           'sample_size': mark({'value': '40'})}}]}],
+             'study_results': [{'id': 'SR1', 'study_id': 'S1', 'outcome': None, 'fields': {},
+                                'outcome_result': {'qualitative': None, 'estimate': None, 'precision': None,
+                                                   'corrected_fields': {'qualitative': mark({'value': 'Improved'})},
+                                                   'groups': [{'group_id': 'G1', 'value': None, 'denominator': None,
+                                                               'standard_deviation': None,
+                                                               'corrected_fields': {'standard_deviation': mark({'value': '2.5'})}}]}}]}
+    run_dashboard(tmp_path, graph, r'''
+const table=studyTableHtml(graph);
+assert.match(table,/<span class="badge">Corrected<\/span> was Placebo arm · Table 2\./);
+assert.match(table,/<p class="hint">Sample size<\/p>[\s\S]*?<span class="badge">Corrected<\/span> was 40 · /);
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/<dt>G1 standard deviation<\/dt><dd>[\s\S]*?<span class="badge">Corrected<\/span> was 2\.5 · /);
+assert.match(html,/<dt>Result in words<\/dt><dd>[\s\S]*?<span class="badge">Corrected<\/span> was Improved · /);
+''')
+
 def test_serving_and_showing_an_edition_reads_only_the_editions_it_needs(tmp_path, monkeypatch):
     finish(tmp_path)
     first = record(tmp_path, correction('Corrected value', revised()))
