@@ -1947,7 +1947,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {'error': str(error)[:300], 'code': 'invalid_import' if recorder is investigations_import else 'invalid_answers'})
 
     def _claim_envelopes(self, path: str) -> None:
-        from . import claim_envelopes
+        from . import claim_envelopes, contribution_editions
         row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
         if not row or not row.get('bundle') or not Path(row['bundle']).is_dir():
             self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
@@ -1966,6 +1966,9 @@ class Handler(BaseHTTPRequestHandler):
             ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
             found = claim_envelopes.read(view, workspace, edition['entries'], ledger, edition['last_entry'], store=store,
                                          editions=editions)
+        except contribution_editions.EditionRefused:
+            self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
+            return
         except (review_history.ReviewStorageError, OSError):
             self._send(500, {'error': 'Could not read the recorded review history', 'code': 'review_storage_error'})
             return

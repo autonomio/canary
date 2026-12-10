@@ -614,3 +614,19 @@ S.selected='k'; S.envelopes.k={claims:[{claim_id:'C1',statement:'x',reason:null,
 const html=claimEnvelopeHtml('C1');
 assert.match(html,/Teenagers\.<\/span><span class="badge attention">People disagree<\/span>|Teenagers\.<\/span> <span class="badge attention">People disagree<\/span>/);
 ''')
+
+
+def test_a_stored_edition_that_fails_its_check_is_a_storage_error_not_a_crash(tmp_path, review_client, monkeypatch):
+    from test_verified_exports import finish
+
+    from canary import contribution_editions, review_history, runs
+    client, registry, _, _ = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    def changed(*args, **kwargs):
+        raise contribution_editions.EditionRefused('A stored contribution edition has changed since it was recorded')
+    monkeypatch.setattr(review_history, 'snapshot', changed)
+    response = client.get(f'/api/runs/{key}/claim-envelopes')
+    assert response.status_code == 500 and response.json()['code'] == 'edition_storage_error'

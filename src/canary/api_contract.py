@@ -730,7 +730,7 @@ def document():
        'words in the claim where it can be, the passages beside it and the 1.4 study records the envelopes name',
        'ClaimEnvelopes',params=[key],mcp=True)
     for status, description in (('404', 'Unknown research bundle'), ('409', 'The research bundle has not finished'),
-                                ('500', 'The recorded review history could not be read')):
+                                ('500', 'The recorded review history or a stored contribution edition could not be read')):
         result['paths']['/api/runs/{key}/claim-envelopes']['get']['responses'][status] = {
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     op('contribution_editions','get','/api/runs/{key}/contribution-editions',
