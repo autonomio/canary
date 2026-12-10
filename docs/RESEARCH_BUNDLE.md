@@ -273,6 +273,17 @@ Only source-justified within-run dependency/coupling links become native connect
 
 Historical version 2/3 bundles remain readable with their original conservative mapping: all candidates `derived_inference`, independence unestablished and uncertainty at least medium. Retained historical exports are not rewritten to acquire version 4 judgments, and retained version 4 exports keep their complete round records.
 
+A consumer that already holds an immutable, pre-scope export can run the
+offline worker `python -I -m canary.retained_verification <original-export-sha256>`
+with that export on standard input. It writes a separate projection to standard
+output. It resolves the old ledger diagnostics against retained records and
+reapplies the recorded independent audit. Only previously supported candidates
+can survive. The original bundle and round records keep their historical
+meaning, and the new artifact's `retained_verification.original_export_sha256`
+binds the replay to the exact input. A result with no remaining candidate has
+no admission receipt version. Exit 3 means the original digest or replay failed
+verification.
+
 Resolvent currently has no native residue or claim-freshness field. Those records are preserved losslessly in the research artifact/metadata rather than converted into claims or resolution tasks. Its receiving admission process must account for them. Gaps likewise remain typed in the retained artifact. No acceptance criteria, pre-research brief or world-model relationships are invented to fill fields.
 
 Pass the resulting JSON as `input-artefacts/RUN-<uuid>.json` to a chosen compatible world-model repository. Resolvent's PR-side admission supplies dispositions, runs `scripts/world_control.py` and its compiler, and owns independent review and publication. Its generic template is not a destination for research data. The JSON is the retained handoff; an accompanying paper archive is not required for ingestion. Original full papers are not included in a compact bundle. Historical full-workspace archives remain available where they were retained. This delivery supplies normalization/export, not an unrequested publication to a destination repository.

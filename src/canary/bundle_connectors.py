@@ -101,6 +101,20 @@ def resolvent(workspace, *, verified_artifacts=None):
     if (run.get('verification_version') and not payload.get('verification', {}).get('version')
             and (payload.get('claims') or payload.get('executive_summary'))):
         raise ValueError('This run has not produced a verified final claim projection; working sources remain available')
+    @lru_cache(maxsize=8)
+    def source_text(name):
+        return checked_artifact(name).read_text(encoding='utf-8')
+
+    def check_passage(reference, passage):
+        text = source_text(reference['text_file'])
+        start, end = passage.get('start'), passage.get('end')
+        return (type(start) is int and type(end) is int and 0 <= start < end <= len(text)
+                and text[start:end] == passage['text'])
+
+    return _resolvent_projection(bundle, payload, check_passage)
+
+
+def _resolvent_projection(bundle, payload, check_passage):
     verified = payload.get('verification', {}).get('version') == 1
     if verified:
         from .corrections import verify_final
@@ -112,9 +126,6 @@ def resolvent(workspace, *, verified_artifacts=None):
                       if ref.get("paper_metadata") is not None}
     originals = {a['path']: a['sha256'] for a in bundle['artifacts']}
     id_map = {'claims': {}, 'evidence': {}, 'passages': {}}
-    @lru_cache(maxsize=8)
-    def source_text(name):
-        return checked_artifact(name).read_text(encoding='utf-8')
     for index, item in enumerate(payload.get('evidence', []), 1):
         identifier = item['id']
         if identifier in evidence_map:
@@ -125,10 +136,8 @@ def resolvent(workspace, *, verified_artifacts=None):
             reference = refs.get(passage.get('reference_id'))
             if not text or not reference:
                 raise ValueError('Evidence has no reconstructible source passage: ' + identifier)
-            canonical = source_text(reference['text_file'])
             start, end = passage.get('start'), passage.get('end')
-            if (type(start) is not int or type(end) is not int or not 0 <= start < end <= len(canonical)
-                    or canonical[start:end] != text):
+            if not check_passage(reference, passage):
                 raise ValueError('Verbatim slice mismatch: ' + pid)
             if (reference.get('body_sha256') != originals.get(reference.get('file')) or
                     reference.get('text_sha256') != originals.get(reference.get('text_file'))):
