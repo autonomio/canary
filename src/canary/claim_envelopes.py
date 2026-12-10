@@ -116,10 +116,10 @@ def _merge(found: list[Any], field: str) -> Any:
 
 
 def _merge_lists(found: list[Any], field: str) -> Any:
-    """The values several study results record for a list field, merged; when none records a value, their shared state,
-    or differing states named in a note."""
+    """The values several study results record for a list field: their union when every result that records the field
+    names values; otherwise their shared state, or each differing value and state named in a note."""
     items = [f for f in found if isinstance(f, str)]
-    if items:
+    if items and len(items) == len([f for f in found if f is not None]):
         return list(dict.fromkeys(items))
     return _merge(found, field)
 
@@ -279,15 +279,26 @@ def recorded_only(kind: str | None, recorded: Record, issues: list[Record]) -> A
     return unstated('unknown', f'The claim records a {kind} value that its study results do not give.')
 
 
-def synthesis_value(kind: str | None, recorded: Record, synthesis: Record, issues: list[Record]) -> tuple[Any, Any]:
-    """The assertion's value and uncertainty from a synthesis: a pooled estimate only from its primary analysis when
-    Canary reproduced it; a synthesis in words gives a directional or qualitative value."""
+def synthesis_value(kind: str | None, recorded: Record, synthesis: Record, issues: list[Record],
+                    corrected: list[Record] | None = None) -> tuple[Any, Any]:
+    """The assertion's value and uncertainty from a synthesis, for the value type the claim records: a pooled estimate,
+    interval or distribution only from its primary analysis when Canary reproduced it and no study result it used has
+    since been corrected; a directional or boolean value from the claim's own record; a qualitative one in the synthesis's
+    words."""
     statistics = synthesis.get('statistics') if isinstance(synthesis.get('statistics'), dict) else None
-    if statistics is None:
-        words = _text((synthesis.get('explanation') or {}).get('direction')) or _text((synthesis.get('method') or {}).get('description'))
-        if kind == 'directional':
-            return recorded_only(kind, recorded, issues), None
+    words = _text((synthesis.get('explanation') or {}).get('direction')) or _text((synthesis.get('method') or {}).get('description'))
+    if kind in ('directional', 'boolean'):
+        return recorded_only(kind, recorded, issues), None
+    if kind == 'qualitative' or (kind is None and statistics is None):
         return {'type': 'qualitative', 'text': words or unstated('unknown', 'The synthesis records no result in words.')}, None
+    if statistics is None:
+        issues.append({'kind': 'value_type_not_in_result', 'value_type': kind, 'synthesis_id': synthesis.get('id')})
+        return unstated('unknown', f'The claim records a {kind} value and the synthesis records no statistics.'), None
+    if corrected:
+        issues.append({'kind': 'synthesis_uses_corrected_value', 'synthesis_id': synthesis.get('id'),
+                       'study_result_ids': [i.get('study_result_id') for i in corrected], 'edition': corrected[0].get('edition')})
+        return unstated('unknown', 'A study result this synthesis used has been corrected since it was pooled, so no '
+                                   'pooled value is sent.'), None
     analyses = _rows(statistics.get('analyses'))
     checks = synthesis.get('reproduction') if isinstance(synthesis.get('reproduction'), list) else []
     primary = [(a, checks[i] if i < len(checks) else {}) for i, a in enumerate(analyses) if a.get('primary') is True]
@@ -301,10 +312,15 @@ def synthesis_value(kind: str | None, recorded: Record, synthesis: Record, issue
         return unstated('unknown', 'Canary did not reproduce the primary analysis, so no pooled estimate is sent.'), None
     decimal = lambda text: {'decimal': text} if isinstance(text, str) and DECIMAL.fullmatch(text) else \
         unstated('unknown', 'Not recorded as a plain decimal.')
-    value = {'type': 'quantitative', 'number': decimal(analysis.get('estimate'))}
     interval = {'kind': 'confidence_interval', 'level': unstated('unreported', 'The analysis records no interval level.'),
                 'low': decimal(analysis.get('lower')), 'high': decimal(analysis.get('upper'))}
-    return value, interval
+    if kind == 'interval':
+        return {'type': 'interval', 'low': interval['low'], 'high': interval['high']}, None
+    if kind == 'distributional':
+        measure = _text(synthesis.get('effect_measure'))
+        return {'type': 'distributional', 'statistic': measure or unstated('unknown', 'No effect measure recorded.'),
+                'centre': decimal(analysis.get('estimate'))}, interval
+    return {'type': 'quantitative', 'number': decimal(analysis.get('estimate'))}, interval
 
 
 def fits(name: str, key: str) -> bool:
@@ -500,6 +516,15 @@ def _digits(text: str) -> str:
 EXPONENT = re.compile(r'\s*(?:[eE]\s*[-+\u2212]?\s*[0-9]|[x\u00d7\u00b7*]\s*10)')
 
 
+def _in_notation(statement: str, start: int, end: int) -> bool:
+    """Whether the number at `start`-`end` is part of scientific notation: the exponent after e or ^, or the 10 of ×10."""
+    before = statement[:start]
+    if re.search(rf'(?:[0-9.]\s*[eE]|\^)\s*[+{re.escape(MINUS)}]?\s*$', before):
+        return True
+    return statement[start:end] == '10' and re.search(r'[0-9]\s*[x\u00d7\u00b7*]\s*$', before) is not None \
+        and re.match('\\s*[\\^\u207b\u207a\u2070\u00b9\u00b2\u00b3\u2074-\u2079]', statement[end:]) is not None
+
+
 def _continues(statement: str, end: int) -> bool:
     """Whether the number ending at `end` goes on: more digits, a decimal fraction, or an exponent such as e-3 or ×10."""
     rest = statement[end:]
@@ -519,7 +544,7 @@ def check_span(statement: str, found: Record) -> bool:
             <= len(statement) and statement[span['start']:span['end']] == span.get('text')
             and _signed(span['text']) == _signed(found['decimal'])
             and (span['start'] == 0 or statement[span['start'] - 1] not in MINUS + '0123456789.')
-            and not _continues(statement, span['end']))
+            and not _continues(statement, span['end']) and not _in_notation(statement, span['start'], span['end']))
 
 
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
@@ -534,7 +559,8 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
         body = re.escape(found['decimal'].lstrip('-'))
         signs = re.escape(MINUS)
         pattern = (f'[{signs}]' if negative else '') + body
-        places = [m for m in re.finditer(rf'(?<![0-9.{signs}]){pattern}', text) if not _continues(text, m.end())]
+        places = [m for m in re.finditer(rf'(?<![0-9.{signs}]){pattern}', text)
+                  if not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
         if len(places) == 1:
             found['span'] = {'start': places[0].start(), 'end': places[0].end(), 'text': places[0].group()}
         else:
@@ -598,11 +624,12 @@ def decided_envelopes(entries: list[Record]) -> dict[str, Record]:
     return found
 
 
-def disputed_scope(recorded: list[tuple[str, Any]]) -> Record:
+def disputed_scope(recorded: list[tuple[str, Any]]) -> tuple[Record, Record]:
     """The asserted scope two or more standing decisions record differently: each field they agree on, and each field
     they differ on as unknown with every recorded value and its entry named."""
     scopes = [(entry, asserted_scope(value) or {}) for entry, value in recorded]
     merged: Record = {}
+    differing: Record = {}
     for name in (*SCOPE_TEXTS, *SCOPE_LISTS):
         given = [(entry, scope.get(name)) for entry, scope in scopes]
         distinct = list(dict.fromkeys(json.dumps(value, sort_keys=True) for _, value in given))
@@ -612,18 +639,19 @@ def disputed_scope(recorded: list[tuple[str, Any]]) -> Record:
             continue
         said = '; '.join(f"{entry}: {', '.join(value) if isinstance(value, list) else value or 'not recorded'}"
                          for entry, value in given)
-        merged[name] = unstated('unknown', f'People recorded different values for {name}: {said}.')
-    return merged
+        merged[name] = differing[name] = unstated('unknown', f'People recorded different values for {name}: {said}.')
+    return merged, differing
 
 
 ASSERTION_FIELDS = {'relation': 'relations', 'value_type': 'value types', 'direction': 'directions', 'present': 'presences'}
 
 
-def disputed_assertion(recorded: list[tuple[str, Any]]) -> Record:
+def disputed_assertion(recorded: list[tuple[str, Any]]) -> tuple[Record, Record]:
     """The assertion two or more standing decisions record differently: each field they agree on, and each field they
     differ on as unknown with every recorded value and its entry named."""
     given = [(entry, value if isinstance(value, dict) else {}) for entry, value in recorded]
     merged: Record = {}
+    differing: Record = {}
     for name, plural in ASSERTION_FIELDS.items():
         values = [(entry, value.get(name)) for entry, value in given]
         distinct = list(dict.fromkeys(json.dumps(value) for _, value in values))
@@ -632,8 +660,8 @@ def disputed_assertion(recorded: list[tuple[str, Any]]) -> Record:
                 merged[name] = values[0][1]
             continue
         said = '; '.join(f"{entry}: {'not recorded' if value is None else str(value).lower()}" for entry, value in values)
-        merged[name] = unstated('unknown', f'People recorded different {plural}: {said}.')
-    return merged
+        merged[name] = differing[name] = unstated('unknown', f'People recorded different {plural}: {said}.')
+    return merged, differing
 
 
 def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, certainty: Record,
@@ -667,7 +695,10 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                                    else 'model' if claim.get(k) is not None else None) for k in recorded}}
         if person:
             row['decision'] = {'entry_id': person['entry_id'], 'entry_ids': person['entry_ids'], 'decided_by': person['decided_by']}
-        issues.extend({'kind': 'envelope_decisions_disagree', 'part': part, 'entry_ids': [entry for entry, _ in found]}
+        parts = {'asserted_scope': disputed_scope, 'assertion': disputed_assertion}
+        merged = {part: parts[part](found) for part, found in disputed.items()}
+        issues.extend({'kind': 'envelope_decisions_disagree', 'part': part, 'entry_ids': [entry for entry, _ in found],
+                       'fields': {name: note['note'] for name, note in merged[part][1].items()}}
                       for part, found in disputed.items())
         if (claim.get('corrected') or {}).get('outcome') == 'withdrawn':
             return dict(row, envelope=None, reason='The claim was withdrawn by a value correction.', issues=issues, passages={})
@@ -682,8 +713,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             drawn = list(dict.fromkeys([*(synthesis.get('study_result_ids') or []), *(r['id'] for r in own)]))
             own = [results[i] for i in drawn if i in results]
         envelope: Record = {}
-        asserted = disputed_scope(disputed['asserted_scope']) if 'asserted_scope' in disputed \
-            else asserted_scope(recorded['asserted_scope'])
+        asserted = merged['asserted_scope'][0] if 'asserted_scope' in merged else asserted_scope(recorded['asserted_scope'])
         if own:
             observed, notes = observed_scope(own, studies, values)
             row['scope_notes'] = notes
@@ -691,14 +721,15 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             envelope['outcome'] = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values, issues)
         elif asserted is not None:
             envelope['scope'] = {'asserted': asserted}
-        claimed = disputed_assertion(disputed['assertion']) if 'assertion' in disputed \
-            else recorded_assertion({'assertion': recorded['assertion']})
+        claimed = merged['assertion'][0] if 'assertion' in merged else recorded_assertion({'assertion': recorded['assertion']})
         assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
         issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
         if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
         elif synthesis is not None:
-            assertion['value'], pooled = synthesis_value(claimed.get('value_type'), claimed, synthesis, issues)
+            stale = [i for i in _rows(graph.get('binding_issues')) if i.get('kind') == 'synthesis_uses_corrected_value'
+                     and i.get('synthesis_id') == synthesis.get('id')]
+            assertion['value'], pooled = synthesis_value(claimed.get('value_type'), claimed, synthesis, issues, stale)
             if pooled is not None:
                 assertion['uncertainty'] = pooled
         elif len(own) == 1:

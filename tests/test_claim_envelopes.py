@@ -150,6 +150,66 @@ def synthesis_graph(**fields):
                            'method': {'kind': 'statistical', 'description': 'Random effects.'}, **fields}]}
 
 
+def test_a_synthesis_gives_the_value_type_the_claim_records():
+    def value(value_type, **fields):
+        model = claim(text='Eradication rose: 1.18 (1.04 to 1.34).', assertion=dict(ASSERTION, value_type=value_type, **fields))
+        rows, _ = built(dict(synthesis_graph(effect_measure='Risk ratio', explanation={'direction': 'Favours synbiotic.'},
+                                             **statistics('reproduced')), claims=[model]))
+        return rows[0]['envelope']['assertion'], rows[0]['issues']
+    found, _ = value('interval')
+    assert found['value'] == {'type': 'interval', 'low': {'decimal': '1.04', 'span': {'start': 24, 'end': 28, 'text': '1.04'}},
+                              'high': {'decimal': '1.34', 'span': {'start': 32, 'end': 36, 'text': '1.34'}}}
+    assert 'uncertainty' not in found
+    found, _ = value('distributional')
+    assert found['value']['type'] == 'distributional' and found['value']['statistic'] == 'Risk ratio'
+    assert found['value']['centre']['decimal'] == '1.18' and found['uncertainty']['high']['decimal'] == '1.34'
+    found, _ = value('directional', direction='increase')
+    assert found['value'] == {'type': 'directional', 'direction': 'increase'} and 'uncertainty' not in found
+    found, _ = value('boolean', present=True)
+    assert found['value'] == {'type': 'boolean', 'present': True}
+    found, _ = value('qualitative')
+    assert found['value'] == {'type': 'qualitative', 'text': 'Favours synbiotic.'}
+    found, _ = value('quantitative')
+    assert found['value']['number']['decimal'] == '1.18'
+    rows, _ = built(dict(synthesis_graph(), claims=[claim(assertion=dict(ASSERTION, value_type='interval'))]))
+    assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown'
+    assert {'kind': 'value_type_not_in_result', 'value_type': 'interval', 'synthesis_id': 'Y1'} in rows[0]['issues']
+
+
+def test_a_pooled_value_is_not_sent_once_a_result_it_used_is_corrected():
+    stale = {'kind': 'synthesis_uses_corrected_value', 'section': 'syntheses', 'synthesis_id': 'Y1', 'study_result_id': 'R1',
+             'edition': 2}
+    rows, _ = built(dict(synthesis_graph(**statistics('reproduced')), binding_issues=[stale]))
+    assertion = rows[0]['envelope']['assertion']
+    assert assertion['value']['state'] == 'unknown' and 'uncertainty' not in assertion
+    assert {'kind': 'synthesis_uses_corrected_value', 'synthesis_id': 'Y1', 'study_result_ids': ['R1'], 'edition': 2} in rows[0]['issues']
+    rows, _ = built(dict(synthesis_graph(**statistics('reproduced')), binding_issues=[dict(stale, synthesis_id='Y9')]))
+    assert rows[0]['envelope']['assertion']['value']['number']['decimal'] == '1.18'
+
+
+def test_the_bundle_and_the_decisions_are_read_under_one_lock(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from canary import review_history
+    held = []
+    @contextmanager
+    def reading(root):
+        held.append('lock')
+        yield
+        held.append('unlock')
+    monkeypatch.setattr(review_history, 'reading', reading)
+    monkeypatch.setattr(review_history, '_base', lambda root: held.append('base') or ('b1', None))
+    @contextmanager
+    def directory(*args):
+        yield tmp_path
+    monkeypatch.setattr(review_history, '_directory', directory)
+    assert review_history.snapshot(tmp_path, before=lambda: held.append('view') or 'seen')[2] == 'seen'
+    assert held == ['lock', 'view', 'base', 'unlock']
+    held.clear()
+    assert review_history.snapshot(tmp_path, before=lambda: None) == (None, [], None)
+    assert held == ['lock', 'unlock']
+
+
 def test_a_synthesis_sends_its_primary_pooled_estimate_only_when_canary_reproduced_it():
     rows, _ = built(synthesis_graph(**statistics('reproduced')))
     assertion = rows[0]['envelope']['assertion']
@@ -403,7 +463,8 @@ def test_a_withdrawn_claim_keeps_the_disagreement_between_people():
                       'disagreements': {'assertion': [('e1', {'relation': 'causal'}), ('e5', {'relation': 'associative'})]}}}
     row, = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided=decided)[0]
     assert row['envelope'] is None
-    assert row['issues'] == [{'kind': 'envelope_decisions_disagree', 'part': 'assertion', 'entry_ids': ['e1', 'e5']}]
+    assert row['issues'] == [{'kind': 'envelope_decisions_disagree', 'part': 'assertion', 'entry_ids': ['e1', 'e5'],
+                              'fields': {'relation': 'People recorded different relations: e1: causal; e5: associative.'}}]
 
 
 
@@ -610,8 +671,10 @@ def test_each_standing_decision_supplies_its_part_and_differing_ones_are_sent_as
     assert envelope['scope']['asserted']['interventions'] == SCOPE['interventions']
     assert envelope['assertion']['relation']['state'] == 'unknown' and 'e4: causal' in envelope['assertion']['relation']['note']
     assert rows[0]['recorded_by'] == {'asserted_scope': 'people disagree', 'assertion': 'people disagree'}
-    assert {'kind': 'envelope_decisions_disagree', 'part': 'assertion', 'entry_ids': ['e4', 'e5']} in rows[0]['issues']
-    assert {'kind': 'envelope_decisions_disagree', 'part': 'asserted_scope', 'entry_ids': ['e1', 'e5']} in rows[0]['issues']
+    assert {'kind': 'envelope_decisions_disagree', 'part': 'assertion', 'entry_ids': ['e4', 'e5'],
+            'fields': {'relation': 'People recorded different relations: e4: causal; e5: associative.'}} in rows[0]['issues']
+    disagree, = [i for i in rows[0]['issues'] if i['kind'] == 'envelope_decisions_disagree' and i['part'] == 'asserted_scope']
+    assert disagree['entry_ids'] == ['e1', 'e5'] and list(disagree['fields']) == ['population']
 
 
 def test_a_disagreement_keeps_the_agreed_assertion_fields_and_infers_no_value():
@@ -624,8 +687,19 @@ def test_a_disagreement_keeps_the_agreed_assertion_fields_and_infers_no_value():
     assert assertion['relation'] == 'comparative'
     assert assertion['value'] == {'type': 'directional', 'direction': {
         'state': 'unknown', 'note': 'People recorded different directions: e1: increase; e2: decrease.'}}
-    assert {'kind': 'envelope_decisions_disagree', 'part': 'assertion', 'entry_ids': ['e1', 'e2']} in row['issues']
+    assert {'kind': 'envelope_decisions_disagree', 'part': 'assertion', 'entry_ids': ['e1', 'e2'],
+            'fields': {'direction': 'People recorded different directions: e1: increase; e2: decrease.'}} in row['issues']
     assert not [i for i in row['issues'] if i['kind'].endswith('_not_recorded')]
+    row = standing({'direction': 'increase'}, {'direction': 'decrease'})
+    assert row['envelope']['assertion']['value']['type'] == 'quantitative'
+    disagree, = [i for i in row['issues'] if i['kind'] == 'envelope_decisions_disagree']
+    assert disagree['fields'] == {'direction': 'People recorded different directions: e1: increase; e2: decrease.'}
+    row = standing({'present': True}, {'present': False})
+    disagree, = [i for i in row['issues'] if i['kind'] == 'envelope_decisions_disagree']
+    assert disagree['fields'] == {'present': 'People recorded different presences: e1: true; e2: false.'}
+    row = standing({'value_type': 'directional', 'direction': 'increase'}, {'direction': 'decrease'})
+    disagree, = [i for i in row['issues'] if i['kind'] == 'envelope_decisions_disagree']
+    assert set(disagree['fields']) == {'value_type', 'direction'} and 'e2: decrease' in disagree['fields']['direction']
     row = standing({'value_type': 'directional', 'direction': 'increase'}, {})
     assert row['envelope']['assertion']['relation'] == 'comparative'
     assert row['envelope']['assertion']['value'] == {'state': 'unknown', 'note':
@@ -634,6 +708,39 @@ def test_a_disagreement_keeps_the_agreed_assertion_fields_and_infers_no_value():
     row = standing({'value_type': 'boolean', 'present': True}, {'value_type': 'boolean', 'present': False})
     assert row['envelope']['assertion']['value'] == {'type': 'boolean', 'present': {
         'state': 'unknown', 'note': 'People recorded different presences: e1: true; e2: false.'}}
+
+
+def test_a_named_list_value_beside_another_results_state_is_unknown_naming_both():
+    def given(identifier, intervention):
+        found = result(identifier)
+        found['fields']['intervention'] = intervention
+        return found
+    for first, second in ((bound('Synbiotic'), {'state': 'not_measured'}), ({'state': 'not_measured'}, bound('Synbiotic')),
+                          (bound('Synbiotic'), None)):
+        rows, _ = built({'study_results': [given('R1', first), given('R2', second)],
+                         'claims': [claim(study_result_ids=['R1', 'R2'], text='Synbiotic helped.')]})
+        interventions = rows[0]['envelope']['scope']['observed']['interventions']
+        assert interventions['state'] == 'unknown', (first, second)
+        assert 'Synbiotic' in interventions['note'] and 'not_applicable' in interventions['note'], (first, second)
+    rows, _ = built({'study_results': [given('R1', bound('Synbiotic')), given('R2', bound('Probiotic'))],
+                     'claims': [claim(study_result_ids=['R1', 'R2'], text='Both helped.')]})
+    assert rows[0]['envelope']['scope']['observed']['interventions'] == ['Synbiotic', 'Probiotic']
+
+
+def test_no_exponent_digit_takes_a_span():
+    for written, decimal in (('1.5e-3', '-3'), ('1.5×10^-3', '10'), ('1.5×10^3', '3'), ('1.5e3', '3'), ('1.5 x 10⁻³', '10'),
+                             ('1.5E+3', '3'), ('1.5·10^-3', '-3')):
+        rows, _ = built({'claims': [claim(text=f'The estimate was {written}.')],
+                         'study_results': [result(estimate=dict(bound(decimal, 'W1-p1'), origin='reported'))]})
+        assert 'span' not in rows[0]['envelope']['assertion']['value']['number'], written
+        assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': decimal} in rows[0]['issues'], written
+    rows, _ = built({'claims': [claim(text='The estimate was 1.5e-3 and also -3.')],
+                     'study_results': [result(estimate=dict(bound('-3', 'W1-p1'), origin='reported'))]})
+    assert rows[0]['envelope']['assertion']['value']['number']['span'] == {'start': 33, 'end': 35, 'text': '-3'}
+    for text, decimal in (('Arms were 2 x 10 wide.', '10'), ('Dose was 1.5 mg.', '1.5'), ('Grade 3 events fell.', '3')):
+        rows, _ = built({'claims': [claim(text=text)], 'study_results': [result(estimate=dict(bound(decimal, 'W1-p1'), origin='reported'))]})
+        assert rows[0]['envelope']['assertion']['value']['number']['span']['text'] == decimal, text
+    assert not envelopes.check_span('1.5e-3', {'decimal': '-3', 'span': {'start': 4, 'end': 6, 'text': '-3'}})
 
 
 def test_a_value_takes_no_span_inside_scientific_notation():
@@ -653,6 +760,10 @@ def test_the_dashboard_names_disagreeing_decisions_and_a_unit_difference(tmp_pat
     run_dashboard(tmp_path, {}, r'''
 assert.equal(envelopeIssue({kind:'envelope_decisions_disagree',part:'asserted_scope',entry_ids:['e1','e5']}),
   '<li>People’s standing decisions disagree on the asserted scope, so the differing values are sent as unknown <span class="hint">e1 · e5</span></li>');
+assert.equal(envelopeIssue({kind:'envelope_decisions_disagree',part:'assertion',entry_ids:['e1','e2'],fields:{direction:'People recorded different directions: e1: increase; e2: decrease.'}}),
+  '<li>People’s standing decisions disagree on the assertion, so the differing values are sent as unknown <span class="hint">e1 · e2</span><ul><li>People recorded different directions: e1: increase; e2: decrease.</li></ul></li>');
+assert.equal(envelopeIssue({kind:'synthesis_uses_corrected_value',synthesis_id:'Y1',study_result_ids:['R1'],edition:2}),
+  '<li>A study result the synthesis used was corrected in edition 2, so no pooled value is sent <span class="hint">Y1 · R1</span></li>');
 assert.equal(envelopeIssue({kind:'unit_differs_from_protocol',study_result_id:'R1',reported:'mg',protocol:'g'}),
   '<li>The result reports mg; the protocol plans g <span class="hint">R1</span></li>');
 S.selected='k'; S.envelopes.k={claims:[{claim_id:'C1',statement:'x',reason:null,issues:[],passages:{},recorded_by:{asserted_scope:'people disagree',assertion:'person'},
