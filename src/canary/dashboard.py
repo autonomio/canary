@@ -1946,8 +1946,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._send(400, {'error': str(error)[:300], 'code': 'invalid_import' if recorder is investigations_import else 'invalid_answers'})
 
-    def _claim_envelopes(self, path: str) -> None:
-        from . import claim_envelopes, contribution_editions
+    def _claim_envelopes(self, path: str, measured: bool = False) -> None:
+        from . import claim_envelopes, contribution_editions, measurement
         row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
         if not row or not row.get('bundle') or not Path(row['bundle']).is_dir():
             self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
@@ -1969,6 +1969,9 @@ class Handler(BaseHTTPRequestHandler):
             ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
             found = claim_envelopes.read(view, workspace, edition['entries'], ledger, edition['last_entry'], store=store,
                                          editions=editions)
+            if measured:
+                found = measurement.read(found, workspace, edition['entries'],
+                                         lambda: bundle_connectors.export(row['bundle'], 'resolvent', representation='expanded'))
         except contribution_editions.EditionRefused:
             self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
             return
@@ -2216,6 +2219,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._contribution_editions(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/claim-envelopes", parsed.path):
                 self._claim_envelopes(parsed.path)
+            elif re.fullmatch(r"/api/runs/[^/]+/measurement", parsed.path):
+                self._claim_envelopes(parsed.path, measured=True)
             elif re.fullmatch(r"/api/runs/[^/]+/revisions/[0-9]+/(research|audit|correction)", parsed.path):
                 parts = parsed.path.split('/')
                 row = runs.get(unquote(parts[3]), self.supervisor.registry)

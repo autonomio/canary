@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from test_review_decisions_api import review_client  # noqa: F401
 
 from canary import measurement, review_decisions
 
@@ -143,3 +144,63 @@ def test_setups_and_scores_are_review_decisions():
                           ('measurement:setup', setup([verdict('1.04'), verdict('1.04')]))):
         with pytest.raises(ValueError):
             review_decisions.validate(decision(subject, body))
+
+
+def test_the_api_mcp_and_cli_set_up_score_and_report_the_measurement(tmp_path, review_client, monkeypatch, capsys):
+    import httpx
+    import jsonschema
+    from test_verified_exports import finish
+
+    from canary import api_contract, cli, command_client, mcp_server, runs
+    client, registry, _, dispatch = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    route = '/api/runs/' + key
+    listed = mcp_server.tool_catalog(api_contract.document())['canary_measurement']
+    assert listed['path'].replace('{key}', key) == route + '/measurement'
+    empty = client.get(route + '/measurement').json()
+    jsonschema.validate(empty, listed['tool'].outputSchema)
+    assert empty['state'] == 'not_started'
+    from test_contribution_editions import correction, revised
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    posted = client.post(route + '/review-decisions', json={
+        'request_id': 'r1', 'expected_last_entry': last,
+        'decision': correction('86.5%', revised('Eradication rose to 86.5% (95% CI 1.04 to 1.34) in 446 children.'))})
+    assert posted.status_code == 200, posted.json()
+    statement = client.get(route + '/claim-envelopes').json()['claims'][0]['statement']
+    found = measurement.numbers(statement)
+    assert found, statement
+    values = tmp_path / 'values.json'
+    values.write_text(json.dumps({'claim_ids': 'contribution', 'verdicts': [
+        {'claim_id': 'c1', 'number': found[0]['text'], 'occurrence': 1, 'verdict': 'pass'},
+        {'claim_id': 'c9', 'number': '1', 'occurrence': 1, 'verdict': 'fail'}]}))
+    real = httpx.Client
+    monkeypatch.setattr(command_client.httpx, 'Client',
+                        lambda **options: real(base_url='http://127.0.0.1:8789', transport=httpx.MockTransport(dispatch)))
+    person = ['--by', 'A. Reviewer', '--role', 'scorer', '--port', '8789']
+    assert cli.main(['measurement', key, '--setup', str(values), '--seed', '3', *person]) == 0
+    capsys.readouterr()
+    started = client.get(route + '/measurement').json()
+    jsonschema.validate(started, listed['tool'].outputSchema)
+    assert started['state'] == 'started' and started['seed'] == 3
+    assert started['scored_edition'] == {k: started['edition'][k] for k in ('number', 'sha256')}
+    assert started['scored_edition']['number'] == 2
+    assert [r['id'] for r in started['rows']] == ['C1/86.5/1', 'C1/95/1', 'C1/1.04/1', 'C1/1.34/1', 'C1/446/1']
+    first = next(r for r in started['rows'] if r['number']['text'] == found[0]['text'])
+    assert first['values'] == 'pass' and first['claim_id'] == 'C1'
+    assert [v['claim_id'] for v in started['unmatched_verdicts']] == ['c9']
+    assert started['result']['outcome'] == 'incomplete' and started['result']['unscored'] == started['sample']
+    for row_id in started['sample']:
+        assert cli.main(['measurement', key, '--score', row_id, '--value', 'right', '--number-role', 'no_envelope_value',
+                         '--scope', 'no_envelope_value', *person]) == 0
+    capsys.readouterr()
+    scored = client.get(route + '/measurement').json()
+    assert scored['result']['unscored'] == [] and scored['result']['outcome'] in ('pass', 'fail')
+    assert all(r['score'] is not None for r in scored['rows'] if r['sampled'])
+    assert cli.main(['measurement', key, '--port', '8789']) == 0
+    assert json.loads(capsys.readouterr().out)['result'] == scored['result']
+    assert cli.main(['measurement', key, '--score', 'C1/404/9', '--value', 'right', '--number-role', 'right',
+                     '--scope', 'fine', *person]) == 1
+    assert client.get('/api/runs/missing/measurement').status_code == 404

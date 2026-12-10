@@ -11,6 +11,7 @@ import json
 import math
 import random
 import re
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from typing import Any
 from .claim_envelopes import _in_notation, _numbers
 
 Record = dict[str, Any]
+Export = Record | Callable[[], Record] | None
 
 SETUP = 'measurement:setup'
 ROW = re.compile(r'(?P<claim>[^/\s]+)/(?P<text>[0-9][0-9,]*(?:\.[0-9]+)?)/(?P<occurrence>[1-9][0-9]*)')
@@ -133,12 +135,15 @@ def contribution_ids(export: Record) -> dict[str, str]:
     return {local: canary for canary, local in mapped.items()}
 
 
-def join(envelopes: Record, workspace: Path, setup: Record | None, export: Record | None = None) -> Record:
-    """One row per number in each claim, joined with the Values verdicts. A verdict that names no row is listed."""
+def join(envelopes: Record, workspace: Path, setup: Record | None, export: Export = None) -> Record:
+    """One row per number in each claim, joined with the Values verdicts. A verdict that names no row is listed. The
+    Resolvent export, or a callable returning it, is read only when the verdicts name the contribution's claim IDs."""
     texts = passage_texts(workspace)
     verdicts: dict[tuple, Record] = {}
     unmatched = []
-    mapping = contribution_ids(export or {}) if setup and setup['claim_ids'] == 'contribution' else None
+    mapping = None
+    if setup and setup['claim_ids'] == 'contribution':
+        mapping = contribution_ids((export() if callable(export) else export) or {})
     for verdict in (setup or {}).get('verdicts', []):
         claim = verdict['claim_id'] if mapping is None else mapping.get(verdict['claim_id'])
         if claim is None:
@@ -225,7 +230,7 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
             'confirmed_envelope_errors': confirmed, 'invented': invented, 'strengthened': strengthened}
 
 
-def read(envelopes: Record, workspace: Path, entries: list[Record], export: Record | None = None) -> Record:
+def read(envelopes: Record, workspace: Path, entries: list[Record], export: Export = None) -> Record:
     """The measurement of a run: its setup, rows, sample, scores and result, or why it has not started."""
     from .assessments import _subjects
     from .claim_envelopes import _standing

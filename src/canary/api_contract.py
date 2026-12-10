@@ -549,6 +549,20 @@ def schemas():
             'studies':arr(O),'studies_not_sent':arr(O),'unattached':arr(O),
             'counts':obj({'claims':I,'with_envelope':I,'with_issues':I,'values':I,'values_without_span':I})},
             ['key','protocol','edition','last_entry','claims','studies','studies_not_sent','unattached','counts']),
+        'Measurement':obj({'key':S,'state':{'enum':['not_started','started']},
+            'edition':obj({'number':nullable(I),'sha256':nullable(S),'reason':S},['number','sha256'],closed=False),
+            'reason':S,'setup_entry':S,'seed':I,'scored_edition':obj({'number':I,'sha256':S}),
+            'rows':arr(obj({'id':S,'claim_id':S,'statement':S,'number':O,'anchor':{'anyOf':[O,{'type':'null'}]},
+                            'scope':{'anyOf':[O,{'type':'null'}]},'passages':arr(O),
+                            'values':{'enum':['pass','fail','not_covered',None]},'disagree':B,'sampled':B,
+                            'score':{'anyOf':[O,{'type':'null'}]}},
+                           ['id','claim_id','number','anchor','passages','values','disagree','sampled','score'],closed=False)),
+            'unmatched_verdicts':arr(O),'claims_sharing_id':arr(O),'sample':arr(S),
+            'result':obj({'outcome':{'enum':['pass','fail','incomplete','edition_changed']},'checks':O,'numbers':I,
+                          'anchored':I,'values_covered':I,'envelope_errors':O,'values_errors':O,'margin':S,
+                          'agreeing_weight':S,'unscored':arr(S),'confirmed_envelope_errors':arr(S),'invented':arr(S),
+                          'strengthened':arr(S)},closed=False)},
+            ['key','state','edition']),
         'ContributionEditions':obj({'editions':arr(obj({
             'number':I,'last_entry':nullable(S),'sha256':S,'previous_sha256':nullable(S),'bytes':I,'within_limit':B,
             'corrections':arr(obj({'entry_id':S,'recorded_at':nullable(S),'record':{'enum':['result','study']},'id':S,
@@ -732,6 +746,15 @@ def document():
     for status, description in (('404', 'Unknown research bundle'), ('409', 'The research bundle has not finished'),
                                 ('500', 'The recorded review history or a stored contribution edition could not be read')):
         result['paths']['/api/runs/{key}/claim-envelopes']['get']['responses'][status] = {
+            'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
+    op('measurement','get','/api/runs/{key}/measurement',
+       'Read the measurement of a finished run: one row per number in each claim with the envelope value that anchors '
+       'it, the source passages and the Values verdict; the rows to score, drawn with the recorded seed; the scores '
+       'recorded as measurement: review decisions; and the estimated envelope and Values errors with pass or fail',
+       'Measurement',params=[key],mcp=True)
+    for status, description in (('404', 'Unknown research bundle'), ('409', 'The research bundle has not finished'),
+                                ('500', 'The recorded review history or a stored contribution edition could not be read')):
+        result['paths']['/api/runs/{key}/measurement']['get']['responses'][status] = {
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     op('contribution_editions','get','/api/runs/{key}/contribution-editions',
        'List the contribution editions: edition 1 is the sealed export; each later one is the complete export with the '
