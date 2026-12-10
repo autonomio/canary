@@ -89,10 +89,42 @@ def test_filling_in_an_unreported_value_is_a_correction_and_a_state_can_be_corre
      {'text': '4.3', 'passage_ids': [], 'origin': 'calculated',
       'calculation': {'inputs': [{'name': 'a', 'value': '2', 'unit': 'N', 'passage_ids': ['R1-p1']}],
                       'formula': 'a * 2', 'assumptions': []}}, 'does not reproduce'),
+    ('value:result:SR1/outcome_result/estimate',
+     {'text': '4', 'passage_ids': [], 'origin': 'calculated',
+      'calculation': {'inputs': [{'name': 'a', 'value': '2', 'unit': 'N', 'passage_ids': ['NOT-HELD']}],
+                      'formula': 'a * 2', 'assumptions': []}}, 'passages the run does not hold: NOT-HELD'),
+    ('value:study:S1/groups/0/sample_size',
+     {'text': '4.3', 'passage_ids': ['R1-p2'], 'origin': 'calculated',
+      'calculation': {'inputs': [{'name': 'a', 'value': '2', 'unit': '', 'passage_ids': ['R1-p1']}],
+                      'formula': 'a * 2', 'assumptions': []}}, 'shape of this field'),
+    ('value:result:SR1/fields/dose', {'text': '6 mg', 'passage_ids': []}, 'cites the passage it is read from'),
+    ('value:result:SR1/fields/dose', {'text': '6 mg', 'passage_ids': ['R2-p1']}, 'outside its reports: R2-p1'),
+    ('value:result:SR1/fields/dose', {'state': 'unclear', 'basis': 'x', 'passage_ids': []}, 'shape of this field'),
 ])
 def test_a_correction_that_fails_an_extraction_check_is_refused(subject, value, message):
+    held = payload()
+    held['study_results'][0]['fields'] = {'dose': field('5 mg')}
     with pytest.raises(ValueError, match=message):
-        value_corrections.apply(payload(), correction(subject, value, revised()), HELD)
+        value_corrections.apply(held, correction(subject, value, revised()), dict(HELD, **{'R2-p1': {'id': 'R2-p1', 'reference_id': 'R2'}}))
+
+
+def test_a_correction_sent_in_the_exported_shape_is_stored_as_the_session_records_it():
+    unchanged = [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]
+    funding = correction('value:study:S1/characteristics/funding', {'value': 'Public grant.', 'paragraph_ids': ['R1-p2']},
+                         unchanged)
+    corrected, change = value_corrections.apply(payload(), funding, HELD)
+    stored = corrected['studies'][0]['characteristics']['funding']
+    assert stored == change['new'] == {'text': 'Public grant.', 'passage_ids': ['R1-p2']}
+    assert study_table.export(corrected['studies'])[0]['characteristics']['funding'] == {
+        'value': 'Public grant.', 'paragraph_ids': ['R1-p2']}
+    calculated = {'value': '0.12', 'paragraph_ids': [], 'origin': 'calculated',
+                  'calculation': {'inputs': [{'name': 'mean', 'value': '12.5', 'unit': 'kgf', 'paragraph_ids': ['R1-p2']}],
+                                  'formula': 'mean * 9.81 / 1000', 'assumptions': ['Standard gravity.']}}
+    corrected, _ = value_corrections.apply(payload(), correction('value:result:SR1/outcome_result/estimate', calculated,
+                                                                 revised()), HELD)
+    estimate = corrected['study_results'][0]['outcome_result']['estimate']
+    assert estimate['text'] == '0.12' and estimate['calculation']['inputs'][0]['passage_ids'] == ['R1-p2']
+    assert study_table.calculation_check(estimate)['status'] == 'reproduced'
 
 
 def test_each_claim_using_the_record_must_be_answered():

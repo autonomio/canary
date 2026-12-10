@@ -99,23 +99,50 @@ def _kind(record: str, path: str) -> str | None:
     return None
 
 
-def _shape(kind: str, path: str, value: Any) -> None:
+def _field_schema(record: str, kind: str, path: str) -> dict:
+    """The shape the extraction gives this field; a result value may also be a cited text saved before calculations."""
     from .coverage_protocol import _precision_schema, _state_schema, _value_schema
     from .study_table import PRECISION_KINDS, REGISTRIES
     field = obj({'text': {'type': 'string'}, 'passage_ids': arr({'type': 'string'})})
-    shapes = {'value': {'anyOf': [_value_schema(), field, _state_schema()]},
-              'count': {'anyOf': [{'type': 'integer', 'minimum': 0}, {'type': 'null'}]},
-              'precision_kind': enum(*PRECISION_KINDS)}
-    if kind == 'value' and path == 'outcome_result/precision':
-        shape = _precision_schema(_value_schema())
-    elif kind == 'registration':
-        shape = {'registry': enum(*REGISTRIES), 'registry_name': {'type': ['string', 'null']},
-                 'number': {'type': 'string', 'pattern': r'\S'}}[path.rsplit('/', 1)[1]]
-    else:
-        shape = shapes[kind]
-    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(shape).iter_errors(_session(value)))
+    if kind == 'count':
+        return {'anyOf': [{'type': 'integer', 'minimum': 0}, {'type': 'null'}]}
+    if kind == 'precision_kind':
+        return enum(*PRECISION_KINDS)
+    if kind == 'registration':
+        return {'registry': enum(*REGISTRIES), 'registry_name': {'type': ['string', 'null']},
+                'number': {'type': 'string', 'pattern': r'\S'}}[path.rsplit('/', 1)[1]]
+    if record == 'study' or re.fullmatch(r'outcome_result/(qualitative|time_point|effect_measure)', path):
+        return {'anyOf': [field, _state_schema(), {'type': 'null'}]}
+    if path.startswith('fields/'):
+        return {'anyOf': [field, {'type': 'null'}]}
+    value = {'anyOf': [_value_schema(), field]}
+    return _precision_schema(value) if path == 'outcome_result/precision' else value
+
+
+def _shape(record: str, kind: str, path: str, value: Any) -> None:
+    error = jsonschema.exceptions.best_match(
+        jsonschema.Draft202012Validator(_field_schema(record, kind, path)).iter_errors(value))
     if error is not None:
         raise ValueError('The corrected value does not have the shape of this field: ' + error.message[:160])
+
+
+def _cites(node: Any) -> list[str]:
+    if isinstance(node, list):
+        return [pid for item in node for pid in _cites(item)]
+    if not isinstance(node, dict):
+        return []
+    own = [pid for pid in node.get('passage_ids', []) if isinstance(pid, str)] \
+        if isinstance(node.get('passage_ids'), list) else []
+    return own + [pid for key, value in node.items() if key != 'passage_ids' for pid in _cites(value)]
+
+
+def _calculations(node: Any) -> list[dict]:
+    if isinstance(node, list):
+        return [found for item in node for found in _calculations(item)]
+    if not isinstance(node, dict):
+        return []
+    own = [node] if node.get('origin') == 'calculated' else []
+    return own + [found for value in node.values() for found in _calculations(value)]
 
 
 def _locate(record: dict, path: list[str]) -> tuple[Any, str | int]:
@@ -224,33 +251,39 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
     kind = _kind(record, joined)
     if kind is None:
         raise ValueError('Canary cannot correct this field: ' + joined)
-    _shape(kind, joined, correction['value'])
+    new = _session(correction['value'])
+    _shape(record, kind, joined, new)
     collection = 'study_results' if record == 'result' else 'studies'
     rows = [r for r in payload.get(collection, []) if isinstance(r, dict) and r.get('id') == identifier]
     if len(rows) != 1:
         raise ValueError(f'No single sent {"study result" if record == "result" else "study"} {identifier}')
     known = held_passages(payload) if held is None else held
-    cited = [pid for pid in _session(correction['value']).get('passage_ids', [])] \
-        if isinstance(correction['value'], dict) else []
+    cited = list(dict.fromkeys(_cites(new)))
     missing = [pid for pid in cited if pid not in known]
     if missing:
         raise ValueError('The corrected value cites passages the run does not hold: ' + ', '.join(missing))
+    if path[0] == 'fields' and new is not None:
+        declared = rows[0].get('reference_ids') or []
+        if not new.get('passage_ids'):
+            raise ValueError('A corrected result field cites the passage it is read from')
+        outside = [pid for pid in new['passage_ids'] if known[pid].get('reference_id') not in declared]
+        if outside:
+            raise ValueError('The corrected result field cites passages outside its reports: ' + ', '.join(outside))
+    from .study_table import calculation_check
+    for calculated in _calculations(new):
+        check = calculation_check(calculated)
+        if check is not None and check['status'] == 'not_reproduced':
+            raise ValueError(f"The corrected calculation does not reproduce its value; Canary computes {check['computed']}")
     before = _issues(payload, record, identifier, known)
     corrected = deepcopy(payload)
     row = next(r for r in corrected[collection] if isinstance(r, dict) and r.get('id') == identifier)
     parent, key = _locate(row, path)
     old = deepcopy(parent[key])
-    if {k: v for k, v in old.items() if k != 'verbatims'} == correction['value'] if isinstance(old, dict) else \
-            old == correction['value']:
+    if _session(old) == new:
         raise ValueError('The corrected value is the value already sent')
-    parent[key] = deepcopy(correction['value'])
+    parent[key] = deepcopy(new)
     if isinstance(old, dict) and 'verbatims' in old and isinstance(parent[key], dict):
-        parent[key]['verbatims'] = [known[pid] for pid in cited]
-    if kind == 'value' and record == 'result':
-        from .study_table import calculation_check
-        check = calculation_check(_session(correction['value']))
-        if check is not None and check['status'] == 'not_reproduced':
-            raise ValueError(f"The corrected calculation does not reproduce its value; Canary computes {check['computed']}")
+        parent[key]['verbatims'] = [known[pid] for pid in parent[key].get('passage_ids', [])]
     added = sorted(set(_issues(corrected, record, identifier, known)) - set(before))
     if added:
         raise ValueError('The corrected value fails a check the sent value passes: ' + '; '.join(added)[:400])
@@ -279,7 +312,7 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
         held = pointers(corrected, claim)
         if held:
             raise ValueError(f'Claim {claim} cannot be withdrawn while {", ".join(held)} still points at it')
-    change = {'record': record, 'id': identifier, 'field': joined, 'old': old, 'new': deepcopy(correction['value']),
+    change = {'record': record, 'id': identifier, 'field': joined, 'old': old, 'new': deepcopy(new),
               'claims': [{'claim_id': c, 'outcome': answered[c]['outcome'], 'text': answered[c]['text']} for c in linked],
               'summary': [{'index': i, 'outcome': summarised[i]['outcome'], 'text': summarised[i]['text']} for i in entries]}
     return corrected, change
