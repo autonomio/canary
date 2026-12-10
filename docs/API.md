@@ -259,7 +259,9 @@ until an accepted or modified entry replaces it, directly or through proposals t
 directly; rejecting a proposal leaves the decision it would have replaced standing. Each standing decision replaces the
 part it records, and `recorded_by` says which each came from. Standing decisions that record different values for one
 part are listed as `envelope_decisions_disagree`: the asserted scope's differing fields are sent as `unknown` naming each
-entry's value, a disputed assertion's relation is sent as `unknown`, and `recorded_by` says `people disagree`.
+entry's value, and so are the assertion's: the fields people agree on are kept, and a differing relation, value
+type, direction or presence is sent as `unknown` naming each entry's value. A differing value type sends the value as
+`unknown`, never one inferred from a study result. `recorded_by` says `people disagree`.
 
 The relation and value type come from that record. The value type picks the value: the estimate for `quantitative`,
 the effect measure and estimate for `distributional`, the reported range for `interval`, the result in words for
