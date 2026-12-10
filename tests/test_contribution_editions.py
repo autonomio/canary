@@ -314,3 +314,19 @@ def test_a_study_field_correction_does_not_flag_a_synthesis(monkeypatch):
     shown = shown_with(monkeypatch, corrections, answer)
     assert shown['binding_issues'] == []
     assert shown['studies'][0]['subject_count'] == 41 and shown['studies'][0]['corrected_fields']['subject_count']['old'] == 40
+
+
+def test_each_import_brings_the_editions_built_from_its_decisions(tmp_path):
+    workspace, store = tmp_path / 'run', tmp_path / 'service'
+    workspace.mkdir()
+    finish(workspace)
+    first = record(workspace, correction('Corrected value', revised()))
+    review_history.import_history(workspace, store)
+    assert [r['number'] for r in review_history.contribution_rows(workspace, store=store)] == [1, 2]
+    last = review_history.edition(workspace)['last_entry']
+    review_history.append(workspace, correction('Corrected again', revised('Revised twice.'), status='modified'),
+                          request_id='r2', expected_last_entry=last, replaces=first)
+    review_history.import_history(workspace, store)
+    served = review_history.contribution_rows(workspace, store=store)
+    assert [r['sha256'] for r in served] == [e['sha256'] for e in editions(workspace)] and len(served) == 3
+    assert contribution_editions.body(workspace, 3, store=store) == editions(workspace)[2]['body']

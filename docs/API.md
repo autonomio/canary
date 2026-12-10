@@ -213,7 +213,7 @@ A contribution edition is the complete contribution with the decided corrections
 export, byte for byte. When recorded decisions change what is sent, Canary builds the next edition from the one before
 it in the same step, runs the sealed export's final checks and size limit on it, and stores it; if that fails, the
 decisions are refused with code `edition_refused` and nothing is recorded. Decisions recorded as one batch make one
-edition. Each later edition carries `method_metadata.contribution_edition`: its number, the SHA-256 of the edition before
+edition, and importing the bundle again brings the editions built since with their decisions. Each later edition carries `method_metadata.contribution_edition`: its number, the SHA-256 of the edition before
 it, the last review entry it was built from, which fixes the whole decision history before it, and every correction
 since edition 1 with its field, old and new value, claim and summary outcomes, reason and who decided. The final checks
 run with the audited claim text, summary text and study records in place. Neither the audit nor the verification receipt

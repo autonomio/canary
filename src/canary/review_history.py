@@ -190,8 +190,26 @@ def _merge_history(stored: sqlite3.Connection, incoming: sqlite3.Connection, bun
     appendix = _methods(incoming, bundle_id)
     if appendix is not None:
         _store_methods(stored, bundle_id, appendix)
+    _merge_editions(stored, incoming)
     if saved_anchor is None and incoming_anchor is not None:
         stored.execute('UPDATE history SET base_sha256 = ?', (incoming_anchor,))
+
+
+def _merge_editions(stored: sqlite3.Connection, incoming: sqlite3.Connection) -> None:
+    """Take the imported contribution editions the service's copy lacks, so each edition arrives with its decisions."""
+    from . import contribution_editions
+    try:
+        ours, theirs = contribution_editions.stored(stored), contribution_editions.stored(incoming)
+    except contribution_editions.EditionRefused as error:
+        raise ReviewStorageError(str(error)) from error
+    if any(mine['sha256'] != other['sha256'] for mine, other in zip(ours, theirs)):
+        raise ReviewConflict('The imported and saved contribution editions differ')
+    if len(theirs) <= len(ours):
+        return
+    stored.execute(f'CREATE TABLE IF NOT EXISTS {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+                   'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+    stored.executemany(f'INSERT INTO {contribution_editions.TABLE} VALUES (?, ?, ?, ?)',
+                       [(e['number'], e['last_entry'], e['sha256'], e['body']) for e in theirs[len(ours):]])
 
 
 def _import_history(root: Path, target: Path, bundle_id: str, checksum: str | None) -> None:
