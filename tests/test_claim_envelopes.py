@@ -433,3 +433,32 @@ def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition
     assert json.loads(capsys.readouterr().out)['edition']['number'] == 2
     assert cli.main(['bundle', key, '--envelopes', '--editions', '--port', '8789']) == 1
     assert client.get('/api/runs/missing/claim-envelopes').status_code == 404
+
+
+def test_the_dashboard_shows_each_claims_envelope_its_tied_values_and_its_issues(tmp_path):
+    import json
+
+    from test_coverage_evidence_ui import run_dashboard
+    precision = {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('1.0'), 'high': bound('1.49')}
+    rows, studies = built({'claims': [claim(text='More eradication (RR 1.22, 95% CI 1.0 to 1.49).', asserted_scope=SCOPE,
+                                            assertion=ASSERTION),
+                                      claim(id='C2', text='Similar at 1.0.'),
+                                      claim(id='C3', corrected={'outcome': 'withdrawn'})],
+                           'study_results': [result(precision=precision)]})
+    found = {'protocol': '1.4', 'edition': {'number': 2, 'sha256': 'ab' * 32}, 'claims': rows, 'studies': studies,
+             'counts': {'claims': 3, 'with_envelope': 2, 'with_issues': 1, 'values': 6, 'values_without_span': 2}}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(found) + r''';
+const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2'), gone=claimEnvelopeHtml('C3');
+assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim<\/summary>/);
+assert.match(one,/\(RR <mark>1\.22<\/mark>, 95% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
+assert.match(one,/<dt>Scope the claim asserts<\/dt><dd>Population: Children with H\. pylori infection/);
+assert.match(one,/Population for R1 is study S1(&#39;|&#x27;|')s population\./);
+assert.match(two,/No relation was recorded for this claim\./);
+assert.match(two,/<li>The claim does not write this value <span class="hint">\/assertion\/value\/number · 1\.22<\/span><\/li>/);
+assert.match(gone,/none sent<\/span><\/summary><p>The claim was withdrawn by a value correction\.<\/p>/);
+assert.match(envelopesHtml(),/2 of 3 claims · 4 of 6 values tied to the claim’s words · 1 with issues · from contribution edition 2 <code>abababababab<\/code>/);
+assert.equal(claimEnvelopeHtml('C9'),'');
+S.envelopes.k={error:'Claim envelopes are built from a finished research bundle'};
+assert.equal(claimEnvelopeHtml('C1'),'');
+assert.match(envelopesHtml(),/finished research bundle/);
+''')
