@@ -311,7 +311,9 @@ def schemas():
             'withheld_share':{'type':'number','minimum':0,'maximum':1},'correction_rounds':I,
             'audit_complete':B,'failure':nullable(S),'run_issues':arr(S),
             'study_accounting_issues':dict(arr(S),
-                description='Unresolved report and study accounting defects that prevent a Resolvent verification receipt.'),
+                description='Unresolved report and study accounting defects retained with the research.'),
+            'study_accounting_scoped':dict(B,
+                description='Study accounting findings were traced to the claims and evidence they affect.'),
             'summary_notes':dict(arr(S),
                 description='Summary paragraph omissions by recorded position and audit round, the provenance of '
                     'restored paragraphs, or the reason the answer is pending.'),

@@ -378,7 +378,7 @@ def _continue_corrections(workspace, continuation, reserve, capacity_checkpoint)
         engine.write(workspace/'run.json', manifest)
 
 
-def run_compiled(staged, workspace):
+def run_compiled(staged, workspace, *, return_result=True):
     from . import coverage_runtime
     staged_packet = json.loads(Path(staged).read_text(encoding='utf-8'))
     packet = verify_compiled(staged_packet)
@@ -395,13 +395,18 @@ def run_compiled(staged, workspace):
     try:
         continuation = staged_packet.get('correction_checkpoint')
         if continuation and not reserved:
-            return _continue_corrections(workspace, continuation, begin, checkpoint)
-        return coverage_runtime.run(spec['question'], workspace,
-            minimum_papers=spec['retrieval']['target_papers'], max_correction_rounds=spec['audit']['max_correction_rounds'],
-            on_reserved=begin, capacity_checkpoint=checkpoint, resume_capacity=resuming, resume_research_output=resuming_research,
-            **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
-            **({'local_text': spec['retrieval']['local_text']}
-                                if spec['retrieval']['corpus'] == 'local_text' else {}))
+            result = _continue_corrections(workspace, continuation, begin, checkpoint)
+        else:
+            result = coverage_runtime.run(spec['question'], workspace,
+                minimum_papers=spec['retrieval']['target_papers'], max_correction_rounds=spec['audit']['max_correction_rounds'],
+                on_reserved=begin, capacity_checkpoint=checkpoint, resume_capacity=resuming, resume_research_output=resuming_research,
+                **({k: spec[k] for k in ('research_state', 'continue_research') if k in spec}), **({'additional_sources': spec['retrieval']['additional_sources']} if spec['retrieval'].get('additional_sources') else {}),
+                **({'local_text': spec['retrieval']['local_text']}
+                                    if spec['retrieval']['corpus'] == 'local_text' else {}))
+        if return_result:
+            return result
+        # The worker process only needs the committed files during bundling.
+        del result
     finally:
         if reserved:
             global _finalizing
@@ -549,7 +554,7 @@ if __name__ == '__main__':
         resume_finalization(sys.argv[1], sys.argv[2])
     else:
         try:
-            run_compiled(sys.argv[1], sys.argv[2])
+            run_compiled(sys.argv[1], sys.argv[2], return_result=False)
         finally:
             finalization_marker(sys.argv[1]).unlink(missing_ok=True)
             signal.alarm(0)

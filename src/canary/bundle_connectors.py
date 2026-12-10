@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -43,7 +44,7 @@ class InvalidExportPart(ValueError):
 def contribution(value, *, size=None):
     """Describe the exact compact file and any verified parts available for it."""
     if size is None:
-        size = len(export_parts.file_bytes(value))
+        size = bundle_encoding.serialized_size(value) + 1
     limit = CONTRIBUTION_LIMIT_BYTES
     info = {'bytes': size, 'limit_bytes': limit, 'within_limit': size <= limit}
     receipt = value['method_metadata'].get('verification', {})
@@ -329,8 +330,8 @@ def verified_export(result, payload):
             evidence_ids=[mapping['evidence'][i] for i in record.get('evidence_ids', [])])
     verification = payload['verification']
     receipt = {k: v for k, v in verification.items() if k != 'audit_basis'}
-    if receipt.get('study_accounting_issues'):
-        # Keep the audited result readable without marking an inconsistent ledger ready for admission.
+    if receipt.get('study_accounting_issues') and (not receipt.get('study_accounting_scoped') or not result['claims']):
+        # Older receipts did not record claim scope. A scoped hold cannot admit an empty result.
         del receipt['version']
     metadata.update(connector_version=5, uncertainty_policy=VERIFIED_UNCERTAINTY_POLICY,
         evidence_independence=independence,
@@ -438,22 +439,31 @@ class ExportCache:
                 with suppress(OSError):
                     stored.body.unlink()
             artifacts = {}
-            result = _build_compact(exporter(workspace, verified_artifacts=artifacts), part, artifacts.values())
+            result = _build_compact(exporter(workspace, verified_artifacts=artifacts), part,
+                                    artifacts.values(), retained=(path, sha256) if retained else None,
+                                    spool=lambda: self._file_path(key))
             if isinstance(result, _MultipartExport):
                 # If temporary storage is unavailable, the request can still use the verified bytes.
                 with suppress(OSError):
                     self._save(key, revision, result)
             return _compact_response(result, part)
 
-    def _save(self, key, revision, result):
+    def _file_path(self, key):
         workspace, connector = key
         name = hashlib.sha256(os.fsencode(workspace) + b'\0' + connector.encode()).hexdigest()
         with self._lock:
             if self._directory is None:
                 self._directory = TemporaryDirectory(prefix='canary-multipart-')
-            path = Path(self._directory.name) / name
+            return Path(self._directory.name) / name
+
+    def _save(self, key, revision, result):
+        path = self._file_path(key)
         try:
-            path.write_bytes(result.body)
+            if isinstance(result.body, Path):
+                if result.body != path:
+                    shutil.copyfile(result.body, path)
+            else:
+                path.write_bytes(result.body)
         except OSError:
             with suppress(OSError):
                 path.unlink()
@@ -482,14 +492,32 @@ def _compact_response(result, part):
     return result.response(part) if isinstance(result, _MultipartExport) else result
 
 
-def _build_compact(result, part, artifacts=()):
-    result = compact(result)
-    body = export_parts.file_bytes(result)
-    size = contribution(result, size=len(body))
-    if 'part_count' in size:
-        return _MultipartExport(body, export_parts.manifest(body, size), tuple(artifacts))
+def _build_compact(result, part, artifacts=(), *, retained=None, spool=None):
+    packed = compact(result)
+    if retained is not None and packed is result:
+        path, sha256 = retained
+        size = contribution(packed, size=path.stat().st_size)
+        if 'part_count' in size:
+            return _MultipartExport(path, export_parts.manifest(None, size, sha256=sha256), tuple(artifacts))
+    else:
+        size = contribution(packed)
+        if 'part_count' in size:
+            if spool is not None:
+                with suppress(OSError):
+                    path = spool()
+                    try:
+                        with path.open('w', encoding='utf-8', newline='') as stream:
+                            json.dump(packed, stream, ensure_ascii=False, separators=(',', ':'))
+                            stream.write('\n')
+                        sha256 = research_bundle.file_hash(path)
+                    except OSError:
+                        path.unlink(missing_ok=True)
+                        raise
+                    return _MultipartExport(path, export_parts.manifest(None, size, sha256=sha256), tuple(artifacts))
+            body = export_parts.file_bytes(packed)
+            return _MultipartExport(body, export_parts.manifest(body, size), tuple(artifacts))
     if part is not None:
         raise InvalidExportPart('This export has 0 numbered parts')
     if not size['within_limit']:
         raise ContributionTooLarge(size['bytes'])
-    return result
+    return packed

@@ -181,6 +181,34 @@ def test_compiled_worker_commits_inputs_before_native_execution_and_keeps_failur
     assert research_bundle.read(workspace)['specification']['resolved']['audit']['budget_seconds'] is None
 
 
+def test_compiled_cli_releases_the_saved_result_before_packaging(tmp_path, monkeypatch):
+    import weakref
+
+    class Result(dict):
+        pass
+
+    staged = tmp_path / 'staged.json'
+    research_bundle.write_json(staged, research_spec.compile_research(DECLARATION))
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    observed = None
+
+    def execute(_question, _workspace, *, on_reserved, **_options):
+        nonlocal observed
+        on_reserved()
+        result = Result()
+        observed = weakref.ref(result)
+        return result
+
+    def finish(_staged, _workspace, **_options):
+        assert observed is not None and observed() is None
+
+    monkeypatch.delenv('RUN_KEY', raising=False)
+    monkeypatch.setattr(coverage_runtime, 'run', execute)
+    monkeypatch.setattr(research_bundle, 'finish_bundle', finish)
+    assert research_bundle.run_compiled(staged, workspace, return_result=False) is None
+
+
 def test_native_finalization_preserves_unicode_separators_in_saved_passages(tmp_path):
     from canary import correction_runtime
     from test_coverage_evidence_ui import run_dashboard

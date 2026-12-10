@@ -88,6 +88,10 @@ details show stored/expanded byte counts and the lossless saving, plus an expand
 download for compatibility. Manifest `encoding` fields are typed in OpenAPI.
 Old plain bundles remain readable; re-export can encode them without rewriting
 their stored files or checksums. Encoding is omitted when it would increase size.
+Very large verified research artifacts use the same numbered downloads with the
+original JSON values and a file checksum. Their retained JSON escapes non-ASCII
+characters to keep subsequent reads bounded. The dashboard still shows the
+complete answer and the bundle manifest reports the delivered byte count.
 
 Canary measures the compact export as UTF-8 JSON followed by one newline. At up
 to 10 MiB it returns the single file. Above 10 MiB, a verified export returns a
@@ -442,8 +446,12 @@ such as an included report with no study, are listed with the table and in the m
 audit. These issues preserve the independent claim verdicts. If included report
 membership disagrees with the study table, or the independent audit records a
 material study accounting defect with inspected passages, the run is partial.
-Its Resolvent export retains the research and the study accounting issues. It
-carries no version 1 receipt for mechanical admission.
+The finding is traced through report, study and passage IDs to the claims
+that rely on those records. Unresolved affected claims and their dependent
+claims are withheld through the existing claim projection. The Resolvent
+export keeps the findings and carries a version 1 receipt for any remaining
+supported claims. Saved results whose findings lack recorded scope keep their
+original admission hold.
 
 A report Canary holds no text of can still belong to an included study when people read it and
 recorded its inclusion, through `screening:` and `full-report:` decisions. Its download receipt

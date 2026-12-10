@@ -32,8 +32,15 @@ def review_client(tmp_path):
         handler.headers = request.headers
         handler.rfile = io.BytesIO(request.content)
         handler._send = Mock()
+        handler._send_headers = Mock()
+        handler.wfile = io.BytesIO()
         handler._send_file = lambda path, kind: handler._send(200, Path(path).read_bytes())
         getattr(handler, 'do_' + request.method)()
+        if handler._send_headers.called:
+            status, content_type, length = handler._send_headers.call_args.args[:3]
+            body = handler.wfile.getvalue()
+            assert len(body) == length
+            return httpx.Response(status, content=body, headers={'Content-Type': content_type})
         status, data = handler._send.call_args.args[:2]
         return httpx.Response(status, content=data) if isinstance(data, bytes) else httpx.Response(status, json=data)
 

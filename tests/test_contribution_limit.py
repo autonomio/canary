@@ -160,6 +160,43 @@ def test_verified_run_that_exceeded_the_limit_now_fits_with_record_audit_and_cla
     assert json.loads(correction['content'])['payload'] == final['claim_revisions'][-2]['payload']
 
 
+@pytest.mark.parametrize('retained', [False, True])
+def test_large_verified_export_preserves_original_parts_without_a_whole_file_buffer(
+        contract_api, tmp_path, monkeypatch, retained):
+    server, client, _ = contract_api
+    workspace = tmp_path / 'large-retained'
+    workspace.mkdir()
+    final, _ = finish(workspace)
+    final['fixture_context'] = 'Synthetic Unicode \U0001f4d6'
+    engine.write(workspace / 'payload.json', final)
+    research_bundle.seal(workspace)
+    monkeypatch.setattr(bundle_encoding, 'REFERENCE_PACKING_LIMIT', 1)
+    monkeypatch.setattr(bundle_connectors, 'CONTRIBUTION_LIMIT_BYTES', 10_000)
+    if retained:
+        (workspace / '.run-reservation').touch()
+        compact_bundle.retain(workspace)
+        original = (workspace / compact_bundle.NAME).read_bytes()
+        assert original.isascii()
+    else:
+        original = export_parts.file_bytes(bundle_connectors.resolvent(workspace))
+    assert json.loads(original)['method_metadata']['verification']['supported_claims'] == 1
+
+    file_bytes = export_parts.file_bytes
+
+    def no_whole_file(value):
+        assert 'claims' not in value
+        return file_bytes(value)
+
+    monkeypatch.setattr(export_parts, 'file_bytes', no_whole_file)
+    runs.register_start('large-retained', 'Synthetic', '', kind='question', bundle=str(workspace),
+                        status='done', path=server.RequestHandlerClass.supervisor.registry)
+    route = '/api/runs/large-retained/exports/resolvent'
+    manifest = client.get(route).raise_for_status().json()
+    parts = [client.get(route, params={'part': index}).raise_for_status().json()
+             for index in range(1, manifest['part_count'] + 1)]
+    assert export_parts.assemble(manifest, parts) == original
+
+
 def test_retained_contribution_refused_before_is_packed_again_within_the_limit(tmp_path, monkeypatch):
     workspace = tmp_path / 'retained'
     workspace.mkdir()
@@ -393,7 +430,8 @@ def test_oversized_verified_export_with_study_accounting_issues(contract_api, tm
     research_bundle.seal(workspace)
     verification = final['verification']
     assert verification['version'] == 1 and verification['study_accounting_issues']
-    assert run['status'] == 'partial' and final['claims']
+    assert run['status'] == 'partial' and not final['claims']
+    assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
 
     key = 'study-accounting'
     connector = next(iter(bundle_connectors.EXPORTERS))
@@ -419,7 +457,7 @@ def test_oversized_verified_export_with_study_accounting_issues(contract_api, tm
     export = json.loads(restored)
     assert compact_bundle.payload(export) == final
     metadata = export['method_metadata']
-    assert metadata['claim_metadata']['c1']['uncertainty'] == final['claims'][0]['uncertainty']
+    assert metadata['withheld_claims'][0]['claim']['uncertainty'] == raw['claims'][0]['uncertainty']
     assert metadata['verification']['study_accounting_issues'] == verification['study_accounting_issues']
     assert 'version' not in metadata['verification']
     assert (workspace / compact_bundle.NAME).read_bytes() == saved

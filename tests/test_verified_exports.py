@@ -44,26 +44,80 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None, ev
     return final,original
 
 
-@pytest.mark.parametrize('defect', ['dangling-family', 'missing-ancestry', 'unrelated-finding', 'clean'])
-def test_resolvent_receipt_requires_consistent_study_accounting(tmp_path, defect):
+def test_verified_projection_does_not_decode_an_unused_investigation(tmp_path, monkeypatch):
+    final, _ = finish(tmp_path)
+    load = coverage_export._load
+
+    def only_needed_inputs(path, default):
+        assert path.name != 'investigation.json'
+        return load(path, default)
+
+    monkeypatch.setattr(coverage_export, '_load', only_needed_inputs)
+    answer = coverage_export.export_bundle(tmp_path)['answer']
+    assert [claim['text'] for claim in answer['claims']] == [claim['text'] for claim in final['claims']]
+
+
+@pytest.mark.parametrize('defect', [
+    'dangling-family', 'duplicate-study', 'malformed-duplicate-study', 'missing-ancestry',
+    'legacy-accounting', 'unrelated-finding', 'clean',
+])
+def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findings(tmp_path, defect):
+    from canary.study_table import message
     from test_study_table import study
 
-    _, manifest = prepared(tmp_path)
+    initial, manifest = prepared(tmp_path)
     manifest['study_table_version'] = 1
     engine.write(tmp_path/'run.json', manifest)
+    text = 'A separate synthetic record.'
+    passages = engine.canonical_passages(text, 'W2')
+    for path in ('papers/W2.txt', 'texts/W2.txt'):
+        (tmp_path/path).write_bytes(text.encode())
+    (tmp_path/'passages/W2.jsonl').write_text(json.dumps(passages[0]) + '\n', encoding='utf-8')
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    engine.write(tmp_path/'download-receipts/W2.json', {'reference': dict(initial['references'][0],
+        id='W2', url='https://example.org/separate', file='papers/W2.txt', text_file='texts/W2.txt',
+        body_sha256=digest, text_sha256=digest)})
     raw = engine.read(tmp_path/'investigation.json')
-    raw['studies'] = [study(
-        characteristics={name: None for name in study()['characteristics']},
-        reports=[{'reference_id': 'W1', 'status': 'confirmed', 'kind': 'primary',
-                  'basis': 'Synthetic report.', 'passage_ids': ['W1-p0001']}],
-        groups=[], planned_variables=[])]
+    raw['claims'].extend([
+        dict(raw['claims'][0], id='C2', text='A separately supported claim.', evidence_ids=['E2']),
+        dict(raw['claims'][0], id='C3', text='A claim that requires C1.', evidence_ids=['E3']),
+    ])
+    raw['evidence'].extend([
+        dict(raw['evidence'][0], id='E2', passage_ids=['W2-p0001']),
+        dict(raw['evidence'][0], id='E3', passage_ids=['W2-p0001'], premise_claim_ids=['C1']),
+    ])
+    raw['studies'] = [
+        study(id=identifier, characteristics={name: None for name in study()['characteristics']},
+              reports=[{'reference_id': work, 'status': 'confirmed', 'kind': 'primary',
+                        'basis': 'Synthetic report.', 'passage_ids': [work + '-p0001']}],
+              groups=[], planned_variables=[])
+        for identifier, work in [('S1', 'W1'), ('S3', 'W2')]
+    ]
+    if defect in ('duplicate-study', 'malformed-duplicate-study'):
+        duplicate = deepcopy(raw['studies'][0])
+        if defect == 'malformed-duplicate-study':
+            duplicate['reports'].extend([None, {}])
+            raw['studies'].extend([None, {}])
+        raw['studies'].append(duplicate)
     engine.write(tmp_path/'investigation.json', raw)
+    engine.write(tmp_path/'selection.json', {'selected_for_review_ids': ['W1', 'W2']})
     reviews = engine.read(tmp_path/'reviewed-papers.json')
-    reviews[0]['related_study_ids'] = ['S1', 'S2'] if defect == 'dangling-family' else ['S1']
+    reviews[0]['related_study_ids'] = ['S1', 'S2'] if defect in ('dangling-family', 'legacy-accounting') else ['S1']
+    reviews.append(dict(reviews[0], work_id='W2', related_study_ids=['S3'], passage_ids_read=['W2-p0001']))
     engine.write(tmp_path/'reviewed-papers.json', reviews)
 
     payload = engine.bind_payload(tmp_path)
+    if defect == 'legacy-accounting':
+        mechanical = payload['mechanical_audit']
+        mechanical['study_accounting_issues'] = [message(row) for row in mechanical['study_accounting_issues']]
     audit = audit_for(payload)
+    audit['source_reviewed_ids'].append('W2')
+    for check in audit['claim_checks'][1:]:
+        check.update(reference_ids=['W2'], passage_ids=['W2-p0001'])
+    audit['evidence_checks'].extend(
+        dict(audit['evidence_checks'][0], evidence_id=identifier, reference_ids=['W2'],
+             passage_ids=['W2-p0001'], study_family_ids=['S3'])
+        for identifier in ('E2', 'E3'))
     if defect in ('missing-ancestry', 'unrelated-finding'):
         audit['findings'] = [{
             'id': 'F1', 'severity': 'material',
@@ -72,24 +126,45 @@ def test_resolvent_receipt_requires_consistent_study_accounting(tmp_path, defect
             'claim_ids': [], 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'],
         }]
     bound = audit_validation.bind(payload, audit)
+    assert all(check['assessment'] == 'supported' for check in bound['claim_checks'])
     final = corrections.finalize(payload, bound, [])
     engine.record_verified_result(tmp_path, final, manifest)
     engine.write(tmp_path/'run.json', manifest)
     coverage_export.export_bundle(tmp_path)
     research_bundle.seal(tmp_path)
 
-    blocked = defect in ('dangling-family', 'missing-ancestry')
-    assert [claim['id'] for claim in final['claims']] == ['C1']
-    assert bool(final['verification'].get('study_accounting_issues')) == blocked
-    assert manifest['status'] == ('partial' if blocked or defect == 'unrelated-finding' else 'complete')
+    affected = defect in ('dangling-family', 'duplicate-study', 'malformed-duplicate-study', 'missing-ancestry')
+    legacy = defect == 'legacy-accounting'
+    assert corrections.targets(payload, bound) == (['C1'] if affected else [])
+    assert [claim['id'] for claim in final['claims']] == (['C2'] if affected else ['C1', 'C2', 'C3'])
+    assert bool(final['verification'].get('study_accounting_issues')) == (affected or legacy)
+    assert manifest['status'] == ('complete' if defect == 'clean' else 'partial')
 
     exported = bundle_connectors.export(tmp_path, 'resolvent')
-    assert [claim['statement'] for claim in exported['claims']] == [final['claims'][0]['text']]
-    assert (exported['method_metadata']['verification'].get('version') == 1) == (not blocked)
+    assert [claim['statement'] for claim in exported['claims']] == [claim['text'] for claim in final['claims']]
+    meta = exported['method_metadata']
+    assert meta['verification'].get('version') == (None if legacy else 1)
+    assert meta['verification']['supported_claims'] == len(exported['claims'])
+    assert meta['verification']['withheld_claims'] == (2 if affected else 0)
+    if affected:
+        assert [row['claim']['id'] for row in meta['withheld_claims']] == ['C1', 'C3']
+        assert 'Study table:' in meta['withheld_claims'][0]['reason']
+        assert list(meta['id_map']['claims']) == ['C2']
+        assert list(meta['id_map']['evidence']) == ['E2']
+        receipt = meta['claim_metadata'][exported['claims'][0]['id']]
+        assert receipt['final_check'] == bound['claim_checks'][1]
+        assert receipt['statement_sha256'] == hashlib.sha256(exported['claims'][0]['statement'].encode()).hexdigest()
     retained = compact_bundle.payload(exported)
     assert retained['studies'] == raw['studies']
     assert retained['accounting'] == payload['accounting']
     assert retained['independent_audit']['findings'] == bound['findings']
+    if defect == 'missing-ancestry':
+        run_dashboard(tmp_path, {'verification': final['verification']}, """
+const html = contributionHtml({contribution: {bytes: 10, limit_bytes: 10485760, within_limit: true}}, graph.verification);
+assert.match(html, /Study accounting findings/);
+assert.match(html, /Study table: material audit finding F1/);
+assert.doesNotMatch(html, /Admission held/);
+""")
 
 
 def test_export_preserves_normal_engine_v2_summary(tmp_path, monkeypatch):
@@ -651,7 +726,7 @@ assert.match(withheldClaimsHtml(graph), /W1-p0002/);
 def test_unreferenced_slice_mismatch_does_not_count_as_an_evidence_source(tmp_path):
     _, manifest = prepared(tmp_path)
     raw = engine.read(tmp_path / 'investigation.json')
-    raw.update(claims=[], evidence=[], executive_summary=[], gaps=[], residue=[])
+    raw.update(claims=[], evidence=[], executive_summary=[], gaps=[], residue=[], studies=[])
     engine.write(tmp_path / 'investigation.json', raw)
     path = tmp_path / 'passages/W1.jsonl'
     passage = json.loads(path.read_text())

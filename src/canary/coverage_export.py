@@ -45,7 +45,9 @@ def _load(path: Path, default):
 def _save(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".export.tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
     temporary.replace(path)
 
 
@@ -429,10 +431,11 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     payload = payload if isinstance(payload, dict) else {}
     accounting = payload.get("accounting", {})
     accounting = accounting if isinstance(accounting, dict) else {}
-    investigation = _load(research / "investigation.json", payload.get("research", payload))
-    investigation = investigation if isinstance(investigation, dict) else {}
     if payload.get("verification", {}).get("version") or payload.get("research_status") == "candidate_research_pending_audit":
         investigation = payload  # Final supported claims; original investigation is immutable history.
+    else:
+        investigation = _load(research / "investigation.json", payload.get("research", payload))
+        investigation = investigation if isinstance(investigation, dict) else {}
     selection = _load(research / "selection.json", payload.get("selection", {}))
     selection = selection if isinstance(selection, dict) else {}
     from .coverage_protocol import published_question_plan, restore_review_reason
