@@ -5121,6 +5121,7 @@
   function envelopeText(x) {
     if (x==null) return '<span class="muted">Not recorded</span>';
     if (Array.isArray(x)) return x.map(esc).join('; ') || '<span class="muted">None</span>';
+    if (typeof x==='boolean') return x ? 'Present' : 'Absent';
     if (typeof x!=='object') return esc(x);
     if ('decimal' in x) return `${esc(x.decimal)}${x.span ? '' : ' <span class="muted">(not tied to the claim’s words)</span>'}`;
     return envelopeUnstated(x) || esc(JSON.stringify(x));
@@ -5142,14 +5143,16 @@
   function envelopeValue(v) {
     if (!v) return '<span class="muted">Not recorded</span>';
     if (envelopeUnstated(v)) return envelopeUnstated(v);
-    const parts={quantitative:()=>envelopeText(v.number),distributional:()=>`${esc(v.statistic || '')} ${envelopeText(v.centre)}`,interval:()=>`${envelopeText(v.low)} to ${envelopeText(v.high)}`,directional:()=>esc(v.direction),boolean:()=>v.present ? 'Present' : 'Absent',qualitative:()=>envelopeText(v.text)};
+    const parts={quantitative:()=>envelopeText(v.number),distributional:()=>`${envelopeText(v.statistic)} ${envelopeText(v.centre)}`,interval:()=>`${envelopeText(v.low)} to ${envelopeText(v.high)}`,directional:()=>envelopeText(typeof v.direction==='string' ? v.direction.replaceAll('_',' ') : v.direction),boolean:()=>envelopeText(v.present),qualitative:()=>envelopeText(v.text)};
     return `${esc(v.type)} · ${(parts[v.type] || (()=>esc(JSON.stringify(v))))()}`;
   }
   function envelopeUncertainty(u) {
     if (!u) return '<span class="muted">None stated</span>';
     if (envelopeUnstated(u)) return envelopeUnstated(u);
-    const kind={confidence_interval:'Confidence interval',credible_interval:'Credible interval',standard_error:'Standard error',standard_deviation:'Standard deviation',p_value:'P value'}[u.kind] || u.kind;
-    return `${esc(kind)}${u.level ? ` (${esc(u.level)}%)` : ''} · ${u.low ? `${envelopeText(u.low)} to ${envelopeText(u.high)}` : envelopeText(u.value)}`;
+    const kind={confidence_interval:'Confidence interval',credible_interval:'Credible interval',standard_error:'Standard error',standard_deviation:'Standard deviation',p_value:'P value',interquartile_range:'Interquartile range'}[u.kind] || u.kind;
+    const level=typeof u.level==='string' ? ` (${esc(u.level)}%)` : u.level ? ` (level ${envelopeText(u.level)})` : '';
+    const amount='number' in u ? envelopeText(u.number) : `${envelopeText(u.low)} to ${envelopeText(u.high)}`;
+    return `${esc(kind)}${level} · ${amount}`;
   }
   function envelopeIssue(i) {
     const said={value_not_in_claim:'The claim does not write this value',value_ambiguous_in_claim:`The claim writes this value in ${i.places} places`,span_check_failed:'The span did not match the claim',relation_not_recorded:'No relation was recorded',value_type_not_recorded:'No value type was recorded',value_type_not_in_result:`The result cannot give a ${i.value_type} value`,pooled_estimate_not_reproduced:'The pooled estimate was not reproduced, so no number is sent',no_primary_analysis:'The synthesis has no primary analysis',bias_not_sent:'A risk-of-bias assessment is not sent: its study has no identifier',study_without_identifier:'A study has no identifier 1.4 accepts',studies_share_identifier:'Two studies share one identifier',envelope_not_valid:'The envelope did not meet the 1.4 schema',envelope_not_built:'The envelope could not be built'}[i.kind] || String(i.kind).replaceAll('_',' ');
