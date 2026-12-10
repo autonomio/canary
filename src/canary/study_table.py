@@ -73,16 +73,33 @@ def issues(studies, *, references, passages, reviews, plan):
             if shared == identifier or shared not in counts:
                 found.append({'kind': 'unknown_shared_study', 'study_id': identifier, 'shared_study_id': shared})
             found.extend(_cited(identifier, 'shared with ' + str(shared), link.get('passage_ids', []), passages, None))
+    found.extend(_membership_issues(reviews, members))
+    return found
+
+
+def _membership_issues(reviews, members):
     for review in reviews:
         reference = review.get('work_id')
         declared = {s for s in review.get('related_study_ids', []) if isinstance(s, str)}
         recorded = {s for s in members.get(reference, set()) if isinstance(s, str)}
         if not recorded:
-            found.append({'kind': 'report_without_study', 'reference_id': reference, 'review_study_ids': sorted(declared)})
+            yield {'kind': 'report_without_study', 'reference_id': reference, 'review_study_ids': sorted(declared)}
         elif declared != recorded:
-            found.append({'kind': 'study_membership_mismatch', 'reference_id': reference,
-                          'review_study_ids': sorted(declared), 'study_ids': sorted(recorded)})
-    return found
+            yield {'kind': 'study_membership_mismatch', 'reference_id': reference,
+                   'review_study_ids': sorted(declared), 'study_ids': sorted(recorded)}
+
+
+def recorded_accounting_issues(studies, reviews):
+    """Reconstruct only ledger scopes whose serialized message can be matched exactly."""
+    counts = Counter(study.get('id') for study in _rows(studies))
+    members = {}
+    for study in _rows(studies):
+        for report in _rows(study.get('reports')):
+            members.setdefault(report.get('reference_id'), set()).add(study.get('id'))
+    for key, count in counts.items():
+        if count > 1:
+            yield {'kind': 'duplicate_study_id', 'study_id': key}
+    yield from _membership_issues(reviews, members)
 
 
 UNIT_ALIASES = {'N/mm2': 'MPa', 'kN/mm2': 'GPa', 'N/m2': 'Pa', 'kN/m2': 'kPa', 'percent': '%'}

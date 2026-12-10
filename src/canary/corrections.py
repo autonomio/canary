@@ -33,12 +33,25 @@ def blocking_issues(payload):
 
 def study_accounting_scopes(payload, audit):
     """Keep the original messages for bundles saved before the issues carried scope."""
-    from .study_table import _rows, message
+    from .study_table import _rows, message, recorded_accounting_issues
+
+    replay = payload.get('replay_study_accounting') is True
+    legacy = {}
+    findings = {}
+    if replay:
+        for record in recorded_accounting_issues(payload.get('studies'), _rows(payload.get('reviewed_papers'))):
+            legacy.setdefault(message(record), []).append(record)
+        for finding in _rows(audit.get('findings')):
+            if finding.get('scope') == 'study_accounting' and finding.get('severity') == 'material':
+                findings.setdefault(finding.get('id'), []).append(finding)
 
     for issue in (payload.get('mechanical_audit') or {}).get('study_accounting_issues', []):
         if not isinstance(issue, dict):
-            yield issue, None
-            continue
+            matching = legacy.get(issue, [])
+            if len(matching) != 1:
+                yield issue, None
+                continue
+            issue = matching[0]
         study_ids = set(issue.get('study_ids', [])) ^ set(issue.get('review_study_ids', []))
         reference_ids = {issue['reference_id']} if 'reference_id' in issue else set()
         if 'study_id' in issue:
@@ -52,6 +65,9 @@ def study_accounting_scopes(payload, audit):
     for finding in audit.get('study_accounting_findings', []):
         scope = finding if isinstance(finding, dict) else None
         label = finding['id'] if scope is not None else finding
+        matching = findings.get(label, [])
+        if scope is None and len(matching) == 1:
+            scope = matching[0]
         yield 'Study table: material audit finding ' + label, scope
 
 
@@ -688,7 +704,8 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
         independent_audit=deepcopy(audit), verification={'version': VERSION, 'projection_version': rule,
             **({'premise_audits': deepcopy(premise_audits)} if premise_audits else {}),
             'audit_basis': {**{k: original.get(k) for k in audit_validation.SNAPSHOT_FIELDS},
-                            **{k: original[k] for k in audit_validation.RECORDED_FIELDS if k in original}},
+                            **{k: original[k] for k in audit_validation.RECORDED_FIELDS if k in original},
+                            **({'replay_study_accounting': True} if original.get('replay_study_accounting') else {})},
             'candidate_claims': len(payload.get('claims', [])) + len(withdrawn),
             'supported_claims': len(accepted), 'withheld_claims': len(withheld),
             'withheld_share': len(withheld)/(len(accepted)+len(withheld)) if accepted or withheld else 0,
