@@ -1953,16 +1953,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
             return
         workspace, store = self._decision_paths(row)
+        def finished() -> tuple | None:
+            manifest = bundle_store.read(workspace)
+            if manifest['state'] != 'finished':
+                return None
+            view = research_bundle(workspace)
+            return view, methods.for_bundle(workspace, manifest, store, view)
         try:
-            with review_history.reading(workspace):
-                manifest = bundle_store.read(workspace)
-                if manifest['state'] != 'finished':
-                    self._send(409, {'error': 'Claim envelopes are built from a finished research bundle',
-                                     'code': 'envelopes_unavailable'})
-                    return
-                view = research_bundle(workspace)
-                appendix = methods.for_bundle(workspace, manifest, store, view)
-            edition, editions = review_history.snapshot(workspace, store=store)
+            edition, editions, seen = review_history.snapshot(workspace, store=store, before=finished)
+            if seen is None:
+                self._send(409, {'error': 'Claim envelopes are built from a finished research bundle',
+                                 'code': 'envelopes_unavailable'})
+                return
+            view, appendix = seen
             ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
             found = claim_envelopes.read(view, workspace, edition['entries'], ledger, edition['last_entry'], store=store,
                                          editions=editions)
