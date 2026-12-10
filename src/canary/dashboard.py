@@ -1962,9 +1962,10 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 view = research_bundle(workspace)
                 appendix = methods.for_bundle(workspace, manifest, store, view)
-            edition = review_history.edition(workspace, store=store)
+            edition, editions = review_history.snapshot(workspace, store=store)
             ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
-            found = claim_envelopes.read(view, workspace, edition['entries'], ledger, edition['last_entry'], store=store)
+            found = claim_envelopes.read(view, workspace, edition['entries'], ledger, edition['last_entry'], store=store,
+                                         editions=editions)
         except (review_history.ReviewStorageError, OSError):
             self._send(500, {'error': 'Could not read the recorded review history', 'code': 'review_storage_error'})
             return

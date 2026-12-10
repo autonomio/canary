@@ -161,8 +161,11 @@ def asserted_scope(recorded: Any) -> Record | None:
     return scope
 
 
-def outcome(results: list[Record], protocol: list[Record], synthesis: Record | None, values: Values) -> Record:
-    """What was measured: the planned outcome from the protocol, with the results' metric, unit and time point."""
+def outcome(results: list[Record], protocol: list[Record], synthesis: Record | None, values: Values,
+            issues: list[Record] | None = None) -> Record:
+    """What was measured: the planned outcome from the protocol, with the results' metric, unit and time point. Each
+    result's unit is the one it reports; the protocol's unit stands in only when the result reports none, and a result
+    reporting another unit is listed."""
     defined = {(o.get('id'), o.get('protocol_version')): o for o in _rows(protocol)}
     names, metrics, units, times = [], [], [], []
     for result in results:
@@ -173,7 +176,12 @@ def outcome(results: list[Record], protocol: list[Record], synthesis: Record | N
         names.append(_text(planned.get('name')) or _text(link.get('name')) or values.text(fields.get('outcome')))
         metrics.append(values.text(recorded.get('effect_measure')) if 'effect_measure' in recorded
                        else _text(planned.get('effect_measure')))
-        units.append(_text(planned.get('unit')) or values.text(fields.get('units')))
+        reported, protocol_unit = values.text(fields.get('units')), _text(planned.get('unit'))
+        units.append(protocol_unit if 'units' not in fields and protocol_unit else reported)
+        if isinstance(reported, str) and protocol_unit and reported.strip().casefold() != protocol_unit.strip().casefold() \
+                and issues is not None:
+            issues.append({'kind': 'unit_differs_from_protocol', 'study_result_id': result.get('id'),
+                           'reported': reported, 'protocol': protocol_unit})
         times.append(values.text(recorded.get('time_point')) if 'time_point' in recorded else _text(planned.get('time_point')))
     if synthesis is not None:
         names = [_text(synthesis.get('outcome'))] if _text(synthesis.get('outcome')) else names
@@ -475,8 +483,17 @@ def _numbers(node: Any, path: str = ''):
             yield from _numbers(value, f'{path}/{key}')
 
 
+MINUS = '-\u2212\u2013'
+
+
 def _digits(text: str) -> str:
     return re.sub(r'[^0-9]', '', text)
+
+
+def _signed(text: str) -> str:
+    """A number's sign and digits, reading a minus, minus sign or en dash before it as negative."""
+    stripped = text.strip()
+    return ('-' if stripped[:1] in MINUS else '') + _digits(stripped)
 
 
 def check_span(statement: str, found: Record) -> bool:
@@ -484,7 +501,8 @@ def check_span(statement: str, found: Record) -> bool:
     span = found.get('span')
     return (isinstance(span, dict) and isinstance(statement, str) and 0 <= span.get('start', -1) < span.get('end', -1)
             <= len(statement) and statement[span['start']:span['end']] == span.get('text')
-            and _digits(span['text']) == _digits(found['decimal']))
+            and _signed(span['text']) == _signed(found['decimal'])
+            and (span['start'] == 0 or statement[span['start'] - 1] not in MINUS + '0123456789.'))
 
 
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
@@ -495,7 +513,11 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     text = statement if isinstance(statement, str) else ''
     for path, found in _numbers(envelope.get('assertion') or {}, '/assertion'):
         counted['values'] += 1
-        places = [m for m in re.finditer(r'(?<![0-9.])' + re.escape(found['decimal']) + r'(?![0-9]|\.[0-9])', text)]
+        negative = found['decimal'].startswith('-')
+        body = re.escape(found['decimal'].lstrip('-'))
+        signs = re.escape(MINUS)
+        pattern = (f'[{signs}]' if negative else '') + body
+        places = list(re.finditer(rf'(?<![0-9.{signs}]){pattern}(?![0-9]|\.[0-9])', text))
         if len(places) == 1:
             found['span'] = {'start': places[0].start(), 'end': places[0].end(), 'text': places[0].group()}
         else:
@@ -509,15 +531,21 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
 
 
 def decided_envelopes(entries: list[Record]) -> dict[str, Record]:
-    """Each claim's standing person decision on its asserted scope and assertion, by claim ID."""
+    """Each claim's standing person decision on its asserted scope and assertion, by claim ID. A decision stands until
+    a decided entry replaces it, as an assessment does: a proposal to replace it leaves it standing."""
+    from .assessments import _current, _subjects
+    rows, _ = _subjects(entries, 'envelope:')
+    by_subject: dict[str, list[Record]] = {}
+    for row in rows:
+        by_subject.setdefault(row['subject'], []).append(row)
     found: dict[str, Record] = {}
-    replaced = {e.get('replaces') for e in entries if e.get('replaces')}
-    for entry in entries:
-        decision = entry.get('decision') if isinstance(entry.get('decision'), dict) else {}
-        match = SUBJECT.fullmatch(str(decision.get('subject_id') or ''))
-        if not match or entry.get('id') in replaced or decision.get('status') not in ('accepted', 'modified'):
-            continue
-        found[match['claim']] = dict(decision['envelope'], entry_id=entry.get('id'), decided_by=decision.get('decided_by'))
+    for subject, history in by_subject.items():
+        decided, _, _ = _current(history, 'envelope')
+        standing = [row for row in decided if row['decision']['status'] in ('accepted', 'modified')]
+        if standing:
+            row = standing[-1]
+            found[SUBJECT.fullmatch(subject)['claim']] = dict(row['decision']['envelope'], entry_id=row['id'],
+                                                              decided_by=row['decision'].get('decided_by'))
     return found
 
 
@@ -559,7 +587,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             observed, notes = observed_scope(own, studies, values)
             row['scope_notes'] = notes
             envelope['scope'] = {'observed': observed, **({'asserted': asserted} if asserted is not None else {})}
-            envelope['outcome'] = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values)
+            envelope['outcome'] = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values, issues)
         elif asserted is not None:
             envelope['scope'] = {'asserted': asserted}
         claimed = recorded_assertion({'assertion': recorded['assertion']})
@@ -656,13 +684,13 @@ def edition(answer: Record, workspace) -> Record:
 
 
 def read(view: Record, workspace, entries: list[Record], ledger: Record | None, last_entry: str | None, *,
-         store=None) -> Record:
+         store=None, editions: list[Record] | None = None) -> Record:
     """Every claim of a finished run with its 1.4 envelope or why it has none, built from the latest contribution
     edition and the decided assessments, with the edition's number and SHA-256."""
     from . import assessments, certainty, missing_results
     from .contribution_editions import annotate
     answer = view.get('answer') if isinstance(view.get('answer'), dict) else {}
-    answer = annotate(answer, workspace, store=store)
+    answer = annotate(answer, workspace, store=store, rows=editions)
     shown = dict(view, answer=answer)
     bias = assessments.review(answer, entries, ledger, last_entry)
     gaps = missing_results.review(answer, entries, last_entry)

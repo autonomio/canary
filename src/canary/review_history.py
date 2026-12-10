@@ -326,6 +326,26 @@ def edition(workspace: str | Path, last_entry: str | None = None, *, store: Path
                 return _edition(db, bundle_id, checksum, last_entry)
 
 
+def snapshot(workspace: str | Path, *, store: Path | None = None) -> tuple[Record, list[Record]]:
+    """The decisions through the most recent entry and the latest contribution edition, read under one lock and in one
+    transaction, so no decision recorded between the two reads can mix two states."""
+    from . import contribution_editions
+    root = Path(workspace).resolve()
+    with reading(root):
+        bundle_id, checksum = _base(root)
+        with _directory(root, bundle_id, checksum, store) as directory:
+            path = directory / NAME
+            if not path.exists():
+                return dict(version=VERSION, bundle_id=bundle_id, base_sha256=checksum, last_entry=INITIAL, entries=[]), []
+            _recover_binding(root, directory, bundle_id, checksum)
+            with _connect(path, mode=_read_mode(path)) as db:
+                db.execute('BEGIN')
+                try:
+                    return _edition(db, bundle_id, checksum, None), contribution_editions.stored(db, [-1])
+                finally:
+                    db.rollback()
+
+
 def contribution_rows(workspace: str | Path, *, store: Path | None = None, numbers: list[int] | None = None) -> list[Record]:
     """The stored contribution editions with their bytes, oldest first, or only those in `numbers` (-1 is the latest);
     none before a decision changes what is sent."""

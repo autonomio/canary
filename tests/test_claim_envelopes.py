@@ -462,3 +462,77 @@ S.envelopes.k={error:'Claim envelopes are built from a finished research bundle'
 assert.equal(claimEnvelopeHtml('C1'),'');
 assert.match(envelopesHtml(),/finished research bundle/);
 ''')
+
+
+def test_a_result_keeps_the_unit_it_reports_and_a_unit_differing_from_the_protocols_is_listed():
+    planned = [{'id': 'O1', 'protocol_version': 'v1', 'name': 'H. pylori eradication', 'unit': 'g'}]
+    reported = result()
+    reported['fields']['units'] = bound('mg')
+    rows, _ = built({'protocol_outcomes': planned, 'study_results': [reported]})
+    assert rows[0]['envelope']['outcome']['unit'] == 'mg'
+    assert {'kind': 'unit_differs_from_protocol', 'study_result_id': 'R1', 'reported': 'mg', 'protocol': 'g'} in rows[0]['issues']
+    rows, _ = built({'protocol_outcomes': planned})
+    assert rows[0]['envelope']['outcome']['unit'] == 'g'
+    assert not [i for i in rows[0]['issues'] if i['kind'] == 'unit_differs_from_protocol']
+
+
+def test_a_value_takes_no_span_inside_a_number_of_the_other_sign():
+    for minus in ('-', '−', '–'):
+        row = anchored(f'The effect was {minus}1.22, 95% CI 1.0 to 1.49.')
+        assert 'span' not in row['envelope']['assertion']['value']['number']
+        assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.22'} in row['issues']
+    rows, _ = built({'claims': [claim(text='The difference was −0.5 points.')],
+                     'study_results': [result(estimate=dict(bound('-0.5', 'W1-p1'), origin='reported'))]})
+    number = rows[0]['envelope']['assertion']['value']['number']
+    assert number['span'] == {'start': 19, 'end': 23, 'text': '−0.5'}
+    found = {'decimal': '1.22', 'span': {'start': 1, 'end': 5, 'text': '1.22'}}
+    assert not envelopes.check_span('-1.22', found)
+    assert not envelopes.check_span('-1.22', {'decimal': '-1.22', 'span': {'start': 1, 'end': 5, 'text': '1.22'}})
+
+
+def test_a_proposal_to_replace_an_envelope_decision_leaves_it_standing_until_decided():
+    accepted = {'id': 'e1', 'decision': envelope_decision({'assertion': ASSERTION})}
+    proposed = {'id': 'e2', 'replaces': 'e1', 'decision': envelope_decision({'assertion': dict(ASSERTION, relation='causal')},
+                                                                            status='proposed')}
+    assert envelopes.decided_envelopes([accepted, proposed])['C1']['entry_id'] == 'e1'
+    decided = {'id': 'e3', 'replaces': 'e2', 'decision': envelope_decision({'assertion': dict(ASSERTION, relation='causal')})}
+    found = envelopes.decided_envelopes([accepted, proposed, decided])['C1']
+    assert (found['entry_id'], found['assertion']['relation']) == ('e3', 'causal')
+
+
+def test_the_route_reads_decisions_and_the_edition_in_one_snapshot(tmp_path, review_client, monkeypatch):
+    from test_contribution_editions import correction, revised
+    from test_verified_exports import finish
+
+    from canary import review_history, runs
+    client, registry, _, _ = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    route = '/api/runs/' + key
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    client.post(route + '/review-decisions', json={'request_id': 'r1', 'expected_last_entry': last,
+                                                   'decision': correction('Corrected value', revised())})
+    def separate(*args, **kwargs):
+        raise AssertionError('the edition was read outside the snapshot')
+    monkeypatch.setattr(review_history, 'contribution_rows', separate)
+    found = client.get(route + '/claim-envelopes').json()
+    assert found['edition']['number'] == 2 and found['claims'][0]['statement'] == 'Revised claim.'
+    assert found['last_entry'] == client.get(route + '/review-decisions').json()['last_entry']
+
+
+def test_the_dashboard_says_unstated_booleans_and_each_uncertainty_part(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r'''
+assert.equal(envelopeValue({type:'boolean',present:{state:'unknown'}}),'boolean · <span class="muted">Unknown</span>');
+assert.equal(envelopeValue({type:'boolean',present:true}),'boolean · Present');
+assert.equal(envelopeValue({type:'boolean',present:false}),'boolean · Absent');
+assert.match(envelopeValue({type:'directional',direction:{state:'unreported'}}),/Not reported/);
+assert.match(envelopeValue({type:'distributional',statistic:{state:'unknown',note:'No measure.'},centre:{decimal:'2'}}),/No measure\./);
+assert.equal(envelopeUncertainty({kind:'standard_deviation',number:{decimal:'2.5'}}),'Standard deviation · 2.5 <span class="muted">(not tied to the claim’s words)</span>');
+const unreported=envelopeUncertainty({kind:'confidence_interval',level:{state:'unreported'},low:{decimal:'1.0',span:{start:0,end:3,text:'1.0'}},high:{state:'unknown'}});
+assert.doesNotMatch(unreported,/object Object/);
+assert.match(unreported,/Confidence interval \(level <span class="muted">Not reported<\/span>\) · 1\.0 to <span class="muted">Unknown<\/span>/);
+assert.match(envelopeUncertainty({kind:'interquartile_range',low:{decimal:'1'},high:{decimal:'3'}}),/^Interquartile range · 1/);
+''')

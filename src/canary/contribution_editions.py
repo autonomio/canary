@@ -277,13 +277,14 @@ def _shown(record: str, field: str) -> str:
     return f'fields/{RESULT_FIELD_NAMES.get(name, name)}' if record == 'result' and kind == 'fields' else field
 
 
-def annotate(answer: Record, workspace: Path, *, store: Path | None = None) -> Record:
+def annotate(answer: Record, workspace: Path, *, store: Path | None = None, rows: list[Record] | None = None) -> Record:
     """The run's findings as the latest contribution edition sends them: each corrected value in place and marked with
     the value it replaced, each revised or withdrawn claim marked, and each synthesis using a corrected result flagged."""
     from . import review_history
     if not isinstance(answer, dict):
         return answer
-    rows = review_history.contribution_rows(workspace, store=store, numbers=[-1])
+    if rows is None:
+        rows = review_history.contribution_rows(workspace, store=store, numbers=[-1])
     if not rows or rows[-1]['number'] < 2:
         return answer
     latest = summary(rows[-1])
