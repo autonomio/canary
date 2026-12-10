@@ -494,3 +494,19 @@ def test_an_edition_is_checked_unless_the_run_records_no_verification_and_an_unk
             contribution_editions._verify({'claims': [], 'verification': recorded}, {'claims': [], 'verification': recorded})
     with pytest.raises(ValueError, match='verification Canary cannot check'):
         contribution_editions._verify({'claims': []}, {'claims': [], 'verification': {'version': 1}})
+
+
+def test_a_retained_bundle_s_findings_view_carries_the_corrected_values_and_text(tmp_path):
+    from canary import compact_bundle
+    finish(tmp_path)
+    (tmp_path / '.run-reservation').touch()
+    compact_bundle.retain(tmp_path)
+    record(tmp_path, correction('Corrected value', revised()))
+    document = contribution_editions._expanded(contribution_editions.body(tmp_path, 2))
+    answer = document['method_metadata']['canary_view']['answer']
+    _, research = contribution_editions._research(document)
+    assert answer['study_results'] == research['study_results']
+    assert answer['study_results'][0]['fields']['value']['text'] == 'Corrected value'
+    assert [c['text'] for c in answer['claims']] == ['Revised claim.']
+    sealed = contribution_editions._expanded(contribution_editions.body(tmp_path, 1))['method_metadata']['canary_view']['answer']
+    assert sealed['study_results'][0]['fields']['value'] != answer['study_results'][0]['fields']['value']
