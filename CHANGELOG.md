@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.26.0 on 11th of December, 2026
+
+- Add the measurement: `GET /api/runs/{key}/measurement`, the MCP tool `canary_measurement` and `canary measurement KEY`. Each number in a finished run's claims becomes a row named `CLAIM/NUMBER/OCCURRENCE`, with the envelope value that anchors it, its scope, its source passages and the Values verdict for it. A `measurement:setup` review decision records the Values verdicts, keyed by Canary's or the contribution's claim IDs, the seed and the edition scored; every row where the envelope and Values disagree and a tenth of the agreeing rows are drawn with the seed.
+- Add `measurement:ROW` review decisions with which a person scores a number's value, role and scope against the source and marks it invented, and the result: estimated envelope and Values errors, the four checks, the confirmed envelope errors, and the outcome `pass`, `fail`, `incomplete` or `edition_changed`.
+- Add the measurement to the dashboard, with a setup form, the result and a scoring form for each sampled number.
+- Fix the dashboard not redrawing a run's answer when only its claim envelopes changed.
 ## v0.25.0 on 10th of December, 2026
 
 - Add `GET /api/runs/{key}/claim-envelopes`, the MCP tool `canary_claim_envelopes` and `canary bundle KEY --envelopes`: every claim of a finished run with its claim envelope in Resolvent's contribution protocol 1.4, built from the latest contribution edition and naming its number and SHA-256, or the reason it has none, with the 1.4 study records the envelopes name and the passages behind each value.

@@ -294,6 +294,52 @@ missing-results or certainty assessment that is only proposed or disputed is sen
 passages and report copies behind each value travel beside the envelope in `passages`, and anything Canary could not
 send is listed in the claim's `issues`. The Resolvent export is unchanged; the envelopes are served beside it.
 
+## Measurement
+
+A measurement is a person's check of the numbers in a finished run's claims against the source papers, scored beside
+the Values check's verdicts for the same claims. `GET /api/runs/{key}/measurement` returns one row per number in each
+claim, named `CLAIM/NUMBER/OCCURRENCE`, such as `C4/1.22/2` for the second 1.22 in claim C4. A number is a run of digits
+with optional thousands separators and decimals; citation markers and notation such as the 10 of `×10` are skipped. Each
+row carries the claim's statement, the number and its span, the envelope value that anchors it (its path, decimal text,
+relation, value type and uncertainty kind) or `anchor: null`, the observed and asserted scope when anchored, the source
+passages with the anchoring field's passages first, and the Values verdict. The MCP tool is `canary_measurement`.
+
+A person starts the measurement with a review decision whose subject ID is `measurement:setup` and whose `measurement`
+object names the contribution edition being scored by its number and SHA-256, the seed and the Values verdicts:
+
+```json
+{"edition_number": 2, "edition_sha256": "…", "seed": 7, "claim_ids": "canary",
+ "verdicts": [{"claim_id": "C4", "number": "1.22", "occurrence": 1, "verdict": "pass"}]}
+```
+
+A verdict is `pass`, `fail` or `not_covered`. `claim_ids` is `canary` for Canary's claim IDs, or `contribution` for the
+local IDs of the Resolvent export, which are mapped back through its claim ID map. A verdict that names no claim or no
+number is listed in `unmatched_verdicts`; claims that share one ID are listed in `claims_sharing_id` and give no rows.
+A row disagrees when the envelope anchors the number and Values does not pass it, or Values passes it and no envelope
+anchors it. The sample is every disagreeing row and a tenth of the agreeing rows, rounded up, drawn with the seed, so the
+same setup always draws the same rows.
+
+Each sampled row is scored with a review decision whose subject ID is `measurement:ROW` and whose `measurement` object
+holds the edition's SHA-256 and four judgements: `value` right or wrong against the source, `role` right or wrong,
+`scope` fine or strengthened, and `invented` when the number is not in the source at all. A row with no envelope value
+scores role and scope as `no_envelope_value`. The latest standing score of a row counts; a score recorded for another
+edition does not.
+
+The `result` counts an envelope error for an anchored row whose value or role is wrong, whose scope is strengthened or
+whose number is invented, and a Values error for a row Values passes whose value is wrong or invented. A disagreeing row
+counts once and an agreeing row counts as many agreeing rows as were drawn per row, `agreeing_weight`. Counts and rates
+are exact fractions, with a percentage of all numbers. The outcome is `pass` when every check holds: envelope errors are
+at most Values errors plus 1% of all numbers, no number is invented, no scope is strengthened, and the envelopes anchor
+at least as many numbers as Values covers with a pass or a fail. It is `fail` when any check fails, `incomplete` while a
+sampled row is unscored, and `edition_changed` once the run has a newer edition than the one scored, which needs a new
+setup. `confirmed_envelope_errors` lists the rows to fix.
+
+`canary measurement KEY --setup FILE --seed N` records the setup from a file holding `claim_ids` and `verdicts`, with
+the edition read from the run. `canary measurement KEY --score ROW --value right --number-role right --scope fine`
+records a score, with `--invented`, `--evidence` and `--reason`; both take `--by NAME --role ROLE`. Without either it
+prints the measurement. The dashboard shows it under the run's answer: the setup form, the result and its checks, and a
+form for each sampled number with its passages.
+
 ## Risk-of-bias assessments
 
 A risk-of-bias assessment is a review decision whose subject ID begins with `bias:` and
