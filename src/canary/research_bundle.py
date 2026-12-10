@@ -526,6 +526,7 @@ def resume_finalization(staged, workspace):
     started = datetime.datetime.fromisoformat(manifest['started_at'])
     manifest.update(ended_at=ended_at, seconds=(datetime.datetime.fromisoformat(ended_at)-started).total_seconds())
     engine.write(workspace/'run.json', manifest)
+    del saved, payload
     finish_bundle(staged, workspace)
 
 
