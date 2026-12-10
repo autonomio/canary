@@ -240,7 +240,8 @@ PERSON = {'kind': 'person', 'name': 'A. Lee', 'role': 'author', 'identity': 'sel
 def envelope_decision(found, status='accepted', claim_id='C1'):
     return {'subject': f'Envelope of {claim_id}', 'subject_id': f'envelope:{claim_id}', 'judgement': 'Recorded',
             'status': status, 'reason': 'The statement compares two arms.', 'evidence': ['The claim text.'],
-            'proposed_by': None, 'decided_by': PERSON, 'checked_by': None, 'envelope': found}
+            'proposed_by': PERSON if status == 'proposed' else None, 'decided_by': None if status == 'proposed' else PERSON,
+            'checked_by': None, 'envelope': found}
 
 
 def test_a_person_records_a_claims_asserted_scope_and_assertion_which_replace_the_models():
@@ -264,7 +265,7 @@ def test_a_person_records_a_claims_asserted_scope_and_assertion_which_replace_th
                                                         'comparators': ['Triple therapy alone']}
     assert rows[0]['envelope']['assertion']['relation'] == 'causal'
     assert rows[0]['recorded_by'] == {'asserted_scope': 'person', 'assertion': 'model'}
-    assert rows[0]['decision'] == {'entry_id': 'e1', 'decided_by': PERSON}
+    assert rows[0]['decision'] == {'entry_id': 'e1', 'entry_ids': ['e1'], 'decided_by': PERSON}
     assert set(envelopes.decided_envelopes(entries)) == {'C1', 'C9'}
 
 
@@ -535,4 +536,81 @@ const unreported=envelopeUncertainty({kind:'confidence_interval',level:{state:'u
 assert.doesNotMatch(unreported,/object Object/);
 assert.match(unreported,/Confidence interval \(level <span class="muted">Not reported<\/span>\) · 1\.0 to <span class="muted">Unknown<\/span>/);
 assert.match(envelopeUncertainty({kind:'interquartile_range',low:{decimal:'1'},high:{decimal:'3'}}),/^Interquartile range · 1/);
+''')
+
+
+def stated(kind):
+    return {'value': None, 'state': kind, 'basis': 'Table 1.', 'paragraph_ids': []}
+
+
+def test_differing_states_across_results_are_unknown_with_both_named_in_either_order():
+    for order in (('measured_not_reported', 'not_measured'), ('not_measured', 'measured_not_reported')):
+        first, second = result(), result('R2', 'S1')
+        first['fields']['intervention'], second['fields']['intervention'] = stated(order[0]), stated(order[1])
+        rows, _ = built({'claims': [claim(study_result_ids=['R1', 'R2'])], 'study_results': [first, second]})
+        found = rows[0]['envelope']['scope']['observed']['interventions']
+        assert found['state'] == 'unknown' and 'unreported' in found['note'] and 'Not measured by the study' in found['note']
+    single = result()
+    single['fields']['intervention'] = stated('not_measured')
+    rows, _ = built({'study_results': [single]})
+    assert rows[0]['envelope']['scope']['observed']['interventions']['state'] == 'not_applicable'
+
+
+def test_rejecting_a_proposal_leaves_the_decision_it_would_replace_standing():
+    children = dict(SCOPE, population='Children')
+    entries = [{'id': 'e1', 'decision': envelope_decision({'asserted_scope': children})},
+               {'id': 'e2', 'replaces': 'e1', 'decision': envelope_decision({'asserted_scope': SCOPE}, status='proposed')},
+               {'id': 'e3', 'replaces': 'e2', 'decision': envelope_decision({'asserted_scope': SCOPE}, status='rejected')}]
+    found = envelopes.decided_envelopes(entries)['C1']
+    assert (found['entry_id'], found['asserted_scope']['population']) == ('e1', 'Children')
+    rejected = [entries[0], {'id': 'e4', 'replaces': 'e1', 'decision': envelope_decision({'asserted_scope': SCOPE}, status='rejected')}]
+    assert envelopes.decided_envelopes(rejected) == {}
+
+
+def test_each_standing_decision_supplies_its_part_and_differing_ones_are_sent_as_neither():
+    children = dict(SCOPE, population='Children')
+    scope = {'id': 'e1', 'decision': envelope_decision({'asserted_scope': children})}
+    relation = {'id': 'e4', 'decision': envelope_decision({'assertion': dict(ASSERTION, relation='causal')})}
+    model = claim(asserted_scope=dict(SCOPE, population='Adults'), assertion=ASSERTION)
+    rows, _ = built({'claims': [model]}, decided=envelopes.decided_envelopes([scope, relation]))
+    assert rows[0]['envelope']['scope']['asserted']['population'] == 'Children'
+    assert rows[0]['envelope']['assertion']['relation'] == 'causal'
+    assert rows[0]['recorded_by'] == {'asserted_scope': 'person', 'assertion': 'person'}
+    other = {'id': 'e5', 'decision': envelope_decision({'asserted_scope': dict(SCOPE, population='Teenagers'),
+                                                        'assertion': dict(ASSERTION, relation='associative')})}
+    rows, _ = built({'claims': [model]}, decided=envelopes.decided_envelopes([scope, relation, other]))
+    envelope = rows[0]['envelope']
+    assert envelope['scope']['asserted']['population']['state'] == 'unknown'
+    assert 'e1: Children' in envelope['scope']['asserted']['population']['note']
+    assert 'e5: Teenagers' in envelope['scope']['asserted']['population']['note']
+    assert envelope['scope']['asserted']['interventions'] == SCOPE['interventions']
+    assert envelope['assertion']['relation']['state'] == 'unknown' and 'e4: causal' in envelope['assertion']['relation']['note']
+    assert rows[0]['recorded_by'] == {'asserted_scope': 'people disagree', 'assertion': 'people disagree'}
+    assert {'kind': 'envelope_decisions_disagree', 'part': 'assertion', 'entry_ids': ['e4', 'e5']} in rows[0]['issues']
+    assert {'kind': 'envelope_decisions_disagree', 'part': 'asserted_scope', 'entry_ids': ['e1', 'e5']} in rows[0]['issues']
+
+
+def test_a_value_takes_no_span_inside_scientific_notation():
+    for written in ('1.5e-3', '1.5E3', '1.5 e−3', '1.5×10^-3', '1.5 x 10⁻³', '1.5·10^3'):
+        rows, _ = built({'claims': [claim(text=f'The estimate was {written}.')],
+                         'study_results': [result(estimate=dict(bound('1.5', 'W1-p1'), origin='reported'))]})
+        assert 'span' not in rows[0]['envelope']['assertion']['value']['number'], written
+        assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.5'} in rows[0]['issues']
+    assert not envelopes.check_span('1.5e-3', {'decimal': '1.5', 'span': {'start': 0, 'end': 3, 'text': '1.5'}})
+    rows, _ = built({'claims': [claim(text='The estimate was 1.5, against 2.0 earlier.')],
+                     'study_results': [result(estimate=dict(bound('1.5', 'W1-p1'), origin='reported'))]})
+    assert rows[0]['envelope']['assertion']['value']['number']['span']['text'] == '1.5'
+
+
+def test_the_dashboard_names_disagreeing_decisions_and_a_unit_difference(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r'''
+assert.equal(envelopeIssue({kind:'envelope_decisions_disagree',part:'asserted_scope',entry_ids:['e1','e5']}),
+  '<li>People’s standing decisions disagree on the asserted scope, so the differing values are sent as unknown <span class="hint">e1 · e5</span></li>');
+assert.equal(envelopeIssue({kind:'unit_differs_from_protocol',study_result_id:'R1',reported:'mg',protocol:'g'}),
+  '<li>The result reports mg; the protocol plans g <span class="hint">R1</span></li>');
+S.selected='k'; S.envelopes.k={claims:[{claim_id:'C1',statement:'x',reason:null,issues:[],passages:{},recorded_by:{asserted_scope:'people disagree',assertion:'person'},
+  envelope:{scope:{asserted:{population:{state:'unknown',note:'People recorded different values for population: e1: Children; e5: Teenagers.'}}},assertion:{relation:'causal'}}}]};
+const html=claimEnvelopeHtml('C1');
+assert.match(html,/Teenagers\.<\/span><span class="badge attention">People disagree<\/span>|Teenagers\.<\/span> <span class="badge attention">People disagree<\/span>/);
 ''')

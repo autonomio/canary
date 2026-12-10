@@ -105,16 +105,19 @@ def _merge(found: list[Any], field: str) -> Any:
     distinct = list(dict.fromkeys(json.dumps(f, sort_keys=True) for f in known))
     if len(distinct) == 1:
         return known[0]
-    texts = [f if isinstance(f, str) else 'state ' + f['state'] for f in known]
+    texts = [f if isinstance(f, str) else f"{f['state']} ({f['note'].rstrip('.')})" if f.get('note') else f['state']
+             for f in known]
     return unstated('unknown', f'The study results record different values for {field}: ' + '; '.join(
         dict.fromkeys(texts)) + '.')
 
 
-def _merge_lists(found: list[Any]) -> Any:
-    items = [item for f in found if isinstance(f, str) for item in [f]]
+def _merge_lists(found: list[Any], field: str) -> Any:
+    """The values several study results record for a list field, merged; when none records a value, their shared state,
+    or differing states named in a note."""
+    items = [f for f in found if isinstance(f, str)]
     if items:
         return list(dict.fromkeys(items))
-    return next((f for f in found if f is not None), None)
+    return _merge(found, field)
 
 
 def observed_scope(results: list[Record], studies: dict[str, Record], values: Values) -> tuple[Record, list[str]]:
@@ -134,11 +137,11 @@ def observed_scope(results: list[Record], studies: dict[str, Record], values: Va
     fields = [result.get('fields') or {} for result in results]
     outcomes = [result.get('outcome_result') or {} for result in results]
     scope = {'population': _merge(populations, 'population'),
-             'interventions': _merge_lists([values.text(f.get('intervention')) for f in fields]),
-             'comparators': _merge_lists([values.text(f.get('comparator')) for f in fields]),
+             'interventions': _merge_lists([values.text(f.get('intervention')) for f in fields], 'interventions'),
+             'comparators': _merge_lists([values.text(f.get('comparator')) for f in fields], 'comparators'),
              'setting': _merge([values.text(((studies.get(r.get('study_id')) or {}).get('characteristics') or {}).get('setting'))
                                 if studies.get(r.get('study_id')) else None for r in results], 'setting'),
-             'conditions': _merge_lists([values.text(f.get('conditions')) for f in fields]),
+             'conditions': _merge_lists([values.text(f.get('conditions')) for f in fields], 'conditions'),
              'time': _merge([values.text(o.get('time_point')) for o in outcomes], 'time')}
     for name in SCOPE_LISTS:
         if isinstance(scope[name], str):
@@ -490,6 +493,15 @@ def _digits(text: str) -> str:
     return re.sub(r'[^0-9]', '', text)
 
 
+EXPONENT = re.compile(r'\s*(?:[eE]\s*[-+\u2212]?\s*[0-9]|[x\u00d7\u00b7*]\s*10)')
+
+
+def _continues(statement: str, end: int) -> bool:
+    """Whether the number ending at `end` goes on: more digits, a decimal fraction, or an exponent such as e-3 or ×10."""
+    rest = statement[end:]
+    return bool(re.match(r'[0-9]|\.[0-9]', rest)) or EXPONENT.match(rest) is not None
+
+
 def _signed(text: str) -> str:
     """A number's sign and digits, reading a minus, minus sign or en dash before it as negative."""
     stripped = text.strip()
@@ -502,7 +514,8 @@ def check_span(statement: str, found: Record) -> bool:
     return (isinstance(span, dict) and isinstance(statement, str) and 0 <= span.get('start', -1) < span.get('end', -1)
             <= len(statement) and statement[span['start']:span['end']] == span.get('text')
             and _signed(span['text']) == _signed(found['decimal'])
-            and (span['start'] == 0 or statement[span['start'] - 1] not in MINUS + '0123456789.'))
+            and (span['start'] == 0 or statement[span['start'] - 1] not in MINUS + '0123456789.')
+            and not _continues(statement, span['end']))
 
 
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
@@ -517,7 +530,7 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
         body = re.escape(found['decimal'].lstrip('-'))
         signs = re.escape(MINUS)
         pattern = (f'[{signs}]' if negative else '') + body
-        places = list(re.finditer(rf'(?<![0-9.{signs}]){pattern}(?![0-9]|\.[0-9])', text))
+        places = [m for m in re.finditer(rf'(?<![0-9.{signs}]){pattern}', text) if not _continues(text, m.end())]
         if len(places) == 1:
             found['span'] = {'start': places[0].start(), 'end': places[0].end(), 'text': places[0].group()}
         else:
@@ -530,23 +543,73 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     return counted
 
 
+def _standing(history: list[Record], everything: list[Record]) -> list[Record]:
+    """A subject's standing decisions. A decision stands until an accepted or modified entry replaces it, directly or
+    through proposals to replace it, or a rejection replaces it directly. Rejecting a proposal retires only the proposal.
+    The chain is followed through every recorded entry, including one that cannot be read as an envelope decision."""
+    successor = {row['replaces']: row for row in everything
+                 if isinstance(row, dict) and row.get('replaces') and isinstance(row.get('decision'), dict)}
+
+    def retired(row: Record) -> bool:
+        follower = successor.get(row['id'])
+        if follower is not None and follower['decision'].get('status') == 'rejected':
+            return True
+        while follower is not None:
+            status = follower['decision'].get('status')
+            if status in ('accepted', 'modified'):
+                return True
+            if status != 'proposed':
+                return False
+            follower = successor.get(follower['id'])
+        return False
+    return [row for row in history if row['decision']['status'] in ('accepted', 'modified') and not retired(row)]
+
+
 def decided_envelopes(entries: list[Record]) -> dict[str, Record]:
-    """Each claim's standing person decision on its asserted scope and assertion, by claim ID. A decision stands until
-    a decided entry replaces it, as an assessment does: a proposal to replace it leaves it standing."""
-    from .assessments import _current, _subjects
+    """Each claim's standing person decisions on its asserted scope and assertion, by claim ID. Each standing decision
+    supplies the parts it records; two standing decisions recording different values for one part disagree, and that part
+    is listed under disagreements with both, to be sent as neither."""
+    from .assessments import _subjects
     rows, _ = _subjects(entries, 'envelope:')
-    by_subject: dict[str, list[Record]] = {}
+    by_claim: dict[str, list[Record]] = {}
     for row in rows:
-        by_subject.setdefault(row['subject'], []).append(row)
+        by_claim.setdefault(SUBJECT.fullmatch(row['subject'])['claim'], []).append(row)
     found: dict[str, Record] = {}
-    for subject, history in by_subject.items():
-        decided, _, _ = _current(history, 'envelope')
-        standing = [row for row in decided if row['decision']['status'] in ('accepted', 'modified')]
-        if standing:
-            row = standing[-1]
-            found[SUBJECT.fullmatch(subject)['claim']] = dict(row['decision']['envelope'], entry_id=row['id'],
-                                                              decided_by=row['decision'].get('decided_by'))
+    for claim, history in by_claim.items():
+        standing = [row for subject in dict.fromkeys(r['subject'] for r in history)
+                    for row in _standing([r for r in history if r['subject'] == subject], entries)]
+        if not standing:
+            continue
+        standing.sort(key=lambda row: history.index(row))
+        decided: Record = {'entry_id': standing[-1]['id'], 'entry_ids': [row['id'] for row in standing],
+                           'decided_by': standing[-1]['decision'].get('decided_by')}
+        for part in ('asserted_scope', 'assertion'):
+            recorded = [(row['id'], row['decision']['envelope'][part]) for row in standing if part in row['decision']['envelope']]
+            distinct = list(dict.fromkeys(json.dumps(value, sort_keys=True) for _, value in recorded))
+            if len(distinct) == 1:
+                decided[part] = recorded[-1][1]
+            elif distinct:
+                decided.setdefault('disagreements', {})[part] = recorded
+        found[claim] = decided
     return found
+
+
+def disputed_scope(recorded: list[tuple[str, Any]]) -> Record:
+    """The asserted scope two or more standing decisions record differently: each field they agree on, and each field
+    they differ on as unknown with every recorded value and its entry named."""
+    scopes = [(entry, asserted_scope(value) or {}) for entry, value in recorded]
+    merged: Record = {}
+    for name in (*SCOPE_TEXTS, *SCOPE_LISTS):
+        given = [(entry, scope.get(name)) for entry, scope in scopes]
+        distinct = list(dict.fromkeys(json.dumps(value, sort_keys=True) for _, value in given))
+        if len(distinct) == 1:
+            if given[0][1] is not None:
+                merged[name] = given[0][1]
+            continue
+        said = '; '.join(f"{entry}: {', '.join(value) if isinstance(value, list) else value or 'not recorded'}"
+                         for entry, value in given)
+        merged[name] = unstated('unknown', f'People recorded different values for {name}: {said}.')
+    return merged
 
 
 def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, certainty: Record,
@@ -563,12 +626,15 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
     def one(claim: Record) -> Record:
         issues: list[Record] = []
         person = decided.get(claim.get('id')) or {}
-        recorded = {'asserted_scope': person['asserted_scope'] if 'asserted_scope' in person else claim.get('asserted_scope'),
-                    'assertion': person['assertion'] if 'assertion' in person else claim.get('assertion')}
+        disputed = person.get('disagreements') or {}
+        recorded = {k: person[k] if k in person else None if k in disputed else claim.get(k) for k in ('asserted_scope', 'assertion')}
         row = {'claim_id': claim.get('id'), 'statement': claim.get('text'),
-               'recorded_by': {k: ('person' if k in person else 'model' if claim.get(k) is not None else None) for k in recorded}}
+               'recorded_by': {k: ('people disagree' if k in disputed else 'person' if k in person
+                                   else 'model' if claim.get(k) is not None else None) for k in recorded}}
         if person:
-            row['decision'] = {'entry_id': person['entry_id'], 'decided_by': person['decided_by']}
+            row['decision'] = {'entry_id': person['entry_id'], 'entry_ids': person['entry_ids'], 'decided_by': person['decided_by']}
+        issues.extend({'kind': 'envelope_decisions_disagree', 'part': part, 'entry_ids': [entry for entry, _ in found]}
+                      for part, found in disputed.items())
         if (claim.get('corrected') or {}).get('outcome') == 'withdrawn':
             return dict(row, envelope=None, reason='The claim was withdrawn by a value correction.', issues=[], passages={})
         own = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
@@ -582,7 +648,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             drawn = list(dict.fromkeys([*(synthesis.get('study_result_ids') or []), *(r['id'] for r in own)]))
             own = [results[i] for i in drawn if i in results]
         envelope: Record = {}
-        asserted = asserted_scope(recorded['asserted_scope'])
+        asserted = disputed_scope(disputed['asserted_scope']) if 'asserted_scope' in disputed \
+            else asserted_scope(recorded['asserted_scope'])
         if own:
             observed, notes = observed_scope(own, studies, values)
             row['scope_notes'] = notes
@@ -591,8 +658,12 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         elif asserted is not None:
             envelope['scope'] = {'asserted': asserted}
         claimed = recorded_assertion({'assertion': recorded['assertion']})
-        assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
-        issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
+        if 'assertion' in disputed:
+            relations = '; '.join(f"{entry}: {value.get('relation')}" for entry, value in disputed['assertion'])
+            assertion: Record = {'relation': unstated('unknown', f'People recorded different assertions: {relations}.')}
+        else:
+            assertion = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
+            issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
         if synthesis is not None:
             assertion['value'], pooled = synthesis_value(claimed.get('value_type'), claimed, synthesis, issues)
             if pooled is not None:
