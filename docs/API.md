@@ -235,6 +235,39 @@ and `within_limit: false`, and refused whole with the export's `contribution_too
 and `canary bundle KEY --editions` and `canary bundle KEY --edition N` do the same from the command line. The export at
 `/api/runs/{key}/exports/resolvent` is unchanged and still returns the sealed export.
 
+## Claim envelopes
+
+A claim envelope is the record Resolvent's contribution protocol 1.4 keeps for one claim: the scope it asserts and the
+scope its studies observed, its outcome, its assertion (relation, value and uncertainty), the studies behind it, its
+provenance and the assessments decided for them. `GET /api/runs/{key}/claim-envelopes` lists every claim of a finished
+run with its envelope, or `envelope: null` and the `reason` it has none. The envelopes are built from the latest
+contribution edition, named in `edition` by its number and SHA-256, so a corrected value or a revised claim is the one
+enveloped and a withdrawn claim has no envelope. The 1.4 study records the envelopes name are in `studies`; a study
+record that does not meet the 1.4 schema is listed in `studies_not_sent` with its errors. The MCP tool is
+`canary_claim_envelopes`, and `canary bundle KEY --envelopes` prints the same response. A run that has not finished
+returns 409 `envelopes_unavailable`.
+
+The research model records each claim's asserted scope and assertion with the claim, from protocol 0.25.0 on; runs
+before that send them as unknown. A person records or corrects them with a review decision whose subject ID is
+`envelope:CLAIM` and which carries an `envelope` object holding `asserted_scope`, `assertion` or both. The standing
+decision replaces what the model recorded, and `recorded_by` says which each came from.
+
+The relation and value type come from that record. The value type picks the value: the estimate for `quantitative`,
+the effect measure and estimate for `distributional`, the reported range for `interval`, the result in words for
+`qualitative`, and the claim's own record for `directional` and `boolean`. With no type recorded, an estimate gives
+`quantitative` and a result in words `qualitative`. A claim resting on a synthesis takes the pooled estimate of its
+primary analysis only when Canary reproduced it; otherwise no number is sent and the claim lists
+`pooled_estimate_not_reproduced`. Each number takes the span of the one place the claim writes its exact decimal text.
+A value the claim does not write, or writes in more than one place, keeps no span and is listed, and each span is
+checked against the statement before it is served. `counts.values_without_span` counts the values with no span.
+
+A field the study records as measured but not reported is sent as `unreported`, an unclear one as `unknown`, one not
+measured as `not_applicable` with the note "not measured", and one that does not apply as `not_applicable`. Study
+results that record different values for one field send `unknown` with the values in the note. A risk-of-bias,
+missing-results or certainty assessment that is only proposed or disputed is sent as not assessed with the reason. The
+passages and report copies behind each value travel beside the envelope in `passages`, and anything Canary could not
+send is listed in the claim's `issues`. The Resolvent export is unchanged; the envelopes are served beside it.
+
 ## Risk-of-bias assessments
 
 A risk-of-bias assessment is a review decision whose subject ID begins with `bias:` and
