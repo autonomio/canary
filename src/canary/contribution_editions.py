@@ -85,6 +85,26 @@ def _corrections(entries: list[Record], every: list[Record]) -> list[Record]:
     return chosen
 
 
+def _view(metadata: Record, research: Record) -> None:
+    """Carry the corrected values, claim text and summary into the researcher-facing findings a retained bundle keeps
+    in canary_view: each study and study result is the corrected record, each claim takes its corrected text and a
+    withdrawn claim is left out."""
+    view = metadata.get('canary_view')
+    answer = view.get('answer') if isinstance(view, dict) else None
+    if not isinstance(answer, dict):
+        return
+    for name in ('studies', 'study_results'):
+        if isinstance(answer.get(name), list):
+            corrected = {r.get('id'): r for r in research.get(name, []) if isinstance(r, dict)}
+            answer[name] = [deepcopy(corrected.get(r.get('id'), r)) if isinstance(r, dict) else r for r in answer[name]]
+    if isinstance(answer.get('claims'), list):
+        texts = {c['id']: c['text'] for c in research.get('claims', [])}
+        answer['claims'] = [dict(c, text=texts[c.get('id')]) if isinstance(c, dict) and c.get('id') in texts else c
+                            for c in answer['claims'] if not isinstance(c, dict) or c.get('id') in texts]
+    if 'executive_summary' in answer and 'executive_summary' in research:
+        answer['executive_summary'] = deepcopy(research['executive_summary'])
+
+
 def _change(entry: Record, change: Record) -> Record:
     decision = entry['decision']
     return {'entry_id': entry['id'], 'recorded_at': entry.get('recorded_at'), **change, 'reason': decision['reason'],
@@ -161,6 +181,7 @@ def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, la
                                                                        note=_NOTES[touched[identifier]['outcome']])
             if 'statement_sha256' in claim_metadata[identifier]:
                 claim_metadata[identifier]['statement_sha256'] = hashlib.sha256(texts[canary].encode()).hexdigest()
+    _view(metadata, research)
     if 'study_results' in metadata:
         results = {r['id']: r for r in research.get('study_results', [])}
         metadata['study_results'] = [dict(results.get(r['id'], r), claim_ids=[c for c in r.get('claim_ids', []) if c in kept])

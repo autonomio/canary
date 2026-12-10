@@ -204,7 +204,8 @@ executive summary entry, numbered from 1, that cites one of those claims: `revis
 `unchanged`; it can be left out when no entry cites them. The corrected value takes the shape the extraction gives that
 field, and is stored as the research session records it (`text` and `passage_ids`; a value in the exported shape, with
 `value` and `paragraph_ids`, is converted). Canary refuses a correction that leaves a claim or entry out, does not have
-the field's shape, cites a passage the run does not hold (a calculation input's included), leaves a result field without
+the field's shape, cites a passage the run does not hold (a calculation input's included, and each passage the
+decision's `evidence` names), leaves a result field without
 a passage from its own reports, fails a check the sent value passed (such as a calculation that does not reproduce), or
 withdraws a claim that evidence, the executive summary or anything else still sent points at. A person
 decides a correction. To change a sent correction, record a new one to the same field that replaces it; rejecting a
@@ -215,7 +216,8 @@ correction in place.
 A contribution edition is the complete contribution with the decided corrections applied. Edition 1 is the sealed
 export, byte for byte. When recorded decisions change what is sent, Canary builds the next edition from the one before
 it in the same step, runs the sealed export's final checks on it, and stores it; if the checks fail, the decisions are
-refused with code `edition_refused` and nothing is recorded. A run saved before Canary recorded a verification has no
+refused with code `edition_refused` and nothing is recorded. A retained bundle's findings view, `canary_view.answer`,
+takes the corrected studies, study results, claim text and executive summary too. A run saved before Canary recorded a verification has no
 final checks, in its sealed export or its editions; a run recording a verification Canary cannot check is refused
 corrections the same way. The size limit is applied when an edition is served,
 described below. Decisions recorded as one batch make one

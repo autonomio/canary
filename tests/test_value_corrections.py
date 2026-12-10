@@ -182,3 +182,15 @@ def test_counts_and_registrations_are_corrected_with_their_own_checks():
     with pytest.raises(ValueError, match='registration_number_format'):
         value_corrections.apply(registered, correction('value:study:S1/registrations/0/number', 'NCT0123',
                                                        [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]), HELD)
+
+
+def test_a_correction_s_evidence_names_passages_the_run_holds_even_for_a_scalar_value():
+    count = correction('value:study:S1/subject_count', 42, [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}])
+    corrected, _ = value_corrections.apply(payload(), count, HELD)
+    assert corrected['studies'][0]['subject_count'] == 42
+    for evidence in (['R9-p1'], ['R1-p2', 'Table 2 of the report']):
+        with pytest.raises(ValueError, match='evidence names passages the run holds'):
+            value_corrections.apply(payload(), dict(count, evidence=evidence), HELD)
+    estimate = correction('value:result:SR1/outcome_result/estimate', {'text': '4.3', 'passage_ids': ['R1-p2']}, revised())
+    with pytest.raises(ValueError, match='R9-p1'):
+        value_corrections.apply(payload(), dict(estimate, evidence=['R1-p2', 'R9-p1']), HELD)
