@@ -265,7 +265,9 @@ type, direction or presence is sent as `unknown` naming each entry's value. A di
 `unknown`, never one inferred from a study result. The issue's `fields` names every differing field with that note,
 including a direction or presence the value has no place for, as a quantitative value does not. `recorded_by` says
 `people disagree`. Claims that share one ID carry `claim_occurrence`; a decision on that ID cannot say which it means,
-so it is not applied and each such claim lists `claim_id_ambiguous`.
+so it is not applied and each such claim lists `claim_id_ambiguous`. A study result or study ID recorded more than once names
+no one record, so it is never resolved to one: the claim lists `ambiguous_study_result` or `ambiguous_study`, a shared
+study's population is unknown, and the study is not named.
 
 The relation and value type come from that record. The value type picks the value: the estimate for `quantitative`,
 the effect measure and estimate for `distributional`, the reported range for `interval`, the result in words for
