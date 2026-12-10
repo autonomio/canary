@@ -326,8 +326,9 @@ def edition(workspace: str | Path, last_entry: str | None = None, *, store: Path
                 return _edition(db, bundle_id, checksum, last_entry)
 
 
-def contribution_rows(workspace: str | Path, *, store: Path | None = None) -> list[Record]:
-    """The stored contribution editions with their bytes, oldest first; none before a decision changes what is sent."""
+def contribution_rows(workspace: str | Path, *, store: Path | None = None, numbers: list[int] | None = None) -> list[Record]:
+    """The stored contribution editions with their bytes, oldest first, or only those in `numbers` (-1 is the latest);
+    none before a decision changes what is sent."""
     from . import contribution_editions
     root = Path(workspace).resolve()
     with reading(root):
@@ -338,7 +339,7 @@ def contribution_rows(workspace: str | Path, *, store: Path | None = None) -> li
                 return []
             _recover_binding(root, directory, bundle_id, checksum)
             with _connect(path, mode=_read_mode(path)) as db:
-                return contribution_editions.stored(db)
+                return contribution_editions.stored(db, numbers)
 
 
 def _initialize(db: sqlite3.Connection, bundle_id: str, checksum: str | None) -> None:

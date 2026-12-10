@@ -32,14 +32,23 @@ def _sha(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
 
-def stored(db: sqlite3.Connection) -> list[Record]:
-    """The stored editions, oldest first, with their bytes."""
+def stored(db: sqlite3.Connection, numbers: list[int] | None = None) -> list[Record]:
+    """The stored editions, oldest first, with their bytes: all of them, or only those in `numbers`, where -1 is the
+    latest. Only the editions read are loaded and checked against their SHA-256."""
     if not _table(db):
         return []
-    rows = db.execute(f'SELECT number, last_entry, sha256, body FROM {TABLE} ORDER BY number').fetchall()
+    count, first, latest = db.execute(f'SELECT COUNT(*), MIN(number), MAX(number) FROM {TABLE}').fetchone()
+    if count and (first, latest) != (1, count):
+        raise EditionRefused('A stored contribution edition has changed since it was recorded')
+    query = f'SELECT number, last_entry, sha256, body FROM {TABLE}'
+    if numbers is None:
+        rows = db.execute(query + ' ORDER BY number').fetchall()
+    else:
+        wanted = sorted({latest if n == -1 else n for n in numbers if latest is not None})
+        rows = db.execute(query + f" WHERE number IN ({','.join('?' * len(wanted))}) ORDER BY number", wanted).fetchall()
     found = []
     for number, last_entry, sha256, body in rows:
-        if _sha(body) != sha256 or number != len(found) + 1:
+        if _sha(body) != sha256:
             raise EditionRefused('A stored contribution edition has changed since it was recorded')
         found.append({'number': number, 'last_entry': last_entry, 'sha256': sha256, 'body': bytes(body)})
     return found
@@ -184,7 +193,7 @@ _NOTES = {'revised': 'Revised by a value correction after the independent audit;
 def record(workspace: Path, db: sqlite3.Connection, entries: list[Record], head: str) -> Record | None:
     """Store the next edition when the decisions after the latest one change what is sent. Called inside the
     transaction that records them, so a refused edition refuses the decisions."""
-    editions = stored(db)
+    editions = stored(db, [1, -1])
     since = editions[-1]['last_entry'] if editions else None
     seen = [e['id'] for e in entries]
     fresh = entries[seen.index(since) + 1:] if since in seen else entries
@@ -196,7 +205,7 @@ def record(workspace: Path, db: sqlite3.Connection, entries: list[Record], head:
         db.execute(f'CREATE TABLE IF NOT EXISTS {TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, sha256 TEXT NOT NULL, '
                    'body BLOB NOT NULL)')
         db.execute(f'INSERT INTO {TABLE} VALUES (1, NULL, ?, ?)', (_sha(sealed), sealed))
-        editions = stored(db)
+        editions = stored(db, [1])
     latest = editions[-1]
     listed = _expanded(latest['body'])['method_metadata']['contribution_edition']['corrections'] \
         if latest['number'] > 1 else []
@@ -218,17 +227,16 @@ def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
 
 def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
     """The exact bytes of one contribution edition."""
-    from . import review_history
-    rows = review_history.contribution_rows(workspace, store=store)
-    from . import bundle_connectors
-    if not rows:
+    from . import bundle_connectors, review_history
+    rows = review_history.contribution_rows(workspace, store=store, numbers=[number])
+    if not rows and number == 1:
         rows = [{'number': 1, 'body': sealed_bytes(Path(workspace))}]
-    for row in rows:
-        if row['number'] == number:
-            if len(row['body']) > bundle_connectors.CONTRIBUTION_LIMIT_BYTES:
-                raise bundle_connectors.ContributionTooLarge(len(row['body']))
-            return row['body']
-    raise KeyError(number)
+    if not rows:
+        raise KeyError(number)
+    found = rows[0]['body']
+    if len(found) > bundle_connectors.CONTRIBUTION_LIMIT_BYTES:
+        raise bundle_connectors.ContributionTooLarge(len(found))
+    return found
 
 
 def summary(edition: Record) -> Record:
@@ -267,8 +275,10 @@ def annotate(answer: Record, workspace: Path, *, store: Path | None = None) -> R
     """The run's findings as the latest contribution edition sends them: each corrected value in place and marked with
     the value it replaced, each revised or withdrawn claim marked, and each synthesis using a corrected result flagged."""
     from . import review_history
-    rows = review_history.contribution_rows(workspace, store=store)
-    if len(rows) < 2 or not isinstance(answer, dict):
+    if not isinstance(answer, dict):
+        return answer
+    rows = review_history.contribution_rows(workspace, store=store, numbers=[-1])
+    if not rows or rows[-1]['number'] < 2:
         return answer
     latest = summary(rows[-1])
     answer = deepcopy(answer)
@@ -276,6 +286,8 @@ def annotate(answer: Record, workspace: Path, *, store: Path | None = None) -> R
     corrected_results = set()
     for change in latest['corrections']:
         record, identifier, field = key = (change['record'], change['id'], change['field'])
+        for replaced in [k for k in first if k[:2] == key[:2] and k[2].startswith(field + '/')]:
+            del first[replaced]
         first.setdefault(key, change['old'])
         rows_of = answer.get('study_results' if record == 'result' else 'studies') or []
         row = next((r for r in rows_of if isinstance(r, dict) and r.get('id') == identifier), None)

@@ -315,7 +315,7 @@ def test_a_second_revision_is_marked_with_the_decision_that_sent_it(tmp_path):
 
 
 def shown_with(monkeypatch, corrections, answer):
-    monkeypatch.setattr(review_history, 'contribution_rows', lambda workspace, store=None: [{}, {}])
+    monkeypatch.setattr(review_history, 'contribution_rows', lambda workspace, store=None, numbers=None: [{'number': 2}])
     monkeypatch.setattr(contribution_editions, 'summary', lambda row: {
         'number': 2, 'sha256': 'b', 'previous_sha256': 'a', 'last_entry': 'e', 'corrections': corrections})
     return contribution_editions.annotate(answer, Path('.'))
@@ -337,6 +337,7 @@ def test_overlapping_corrections_are_shown_in_the_order_they_were_decided(monkey
         'kind': 'standard_deviation', 'number': {'value': '1', 'paragraph_ids': ['W1-p0001']}}}}], 'syntheses': []}
     precision = shown_with(monkeypatch, corrections, answer)['study_results'][0]['outcome_result']['precision']
     assert precision['number']['value'] == '4' and precision['number']['corrected']['entry_id'] == 'e3'
+    assert precision['number']['corrected']['old']['value'] == '3'
     assert precision['corrected']['entry_id'] == 'e2'
 
 
@@ -407,3 +408,20 @@ const html=outcomeResultHtml(graph,r);
 assert.match(html,/<dt>Precision<\/dt><dd><p>Standard deviation<\/p><p class="hint"><span class="badge">Corrected<\/span> was 95% confidence interval 1\.2 to 3\.4 · /);
 assert.match(html,/<dt>Effect estimate<\/dt><dd>[\s\S]*?<span class="badge">Corrected<\/span> was 1\.0 · /);
 ''')
+
+
+def test_serving_and_showing_an_edition_reads_only_the_editions_it_needs(tmp_path, monkeypatch):
+    finish(tmp_path)
+    first = record(tmp_path, correction('Corrected value', revised()))
+    last = review_history.edition(tmp_path)['last_entry']
+    review_history.append(tmp_path, correction('Corrected again', revised('Revised twice.'), status='modified'),
+                          request_id='r2', expected_last_entry=last, replaces=first)
+    hashed = []
+    original = contribution_editions._sha
+    monkeypatch.setattr(contribution_editions, '_sha', lambda body: hashed.append(len(body)) or original(body))
+    assert contribution_editions.body(tmp_path, 3) == editions(tmp_path)[2]['body']
+    hashed.clear()
+    shown = contribution_editions.annotate({'claims': [{'id': 'C1', 'text': 'Original claim.'}], 'syntheses': []}, tmp_path)
+    assert len(hashed) == 1 and shown['contribution_edition']['number'] == 3
+    with pytest.raises(KeyError):
+        contribution_editions.body(tmp_path, 4)
