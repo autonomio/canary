@@ -5361,7 +5361,8 @@
   function measureProposedHtml(m) {
     const p=m.proposed_setup;
     if (!p) return '';
-    const d=p.decision, who=d.proposed_by || {}, person=discussionPerson();
+    const d=p.decision, who=d.proposed_by || {}, person=discussionPerson(), latest=m.built?.latest_edition;
+    if (latest!=null && d.measurement?.edition_number!=null && latest>d.measurement.edition_number) return `<p class="hint" data-qa="measure-proposal-behind">A setup was proposed for edition ${esc(d.measurement.edition_number)}, but the run is at edition ${esc(latest)}; it cannot be accepted. Rebuild the envelopes and record a new setup.</p>`;
     return `<form class="measure-accept" data-entry="${esc(p.entry_id)}"><p><strong>Setup proposed by ${who.kind==='software' ? 'software' : 'a person'}</strong> (<code>${esc(who.name)}</code>): ${esc(d.judgement)}. ${esc(d.reason)}</p><p class="hint">${(d.evidence || []).map(e=>esc(e)).join(' · ')}</p>
       <div class="discussion-person"><div class="field"><label for="ma-name">Your name</label><input id="ma-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="ma-role">Your role</label><input id="ma-role" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
       <p class="hint measure-status" role="status"></p><button type="submit" class="btn primary small">Accept setup</button></form>`;
