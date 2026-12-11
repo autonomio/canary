@@ -104,7 +104,8 @@ def test_each_dose_duration_and_age_the_statement_writes_is_kept_only_when_a_res
 def test_a_claim_on_no_result_sends_nothing_read_from_its_words():
     rows, _ = built({'claims': [claim(text='Methods give amoxicillin for 7 days versus 14 days (p = 0.01).', study_result_ids=[])]})
     envelope = rows[0]['envelope']
-    assert envelope['assertion']['test'] == {'state': 'unknown', 'note': envelope_text.UNCHECKED}
+    assert envelope['assertion']['test'] == {'state': 'unknown', 'note': envelope_text.NO_SINGLE_RESULT}
+    assert '/assertion/test' not in rows[0]['origins']
     assert [q['value'] for q in envelope['scope']['asserted']['quantities']] == [
         {'state': 'unknown', 'note': envelope_text.UNCHECKED}] * 2
 
@@ -132,3 +133,21 @@ def test_a_dash_after_a_word_or_number_joins_rather_than_negates():
         written = text[start:].split()[0]
         assert envelopes.check_span(text, {'decimal': written, 'span': {'start': start, 'end': start + len(written), 'text': written}})
     assert not envelopes.check_span('fell by -6 points', {'decimal': '6', 'span': {'start': 9, 'end': 10, 'text': '6'}})
+
+
+def test_a_zero_padded_number_is_not_read_and_does_not_stop_the_reader():
+    assert envelope_text.quantities('for 07 days and week 01', spans=True) == []
+
+
+def test_the_event_count_is_the_one_the_statement_writes_among_those_that_round_to_the_proportion():
+    count, [found] = envelope_text._events('Eradication was 33% (330/1000).', '33', '1000')
+    assert count == '330' and found.group(0) == '330/1000'
+    assert envelope_text._events('Eradication was 33% (326/1000) and (334/1000).', '33', '1000') == (None, [])
+    assert envelope_text._events('Eradication was 33% of 1000.', '33', '1000') == (None, [])
+
+
+def test_a_test_in_a_claim_on_several_results_is_not_said_to_be_missing_from_a_result():
+    issues = []
+    found = envelope_text.test('Both trials favoured it (p = 0.01).', None, issues)
+    assert found == {'state': 'unknown', 'note': envelope_text.NO_SINGLE_RESULT}
+    assert [i['kind'] for i in issues] == ['test_without_one_result']

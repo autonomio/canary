@@ -12,6 +12,8 @@ TEXT = 'text_checked'
 NUMBER = r'(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
 DASH = re.escape('-\u2013\u2212')
 UNCHECKED = 'Read from the statement, but the study result does not hold it, so it is not sent.'
+NO_SINGLE_RESULT = ('Read from the statement, but the claim rests on no single study result to check it against, so '
+                    'it is not sent.')
 NO_ROLE = "The group's description matches neither the result's intervention nor its comparator text exactly."
 
 
@@ -47,7 +49,7 @@ def decimal(text: str) -> str | None:
 def _number(statement: str, start: int, end: int) -> Record:
     written = statement[start:end]
     found = {'decimal': decimal(written)}
-    if re.sub(r'\D', '', written) == re.sub(r'\D', '', found['decimal']):
+    if found['decimal'] is not None and re.sub(r'\D', '', written) == re.sub(r'\D', '', found['decimal']):
         found['span'] = {'start': start, 'end': end, 'text': written}
     return found
 
@@ -88,16 +90,24 @@ def roles(result: Record, study: Record | None) -> dict[str, str | None]:
     return found
 
 
-def _events(proportion: str, total: str) -> str | None:
-    """The event count that gives `proportion` percent of `total`, rounded as the proportion is written."""
+def _events(statement: str, proportion: str, total: str) -> tuple[str | None, list[re.Match]]:
+    """The event count the statement writes over `total` that gives `proportion` percent of it, rounded as the
+    proportion is written, and each place it writes that count over the total. Several counts can round to one
+    proportion, so the count is the one the statement writes; None when it writes none or more than one."""
     share, size = _fraction(proportion), _fraction(total)
-    if share is None or size is None or size <= 0 or size.denominator != 1:
-        return None
+    if share is None or size is None or size <= 0 or size.denominator != 1 or decimal(total) is None:
+        return None, []
     places_after = len(proportion.split('.')[1]) if '.' in proportion else 0
-    for count in range(int(size) + 1):
-        if round(Fraction(count * 100) / size, places_after) == round(share, places_after):
-            return str(count)
-    return None
+    written: dict[str, list[re.Match]] = {}
+    for match in re.finditer(rf'(?<![0-9.{DASH}^])([0-9]+)\s*/\s*({re.escape(total)})(?![0-9]|\.[0-9])', statement):
+        count = decimal(match.group(1))
+        if count is not None and Fraction(count) <= size \
+                and round(Fraction(count) * 100 / size, places_after) == round(share, places_after):
+            written.setdefault(count, []).append(match)
+    if len(written) != 1:
+        return None, []
+    [(count, found)] = written.items()
+    return count, found
 
 
 def group_comparison(statement: str, result: Record, study: Record | None, issues: list[Record]) -> Record | None:
@@ -124,8 +134,7 @@ def group_comparison(statement: str, result: Record, study: Record | None, issue
                 if found is not None:
                     group[name] = found
         else:
-            count = _events(value, size) if value is not None and size is not None else None
-            pair = places(statement, count, rf'\s*/\s*({re.escape(size)})') if count is not None else []
+            count, pair = _events(statement, value, size) if value is not None and size is not None else (None, [])
             if len(pair) == 1:
                 group['events'] = _number(statement, pair[0].start(1), pair[0].end(1))
                 group['total'] = _number(statement, pair[0].start(2), pair[0].end(2))
@@ -160,6 +169,9 @@ def test(statement: str, result: Record | None, issues: list[Record]) -> Record 
         issues.append({'kind': 'several_tests_in_claim', 'count': len(written)})
         return _unstated('unknown', 'The statement reports more than one test.')
     comparison, value = written[0].group(1), written[0].group(2)
+    if result is None:
+        issues.append({'kind': 'test_without_one_result', 'comparison': comparison, 'decimal': decimal(value)})
+        return _unstated('unknown', NO_SINGLE_RESULT)
     recorded = (result or {}).get('outcome_result') if isinstance((result or {}).get('outcome_result'), dict) else {}
     held = ' '.join(t for t in (_text(recorded.get('qualitative')), _text(recorded.get('precision'))) if t)
     if not any(m.group(1) == comparison and _fraction(m.group(2)) == _fraction(value) for m in TEST.finditer(held)):

@@ -876,7 +876,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         tested = envelope_text.test(text, single, issues)
         if tested is not None:
             assertion['test'] = tested
-            read.append('/assertion/test')
+            if 'state' not in tested:
+                read.append('/assertion/test')
         envelope['assertion'] = assertion
         observed_quantities = envelope_text.observed_quantities(own, studies)
         if observed_quantities and 'observed' in envelope.get('scope', {}):
