@@ -179,9 +179,41 @@ def test_every_power_of_ten_form_of_a_dose_is_read_and_its_exponent_is_never_a_d
         assert dose['value']['decimal'] == '5000000000' and dose['value']['span']['text'] == written
 
 
-def test_an_assertion_value_written_with_a_power_of_ten_or_a_bare_point_is_kept():
-    for statement, decimal in (('Counts reached 5 × 10^9 overall.', '5000000000'), ('The difference held (p = .03).', '0.03')):
+def test_a_value_written_with_a_power_of_ten_a_bare_point_or_a_grouped_mantissa_is_kept_anchored_and_measured(tmp_path):
+    from canary import measurement
+    for statement, decimal, words, row in (('Counts reached 5 × 10^9 overall.', '5000000000', '5 × 10^9', 'C1/5/1'),
+                                           ('The ratio was 1.5 × 10^-3.', '0.0015', '1.5 × 10^-3', 'C1/1.5/1'),
+                                           ('The difference held (p = .03).', '0.03', '.03', 'C1/.03/1'),
+                                           ('Patients took 1,000 x 10^6 daily.', '1000000000', '1,000 x 10^6', 'C1/1,000/1'),
+                                           ('The mean fell by −.03 units.', '-0.03', '−.03', 'C1/.03/1')):
+        envelope = {'assertion': {'value': {'type': 'quantitative', 'number': {'decimal': decimal}}}}
+        issues = []
+        envelopes.stated_only(statement, envelope['assertion'], issues)
+        counted = envelopes.anchor(statement, envelope, issues)
+        assert issues == [] and counted == {'values': 1, 'anchored': 1}, statement
+        assert envelope['assertion']['value']['number']['span']['text'] == words
+        joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': envelope,
+                                               'origins': {}}]}, tmp_path, None)
+        assert {r['id']: r['anchor'] is not None for r in joined['rows']}[row], statement
+
+
+def test_a_value_is_not_kept_from_words_of_the_other_sign():
+    for statement, decimal in (('The mean fell by −.03 units.', '0.03'), ('The mean fell by −5 × 10^9 units.', '5000000000'),
+                               ('The mean rose by 5 × 10^9 units.', '-5000000000')):
         assertion = {'value': {'type': 'quantitative', 'number': {'decimal': decimal}}}
         issues = []
         envelopes.stated_only(statement, assertion, issues)
-        assert assertion['value']['number'] == {'decimal': decimal} and issues == []
+        assert assertion['value'] == envelopes.unstated('unreported', envelopes.NOT_STATED), statement
+
+
+def test_a_p_value_written_with_a_power_of_ten_is_read_whole():
+    for statement, held, decimal in (('Effect held (p = 2.3e-5).', 'p = 2.3e-5', '0.000023'),
+                                     ('Effect held (p < 1 × 10^-4).', 'p < 0.0001', '0.0001'),
+                                     ('Effect held (p = .03).', 'p = .03', '0.03')):
+        issues = []
+        found = envelope_text.test(statement, {'outcome_result': {'qualitative': held}}, issues)
+        assert issues == [] and found['value']['decimal'] == decimal, statement
+        assert envelopes.check_span(statement, found['value'])
+    issues = []
+    found = envelope_text.test('Effect held (p = 2.3e-5).', {'outcome_result': {'qualitative': 'p = 2.3'}}, issues)
+    assert 'state' in found and issues[0]['kind'] == 'test_not_in_result'

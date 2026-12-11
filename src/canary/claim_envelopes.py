@@ -8,6 +8,7 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
 from . import envelope_text
+from .envelope_text import POWER, digits_of, power_value
 from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS
 
 if TYPE_CHECKING:
@@ -544,18 +545,33 @@ def _states_a_number(value: Any) -> bool:
     return any(True for _ in _numbers(value))
 
 
-def _written(text: str, value: str) -> bool:
-    """Whether `text` writes the decimal `value`: as its digits, without the zero before a decimal point, or with a
-    power of ten whose value is exactly it."""
-    if _places(text, value):
-        return True
-    if value.startswith('0.') and re.search(rf'(?<![0-9.]){re.escape(value[1:])}(?![0-9])', text):
-        return True
+def written_places(text: str, value: str) -> list[tuple[int, int]]:
+    """Each place `text` writes the signed decimal `value`: as its digits, without the zero before a decimal point, as
+    in .03, or with a power of ten whose signed value is exactly it, as in 5 × 10^9 or 1,000 x 10^6."""
+    found = [(m.start(), m.end()) for m in _places(text, value)]
+    negative = value.startswith('-')
+    unsigned = value.lstrip('-')
+    signs = re.escape(MINUS)
+    if unsigned.startswith('0.'):
+        pattern = (f'[{signs}]' if negative else '') + re.escape(unsigned[1:])
+        found += [(m.start(), m.end()) for m in re.finditer(rf'(?<![0-9.,{signs}]){pattern}', text)
+                  if not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
     try:
         exact = Fraction(value)
     except ValueError:
-        return False
-    return any(power_value(m.group(0)) == exact for m in POWER.finditer(text))
+        return found
+    for m in POWER.finditer(text):
+        start = m.start(2) if not m.group(1) or _ranged(text, m.start(2)) else m.start(1)
+        if start and text[start - 1] in '0123456789.,' + MINUS or _continues(text, m.end()):
+            continue
+        if power_value(text[start:m.end()]) == exact:
+            found.append((start, m.end()))
+    return sorted(set(found))
+
+
+def _written(text: str, value: str) -> bool:
+    """Whether `text` writes the decimal `value` in any of the forms `written_places` reads."""
+    return bool(written_places(text, value))
 
 
 def stated_only(statement: Any, assertion: Record, issues: list[Record]) -> None:
@@ -614,25 +630,13 @@ def _ranged(statement: str, start: int) -> bool:
     return start >= 2 and statement[start - 1] in MINUS and statement[start - 2].isalnum()
 
 
-SUPERSCRIPT = str.maketrans('\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079\u207a\u207b', '0123456789+-')
-POWER = re.compile('([0-9]+(?:\\.[0-9]+)?)(?:\\s*[x\u00d7\u00b7*]\\s*10\\s*(?:\\^\\s*([+\\-\u2212]?[0-9]+)'
-                   '|([\u207a\u207b]?[\u2070\u00b9\u00b2\u00b3\u2074-\u2079]+))|[eE]([+\\-\u2212]?[0-9]+))')
-
-
-def power_value(text: str) -> Fraction | None:
-    """The exact value of a number written with a power of ten, as in 5 × 10^9, 5×10⁹ or 5e9, or None."""
-    found = POWER.fullmatch(text)
-    if found is None:
-        return None
-    exponent = found.group(2) or (found.group(3) or '').translate(SUPERSCRIPT) or found.group(4)
-    return Fraction(found.group(1)) * Fraction(10) ** int(exponent.replace('\u2212', '-'))
-
-
 def _same(written: str, decimal: str) -> bool:
-    """Whether a span's text states the decimal: the same signed digits, or a power of ten whose value is exactly the
-    decimal's."""
+    """Whether a span's text states the decimal: the same sign and digits, a bare decimal point standing for the
+    zero before it, or a power of ten whose signed value is exactly the decimal's."""
     powered = power_value(written)
-    return powered == Fraction(decimal) if powered is not None else _signed(written) == _signed(decimal)
+    if powered is not None:
+        return powered == Fraction(decimal)
+    return _signed(written)[:1] == _signed(decimal)[:1] and digits_of(written) == digits_of(decimal)
 
 
 def check_span(statement: str, found: Record) -> bool:
@@ -656,9 +660,10 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     text = statement if isinstance(statement, str) else ''
     for path, found in _stated_parts(envelope):
         counted['values'] += 1
-        places = _places(text, found['decimal']) if 'span' not in found else []
+        places = written_places(text, found['decimal']) if 'span' not in found else []
         if len(places) == 1:
-            found['span'] = {'start': places[0].start(), 'end': places[0].end(), 'text': places[0].group()}
+            start, end = places[0]
+            found['span'] = {'start': start, 'end': end, 'text': text[start:end]}
         elif 'span' not in found:
             issues.append({'kind': 'value_not_in_claim' if not places else 'value_ambiguous_in_claim', 'where': path,
                            'decimal': found['decimal'], **({'places': len(places)} if places else {})})

@@ -2,6 +2,7 @@
 events, total, proportion and role, a statistical test, and the doses, durations and ages of its scope. They are
 read from the claim's words and kept only when the study result checks them; a number the result cannot check is
 unstated. Issue #420 records them in the protocol and retires this reader."""
+from decimal import Decimal, localcontext
 import math
 import re
 from fractions import Fraction
@@ -47,10 +48,49 @@ def decimal(text: str) -> str | None:
     return found if re.fullmatch(r'(0|[1-9][0-9]*)(\.[0-9]+)?', found) else None
 
 
+SUPERSCRIPT = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻', '0123456789+-')
+MANTISSA = r'(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
+POWER_OF_TEN = (r'(?:\s*[x×·*]\s*10\s*(?:\^\s*([+\-−]?\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))|[eE]([+\-−]?\d+))')
+POWER = re.compile(rf'([+\-−–]?)({MANTISSA}){POWER_OF_TEN}')
+
+
+def power_value(text: str) -> Fraction | None:
+    """The exact signed value of a number written with a power of ten, as in 5 × 10^9, 1,000 x 10^6, 5×10⁹, 5e9 or
+    −1.5 × 10^-3, or None."""
+    found = POWER.fullmatch(text.strip())
+    if found is None:
+        return None
+    exponent = found.group(3) or (found.group(4) or '').translate(SUPERSCRIPT) or found.group(5)
+    value = Fraction(found.group(2).replace(',', '')) * Fraction(10) ** int(exponent.replace('−', '-'))
+    return -value if found.group(1) in ('-', '−', '–') else value
+
+
+def exact_decimal(value: Fraction) -> str | None:
+    """A non-negative exact value as 1.4 decimal text, or None when it has no finite decimal form."""
+    denominator = value.denominator
+    for prime in (2, 5):
+        while denominator % prime == 0:
+            denominator //= prime
+    if value < 0 or denominator != 1:
+        return None
+    with localcontext() as context:
+        context.prec = 200
+        text = format(Decimal(value.numerator) / Decimal(value.denominator), 'f')
+    if '.' in text:
+        text = text.rstrip('0').rstrip('.')
+    return decimal(text)
+
+
+def digits_of(written: str) -> str:
+    """A plain number's digits, with the zero a bare decimal point leaves out, as in .03."""
+    stripped = written.strip().lstrip('+-−–')
+    return re.sub(r'\D', '', '0' + stripped if stripped.startswith('.') else stripped)
+
+
 def _number(statement: str, start: int, end: int) -> Record:
     written = statement[start:end]
     found = {'decimal': decimal(written)}
-    if found['decimal'] is not None and re.sub(r'\D', '', written) == re.sub(r'\D', '', found['decimal']):
+    if found['decimal'] is not None and digits_of(written) == re.sub(r'\D', '', found['decimal']):
         found['span'] = {'start': start, 'end': end, 'text': written}
     return found
 
@@ -167,7 +207,20 @@ def group_comparison(statement: str, result: Record, study: Record | None, issue
     return found
 
 
-TEST = re.compile(r'\b[pP]\s*(=|<)\s*(\d*\.\d+|\d+)')
+TEST = re.compile(rf'\b[pP]\s*(=|<)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9])')
+
+
+def _test_value(written: str) -> Fraction | None:
+    return power_value(written) if POWER.fullmatch(written) else _fraction(written)
+
+
+def _test_number(statement: str, start: int, end: int) -> Record:
+    written = statement[start:end]
+    if not POWER.fullmatch(written):
+        return _number(statement, start, end)
+    value = power_value(written)
+    exact = exact_decimal(value) if value is not None else None
+    return {'decimal': exact, 'span': {'start': start, 'end': end, 'text': written}} if exact else {'decimal': None}
 
 
 def test(statement: str, result: Record | None, issues: list[Record]) -> Record | None:
@@ -178,19 +231,23 @@ def test(statement: str, result: Record | None, issues: list[Record]) -> Record 
     if len(written) > 1:
         issues.append({'kind': 'several_tests_in_claim', 'count': len(written)})
         return _unstated('unknown', 'The statement reports more than one test.')
-    comparison, value = written[0].group(1), written[0].group(2)
+    comparison = written[0].group(1)
+    number = _test_number(statement, written[0].start(2), written[0].end(2))
+    if number['decimal'] is None:
+        issues.append({'kind': 'test_unreadable', 'text': written[0].group(2)})
+        return _unstated('unknown', 'The statement writes a p-value that cannot be read as a decimal.')
     if result is None:
-        issues.append({'kind': 'test_without_one_result', 'comparison': comparison, 'decimal': decimal(value)})
+        issues.append({'kind': 'test_without_one_result', 'comparison': comparison, 'decimal': number['decimal']})
         return _unstated('unknown', NO_SINGLE_RESULT)
     recorded = (result or {}).get('outcome_result') if isinstance((result or {}).get('outcome_result'), dict) else {}
     held = ' '.join(t for t in (_text(recorded.get('qualitative')), _text(recorded.get('precision'))) if t)
-    if not any(m.group(1) == comparison and _fraction(m.group(2)) == _fraction(value) for m in TEST.finditer(held)):
-        issues.append({'kind': 'test_not_in_result', 'comparison': comparison, 'decimal': decimal(value)})
+    exact = Fraction(number['decimal'])
+    if not any(m.group(1) == comparison and _test_value(m.group(2)) == exact for m in TEST.finditer(held)):
+        issues.append({'kind': 'test_not_in_result', 'comparison': comparison, 'decimal': number['decimal']})
         return _unstated('unknown', UNCHECKED)
-    return {'comparison': comparison, 'value': _number(statement, written[0].start(2), written[0].end(2))}
+    return {'comparison': comparison, 'value': number}
 
 
-SUPERSCRIPT = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻', '0123456789+-')
 DOSE_UNITS = r'mg|g|µg|μg|mcg|CFU|IU'
 TIME_UNITS = {'day': 'days', 'week': 'weeks', 'month': 'months'}
 READERS = [
