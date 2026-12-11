@@ -469,7 +469,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
                 if manifest.get('local_text'):
                     prompt += protocol.LOCAL_TEXT_SCOPE
                 if manifest.get('study_brief_supplied'):
-                    prompt += protocol.STUDY_BRIEF_SCOPE
+                    prompt += protocol.STUDY_BRIEF_AUDIT_SCOPE
                 if manifest.get('citation_graph_requested'):
                     prompt += protocol.CITATION_AUDIT_SCOPE
                 if (workspace/'research-state.json').is_file():

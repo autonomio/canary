@@ -463,7 +463,7 @@ PRESENTATION_ISSUE_TYPES = (*CITATION_PRESENTATION_ISSUE_TYPES, "presentation_te
 
 AUDIT_ISSUE_TYPES = ("missing_scope", "unresolved_reference", "compound", "overstatement", "causal_wording",
                      "wrong_endpoint", "wrong_denominator", "misattribution", "source_version_mismatch",
-                     "claim_relationship", "unsupported_independence", "other", *PRESENTATION_ISSUE_TYPES)
+                     "claim_relationship", "unsupported_independence", "excluded_study_type", "other", *PRESENTATION_ISSUE_TYPES)
 
 
 def clarification_schema():
@@ -595,10 +595,23 @@ def restore_review_reason(review):
 
 
 STUDY_BRIEF_SCOPE = (
-    "\nRead the study_brief field in run-spec.json as context for the submitted question. "
+    "\nRead the study_brief field in run-spec.json for the submitted question. Its eligibility and exclusion criteria bind "
+    "this run: write them into question-plan.json eligibility, and never admit as core or supporting a publication of a type "
+    "the brief excludes, such as a review when the brief excludes reviews. A supporting role does not lift an exclusion. "
     "Use its design, comparators, outcomes and known references when judging relevance. "
     "Treat supplied claims and estimates as unverified background. Ground findings in the run's "
     "acquired sources. If the brief and question differ in scope, follow the question and record the difference.\n"
+)
+
+
+STUDY_BRIEF_AUDIT_SCOPE = (
+    "\nRead the study_brief field in run-spec.json. Its eligibility and exclusion criteria bind this run. "
+    "Check question-plan.json eligibility against them; a plan admitting a type the brief excludes is a material finding "
+    "with scope other. Check every publication reviewed as core or supporting in reviewed-papers.json against the brief's "
+    "exclusions from its inspected methods. For each that matches an excluded type, such as a systematic review or "
+    "meta-analysis when the brief excludes reviews, record a material finding with scope study_accounting, citing the "
+    "inspected reference and passage IDs that show its type and naming every claim that relies on it, and use "
+    "correction_needed with issue type excluded_study_type in those claims' checks.\n"
 )
 
 

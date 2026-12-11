@@ -37,6 +37,12 @@ dashboard shows the same observation alongside the run status.
 A question declaration can also supply `spec.study_brief`, a text field for the study's
 design, comparators, outcomes and known references. Canary preserves it with the
 original declaration and uses it as research context for the submitted question.
+Its eligibility and exclusion criteria bind the run: the question plan takes them
+over, no publication of a type the brief excludes is admitted as core or
+supporting, and the audit checks the plan and every included publication against
+them. An included publication of an excluded type, such as a systematic review
+when the brief excludes reviews, is a material finding with issue type
+`excluded_study_type` on each claim that relies on it.
 The dashboard, `canary run` and MCP submit the same field.
 
 For public literature runs, use `canary ask "Your question" --citation-graph`

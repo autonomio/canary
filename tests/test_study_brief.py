@@ -70,3 +70,22 @@ assert.equal(local.spec.study_brief,"Compare A and B.");
 assert.equal(local.spec.retrieval.corpus,"local_text");
 assert.match(studyBriefHtml({study_brief:"<brief>"}),/&lt;brief&gt;/);
 ''')
+
+
+def test_the_audit_checks_included_studies_against_the_briefs_exclusions(tmp_path, monkeypatch):
+    from canary import correction_runtime, coverage_runtime as engine
+    from test_corrections import audit_for, prepared
+    payload, manifest = prepared(tmp_path, rounds=0)
+    manifest['study_brief_supplied'] = True
+    prompts = []
+
+    def scientific(workspace, role, model, effort, prompt, shape, **kwargs):
+        prompts.append((role, prompt))
+        return audit_for(engine.read(workspace/'audit-input.json')), {}
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    correction_runtime.verify(tmp_path, payload, manifest, 'canary tools', 'synthetic-codex')
+    assert [role for role, _ in prompts] == ['audit']
+    assert coverage_protocol.STUDY_BRIEF_AUDIT_SCOPE in prompts[0][1]
+    assert coverage_protocol.STUDY_BRIEF_SCOPE not in prompts[0][1]
+    assert 'excluded_study_type' in coverage_protocol.audit_schema()['properties']['claim_checks']['items']['properties']['issue_types']['items']['enum']
+    assert 'A supporting role does not lift an exclusion.' in coverage_protocol.STUDY_BRIEF_SCOPE
