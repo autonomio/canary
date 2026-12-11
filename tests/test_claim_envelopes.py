@@ -495,7 +495,8 @@ def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition
     assert listed['path'].replace('{key}', key) == route + '/claim-envelopes'
     first = client.get(route + '/claim-envelopes').json()
     jsonschema.validate(first, listed['tool'].outputSchema)
-    assert first['edition'] == {'number': 1, 'sha256': hashlib.sha256(contribution_editions.sealed_bytes(workspace)).hexdigest()}
+    assert {k: first['edition'][k] for k in ('number', 'sha256')} == {
+        'number': 1, 'sha256': hashlib.sha256(contribution_editions.sealed_bytes(workspace)).hexdigest()}
     assert [c['claim_id'] for c in first['claims']] == ['C1'] and first['protocol'] == '1.4'
     for row in first['claims']:
         assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope'])
@@ -508,7 +509,9 @@ def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition
     assert posted.status_code == 200, posted.json()
     second = client.get(route + '/claim-envelopes').json()
     stored = client.get(route + '/contribution-editions').json()['editions'][-1]
-    assert second['edition'] == {'number': 2, 'sha256': stored['sha256']}
+    assert second['edition'] == {'number': 3, 'sha256': stored['sha256'], 'envelopes_sha256': stored['envelopes_sha256']}
+    assert stored['provenance']['reasons'] == ['envelope decisions recorded']
+    assert stored['provenance']['entry_ids'] == [posted.json()['last_entry']]
     assert second['claims'][0]['statement'] == 'Revised claim.'
     assert second['claims'][0]['envelope']['assertion']['relation'] == 'comparative'
     assert second['claims'][0]['recorded_by']['assertion'] == 'person'
@@ -516,7 +519,7 @@ def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition
     monkeypatch.setattr(research_cli.httpx, 'Client',
                         lambda **options: real(base_url='http://127.0.0.1:8789', transport=httpx.MockTransport(dispatch)))
     assert cli.main(['bundle', key, '--envelopes', '--port', '8789']) == 0
-    assert json.loads(capsys.readouterr().out)['edition']['number'] == 2
+    assert json.loads(capsys.readouterr().out)['edition']['number'] == 3
     assert cli.main(['bundle', key, '--envelopes', '--editions', '--port', '8789']) == 1
     assert client.get('/api/runs/missing/claim-envelopes').status_code == 404
 
@@ -854,6 +857,75 @@ def test_a_stored_edition_that_fails_its_check_is_a_storage_error_not_a_crash(tm
     key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
     def changed(*args, **kwargs):
         raise contribution_editions.EditionRefused('A stored contribution edition has changed since it was recorded')
-    monkeypatch.setattr(review_history, 'snapshot', changed)
+    monkeypatch.setattr(review_history, 'envelope_snapshot', changed)
     response = client.get(f'/api/runs/{key}/claim-envelopes')
     assert response.status_code == 500 and response.json()['code'] == 'edition_storage_error'
+
+
+def adopted(tmp_path, review_client):
+    from test_verified_exports import finish
+
+    from canary import runs
+    client, registry, _, _ = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    return client, workspace, '/api/runs/' + runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+
+
+def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(tmp_path, review_client, monkeypatch):
+    import hashlib
+    import sqlite3
+
+    from canary import claim_envelopes, contribution_editions
+    client, workspace, route = adopted(tmp_path, review_client)
+    first = client.get(route + '/claim-envelopes').json()
+    listed = client.get(route + '/contribution-editions').json()['editions']
+    assert [e['number'] for e in listed] == [1] and listed[0]['envelopes_sha256'] == first['edition']['envelopes_sha256']
+    def rebuilt(*args, **kwargs):
+        raise AssertionError('the envelopes were built again at read time')
+    monkeypatch.setattr(claim_envelopes, 'read', rebuilt)
+    assert client.get(route + '/claim-envelopes').json() == first
+    body = contribution_editions.envelope_bytes({k: v for k, v in first.items() if k != 'key'} |
+                                                {'edition': {k: first['edition'][k] for k in ('number', 'sha256')}})
+    assert hashlib.sha256(body).hexdigest() == first['edition']['envelopes_sha256']
+    db = sqlite3.connect(':memory:')
+    contribution_editions.keep_envelopes(db, 1, None, contribution_editions.builder(), body)
+    try:
+        contribution_editions.keep_envelopes(db, 1, None, contribution_editions.builder(), b'{}')
+    except contribution_editions.EditionRefused:
+        pass
+    else:
+        raise AssertionError('a second envelope set was stored for edition 1')
+    assert contribution_editions.envelope_set(db, 1)['body'] == body
+
+
+def test_a_builder_change_makes_a_new_edition_recorded_as_software(tmp_path, review_client, monkeypatch):
+    from canary import contribution_editions
+    client, workspace, route = adopted(tmp_path, review_client)
+    first = client.get(route + '/claim-envelopes').json()
+    real = contribution_editions.builder
+    monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(real(), builder_sha256='0' * 64))
+    second = client.get(route + '/claim-envelopes').json()
+    listed = client.get(route + '/contribution-editions').json()['editions']
+    assert [e['number'] for e in listed] == [1, 2] and second['edition']['number'] == 2
+    assert listed[0]['envelopes_sha256'] == first['edition']['envelopes_sha256']
+    assert listed[1]['previous_sha256'] == listed[0]['sha256']
+    assert listed[1]['provenance'] == {'reasons': ['envelope builder changed'], 'entry_ids': [],
+                                       'recorded_by': dict(real(), builder_sha256='0' * 64)}
+    assert listed[1]['provenance']['recorded_by']['kind'] == 'software'
+    assert second['claims'] == first['claims']
+    assert client.get(route + '/claim-envelopes').json() == second
+
+
+def test_a_decision_that_leaves_the_envelopes_unchanged_makes_no_edition(tmp_path, review_client):
+    client, workspace, route = adopted(tmp_path, review_client)
+    first = client.get(route + '/claim-envelopes').json()
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    proposed = client.post(route + '/review-decisions', json={
+        'request_id': 'p1', 'expected_last_entry': last,
+        'decision': envelope_decision({'assertion': ASSERTION}, status='proposed')})
+    assert proposed.status_code == 200, proposed.json()
+    again = client.get(route + '/claim-envelopes').json()
+    assert again['edition'] == first['edition'] and again['last_entry'] == first['last_entry']
+    assert [e['number'] for e in client.get(route + '/contribution-editions').json()['editions']] == [1]

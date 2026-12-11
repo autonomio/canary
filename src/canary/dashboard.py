@@ -1958,15 +1958,30 @@ class Handler(BaseHTTPRequestHandler):
             view = research_bundle(workspace)
             return view, methods.for_bundle(workspace, manifest, store, view)
         try:
-            edition, editions, seen = review_history.snapshot(workspace, store=store, before=finished)
-            if seen is None:
-                self._send(409, {'error': 'Claim envelopes are built from a finished research bundle',
-                                 'code': 'envelopes_unavailable'})
+            for _ in range(3):
+                edition, editions, seen, found = review_history.envelope_snapshot(workspace, store=store, before=finished)
+                if seen is None:
+                    self._send(409, {'error': 'Claim envelopes are built from a finished research bundle',
+                                     'code': 'envelopes_unavailable'})
+                    return
+                view, appendix = seen
+                if found is not None:
+                    found = review_history.served_envelopes(found)
+                    break
+                ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
+                built = claim_envelopes.read(view, workspace, edition['entries'], ledger, edition['last_entry'],
+                                             store=store, editions=editions)
+                try:
+                    found = review_history.keep_envelopes(workspace, built, expected_last_entry=edition['last_entry'],
+                                                          expected_edition=editions[-1]['number'] if editions else 1,
+                                                          store=store)
+                    break
+                except review_history.ReviewConflict:
+                    continue
+            else:
+                self._send(409, {'error': 'Decisions kept arriving while the envelopes were built; read them again',
+                                 'code': 'review_conflict'})
                 return
-            view, appendix = seen
-            ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
-            found = claim_envelopes.read(view, workspace, edition['entries'], ledger, edition['last_entry'], store=store,
-                                         editions=editions)
             if measured:
                 found = measurement.read(found, workspace, edition['entries'],
                                          lambda: bundle_connectors.export(row['bundle'], 'resolvent', representation='expanded'),

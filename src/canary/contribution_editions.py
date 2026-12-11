@@ -9,6 +9,9 @@ from typing import Any
 from . import value_corrections
 
 TABLE = 'contribution_editions'
+ENVELOPES = 'envelope_sets'
+CHECKS = 'envelope_checks'
+BUILDER_FILES = ('claim_envelopes.py', 'resolvent_envelope_1_4.json')
 RESEARCH = 'canary-research.json'
 APPLIED = ('accepted', 'modified')
 Record = dict[str, Any]
@@ -53,7 +56,79 @@ def stored(db: sqlite3.Connection, numbers: list[int] | None = None) -> list[Rec
         if _sha(body) != sha256:
             raise EditionRefused('A stored contribution edition has changed since it was recorded')
         found.append({'number': number, 'last_entry': last_entry, 'sha256': sha256, 'body': bytes(body)})
+    if found and _has(db, ENVELOPES):
+        sets = dict(db.execute(f"SELECT number, sha256 FROM {ENVELOPES} WHERE number IN ({','.join('?' * len(found))})",
+                               [row['number'] for row in found]).fetchall())
+        for row in found:
+            row['envelopes_sha256'] = sets.get(row['number'])
     return found
+
+
+def _has(db: sqlite3.Connection, name: str) -> bool:
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def builder() -> Record:
+    """The envelope builder as software: Canary's version and the SHA-256 of the builder's code and the 1.4 schema it
+    builds to. Any change to either is a builder change."""
+    from importlib.resources import files
+
+    from .evaluation_results import _package
+    digest = hashlib.sha256()
+    for name in BUILDER_FILES:
+        digest.update(hashlib.sha256(files('canary').joinpath(name).read_bytes()).digest())
+    return {'kind': 'software', 'name': 'canary', 'version': _package() or 'unknown', 'builder_sha256': digest.hexdigest()}
+
+
+def _create_envelope_tables(db: sqlite3.Connection) -> None:
+    db.execute(f'CREATE TABLE IF NOT EXISTS {ENVELOPES}(number INTEGER PRIMARY KEY, last_entry TEXT, builder TEXT NOT NULL, '
+               'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+    db.execute(f'CREATE TABLE IF NOT EXISTS {CHECKS}(id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, '
+               'last_entry TEXT, builder_sha256 TEXT NOT NULL)')
+
+
+def envelope_set(db: sqlite3.Connection, number: int) -> Record | None:
+    """The envelope set stored with edition `number`, checked against its SHA-256, or None when it has none."""
+    if not _has(db, ENVELOPES):
+        return None
+    row = db.execute(f'SELECT last_entry, builder, sha256, body FROM {ENVELOPES} WHERE number=?', (number,)).fetchone()
+    if row is None:
+        return None
+    if _sha(row[3]) != row[2]:
+        raise EditionRefused('A stored envelope set has changed since it was recorded')
+    return {'number': number, 'last_entry': row[0], 'builder': json.loads(row[1]), 'sha256': row[2], 'body': bytes(row[3])}
+
+
+def last_check(db: sqlite3.Connection) -> Record | None:
+    """The most recent time the envelopes were built and compared with the stored set: the edition, the decisions
+    through which they were built and the builder."""
+    if not _has(db, CHECKS):
+        return None
+    row = db.execute(f'SELECT number, last_entry, builder_sha256 FROM {CHECKS} ORDER BY id DESC LIMIT 1').fetchone()
+    return {'number': row[0], 'last_entry': row[1], 'builder_sha256': row[2]} if row else None
+
+
+def envelope_bytes(found: Record) -> bytes:
+    """An envelope set as stored: canonical JSON, so its SHA-256 names its content."""
+    return json.dumps(found, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+
+
+def keep_envelopes(db: sqlite3.Connection, number: int, last_entry: str | None, made_by: Record, body: bytes) -> str:
+    """Store edition `number`'s envelope set once; an edition that already has one refuses another."""
+    _create_envelope_tables(db)
+    if envelope_set(db, number) is not None:
+        raise EditionRefused('This contribution edition already has its envelope set')
+    db.execute(f'INSERT INTO {ENVELOPES} VALUES (?, ?, ?, ?, ?)',
+               (number, last_entry, json.dumps(made_by, sort_keys=True), _sha(body), body))
+    checked(db, number, last_entry, made_by)
+    return _sha(body)
+
+
+def checked(db: sqlite3.Connection, number: int, last_entry: str | None, made_by: Record) -> None:
+    """Record that the envelopes built through `last_entry` equal edition `number`'s stored set."""
+    _create_envelope_tables(db)
+    db.execute(f'INSERT INTO {CHECKS}(number, last_entry, builder_sha256) VALUES (?, ?, ?)',
+               (number, last_entry, made_by['builder_sha256']))
 
 
 def _expanded(body: bytes) -> Record:
@@ -135,8 +210,9 @@ def _verify(research: Record, sealed: Record) -> None:
 
 
 def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, last_entry: str,
-          earlier: list[Record], workspace: Path | None = None) -> tuple[bytes, list[Record]]:
-    """Edition `number`: edition number−1 with each correction in `entries` applied, checked as the sealed export is."""
+          earlier: list[Record], workspace: Path | None = None, provenance: Record | None = None) -> tuple[bytes, list[Record]]:
+    """Edition `number`: edition number−1 with each correction in `entries` applied, checked as the sealed export is.
+    An edition made for another reason than a correction names it in `provenance`."""
     from . import bundle_connectors, export_parts
     document = _expanded(previous)
     index, research = _research(document)
@@ -199,7 +275,7 @@ def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, la
         'number': number, 'previous_sha256': _sha(previous), 'last_entry': last_entry,
         'not_audited': {'claim_ids': revised, 'executive_summary_entries': restated, 'claims_on_corrected_values': based,
                         'note': UNAUDITED},
-        'corrections': listed}
+        'corrections': listed, **({'provenance': provenance} if provenance else {})}
     limitations = document['result'].setdefault('limitations', [])
     if UNAUDITED not in limitations and (revised or restated or based):
         limitations.append(UNAUDITED)
@@ -227,19 +303,36 @@ def record(workspace: Path, db: sqlite3.Connection, entries: list[Record], head:
     chosen = _corrections(fresh, entries)
     if not chosen:
         return None
-    sealed = editions[0]['body'] if editions else sealed_bytes(workspace)
+    return _next(workspace, db, chosen, head)
+
+
+def first(workspace: Path, db: sqlite3.Connection) -> list[Record]:
+    """The first and latest stored editions, storing edition 1, the sealed export, when none is stored yet."""
+    editions = stored(db, [1, -1])
     if not editions:
+        sealed = sealed_bytes(workspace)
         db.execute(f'CREATE TABLE IF NOT EXISTS {TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, sha256 TEXT NOT NULL, '
                    'body BLOB NOT NULL)')
         db.execute(f'INSERT INTO {TABLE} VALUES (1, NULL, ?, ?)', (_sha(sealed), sealed))
         editions = stored(db, [1])
-    latest = editions[-1]
+    return editions
+
+
+def _next(workspace: Path, db: sqlite3.Connection, chosen: list[Record], head: str,
+          provenance: Record | None = None) -> Record:
+    editions = first(workspace, db)
+    sealed, latest = editions[0]['body'], editions[-1]
     listed = _expanded(latest['body'])['method_metadata']['contribution_edition']['corrections'] \
         if latest['number'] > 1 else []
     number = latest['number'] + 1
-    body, _ = build(latest['body'], sealed, chosen, number, head, listed, workspace)
+    body, _ = build(latest['body'], sealed, chosen, number, head, listed, workspace, provenance)
     db.execute(f'INSERT INTO {TABLE} VALUES (?, ?, ?, ?)', (number, head, _sha(body), body))
-    return {'number': number, 'sha256': _sha(body)}
+    return {'number': number, 'last_entry': head, 'sha256': _sha(body)}
+
+
+def carry(workspace: Path, db: sqlite3.Connection, head: str, provenance: Record) -> Record:
+    """A new edition that sends what the latest one sends, made for the reason `provenance` names."""
+    return _next(workspace, db, [], head, provenance)
 
 
 def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
@@ -271,10 +364,12 @@ def summary(edition: Record) -> Record:
     from . import bundle_connectors
     found = {k: edition[k] for k in ('number', 'last_entry', 'sha256')}
     found.update(bytes=len(edition['body']), within_limit=len(edition['body']) <= bundle_connectors.CONTRIBUTION_LIMIT_BYTES)
-    found.update(previous_sha256=None, corrections=[])
+    found.update(previous_sha256=None, corrections=[], envelopes_sha256=edition.get('envelopes_sha256'))
     if edition['number'] > 1:
         metadata = _expanded(edition['body'])['method_metadata']['contribution_edition']
         found.update(previous_sha256=metadata['previous_sha256'], corrections=metadata['corrections'])
+        if 'provenance' in metadata:
+            found['provenance'] = metadata['provenance']
     return found
 
 

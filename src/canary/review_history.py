@@ -204,12 +204,32 @@ def _merge_editions(stored: sqlite3.Connection, incoming: sqlite3.Connection) ->
         raise ReviewStorageError(str(error)) from error
     if any(mine['sha256'] != other['sha256'] for mine, other in zip(ours, theirs)):
         raise ReviewConflict('The imported and saved contribution editions differ')
-    if len(theirs) <= len(ours):
-        return
-    stored.execute(f'CREATE TABLE IF NOT EXISTS {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
-                   'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
-    stored.executemany(f'INSERT INTO {contribution_editions.TABLE} VALUES (?, ?, ?, ?)',
-                       [(e['number'], e['last_entry'], e['sha256'], e['body']) for e in theirs[len(ours):]])
+    if len(theirs) > len(ours):
+        stored.execute(f'CREATE TABLE IF NOT EXISTS {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, '
+                       'last_entry TEXT, sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+        stored.executemany(f'INSERT INTO {contribution_editions.TABLE} VALUES (?, ?, ?, ?)',
+                           [(e['number'], e['last_entry'], e['sha256'], e['body']) for e in theirs[len(ours):]])
+    _merge_envelopes(stored, incoming, [e['number'] for e in theirs])
+
+
+def _merge_envelopes(stored: sqlite3.Connection, incoming: sqlite3.Connection, numbers: list[int]) -> None:
+    """Take the imported envelope sets the service's copy lacks; a set stored on both sides must be the same."""
+    from . import contribution_editions
+    taken = []
+    try:
+        for number in numbers:
+            theirs = contribution_editions.envelope_set(incoming, number)
+            if theirs is None:
+                continue
+            ours = contribution_editions.envelope_set(stored, number)
+            if ours is not None and ours['sha256'] != theirs['sha256']:
+                raise ReviewConflict('The imported and saved envelope sets differ')
+            if ours is None:
+                taken.append(theirs)
+    except contribution_editions.EditionRefused as error:
+        raise ReviewStorageError(str(error)) from error
+    for found in taken:
+        contribution_editions.keep_envelopes(stored, found['number'], found['last_entry'], found['builder'], found['body'])
 
 
 def _import_history(root: Path, target: Path, bundle_id: str, checksum: str | None) -> None:
@@ -350,6 +370,113 @@ def snapshot(workspace: str | Path, *, store: Path | None = None,
                     return _edition(db, bundle_id, checksum, None), contribution_editions.stored(db, [-1]), seen
                 finally:
                     db.rollback()
+
+
+def _envelope_subjects(entries: list[Record], since: str | None) -> list[str]:
+    """The decisions after `since` that can change claim envelopes: every one but a measurement score or setup."""
+    seen = [e['id'] for e in entries]
+    later = entries[seen.index(since) + 1:] if since in seen else entries
+    return [e['id'] for e in later if not str(e['decision'].get('subject', '')).startswith('measurement:')]
+
+
+def _current_envelopes(db: sqlite3.Connection, entries: list[Record], number: int) -> Record | None:
+    """Edition `number`'s stored envelope set when it still holds: built by this builder, and no decision that can
+    change an envelope recorded since it was last built and compared."""
+    from . import contribution_editions
+    found = contribution_editions.envelope_set(db, number)
+    check = contribution_editions.last_check(db)
+    if found is None or check is None or check['number'] != number:
+        return None
+    if check['builder_sha256'] != contribution_editions.builder()['builder_sha256']:
+        return None
+    return None if _envelope_subjects(entries, check['last_entry']) else found
+
+
+def served_envelopes(found: Record) -> Record:
+    """A stored envelope set as served, naming its own SHA-256 beside its edition's."""
+    value = json.loads(found['body'])
+    value['edition'] = dict(value['edition'], envelopes_sha256=found['sha256'])
+    return value
+
+
+def envelope_snapshot(workspace: str | Path, *, store: Path | None = None,
+                      before: Callable[[], Any] | None = None) -> tuple[Record | None, list[Record], Any, Record | None]:
+    """As `snapshot`, with the latest edition's stored envelope set when it still holds, else None."""
+    from . import contribution_editions
+    root = Path(workspace).resolve()
+    with reading(root):
+        seen = before() if before else None
+        if before and seen is None:
+            return None, [], None, None
+        bundle_id, checksum = _base(root)
+        with _directory(root, bundle_id, checksum, store) as directory:
+            path = directory / NAME
+            if not path.exists():
+                return {'version': VERSION, 'bundle_id': bundle_id, 'base_sha256': checksum, 'last_entry': INITIAL,
+                        'entries': []}, [], seen, None
+            _recover_binding(root, directory, bundle_id, checksum)
+            with _connect(path, mode=_read_mode(path)) as db:
+                db.execute('BEGIN')
+                try:
+                    edition = _edition(db, bundle_id, checksum, None)
+                    editions = contribution_editions.stored(db, [-1])
+                    current = _current_envelopes(db, edition['entries'], editions[-1]['number'] if editions else 1)
+                    return edition, editions, seen, current
+                finally:
+                    db.rollback()
+
+
+def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry: str, expected_edition: int,
+                   store: Path | None = None) -> Record:
+    """Store the envelopes built from the latest edition through `expected_last_entry`, once. An edition without an
+    envelope set takes them, unless a decision that can change an envelope was recorded after it. Otherwise, when the
+    builder changed or the envelopes differ from the stored set, a new edition sending the same contribution takes
+    them, naming why and the builder as the software that made it. Envelopes equal to the stored set are only noted
+    as checked. Returns the stored set as served."""
+    from . import contribution_editions
+    root = Path(workspace).resolve()
+    made_by = contribution_editions.builder()
+    with _writing(workspace, store) as (db, bundle_id, checksum):
+        head = _header(db, bundle_id, checksum)
+        if head != expected_last_entry:
+            raise ReviewConflict('A decision was recorded while the envelopes were built')
+        latest = contribution_editions.first(root, db)[-1]
+        if latest['number'] != expected_edition:
+            raise ReviewConflict('A contribution edition was made while the envelopes were built')
+        entries: list[Record] = []
+        _verify_entries(db, bundle_id, entries=entries)
+        held = contribution_editions.envelope_set(db, latest['number'])
+        check = contribution_editions.last_check(db)
+        reasons = []
+        if held is None:
+            changed = _envelope_subjects(entries, latest['last_entry'])
+            if changed:
+                reasons.append('envelope decisions recorded')
+        else:
+            since = check['last_entry'] if check and check['number'] == latest['number'] else held['last_entry']
+            changed = _envelope_subjects(entries, since)
+            built_by = check['builder_sha256'] if check and check['number'] == latest['number'] \
+                else held['builder']['builder_sha256']
+            if built_by != made_by['builder_sha256']:
+                reasons.append('envelope builder changed')
+            stored_value = json.loads(held['body'])
+            same = all(stored_value.get(k) == found.get(k) for k in set(stored_value) | set(found)
+                       if k not in ('edition', 'last_entry'))
+            if not reasons and same:
+                contribution_editions.checked(db, latest['number'], head, made_by)
+                return served_envelopes(held)
+            if not same and changed:
+                reasons.append('envelope decisions recorded')
+            if not same and not changed and not reasons:
+                reasons.append('envelopes changed')
+        target = latest
+        if reasons:
+            target = contribution_editions.carry(root, db, head, {'reasons': reasons, 'entry_ids': changed,
+                                                                  'recorded_by': made_by})
+        value = dict(found, edition={'number': target['number'], 'sha256': target['sha256']}, last_entry=head)
+        body = contribution_editions.envelope_bytes(value)
+        sha = contribution_editions.keep_envelopes(db, target['number'], head, made_by, body)
+        return served_envelopes({'body': body, 'sha256': sha})
 
 
 def contribution_rows(workspace: str | Path, *, store: Path | None = None, numbers: list[int] | None = None) -> list[Record]:
