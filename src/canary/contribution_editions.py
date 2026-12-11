@@ -127,12 +127,13 @@ def envelope_set(db: sqlite3.Connection, number: int) -> Record | None:
     return {'number': number, 'last_entry': row[0], 'builder': json.loads(row[1]), 'sha256': row[2], 'body': bytes(row[3])}
 
 
-def last_check(db: sqlite3.Connection) -> Record | None:
-    """The most recent time the envelopes were built and compared with the stored set: the edition, the decisions
-    through which they were built and the builder."""
+def last_check(db: sqlite3.Connection, number: int) -> Record | None:
+    """The most recent time edition `number`'s envelopes were built and compared with its stored set: the edition,
+    the decisions through which they were built and the builder."""
     if not _has(db, CHECKS):
         return None
-    row = db.execute(f'SELECT number, last_entry, builder_sha256 FROM {CHECKS} ORDER BY id DESC LIMIT 1').fetchone()
+    row = db.execute(f'SELECT number, last_entry, builder_sha256 FROM {CHECKS} WHERE number=? ORDER BY id DESC LIMIT 1',
+                     (number,)).fetchone()
     return {'number': row[0], 'last_entry': row[1], 'builder_sha256': row[2]} if row else None
 
 

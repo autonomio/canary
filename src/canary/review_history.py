@@ -372,19 +372,27 @@ def snapshot(workspace: str | Path, *, store: Path | None = None,
                     db.rollback()
 
 
+ENVELOPE_INPUTS = ('envelope:', 'bias:', 'missing:', 'certainty:', 'value:')
+
+
 def _envelope_subjects(entries: list[Record], since: str | None) -> list[str]:
-    """The decisions after `since` that can change claim envelopes: every one but a measurement score or setup."""
+    """The decisions after `since` that can change claim envelopes: those recording an envelope part, a risk-of-bias,
+    missing-results or certainty assessment, or a value correction, named by subject ID as each decision kind reads it."""
+    subjects: dict[str, str] = {}
+    for entry in entries:
+        subjects[entry['id']] = str(entry.get('subject_id') or entry['decision'].get('subject_id')
+                                    or subjects.get(entry.get('replaces')) or entry['decision'].get('subject') or '')
     seen = [e['id'] for e in entries]
     later = entries[seen.index(since) + 1:] if since in seen else entries
-    return [e['id'] for e in later if not str(e['decision'].get('subject', '')).startswith('measurement:')]
+    return [e['id'] for e in later if subjects[e['id']].startswith(ENVELOPE_INPUTS)]
 
 
 def _built(db: sqlite3.Connection, found: Record) -> tuple[str, str | None]:
     """The builder SHA-256 that last built edition `found`'s envelopes, and the decision through which it built them:
     the last rebuild that matched the stored set, else the one that stored it."""
     from . import contribution_editions
-    check = contribution_editions.last_check(db)
-    if check is not None and check['number'] == found['number']:
+    check = contribution_editions.last_check(db, found['number'])
+    if check is not None:
         return check['builder_sha256'], check['last_entry']
     return found['builder']['builder_sha256'], found['last_entry']
 
@@ -466,17 +474,16 @@ def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry:
         entries: list[Record] = []
         _verify_entries(db, bundle_id, entries=entries)
         held = contribution_editions.envelope_set(db, latest['number'])
-        check = contribution_editions.last_check(db)
+        check = contribution_editions.last_check(db, latest['number'])
         reasons = []
         if held is None:
             changed = _envelope_subjects(entries, latest['last_entry'])
             if changed:
                 reasons.append('envelope decisions recorded')
         else:
-            since = check['last_entry'] if check and check['number'] == latest['number'] else held['last_entry']
+            since = check['last_entry'] if check else held['last_entry']
             changed = _envelope_subjects(entries, since)
-            built_by = check['builder_sha256'] if check and check['number'] == latest['number'] \
-                else held['builder']['builder_sha256']
+            built_by = check['builder_sha256'] if check else held['builder']['builder_sha256']
             if built_by != made_by['builder_sha256']:
                 reasons.append('envelope builder changed')
             stored_value = json.loads(held['body'])

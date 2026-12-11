@@ -976,3 +976,42 @@ def test_a_decision_that_leaves_the_envelopes_unchanged_makes_no_edition(tmp_pat
     assert again['rebuild']['outcome'] == 'unchanged'
     assert again['edition'] == first['edition'] and again['last_entry'] == first['last_entry']
     assert [e['number'] for e in client.get(route + '/contribution-editions').json()['editions']] == [1]
+
+
+def test_a_stale_install_is_refused_with_409_when_rebuilding_or_correcting(tmp_path, review_client, monkeypatch):
+    from test_contribution_editions import correction, revised
+
+    from canary import evaluation_results
+    client, _, route = adopted(tmp_path, review_client)
+    monkeypatch.setattr(evaluation_results, '_package', lambda: '0.0.1')
+    refused = client.post(route + '/claim-envelopes/rebuild', json={})
+    assert refused.status_code == 409 and refused.json()['code'] == 'install_mismatch'
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    posted = client.post(route + '/review-decisions', json={'request_id': 'r1', 'expected_last_entry': last,
+                                                            'decision': correction('Corrected value', revised())})
+    assert posted.status_code == 409 and posted.json()['code'] == 'install_mismatch'
+
+
+def test_only_decisions_that_feed_an_envelope_are_counted_as_changing_it():
+    from canary.review_history import _envelope_subjects
+
+    def entry(identifier, subject, replaces=None, subject_id=None):
+        return {'id': identifier, 'replaces': replaces,
+                'decision': {'subject': subject, **({'subject_id': subject_id} if subject_id else {})}}
+    entries = [entry('e1', 'envelope:C1'), entry('e2', 'discussion:review'), entry('e3', 'investigation:Y1:a'),
+               entry('e4', 'Score C1', subject_id='measurement:C1/1.04/1'), entry('e5', 'bias:S1'),
+               entry('e6', 'Revised', replaces='e1'), entry('e7', 'value:result:S1/fields/value')]
+    assert _envelope_subjects(entries, None) == ['e1', 'e5', 'e6', 'e7']
+    assert _envelope_subjects(entries, 'e5') == ['e6', 'e7']
+
+
+def test_the_last_check_is_read_for_each_edition():
+    import sqlite3
+
+    from canary import contribution_editions
+    db = sqlite3.connect(':memory:')
+    builder = {'builder_sha256': 'b' * 64}
+    contribution_editions.keep_envelopes(db, 3, 'h9', builder, b'{}')
+    contribution_editions.keep_envelopes(db, 2, 'h2', {'builder_sha256': 'c' * 64}, b'{"a":1}')
+    assert contribution_editions.last_check(db, 3) == {'number': 3, 'last_entry': 'h9', 'builder_sha256': 'b' * 64}
+    assert contribution_editions.last_check(db, 4) is None

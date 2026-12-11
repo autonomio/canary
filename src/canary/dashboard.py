@@ -1935,6 +1935,8 @@ class Handler(BaseHTTPRequestHandler):
         from . import contribution_editions
         try:
             self._send(200, recorder.record(workspace, body, store=store))
+        except contribution_editions.InstallMismatch as error:
+            self._send(409, {'error': str(error), 'code': 'install_mismatch'})
         except contribution_editions.EditionRefused as error:
             self._send(400, {'error': str(error)[:600], 'code': 'edition_refused'})
         except review_history.ReviewConflict as error:
@@ -2071,6 +2073,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Expected a request ID, last entry and recorded decision')
                 last_entry = review_history.append(workspace, store=store, **body)
                 self._send(200, {'last_entry': last_entry})
+        except contribution_editions.InstallMismatch as error:
+            self._send(409, {'error': str(error), 'code': 'install_mismatch'})
         except contribution_editions.EditionRefused as error:
             self._send(400, {'error': str(error)[:600], 'code': 'edition_refused'})
         except review_history.UnknownEdition:
