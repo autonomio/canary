@@ -25,6 +25,9 @@
 - Fix a year after a capitalised ordinary word, as in "Among 1999 adults", being dropped as a publication year.
 - Fix the measurement: a score for another edition no longer hides one for the edition set up, a later edition without envelopes yields `edition_changed`, a new dashboard score replaces the earlier one through the row's `score_entry`, unreadable decisions and passage lines are listed instead of hidden or failing the request, and unsaved score forms survive a reload.
 - Fix discussion and investigation decisions marking envelopes stale and making editions, and an imported envelope set hiding the last rebuild check of a later edition.
+- Fix the text reader reading a number inside a grouped one, such as the 120 of 1,120, rounding a half down when matching an event count to its percentage, reading "week 12" as a twelve-week duration, and naming a dose after whatever word preceded it.
+- Fix a proposal, or the rejection of one, counting as an envelope change, and an unreadable `pyproject.toml` version letting a stale install make editions.
+- Fix the dashboard's score form sending the newest history entry instead of the one it was drawn from, so two scorers saving at once now conflict; the measurement's `last_entry` carries it. Unreadable measurement decisions and passage lines are shown.
 
 ## v0.26.0 on 11th of December, 2026
 

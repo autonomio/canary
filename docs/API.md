@@ -272,7 +272,7 @@ reasons; equal envelopes are only noted as checked. The response adds `rebuild`,
 `stored` or `unchanged`, with its `reasons`. Rebuilding, and recording a decision that makes an edition, return 409
 `install_mismatch` while Canary's installed version differs from its source's `pyproject.toml`. The decisions that can
 change an envelope are those recording an envelope part, a risk-of-bias, missing-results or certainty assessment, or a
-value correction.
+value correction; a proposal, and the rejection of a proposal, change none.
 
 The research model records each claim's asserted scope and assertion with the claim, from protocol 0.25.0 on; runs
 before that send them as unknown. A person records or corrects them with a review decision whose subject ID is
@@ -364,7 +364,8 @@ at most Values errors plus 1% of all numbers, no number is invented, no scope is
 at least as many numbers as Values covers with a pass or a fail. It is `fail` when any check fails, `incomplete` while a
 sampled row is unscored, and `edition_changed` once the run has a newer edition than the one scored, which needs a new
 setup; a later edition counts even when it has no stored envelopes yet. `confirmed_envelope_errors` lists the rows to
-fix. Each row's `score_entry` names the decision that scores it, which a new score replaces. Measurement decisions that
+fix. Each row's `score_entry` names the decision that scores it, which a new score replaces. The response's `last_entry` is the review
+history's last entry, which a new score sends as `expected_last_entry`. Measurement decisions that
 cannot be read are listed in `unreadable_decisions`, and passage lines that are not a passage with an ID and text in
 `unreadable_passages` by file and line.
 
