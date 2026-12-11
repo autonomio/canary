@@ -260,6 +260,18 @@ claim citing it lists `study_record_not_sent` and sends no assessment of it. The
 `canary_claim_envelopes`, and `canary bundle KEY --envelopes` prints the same response. A run that has not finished
 returns 409 `envelopes_unavailable`.
 
+Reading envelopes serves the set stored with the newest edition that has one; a read never builds envelopes or makes an
+edition. A finished run with no stored set returns 409 `envelopes_not_built`. `built` names the SHA-256 of the builder
+that made the set and of the current builder, `older_builder` when they differ, the decisions recorded since the set was
+built, and the latest edition, which is later than `edition` when a correction made an edition after the set. The
+dashboard shows these as envelopes built by an older builder, with a Rebuild button. `POST
+/api/runs/{key}/claim-envelopes/rebuild` with the body `{}`, `canary bundle KEY --rebuild-envelopes` and the MCP tool
+`canary_rebuild_claim_envelopes` build them: when the builder changed or the envelopes differ, a new contribution edition
+sending the same contribution takes them, recorded as software with Canary's version and the builder's SHA-256 and the
+reasons; equal envelopes are only noted as checked. The response adds `rebuild`, whose `outcome` is `new_edition`,
+`stored` or `unchanged`, with its `reasons`. Rebuilding returns 409 `install_mismatch` while Canary's installed version
+differs from its source's `pyproject.toml`.
+
 The research model records each claim's asserted scope and assertion with the claim, from protocol 0.25.0 on; runs
 before that send them as unknown. A person records or corrects them with a review decision whose subject ID is
 `envelope:CLAIM` and which carries an `envelope` object holding `asserted_scope`, `assertion` or both. A decision stands
@@ -287,7 +299,8 @@ for `qualitative`, and the claim's own record for `directional` and `boolean`; a
 statistics for is unknown and listed as `value_type_not_in_result`. Once a contribution edition corrects a study result
 the synthesis used, no pooled value is sent and the claim lists `synthesis_uses_corrected_value`. Each number takes the span of the one place the claim writes its exact decimal text, as a whole number: a minus, minus
 sign or en dash before it belongs to it, and a value followed by more digits or by an exponent such as `e-3` or `×10`
-is not written there, nor is an exponent's own digits or the 10 of `×10`.
+is not written there, nor is an exponent's own digits or the 10 of `×10`. A number written with a power of ten, such
+as `5 × 10^9`, `5×10⁹` or `5e9`, takes the span of those words when its value equals the decimal exactly.
 A value the claim does not write, or writes in more than one place, keeps no span and is listed, and each span is
 checked against the statement before it is served. `counts.values_without_span` counts the values with no span.
 
@@ -330,7 +343,16 @@ Each sampled row is scored with a review decision whose subject ID is `measureme
 holds the edition's SHA-256 and four judgements: `value` right or wrong against the source, `role` right or wrong,
 `scope` fine or strengthened, and `invented` when the number is not in the source at all. A row with no envelope value
 scores role and scope as `no_envelope_value`. The latest standing score of a row counts; a score recorded for another
-edition does not.
+edition does not. A score proposed by software counts until a person decides it, and each row's `scored_by` names who
+scored it: the person, or the software and its model. The result's `scored_by` counts the rows scored by a person and by
+software, with the models, and its `label` says `scored by software`, `partly scored by software`, `scored by a person`
+or `not scored`; the dashboard shows "Scored by software" when software scored any row. Only measurement rows count a
+software proposal: a setup proposed by software is listed in `proposed_setup` and counts once a person accepts it, and
+every other decision kind counts a software proposal only once a person accepts it.
+
+Some numbers are not rows: publication years, isotope labels, strain or product codes and table or figure labels are
+listed in `dropped` with the reason. The result's `anchored_by_origin` counts the anchors that come from a study result
+field, `result_field`, and from the text reader, `text_checked`.
 
 The `result` counts an envelope error for an anchored row whose value or role is wrong, whose scope is strengthened or
 whose number is invented, and a Values error for a row Values passes whose value is wrong or invented. A disagreeing row
