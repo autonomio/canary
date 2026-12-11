@@ -373,8 +373,10 @@ every other decision kind counts a software proposal only once a person accepts 
 
 Some numbers are not rows: publication years, isotope labels, strain or product codes and table or figure labels are
 listed in `dropped` with the reason. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
-or "Wang 2024's", or after the surname of the first author of one of the run's references published that year, as in
-"Shafaghi 2016 in Iranian patients". The result's `anchored_by_origin` counts the anchors that come from a study result
+or "Wang 2024's", or after a word the first author of one of the run's references published that year is cited by,
+as in "Shafaghi 2016 in Iranian patients": every word before the comma of "Surname, Given", or else the last word that
+is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
+after a month name, as in "May 2016", is a date. The result's `anchored_by_origin` counts the anchors that come from a study result
 field, `result_field`, and from the text reader, `text_checked`.
 
 The `result` counts an envelope error for an anchored row whose value or role is wrong, whose scope is strengthened or
