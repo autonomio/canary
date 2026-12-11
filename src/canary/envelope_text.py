@@ -2,8 +2,9 @@
 events, total, proportion and role, a statistical test, and the doses, durations and ages of its scope. They are
 read from the claim's words and kept only when the study result checks them; a number the result cannot check is
 unstated. Issue #420 records them in the protocol and retires this reader."""
-from fractions import Fraction
+import math
 import re
+from fractions import Fraction
 from typing import Any
 
 Record = dict[str, Any]
@@ -56,7 +57,7 @@ def _number(statement: str, start: int, end: int) -> Record:
 
 def places(statement: str, value: str, after: str = '') -> list[re.Match]:
     """Each place the statement writes `value` as a whole number, followed by `after`."""
-    return list(re.finditer(rf'(?<![0-9.{DASH}^])({re.escape(value)}){after}(?![0-9]|\.[0-9])', statement))
+    return list(re.finditer(rf'(?<![0-9.,{DASH}^])({re.escape(value)}){after}(?![0-9]|[.,][0-9])', statement))
 
 
 def _stated(statement: str, value: str | None, after: str = '') -> Record | None:
@@ -90,6 +91,12 @@ def roles(result: Record, study: Record | None) -> dict[str, str | None]:
     return found
 
 
+def _half_up(value: Fraction, places_after: int) -> Fraction:
+    """`value` rounded to `places_after` decimal places, halves away from zero, as papers round percentages."""
+    scale = Fraction(10) ** places_after
+    return Fraction(math.floor(value * scale + Fraction(1, 2))) / scale
+
+
 def _events(statement: str, proportion: str, total: str) -> tuple[str | None, list[re.Match]]:
     """The event count the statement writes over `total` that gives `proportion` percent of it, rounded as the
     proportion is written, and each place it writes that count over the total. Several counts can round to one
@@ -99,10 +106,9 @@ def _events(statement: str, proportion: str, total: str) -> tuple[str | None, li
         return None, []
     places_after = len(proportion.split('.')[1]) if '.' in proportion else 0
     written: dict[str, list[re.Match]] = {}
-    for match in re.finditer(rf'(?<![0-9.{DASH}^])([0-9]+)\s*/\s*({re.escape(total)})(?![0-9]|\.[0-9])', statement):
+    for match in re.finditer(rf'(?<![0-9.,{DASH}^])([0-9]+)\s*/\s*({re.escape(total)})(?![0-9]|[.,][0-9])', statement):
         count = decimal(match.group(1))
-        if count is not None and Fraction(count) <= size \
-                and round(Fraction(count) * 100 / size, places_after) == round(share, places_after):
+        if count is not None and Fraction(count) <= size and _half_up(Fraction(count) * 100 / size, places_after) == share:
             written.setdefault(count, []).append(match)
     if len(written) != 1:
         return None, []
@@ -190,7 +196,6 @@ READERS = [
     ('duration', re.compile(rf'(?<![0-9.,])({NUMBER})\s*[{DASH}]\s*({NUMBER})[\s-]+(day|week|month)s?\b', re.IGNORECASE),
      'range', None),
     ('duration', re.compile(rf'(?<![0-9.,{DASH}])({NUMBER})[\s-]+(day|week|month)s?\b', re.IGNORECASE), 'value', None),
-    ('duration', re.compile(rf'\bweek[\s-]+({NUMBER})\b', re.IGNORECASE), 'week', 'weeks'),
 ]
 
 
@@ -214,15 +219,9 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
                 if spans:
                     written['span'] = {'start': match.start(1), 'end': match.end(2), 'text': text[match.start(1):match.end(2)]}
                 row = {'kind': kind, 'value': written, 'unit': match.group(3)}
-            elif form == 'week':
-                row = {'kind': kind, 'value': number(1), 'unit': unit}
             else:
                 row = {'kind': kind, 'value': number(1),
                        'unit': TIME_UNITS[match.group(2).lower()] if kind == 'duration' else match.group(2)}
-            if kind == 'dose':
-                before = re.search(r'([A-Za-z][A-Za-z-]*)\s*$', text[:match.start()])
-                if before and before.group(1).lower() not in ('and', 'plus', 'of', 'with', 'or', 'to'):
-                    row['subject'] = before.group(1)
             if any(isinstance(row.get(k), dict) and row[k].get('decimal') is None for k in ('value', 'low', 'high')):
                 continue
             if any(_overlaps(row, other) for other in found):

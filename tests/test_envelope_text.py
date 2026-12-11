@@ -83,12 +83,12 @@ def test_a_p_value_is_sent_only_when_the_result_records_the_same():
 def test_each_dose_duration_and_age_the_statement_writes_is_kept_only_when_a_result_writes_it():
     row = compared()
     observed = row['envelope']['scope']['observed']['quantities']
-    assert {'kind': 'dose', 'subject': 'Inulin', 'value': {'decimal': '900'}, 'unit': 'mg'} in observed
+    assert {'kind': 'dose', 'value': {'decimal': '900'}, 'unit': 'mg'} in observed
     asserted = row['envelope']['scope']['asserted']['quantities']
     assert asserted == [
         {'kind': 'age', 'low': {'decimal': '6', 'span': span(STATEMENT, '6')}, 'high': {'decimal': '16', 'span': span(STATEMENT, '16')},
          'unit': 'years'},
-        {'kind': 'dose', 'value': {'decimal': '900', 'span': span(STATEMENT, '900')}, 'unit': 'mg', 'subject': 'inulin'},
+        {'kind': 'dose', 'value': {'decimal': '900', 'span': span(STATEMENT, '900')}, 'unit': 'mg'},
         {'kind': 'duration', 'value': {'decimal': '14', 'span': span(STATEMENT, '14')}, 'unit': 'days'},
         {'kind': 'duration', 'low': {'decimal': '4', 'span': span(STATEMENT, '4–') | {'end': span(STATEMENT, '4–')['end'] - 1, 'text': '4'}},
          'high': {'decimal': '6', 'span': span(STATEMENT, '6 weeks') | {'end': span(STATEMENT, '6 weeks')['start'] + 1, 'text': '6'}},
@@ -118,7 +118,7 @@ def test_numbers_from_result_fields_are_marked_as_such():
 def test_a_number_written_with_a_power_of_ten_is_written_out_and_tied_to_its_words():
     found = envelope_text.quantities('B. lactis 5 × 10^9 CFU daily', spans=True)
     assert found == [{'kind': 'dose', 'value': {'decimal': '5000000000', 'span': {'start': 10, 'end': 18, 'text': '5 × 10^9'}},
-                      'unit': 'CFU', 'subject': 'lactis'}]
+                      'unit': 'CFU'}]
     statement = 'B. lactis 5 × 10^9 CFU daily'
     assert envelopes.check_span(statement, found[0]['value'])
     for written, decimal, ok in (('5×10⁹', '5000000000', True), ('2.5e3', '2500', True), ('1.5 × 10^-3', '0.0015', True),
@@ -151,3 +151,16 @@ def test_a_test_in_a_claim_on_several_results_is_not_said_to_be_missing_from_a_r
     found = envelope_text.test('Both trials favoured it (p = 0.01).', None, issues)
     assert found == {'state': 'unknown', 'note': envelope_text.NO_SINGLE_RESULT}
     assert [i['kind'] for i in issues] == ['test_without_one_result']
+
+
+def test_a_number_inside_a_grouped_number_is_not_stated_and_halves_round_up():
+    assert envelope_text.places('Of 1,120 adults', '120') == [] and envelope_text.places('Of 1,120 adults', '1') == []
+    assert envelope_text._events('Cured in 13% (1/8).', '13', '8')[0] == '1'
+    assert envelope_text._events('Cured in 63% (5/8).', '63', '8')[0] == '5'
+    assert envelope_text._events('Cured in 62% (5/8).', '62', '8') == (None, [])
+
+
+def test_a_week_number_is_a_time_point_not_a_duration_and_a_dose_names_no_guessed_subject():
+    assert envelope_text.quantities('measured at week 12', spans=True) == []
+    [dose] = envelope_text.quantities('Patients received 900 mg daily', spans=True)
+    assert 'subject' not in dose
