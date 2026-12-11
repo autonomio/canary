@@ -5385,6 +5385,13 @@
       ${passages.length ? `<ul class="measure-passages">${shown}</ul>${rest ? `<details><summary>${passages.length-2} more passages</summary><ul class="measure-passages">${rest}</ul></details>` : ''}` : '<p class="hint">No source passage was recorded for this claim.</p>'}
       ${measureScoreText(s)}${measureScorer(r.scored_by)}${form}</article>`;
   }
+  function measureSetupHtml(m) {
+    const person=discussionPerson(), x=m.edition || {}, latest=m.built?.latest_edition;
+    if (latest!=null && x.number!=null && latest>x.number) return `<p class="hint" data-qa="measure-rebuild-first">The run is at edition ${esc(latest)}, but its envelopes are stored with edition ${esc(x.number)}. Rebuild the envelopes before recording a setup.</p>`;
+    return `<form class="measure-setup"${m.setup_entry ? ` data-replaces="${esc(m.setup_entry)}"` : ''}><div class="field"><label for="ms-file">Values verdicts (JSON)</label><input id="ms-file" name="file" type="file" accept="application/json,.json" required></div><div class="field"><label for="ms-seed">Seed</label><input id="ms-seed" name="seed" type="number" min="0" step="1" required></div>
+        <div class="discussion-person"><div class="field"><label for="ms-name">Your name</label><input id="ms-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="ms-role">Your role</label><input id="ms-role" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
+        <p class="hint measure-status" role="status"></p><button type="submit" class="btn primary small">Record setup</button></form>`;
+  }
   function measurementHtml() {
     const m=S.measurement[S.selected];
     if (!m) return '';
@@ -5392,9 +5399,7 @@
     if (m.state!=='started') {
       const person=discussionPerson(), x=m.edition || {};
       return `<details class="coverage" data-detail="measurement"${m.proposed_setup ? ' open' : ''}><summary>Measurement · not started</summary>${measureProposedHtml(m)}<p>A person scores each number in the claims against the source papers, beside the Values check. Record the Values verdicts and the seed to draw the sample; the measurement is pinned to contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code>.</p>
-        <form class="measure-setup"><div class="field"><label for="ms-file">Values verdicts (JSON)</label><input id="ms-file" name="file" type="file" accept="application/json,.json" required></div><div class="field"><label for="ms-seed">Seed</label><input id="ms-seed" name="seed" type="number" min="0" step="1" required></div>
-        <div class="discussion-person"><div class="field"><label for="ms-name">Your name</label><input id="ms-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="ms-role">Your role</label><input id="ms-role" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
-        <p class="hint measure-status" role="status"></p><button type="submit" class="btn primary small">Record setup</button></form></details>`;
+${measureSetupHtml(m)}</details>`;
     }
     const r=m.result, rows=m.rows || [], sampled=rows.filter(x=>x.sampled), done=sampled.filter(x=>x.score).length;
     const filter=S.measureFilter || 'open', pick=filter==='open' ? sampled.filter(x=>!x.score) : filter==='scored' ? sampled.filter(x=>x.score) : rows;
@@ -5404,15 +5409,16 @@
     const sharing=(m.claims_sharing_id || []).map(c=>`<li><code>${esc(c.claim_id)}</code>: ${esc(c.reason)}</li>`).join('');
     const unreadable=(m.unreadable_decisions || []).map(u=>`<li>Entry <code>${esc(u.entry_id)}</code> · ${esc(u.subject_id)}: ${esc(u.problem)}</li>`)
       .concat((m.unreadable_passages || []).map(u=>`<li>Passage file <code>${esc(u.file)}</code>, line ${esc(u.line)}</li>`)).join('');
+    const conflicts=(m.standing_conflicts || []).length ? `<div class="study-callout" role="alert" data-qa="measure-conflicts"><p>Decisions that stand side by side; the latest counts until one replaces the others</p><ul>${m.standing_conflicts.map(c=>`<li>${esc(c.subject_id)}: ${c.entry_ids.map(i=>`<code>${esc(i.slice(0,12))}</code>`).join(', ')}</li>`).join('')}</ul></div>` : '';
     const tab=(k,label,n)=>`<button type="button" class="btn small" data-measure-filter="${k}" aria-pressed="${filter===k}">${esc(label)} (${n})</button>`;
     const x=m.scored_edition;
     return `<details class="coverage" data-detail="measurement" open><summary>Measurement · <span class="badge${r.outcome==='pass' ? ' ready' : r.outcome==='fail' ? ' attention' : ''}">${esc(MEASURE_OUTCOMES[r.outcome] || r.outcome)}</span>${r.scored_by && r.scored_by.software ? ` · <span class="badge attention" data-qa="scored-by-software">${r.scored_by.by==='software' ? 'Scored by software' : 'Partly scored by software'}</span>` : ''} · ${done} of ${sampled.length} sampled numbers scored</summary>
-      <dl class="measure-result"><dt>Edition scored</dt><dd>edition ${esc(x.number)} · <code>${esc(x.sha256.slice(0,12))}</code>${r.outcome==='edition_changed' ? ` · the run is now at edition ${esc(m.edition.number)}; record a new setup to measure it` : ''}</dd>
+      <dl class="measure-result"><dt>Edition scored</dt><dd>edition ${esc(x.number)} · <code>${esc(x.sha256.slice(0,12))}</code>${r.outcome==='edition_changed' ? ` · the run is now at edition ${esc(m.built?.latest_edition ?? m.edition.number)}; record a new setup to measure it` : ''}</dd>
       <dt>Numbers</dt><dd>${esc(r.numbers)} in the claims · ${esc(r.anchored)} anchored by envelopes · ${esc(r.values_covered)} covered by Values</dd>
       <dt>Envelope errors</dt><dd>${esc(measureCount(r.envelope_errors.count))} estimated (${esc(r.envelope_errors.percent)}% of the numbers)</dd><dt>Values errors</dt><dd>${esc(measureCount(r.values_errors.count))} estimated (${esc(r.values_errors.percent)}%)</dd><dt>Margin</dt><dd>${esc(measureCount(r.margin))} numbers (1% of ${esc(r.numbers)})</dd>
       <dt>Sample</dt><dd>every disagreement and a tenth of the agreeing numbers, each counting ${esc(measureCount(r.agreeing_weight))} · seed ${esc(m.seed)}</dd>${measureScoredBy(r.scored_by)}
       ${listed(r.confirmed_envelope_errors,'Envelope errors to fix')}${listed(r.invented,'Invented')}${listed(r.strengthened,'Scope strengthened')}</dl>
-      <ul class="measure-checks">${checks}</ul>${measureProposedHtml(m)}
+      <ul class="measure-checks">${checks}</ul>${measureProposedHtml(m)}${r.outcome==='edition_changed' ? `<h4 class="measure-new-setup">Record a new setup</h4>${measureSetupHtml(m)}` : ''}${conflicts}
       ${unmatched ? `<details><summary>${(m.unmatched_verdicts || []).length} Values verdicts name no number</summary><ul>${unmatched}</ul></details>` : ''}${sharing ? `<details><summary>Claims sharing an ID, not scored</summary><ul>${sharing}</ul></details>` : ''}${unreadable ? `<div class="study-callout" role="alert" data-qa="measure-unreadable"><p>Records that could not be read</p><ul>${unreadable}</ul></div>` : ''}
       <p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/measurement" download="measurement.json">Download the measurement</a></p>
       <div class="measure-tabs" role="group" aria-label="Show">${tab('open','To score',sampled.length-done)}${tab('scored','Scored',done)}${tab('all','All numbers',rows.length)}</div>
@@ -5430,16 +5436,16 @@
     return {kind:'person', name, role, identity:'self_declared'};
   }
   function measureDrafts() {
-    return [...document.querySelectorAll('#detail form.measure-form[data-dirty]')].map(form=>({row:form.dataset.row,
+    return [...document.querySelectorAll('#detail form.measure-form[data-dirty], #detail form.measure-setup[data-dirty], #detail form.measure-accept[data-dirty]')].map(form=>({row:form.dataset.row || form.className,
       fields:[...form.elements].filter(e=>e.name).map(e=>({name:e.name, value:e.value, checked:e.checked}))}));
   }
   function restoreMeasureDrafts(drafts) {
     for (const draft of drafts) {
-      const form=[...document.querySelectorAll('#detail form.measure-form')].find(f=>f.dataset.row===draft.row);
+      const form=[...document.querySelectorAll('#detail form.measure-form, #detail form.measure-setup, #detail form.measure-accept')].find(f=>(f.dataset.row || f.className)===draft.row);
       if (!form) continue;
       for (const field of draft.fields) {
         const element=[...form.elements].find(e=>e.name===field.name && (e.type!=='radio' || e.value===field.value));
-        if (!element) continue;
+        if (!element || element.type==='file') continue;
         if (element.type==='radio' || element.type==='checkbox') element.checked=field.checked;
         else element.value=field.value;
       }
@@ -5496,6 +5502,7 @@
         decision={...S.measurement[key].proposed_setup.decision, status:'accepted', decided_by:person};
         replaces=form.dataset.entry;
       } else if (form.classList.contains('measure-setup')) {
+        replaces=form.dataset.replaces || null;
         const file=form.elements.file.files[0], m=S.measurement[key];
         let values;
         try { values=JSON.parse(await file.text()); } catch { status.textContent='The Values file is not JSON.'; return; }
