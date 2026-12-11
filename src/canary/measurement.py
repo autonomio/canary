@@ -35,7 +35,9 @@ SAMPLE = Fraction(1, 10)
 MARGIN = Fraction(1, 100)
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
 ETAL = re.compile(r"et al\.(?:['\u2019]s)?\s+$")
-CITED = re.compile(r"(?:['\u2019]s\b|\s*[),;\]]|\.(?:\s|$)|$)")
+POSSESSIVE = re.compile(r"['\u2019]s\b")
+BRACKETED = re.compile(r"[(\[][^()\[\]]*\s+$")
+CLOSED = re.compile(r"\s*[)\]]")
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
              'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
              'Total', 'Under', 'Until', 'Up', 'With', 'Within', 'Since', 'Through', 'Throughout', 'Despite', 'Than',
@@ -108,15 +110,17 @@ def numbers(statement: str) -> list[Record]:
 
 def name_number(statement: str, start: int, end: int) -> str | None:
     """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
-    from 1900 to 2099 after "et al.", or after a capitalised name when a citation's punctuation or a possessive
-    follows it, as in "Wang 2024's trial" or "(Wang 2024)"; never one followed by a unit or %; a number after an
+    from 1900 to 2099 after "et al.", after a capitalised name with a possessive, as in "Wang 2024's trial", or after
+    a capitalised name inside brackets that close after the year, as in "(Wang 2024)"; never one followed by a unit or
+    %; a number after an
     element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
     Figure."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
     for reason, preceding, shape, following in NAMES:
         if preceding.search(before) and (shape is None or shape.fullmatch(written)) \
                 and (following is None or not following.match(after)):
-            if reason == 'publication year' and not ETAL.search(before) and not CITED.match(after):
+            cited = ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after))
+            if reason == 'publication year' and not cited:
                 continue
             return reason
     return None
@@ -324,11 +328,13 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
             and (r['decision'].get('proposed_by') or {}).get('kind') == 'software']
         return found[-1] if found else None
 
-    conflicts = []
-    for subject in dict.fromkeys(r['subject'] for r in rows_of):
-        several = _standing([r for r in rows_of if r['subject'] == subject], entries)
+    def conflicting(subject: str, history: list[Record]) -> None:
+        several = _standing(history, entries)
         if len(several) > 1:
             conflicts.append({'subject_id': subject, 'entry_ids': [r['id'] for r in several]})
+
+    conflicts: list[Record] = []
+    conflicting(SETUP, [r for r in rows_of if r['subject'] == SETUP])
     setup_row = standing_in([r for r in rows_of if r['subject'] == SETUP], False)
     edition = envelopes.get('edition') or {}
     open_setups = [r for r in rows_of if r['subject'] == SETUP and r['decision']['status'] == 'proposed'
@@ -343,8 +349,10 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
     drawn = sample(joined['rows'], setup['seed'])
     held = {}
     for subject in dict.fromkeys(r['subject'] for r in rows_of if r['subject'] != SETUP):
-        found = standing_in([r for r in rows_of if r['subject'] == subject
-                             and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']], True)
+        history = [r for r in rows_of if r['subject'] == subject
+                   and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']]
+        conflicting(subject, history)
+        found = standing_in(history, True)
         if found is not None:
             held[subject.removeprefix('measurement:')] = found
     anchored = {r['id']: r['anchor'] is not None for r in joined['rows']}

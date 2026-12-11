@@ -488,3 +488,22 @@ def test_the_cli_records_a_setup_only_for_the_edition_with_envelopes_and_replace
     found['built'] = {'latest_edition': 3}
     with pytest.raises(ValueError, match='rebuild'):
         measurement_cli.run(args, request)
+
+
+def test_a_score_from_an_earlier_edition_is_no_conflict_with_one_for_the_edition_set_up(workspace):
+    later = dict(setup([verdict('1.04')]), edition_number=2, edition_sha256='b' * 64)
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:C1/1.04/1', score(value='wrong'))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:setup', later)},
+               {'id': 'e3', 'replaces': None,
+                'decision': decision('measurement:C1/1.04/1', dict(score(), edition_sha256='b' * 64))}]
+    read = measurement.read({'claims': [claim()], 'edition': {'number': 2, 'sha256': 'b' * 64}}, workspace, entries)
+    assert read['standing_conflicts'] == [] and {r['id']: r['score_entry'] for r in read['rows']}['C1/1.04/1'] == 'e3'
+
+
+def test_a_year_is_a_publication_year_only_in_a_citation():
+    from canary.measurement import name_number, numbers
+    for statement in ('Patients 2000, of whom', 'Placebo 2000)', 'At Week 1999.', 'out of Placebo 1980; Drug 2010.'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}
+    for statement in ('(see Wang 2024)', 'as shown (Smith et al. 2019)'):
+        [year] = numbers(statement)
+        assert name_number(statement, year['start'], year['end']) == 'publication year'
