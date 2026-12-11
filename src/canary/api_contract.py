@@ -772,8 +772,8 @@ def document():
        'Read every claim of a finished run with its claim envelope in Resolvent contribution protocol 1.4, or why it has '
        'none, as stored with the newest contribution edition that has them, named by its number and SHA-256, with each value tied to its '
        'words in the claim where it can be, the passages beside it and the 1.4 study records the envelopes name. A read '
-       'never builds envelopes or makes an edition; built says whether an older builder made them, which decisions '
-       'were recorded since and the latest edition, which may have none yet',
+       'never builds envelopes or makes an edition; built says whether older code built them, so they may be out of date, which '
+       'decisions were recorded since and the latest edition, which may have none yet',
        'ClaimEnvelopes',params=[key],mcp=True)
     op('rebuild_claim_envelopes','post','/api/runs/{key}/claim-envelopes/rebuild',
        'Rebuild a finished run\'s claim envelopes with the current builder. The latest edition takes them if it has none; '

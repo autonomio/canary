@@ -261,14 +261,19 @@ claim citing it lists `study_record_not_sent` and sends no assessment of it. The
 returns 409 `envelopes_unavailable`.
 
 Reading envelopes serves the set stored with the newest edition that has one; a read never builds envelopes or makes an
-edition. A finished run with no stored set returns 409 `envelopes_not_built`. `built` names the SHA-256 of the builder
-that made the set and of the current builder, `older_builder` when they differ, the decisions recorded since the set was
-built, and the latest edition, which is later than `edition` when a correction made an edition after the set. The
-dashboard shows these as envelopes built by an older builder, with a Rebuild button. `POST
+edition. A finished run with no stored set returns 409 `envelopes_not_built`. The builder's fingerprint is the
+SHA-256 of every file in the installed Canary package, since the builder reaches most of the package through its
+imports. `built` names the fingerprint of the code that last built or checked the set and of the current code,
+`older_builder` when they differ, the decisions recorded since the set was built, and the latest edition, which is
+later than `edition` when a correction made an edition after the set. A new fingerprint means the envelopes may be out
+of date, not that they changed, and the dashboard says so: "Envelopes may be out of date: built by older code", with a
+Rebuild button. `POST
 /api/runs/{key}/claim-envelopes/rebuild` with the body `{}`, `canary bundle KEY --rebuild-envelopes` and the MCP tool
-`canary_rebuild_claim_envelopes` build them: when the builder changed or the envelopes differ, a new contribution edition
-sending the same contribution takes them, recorded as software with Canary's version and the builder's SHA-256 and the
-reasons; equal envelopes are only noted as checked. The response adds `rebuild`, whose `outcome` is `new_edition`,
+`canary_rebuild_claim_envelopes` build them. An edition changes only when what it sends changes: envelopes that differ from the
+stored set go to a new contribution edition sending the same contribution, recorded as software with Canary's version
+and the fingerprint and the reasons (`envelope builder changed` when the code changed); envelopes equal to the stored
+set make no edition and record a check of the edition number, the fingerprint, Canary's version and the time, which
+clears `older_builder`. The response adds `rebuild`, whose `outcome` is `new_edition`,
 `stored` or `unchanged`, with its `reasons`. A stored or imported envelope set is refused unless it names the edition it is filed under and its builder, and
 an import keeps the other side's rebuild checks. The contribution editions list gives each edition's envelope set
 SHA-256 only after the same check; a set that fails it is listed with `envelopes_sha256` null and the reason in
