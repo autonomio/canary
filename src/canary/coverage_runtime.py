@@ -990,7 +990,7 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
                         and reference.get("full_text_status") != "preview_suspected"
                         and review.get("passage_ids_read") and review.get("substantive_review_note", "").strip()
                         and review.get("investigated_sections"))
-        if read_in_full and review.get("eligibility") == "uncertain" and all(
+        if read_in_full and review.get("eligibility") == "uncertain" and not reference.get("source_kind") and all(
                 passages.get(p, {}).get("reference_id") == identifier for p in review["passage_ids_read"]):
             uncertain.append((identifier, *publication(reference)))
         if not read_in_full or review.get("eligibility") not in ("core", "supporting"):
