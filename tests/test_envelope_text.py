@@ -171,3 +171,17 @@ def test_a_group_number_is_not_read_from_a_dose_duration_or_age_and_a_grouped_ma
     assert envelope_text._stated('After 12 weeks, the mean was 12 with A.', '12')['span']['start'] == 29
     [dose] = envelope_text.quantities('B. lactis 1,000 x 10^6 CFU daily', spans=True)
     assert dose['value']['decimal'] == '1000000000'
+
+
+def test_every_power_of_ten_form_of_a_dose_is_read_and_its_exponent_is_never_a_dose():
+    for written in ('5e9', '5×10⁹', '5 × 10^9', '5 x 10^ 9'):
+        [dose] = envelope_text.quantities(f'Dose {written} CFU daily', spans=True)
+        assert dose['value']['decimal'] == '5000000000' and dose['value']['span']['text'] == written
+
+
+def test_an_assertion_value_written_with_a_power_of_ten_or_a_bare_point_is_kept():
+    for statement, decimal in (('Counts reached 5 × 10^9 overall.', '5000000000'), ('The difference held (p = .03).', '0.03')):
+        assertion = {'value': {'type': 'quantitative', 'number': {'decimal': decimal}}}
+        issues = []
+        envelopes.stated_only(statement, assertion, issues)
+        assert assertion['value']['number'] == {'decimal': decimal} and issues == []

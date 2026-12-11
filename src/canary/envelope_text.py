@@ -95,7 +95,8 @@ def roles(result: Record, study: Record | None) -> dict[str, str | None]:
 
 
 def _half_up(value: Fraction, places_after: int) -> Fraction:
-    """`value` rounded to `places_after` decimal places, halves away from zero, as papers round percentages."""
+    """`value`, a share that is never negative, rounded to `places_after` decimal places with halves rounded up, as
+    papers round percentages."""
     scale = Fraction(10) ** places_after
     return Fraction(math.floor(value * scale + Fraction(1, 2))) / scale
 
@@ -189,13 +190,15 @@ def test(statement: str, result: Record | None, issues: list[Record]) -> Record 
     return {'comparison': comparison, 'value': _number(statement, written[0].start(2), written[0].end(2))}
 
 
+SUPERSCRIPT = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻', '0123456789+-')
 DOSE_UNITS = r'mg|g|µg|μg|mcg|CFU|IU'
 TIME_UNITS = {'day': 'days', 'week': 'weeks', 'month': 'months'}
 READERS = [
     ('age', re.compile(rf'aged\s+({NUMBER})\s*[{DASH}]\s*({NUMBER})\s+years'), 'range', 'years'),
     ('age', re.compile(rf'mean age\s+({NUMBER})\s+years'), 'mean', 'years'),
-    ('dose', re.compile(rf'({NUMBER})\s*[x×]\s*10\^(\d+)\s*(CFU)\b'), 'notation', None),
-    ('dose', re.compile(rf'(?<![0-9.,^{DASH}])({NUMBER})\s*({DOSE_UNITS})\b'), 'value', None),
+    ('dose', re.compile(rf'(?<![0-9.,])({NUMBER})\s*(?:[x×·]\s*10\s*(?:\^\s*([+\-−]?\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))'
+                        rf'|[eE]([+\-]?\d+))\s*(CFU)\b'), 'notation', None),
+    ('dose', re.compile(rf'(?<![0-9.,^eE{DASH}])({NUMBER})\s*({DOSE_UNITS})\b'), 'value', None),
     ('duration', re.compile(rf'(?<![0-9.,])({NUMBER})\s*[{DASH}]\s*({NUMBER})[\s-]+(day|week|month)s?\b', re.IGNORECASE),
      'range', None),
     ('duration', re.compile(rf'(?<![0-9.,{DASH}])({NUMBER})[\s-]+(day|week|month)s?\b', re.IGNORECASE), 'value', None),
@@ -216,13 +219,16 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
                 row = {'kind': kind, 'statistic': 'mean', 'value': number(1), 'unit': unit}
             elif form == 'notation':
                 mantissa = decimal(match.group(1))
-                whole = Fraction(mantissa) * 10 ** int(match.group(2)) if mantissa is not None else Fraction(1, 2)
+                power = next(i for i in (2, 3, 4) if match.group(i) is not None)
+                exponent = int(match.group(power).translate(SUPERSCRIPT).replace('−', '-'))
+                whole = Fraction(mantissa) * Fraction(10) ** exponent if mantissa is not None else Fraction(1, 2)
                 if whole.denominator != 1:
                     continue
                 written = {'decimal': str(whole.numerator)}
                 if spans:
-                    written['span'] = {'start': match.start(1), 'end': match.end(2), 'text': text[match.start(1):match.end(2)]}
-                row = {'kind': kind, 'value': written, 'unit': match.group(3)}
+                    written['span'] = {'start': match.start(1), 'end': match.end(power),
+                                       'text': text[match.start(1):match.end(power)]}
+                row = {'kind': kind, 'value': written, 'unit': match.group(5)}
             else:
                 row = {'kind': kind, 'value': number(1),
                        'unit': TIME_UNITS[match.group(2).lower()] if kind == 'duration' else match.group(2)}

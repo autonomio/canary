@@ -544,6 +544,20 @@ def _states_a_number(value: Any) -> bool:
     return any(True for _ in _numbers(value))
 
 
+def _written(text: str, value: str) -> bool:
+    """Whether `text` writes the decimal `value`: as its digits, without the zero before a decimal point, or with a
+    power of ten whose value is exactly it."""
+    if _places(text, value):
+        return True
+    if value.startswith('0.') and re.search(rf'(?<![0-9.]){re.escape(value[1:])}(?![0-9])', text):
+        return True
+    try:
+        exact = Fraction(value)
+    except ValueError:
+        return False
+    return any(power_value(m.group(0)) == exact for m in POWER.finditer(text))
+
+
 def stated_only(statement: Any, assertion: Record, issues: list[Record]) -> None:
     """Keep in the assertion's value and uncertainty only the numbers the statement writes. Every other number is
     unreported there, and a part none of whose numbers the statement writes is unreported as a whole."""
@@ -553,7 +567,7 @@ def stated_only(statement: Any, assertion: Record, issues: list[Record]) -> None
         if not isinstance(found, dict) or 'state' in found:
             continue
         numbers = list(_numbers(found, '/assertion/' + part))
-        missing = [(path, number) for path, number in numbers if not _places(text, number['decimal'])]
+        missing = [(path, number) for path, number in numbers if not _written(text, number['decimal'])]
         issues.extend({'kind': 'value_not_stated', 'where': path, 'decimal': number['decimal']} for path, number in missing)
         if numbers and len(missing) == len(numbers):
             assertion[part] = unstated('unreported', NOT_STATED)
