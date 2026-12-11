@@ -80,6 +80,26 @@ def builder() -> Record:
     return {'kind': 'software', 'name': 'canary', 'version': _package() or 'unknown', 'builder_sha256': digest.hexdigest()}
 
 
+def source_version() -> str | None:
+    """The version in the pyproject.toml beside Canary's source, when Canary runs from a checkout; None otherwise."""
+    import tomllib
+    path = Path(__file__).resolve().parents[2] / 'pyproject.toml'
+    if not path.is_file():
+        return None
+    project = tomllib.loads(path.read_text(encoding='utf-8')).get('project') or {}
+    return project.get('version') if project.get('name') == 'canary' else None
+
+
+def check_installed() -> None:
+    """Refuse when the installed version metadata differs from the checkout's pyproject.toml, so an edition never
+    records a stale version."""
+    from .evaluation_results import _package
+    expected, installed = source_version(), _package()
+    if expected is not None and installed != expected:
+        raise EditionRefused(f'Canary is installed as {installed or "nothing"} but its source is {expected}; reinstall it '
+                             'before making a contribution edition')
+
+
 def _create_envelope_tables(db: sqlite3.Connection) -> None:
     db.execute(f'CREATE TABLE IF NOT EXISTS {ENVELOPES}(number INTEGER PRIMARY KEY, last_entry TEXT, builder TEXT NOT NULL, '
                'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
@@ -320,6 +340,7 @@ def first(workspace: Path, db: sqlite3.Connection) -> list[Record]:
 
 def _next(workspace: Path, db: sqlite3.Connection, chosen: list[Record], head: str,
           provenance: Record | None = None) -> Record:
+    check_installed()
     editions = first(workspace, db)
     sealed, latest = editions[0]['body'], editions[-1]
     listed = _expanded(latest['body'])['method_metadata']['contribution_edition']['corrections'] \

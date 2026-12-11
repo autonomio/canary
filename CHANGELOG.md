@@ -11,6 +11,7 @@
 - Add a text reader for the measurement trial, until the research protocol records these numbers (#420): it reads each group's numbers, the p-value and every dose, duration and age from the statement and keeps one only when the study result holds it. Each envelope number's origin, `result_field` or `text_checked`, is listed in the claim's `origins`.
 - Add `dropped` to the measurement: publication years, isotope labels, strain or product codes and table or figure labels are not rows, and each is listed with its reason. Add `anchored_by_origin` to the result, counting anchors from result fields and from the text reader.
 - Fix the dashboard not redrawing a run's answer when only its claim envelopes changed.
+- Fix a contribution edition recording a stale Canary version: no edition is made while the installed version metadata differs from the checkout's `pyproject.toml`.
 - Fix the measurement showing no source passage text for a sealed run, whose passages live in its research view rather than in passage files.
 
 ## v0.26.0 on 11th of December, 2026
