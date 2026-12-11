@@ -276,6 +276,11 @@ def test_payload_and_resolvent_preserve_source_semantics_and_do_not_count_plans_
     assert payload['accounting']['substantively_reviewed_publications'] == 0
     assert payload['accounting']['additional_documents_reviewed'] == 3
     assert payload['accounting']['minimum_met'] is False
+    engine.write(workspace / 'reviewed-papers.json', [dict(r, eligibility='uncertain') for r in reviews])
+    uncertain = engine.bind_payload(workspace)['accounting']
+    assert (uncertain['uncertain_publications'], uncertain['uncertain_publication_ids']) == (0, [])
+    engine.write(workspace / 'reviewed-papers.json', reviews)
+    engine.bind_payload(workspace)
     engine.write(workspace / 'run.json', dict(engine.read(workspace / 'run.json'), status='complete'))
     view = coverage_export.export_bundle(workspace)
     assert view['coverage']['reviewed_papers'] == 0 and view['coverage']['additional_documents_reviewed'] == 3

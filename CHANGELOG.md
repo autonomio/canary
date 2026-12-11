@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.26.0 on 11th of December, 2026
+
+- Add the analysis population of each shared count: intention to treat, per protocol, as treated, another population, not reported or not applicable. Shared counts are compared within one population, so an intention-to-treat and a per-protocol entry for one outcome are neither duplicates nor a disagreement. Two studies that record one overlap from different stated populations are flagged as `shared_populations_differ`; when either side leaves the population unstated, not reported or malformed, the pair is flagged as `shared_population_unstated` and its counts are not compared, even when both sides record the same such value. Every shared-count issue and the study table name the population.
+- Add publications read in full whose eligibility stays uncertain to the run's accounting, as `uncertain_publications` and `uncertain_publication_ids`, counted once per publication and apart from the core and supporting count. The coverage view repeats them as `uncertain_papers` and `uncertain_paper_ids`, and the dashboard shows the count beside the core and supporting counts.
+- Add the study brief's exclusions as binding: research writes them into the question plan and admits no excluded publication type as core or supporting, and the audit checks the plan and every included publication against them, recording `excluded_study_type` on each claim that relies on one. The brief's exclusions take precedence over the question; in any other difference the question wins and the difference is recorded.
+- Fix an audit finding that names no current claim withholding every claim that uses the papers it lists. It stays a run finding and changes no claim's verdict.
+- Fix the audit session started through the service receiving the research instructions for the study brief instead of the audit's, and build the audit prompt in one place for the service and the worker.
+- Fix a malformed shared outcome or population failing every study issue of the run; it is read as unstated.
+
 ## v0.25.0 on 10th of December, 2026
 
 - Add `GET /api/runs/{key}/claim-envelopes`, the MCP tool `canary_claim_envelopes` and `canary bundle KEY --envelopes`: every claim of a finished run with its claim envelope in Resolvent's contribution protocol 1.4, built from the latest contribution edition and naming its number and SHA-256, or the reason it has none, with the 1.4 study records the envelopes name and the passages behind each value.

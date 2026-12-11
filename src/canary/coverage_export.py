@@ -948,6 +948,8 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
     study_count = _study_count(investigation, reviewed)
     coverage = {"selection_method": run.get("selection_method", "coverage-guided"), "target_papers": target, "reviewed_papers": covered,
                 "core_papers": roles.get("core", 0), "supporting_papers": roles.get("supporting", 0),
+                "uncertain_papers": accounting.get("uncertain_publications", 0),
+                "uncertain_paper_ids": list(accounting.get("uncertain_publication_ids", [])),
                 "cited_sources": len({p["source_id"] for p in graph["passages"] if p["id"] in used_passages}),
                 "available_papers": len(refs) - preview_count, "retrieved_sources": len(refs),
                 "preview_suspected_sources": preview_count, "discovered_candidates": candidate_count,

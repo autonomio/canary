@@ -977,32 +977,43 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     claim_blocking_issues = [issue for index, issue in enumerate(issues) if index not in scoped]
     reviews = [protocol.restore_review_reason(row) for row in read(workspace / "reviewed-papers.json", [])]
     selected = set(read(workspace / "selection.json", {}).get("selected_for_review_ids", []))
-    admitted, additional_admitted, seen_publications, seen_bodies = [], [], set(), set()
+    admitted, additional_admitted, uncertain, seen_publications, seen_bodies = [], [], [], set(), set()
+
+    def publication(reference):
+        doi = (reference.get("doi") or "").lower().removeprefix("https://doi.org/").removeprefix("http://doi.org/")
+        return doi or reference["body_sha256"], reference["body_sha256"]
     for review in reviews:
         identifier = review.get("work_id")
         reference = references.get(identifier)
         require(review.get("passage_ids_read", []), passages, "passage", str(identifier))
-        eligible = (identifier in selected and reference is not None and not reference.get("preview_marker_detected")
-                    and reference.get("full_text_status") != "preview_suspected" and review.get("eligibility") in ("core", "supporting")
-                    and review.get("passage_ids_read") and review.get("substantive_review_note", "").strip()
-                    and review.get("investigated_sections"))
-        if not eligible:
+        read_in_full = (identifier in selected and reference is not None and not reference.get("preview_marker_detected")
+                        and reference.get("full_text_status") != "preview_suspected"
+                        and review.get("passage_ids_read") and review.get("substantive_review_note", "").strip()
+                        and review.get("investigated_sections"))
+        if read_in_full and review.get("eligibility") == "uncertain" and not reference.get("source_kind") and all(
+                passages.get(p, {}).get("reference_id") == identifier for p in review["passage_ids_read"]):
+            uncertain.append((identifier, *publication(reference)))
+        if not read_in_full or review.get("eligibility") not in ("core", "supporting"):
             continue
         if any(passages.get(p, {}).get("reference_id") != identifier for p in review["passage_ids_read"]):
             issues.append("Review uses another paper's passage: " + identifier); continue
         if reference.get('source_kind'):
             if identifier not in {r['work_id'] for r in additional_admitted}: additional_admitted.append(review)
             continue
-        doi = (reference.get("doi") or "").lower().removeprefix("https://doi.org/").removeprefix("http://doi.org/")
-        identity = doi or reference["body_sha256"]
-        if identity in seen_publications or reference["body_sha256"] in seen_bodies:
+        identity, body = publication(reference)
+        if identity in seen_publications or body in seen_bodies:
             issues.append("Duplicate publication counted once: " + identifier); continue
-        seen_publications.add(identity); seen_bodies.add(reference["body_sha256"]); admitted.append(review)
+        seen_publications.add(identity); seen_bodies.add(body); admitted.append(review)
+    uncertain_ids = []
+    for identifier, identity, body in uncertain:
+        if identity not in seen_publications and body not in seen_bodies:
+            seen_publications.add(identity); seen_bodies.add(body); uncertain_ids.append(identifier)
     minimum = read(workspace / "run.json", {}).get("minimum_papers", 50)
     scarcity = read(workspace / "scarcity.json")
     accounting = {"sources_retrieved": len(references), "review_records": len(reviews),
         "substantively_reviewed_publications": len(admitted), "core_publications": sum(r["eligibility"] == "core" for r in admitted),
         "supporting_publications": sum(r["eligibility"] == "supporting" for r in admitted),
+        "uncertain_publications": len(uncertain_ids), "uncertain_publication_ids": uncertain_ids,
         "minimum_papers": minimum, "minimum_met": len(admitted) >= minimum,
         "scarcity_statement": scarcity, "scarcity_independently_certified": False,
         "study_family_ids": sorted({s for r in admitted for s in r.get("related_study_ids", [])}),

@@ -919,13 +919,22 @@ def test_binding_rejects_padding_foreign_spans_and_keeps_raw_research(tmp_path):
     runtime.write(tmp_path / "investigation.json", raw)
     before = (tmp_path / "investigation.json").read_bytes()
     runtime.write(tmp_path / "run.json", {"minimum_papers": 2})
+    w2 = runtime.source(tmp_path, "W2")[0]["id"]
     runtime.write(tmp_path / "selection.json", {"selected_for_review_ids": ["W1", "W2", "W3"]})
     runtime.write(tmp_path / "reviewed-papers.json", [
         {"work_id": "W1", "eligibility": "core", "passage_ids_read": [w1], "investigated_sections": ["methods", "results"], "reason": "Measured at 25.", "substantive_review_note": "Measured at 25.6 kHz. Repeat run confirmed.", "related_study_ids": ["study1"]},
+        {"work_id": "W2", "eligibility": "uncertain", "passage_ids_read": [w2], "investigated_sections": ["methods"], "substantive_review_note": "Randomization unclear"},
+        {"work_id": "W2", "eligibility": "uncertain", "passage_ids_read": [w2], "investigated_sections": ["results"], "substantive_review_note": "Second reading"},
+        {"work_id": "W1", "eligibility": "uncertain", "passage_ids_read": [w1], "investigated_sections": ["methods"], "substantive_review_note": "Also admitted as core"},
         {"work_id": "W2", "eligibility": "supporting", "passage_ids_read": [w1], "investigated_sections": ["results"], "substantive_review_note": "Incorrect foreign paper span"},
         {"work_id": "W3", "eligibility": "core", "passage_ids_read": [], "investigated_sections": [], "substantive_review_note": "Metadata only"}])
     payload = runtime.bind_payload(tmp_path)
     assert payload["accounting"]["substantively_reviewed_publications"] == 1
+    assert payload["accounting"]["uncertain_publications"] == 1
+    assert payload["accounting"]["uncertain_publication_ids"] == ["W2"]
+    from canary.coverage_export import export_bundle
+    coverage = export_bundle(tmp_path)["coverage"]
+    assert (coverage["uncertain_papers"], coverage["uncertain_paper_ids"]) == (1, ["W2"])
     assert payload["reviewed_papers"][0]["reason"] == "Measured at 25.6 kHz."
     assert payload["reviewed_papers"][0]["recorded_reason"] == "Measured at 25."
     assert payload["accounting"]["minimum_met"] is False
