@@ -563,3 +563,14 @@ def test_every_kind_of_dropped_number_is_read_with_references_and_surnames_are_k
     statement = 'van Beethoven 2016 found more.'
     [year] = measurement.numbers(statement)
     assert measurement.name_number(statement, year['start'], year['end'], works) == 'publication year'
+
+
+def test_a_year_after_a_surname_with_an_apostrophe_is_a_publication_year(tmp_path):
+    view = {'answer': {'references': [{'paper': {'authors': ["Sean O'Brien"], 'year': 2016}}]}}
+    for statement in ("O'Brien 2016 in Irish adults found more.", 'O\u2019Brien 2016 in Irish adults found more.'):
+        joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': {}, 'origins': {}}]},
+                                  tmp_path, None, None, view)
+        assert [(d['id'], d['reason']) for d in joined['dropped']] == [('C1/2016/1', 'publication year')], statement
+    statement = "Patients' 2016 visits were counted."
+    [year] = measurement.numbers(statement)
+    assert measurement.name_number(statement, year['start'], year['end'], measurement.cited_works(view)) is None
