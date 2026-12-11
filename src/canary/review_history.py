@@ -221,10 +221,6 @@ def _merge_envelopes(stored: sqlite3.Connection, incoming: sqlite3.Connection, n
             theirs = contribution_editions.envelope_set(incoming, number)
             if theirs is None:
                 continue
-            held = json.loads(theirs['body']).get('edition') or {}
-            edition = contribution_editions.stored(incoming, [number])[0]
-            if (held.get('number'), held.get('sha256')) != (number, edition['sha256']):
-                raise ReviewConflict(f'The imported envelope set for edition {number} names another edition')
             ours = contribution_editions.envelope_set(stored, number)
             if ours is not None and ours['sha256'] != theirs['sha256']:
                 raise ReviewConflict('The imported and saved envelope sets differ')
@@ -234,6 +230,7 @@ def _merge_envelopes(stored: sqlite3.Connection, incoming: sqlite3.Connection, n
         raise ReviewStorageError(str(error)) from error
     for found in taken:
         contribution_editions.keep_envelopes(stored, found['number'], found['last_entry'], found['builder'], found['body'])
+    contribution_editions.take_checks(stored, incoming)
 
 
 def _import_history(root: Path, target: Path, bundle_id: str, checksum: str | None) -> None:
@@ -377,12 +374,14 @@ def snapshot(workspace: str | Path, *, store: Path | None = None,
 
 
 ENVELOPE_INPUTS = ('envelope:', 'bias:', 'missing:', 'certainty:', 'value:')
+SHOWN_PROPOSALS = ('bias:', 'missing:', 'certainty:')
 
 
 def _envelope_subjects(entries: list[Record], since: str | None) -> list[str]:
     """The decisions after `since` that can change claim envelopes: those recording an envelope part, a risk-of-bias,
     missing-results or certainty assessment, or a value correction, named by subject ID as each decision kind reads it.
-    A proposal, and the rejection of a proposal, change nothing."""
+    An assessment's proposal changes the envelope's note on it, so it counts; an envelope or correction proposal, and
+    the rejection of one, change nothing."""
     subjects: dict[str, str] = {}
     for entry in entries:
         subjects[entry['id']] = str(entry.get('subject_id') or entry['decision'].get('subject_id')
@@ -390,8 +389,9 @@ def _envelope_subjects(entries: list[Record], since: str | None) -> list[str]:
     status = {e['id']: e['decision'].get('status') for e in entries}
     seen = [e['id'] for e in entries]
     later = entries[seen.index(since) + 1:] if since in seen else entries
-    return [e['id'] for e in later if subjects[e['id']].startswith(ENVELOPE_INPUTS) and status[e['id']] != 'proposed'
-            and not (status[e['id']] == 'rejected' and status.get(e.get('replaces')) == 'proposed')]
+    return [e['id'] for e in later if subjects[e['id']].startswith(ENVELOPE_INPUTS)
+            and (subjects[e['id']].startswith(SHOWN_PROPOSALS) or (status[e['id']] != 'proposed'
+                 and not (status[e['id']] == 'rejected' and status.get(e.get('replaces')) == 'proposed')))]
 
 
 def _built(db: sqlite3.Connection, found: Record) -> tuple[str, str | None]:

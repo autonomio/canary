@@ -930,6 +930,9 @@ def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(t
                                                 {'edition': {k: first['edition'][k] for k in ('number', 'sha256')}})
     assert hashlib.sha256(body).hexdigest() == first['edition']['envelopes_sha256']
     db = sqlite3.connect(':memory:')
+    db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+               'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+    db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (first['edition']['sha256'], b''))
     contribution_editions.keep_envelopes(db, 1, None, contribution_editions.builder(), body)
     try:
         contribution_editions.keep_envelopes(db, 1, None, contribution_editions.builder(), b'{}')
@@ -1017,13 +1020,14 @@ def test_the_last_check_is_read_for_each_edition():
     assert contribution_editions.last_check(db, 4) is None
 
 
-def test_a_proposal_and_its_rejection_change_no_envelope():
+def test_an_envelope_proposal_changes_no_envelope_but_an_assessment_proposal_changes_its_note():
     from canary.review_history import _envelope_subjects
-    entries = [{'id': 'a', 'replaces': None, 'decision': {'subject': 'bias:S1', 'status': 'accepted'}},
-               {'id': 'b', 'replaces': None, 'decision': {'subject': 'bias:S2', 'status': 'proposed'}},
-               {'id': 'c', 'replaces': 'b', 'decision': {'subject': 'bias:S2', 'status': 'rejected'}},
-               {'id': 'd', 'replaces': 'a', 'decision': {'subject': 'bias:S1', 'status': 'rejected'}}]
-    assert _envelope_subjects(entries, None) == ['a', 'd']
+    entries = [{'id': 'a', 'replaces': None, 'decision': {'subject': 'envelope:C1', 'status': 'accepted'}},
+               {'id': 'b', 'replaces': None, 'decision': {'subject': 'envelope:C2', 'status': 'proposed'}},
+               {'id': 'c', 'replaces': 'b', 'decision': {'subject': 'envelope:C2', 'status': 'rejected'}},
+               {'id': 'd', 'replaces': 'a', 'decision': {'subject': 'envelope:C1', 'status': 'rejected'}},
+               {'id': 'e', 'replaces': None, 'decision': {'subject': 'bias:S1', 'status': 'proposed'}}]
+    assert _envelope_subjects(entries, None) == ['a', 'd', 'e']
 
 
 def test_an_imported_envelope_set_must_name_the_edition_it_is_filed_under():
@@ -1040,5 +1044,39 @@ def test_an_imported_envelope_set_must_name_the_edition_it_is_filed_under():
     incoming.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (hashlib.sha256(body).hexdigest(), body))
     other = json.dumps({'edition': {'number': 1, 'sha256': 'f' * 64}}).encode()
     contribution_editions.keep_envelopes(incoming, 1, None, {'builder_sha256': 'b' * 64}, other)
-    with pytest.raises(review_history.ReviewConflict, match='names another edition'):
+    with pytest.raises(review_history.ReviewStorageError, match='names another edition'):
         review_history._merge_envelopes(stored, incoming, [1])
+    with pytest.raises(contribution_editions.EditionRefused, match='names another edition'):
+        contribution_editions.envelope_set(incoming, 1)
+
+
+def test_a_stored_set_that_is_not_json_or_names_no_builder_is_refused_and_imported_checks_are_kept():
+    import hashlib
+    import sqlite3
+
+    import pytest
+
+    from canary import contribution_editions, review_history
+    sealed = b'{"sealed":1}'
+    sha = hashlib.sha256(sealed).hexdigest()
+
+    def database():
+        db = sqlite3.connect(':memory:')
+        db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+                   'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+        db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (sha, sealed))
+        return db
+    good = json.dumps({'edition': {'number': 1, 'sha256': sha}}).encode()
+    for builder, body, problem in (({'builder_sha256': 'b' * 64}, b'not json', 'not JSON'),
+                                   ({}, good, 'names no builder')):
+        db = database()
+        contribution_editions.keep_envelopes(db, 1, None, builder | {'builder_sha256': 'b' * 64}, body)
+        if not builder:
+            db.execute(f'UPDATE {contribution_editions.ENVELOPES} SET builder = ?', ('{}',))
+        with pytest.raises(contribution_editions.EditionRefused, match=problem):
+            contribution_editions.envelope_set(db, 1)
+    incoming, stored = database(), database()
+    contribution_editions.keep_envelopes(incoming, 1, 'h1', {'builder_sha256': 'b' * 64}, good)
+    contribution_editions.checked(incoming, 1, 'h9', {'builder_sha256': 'c' * 64})
+    review_history._merge_envelopes(stored, incoming, [1])
+    assert contribution_editions.last_check(stored, 1) == {'number': 1, 'last_entry': 'h9', 'builder_sha256': 'c' * 64}

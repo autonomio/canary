@@ -120,7 +120,8 @@ def _create_envelope_tables(db: sqlite3.Connection) -> None:
 
 
 def envelope_set(db: sqlite3.Connection, number: int) -> Record | None:
-    """The envelope set stored with edition `number`, checked against its SHA-256, or None when it has none."""
+    """The envelope set stored with edition `number`, or None when it has none. It is refused unless it matches its
+    SHA-256, names that edition by number and SHA-256, and names its builder."""
     if not _has(db, ENVELOPES):
         return None
     row = db.execute(f'SELECT last_entry, builder, sha256, body FROM {ENVELOPES} WHERE number=?', (number,)).fetchone()
@@ -128,7 +129,17 @@ def envelope_set(db: sqlite3.Connection, number: int) -> Record | None:
         return None
     if _sha(row[3]) != row[2]:
         raise EditionRefused('A stored envelope set has changed since it was recorded')
-    return {'number': number, 'last_entry': row[0], 'builder': json.loads(row[1]), 'sha256': row[2], 'body': bytes(row[3])}
+    try:
+        made_by, value = json.loads(row[1]), json.loads(row[3])
+    except ValueError as error:
+        raise EditionRefused(f'The envelope set stored with edition {number} is not JSON') from error
+    named = value.get('edition') if isinstance(value, dict) else None
+    edition = db.execute(f'SELECT sha256 FROM {TABLE} WHERE number=?', (number,)).fetchone() if _table(db) else None
+    if not isinstance(named, dict) or edition is None or (named.get('number'), named.get('sha256')) != (number, edition[0]):
+        raise EditionRefused(f'The envelope set stored with edition {number} names another edition')
+    if not isinstance(made_by, dict) or not isinstance(made_by.get('builder_sha256'), str):
+        raise EditionRefused(f'The envelope set stored with edition {number} names no builder')
+    return {'number': number, 'last_entry': row[0], 'builder': made_by, 'sha256': row[2], 'body': bytes(row[3])}
 
 
 def last_check(db: sqlite3.Connection, number: int) -> Record | None:
@@ -141,6 +152,18 @@ def last_check(db: sqlite3.Connection, number: int) -> Record | None:
     return {'number': row[0], 'last_entry': row[1], 'builder_sha256': row[2]} if row else None
 
 
+def take_checks(db: sqlite3.Connection, incoming: sqlite3.Connection) -> None:
+    """Add the imported rebuild checks the service's copy lacks, in their order, for the editions it holds sets for."""
+    if not _has(incoming, CHECKS):
+        return
+    _create_envelope_tables(db)
+    held = {tuple(row) for row in db.execute(f'SELECT number, last_entry, builder_sha256 FROM {CHECKS}')}
+    sets = {row[0] for row in db.execute(f'SELECT number FROM {ENVELOPES}')}
+    for row in incoming.execute(f'SELECT number, last_entry, builder_sha256 FROM {CHECKS} ORDER BY id'):
+        if tuple(row) not in held and row[0] in sets:
+            db.execute(f'INSERT INTO {CHECKS}(number, last_entry, builder_sha256) VALUES (?, ?, ?)', tuple(row))
+
+
 def envelope_bytes(found: Record) -> bytes:
     """An envelope set as stored: canonical JSON, so its SHA-256 names its content."""
     return json.dumps(found, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
@@ -149,7 +172,7 @@ def envelope_bytes(found: Record) -> bytes:
 def keep_envelopes(db: sqlite3.Connection, number: int, last_entry: str | None, made_by: Record, body: bytes) -> str:
     """Store edition `number`'s envelope set once; an edition that already has one refuses another."""
     _create_envelope_tables(db)
-    if envelope_set(db, number) is not None:
+    if db.execute(f'SELECT 1 FROM {ENVELOPES} WHERE number=?', (number,)).fetchone() is not None:
         raise EditionRefused('This contribution edition already has its envelope set')
     db.execute(f'INSERT INTO {ENVELOPES} VALUES (?, ?, ?, ?, ?)',
                (number, last_entry, json.dumps(made_by, sort_keys=True), _sha(body), body))
