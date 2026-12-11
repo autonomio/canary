@@ -269,10 +269,12 @@ dashboard shows these as envelopes built by an older builder, with a Rebuild but
 `canary_rebuild_claim_envelopes` build them: when the builder changed or the envelopes differ, a new contribution edition
 sending the same contribution takes them, recorded as software with Canary's version and the builder's SHA-256 and the
 reasons; equal envelopes are only noted as checked. The response adds `rebuild`, whose `outcome` is `new_edition`,
-`stored` or `unchanged`, with its `reasons`. An imported envelope set must name the edition it is filed under. Rebuilding, and recording a decision that makes an edition, return 409
+`stored` or `unchanged`, with its `reasons`. A stored or imported envelope set is refused unless it names the edition it is filed under and its builder, and
+an import keeps the other side's rebuild checks. Rebuilding, and recording a decision that makes an edition, return 409
 `install_mismatch` while Canary's installed version differs from its source's `pyproject.toml`. The decisions that can
 change an envelope are those recording an envelope part, a risk-of-bias, missing-results or certainty assessment, or a
-value correction; a proposal, and the rejection of a proposal, change none.
+value correction. A proposed assessment changes the envelope's note on it, so it counts; an envelope or correction
+proposal, and the rejection of one, change none.
 
 The research model records each claim's asserted scope and assertion with the claim, from protocol 0.25.0 on; runs
 before that send them as unknown. A person records or corrects them with a review decision whose subject ID is
@@ -334,7 +336,9 @@ object names the contribution edition being scored by its number and SHA-256, th
  "verdicts": [{"claim_id": "C4", "number": "1.22", "occurrence": 1, "verdict": "pass"}]}
 ```
 
-A verdict is `pass`, `fail` or `not_covered`. `claim_ids` is `canary` for Canary's claim IDs, or `contribution` for the
+A new setup replaces the standing one; it is refused while the run has an edition newer than the one its envelopes
+are stored with, until they are rebuilt. A number written with a bare decimal point, such as `.03`, is a row named by
+that text. A verdict is `pass`, `fail` or `not_covered`. `claim_ids` is `canary` for Canary's claim IDs, or `contribution` for the
 local IDs of the Resolvent export, which are mapped back through its claim ID map. A verdict that names no claim or no
 number is listed in `unmatched_verdicts`; claims that share one ID are listed in `claims_sharing_id` and give no rows.
 A row disagrees when the envelope anchors the number and Values does not pass it, or Values passes it and no envelope
@@ -368,8 +372,10 @@ sampled row is unscored, and `edition_changed` once the run has a newer edition 
 setup; a later edition counts even when it has no stored envelopes yet. `confirmed_envelope_errors` lists the rows to
 fix. Each row's `score_entry` names the decision that scores it, which a new score replaces. The response's `last_entry` is the review
 history's last entry, which a new score sends as `expected_last_entry`. Measurement decisions that
-cannot be read are listed in `unreadable_decisions`, and passage lines that are not UTF-8 or not a passage with an ID and text in
-`unreadable_passages` by file and line.
+cannot be read are listed in `unreadable_decisions`. Decisions on one subject that stand side by side are listed in
+`standing_conflicts`, and the latest of them counts. Passage lines that are not UTF-8, or not a passage with an ID
+and text, are listed in `unreadable_passages` by file and line. `built` repeats the envelopes' record of how they
+were built.
 
 `canary measurement KEY --setup FILE --seed N` records the setup from a file holding `claim_ids` and `verdicts`, with
 the edition read from the run. `canary measurement KEY --score ROW --value right --number-role right --scope fine`

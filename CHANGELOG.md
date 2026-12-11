@@ -30,6 +30,9 @@
 - Fix the dashboard's score form sending the newest history entry instead of the one it was drawn from, so two scorers saving at once now conflict; the measurement's `last_entry` carries it. Unreadable measurement decisions and passage lines are shown.
 - Fix a group's number being read from a dose, duration or age the statement writes, and a grouped mantissa such as `1,000 x 10^6` stopping the rebuild.
 - Fix the measurement: a passage file that is not UTF-8 fails only its lines, a score contradicting whether its row is anchored is listed and not counted, and the CLI refuses such a score and replaces the row's earlier score.
+- Fix the text reader reading only the exponent of a dose written as `5e9 CFU` and skipping `5×10⁹ CFU`, and blanking an assertion value written with a power of ten or a bare decimal point.
+- Fix the measurement skipping numbers written as `.03`, dropping years after any capitalised word (a year is a publication year only after "et al." or in a citation such as "(Wang 2024)" or "Wang 2024's"), keeping two standing setups silently, and recording a setup for an edition older than the run's latest.
+- Fix a stored envelope set being served without checking that it names its edition and builder, and an import losing the other side's rebuild checks; an assessment's proposal now counts as an envelope change, as it changes the envelope's note.
 - Fix an imported envelope set being filed under an edition it does not name, the dashboard losing unsaved score forms on a rebuild or an unsaved setup on a refresh, and a person's proposed setup being labelled as proposed by software.
 
 ## v0.26.0 on 11th of December, 2026
