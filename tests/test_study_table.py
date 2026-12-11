@@ -988,6 +988,17 @@ def test_intention_to_treat_and_per_protocol_counts_of_one_overlap_are_two_entri
     assert shared_kinds(legacy) == []
 
 
+def test_a_malformed_population_or_outcome_is_reported_without_breaking_the_study_issues():
+    graph = pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 12, 30, 40)))
+    graph[0]['shared_with'][0]['outcomes'][0]['analysis_population'] = ['intention_to_treat']
+    kinds = [i['kind'] for i in study_table.issues(graph, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)]
+    assert 'shared_population_unstated' in kinds and 'shared_populations_differ' not in kinds
+    graph[1]['shared_with'][0]['outcomes'][0]['outcome'] = {'name': 'Pain'}
+    graph[1]['shared_with'][0]['outcomes'].append(dict(graph[1]['shared_with'][0]['outcomes'][0]))
+    kinds = [i['kind'] for i in study_table.issues(graph, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)]
+    assert 'duplicate_shared_outcome' in kinds
+
+
 def test_every_shared_count_issue_and_passage_label_names_its_population():
     both = pair(sharing('S2', ('Pain', 45, 40, 50), ('Pain', 45, 40, 50, 'per_protocol')), None)
     exceeded = [i for i in study_table.issues(both, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)

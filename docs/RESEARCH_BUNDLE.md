@@ -441,7 +441,7 @@ its three numbers come from in `analysis_population`: `intention_to_treat`, `per
 `not_reported` or `not_applicable`. A report giving both intention-to-treat and per-protocol numbers gives one entry for
 each, so two entries for one outcome are a duplicate only when they name the same population. The two studies of a pair
 that record an outcome from different sets of stated populations are flagged as `shared_populations_differ`; when
-either side leaves a population unstated or `not_reported`, the records cannot be matched and are flagged as
+either side leaves a population unstated, records `not_reported` or records a value outside the list, the records cannot be matched and are flagged as
 `shared_population_unstated` instead. Entries saved
 before 0.26.0 name no population and are compared as before. The Resolvent export has no place for the population.
 

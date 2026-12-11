@@ -1,4 +1,5 @@
 """Studies behind the reviewed reports, bound to the passages that describe them."""
+import json
 import math
 import re
 from collections import Counter
@@ -54,6 +55,14 @@ def _cited(owner, name, ids, passages, allowed, outside='undeclared_study_report
                    'passage_id': pid, 'reference_id': passage.get('reference_id')}
 
 
+def _key(value):
+    return value if value is None or isinstance(value, (str, int)) else json.dumps(value, sort_keys=True, default=str)
+
+
+def _population(entry):
+    return _key(entry.get('analysis_population'))
+
+
 def issues(studies, *, references, passages, reviews, plan):
     """Mechanical defects in the recorded studies; scientific judgments stay with the audit."""
     studies = _rows(studies)
@@ -105,30 +114,30 @@ def issues(studies, *, references, passages, reviews, plan):
             outcomes = _rows(link.get('outcomes'))
             found.extend({'kind': 'duplicate_shared_outcome', **place, 'outcome': name, 'analysis_population': population}
                          for (name, population), count in
-                         Counter((o.get('outcome'), o.get('analysis_population')) for o in outcomes).items() if count > 1)
+                         Counter((_key(o.get('outcome')), _population(o)) for o in outcomes).items() if count > 1)
             for entry in outcomes:
                 numbers = [entry.get(k) for k in SHARED_COUNTS]
                 if any(n is not None for n in numbers):
-                    population = entry.get('analysis_population')
+                    population = _population(entry)
                     found.extend(_cited(identifier, f"shared with {shared} for {entry.get('outcome')}"
                                         + (f" ({population.replace('_', ' ')})" if isinstance(population, str) else ''),
                                         entry.get('passage_ids', []), passages, None))
                 if type(entry.get('shared')) is int and any(type(entry.get(k)) is int and entry['shared'] > entry[k]
                                                              for k in ('size', 'other_size')):
                     found.append({'kind': 'shared_count_exceeds_size', **place, 'outcome': entry.get('outcome'),
-                                  'analysis_population': entry.get('analysis_population'),
+                                  'analysis_population': _population(entry),
                                   **{k: entry.get(k) for k in SHARED_COUNTS}})
     counted, populations = {}, {}
     for study in studies:
         for link in _rows(study.get('shared_with')):
             for entry in _rows(link.get('outcomes')):
                 pair = (study.get('id'), link.get('study_id'))
-                key = (*sorted(pair, key=str), link.get('shares'), entry.get('outcome'), entry.get('analysis_population'))
+                key = (*sorted(pair, key=str), _key(link.get('shares')), _key(entry.get('outcome')), _population(entry))
                 sizes = (entry.get('size'), entry.get('other_size'))
                 own = sizes if pair[0] == key[0] else sizes[::-1]
                 counted.setdefault(key, set()).add((entry.get('shared'), *own))
                 sides = populations.setdefault(key[:4], {})
-                sides.setdefault(pair[0], set()).add(entry.get('analysis_population'))
+                sides.setdefault(pair[0], set()).add(key[4])
     found.extend({'kind': 'shared_counts_disagree', 'study_ids': [first, second], 'shares': shares, 'outcome': outcome,
                   'analysis_population': population}
                  for (first, second, shares, outcome, population), seen in counted.items() if len(seen) > 1)
@@ -137,7 +146,8 @@ def issues(studies, *, references, passages, reviews, plan):
             continue
         place = {'study_ids': [first, second], 'shares': shares, 'outcome': outcome,
                  'analysis_populations': {side: sorted(recorded, key=str) for side, recorded in sides.items()}}
-        unstated = any(None in recorded or 'not_reported' in recorded for recorded in sides.values())
+        unstated = any(value not in ANALYSIS_POPULATIONS or value == 'not_reported'
+                       for recorded in sides.values() for value in recorded)
         found.append({'kind': 'shared_population_unstated' if unstated else 'shared_populations_differ', **place})
     registered = {}
     for study in studies:
