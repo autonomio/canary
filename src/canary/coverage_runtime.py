@@ -977,16 +977,19 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     claim_blocking_issues = [issue for index, issue in enumerate(issues) if index not in scoped]
     reviews = [protocol.restore_review_reason(row) for row in read(workspace / "reviewed-papers.json", [])]
     selected = set(read(workspace / "selection.json", {}).get("selected_for_review_ids", []))
-    admitted, additional_admitted, seen_publications, seen_bodies = [], [], set(), set()
+    admitted, additional_admitted, uncertain, seen_publications, seen_bodies = [], [], [], set(), set()
     for review in reviews:
         identifier = review.get("work_id")
         reference = references.get(identifier)
         require(review.get("passage_ids_read", []), passages, "passage", str(identifier))
-        eligible = (identifier in selected and reference is not None and not reference.get("preview_marker_detected")
-                    and reference.get("full_text_status") != "preview_suspected" and review.get("eligibility") in ("core", "supporting")
-                    and review.get("passage_ids_read") and review.get("substantive_review_note", "").strip()
-                    and review.get("investigated_sections"))
-        if not eligible:
+        read_in_full = (identifier in selected and reference is not None and not reference.get("preview_marker_detected")
+                        and reference.get("full_text_status") != "preview_suspected"
+                        and review.get("passage_ids_read") and review.get("substantive_review_note", "").strip()
+                        and review.get("investigated_sections"))
+        if read_in_full and review.get("eligibility") == "uncertain" and all(
+                passages.get(p, {}).get("reference_id") == identifier for p in review["passage_ids_read"]):
+            uncertain.append(identifier)
+        if not read_in_full or review.get("eligibility") not in ("core", "supporting"):
             continue
         if any(passages.get(p, {}).get("reference_id") != identifier for p in review["passage_ids_read"]):
             issues.append("Review uses another paper's passage: " + identifier); continue
@@ -1003,6 +1006,7 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
     accounting = {"sources_retrieved": len(references), "review_records": len(reviews),
         "substantively_reviewed_publications": len(admitted), "core_publications": sum(r["eligibility"] == "core" for r in admitted),
         "supporting_publications": sum(r["eligibility"] == "supporting" for r in admitted),
+        "uncertain_publications": len(uncertain), "uncertain_publication_ids": uncertain,
         "minimum_papers": minimum, "minimum_met": len(admitted) >= minimum,
         "scarcity_statement": scarcity, "scarcity_independently_certified": False,
         "study_family_ids": sorted({s for r in admitted for s in r.get("related_study_ids", [])}),
