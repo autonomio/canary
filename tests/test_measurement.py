@@ -518,3 +518,18 @@ def test_a_later_software_score_does_not_outrank_a_score_a_person_accepted(works
                                  proposed_by=software, decided_by=None)}]
     read = measurement.read({'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}, workspace, entries)
     assert {r['id']: r['score_entry'] for r in read['rows']}['C1/1.04/1'] == 'e2'
+
+
+def test_a_year_after_the_first_author_of_one_of_the_runs_references_is_a_publication_year(tmp_path):
+    view = {'answer': {'references': [{'paper': {'authors': ['Gonca Üstündağ', 'A. Other'], 'year': 2017}},
+                                      {'paper': {'authors': ['Shafaghi, Afshin'], 'year': 2016}},
+                                      {'paper': {'authors': [], 'year': 2020}}, {'paper': None}]}}
+    works = measurement.cited_works(view)
+    assert works == {('ustundag', 2017), ('shafaghi', 2016)}
+    statement = 'Three reports—Ustundag 2017 in Turkish children, Shafaghi 2016 in Iranian patients, Placebo 2016 overall.'
+    reasons = [measurement.name_number(statement, n['start'], n['end'], works) for n in measurement.numbers(statement)]
+    assert reasons == ['publication year', 'publication year', None]
+    joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': {}, 'origins': {}}]},
+                              tmp_path, None, None, view)
+    assert [d['id'] for d in joined['dropped']] == ['C1/2017/1', 'C1/2016/1'] and [r['id'] for r in joined['rows']] == ['C1/2016/2']
+    assert measurement.name_number('Shafaghi 2016 in Iran', 9, 13) is None

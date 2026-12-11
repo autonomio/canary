@@ -14,6 +14,7 @@ import json
 import math
 import random
 import re
+import unicodedata
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -108,18 +109,45 @@ def numbers(statement: str) -> list[Record]:
     return found
 
 
-def name_number(statement: str, start: int, end: int) -> str | None:
+def _folded(name: str) -> str:
+    return ''.join(c for c in unicodedata.normalize('NFKD', name) if not unicodedata.combining(c)).casefold()
+
+
+def cited_works(view: Record | None) -> frozenset[tuple[str, int]]:
+    """Each reference of the run as its first author's surname, folded, and its publication year."""
+    answer = (view or {}).get('answer') if isinstance((view or {}).get('answer'), dict) else {}
+    found = set()
+    for reference in answer.get('references') or []:
+        paper = reference.get('paper') if isinstance(reference, dict) else None
+        authors = paper.get('authors') if isinstance(paper, dict) else None
+        if not isinstance(authors, list) or not authors or not isinstance(authors[0], str) \
+                or not isinstance(paper.get('year'), int):
+            continue
+        family = authors[0].split(',')[0] if ',' in authors[0] else authors[0]
+        words = family.split()
+        if words:
+            found.add((_folded(words[0] if ',' in authors[0] else words[-1]), paper['year']))
+    return frozenset(found)
+
+
+NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*)\s+$")
+
+
+def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str, int]] = frozenset()) -> str | None:
     """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
-    from 1900 to 2099 after "et al.", after a capitalised name with a possessive, as in "Wang 2024's trial", or after
-    a capitalised name inside brackets that close after the year, as in "(Wang 2024)"; never one followed by a unit or
-    %; a number after an
+    from 1900 to 2099 after "et al.", after a capitalised name with a possessive, as in "Wang 2024's trial", after
+    a capitalised name inside brackets that close after the year, as in "(Wang 2024)", or after the surname of the
+    first author of one of the run's references published that year, as in "Shafaghi 2016 in Iranian patients"; never
+    one followed by a unit or %; a number after an
     element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
     Figure."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
     for reason, preceding, shape, following in NAMES:
         if preceding.search(before) and (shape is None or shape.fullmatch(written)) \
                 and (following is None or not following.match(after)):
-            cited = ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after))
+            name = NAME_BEFORE.search(before)
+            cited = ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after)) \
+                or (name is not None and (_folded(name.group(1)), int(written)) in works)
             if reason == 'publication year' and not cited:
                 continue
             return reason
@@ -210,6 +238,7 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
             continue
         verdicts[(claim, verdict['number'], verdict['occurrence'])] = verdict
     rows, shared, dropped = [], [], []
+    works = cited_works(view)
     for claim in envelopes.get('claims', []):
         if claim.get('claim_occurrence') is not None:
             shared.append({'claim_id': claim['claim_id'], 'claim_occurrence': claim['claim_occurrence'],
@@ -218,7 +247,7 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
         statement = claim.get('statement') if isinstance(claim.get('statement'), str) else ''
         for number in numbers(statement):
             verdict = verdicts.pop((claim['claim_id'], number['text'], number['occurrence']), None)
-            reason = name_number(statement, number['start'], number['end'])
+            reason = name_number(statement, number['start'], number['end'], works)
             if reason is not None:
                 dropped.append({'id': f"{claim['claim_id']}/{number['text']}/{number['occurrence']}",
                                 'claim_id': claim['claim_id'], 'number': number, 'reason': reason,
