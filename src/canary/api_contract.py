@@ -566,6 +566,8 @@ def schemas():
                             'score_entry':nullable(S)},
                            ['id','claim_id','number','anchor','passages','values','disagree','sampled','score'],closed=False)),
             'unmatched_verdicts':arr(O),'claims_sharing_id':arr(O),'sample':arr(S),'last_entry':S,
+            'standing_conflicts':arr(obj({'subject_id':S,'entry_ids':arr(S)},['subject_id','entry_ids'])),
+            'built':{'anyOf':[O,{'type':'null'}]},
             'unreadable_decisions':arr(obj({'entry_id':S,'subject_id':S,'problem':S},['entry_id','subject_id','problem'])),
             'unreadable_passages':arr(obj({'file':S,'line':I},['file','line'])),
             'dropped':arr(obj({'id':S,'claim_id':S,'number':O,'reason':{'enum':['publication year','isotope label',

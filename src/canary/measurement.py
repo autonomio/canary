@@ -26,14 +26,16 @@ Record = dict[str, Any]
 Export = Record | Callable[[], Record] | None
 
 SETUP = 'measurement:setup'
-ROW = re.compile(r'(?P<claim>[^/\s]+)/(?P<text>[0-9][0-9,]*(?:\.[0-9]+)?)/(?P<occurrence>[1-9][0-9]*)')
-SUBJECT_SCHEMA_PATTERN = r'^measurement:(setup|[^/\s]+/[0-9][0-9,]*(\.[0-9]+)?/[1-9][0-9]*)$'
-NUMBER = re.compile(r'(?<![0-9.,])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?')
+ROW = re.compile(r'(?P<claim>[^/\s]+)/(?P<text>[0-9][0-9,]*(?:\.[0-9]+)?|\.[0-9]+)/(?P<occurrence>[1-9][0-9]*)')
+SUBJECT_SCHEMA_PATTERN = r'^measurement:(setup|[^/\s]+/([0-9][0-9,]*(\.[0-9]+)?|\.[0-9]+)/[1-9][0-9]*)$'
+NUMBER = re.compile(r'(?<![0-9.,])(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)')
 CITATION = re.compile(r'\[\s*[0-9]+(?:\s*[,–-]\s*[0-9]+)*\s*\]')
 VERDICTS = ('pass', 'fail', 'not_covered')
 SAMPLE = Fraction(1, 10)
 MARGIN = Fraction(1, 100)
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
+ETAL = re.compile(r"et al\.(?:['\u2019]s)?\s+$")
+CITED = re.compile(r"(?:['\u2019]s\b|\s*[),;\]]|\.(?:\s|$)|$)")
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
              'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
              'Total', 'Under', 'Until', 'Up', 'With', 'Within', 'Since', 'Through', 'Throughout', 'Despite', 'Than',
@@ -106,12 +108,16 @@ def numbers(statement: str) -> list[Record]:
 
 def name_number(statement: str, start: int, end: int) -> str | None:
     """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
-    from 1900 to 2099 after an author's name or "et al.", not followed by a unit or %; a number after an element and
-    a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or Figure."""
+    from 1900 to 2099 after "et al.", or after a capitalised name when a citation's punctuation or a possessive
+    follows it, as in "Wang 2024's trial" or "(Wang 2024)"; never one followed by a unit or %; a number after an
+    element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
+    Figure."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
     for reason, preceding, shape, following in NAMES:
         if preceding.search(before) and (shape is None or shape.fullmatch(written)) \
                 and (following is None or not following.match(after)):
+            if reason == 'publication year' and not ETAL.search(before) and not CITED.match(after):
+                continue
             return reason
     return None
 
@@ -318,6 +324,11 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
             and (r['decision'].get('proposed_by') or {}).get('kind') == 'software']
         return found[-1] if found else None
 
+    conflicts = []
+    for subject in dict.fromkeys(r['subject'] for r in rows_of):
+        several = _standing([r for r in rows_of if r['subject'] == subject], entries)
+        if len(several) > 1:
+            conflicts.append({'subject_id': subject, 'entry_ids': [r['id'] for r in several]})
     setup_row = standing_in([r for r in rows_of if r['subject'] == SETUP], False)
     edition = envelopes.get('edition') or {}
     open_setups = [r for r in rows_of if r['subject'] == SETUP and r['decision']['status'] == 'proposed'
@@ -325,6 +336,7 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
     proposed = {'entry_id': open_setups[-1]['id'], 'decision': open_setups[-1]['decision']} if open_setups else None
     if setup_row is None:
         return {'state': 'not_started', 'edition': edition, 'proposed_setup': proposed, 'unreadable_decisions': unreadable,
+                'standing_conflicts': conflicts, 'built': envelopes.get('built'),
                 'reason': 'No measurement:setup decision records the Values verdicts, the seed and the edition.'}
     setup = setup_row['decision']['measurement']
     joined = join(envelopes, Path(workspace), setup, export, view)
@@ -351,6 +363,7 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
         row['scored_by'] = scorers.get(row['id'])
         row['score_entry'] = held[row['id']]['id'] if row['id'] in held else None
     return {'state': 'started', 'setup_entry': setup_row['id'], 'seed': setup['seed'], 'proposed_setup': proposed,
+            'standing_conflicts': conflicts, 'built': envelopes.get('built'),
             'scored_edition': {'number': setup['edition_number'], 'sha256': setup['edition_sha256']}, 'edition': edition,
             'rows': joined['rows'], 'unmatched_verdicts': joined['unmatched_verdicts'],
             'claims_sharing_id': joined['claims_sharing_id'], 'dropped': joined['dropped'], 'sample': drawn,

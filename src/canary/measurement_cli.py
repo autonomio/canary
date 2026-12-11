@@ -42,13 +42,17 @@ def run(args: Namespace, request: Request) -> dict:
         edition = found['edition']
         if edition.get('number') is None:
             raise ValueError('The run has no contribution edition to measure')
+        latest = (found.get('built') or {}).get('latest_edition')
+        if latest is not None and latest > edition['number']:
+            raise ValueError(f'The run is at edition {latest} but its envelopes are stored with edition '
+                             f"{edition['number']}; rebuild them with canary bundle KEY --rebuild-envelopes first")
         body = {'edition_number': edition['number'], 'edition_sha256': edition['sha256'], 'seed': args.seed,
                 'claim_ids': values.get('claim_ids'), 'verdicts': values.get('verdicts')}
         digest = hashlib.sha256(raw).hexdigest()
         return _post(request, root, _decision(
             'measurement:setup', f"Measure edition {edition['number']} with seed {args.seed}",
             f'Values verdicts from {Path(args.setup).name}', [f'{Path(args.setup).name} sha256:{digest}'],
-            _person(args), body))
+            _person(args), body), found.get('setup_entry'), found.get('last_entry'))
     if args.score:
         rows = {r['id']: r for r in found.get('rows', [])}
         if found.get('state') != 'started':

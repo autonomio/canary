@@ -280,16 +280,16 @@ def test_numbers_that_name_something_are_dropped_by_a_stated_rule():
 
 def test_dropped_numbers_are_listed_with_their_reason_and_anchors_are_counted_by_origin(tmp_path):
     from canary import measurement
-    statement = 'Wang 2024 gave 18/20 versus 19/20 at week 6.'
+    statement = '(Wang 2024) gave 18/20 versus 19/20 at week 6.'
     envelope = {'assertion': {'value': {'type': 'group_comparison', 'outcome_kind': 'binary', 'groups': [
-        {'role': 'intervention', 'events': {'decimal': '18', 'span': {'start': 15, 'end': 17, 'text': '18'}}}]}},
+        {'role': 'intervention', 'events': {'decimal': '18', 'span': {'start': 17, 'end': 19, 'text': '18'}}}]}},
         'scope': {'asserted': {'quantities': [{'kind': 'duration', 'unit': 'weeks', 'value': {
-            'decimal': '6', 'span': {'start': 42, 'end': 43, 'text': '6'}}}]}}}
+            'decimal': '6', 'span': {'start': 44, 'end': 45, 'text': '6'}}}]}}}
     origins = {'/assertion/value/groups/0/events': 'text_checked', '/scope/asserted/quantities/0/value': 'result_field'}
     joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': envelope, 'origins': origins}]},
                               tmp_path, None)
     assert joined['dropped'] == [{'id': 'C1/2024/1', 'claim_id': 'C1', 'number': measurement.numbers(statement)[0],
-                                  'reason': 'publication year', 'context': 'Wang 2024 gave 18/20 ver', 'values': None}]
+                                  'reason': 'publication year', 'context': '(Wang 2024) gave 18/20 ve', 'values': None}]
     anchors = {r['id']: r['anchor'] for r in joined['rows']}
     assert anchors['C1/18/1']['origin'] == 'text_checked' and anchors['C1/6/1']['path'] == '/scope/asserted/quantities/0/value'
     setup = {'edition_sha256': 'a' * 64}
@@ -402,7 +402,10 @@ def test_a_year_after_a_capitalised_ordinary_word_is_a_number_not_a_publication_
     from canary.measurement import name_number, numbers
     for statement in ('Among 1999 adults, eradication rose.', 'In 2019, eradication rose.', 'Total 2016 enrolled.'):
         assert [name_number(statement, n['start'], n['end']) for n in numbers(statement)] == [None]
-    assert name_number('Smith 2019 found it.', 6, 10) == 'publication year'
+    assert name_number('Smith 2019 found it.', 6, 10) is None
+    for statement in ('(Smith 2019) found it.', "Smith 2019's trial found it.", 'As Smith et al. 2019 found.'):
+        [year] = [n for n in numbers(statement) if n['text'] == '2019']
+        assert name_number(statement, year['start'], year['end']) == 'publication year'
 
 
 def test_a_year_after_a_single_letter_or_before_units_or_trials_is_not_a_publication_year():
@@ -449,3 +452,39 @@ def test_the_cli_refuses_a_contradicting_score_and_replaces_the_earlier_one():
     with pytest.raises(ValueError, match='envelope value'):
         measurement_cli.run(Namespace(**{**vars(args), 'number_role': 'no_envelope_value', 'scope': 'no_envelope_value'}),
                             request)
+
+
+def test_a_number_written_with_a_bare_decimal_point_is_a_row():
+    assert [(n['text'], n['occurrence']) for n in measurement.numbers('It held (p = .03).')] == [('.03', 1)]
+    review_decisions.validate(decision('measurement:C1/.03/1', score(role='no_envelope_value', scope='no_envelope_value')))
+
+
+def test_decisions_that_stand_side_by_side_are_listed(workspace):
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')], seed=8))}]
+    read = measurement.read({'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}, workspace, entries)
+    assert read['standing_conflicts'] == [{'subject_id': 'measurement:setup', 'entry_ids': ['e1', 'e2']}]
+    assert read['seed'] == 8
+
+
+def test_the_cli_records_a_setup_only_for_the_edition_with_envelopes_and_replaces_the_earlier_one(tmp_path):
+    from argparse import Namespace
+
+    from canary import measurement_cli
+    values = tmp_path / 'values.json'
+    values.write_text(json.dumps({'claim_ids': 'canary', 'verdicts': []}))
+    sent = []
+    found = {'state': 'started', 'setup_entry': 'e1', 'last_entry': 'h3', 'edition': {'number': 2, 'sha256': SHA},
+             'built': {'latest_edition': 2}}
+
+    def request(method, path, json=None):
+        if method == 'POST':
+            sent.append(json)
+            return {'last_entry': 'h4'}
+        return found
+    args = Namespace(key='k', setup=str(values), seed=3, score=None, by='A. Reviewer', role='scorer')
+    measurement_cli.run(args, request)
+    assert sent[0]['replaces'] == 'e1' and sent[0]['decision']['measurement']['edition_number'] == 2
+    found['built'] = {'latest_edition': 3}
+    with pytest.raises(ValueError, match='rebuild'):
+        measurement_cli.run(args, request)
