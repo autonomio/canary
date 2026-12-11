@@ -4763,6 +4763,8 @@
     return {record, records, references, reference:references[0] || null,
       claims:(g?.claims || []).filter(c=>Array.isArray(c.study_result_ids) && c.study_result_ids.includes(id))};
   }
+  const SHARED_POPULATIONS={intention_to_treat:'intention to treat',per_protocol:'per protocol',as_treated:'as treated',other:'another population',not_reported:'population not reported'};
+  function sharedPopulation(p) { return SHARED_POPULATIONS[p] ? ` (${SHARED_POPULATIONS[p]})` : ''; }
   function studyIssueText(i) {
     const sentence=v=>v==null ? '' : String(v).trim().replace(/\.+$/,''), list=ids=>(ids || []).length ? ids.join(', ') : 'no study', owner=i.study_result_id ? `Result ${i.study_result_id} ` : '';
     return ({duplicate_study_id:()=>`Study ${i.study_id} is recorded more than once.`,
@@ -4775,9 +4777,10 @@
       registration_number_format:()=>`Study ${i.study_id} records ${i.registry==='other' ? 'a registration' : `a ${String(i.registry).toUpperCase()} registration`} “${i.number ?? ''}” that does not fit its registry's format.`,
       registry_not_named:()=>`Study ${i.study_id} records registration “${i.number ?? ''}” in another registry without naming it.`,
       registration_in_two_studies:()=>`Registration ${i.number} (${i.registry}) is recorded for studies ${(i.study_ids || []).join(', ')}; they may be one study.`,
-      duplicate_shared_outcome:()=>`Study ${i.study_id} records the subjects it shares with study ${i.shared_study_id} for ${i.outcome} more than once.`,
+      duplicate_shared_outcome:()=>`Study ${i.study_id} records the subjects it shares with study ${i.shared_study_id} for ${i.outcome}${sharedPopulation(i.analysis_population)} more than once.`,
       shared_count_exceeds_size:()=>`Study ${i.study_id} shares ${i.shared} subjects with study ${i.shared_study_id} for ${i.outcome}, more than ${i.shared > i.size ? `its own ${i.size}` : `the other study's ${i.other_size}`}.`,
-      shared_counts_disagree:()=>`Studies ${(i.study_ids || []).join(' and ')} give different shared counts or sizes of ${i.shares || 'subjects'} for ${i.outcome}.`,
+      shared_counts_disagree:()=>`Studies ${(i.study_ids || []).join(' and ')} give different shared counts or sizes of ${i.shares || 'subjects'} for ${i.outcome}${sharedPopulation(i.analysis_population)}.`,
+      shared_populations_differ:()=>`Studies ${(i.study_ids || []).join(' and ')} record the ${i.shares || 'subjects'} they share for ${i.outcome} from different analysis populations: ${Object.entries(i.analysis_populations || {}).map(([s,p])=>`${s} ${p.map(x=>SHARED_POPULATIONS[x] || 'unstated').join(' and ')}`).join('; ')}.`,
       duplicate_shared_link:()=>`Study ${i.study_id} records sharing ${i.shares} with study ${i.shared_study_id} more than once.`,
       missing_planned_variable:()=>`Planned variable ${i.variable} is not recorded.`,
       unknown_shared_study:()=>`Shared study ${i.shared_study_id} is not recorded.`,
@@ -4888,7 +4891,7 @@
       const groups=(st.groups || []).map(x=>`<p>${esc(x.id)}</p>${x.description || x.corrected_fields?.description ? cell(x.description,x.corrected_fields?.description) : ''}${x.sample_size || x.corrected_fields?.sample_size ? `<p class="hint">Sample size</p>${cell(x.sample_size,x.corrected_fields?.sample_size)}` : ''}`).join('') || '<span class="muted">None recorded</span>';
       const variables=(st.planned_variables || []).map(v=>`<p>${esc(v.name)}</p>${cell(v.value,v.corrected_fields?.value)}`).join('') || '<span class="muted">None planned</span>';
       const count=n=>Number.isInteger(n) ? esc(fmt(n)) : 'not reported';
-      const shared=(st.shared_with || []).map(x=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}</div>${(x.outcomes || []).map(o=>`<p>${esc(o.outcome)}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}${['shared','size','other_size'].map(k=>correctedHtml(o.corrected_fields?.[k])).join('')}<div class="source-actions">${sources(o.passage_ids)}</div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
+      const shared=(st.shared_with || []).map(x=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}</div>${(x.outcomes || []).map(o=>`<p>${esc(o.outcome)}${SHARED_POPULATIONS[o.analysis_population] ? `, ${SHARED_POPULATIONS[o.analysis_population]}` : ''}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}${['shared','size','other_size'].map(k=>correctedHtml(o.corrected_fields?.[k])).join('')}<div class="source-actions">${sources(o.passage_ids)}</div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
       const replaced=new Set((reading?.status_replaces || []).map(i=>JSON.stringify(i)));
       const flagged=issues.filter(i=>i.study_id===st.id && !replaced.has(JSON.stringify(i))), alerts=flagged.map(i=>`<p role="alert">${esc(studyIssueText(i))}</p>`).join('');
       const linked=(g.study_results || []).filter(x=>x.study_id===st.id), results=linked.map(x=>studyResultButton(x.id,'')).join(' ') || '<span class="muted">None recorded</span>';

@@ -435,8 +435,13 @@ basis and passages for that match. Subjects shared by separate studies are recor
 `shared_with` and leave the study identity unchanged. From 0.24.0 each link lists, for each outcome both studies
 report with shared subjects, how many subjects are shared and how many count in each study's result for that outcome,
 with null for a number the reports do not give. A shared count larger than either size is flagged as
-`shared_count_exceeds_size`, and two records of one pair that give different numbers for an outcome and the same kind of
-shared subject as `shared_counts_disagree`.
+`shared_count_exceeds_size`, and two records of one pair that give different numbers for an outcome, analysis
+population and kind of shared subject as `shared_counts_disagree`. From 0.26.0 each entry names the analysis population
+its three numbers come from in `analysis_population`: `intention_to_treat`, `per_protocol`, `as_treated`, `other`,
+`not_reported` or `not_applicable`. A report giving both intention-to-treat and per-protocol numbers gives one entry for
+each, so two entries for one outcome are a duplicate only when they name the same population. The two studies of a pair
+that record an outcome from different sets of populations are flagged as `shared_populations_differ`. Entries saved
+before 0.26.0 name no population and are compared as before. The Resolvent export has no place for the population.
 
 From 0.24.0 each study lists its `registrations`: each registration number the reports give, with its registry, such
 as `nct` or `isrctn` (or `other` with the registry's name), and the passages that show it. Canary checks each number

@@ -20,6 +20,7 @@ REGISTRY_NUMBERS = {
     'prospero': r'CRD[0-9]{11,12}'}
 REGISTRIES = (*REGISTRY_NUMBERS, 'other')
 SHARED_COUNTS = ('shared', 'size', 'other_size')
+ANALYSIS_POPULATIONS = ('intention_to_treat', 'per_protocol', 'as_treated', 'other', 'not_reported', 'not_applicable')
 STATE_WORDS = {'not_measured': 'not measured', 'measured_not_reported': 'measured but not reported', 'unclear': 'unclear'}
 PRECISION_PARTS = ('level', 'low', 'high', 'number', 'text')
 
@@ -102,8 +103,9 @@ def issues(studies, *, references, passages, reviews, plan):
             found.extend(_cited(identifier, 'shared with ' + str(shared), link.get('passage_ids', []), passages, None))
             place = {'study_id': identifier, 'shared_study_id': shared}
             outcomes = _rows(link.get('outcomes'))
-            found.extend({'kind': 'duplicate_shared_outcome', **place, 'outcome': name}
-                         for name, count in Counter(o.get('outcome') for o in outcomes).items() if count > 1)
+            found.extend({'kind': 'duplicate_shared_outcome', **place, 'outcome': name, 'analysis_population': population}
+                         for (name, population), count in
+                         Counter((o.get('outcome'), o.get('analysis_population')) for o in outcomes).items() if count > 1)
             for entry in outcomes:
                 numbers = [entry.get(k) for k in SHARED_COUNTS]
                 if any(n is not None for n in numbers):
@@ -113,17 +115,24 @@ def issues(studies, *, references, passages, reviews, plan):
                                                              for k in ('size', 'other_size')):
                     found.append({'kind': 'shared_count_exceeds_size', **place, 'outcome': entry.get('outcome'),
                                   **{k: entry.get(k) for k in SHARED_COUNTS}})
-    counted = {}
+    counted, populations = {}, {}
     for study in studies:
         for link in _rows(study.get('shared_with')):
             for entry in _rows(link.get('outcomes')):
                 pair = (study.get('id'), link.get('study_id'))
-                key = (*sorted(pair, key=str), link.get('shares'), entry.get('outcome'))
+                key = (*sorted(pair, key=str), link.get('shares'), entry.get('outcome'), entry.get('analysis_population'))
                 sizes = (entry.get('size'), entry.get('other_size'))
                 own = sizes if pair[0] == key[0] else sizes[::-1]
                 counted.setdefault(key, set()).add((entry.get('shared'), *own))
-    found.extend({'kind': 'shared_counts_disagree', 'study_ids': [first, second], 'shares': shares, 'outcome': outcome}
-                 for (first, second, shares, outcome), seen in counted.items() if len(seen) > 1)
+                sides = populations.setdefault(key[:4], {})
+                sides.setdefault(pair[0], set()).add(entry.get('analysis_population'))
+    found.extend({'kind': 'shared_counts_disagree', 'study_ids': [first, second], 'shares': shares, 'outcome': outcome,
+                  'analysis_population': population}
+                 for (first, second, shares, outcome, population), seen in counted.items() if len(seen) > 1)
+    found.extend({'kind': 'shared_populations_differ', 'study_ids': [first, second], 'shares': shares, 'outcome': outcome,
+                  'analysis_populations': {side: sorted(map(str, recorded)) for side, recorded in sides.items()}}
+                 for (first, second, shares, outcome), sides in populations.items()
+                 if len(sides) == 2 and len({frozenset(recorded) for recorded in sides.values()}) > 1)
     registered = {}
     for study in studies:
         for entry in _rows(study.get('registrations')):

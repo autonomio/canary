@@ -83,7 +83,7 @@ def _study(study, owners, references):
                               for v in _rows(study.get('planned_variables'))),
                             *((f"shared with {link.get('study_id')} ({link.get('shares')})",
                                dict(_cited(link, ('shares', 'status', 'basis')),
-                                    **({'outcomes': [_cited(o, ('outcome', 'shared', 'size', 'other_size', 'basis'))
+                                    **({'outcomes': [dict(_cited(o, ('outcome', 'shared', 'size', 'other_size', 'basis')), **({'analysis_population': o['analysis_population']} if isinstance(o, dict) and 'analysis_population' in o else {}))
                                                      for o in _rows(link.get('outcomes'))]} if 'outcomes' in link else {})))
                               for link in _rows(study.get('shared_with')))]))
     return record
