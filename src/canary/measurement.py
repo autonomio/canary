@@ -110,11 +110,12 @@ def numbers(statement: str) -> list[Record]:
 
 
 UNDECOMPOSED = str.maketrans({'Ø': 'O', 'ø': 'o', 'Ł': 'L', 'ł': 'l', 'Đ': 'D', 'đ': 'd', 'ß': 'ss', 'Æ': 'AE',
-                              'æ': 'ae', 'Œ': 'OE', 'œ': 'oe', 'Þ': 'Th', 'þ': 'th', 'ı': 'i'})
+                              'æ': 'ae', 'Œ': 'OE', 'œ': 'oe', 'Þ': 'Th', 'þ': 'th', 'ı': 'i', '\u2019': "'"})
 
 
 def _folded(name: str) -> str:
-    """A name without accents or case, so Üstündağ, Ustundag and Østergaard, Ostergaard compare equal."""
+    """A name without accents, case or the difference between a straight and a curly apostrophe, so Üstündağ and
+    Ustundag, Østergaard and Ostergaard, and O'Brien and O’Brien compare equal."""
     return ''.join(c for c in unicodedata.normalize('NFKD', name.translate(UNDECOMPOSED))
                    if not unicodedata.combining(c)).casefold()
 
@@ -125,19 +126,17 @@ INITIALS = re.compile(r'(?:[A-Z]\.?-?){1,3}')
 
 def surnames(author: str) -> set[str]:
     """The folded words an author's surname may be cited by: every word before the comma of "Surname, Given", as in
-    "van Beethoven, L.", or else the last word that is neither a suffix such as Jr. nor initials, as in "John Smith Jr."
-    or "Wang XY", and the first word when it is not initials, since a name may be written surname first, as in
-    "Zhang Wei"."""
+    "van Beethoven, L.", or else the last word that is not a suffix such as Jr., as in "John Smith Jr.". When that word
+    could be initials, as in "Wang XY" or "Wei LI", the word before it is taken as well, since either may be the
+    surname."""
     if ',' in author:
         return {_folded(word) for word in author.split(',')[0].split()}
     words = [w for w in author.split() if w.casefold() not in SUFFIXES]
-    while len(words) > 1 and INITIALS.fullmatch(words[-1]):
-        words.pop()
     if not words:
         return set()
-    found = {_folded(words[-1])}
-    if len(words) > 1 and not INITIALS.fullmatch(words[0]):
-        found.add(_folded(words[0]))
+    found = {_folded(words[-1].rstrip('.'))}
+    if len(words) > 1 and INITIALS.fullmatch(words[-1]):
+        found.add(_folded(words[-2]))
     return found
 
 
@@ -164,9 +163,12 @@ def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, in
     if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after)):
         return True
     name = NAME_BEFORE.search(before)
-    return name is not None and (_folded(name.group(1)), int(written)) in works
+    return name is not None and name.group(1).casefold() not in MONTHS \
+        and (_folded(name.group(1)), int(written)) in works
 
 
+MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',
+          'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec')
 NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*)\s+$")
 
 

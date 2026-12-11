@@ -525,7 +525,7 @@ def test_a_year_after_the_first_author_of_one_of_the_runs_references_is_a_public
                                       {'paper': {'authors': ['Shafaghi, Afshin'], 'year': 2016}},
                                       {'paper': {'authors': [], 'year': 2020}}, {'paper': None}]}}
     works = measurement.cited_works(view)
-    assert works == {('gonca', 2017), ('ustundag', 2017), ('shafaghi', 2016)}
+    assert works == {('ustundag', 2017), ('shafaghi', 2016)}
     statement = 'Three reports—Ustundag 2017 in Turkish children, Shafaghi 2016 in Iranian patients, Placebo 2016 overall.'
     reasons = [measurement.name_number(statement, n['start'], n['end'], works) for n in measurement.numbers(statement)]
     assert reasons == ['publication year', 'publication year', None]
@@ -543,11 +543,15 @@ def test_every_kind_of_dropped_number_is_read_with_references_and_surnames_are_k
         [number] = [n for n in measurement.numbers(statement)]
         assert measurement.name_number(statement, number['start'], number['end'], works) == reason, statement
     assert measurement.surnames('van Beethoven, L.') == {'van', 'beethoven'}
-    assert measurement.surnames('John Smith Jr.') == {'john', 'smith'} and measurement.surnames('Wang XY') == {'wang'}
-    assert measurement.surnames('Wang X.') == {'wang'} and measurement.surnames('Banu Nursoy Şirvan') == {'banu', 'sirvan'}
-    assert measurement.surnames('Zhang Wei') == {'zhang', 'wei'} and measurement.surnames('A. Young') == {'young'}
+    assert measurement.surnames('John Smith Jr.') == {'smith'} and measurement.surnames('Wang XY') == {'wang', 'xy'}
+    assert measurement.surnames('Wang X.') == {'wang', 'x'} and measurement.surnames('Banu Nursoy Şirvan') == {'sirvan'}
+    assert measurement.surnames('Wei LI') == {'wei', 'li'} and measurement.surnames('A. Young') == {'young'}
+    assert measurement.surnames("Sean O'Brien") == {"o'brien"} == {measurement._folded('O\u2019Brien')}
     assert measurement.surnames('van der Berg, Jan') == {'van', 'der', 'berg'}
-    assert measurement.surnames('Søren Østergaard') == {'soren', 'ostergaard'}
+    assert measurement.surnames('Søren Østergaard') == {'ostergaard'}
+    dated = 'Patients enrolled from May 2016 to 2018.'
+    [year, _] = measurement.numbers(dated)
+    assert measurement.name_number(dated, year['start'], year['end'], frozenset({('may', 2016)})) is None
     for broken in ('a view', {'answer': {'references': 5}}, {'answer': {'references': [5, {'paper': 'x'}]}},
                    {'answer': {'passages': 5}}):
         assert measurement.cited_works(broken) == frozenset()
