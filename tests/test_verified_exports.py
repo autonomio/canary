@@ -3,14 +3,15 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+from subprocess import Popen
 
 import jsonschema
 import pytest
 
 from canary import (audit_validation, bundle_connectors, compact_bundle, correction_runtime, corrections, coverage_export,
-    coverage_runtime as engine, research_bundle, revision_artifacts, mcp_server)
+    coverage_runtime as engine, dashboard, research_bundle, research_spec, revision_artifacts, mcp_server)
 from test_corrections import audit_for, prepared, response, two_claims
-from test_research_bundle import api
+from test_research_bundle import api, wait_bundle
 from test_coverage_evidence_ui import run_dashboard
 
 
@@ -44,6 +45,73 @@ def finish(workspace, *, independent=True, low=True, uncertainty_review=None, ev
     return final,original
 
 
+@pytest.mark.parametrize('manifest_present, summary_present', [(True, True), (False, True), (True, False)])
+def test_cancelled_verified_payload_finishes_packaging_without_a_checkpoint(
+        api, tmp_path, monkeypatch, manifest_present, summary_present):
+    server, client, _ = api
+    key = 'stopped-verified'
+    workspace = tmp_path / 'container-out' / key
+    workspace.mkdir(parents=True)
+    (workspace/'.run-reservation').touch()
+    payload, run, audit = two_claims(workspace, rounds=0)
+    if not manifest_present:
+        (workspace/'bundle.json').unlink()
+    audit = audit_validation.bind(payload, audit)
+    final = corrections.finalize(payload, audit, [])
+    assert [claim['id'] for claim in final['claims']] == ['C2']
+    assert [row['claim']['id'] for row in final['withheld_claims']] == ['C1']
+    engine.record_verified_result(workspace, final, run)
+    if not summary_present:
+        run.pop('verification')
+        run.update(audit_round=3, audit_status='complete')
+        engine.write(workspace/'rounds/003/audit-bound.json', audit)
+    ended = engine.now()
+    engine.write(workspace/'run.json', dict(run, status='cancelled', ended_at=ended))
+    engine.write(workspace/'audit.json', audit)
+    coverage_export.export_bundle(workspace)
+    staged = tmp_path / 'staged.json'
+    engine.write(staged, research_spec.compile_mapping({'question': run['question'],
+        'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': 0}}))
+    supervisor = server.RequestHandlerClass.supervisor
+    row = dashboard.runs.register_start(key, run['question'], '', 'question', str(workspace),
+        path=supervisor.registry, run_spec_path=str(staged), worker={'pid': -1})
+    dashboard.runs.upsert(dict(row, status='cancelled', answered=True, ended_at=ended,
+        cancel_requested_at=ended, execution_closed=True), supervisor.registry)
+    path = '/api/runs/' + key
+    assert client.get(path + '/exports/resolvent').status_code == 400
+    engine.write(workspace/'audit.json', dict(audit, scope_note='Changed audit'))
+    with pytest.raises(ValueError, match='does not match the completed audit'):
+        research_bundle.finish_saved_packaging(staged, workspace)
+    assert research_bundle.read(workspace)['state'] == ('running' if manifest_present else 'legacy_unversioned')
+    engine.write(workspace/'audit.json', audit)
+    if not summary_present:
+        bound = workspace/'rounds/003/audit-bound.json'
+        engine.write(bound, dict(audit, scope_note='Changed bound audit'))
+        with pytest.raises(ValueError, match='does not match the completed audit'):
+            research_bundle.finish_saved_packaging(staged, workspace)
+        engine.write(bound, audit)
+    row = client.get(path).raise_for_status().json()
+    assert row['status'] == 'cancelled' and row['can_resume_finalization']
+    run_dashboard(tmp_path, row, r'''
+assert.match(resumeFinalizationControlHtml(graph), /Finish saving verified results/);
+''')
+
+    # Use the actual packaging worker in place of the API fixture's scientific worker.
+    monkeypatch.setattr(dashboard.subprocess, 'Popen', Popen)
+    assert client.post(path + '/resume-finalization', json={}).raise_for_status().json() == {
+        'key': key, 'status': 'finalizing',
+    }
+    wait_bundle(client, key)
+    assert compact_bundle.exists(workspace)
+    row = client.get(path).raise_for_status().json()
+    assert row['status'] == 'cancelled' and not row.get('can_resume_finalization')
+    assert row['ended_at'] == ended
+    exported = client.get(path + '/exports/resolvent').raise_for_status().json()
+    metadata = exported['method_metadata']
+    assert metadata['verification']['version'] == 1
+    assert list(metadata['id_map']['claims']) == ['C2']
+    assert [row['claim']['id'] for row in metadata['withheld_claims']] == ['C1']
+
 def test_large_verified_research_artifact_keeps_unicode_without_widening(tmp_path, monkeypatch):
     payload, _ = finish(tmp_path)
     payload['fixture_context'] = ['Context with a supplementary character: \U0001f4d6']
@@ -73,7 +141,7 @@ def test_verified_projection_does_not_decode_an_unused_investigation(tmp_path, m
 
 
 @pytest.mark.parametrize('defect', [
-    'dangling-family', 'duplicate-study', 'malformed-duplicate-study', 'missing-ancestry',
+    'dangling-family', 'duplicate-study', 'malformed-duplicate-study', 'missing-ancestry', 'run-level-count',
     'legacy-accounting', 'legacy-audit', 'unrelated-finding', 'clean',
 ])
 def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findings(tmp_path, defect):
@@ -133,16 +201,17 @@ def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findin
         dict(audit['evidence_checks'][0], evidence_id=identifier, reference_ids=['W2'],
              passage_ids=['W2-p0001'], study_family_ids=['S3'])
         for identifier in ('E2', 'E3'))
-    if defect in ('missing-ancestry', 'legacy-audit', 'unrelated-finding'):
+    if defect in ('missing-ancestry', 'legacy-audit', 'unrelated-finding', 'run-level-count'):
         audit['findings'] = [{
             'id': 'F1', 'severity': 'material',
             'scope': 'other' if defect == 'unrelated-finding' else 'study_accounting',
             'description': 'The study records omit the report\'s documented editorial ancestry.',
-            'claim_ids': [], 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'],
+            'claim_ids': ['C1'] if defect == 'missing-ancestry' else [],
+            'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'],
         }]
     bound = audit_validation.bind(payload, audit)
     if defect == 'legacy-audit':
-        bound['study_accounting_findings'] = [row['id'] for row in bound['study_accounting_findings']]
+        bound['study_accounting_findings'] = ['F1']
     assert all(check['assessment'] == 'supported' for check in bound['claim_checks'])
     final = corrections.finalize(payload, bound, [])
     engine.record_verified_result(tmp_path, final, manifest)
@@ -155,6 +224,9 @@ def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findin
     assert corrections.targets(payload, bound) == (['C1'] if affected else [])
     assert [claim['id'] for claim in final['claims']] == (['C2'] if affected else ['C1', 'C2', 'C3'])
     assert bool(final['verification'].get('study_accounting_issues')) == (affected or legacy)
+    if defect == 'run-level-count':
+        assert bound['study_accounting_findings'] == []
+        assert [row['id'] for row in final['verification']['run_findings']] == ['F1']
     assert manifest['status'] == ('complete' if defect == 'clean' else 'partial')
 
     exported = bundle_connectors.export(tmp_path, 'resolvent')

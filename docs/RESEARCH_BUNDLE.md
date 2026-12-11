@@ -435,8 +435,15 @@ basis and passages for that match. Subjects shared by separate studies are recor
 `shared_with` and leave the study identity unchanged. From 0.24.0 each link lists, for each outcome both studies
 report with shared subjects, how many subjects are shared and how many count in each study's result for that outcome,
 with null for a number the reports do not give. A shared count larger than either size is flagged as
-`shared_count_exceeds_size`, and two records of one pair that give different numbers for an outcome and the same kind of
-shared subject as `shared_counts_disagree`.
+`shared_count_exceeds_size`, and two records of one pair that give different numbers for an outcome, analysis
+population and kind of shared subject as `shared_counts_disagree`. From 0.26.0 each entry names the analysis population
+its three numbers come from in `analysis_population`: `intention_to_treat`, `per_protocol`, `as_treated`, `other`,
+`not_reported` or `not_applicable`. A report giving both intention-to-treat and per-protocol numbers gives one entry for
+each, so two entries for one outcome are a duplicate only when they name the same population. The two studies of a pair
+that record an outcome from different sets of stated populations are flagged as `shared_populations_differ`; when
+either side leaves a population unstated, records `not_reported` or records a value outside the list, the records cannot be matched and are flagged as
+`shared_population_unstated` instead, even when both sides record the same such value, and their counts are not
+compared. Entries saved before 0.26.0, where both sides name no population, are compared as before. The Resolvent export has no place for the population.
 
 From 0.24.0 each study lists its `registrations`: each registration number the reports give, with its registry, such
 as `nct` or `isrctn` (or `other` with the registry's name), and the passages that show it. Canary checks each number
@@ -459,8 +466,10 @@ such as an included report with no study, are listed with the table and in the m
 audit. These issues preserve the independent claim verdicts. If included report
 membership disagrees with the study table, or the independent audit records a
 material study accounting defect with inspected passages, the run is partial.
-The finding is traced through report, study and passage IDs to the claims
-that rely on those records. Unresolved affected claims and their dependent
+A finding that names claims is traced through report, study and passage IDs
+to the claims that rely on those records. A finding that names no claim, such
+as a defect in the count of reviewed publications, is a run finding: it is
+reported with the run and withholds no claim. Unresolved affected claims and their dependent
 claims are withheld through the existing claim projection. The Resolvent
 export keeps the findings and carries a version 1 receipt for any remaining
 supported claims. Saved results whose findings lack recorded scope keep their

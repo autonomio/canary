@@ -68,6 +68,30 @@ def test_native_operational_progress_is_visible_without_private_events(server):
     assert dashboard.question_research_bundle(bundle,{})['decisions'] == log['timeline']
 
 
+@pytest.mark.parametrize(('status', 'resuming', 'expected'), [
+    ('finalizing', True, 'finalizing'),
+    ('running', False, 'cancelling'),
+    ('cancelling', True, 'cancelling'),
+])
+def test_native_cancelled_bundle_reports_live_worker_state(server, status, resuming, expected):
+    bundle = server['root'] / 'stopped-verified'
+    bundle.mkdir()
+    (bundle / 'run.json').write_text(json.dumps({'kind': 'question', 'status': 'cancelled'}))
+    pid = os.getpid()
+    saved = runs.register_start('stopped-verified', 'Native', '', kind='question', bundle=str(bundle),
+                                path=server['registry'], status=status,
+                                worker={'pid': pid, 'identity': dashboard.processes.identity(pid)})
+    runs.upsert(dict(saved, resuming_finalization=resuming, execution_closed=resuming), server['registry'])
+
+    row = server['client'].get('/api/runs/stopped-verified').raise_for_status().json()
+
+    assert row['live'] is True
+    assert row['status'] == expected
+    assert row['can_cancel'] is False
+    if expected == 'finalizing':
+        assert row['recorded_status'] == 'cancelled'
+
+
 def test_restart_observer_keeps_actual_native_completion_time(server):
     bundle=server['root']/'finished-native';bundle.mkdir()
     start,end='2026-10-25T12:00:00+00:00','2026-10-25T12:01:00+00:00'

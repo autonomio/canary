@@ -329,3 +329,7 @@ def test_shared_counts_are_part_of_the_edition_only_when_recorded(tmp_path):
     assert second['changes'][0]['fields'] == ['shared with S2 (specimens)']
     assert second['studies']['S1']['shared with S2 (specimens)']['outcomes'] == [
         {'outcome': 'Pain', 'shared': 12, 'size': 40, 'other_size': None, 'basis': 'Table 2.', 'passages': ['R1-p1']}]
+    typed = dict(link, outcomes=[dict(counted['outcomes'][0], analysis_population='per_protocol')])
+    study_editions.record(tmp_path, dict(investigation(), studies=[dict(study, shared_with=[typed])]), REFERENCES, {'R1-p1': 'R1'})
+    third = study_editions.history(tmp_path)[2]
+    assert third['studies']['S1']['shared with S2 (specimens)']['outcomes'][0]['analysis_population'] == 'per_protocol'

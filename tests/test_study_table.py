@@ -910,10 +910,11 @@ def test_registration_passages_are_kept_with_the_study_table():
     assert 'R3-p1' in set(study_table.passage_ids([record]))
 
 
-def sharing(other, *outcomes, passage='R1-p1'):
+def sharing(other, *outcomes, passage='R1-p1', population='intention_to_treat'):
     return {'study_id': other, 'shares': 'participants', 'status': 'confirmed', 'basis': 'Same cohort.',
-            'passage_ids': [passage], 'outcomes': [dict(zip(('outcome', 'shared', 'size', 'other_size'), o),
-                                                        basis='Table 2.', passage_ids=[passage]) for o in outcomes]}
+            'passage_ids': [passage],
+            'outcomes': [dict({'analysis_population': population}, **dict(zip(('outcome', 'shared', 'size', 'other_size', 'analysis_population'), o)),
+                              basis='Table 2.', passage_ids=[passage]) for o in outcomes]}
 
 
 def pair(first, second):
@@ -924,7 +925,7 @@ def shared_kinds(studies):
     return [(i['kind'], i.get('outcome')) for i in study_table.issues(studies, references=REFERENCES, passages=PASSAGES,
                                                                       reviews=REVIEWS, plan=PLAN)
             if i['kind'] in ('duplicate_shared_outcome', 'shared_count_exceeds_size', 'shared_counts_disagree',
-                             'lacks_study_passage')]
+                             'shared_populations_differ', 'lacks_study_passage')]
 
 
 def test_each_shared_link_gives_the_shared_count_and_both_sizes_for_each_outcome():
@@ -932,7 +933,8 @@ def test_each_shared_link_gives_the_shared_count_and_both_sizes_for_each_outcome
     assert 'how many subjects count in both studies\' results for it (shared)' in coverage_protocol.research_prompt('Q', 'tools')
     shape = coverage_protocol.investigation_schema()['properties']['studies']['items']['properties']['shared_with']
     assert set(shape['items']['properties']['outcomes']['items']['properties']) == {
-        'outcome', 'shared', 'size', 'other_size', 'basis', 'passage_ids'}
+        'outcome', 'analysis_population', 'shared', 'size', 'other_size', 'basis', 'passage_ids'}
+    assert 'record one entry for each population, never mix populations within an entry' in coverage_protocol.research_prompt('Q', 'tools')
     agreed = pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 12, 30, 40)))
     assert shared_kinds(agreed) == []
     assert shared_kinds(pair(sharing('S2', ('Pain', None, 40, None)), None)) == []
@@ -958,6 +960,68 @@ def test_shared_counts_that_cannot_hold_or_disagree_are_flagged():
     assert shared_kinds(pair(unsourced, None)) == [('lacks_study_passage', None)]
 
 
+def test_intention_to_treat_and_per_protocol_counts_of_one_overlap_are_two_entries():
+    both = pair(sharing('S2', ('Pain', 68, 68, 446), ('Pain', 68, 68, 416, 'per_protocol')),
+                sharing('S1', ('Pain', 68, 446, 68), ('Pain', 68, 416, 68, 'per_protocol')))
+    assert shared_kinds(both) == []
+    both[1]['shared_with'][0]['outcomes'][1]['other_size'] = 70
+    assert shared_kinds(both) == [('shared_counts_disagree', 'Pain')]
+    one_sided = pair(sharing('S2', ('Pain', 68, 68, 446), ('Pain', 68, 68, 416, 'per_protocol')),
+                     sharing('S1', ('Pain', 68, 446, 68)))
+    found = [i for i in study_table.issues(one_sided, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)
+             if i['kind'] == 'shared_populations_differ']
+    assert [i['analysis_populations'] for i in found] == [
+        {'S1': ['intention_to_treat', 'per_protocol'], 'S2': ['intention_to_treat']}]
+    unstated = pair(sharing('S2', ('Pain', 12, 40, 30), population='not_reported'), sharing('S1', ('Pain', 12, 30, 40)))
+    del unstated[1]['shared_with'][0]['outcomes'][0]['analysis_population']
+    assert [(i['kind'], i['analysis_populations']) for i in study_table.issues(
+        unstated, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)
+        if i['kind'] in ('shared_populations_differ', 'shared_population_unstated', 'shared_counts_disagree')] == [
+        ('shared_population_unstated', {'S1': ['not_reported'], 'S2': [None]})]
+    assert shared_kinds(pair(sharing('S2', ('Pain', 68, 68, 446), ('Pain', 68, 68, 416)), None)) == [
+        ('duplicate_shared_outcome', 'Pain'), ('shared_counts_disagree', 'Pain')]
+    legacy = pair(sharing('S2', ('Pain', 12, 40, 30), population=None), sharing('S1', ('Pain', 12, 30, 40), population=None))
+    for study_record in legacy:
+        for link in study_record['shared_with']:
+            for entry in link['outcomes']:
+                del entry['analysis_population']
+    assert shared_kinds(legacy) == []
+
+
+def test_matching_unreported_or_malformed_populations_are_unmatchable_and_never_compared():
+    for population in ('not_reported', ['intention_to_treat']):
+        graph = pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 12, 30, 41)))
+        for study in graph:
+            study['shared_with'][0]['outcomes'][0]['analysis_population'] = population
+        kinds = [i['kind'] for i in study_table.issues(graph, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)]
+        assert 'shared_population_unstated' in kinds
+        assert 'shared_counts_disagree' not in kinds and 'shared_populations_differ' not in kinds
+
+
+def test_a_malformed_population_or_outcome_is_reported_without_breaking_the_study_issues():
+    graph = pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 12, 30, 40)))
+    graph[0]['shared_with'][0]['outcomes'][0]['analysis_population'] = ['intention_to_treat']
+    kinds = [i['kind'] for i in study_table.issues(graph, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)]
+    assert 'shared_population_unstated' in kinds and 'shared_populations_differ' not in kinds
+    graph[1]['shared_with'][0]['outcomes'][0]['outcome'] = {'name': 'Pain'}
+    graph[1]['shared_with'][0]['outcomes'].append(dict(graph[1]['shared_with'][0]['outcomes'][0]))
+    kinds = [i['kind'] for i in study_table.issues(graph, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)]
+    assert 'duplicate_shared_outcome' in kinds
+
+
+def test_every_shared_count_issue_and_passage_label_names_its_population():
+    both = pair(sharing('S2', ('Pain', 45, 40, 50), ('Pain', 45, 40, 50, 'per_protocol')), None)
+    exceeded = [i for i in study_table.issues(both, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)
+                if i['kind'] == 'shared_count_exceeds_size']
+    assert [i['analysis_population'] for i in exceeded] == ['intention_to_treat', 'per_protocol']
+    unsourced = pair(sharing('S2', ('Pain', 12, 40, 30), ('Pain', 12, 40, 28, 'per_protocol')), None)
+    for entry in unsourced[0]['shared_with'][0]['outcomes']:
+        entry['passage_ids'] = []
+    fields = [i['field'] for i in study_table.issues(unsourced, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS,
+                                                    plan=PLAN) if i['kind'] == 'lacks_study_passage']
+    assert fields == ['shared with S2 for Pain (intention to treat)', 'shared with S2 for Pain (per protocol)']
+
+
 def test_the_dashboard_shows_shared_counts_and_sizes(tmp_path):
     from test_coverage_evidence_ui import run_dashboard
     studies = pair(sharing('S2', ('Pain', 12, 40, None)), None)
@@ -965,6 +1029,14 @@ def test_the_dashboard_shows_shared_counts_and_sizes(tmp_path):
              'studies': study_table.export(studies), 'study_summary': study_table.summary(studies)}
     run_dashboard(tmp_path, graph, r'''
 const html=studyTableHtml(graph);
-assert.match(html,/<p>Pain: 12 shared · 40 in S1 · not reported in S2<\/p><p class="hint">Table 2\.<\/p>/);
+assert.match(html,/<p>Pain, intention to treat: 12 shared · 40 in S1 · not reported in S2<\/p><p class="hint">Table 2\.<\/p>/);
+assert.equal(studyIssueText({kind:'shared_populations_differ',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_populations:{S1:['intention_to_treat','per_protocol'],S2:['intention_to_treat']}}),'Studies S1 and S2 record the participants they share for Pain from different analysis populations: S1 intention to treat and per protocol; S2 intention to treat.');
+assert.equal(studyIssueText({kind:'shared_population_unstated',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_populations:{S1:['not_reported'],S2:[null]}}),'Studies S1 and S2 do not both state the analysis population of the participants they share for Pain, so their records cannot be matched by population: S1 population not reported; S2 unstated.');
+assert.equal(studyIssueText({kind:'shared_count_exceeds_size',study_id:'S1',shared_study_id:'S2',outcome:'Pain',analysis_population:'per_protocol',shared:45,size:40,other_size:50}),'Study S1 shares 45 subjects with study S2 for Pain (per protocol), more than its own 40.');
+assert.equal(studyIssueText({kind:'shared_counts_disagree',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_population:'["x"]'}),'Studies S1 and S2 give different shared counts or sizes of participants for Pain (population unstated).');
+assert.match(studyTableHtml({...graph, studies: graph.studies.map(s=>({...s, shared_with:s.shared_with.map(l=>({...l, outcomes:l.outcomes.map(o=>({...o, analysis_population:'bogus'}))}))}))}),/<p>Pain, population unstated: 12 shared/);
+assert.equal(studyIssueText({kind:'duplicate_shared_outcome',study_id:'S1',shared_study_id:'S2',outcome:'Pain',analysis_population:'not_applicable'}),'Study S1 records the subjects it shares with study S2 for Pain (population not applicable) more than once.');
+assert.match(studyTableHtml({...graph, studies: graph.studies.map(s=>({...s, shared_with:s.shared_with.map(l=>({...l, outcomes:l.outcomes.map(o=>({...o, analysis_population:'not_applicable'}))}))}))}),/<p>Pain, population not applicable: 12 shared/);
+assert.equal(studyIssueText({kind:'shared_counts_disagree',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_population:'per_protocol'}),'Studies S1 and S2 give different shared counts or sizes of participants for Pain (per protocol).');
 assert.equal(studyIssueText({kind:'shared_count_exceeds_size',study_id:'S1',shared_study_id:'S2',outcome:'Pain',shared:45,size:40,other_size:50}),'Study S1 shares 45 subjects with study S2 for Pain, more than its own 40.');
 ''')

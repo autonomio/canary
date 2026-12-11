@@ -641,7 +641,7 @@ def document():
         'Start a new correction pass from the frozen source and last bound audit','CorrectionContinuationStarted',
         params=[key],body='ContinueCorrections',status=201,mcp=True)
     op('resume_finalization','post','/api/runs/{key}/resume-finalization',
-        'Finish the same question run from a validated audit checkpoint or start audit from preserved research output','RunControl',
+        'Resume from a validated audit checkpoint, package a saved verified result, or start audit from preserved research output','RunControl',
         params=[key],body='ResumeFinalizationRequest',status=202,mcp=True)
     op('rerun','post','/api/runs/{key}/rerun','Repeat saved settings in a new workspace','RunStarted',params=[key],body='Object',status=201,mcp=True)
     for verb in ('pause','unpause'):

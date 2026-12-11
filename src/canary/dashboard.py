@@ -385,7 +385,7 @@ class Supervisor:
                             row.update(runs.register_finish(row['key'], status, row.get('bundle', ''), path=self.registry) or {})
                 elif alive and row.get('status') != 'cancelling':
                     parsed = runs.parse_bundle(row['bundle'])
-                    if parsed.get('status') == 'cancelled':
+                    if parsed.get('status') == 'cancelled' and not row.get('resuming_finalization'):
                         parsed.update(status='cancelling', recorded_status='cancelled')
                     row.update({k:v for k,v in parsed.items() if v not in (None,'?',{})})
                 elif not alive and row.get('status') != runs.FINALIZATION_TIMED_OUT:
@@ -461,6 +461,10 @@ class Supervisor:
             if not row.get('live') and self._can_resume_research_output(row):
                 row.update(can_resume_finalization=True,
                            finalization={'phase': 'research_output', 'round': None, 'audit_round': None})
+            elif not row.get('live') and row.get('status') == 'cancelled':
+                progress = bundle_store.saved_packaging_progress(staged, row['bundle'])
+                if progress:
+                    row.update(can_resume_finalization=True, finalization=progress)
             row['correction'] = self.execution.correction_status(row['key']) if not row.get('cancel_requested_at') else None
         return rows
 
@@ -658,20 +662,7 @@ class Supervisor:
             shape = protocol.premise_audit_schema()
         else:
             model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT
-            prompt = protocol.audit_prompt(question, command, round_index=round_index) + (protocol.LOCAL_TEXT_SCOPE if local else '')
-            if additional:
-                from .source_adapters import GUIDANCE
-                prompt += GUIDANCE.format(sources=', '.join(additional))
-            if manifest.get("study_brief_supplied"):
-                prompt += protocol.STUDY_BRIEF_SCOPE
-            if manifest.get("citation_graph_requested"):
-                prompt += protocol.CITATION_AUDIT_SCOPE
-            if manifest.get("research_state"):
-                prompt += "\nRead research-state.json as supplied, unverified background. Check that inherited findings and reviews were not counted as fresh work; assess the stated continuation contribution.\n"
-            if round_index is not None:
-                prompt += (f'\nPrior findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
-                    'Recheck every current claim and shared scientific record against original sources. '
-                    'Never inspect correction-input.json, correction responses/reasoning or other round files.\n')
+            prompt = protocol.audit_session_prompt(question, command, manifest, round_index=round_index)
             shape = protocol.audit_schema()
         # An invalid correction response goes back to the same session once, with every problem named.
         from .correction_runtime import reviewer
@@ -824,10 +815,17 @@ class Supervisor:
             row = runs.get(key, self.registry)
             if row is None:
                 raise KeyError(key)
-            if not row.get('can_resume_finalization') or key in self.owned or processes.live(row.get('worker')):
+            if key in self.owned or processes.live(row.get('worker')):
                 raise ValueError('Run has no stopped finalization available to resume')
-            staged = row['run_spec_path']
-            finalization.remember_resume(staged, row['finalization'])
+            staged = row.get('run_spec_path')
+            progress = row.get('finalization') if row.get('can_resume_finalization') else None
+            if row.get('status') == 'cancelled':
+                progress = bundle_store.saved_packaging_progress(staged, row['bundle'])
+                if progress:
+                    progress['saved_packaging'] = True
+            if not progress:
+                raise ValueError('Run has no stopped finalization available to resume')
+            finalization.remember_resume(staged, progress)
             if not row.get('execution_closed'):
                 row['execution_closed'] = True
                 runs.upsert(row, self.registry)

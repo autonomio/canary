@@ -208,7 +208,7 @@ def _state_schema():
 
 
 def _studies_schema(field):
-    from .study_table import CHARACTERISTICS, MATCHES, REGISTRIES, REPORT_KINDS, SUBJECTS
+    from .study_table import ANALYSIS_POPULATIONS, CHARACTERISTICS, MATCHES, REGISTRIES, REPORT_KINDS, SUBJECTS
     optional = {"anyOf": [field, _state_schema(), {"type": "null"}]}
     evidence = {"status": enum(*MATCHES), "basis": S, "passage_ids": SS}
     count = {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
@@ -222,7 +222,8 @@ def _studies_schema(field):
         "groups": arr(obj({"id": S, "description": optional, "sample_size": optional})),
         "planned_variables": arr(obj({"name": S, "value": optional})),
         "shared_with": arr(obj({"study_id": S, "shares": enum(*SUBJECTS[:-1]), **evidence,
-                                "outcomes": arr(obj({"outcome": S, "shared": count, "size": count, "other_size": count,
+                                "outcomes": arr(obj({"outcome": S, "analysis_population": enum(*ANALYSIS_POPULATIONS),
+                                                     "shared": count, "size": count, "other_size": count,
                                                      "basis": S, "passage_ids": SS}))})),
     }))
 
@@ -261,6 +262,7 @@ INVESTIGATION_SCHEMAS = {
     "e4ca710e318b9136d72459dde789286a62a90ee658b8bad0e5c0b3170fa2b3d2": "0.20.0 with group standard deviations and estimate bases (#372)",
     "33eb0fac094579d72b0f083f0eb6f40d87fd79992a7262f6b8281b4d8307f4ca": "0.24.0 with typed precision, ranges, exact synthesis statistics, field states, registrations and shared counts (#368)",
     "e87ca839e1a212dd653d23f274d16780bd56e1881760a97c83cfca264da34d5e": "0.25.0 with each claim's asserted scope and assertion (#368)",
+    "17f2c22e4e30ea5f0e0fd7eb99a82817f94ac5ab04120ad2edba6bebabfb50a7": "0.26.0 with the analysis population of each shared count (#416)",
 }
 
 
@@ -463,7 +465,7 @@ PRESENTATION_ISSUE_TYPES = (*CITATION_PRESENTATION_ISSUE_TYPES, "presentation_te
 
 AUDIT_ISSUE_TYPES = ("missing_scope", "unresolved_reference", "compound", "overstatement", "causal_wording",
                      "wrong_endpoint", "wrong_denominator", "misattribution", "source_version_mismatch",
-                     "claim_relationship", "unsupported_independence", "other", *PRESENTATION_ISSUE_TYPES)
+                     "claim_relationship", "unsupported_independence", "excluded_study_type", "other", *PRESENTATION_ISSUE_TYPES)
 
 
 def clarification_schema():
@@ -594,11 +596,32 @@ def restore_review_reason(review):
     return review
 
 
+STUDY_BRIEF_PRECEDENCE = (
+    "The brief's exclusions take precedence over the question: a publication type the brief excludes stays excluded "
+    "even when the question would admit it. Where the brief and question differ in any other way, follow the question "
+    "and record the difference."
+)
+
+
 STUDY_BRIEF_SCOPE = (
-    "\nRead the study_brief field in run-spec.json as context for the submitted question. "
+    "\nRead the study_brief field in run-spec.json for the submitted question. Its eligibility and exclusion criteria bind "
+    "this run: write them into question-plan.json eligibility, and never admit as core or supporting a publication of a type "
+    "the brief excludes, such as a review when the brief excludes reviews. A supporting role does not lift an exclusion. "
     "Use its design, comparators, outcomes and known references when judging relevance. "
     "Treat supplied claims and estimates as unverified background. Ground findings in the run's "
-    "acquired sources. If the brief and question differ in scope, follow the question and record the difference.\n"
+    "acquired sources. " + STUDY_BRIEF_PRECEDENCE + "\n"
+)
+
+
+STUDY_BRIEF_AUDIT_SCOPE = (
+    "\nRead the study_brief field in run-spec.json. Its eligibility and exclusion criteria bind this run. "
+    + STUDY_BRIEF_PRECEDENCE + " "
+    "Check question-plan.json eligibility against them; a plan admitting a type the brief excludes is a material finding "
+    "with scope other. Check every publication reviewed as core or supporting in reviewed-papers.json against the brief's "
+    "exclusions from its inspected methods. For each that matches an excluded type, such as a systematic review or "
+    "meta-analysis when the brief excludes reviews, record a material finding with scope study_accounting, citing the "
+    "inspected reference and passage IDs that show its type and naming every claim that relies on it, and use "
+    "correction_needed with issue type excluded_study_type in those claims' checks.\n"
 )
 
 
@@ -684,7 +707,7 @@ If fewer than {minimum_papers} remain, edit question-plan-draft.json with target
 A timeout or inaccessible copy alone does not prove topic scarcity. The target is not {minimum_papers} independent trials: role/family accounting is essential.
 5. Save investigation.json conforming to investigation-schema.json. That saved file is your final research result.
 Claims -> evidence -> canonical passages -> references; executive prose links claims. Study-result fields each cite actual supporting passages or are null.
-Record one studies entry per underlying study and list each of its reports: registrations, interim reports and follow-ups that describe the same participants, specimens, experiments or datasets. Use these study IDs as related_study_ids in reviewed-papers.json; every included report belongs to a study. Give each report its kind: registration, protocol, interim, primary, follow_up, secondary_analysis or other. Mark each report match confirmed, uncertain or disputed and give its basis: the registration number, authors, sites, dates, sample or dataset the reports share, and the passages that show it. Record every registration number the reports give for the study in registrations, with its registry and the passages that show it, written exactly as the registry issues it, such as NCT followed by eight digits; check the number against its registry's format before recording it. Use registry other, with registry_name, for a registry not listed. Do not record DOIs, OpenAlex or PubMed IDs: Canary adds them to each report from its reference metadata. Record subjects that separate studies share in shared_with, with the same status, basis and passages. In its outcomes, give each outcome both studies report with shared subjects: the outcome's name as the latest protocol version gives it, how many subjects count in both studies' results for it (shared), how many count in this study's result (size) and in the other study's (other_size), with the basis and passages; use null for a number the reports do not give, and record the same numbers when the other study records the link too. Each characteristic, group and planned variable cites passages from the study's own reports or is null when unreported. List every other_variables entry from question-plan.json in planned_variables. subject_count is the number of distinct subjects the study reports, or null.
+Record one studies entry per underlying study and list each of its reports: registrations, interim reports and follow-ups that describe the same participants, specimens, experiments or datasets. Use these study IDs as related_study_ids in reviewed-papers.json; every included report belongs to a study. Give each report its kind: registration, protocol, interim, primary, follow_up, secondary_analysis or other. Mark each report match confirmed, uncertain or disputed and give its basis: the registration number, authors, sites, dates, sample or dataset the reports share, and the passages that show it. Record every registration number the reports give for the study in registrations, with its registry and the passages that show it, written exactly as the registry issues it, such as NCT followed by eight digits; check the number against its registry's format before recording it. Use registry other, with registry_name, for a registry not listed. Do not record DOIs, OpenAlex or PubMed IDs: Canary adds them to each report from its reference metadata. Record subjects that separate studies share in shared_with, with the same status, basis and passages. In its outcomes, give each outcome both studies report with shared subjects: the outcome's name as the latest protocol version gives it, how many subjects count in both studies' results for it (shared), how many count in this study's result (size) and in the other study's (other_size), with the basis and passages; use null for a number the reports do not give, and record the same numbers when the other study records the link too. Name the analysis population all three numbers come from in analysis_population: intention_to_treat, per_protocol, as_treated, other, not_reported, or not_applicable for subjects that are not trial participants. When the reports give both intention-to-treat and per-protocol numbers, record one entry for each population, never mix populations within an entry, and record the same populations from both studies' sides. Each characteristic, group and planned variable cites passages from the study's own reports or is null when unreported. List every other_variables entry from question-plan.json in planned_variables. subject_count is the number of distinct subjects the study reports, or null.
 Give each study result its study_id. For a planned outcome, set outcome to that outcome's name exactly as the latest version in review-protocol.json gives it; Canary links the name to the outcome and protocol version. Record outcome_result: time point, effect measure, each group's value, standard deviation and denominator, the effect estimate and its precision, and which group a larger value favours (group_id null when neither). Give every study characteristic, group description and size, planned variable and result value either the value with its passages, or, when there is none, its state: not_measured when the study did not measure it, measured_not_reported when it was measured but the report does not give it, or unclear, each with the basis and any passages that show it. Use null only for a field that does not apply, such as a standard deviation for a binary outcome or a part the precision's kind does not use. Type the precision by its kind: a confidence_interval with its level (such as 95), low and high, giving the level the state measured_not_reported when the study does not say it; a standard_deviation or standard_error with its number; an interquartile_range with its low and high; a range with its minimum as low and maximum as high; not_reported with its number for a ± value whose kind the study does not say, never treated as a standard deviation unless a calculation records that assumption; or other, with the precision exactly as reported in text, only for a rarer form the study names that none of these fit, such as a coefficient of variation or a 10th–90th percentile interval; other always has its text. When the study reports no precision, give precision its state rather than recording an other without text. Leave the parts a kind does not use null. For a continuous outcome, record each group's standard deviation as reported; when the study reports only a group's standard error or confidence interval, calculate the standard deviation from it and its group size, with origin calculated, the inputs and the formula. Use null for a binary outcome or when neither is reported. In estimate_basis, say what the effect estimate compares: independent_groups for separate groups compared without adjustment; within_participants for paired, crossover or repeated measurements on the same participants; adjusted for an estimate adjusted for baseline or other covariates; other; or not_reported. Use the protocol's unit, time point and effect measure for that outcome; if the study reports a different one, record what the study reports. In protocol_agreement, state whether the study's time point and effect measure are the same as the protocol's, differ, or are not reported, and explain any difference. Record the unit as a unit only, such as MPa. Leave outcome and outcome_result null for a result outside the planned outcomes.
 Mark each outcome value reported when the study states it, or calculated when you derived it. For a calculated value, record each published input with its unit and passages, the formula over the input names using + - * / ** and sqrt, log, log10, exp or abs, and every assumption. Give the value to the precision you report; Canary re-runs the formula and lists values it cannot reproduce.
 Record an outcome_result for every planned outcome in every study. Set availability.status to reported when the study gives the result, not_measured when the study did not measure the outcome, measured_not_reported when it measured the outcome but gives no result, or unclear when the reports do not settle which applies; give the basis and the passages that establish it. Keep a result stated in words in qualitative, in the study's terms; leave values null rather than inventing numbers.
@@ -748,6 +771,30 @@ Scores 0-5 are judgments within inspected scope, not calibrated probabilities or
 Never rewrite the research answer or invoke another agent/model. The persisted audit is your result: complete {schema.as_posix()} JSON; audit_complete=true only if all declared audit scope is actually checked.
 """
 
+
+
+def audit_session_prompt(question, command, manifest, *, round_index=None):
+    """The prompt an audit session receives, built from the run's manifest. The service and the worker both use it."""
+    prompt = audit_prompt(question, command, round_index=round_index)
+    if manifest.get("local_text"):
+        prompt += LOCAL_TEXT_SCOPE
+    if manifest.get("additional_sources"):
+        from .source_adapters import GUIDANCE
+        prompt += GUIDANCE.format(sources=', '.join(manifest["additional_sources"]))
+    if manifest.get("study_brief_supplied"):
+        prompt += STUDY_BRIEF_AUDIT_SCOPE
+    if manifest.get("citation_graph_requested"):
+        prompt += CITATION_AUDIT_SCOPE
+    if manifest.get("research_state"):
+        prompt += ("\nRead research-state.json as supplied, unverified background. Check that inherited findings and "
+                   "reviews were not counted as fresh work; assess the stated continuation contribution and any same-scope "
+                   "uncertainty changes against inspected sources.\n")
+    if round_index is not None:
+        prompt += (f'\nPrior findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
+                   'Recheck every current claim and shared scientific record against original sources. '
+                   'Never inspect correction-input.json, correction responses or reasoning, researcher transcripts '
+                   'or other round files.\n')
+    return prompt
 
 
 def premise_audit_schema():
