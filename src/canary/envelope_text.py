@@ -61,11 +61,14 @@ def places(statement: str, value: str, after: str = '') -> list[re.Match]:
 
 
 def _stated(statement: str, value: str | None, after: str = '') -> Record | None:
-    """The number `value` where the statement writes it: with its span when written once, without when written more
-    than once, or None when not written."""
+    """The number `value` where the statement writes it, outside the doses, durations and ages it writes: with its span
+    when written once, without when written more than once, or None when not written."""
     if value is None or decimal(value) is None:
         return None
-    found = places(statement, value, after)
+    taken = [(n['span']['start'], n['span']['end']) for row in quantities(statement, spans=True)
+             for n in (row.get('value'), row.get('low'), row.get('high')) if isinstance(n, dict) and 'span' in n]
+    found = [m for m in places(statement, value, after)
+             if not any(start <= m.start(1) and m.end(1) <= end for start, end in taken)]
     if not found:
         return None
     if len(found) == 1:
@@ -212,7 +215,8 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
             elif form == 'mean':
                 row = {'kind': kind, 'statistic': 'mean', 'value': number(1), 'unit': unit}
             elif form == 'notation':
-                whole = Fraction(match.group(1)) * 10 ** int(match.group(2))
+                mantissa = decimal(match.group(1))
+                whole = Fraction(mantissa) * 10 ** int(match.group(2)) if mantissa is not None else Fraction(1, 2)
                 if whole.denominator != 1:
                     continue
                 written = {'decimal': str(whole.numerator)}

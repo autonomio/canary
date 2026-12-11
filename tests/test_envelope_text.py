@@ -164,3 +164,10 @@ def test_a_week_number_is_a_time_point_not_a_duration_and_a_dose_names_no_guesse
     assert envelope_text.quantities('measured at week 12', spans=True) == []
     [dose] = envelope_text.quantities('Patients received 900 mg daily', spans=True)
     assert 'subject' not in dose
+
+
+def test_a_group_number_is_not_read_from_a_dose_duration_or_age_and_a_grouped_mantissa_is_read():
+    assert envelope_text._stated('After 12 weeks, the mean was higher with A.', '12') is None
+    assert envelope_text._stated('After 12 weeks, the mean was 12 with A.', '12')['span']['start'] == 29
+    [dose] = envelope_text.quantities('B. lactis 1,000 x 10^6 CFU daily', spans=True)
+    assert dose['value']['decimal'] == '1000000000'
