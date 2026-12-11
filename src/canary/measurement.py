@@ -143,11 +143,11 @@ def passage_texts(workspace: Path, view: Record | None = None, unreadable: list[
             found[row['id']] = {'id': row['id'], 'reference_id': row.get('reference_id'), 'page': row.get('page'),
                                 'text': row['text']}
     for path in sorted(Path(workspace, 'passages').glob('*.jsonl')):
-        for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
-            if not line.strip():
+        for number, raw in enumerate(path.read_bytes().splitlines(), 1):
+            if not raw.strip():
                 continue
             try:
-                row = json.loads(line)
+                row = json.loads(raw.decode('utf-8'))
             except ValueError:
                 row = None
             if not isinstance(row, dict) or not isinstance(row.get('id'), str) or not isinstance(row.get('text'), str):
@@ -335,6 +335,14 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
                              and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']], True)
         if found is not None:
             held[subject.removeprefix('measurement:')] = found
+    anchored = {r['id']: r['anchor'] is not None for r in joined['rows']}
+    for row_id, row in list(held.items()):
+        body = row['decision']['measurement']
+        none = (body['role'] == 'no_envelope_value', body['scope'] == 'no_envelope_value')
+        if row_id in anchored and (any(none) if anchored[row_id] else not all(none)):
+            unreadable.append({'entry_id': row['id'], 'subject_id': 'measurement:' + row_id,
+                               'problem': 'The score says the row has an envelope value when it has none, or none when it has one.'})
+            del held[row_id]
     scored = {row_id: row['decision']['measurement'] for row_id, row in held.items()}
     scorers = {row_id: row['decision']['decided_by'] or row['decision']['proposed_by'] for row_id, row in held.items()}
     for row in joined['rows']:

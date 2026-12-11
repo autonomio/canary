@@ -16,11 +16,13 @@ def _person(args: Namespace) -> dict:
     return {'kind': 'person', 'name': args.by, 'role': args.role, 'identity': 'self_declared'}
 
 
-def _post(request: Request, root: str, decision: dict) -> dict:
-    latest = request('GET', root + '/review-decisions')['last_entry']
+def _post(request: Request, root: str, decision: dict, replaces: str | None = None,
+          latest: str | None = None) -> dict:
+    latest = latest or request('GET', root + '/review-decisions')['last_entry']
     return request('POST', root + '/review-decisions', json={'request_id': 'cli-' + secrets.token_hex(12),
                                                              'expected_last_entry': latest, 'interface': 'cli',
-                                                             'decision': decision})
+                                                             'decision': decision,
+                                                             **({'replaces': replaces} if replaces else {})})
 
 
 def _decision(subject: str, judgement: str, reason: str, evidence: list[str], person: dict, body: dict) -> dict:
@@ -56,11 +58,14 @@ def run(args: Namespace, request: Request) -> dict:
         if not args.value or not args.scope or not args.number_role:
             raise ValueError('Score the number with --value, --number-role and --scope')
         row = rows[args.score]
+        if (row['anchor'] is None) != (args.number_role == 'no_envelope_value' and args.scope == 'no_envelope_value'):
+            raise ValueError(f'{args.score} has {"no" if row["anchor"] is None else "an"} envelope value; score its role '
+                             'and scope as no_envelope_value exactly when it has none')
         body = {'edition_sha256': found['scored_edition']['sha256'], 'value': args.value, 'role': args.number_role,
                 'scope': args.scope, 'invented': args.invented}
         evidence = args.evidence or [p['id'] for p in row['passages']] or ['The source papers']
         return _post(request, root, _decision(
             'measurement:' + args.score, f'value {args.value}, role {args.number_role}, scope {args.scope}'
             + (', invented' if args.invented else ''), args.reason or 'Scored against the source passages.',
-            evidence, _person(args), body))
+            evidence, _person(args), body), row.get('score_entry'), found.get('last_entry'))
     return found

@@ -409,3 +409,43 @@ def test_a_year_after_a_single_letter_or_before_units_or_trials_is_not_a_publica
     from canary.measurement import name_number, numbers
     for statement in ('Vitamin D 2000 units daily.', 'Since 2010 trials grew.'):
         assert [name_number(statement, n['start'], n['end']) for n in numbers(statement)] == [None]
+
+
+def test_a_passage_line_that_is_not_utf8_is_listed_and_the_rest_are_read(workspace):
+    with (workspace / 'passages' / 'W1.jsonl').open('ab') as handle:
+        handle.write(b'{"id": "W1-p0003", "text": "\xff"}\n')
+    unreadable = []
+    assert set(measurement.passage_texts(workspace, unreadable=unreadable)) == {'W1-p0001', 'W1-p0002'}
+    assert unreadable == [{'file': 'W1.jsonl', 'line': 3}]
+
+
+def test_a_score_that_contradicts_whether_its_row_is_anchored_is_listed_not_counted(workspace):
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
+               {'id': 'e2', 'replaces': None,
+                'decision': decision('measurement:C1/1.04/1', score(role='no_envelope_value', scope='no_envelope_value'))},
+               {'id': 'e3', 'replaces': None, 'decision': decision('measurement:C1/446/1', score())}]
+    read = measurement.read({'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}, workspace, entries)
+    assert [u['entry_id'] for u in read['unreadable_decisions']] == ['e2', 'e3']
+    assert all(r['score'] is None for r in read['rows'])
+
+
+def test_the_cli_refuses_a_contradicting_score_and_replaces_the_earlier_one():
+    from argparse import Namespace
+
+    from canary import measurement_cli
+    sent = []
+    found = {'state': 'started', 'last_entry': 'h7', 'scored_edition': {'number': 1, 'sha256': SHA},
+             'rows': [{'id': 'C1/1.04/1', 'anchor': {'path': '/x'}, 'passages': [], 'score_entry': 'e2'}]}
+
+    def request(method, path, json=None):
+        if method == 'POST':
+            sent.append(json)
+            return {'last_entry': 'h8'}
+        return found
+    args = Namespace(key='k', setup=None, seed=None, score='C1/1.04/1', value='right', number_role='right', scope='fine',
+                     invented=False, evidence=None, reason=None, by='A. Reviewer', role='scorer')
+    measurement_cli.run(args, request)
+    assert sent[0]['replaces'] == 'e2' and sent[0]['expected_last_entry'] == 'h7'
+    with pytest.raises(ValueError, match='envelope value'):
+        measurement_cli.run(Namespace(**{**vars(args), 'number_role': 'no_envelope_value', 'scope': 'no_envelope_value'}),
+                            request)
