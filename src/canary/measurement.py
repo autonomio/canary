@@ -16,7 +16,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .claim_envelopes import _in_notation, _numbers
+from .claim_envelopes import _in_notation, _stated_parts
+from .envelope_text import FIELD, TEXT
 
 Record = dict[str, Any]
 Export = Record | Callable[[], Record] | None
@@ -30,6 +31,13 @@ VERDICTS = ('pass', 'fail', 'not_covered')
 SAMPLE = Fraction(1, 10)
 MARGIN = Fraction(1, 100)
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
+NAMES = [
+    ('publication year', re.compile(r"(?:et al\.(?:['\u2019]s)?|[A-Z\u00c0-\u024f][\w\u00c0-\u024f-]*)\s+$"),
+     re.compile(r'(19|20)[0-9]{2}$'), re.compile(r'\s*(%|(?:mg|g|kg|ml|mL|CFU|IU|days?|weeks?|months?|years?|patients|participants|children|people)\b)')),
+    ('isotope label', re.compile(r'\b(?:carbon|nitrogen|oxygen|hydrogen|C|N|O|H)-$', re.IGNORECASE), None, None),
+    ('strain or product code', re.compile(r'[A-Za-z]$'), None, None),
+    ('table or figure label', re.compile(r'\b(?:Table|Figure|Fig\.)\s+$'), None, None),
+]
 
 
 def schema() -> Record:
@@ -86,18 +94,31 @@ def numbers(statement: str) -> list[Record]:
     return found
 
 
-def _anchor(envelope: Record | None, start: int, end: int) -> Record | None:
-    """The envelope value whose span covers the number, with its role."""
+def name_number(statement: str, start: int, end: int) -> str | None:
+    """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
+    from 1900 to 2099 after an author's name or "et al.", not followed by a unit or %; a number after an element and
+    a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or Figure."""
+    before, written, after = statement[:start], statement[start:end], statement[end:]
+    for reason, preceding, shape, following in NAMES:
+        if preceding.search(before) and (shape is None or shape.fullmatch(written)) \
+                and (following is None or not following.match(after)):
+            return reason
+    return None
+
+
+def _anchor(envelope: Record | None, start: int, end: int, origins: Record | None = None) -> Record | None:
+    """The envelope value whose span covers the number, with its role and where the builder took it from."""
     if not envelope:
         return None
     assertion = envelope.get('assertion') or {}
-    for path, found in _numbers(assertion, '/assertion'):
+    for path, found in _stated_parts(envelope):
         span = found.get('span')
         if isinstance(span, dict) and span['start'] <= start and end <= span['end']:
             value = assertion.get('value') if isinstance(assertion.get('value'), dict) else {}
             precision = assertion.get('uncertainty') if isinstance(assertion.get('uncertainty'), dict) else {}
             return {'path': path, 'decimal': found['decimal'], 'span': span, 'relation': assertion.get('relation'),
-                    'value_type': value.get('type'), 'uncertainty_kind': precision.get('kind')}
+                    'value_type': value.get('type'), 'uncertainty_kind': precision.get('kind'),
+                    'origin': (origins or {}).get(path)}
     return None
 
 
@@ -158,7 +179,7 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
             unmatched.append(dict(verdict, reason='The contribution names no such claim.'))
             continue
         verdicts[(claim, verdict['number'], verdict['occurrence'])] = verdict
-    rows, shared = [], []
+    rows, shared, dropped = [], [], []
     for claim in envelopes.get('claims', []):
         if claim.get('claim_occurrence') is not None:
             shared.append({'claim_id': claim['claim_id'], 'claim_occurrence': claim['claim_occurrence'],
@@ -166,10 +187,17 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
             continue
         statement = claim.get('statement') if isinstance(claim.get('statement'), str) else ''
         for number in numbers(statement):
-            anchor = _anchor(claim.get('envelope'), number['start'], number['end'])
+            verdict = verdicts.pop((claim['claim_id'], number['text'], number['occurrence']), None)
+            reason = name_number(statement, number['start'], number['end'])
+            if reason is not None:
+                dropped.append({'id': f"{claim['claim_id']}/{number['text']}/{number['occurrence']}",
+                                'claim_id': claim['claim_id'], 'number': number, 'reason': reason,
+                                'context': statement[max(0, number['start'] - 30):number['end'] + 15],
+                                'values': verdict['verdict'] if verdict else None})
+                continue
+            anchor = _anchor(claim.get('envelope'), number['start'], number['end'], claim.get('origins'))
             envelope = claim.get('envelope') or {}
             scope = envelope.get('scope') if isinstance(envelope.get('scope'), dict) else {}
-            verdict = verdicts.pop((claim['claim_id'], number['text'], number['occurrence']), None)
             row = {'id': f"{claim['claim_id']}/{number['text']}/{number['occurrence']}", 'claim_id': claim['claim_id'],
                    'statement': statement, 'number': number, 'anchor': anchor,
                    'scope': {'observed': scope.get('observed'), 'asserted': scope.get('asserted')} if anchor else None,
@@ -177,7 +205,7 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
             row['disagree'] = (anchor is not None) != (row['values'] == 'pass')
             rows.append(row)
     unmatched.extend(dict(v, reason='The claim writes no such number.') for v in verdicts.values())
-    return {'rows': rows, 'unmatched_verdicts': unmatched, 'claims_sharing_id': shared}
+    return {'rows': rows, 'unmatched_verdicts': unmatched, 'claims_sharing_id': shared, 'dropped': dropped}
 
 
 def sample(rows: list[Record], seed: int) -> list[str]:
@@ -232,7 +260,9 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
               'no_scope_strengthened': not strengthened, 'anchors_cover_values': anchored >= covered}
     outcome = ('edition_changed' if not current else 'incomplete' if unscored else
                'pass' if all(checks.values()) else 'fail')
-    return {'outcome': outcome, 'checks': checks, 'numbers': total, 'anchored': anchored, 'values_covered': covered,
+    origins = {origin: sum(1 for r in rows if (r['anchor'] or {}).get('origin') == origin) for origin in (FIELD, TEXT)}
+    return {'outcome': outcome, 'checks': checks, 'numbers': total, 'anchored': anchored, 'anchored_by_origin': origins,
+            'values_covered': covered,
             'envelope_errors': _rate(envelope_errors, total), 'values_errors': _rate(values_errors, total),
             'margin': str(MARGIN * total), 'agreeing_weight': str(weight), 'unscored': unscored,
             'confirmed_envelope_errors': confirmed, 'invented': invented, 'strengthened': strengthened}
@@ -265,5 +295,5 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
     return {'state': 'started', 'setup_entry': setup_row['id'], 'seed': setup['seed'],
             'scored_edition': {'number': setup['edition_number'], 'sha256': setup['edition_sha256']}, 'edition': edition,
             'rows': joined['rows'], 'unmatched_verdicts': joined['unmatched_verdicts'],
-            'claims_sharing_id': joined['claims_sharing_id'], 'sample': drawn,
+            'claims_sharing_id': joined['claims_sharing_id'], 'dropped': joined['dropped'], 'sample': drawn,
             'result': result(joined['rows'], scored, drawn, setup, edition)}

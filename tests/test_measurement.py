@@ -246,3 +246,32 @@ assert.match(measurementHtml(),/<form class="measure-setup">/);
 S.measurement.k={error:'Claim envelopes are built from a finished research bundle'};
 assert.match(measurementHtml(),/Measurement · <span class="muted">Claim envelopes are built/);
 ''')
+
+
+def test_numbers_that_name_something_are_dropped_by_a_stated_rule():
+    from canary.measurement import name_number, numbers
+    statement = ("In Üstündağ et al.'s 2017 trial and Wang 2024's arms, B. lactis B94 with carbon-14 breath tests (Table 3) "
+                 'gave 2017 mg in 2016 patients, 92.1% in 2019, and a 2020% rise.')
+    found = {(n['text'], n['occurrence']): name_number(statement, n['start'], n['end']) for n in numbers(statement)}
+    assert found == {('2017', 1): 'publication year', ('2024', 1): 'publication year', ('94', 1): 'strain or product code',
+                     ('14', 1): 'isotope label', ('3', 1): 'table or figure label', ('2017', 2): None, ('2016', 1): None,
+                     ('92.1', 1): None, ('2019', 1): None, ('2020', 1): None}
+
+
+def test_dropped_numbers_are_listed_with_their_reason_and_anchors_are_counted_by_origin(tmp_path):
+    from canary import measurement
+    statement = 'Wang 2024 gave 18/20 versus 19/20 at week 6.'
+    envelope = {'assertion': {'value': {'type': 'group_comparison', 'outcome_kind': 'binary', 'groups': [
+        {'role': 'intervention', 'events': {'decimal': '18', 'span': {'start': 15, 'end': 17, 'text': '18'}}}]}},
+        'scope': {'asserted': {'quantities': [{'kind': 'duration', 'unit': 'weeks', 'value': {
+            'decimal': '6', 'span': {'start': 42, 'end': 43, 'text': '6'}}}]}}}
+    origins = {'/assertion/value/groups/0/events': 'text_checked', '/scope/asserted/quantities/0/value': 'result_field'}
+    joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': envelope, 'origins': origins}]},
+                              tmp_path, None)
+    assert joined['dropped'] == [{'id': 'C1/2024/1', 'claim_id': 'C1', 'number': measurement.numbers(statement)[0],
+                                  'reason': 'publication year', 'context': 'Wang 2024 gave 18/20 ver', 'values': None}]
+    anchors = {r['id']: r['anchor'] for r in joined['rows']}
+    assert anchors['C1/18/1']['origin'] == 'text_checked' and anchors['C1/6/1']['path'] == '/scope/asserted/quantities/0/value'
+    setup = {'edition_sha256': 'a' * 64}
+    found = measurement.result(joined['rows'], {}, measurement.sample(joined['rows'], 1), setup, {'sha256': 'a' * 64})
+    assert found['anchored'] == 2 and found['anchored_by_origin'] == {'result_field': 1, 'text_checked': 1}
