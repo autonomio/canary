@@ -219,9 +219,11 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
                 row = {'kind': kind, 'statistic': 'mean', 'value': number(1), 'unit': unit}
             elif form == 'notation':
                 mantissa = decimal(match.group(1))
+                if mantissa is None:
+                    continue
                 power = next(i for i in (2, 3, 4) if match.group(i) is not None)
                 exponent = int(match.group(power).translate(SUPERSCRIPT).replace('−', '-'))
-                whole = Fraction(mantissa) * Fraction(10) ** exponent if mantissa is not None else Fraction(1, 2)
+                whole = Fraction(mantissa) * Fraction(10) ** exponent
                 if whole.denominator != 1:
                     continue
                 written = {'decimal': str(whole.numerator)}

@@ -1080,3 +1080,10 @@ def test_a_stored_set_that_is_not_json_or_names_no_builder_is_refused_and_import
     contribution_editions.checked(incoming, 1, 'h9', {'builder_sha256': 'c' * 64})
     review_history._merge_envelopes(stored, incoming, [1])
     assert contribution_editions.last_check(stored, 1) == {'number': 1, 'last_entry': 'h9', 'builder_sha256': 'c' * 64}
+    older, newer = database(), database()
+    for db in (older, newer):
+        contribution_editions.keep_envelopes(db, 1, 'h1', {'builder_sha256': 'b' * 64}, good)
+    contribution_editions.checked(older, 1, 'h2', {'builder_sha256': 'd' * 64})
+    contribution_editions.checked(newer, 1, 'h9', {'builder_sha256': 'c' * 64})
+    review_history._merge_envelopes(newer, older, [1])
+    assert contribution_editions.last_check(newer, 1)['last_entry'] == 'h9'

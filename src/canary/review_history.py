@@ -230,7 +230,7 @@ def _merge_envelopes(stored: sqlite3.Connection, incoming: sqlite3.Connection, n
         raise ReviewStorageError(str(error)) from error
     for found in taken:
         contribution_editions.keep_envelopes(stored, found['number'], found['last_entry'], found['builder'], found['body'])
-    contribution_editions.take_checks(stored, incoming)
+    contribution_editions.take_checks(stored, incoming, [found['number'] for found in taken])
 
 
 def _import_history(root: Path, target: Path, bundle_id: str, checksum: str | None) -> None:

@@ -534,5 +534,7 @@ def test_the_source_version_reads_either_quote_and_an_unreadable_version_matches
     monkeypatch.setattr(contribution_editions, '__file__', str(source / 'contribution_editions.py'))
     (tmp_path / 'pyproject.toml').write_text("[project]\nname = 'canary'\nversion = '1.2.3'\n")
     assert contribution_editions.source_version() == '1.2.3'
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname = "canary"\nversion = "0.9.0"  # bumped\n')
+    assert contribution_editions.source_version() == '0.9.0'
     (tmp_path / 'pyproject.toml').write_text('[project]\nname = "canary"\nversion = {attr = "x"}\n')
     assert contribution_editions.source_version() == ''

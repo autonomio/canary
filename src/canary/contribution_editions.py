@@ -3,6 +3,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 from typing import Any
 
@@ -96,7 +97,7 @@ def source_version() -> str | None:
     if table is None:
         return None
     fields = dict((key, first or second) for key, first, second in
-                  re.findall(r'''^(name|version)\s*=\s*(?:"([^"]*)"|'([^']*)')\s*$''', table.group(1), re.M))
+                  re.findall(r'''^(name|version)\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$''', table.group(1), re.M))
     if fields.get('name') != 'canary':
         return None
     return fields.get('version', '')
@@ -152,16 +153,20 @@ def last_check(db: sqlite3.Connection, number: int) -> Record | None:
     return {'number': row[0], 'last_entry': row[1], 'builder_sha256': row[2]} if row else None
 
 
-def take_checks(db: sqlite3.Connection, incoming: sqlite3.Connection) -> None:
-    """Add the imported rebuild checks the service's copy lacks, in their order, for the editions it holds sets for."""
-    if not _has(incoming, CHECKS):
+def take_checks(db: sqlite3.Connection, incoming: sqlite3.Connection, numbers: list[int]) -> None:
+    """Add the imported rebuild checks of the editions whose envelope sets were just taken from the import, in the
+    import's order after the check that stored each set. An edition the service already held a set for keeps its own
+    checks, so an older copy never replaces the latest one."""
+    if not numbers or not _has(incoming, CHECKS):
         return
     _create_envelope_tables(db)
-    held = {tuple(row) for row in db.execute(f'SELECT number, last_entry, builder_sha256 FROM {CHECKS}')}
-    sets = {row[0] for row in db.execute(f'SELECT number FROM {ENVELOPES}')}
-    for row in incoming.execute(f'SELECT number, last_entry, builder_sha256 FROM {CHECKS} ORDER BY id'):
-        if tuple(row) not in held and row[0] in sets:
-            db.execute(f'INSERT INTO {CHECKS}(number, last_entry, builder_sha256) VALUES (?, ?, ?)', tuple(row))
+    for number in numbers:
+        rows = incoming.execute(f'SELECT last_entry, builder_sha256 FROM {CHECKS} WHERE number=? ORDER BY id',
+                                (number,)).fetchall()
+        for last_entry, builder_sha256 in rows[1:]:
+            if isinstance(builder_sha256, str) and re.fullmatch('[0-9a-f]{64}', builder_sha256):
+                db.execute(f'INSERT INTO {CHECKS}(number, last_entry, builder_sha256) VALUES (?, ?, ?)',
+                           (number, last_entry, builder_sha256))
 
 
 def envelope_bytes(found: Record) -> bytes:
