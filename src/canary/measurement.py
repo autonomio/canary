@@ -109,25 +109,62 @@ def numbers(statement: str) -> list[Record]:
     return found
 
 
+UNDECOMPOSED = str.maketrans({'Ø': 'O', 'ø': 'o', 'Ł': 'L', 'ł': 'l', 'Đ': 'D', 'đ': 'd', 'ß': 'ss', 'Æ': 'AE',
+                              'æ': 'ae', 'Œ': 'OE', 'œ': 'oe', 'Þ': 'Th', 'þ': 'th', 'ı': 'i'})
+
+
 def _folded(name: str) -> str:
-    return ''.join(c for c in unicodedata.normalize('NFKD', name) if not unicodedata.combining(c)).casefold()
+    """A name without accents or case, so Üstündağ, Ustundag and Østergaard, Ostergaard compare equal."""
+    return ''.join(c for c in unicodedata.normalize('NFKD', name.translate(UNDECOMPOSED))
+                   if not unicodedata.combining(c)).casefold()
+
+
+SUFFIXES = ('jr', 'jr.', 'sr', 'sr.', 'ii', 'iii', 'iv')
+INITIALS = re.compile(r'(?:[A-Z]\.?-?){1,3}')
+
+
+def surnames(author: str) -> set[str]:
+    """The folded words an author's surname may be cited by: every word before the comma of "Surname, Given", as in
+    "van Beethoven, L.", or else the last word that is neither a suffix such as Jr. nor initials, as in "John Smith Jr."
+    or "Wang XY", and the first word when it is not initials, since a name may be written surname first, as in
+    "Zhang Wei"."""
+    if ',' in author:
+        return {_folded(word) for word in author.split(',')[0].split()}
+    words = [w for w in author.split() if w.casefold() not in SUFFIXES]
+    while len(words) > 1 and INITIALS.fullmatch(words[-1]):
+        words.pop()
+    if not words:
+        return set()
+    found = {_folded(words[-1])}
+    if len(words) > 1 and not INITIALS.fullmatch(words[0]):
+        found.add(_folded(words[0]))
+    return found
 
 
 def cited_works(view: Record | None) -> frozenset[tuple[str, int]]:
-    """Each reference of the run as its first author's surname, folded, and its publication year."""
-    answer = (view or {}).get('answer') if isinstance((view or {}).get('answer'), dict) else {}
+    """Each reference of the run as a word its first author's surname may be cited by, folded, and its publication
+    year. A reference without a first author's name or a whole-number year gives none."""
+    answer = view.get('answer') if isinstance(view, dict) and isinstance(view.get('answer'), dict) else {}
+    references = answer.get('references')
     found = set()
-    for reference in answer.get('references') or []:
+    for reference in references if isinstance(references, list) else []:
         paper = reference.get('paper') if isinstance(reference, dict) else None
         authors = paper.get('authors') if isinstance(paper, dict) else None
+        year = paper.get('year') if isinstance(paper, dict) else None
         if not isinstance(authors, list) or not authors or not isinstance(authors[0], str) \
-                or not isinstance(paper.get('year'), int):
+                or not isinstance(year, int) or isinstance(year, bool):
             continue
-        family = authors[0].split(',')[0] if ',' in authors[0] else authors[0]
-        words = family.split()
-        if words:
-            found.add((_folded(words[0] if ',' in authors[0] else words[-1]), paper['year']))
+        found.update((name, year) for name in surnames(authors[0]))
     return frozenset(found)
+
+
+def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, int]]) -> bool:
+    """Whether the year `written` is cited: after "et al.", with a possessive, inside brackets that close after it, or
+    after a word the first author of one of the run's references published that year is cited by."""
+    if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after)):
+        return True
+    name = NAME_BEFORE.search(before)
+    return name is not None and (_folded(name.group(1)), int(written)) in works
 
 
 NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*)\s+$")
@@ -136,8 +173,9 @@ NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*)\s+$")
 def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str, int]] = frozenset()) -> str | None:
     """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
     from 1900 to 2099 after "et al.", after a capitalised name with a possessive, as in "Wang 2024's trial", after
-    a capitalised name inside brackets that close after the year, as in "(Wang 2024)", or after the surname of the
-    first author of one of the run's references published that year, as in "Shafaghi 2016 in Iranian patients"; never
+    a capitalised name inside brackets that close after the year, as in "(Wang 2024)", or after a word the first
+    author of one of the run's references published that year is cited by (see `surnames`), as in "Shafaghi 2016 in
+    Iranian patients"; never
     one followed by a unit or %; a number after an
     element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
     Figure."""
@@ -145,10 +183,7 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     for reason, preceding, shape, following in NAMES:
         if preceding.search(before) and (shape is None or shape.fullmatch(written)) \
                 and (following is None or not following.match(after)):
-            name = NAME_BEFORE.search(before)
-            cited = ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after)) \
-                or (name is not None and (_folded(name.group(1)), int(written)) in works)
-            if reason == 'publication year' and not cited:
+            if reason == 'publication year' and not _cited(before, written, after, works):
                 continue
             return reason
     return None
@@ -175,8 +210,9 @@ def passage_texts(workspace: Path, view: Record | None = None, unreadable: list[
     then those in the workspace's passage files. A passage line that is not a passage with an ID and text is listed in
     `unreadable` by file and line."""
     found = {}
-    answer = (view or {}).get('answer') if isinstance((view or {}).get('answer'), dict) else {}
-    for row in answer.get('passages') or []:
+    answer = view.get('answer') if isinstance(view, dict) and isinstance(view.get('answer'), dict) else {}
+    passages = answer.get('passages')
+    for row in passages if isinstance(passages, list) else []:
         if isinstance(row, dict) and isinstance(row.get('id'), str) and isinstance(row.get('text'), str):
             found[row['id']] = {'id': row['id'], 'reference_id': row.get('reference_id'), 'page': row.get('page'),
                                 'text': row['text']}

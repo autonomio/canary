@@ -525,7 +525,7 @@ def test_a_year_after_the_first_author_of_one_of_the_runs_references_is_a_public
                                       {'paper': {'authors': ['Shafaghi, Afshin'], 'year': 2016}},
                                       {'paper': {'authors': [], 'year': 2020}}, {'paper': None}]}}
     works = measurement.cited_works(view)
-    assert works == {('ustundag', 2017), ('shafaghi', 2016)}
+    assert works == {('gonca', 2017), ('ustundag', 2017), ('shafaghi', 2016)}
     statement = 'Three reports—Ustundag 2017 in Turkish children, Shafaghi 2016 in Iranian patients, Placebo 2016 overall.'
     reasons = [measurement.name_number(statement, n['start'], n['end'], works) for n in measurement.numbers(statement)]
     assert reasons == ['publication year', 'publication year', None]
@@ -533,3 +533,29 @@ def test_a_year_after_the_first_author_of_one_of_the_runs_references_is_a_public
                               tmp_path, None, None, view)
     assert [d['id'] for d in joined['dropped']] == ['C1/2017/1', 'C1/2016/1'] and [r['id'] for r in joined['rows']] == ['C1/2016/2']
     assert measurement.name_number('Shafaghi 2016 in Iran', 9, 13) is None
+
+
+def test_every_kind_of_dropped_number_is_read_with_references_and_surnames_are_keyed_as_cited(tmp_path):
+    works = frozenset({('smith', 2016)})
+    for statement, reason in (('See Table 2.1 for details.', 'table or figure label'),
+                              ('Figure 1,000 shows it.', 'table or figure label'),
+                              ('A carbon-13 breath test.', 'isotope label'), ('Strain B94 was used.', 'strain or product code')):
+        [number] = [n for n in measurement.numbers(statement)]
+        assert measurement.name_number(statement, number['start'], number['end'], works) == reason, statement
+    assert measurement.surnames('van Beethoven, L.') == {'van', 'beethoven'}
+    assert measurement.surnames('John Smith Jr.') == {'john', 'smith'} and measurement.surnames('Wang XY') == {'wang'}
+    assert measurement.surnames('Wang X.') == {'wang'} and measurement.surnames('Banu Nursoy Şirvan') == {'banu', 'sirvan'}
+    assert measurement.surnames('Zhang Wei') == {'zhang', 'wei'} and measurement.surnames('A. Young') == {'young'}
+    assert measurement.surnames('van der Berg, Jan') == {'van', 'der', 'berg'}
+    assert measurement.surnames('Søren Østergaard') == {'soren', 'ostergaard'}
+    for broken in ('a view', {'answer': {'references': 5}}, {'answer': {'references': [5, {'paper': 'x'}]}},
+                   {'answer': {'passages': 5}}):
+        assert measurement.cited_works(broken) == frozenset()
+        assert measurement.passage_texts(tmp_path, broken) == {}
+    view = {'answer': {'references': [{'paper': {'authors': ['van Beethoven, L.'], 'year': 2016}},
+                                      {'paper': {'authors': ['Wang X'], 'year': True}}]}}
+    works = measurement.cited_works(view)
+    assert works == {('van', 2016), ('beethoven', 2016)}
+    statement = 'van Beethoven 2016 found more.'
+    [year] = measurement.numbers(statement)
+    assert measurement.name_number(statement, year['start'], year['end'], works) == 'publication year'
