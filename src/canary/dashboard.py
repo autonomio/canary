@@ -385,7 +385,7 @@ class Supervisor:
                             row.update(runs.register_finish(row['key'], status, row.get('bundle', ''), path=self.registry) or {})
                 elif alive and row.get('status') != 'cancelling':
                     parsed = runs.parse_bundle(row['bundle'])
-                    if parsed.get('status') == 'cancelled':
+                    if parsed.get('status') == 'cancelled' and not row.get('resuming_finalization'):
                         parsed.update(status='cancelling', recorded_status='cancelled')
                     row.update({k:v for k,v in parsed.items() if v not in (None,'?',{})})
                 elif not alive and row.get('status') != runs.FINALIZATION_TIMED_OUT:
