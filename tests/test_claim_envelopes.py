@@ -1024,3 +1024,21 @@ def test_a_proposal_and_its_rejection_change_no_envelope():
                {'id': 'c', 'replaces': 'b', 'decision': {'subject': 'bias:S2', 'status': 'rejected'}},
                {'id': 'd', 'replaces': 'a', 'decision': {'subject': 'bias:S1', 'status': 'rejected'}}]
     assert _envelope_subjects(entries, None) == ['a', 'd']
+
+
+def test_an_imported_envelope_set_must_name_the_edition_it_is_filed_under():
+    import hashlib
+    import sqlite3
+
+    import pytest
+
+    from canary import contribution_editions, review_history
+    incoming, stored = sqlite3.connect(':memory:'), sqlite3.connect(':memory:')
+    body = b'{"sealed":1}'
+    incoming.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+                     'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+    incoming.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (hashlib.sha256(body).hexdigest(), body))
+    other = json.dumps({'edition': {'number': 1, 'sha256': 'f' * 64}}).encode()
+    contribution_editions.keep_envelopes(incoming, 1, None, {'builder_sha256': 'b' * 64}, other)
+    with pytest.raises(review_history.ReviewConflict, match='names another edition'):
+        review_history._merge_envelopes(stored, incoming, [1])
