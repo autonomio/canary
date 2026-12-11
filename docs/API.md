@@ -372,7 +372,9 @@ software proposal: a setup proposed by software is listed in `proposed_setup` an
 every other decision kind counts a software proposal only once a person accepts it.
 
 Some numbers are not rows: publication years, isotope labels, strain or product codes and table or figure labels are
-listed in `dropped` with the reason. The result's `anchored_by_origin` counts the anchors that come from a study result
+listed in `dropped` with the reason. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
+or "Wang 2024's", or after the surname of the first author of one of the run's references published that year, as in
+"Shafaghi 2016 in Iranian patients". The result's `anchored_by_origin` counts the anchors that come from a study result
 field, `result_field`, and from the text reader, `text_checked`.
 
 The `result` counts an envelope error for an anchored row whose value or role is wrong, whose scope is strengthened or

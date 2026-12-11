@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.27.1 on 11th of December, 2026
+
+- Fix the measurement keeping a year after a reference's first author, as in "Shafaghi 2016 in Iranian patients", as a row: a year after the surname of the first author of one of the run's references published that year is a publication year.
+
 ## v0.27.0 on 11th of December, 2026
 
 - Add the measurement: `GET /api/runs/{key}/measurement`, the MCP tool `canary_measurement` and `canary measurement KEY`. Each number in a finished run's claims becomes a row named `CLAIM/NUMBER/OCCURRENCE`, with the envelope value that anchors it, its scope, its source passages and the Values verdict for it. A `measurement:setup` review decision records the Values verdicts, keyed by Canary's or the contribution's claim IDs, the seed and the edition scored; every row where the envelope and Values disagree and a tenth of the agreeing rows are drawn with the seed.
