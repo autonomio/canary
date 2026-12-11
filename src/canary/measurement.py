@@ -101,15 +101,22 @@ def _anchor(envelope: Record | None, start: int, end: int) -> Record | None:
     return None
 
 
-def passage_texts(workspace: Path) -> dict[str, Record]:
-    """Every source passage of the run by ID."""
+def passage_texts(workspace: Path, view: Record | None = None) -> dict[str, Record]:
+    """Every source passage of the run by ID: those the research view holds, which is where a sealed run keeps them,
+    then those in the workspace's passage files."""
     found = {}
+    answer = (view or {}).get('answer') if isinstance((view or {}).get('answer'), dict) else {}
+    for row in answer.get('passages') or []:
+        if isinstance(row, dict) and isinstance(row.get('id'), str) and isinstance(row.get('text'), str):
+            found[row['id']] = {'id': row['id'], 'reference_id': row.get('reference_id'), 'page': row.get('page'),
+                                'text': row['text']}
     for path in sorted(Path(workspace, 'passages').glob('*.jsonl')):
         for line in path.read_text(encoding='utf-8').splitlines():
             if line.strip():
                 row = json.loads(line)
-                found[row['id']] = {'id': row['id'], 'reference_id': row.get('reference_id'), 'page': row.get('page'),
-                                    'text': row['text']}
+                if row['id'] not in found:
+                    found[row['id']] = {'id': row['id'], 'reference_id': row.get('reference_id'), 'page': row.get('page'),
+                                        'text': row['text']}
     return found
 
 
@@ -135,10 +142,11 @@ def contribution_ids(export: Record) -> dict[str, str]:
     return {local: canary for canary, local in mapped.items()}
 
 
-def join(envelopes: Record, workspace: Path, setup: Record | None, export: Export = None) -> Record:
+def join(envelopes: Record, workspace: Path, setup: Record | None, export: Export = None,
+         view: Record | None = None) -> Record:
     """One row per number in each claim, joined with the Values verdicts. A verdict that names no row is listed. The
     Resolvent export, or a callable returning it, is read only when the verdicts name the contribution's claim IDs."""
-    texts = passage_texts(workspace)
+    texts = passage_texts(workspace, view)
     verdicts: dict[tuple, Record] = {}
     unmatched = []
     mapping = None
@@ -230,7 +238,8 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
             'confirmed_envelope_errors': confirmed, 'invented': invented, 'strengthened': strengthened}
 
 
-def read(envelopes: Record, workspace: Path, entries: list[Record], export: Export = None) -> Record:
+def read(envelopes: Record, workspace: Path, entries: list[Record], export: Export = None,
+         view: Record | None = None) -> Record:
     """The measurement of a run: its setup, rows, sample, scores and result, or why it has not started."""
     from .assessments import _subjects
     from .claim_envelopes import _standing
@@ -246,7 +255,7 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
                 'reason': 'No measurement:setup decision records the Values verdicts, the seed and the edition.'}
     setup_row = standing[SETUP]
     setup = setup_row['decision']['measurement']
-    joined = join(envelopes, Path(workspace), setup, export)
+    joined = join(envelopes, Path(workspace), setup, export, view)
     drawn = sample(joined['rows'], setup['seed'])
     scored = {subject.removeprefix('measurement:'): row['decision']['measurement'] for subject, row in standing.items()
               if subject != SETUP and row['decision']['measurement']['edition_sha256'] == setup['edition_sha256']}

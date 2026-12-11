@@ -6,6 +6,7 @@
 - Add `measurement:ROW` review decisions with which a person scores a number's value, role and scope against the source and marks it invented, and the result: estimated envelope and Values errors, the four checks, the confirmed envelope errors, and the outcome `pass`, `fail`, `incomplete` or `edition_changed`.
 - Add the measurement to the dashboard, with a setup form, the result and a scoring form for each sampled number.
 - Fix the dashboard not redrawing a run's answer when only its claim envelopes changed.
+- Fix the measurement showing no source passage text for a sealed run, whose passages live in its research view rather than in passage files.
 
 ## v0.26.0 on 11th of December, 2026
 

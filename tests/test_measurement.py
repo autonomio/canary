@@ -44,6 +44,16 @@ def test_each_number_is_named_by_its_text_and_occurrence_and_citations_are_not_n
         ('86.5', 1), ('95', 1), ('1.04', 1), ('1.34', 1), ('446', 1), ('86.5', 2), ('1,250', 1), ('3.2', 1), ('2.1', 1)]
 
 
+def test_a_sealed_run_takes_its_passages_from_the_research_view(tmp_path, workspace):
+    view = {'answer': {'passages': [{'id': 'W1-p0002', 'reference_id': 'W1', 'page': 4, 'text': 'Sealed 1.04-1.34'}]}}
+    sealed = measurement.join({'claims': [claim()]}, tmp_path / 'sealed', setup([]), view=view)
+    low = {r['id']: r for r in sealed['rows']}['C1/1.04/1']
+    assert low['passages'][0]['text'] == 'Sealed 1.04-1.34' and low['passages'][0]['found']
+    assert not {r['id']: r for r in sealed['rows']}['C1/1.04/1']['passages'][1]['found']
+    both = measurement.passage_texts(workspace, view)
+    assert both['W1-p0002']['text'] == 'Sealed 1.04-1.34' and both['W1-p0001']['text'] == 'RR 1.18'
+
+
 def test_a_row_carries_its_anchor_scope_passages_and_values_verdict(workspace):
     joined = measurement.join({'claims': [claim()]}, workspace, setup([verdict('1.04'), verdict('86.5', 2, 'fail')]))
     rows = {r['id']: r for r in joined['rows']}

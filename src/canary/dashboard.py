@@ -1969,7 +1969,8 @@ class Handler(BaseHTTPRequestHandler):
                                          editions=editions)
             if measured:
                 found = measurement.read(found, workspace, edition['entries'],
-                                         lambda: bundle_connectors.export(row['bundle'], 'resolvent', representation='expanded'))
+                                         lambda: bundle_connectors.export(row['bundle'], 'resolvent', representation='expanded'),
+                                         view)
         except contribution_editions.EditionRefused:
             self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
             return
