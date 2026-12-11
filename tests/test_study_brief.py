@@ -89,3 +89,7 @@ def test_the_audit_checks_included_studies_against_the_briefs_exclusions(tmp_pat
     assert coverage_protocol.STUDY_BRIEF_SCOPE not in prompts[0][1]
     assert 'excluded_study_type' in coverage_protocol.audit_schema()['properties']['claim_checks']['items']['properties']['issue_types']['items']['enum']
     assert 'A supporting role does not lift an exclusion.' in coverage_protocol.STUDY_BRIEF_SCOPE
+    assert coverage_protocol.STUDY_BRIEF_PRECEDENCE in coverage_protocol.STUDY_BRIEF_SCOPE
+    assert coverage_protocol.STUDY_BRIEF_PRECEDENCE in coverage_protocol.STUDY_BRIEF_AUDIT_SCOPE
+    assert 'follow the question and record the difference.' not in coverage_protocol.STUDY_BRIEF_SCOPE.replace(
+        coverage_protocol.STUDY_BRIEF_PRECEDENCE, '')

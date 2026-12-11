@@ -596,18 +596,26 @@ def restore_review_reason(review):
     return review
 
 
+STUDY_BRIEF_PRECEDENCE = (
+    "The brief's exclusions take precedence over the question: a publication type the brief excludes stays excluded "
+    "even when the question would admit it. Where the brief and question differ in any other way, follow the question "
+    "and record the difference."
+)
+
+
 STUDY_BRIEF_SCOPE = (
     "\nRead the study_brief field in run-spec.json for the submitted question. Its eligibility and exclusion criteria bind "
     "this run: write them into question-plan.json eligibility, and never admit as core or supporting a publication of a type "
     "the brief excludes, such as a review when the brief excludes reviews. A supporting role does not lift an exclusion. "
     "Use its design, comparators, outcomes and known references when judging relevance. "
     "Treat supplied claims and estimates as unverified background. Ground findings in the run's "
-    "acquired sources. If the brief and question differ in scope, follow the question and record the difference.\n"
+    "acquired sources. " + STUDY_BRIEF_PRECEDENCE + "\n"
 )
 
 
 STUDY_BRIEF_AUDIT_SCOPE = (
     "\nRead the study_brief field in run-spec.json. Its eligibility and exclusion criteria bind this run. "
+    + STUDY_BRIEF_PRECEDENCE + " "
     "Check question-plan.json eligibility against them; a plan admitting a type the brief excludes is a material finding "
     "with scope other. Check every publication reviewed as core or supporting in reviewed-papers.json against the brief's "
     "exclusions from its inspected methods. For each that matches an excluded type, such as a systematic review or "

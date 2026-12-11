@@ -42,7 +42,8 @@ over, no publication of a type the brief excludes is admitted as core or
 supporting, and the audit checks the plan and every included publication against
 them. An included publication of an excluded type, such as a systematic review
 when the brief excludes reviews, is a material finding with issue type
-`excluded_study_type` on each claim that relies on it.
+`excluded_study_type` on each claim that relies on it. Research and audit follow one precedence: the brief's
+exclusions win over the question, and in any other difference the question wins and the difference is recorded.
 The dashboard, `canary run` and MCP submit the same field.
 
 For public literature runs, use `canary ask "Your question" --citation-graph`
