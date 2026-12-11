@@ -538,3 +538,8 @@ def test_the_source_version_reads_either_quote_and_an_unreadable_version_matches
     assert contribution_editions.source_version() == '0.9.0'
     (tmp_path / 'pyproject.toml').write_text('[project]\nname = "canary"\nversion = {attr = "x"}\n')
     assert contribution_editions.source_version() == ''
+    for empty in ('version = ""', "version = ''"):
+        (tmp_path / 'pyproject.toml').write_text(f'[project]\nname = "canary"\n{empty}\n')
+        assert contribution_editions.source_version() == ''
+        with pytest.raises(contribution_editions.InstallMismatch):
+            contribution_editions.check_installed()
