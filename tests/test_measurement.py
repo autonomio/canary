@@ -403,3 +403,9 @@ def test_a_year_after_a_capitalised_ordinary_word_is_a_number_not_a_publication_
     for statement in ('Among 1999 adults, eradication rose.', 'In 2019, eradication rose.', 'Total 2016 enrolled.'):
         assert [name_number(statement, n['start'], n['end']) for n in numbers(statement)] == [None]
     assert name_number('Smith 2019 found it.', 6, 10) == 'publication year'
+
+
+def test_a_year_after_a_single_letter_or_before_units_or_trials_is_not_a_publication_year():
+    from canary.measurement import name_number, numbers
+    for statement in ('Vitamin D 2000 units daily.', 'Since 2010 trials grew.'):
+        assert [name_number(statement, n['start'], n['end']) for n in numbers(statement)] == [None]

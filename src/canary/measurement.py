@@ -36,13 +36,14 @@ MARGIN = Fraction(1, 100)
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
              'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
-             'Total', 'Under', 'Until', 'Up', 'With', 'Within')
+             'Total', 'Under', 'Until', 'Up', 'With', 'Within', 'Since', 'Through', 'Throughout', 'Despite', 'Than',
+             'Per', 'Across', 'Following', 'Versus')
 NAMES = [
     ('publication year', re.compile(r"(?:et al\.(?:['\u2019]s)?|(?<![\w\u00c0-\u024f])(?!(?:" + '|'.join(NOT_NAMES)
-                                    + r")\s)[A-Z\u00c0-\u024f][\w\u00c0-\u024f-]*)\s+$"),
+                                    + r")\s)[A-Z\u00c0-\u024f][\w\u00c0-\u024f-]+)\s+$"),
      re.compile(r'(19|20)[0-9]{2}$'), re.compile(r'\s*(%|(?:mg|g|kg|ml|mL|CFU|IU|days?|weeks?|months?|years?|patients|'
                                                  r'participants|children|people|adults|subjects|cases|individuals|women|'
-                                                 r'men|infants|volunteers|samples)\b)')),
+                                                 r'men|infants|volunteers|samples|units|trials|studies)\b)')),
     ('isotope label', re.compile(r'\b(?:carbon|nitrogen|oxygen|hydrogen|C|N|O|H)-$', re.IGNORECASE), None, None),
     ('strain or product code', re.compile(r'[A-Za-z]$'), None, None),
     ('table or figure label', re.compile(r'\b(?:Table|Figure|Fig\.)\s+$'), None, None),
