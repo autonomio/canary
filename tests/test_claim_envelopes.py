@@ -1015,3 +1015,12 @@ def test_the_last_check_is_read_for_each_edition():
     contribution_editions.keep_envelopes(db, 2, 'h2', {'builder_sha256': 'c' * 64}, b'{"a":1}')
     assert contribution_editions.last_check(db, 3) == {'number': 3, 'last_entry': 'h9', 'builder_sha256': 'b' * 64}
     assert contribution_editions.last_check(db, 4) is None
+
+
+def test_a_proposal_and_its_rejection_change_no_envelope():
+    from canary.review_history import _envelope_subjects
+    entries = [{'id': 'a', 'replaces': None, 'decision': {'subject': 'bias:S1', 'status': 'accepted'}},
+               {'id': 'b', 'replaces': None, 'decision': {'subject': 'bias:S2', 'status': 'proposed'}},
+               {'id': 'c', 'replaces': 'b', 'decision': {'subject': 'bias:S2', 'status': 'rejected'}},
+               {'id': 'd', 'replaces': 'a', 'decision': {'subject': 'bias:S1', 'status': 'rejected'}}]
+    assert _envelope_subjects(entries, None) == ['a', 'd']

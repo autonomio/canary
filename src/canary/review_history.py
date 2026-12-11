@@ -377,14 +377,17 @@ ENVELOPE_INPUTS = ('envelope:', 'bias:', 'missing:', 'certainty:', 'value:')
 
 def _envelope_subjects(entries: list[Record], since: str | None) -> list[str]:
     """The decisions after `since` that can change claim envelopes: those recording an envelope part, a risk-of-bias,
-    missing-results or certainty assessment, or a value correction, named by subject ID as each decision kind reads it."""
+    missing-results or certainty assessment, or a value correction, named by subject ID as each decision kind reads it.
+    A proposal, and the rejection of a proposal, change nothing."""
     subjects: dict[str, str] = {}
     for entry in entries:
         subjects[entry['id']] = str(entry.get('subject_id') or entry['decision'].get('subject_id')
                                     or subjects.get(entry.get('replaces')) or entry['decision'].get('subject') or '')
+    status = {e['id']: e['decision'].get('status') for e in entries}
     seen = [e['id'] for e in entries]
     later = entries[seen.index(since) + 1:] if since in seen else entries
-    return [e['id'] for e in later if subjects[e['id']].startswith(ENVELOPE_INPUTS)]
+    return [e['id'] for e in later if subjects[e['id']].startswith(ENVELOPE_INPUTS) and status[e['id']] != 'proposed'
+            and not (status[e['id']] == 'rejected' and status.get(e.get('replaces')) == 'proposed')]
 
 
 def _built(db: sqlite3.Connection, found: Record) -> tuple[str, str | None]:
