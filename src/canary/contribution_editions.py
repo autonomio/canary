@@ -85,13 +85,17 @@ class InstallMismatch(Exception):
 
 
 def source_version() -> str | None:
-    """The version in the pyproject.toml beside Canary's source, when Canary runs from a checkout; None otherwise."""
-    import tomllib
+    """The version in the pyproject.toml beside Canary's source, when Canary runs from a checkout; None otherwise. Only
+    the [project] table's name and version lines are read, so it needs no TOML parser."""
+    import re
     path = Path(__file__).resolve().parents[2] / 'pyproject.toml'
     if not path.is_file():
         return None
-    project = tomllib.loads(path.read_text(encoding='utf-8')).get('project') or {}
-    return project.get('version') if project.get('name') == 'canary' else None
+    table = re.search(r'^\[project\]\s*$(.*?)(?=^\[|\Z)', path.read_text(encoding='utf-8'), re.M | re.S)
+    if table is None:
+        return None
+    fields = dict(re.findall(r'^(name|version)\s*=\s*"([^"]*)"\s*$', table.group(1), re.M))
+    return fields.get('version') if fields.get('name') == 'canary' else None
 
 
 def check_installed() -> None:
