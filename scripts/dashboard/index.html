@@ -4763,7 +4763,8 @@
     return {record, records, references, reference:references[0] || null,
       claims:(g?.claims || []).filter(c=>Array.isArray(c.study_result_ids) && c.study_result_ids.includes(id))};
   }
-  const SHARED_POPULATIONS={intention_to_treat:'intention to treat',per_protocol:'per protocol',as_treated:'as treated',other:'another population',not_reported:'population not reported'};
+  const SHARED_POPULATIONS={intention_to_treat:'intention to treat',per_protocol:'per protocol',as_treated:'as treated',other:'another population',not_reported:'population not reported',not_applicable:'population not applicable'};
+  function sharedSides(sides) { return Object.entries(sides || {}).map(([s,p])=>`${s} ${p.map(x=>SHARED_POPULATIONS[x] || 'unstated').join(' and ')}`).join('; '); }
   function sharedPopulation(p) { return SHARED_POPULATIONS[p] ? ` (${SHARED_POPULATIONS[p]})` : ''; }
   function studyIssueText(i) {
     const sentence=v=>v==null ? '' : String(v).trim().replace(/\.+$/,''), list=ids=>(ids || []).length ? ids.join(', ') : 'no study', owner=i.study_result_id ? `Result ${i.study_result_id} ` : '';
@@ -4778,10 +4779,10 @@
       registry_not_named:()=>`Study ${i.study_id} records registration “${i.number ?? ''}” in another registry without naming it.`,
       registration_in_two_studies:()=>`Registration ${i.number} (${i.registry}) is recorded for studies ${(i.study_ids || []).join(', ')}; they may be one study.`,
       duplicate_shared_outcome:()=>`Study ${i.study_id} records the subjects it shares with study ${i.shared_study_id} for ${i.outcome}${sharedPopulation(i.analysis_population)} more than once.`,
-      shared_count_exceeds_size:()=>`Study ${i.study_id} shares ${i.shared} subjects with study ${i.shared_study_id} for ${i.outcome}, more than ${i.shared > i.size ? `its own ${i.size}` : `the other study's ${i.other_size}`}.`,
+      shared_count_exceeds_size:()=>`Study ${i.study_id} shares ${i.shared} subjects with study ${i.shared_study_id} for ${i.outcome}${sharedPopulation(i.analysis_population)}, more than ${i.shared > i.size ? `its own ${i.size}` : `the other study's ${i.other_size}`}.`,
       shared_counts_disagree:()=>`Studies ${(i.study_ids || []).join(' and ')} give different shared counts or sizes of ${i.shares || 'subjects'} for ${i.outcome}${sharedPopulation(i.analysis_population)}.`,
-      shared_population_unstated:()=>`Studies ${(i.study_ids || []).join(' and ')} do not both state the analysis population of the ${i.shares || 'subjects'} they share for ${i.outcome}, so their records cannot be matched by population.`,
-      shared_populations_differ:()=>`Studies ${(i.study_ids || []).join(' and ')} record the ${i.shares || 'subjects'} they share for ${i.outcome} from different analysis populations: ${Object.entries(i.analysis_populations || {}).map(([s,p])=>`${s} ${p.map(x=>SHARED_POPULATIONS[x] || 'unstated').join(' and ')}`).join('; ')}.`,
+      shared_population_unstated:()=>`Studies ${(i.study_ids || []).join(' and ')} do not both state the analysis population of the ${i.shares || 'subjects'} they share for ${i.outcome}, so their records cannot be matched by population: ${sharedSides(i.analysis_populations)}.`,
+      shared_populations_differ:()=>`Studies ${(i.study_ids || []).join(' and ')} record the ${i.shares || 'subjects'} they share for ${i.outcome} from different analysis populations: ${sharedSides(i.analysis_populations)}.`,
       duplicate_shared_link:()=>`Study ${i.study_id} records sharing ${i.shares} with study ${i.shared_study_id} more than once.`,
       missing_planned_variable:()=>`Planned variable ${i.variable} is not recorded.`,
       unknown_shared_study:()=>`Shared study ${i.shared_study_id} is not recorded.`,

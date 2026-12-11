@@ -109,11 +109,14 @@ def issues(studies, *, references, passages, reviews, plan):
             for entry in outcomes:
                 numbers = [entry.get(k) for k in SHARED_COUNTS]
                 if any(n is not None for n in numbers):
-                    found.extend(_cited(identifier, f"shared with {shared} for {entry.get('outcome')}",
+                    population = entry.get('analysis_population')
+                    found.extend(_cited(identifier, f"shared with {shared} for {entry.get('outcome')}"
+                                        + (f" ({population.replace('_', ' ')})" if isinstance(population, str) else ''),
                                         entry.get('passage_ids', []), passages, None))
                 if type(entry.get('shared')) is int and any(type(entry.get(k)) is int and entry['shared'] > entry[k]
                                                              for k in ('size', 'other_size')):
                     found.append({'kind': 'shared_count_exceeds_size', **place, 'outcome': entry.get('outcome'),
+                                  'analysis_population': entry.get('analysis_population'),
                                   **{k: entry.get(k) for k in SHARED_COUNTS}})
     counted, populations = {}, {}
     for study in studies:
@@ -133,7 +136,7 @@ def issues(studies, *, references, passages, reviews, plan):
         if len(sides) != 2 or len({frozenset(recorded) for recorded in sides.values()}) == 1:
             continue
         place = {'study_ids': [first, second], 'shares': shares, 'outcome': outcome,
-                 'analysis_populations': {side: sorted(map(str, recorded)) for side, recorded in sides.items()}}
+                 'analysis_populations': {side: sorted(recorded, key=str) for side, recorded in sides.items()}}
         unstated = any(None in recorded or 'not_reported' in recorded for recorded in sides.values())
         found.append({'kind': 'shared_population_unstated' if unstated else 'shared_populations_differ', **place})
     registered = {}
