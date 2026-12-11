@@ -336,8 +336,9 @@ object names the contribution edition being scored by its number and SHA-256, th
  "verdicts": [{"claim_id": "C4", "number": "1.22", "occurrence": 1, "verdict": "pass"}]}
 ```
 
-A new setup replaces the standing one; it is refused while the run has an edition newer than the one its envelopes
-are stored with, until they are rebuilt. A number written with a bare decimal point, such as `.03`, is a row named by
+A new setup replaces the standing one. The CLI and dashboard refuse to record or accept one while the run has an
+edition newer than the one its envelopes are stored with, until they are rebuilt; a setup recorded behind the
+latest edition through the API reads `edition_changed`. A number written with a bare decimal point, such as `.03`, is a row named by
 that text. A verdict is `pass`, `fail` or `not_covered`. `claim_ids` is `canary` for Canary's claim IDs, or `contribution` for the
 local IDs of the Resolvent export, which are mapped back through its claim ID map. A verdict that names no claim or no
 number is listed in `unmatched_verdicts`; claims that share one ID are listed in `claims_sharing_id` and give no rows.
