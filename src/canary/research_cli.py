@@ -31,6 +31,26 @@ def run(args, port):
 
 def fetch_bundle(args, port):
     from urllib.parse import quote
+    if getattr(args, 'rebuild_envelopes', False):
+        if args.connector or args.round is not None or args.phase is not None or args.part is not None or \
+                getattr(args, 'editions', False) or getattr(args, 'edition', None) is not None or args.envelopes:
+            print('--rebuild-envelopes takes no other bundle option', file=sys.stderr)
+            return 1
+        try:
+            with httpx.Client(base_url=endpoint(port), timeout=120, trust_env=False) as client:
+                response = client.post('/api/runs/' + quote(args.key, safe='') + '/claim-envelopes/rebuild', json={})
+            if response.is_error:
+                print(response.json().get('error', f'HTTP {response.status_code}'), file=sys.stderr)
+                return 1
+            found = response.json()
+            rebuild, edition = found['rebuild'], found['edition']
+            reasons = ': ' + ', '.join(rebuild['reasons']) if rebuild['reasons'] else ''
+            print(f"{rebuild['outcome'].replace('_', ' ')}{reasons}; contribution edition {edition['number']}, "
+                  f"envelopes {edition['envelopes_sha256']}")
+            return 0
+        except (httpx.HTTPError, ValueError, KeyError):
+            print('Cannot rebuild the claim envelopes through the API.', file=sys.stderr)
+            return 1
     if getattr(args, 'envelopes', False):
         if args.connector or args.round is not None or args.phase is not None or args.part is not None or \
                 getattr(args, 'editions', False) or getattr(args, 'edition', None) is not None:

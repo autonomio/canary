@@ -1944,30 +1944,64 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._send(400, {'error': str(error)[:300], 'code': 'invalid_import' if recorder is investigations_import else 'invalid_answers'})
 
-    def _claim_envelopes(self, path: str, measured: bool = False) -> None:
-        from . import claim_envelopes, contribution_editions, measurement
+    def _envelope_run(self, path: str) -> tuple | None:
         row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
         if not row or not row.get('bundle') or not Path(row['bundle']).is_dir():
             self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
-            return
+            return None
         workspace, store = self._decision_paths(row)
+
         def finished() -> tuple | None:
             manifest = bundle_store.read(workspace)
             if manifest['state'] != 'finished':
                 return None
             view = research_bundle(workspace)
             return view, methods.for_bundle(workspace, manifest, store, view)
+        return row, workspace, store, finished
+
+    def _claim_envelopes(self, path: str, measured: bool = False) -> None:
+        from . import contribution_editions, measurement
+        found_run = self._envelope_run(path)
+        if found_run is None:
+            return
+        row, workspace, store, finished = found_run
+        try:
+            edition, _, seen, found = review_history.envelope_snapshot(workspace, store=store, before=finished)
+            if seen is None:
+                self._send(409, {'error': 'Claim envelopes are built from a finished research bundle',
+                                 'code': 'envelopes_unavailable'})
+                return
+            if found is None:
+                self._send(409, {'error': 'No claim envelopes are stored for this run yet; rebuild them to store them',
+                                 'code': 'envelopes_not_built'})
+                return
+            found = review_history.served_envelopes(found)
+            if measured:
+                found = measurement.read(found, workspace, edition['entries'],
+                                         lambda: bundle_connectors.export(row['bundle'], 'resolvent', representation='expanded'),
+                                         seen[0])
+        except contribution_editions.EditionRefused:
+            self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
+            return
+        except (review_history.ReviewStorageError, OSError):
+            self._send(500, {'error': 'Could not read the recorded review history', 'code': 'review_storage_error'})
+            return
+        self._send(200, dict(key=row['key'], **found), headers={'Cache-Control': 'no-store'})
+
+    def _rebuild_envelopes(self, path: str) -> None:
+        from . import claim_envelopes, contribution_editions
+        found_run = self._envelope_run(path)
+        if found_run is None:
+            return
+        row, workspace, store, finished = found_run
         try:
             for _ in range(3):
-                edition, editions, seen, found = review_history.envelope_snapshot(workspace, store=store, before=finished)
+                edition, editions, seen, _ = review_history.envelope_snapshot(workspace, store=store, before=finished)
                 if seen is None:
                     self._send(409, {'error': 'Claim envelopes are built from a finished research bundle',
                                      'code': 'envelopes_unavailable'})
                     return
                 view, appendix = seen
-                if found is not None:
-                    found = review_history.served_envelopes(found)
-                    break
                 ledger = methods.with_history(appendix, edition['entries']).get('records') if appendix else None
                 built = claim_envelopes.read(view, workspace, edition['entries'], ledger, edition['last_entry'],
                                              store=store, editions=editions)
@@ -1979,18 +2013,17 @@ class Handler(BaseHTTPRequestHandler):
                 except review_history.ReviewConflict:
                     continue
             else:
-                self._send(409, {'error': 'Decisions kept arriving while the envelopes were built; read them again',
+                self._send(409, {'error': 'Decisions kept arriving while the envelopes were rebuilt; rebuild them again',
                                  'code': 'review_conflict'})
                 return
-            if measured:
-                found = measurement.read(found, workspace, edition['entries'],
-                                         lambda: bundle_connectors.export(row['bundle'], 'resolvent', representation='expanded'),
-                                         view)
+        except contribution_editions.InstallMismatch as error:
+            self._send(409, {'error': str(error), 'code': 'install_mismatch'})
+            return
         except contribution_editions.EditionRefused:
             self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
             return
         except (review_history.ReviewStorageError, OSError):
-            self._send(500, {'error': 'Could not read the recorded review history', 'code': 'review_storage_error'})
+            self._send(500, {'error': 'Could not read or save the recorded review history', 'code': 'review_storage_error'})
             return
         self._send(200, dict(key=row['key'], **found), headers={'Cache-Control': 'no-store'})
 
@@ -2396,6 +2429,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Expected a JSON object")
             if parsed.path == '/api/actions':
                 self._send(200 if body.get('command') == 'inspect' else 201, self.supervisor.start_action(body))
+            elif re.fullmatch(r'/api/runs/[^/]+/claim-envelopes/rebuild', parsed.path):
+                self._rebuild_envelopes(parsed.path)
             elif re.fullmatch(r'/api/runs/[^/]+/assessment-drafts', parsed.path):
                 self._assessment_draft(parsed.path, body)
             elif re.fullmatch(r'/api/runs/[^/]+/discussion/drafts', parsed.path):

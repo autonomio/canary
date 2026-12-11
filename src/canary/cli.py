@@ -208,6 +208,9 @@ def argument_parser():
     bundle.add_argument("--edition", type=int, help="download the exact bytes of one contribution edition")
     bundle.add_argument("--envelopes", action="store_true",
                         help="list every claim with its claim envelope in Resolvent protocol 1.4, or why it has none")
+    bundle.add_argument("--rebuild-envelopes", action="store_true",
+                        help="rebuild the claim envelopes with the current builder; a changed builder or changed envelopes "
+                             "make a new contribution edition")
     bundle.add_argument("--port", type=int, default=None)
     claim_recheck = sub.add_parser("recheck", help="recheck withheld claims from a Canary archive or verification export")
     recheck_actions = claim_recheck.add_subparsers(dest="recheck_cmd", required=True)

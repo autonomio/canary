@@ -11,7 +11,11 @@
 - Add a text reader for the measurement trial, until the research protocol records these numbers (#420): it reads each group's numbers, the p-value and every dose, duration and age from the statement and keeps one only when the study result holds it. Each envelope number's origin, `result_field` or `text_checked`, is listed in the claim's `origins`.
 - Add `dropped` to the measurement: publication years, isotope labels, strain or product codes and table or figure labels are not rows, and each is listed with its reason. Add `anchored_by_origin` to the result, counting anchors from result fields and from the text reader.
 - Add spans for numbers written with a power of ten: a span such as `5 × 10^9`, `5×10⁹` or `5e9` ties its words to the decimal when its value equals the decimal exactly, and the text reader gives a dose written that way its span.
+- Add `POST /api/runs/{key}/claim-envelopes/rebuild`, `canary bundle KEY --rebuild-envelopes`, the `canary_rebuild_claim_envelopes` MCP tool and a dashboard button: rebuilding is the only way envelopes are built and stored, and a changed builder or changed envelopes make a new contribution edition recorded as software.
+- Add `built` to claim envelopes: the builder that made them, whether it is older than the current one, the decisions recorded since and the latest edition. The dashboard shows envelopes built by an older builder instead of rebuilding them.
+- Add software-scored measurement rows: a software proposal no entry has replaced scores its row until a person decides it, each row names who scored it, and the result's `scored_by` counts rows scored by a person and by software, with the models. Add `proposed_setup` and an Accept setup button for a setup proposed by software.
 - Fix the dashboard not redrawing a run's answer when only its claim envelopes changed.
+- Fix reading claim envelopes or the measurement building envelopes and making contribution editions: a read only serves the newest stored set, so editing the code on disk no longer leaves editions in real runs.
 - Fix a contribution edition recording a stale Canary version: no edition is made while the installed version metadata differs from the checkout's `pyproject.toml`.
 - Fix the measurement showing no source passage text for a sealed run, whose passages live in its research view rather than in passage files.
 

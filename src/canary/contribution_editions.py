@@ -80,6 +80,10 @@ def builder() -> Record:
     return {'kind': 'software', 'name': 'canary', 'version': _package() or 'unknown', 'builder_sha256': digest.hexdigest()}
 
 
+class InstallMismatch(Exception):
+    """Canary's installed version differs from its source, so nothing it builds may be recorded."""
+
+
 def source_version() -> str | None:
     """The version in the pyproject.toml beside Canary's source, when Canary runs from a checkout; None otherwise."""
     import tomllib
@@ -96,7 +100,7 @@ def check_installed() -> None:
     from .evaluation_results import _package
     expected, installed = source_version(), _package()
     if expected is not None and installed != expected:
-        raise EditionRefused(f'Canary is installed as {installed or "nothing"} but its source is {expected}; reinstall it '
+        raise InstallMismatch(f'Canary is installed as {installed or "nothing"} but its source is {expected}; reinstall it '
                              'before making a contribution edition')
 
 

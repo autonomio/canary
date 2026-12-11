@@ -519,7 +519,7 @@ def test_no_edition_is_made_while_the_installed_version_differs_from_the_source(
     monkeypatch.setattr(evaluation_results, '_package', lambda: '0.0.1')
     try:
         contribution_editions.check_installed()
-    except contribution_editions.EditionRefused as error:
+    except contribution_editions.InstallMismatch as error:
         assert 'installed as 0.0.1' in str(error)
     else:
         raise AssertionError('a stale install was allowed to make an edition')

@@ -1014,6 +1014,16 @@
       .measure-scored {
         font-weight: 600;
       }
+      .envelope-stale,
+      .measure-accept {
+        border: 1px dashed var(--border);
+        border-radius: 6px;
+        padding: 10px 12px;
+        margin: 8px 0;
+      }
+      .envelope-stale .btn {
+        margin-left: 6px;
+      }
       .claim-envelope dl {
         display: grid;
         grid-template-columns: minmax(120px, max-content) 1fr;
@@ -1897,7 +1907,7 @@
       async function api(path, opts) {
         const r = await fetch(path, opts);
         const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
+        if (!r.ok) throw Object.assign(new Error(d.error || `Request failed (${r.status})`), {code: d.code});
         return d;
       }
       function recheckReceiptHtml(receipt) {
@@ -2191,7 +2201,7 @@
       async function loadAssessments(key) {
         const read=async (path,store)=>{
           try { store[key] = await api(`/api/runs/${encodeURIComponent(key)}/${path}`); }
-          catch (e) { store[key] = {error: e.message}; }
+          catch (e) { store[key] = {error: e.message, code: e.code}; }
         };
         delete S.assessmentsStale[key];
         await Promise.all([read('assessments',S.assessments), read('certainty',S.certainty), read('missing-results',S.missing), read('investigations',S.investigations), read('claim-envelopes',S.envelopes), read('measurement',S.measurement)]);
@@ -5307,9 +5317,12 @@
   function envelopesHtml() {
     const found=S.envelopes[S.selected];
     if (!found) return '';
-    if (found.error) return `<p class="hint" data-qa="claim-envelopes">Claim envelopes: ${esc(found.error)}</p>`;
-    const n=found.counts || {}, x=found.edition || {};
-    return `<p class="hint" data-qa="claim-envelopes">Claim envelopes (Resolvent ${esc(found.protocol)}) · ${esc(n.with_envelope)} of ${esc(n.claims)} claims · ${esc(n.values - n.values_without_span)} of ${esc(n.values)} values tied to the claim’s words · ${esc(n.with_issues)} with issues · from contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code></p><p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/claim-envelopes" download="claim-envelopes.json">Download claim envelopes</a></p>`;
+    const rebuild=`<button type="button" class="btn small" data-rebuild-envelopes>Rebuild envelopes</button>`;
+    if (found.error) return `<p class="hint" data-qa="claim-envelopes">Claim envelopes: ${esc(found.error)}</p>${found.code==='envelopes_not_built' ? `<p>${rebuild}</p>` : ''}`;
+    const n=found.counts || {}, x=found.edition || {}, b=found.built || {}, since=(b.decisions_since || []).length;
+    const behind=b.latest_edition && b.latest_edition!==x.number;
+    const stale=b.older_builder || since || behind ? `<p class="envelope-stale" role="status" data-qa="envelopes-stale">${behind ? `Contribution edition ${esc(b.latest_edition)} has no envelopes yet; these are edition ${esc(x.number)}’s. ` : ''}${b.older_builder ? `Envelopes built by an older builder <code>${esc(String(b.builder_sha256 || '').slice(0,12))}</code>; the current builder is <code>${esc(String(b.current_builder_sha256 || '').slice(0,12))}</code>.` : ''}${since ? ` ${esc(since)} decision${since===1 ? '' : 's'} that can change an envelope ${since===1 ? 'was' : 'were'} recorded since they were built.` : ''} Rebuilding makes a new contribution edition when they change. ${rebuild}</p>` : '';
+    return stale + `<p class="hint" data-qa="claim-envelopes">Claim envelopes (Resolvent ${esc(found.protocol)}) · ${esc(n.with_envelope)} of ${esc(n.claims)} claims · ${esc(n.values - n.values_without_span)} of ${esc(n.values)} values tied to the claim’s words · ${esc(n.with_issues)} with issues · from contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code></p><p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/claim-envelopes" download="claim-envelopes.json">Download claim envelopes</a></p>`;
   }
   const MEASURE_ROLES={'/assertion/value/number':'the value','/assertion/value/low':'the lower end of the value','/assertion/value/high':'the upper end of the value','/assertion/value/centre':'the centre of the value','/assertion/uncertainty/low':'the lower bound of the uncertainty','/assertion/uncertainty/high':'the upper bound of the uncertainty','/assertion/uncertainty/number':'the uncertainty','/assertion/uncertainty/level':'the uncertainty’s level'};
   const MEASURE_OUTCOMES={pass:'Passes',fail:'Fails',incomplete:'Scoring incomplete',edition_changed:'A newer edition exists'};
@@ -5335,6 +5348,24 @@
     const role=s.role==='no_envelope_value' ? '' : ` · role ${s.role}`, scope=s.scope==='no_envelope_value' ? '' : ` · scope ${s.scope}`;
     return `<p class="measure-scored">Scored: value ${esc(s.value)}${esc(role)}${esc(scope)}${s.invented ? ' · <strong>invented</strong>' : ''}</p>`;
   }
+  function measureScorer(who) {
+    if (!who) return '';
+    return who.kind==='software' ? `<p class="hint measure-scorer">Scored by software: <code>${esc(who.name)}</code>, a proposal no person has decided</p>` : `<p class="hint measure-scorer">Scored by ${esc(who.name)}${who.role ? `, ${esc(who.role)}` : ''}</p>`;
+  }
+  function measureScoredBy(by) {
+    if (!by || by.by==='nobody') return '';
+    const models=by.models.length ? ` (${by.models.map(m=>`<code>${esc(m)}</code>`).join(', ')})` : '';
+    const label={software:'Software', person:'A person', mixed:'A person and software'}[by.by];
+    return `<dt>Scored by</dt><dd>${esc(label)} · ${esc(by.person)} by a person · ${esc(by.software)} by software${models}</dd>`;
+  }
+  function measureProposedHtml(m) {
+    const p=m.proposed_setup;
+    if (!p) return '';
+    const d=p.decision, who=d.proposed_by || {}, person=discussionPerson();
+    return `<form class="measure-accept" data-entry="${esc(p.entry_id)}"><p><strong>Setup proposed by software</strong> (<code>${esc(who.name)}</code>): ${esc(d.judgement)}. ${esc(d.reason)}</p><p class="hint">${(d.evidence || []).map(e=>esc(e)).join(' · ')}</p>
+      <div class="discussion-person"><div class="field"><label for="ma-name">Your name</label><input id="ma-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="ma-role">Your role</label><input id="ma-role" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
+      <p class="hint measure-status" role="status"></p><button type="submit" class="btn primary small">Accept setup</button></form>`;
+  }
   function measureChoice(name, label, options, chosen, id) {
     return `<fieldset class="measure-choice"><legend>${esc(label)}</legend>${options.map(([value, text])=>`<label><input type="radio" name="${name}" value="${value}"${chosen===value ? ' checked' : ''} required> ${esc(text)}</label>`).join('')}</fieldset>`;
   }
@@ -5352,7 +5383,7 @@
     return `<article class="measure-row${s ? ' scored' : ''}" data-measure-row="${esc(r.id)}"><header><code>${esc(r.claim_id)}</code> · number <strong>${esc(r.number.text)}</strong>${r.number.occurrence>1 ? ` (occurrence ${esc(r.number.occurrence)})` : ''} <span class="badge${r.disagree ? ' attention' : ''}">${r.disagree ? 'Envelope and Values disagree' : 'Agreeing, sampled'}</span> ${measureVerdict(r.values)}</header>
       <p class="measure-statement">${measureStatement(r)}</p><p><span class="hint">Envelope:</span> ${measureRole(r.anchor)}</p>${scope}
       ${passages.length ? `<ul class="measure-passages">${shown}</ul>${rest ? `<details><summary>${passages.length-2} more passages</summary><ul class="measure-passages">${rest}</ul></details>` : ''}` : '<p class="hint">No source passage was recorded for this claim.</p>'}
-      ${measureScoreText(s)}${form}</article>`;
+      ${measureScoreText(s)}${measureScorer(r.scored_by)}${form}</article>`;
   }
   function measurementHtml() {
     const m=S.measurement[S.selected];
@@ -5360,7 +5391,7 @@
     if (m.error) return `<details class="coverage" data-detail="measurement"><summary>Measurement · <span class="muted">${esc(m.error)}</span></summary></details>`;
     if (m.state!=='started') {
       const person=discussionPerson(), x=m.edition || {};
-      return `<details class="coverage" data-detail="measurement"><summary>Measurement · not started</summary><p>A person scores each number in the claims against the source papers, beside the Values check. Record the Values verdicts and the seed to draw the sample; the measurement is pinned to contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code>.</p>
+      return `<details class="coverage" data-detail="measurement"${m.proposed_setup ? ' open' : ''}><summary>Measurement · not started</summary>${measureProposedHtml(m)}<p>A person scores each number in the claims against the source papers, beside the Values check. Record the Values verdicts and the seed to draw the sample; the measurement is pinned to contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code>.</p>
         <form class="measure-setup"><div class="field"><label for="ms-file">Values verdicts (JSON)</label><input id="ms-file" name="file" type="file" accept="application/json,.json" required></div><div class="field"><label for="ms-seed">Seed</label><input id="ms-seed" name="seed" type="number" min="0" step="1" required></div>
         <div class="discussion-person"><div class="field"><label for="ms-name">Your name</label><input id="ms-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="ms-role">Your role</label><input id="ms-role" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
         <p class="hint measure-status" role="status"></p><button type="submit" class="btn primary small">Record setup</button></form></details>`;
@@ -5377,18 +5408,18 @@
       <dl class="measure-result"><dt>Edition scored</dt><dd>edition ${esc(x.number)} · <code>${esc(x.sha256.slice(0,12))}</code>${r.outcome==='edition_changed' ? ` · the run is now at edition ${esc(m.edition.number)}; record a new setup to measure it` : ''}</dd>
       <dt>Numbers</dt><dd>${esc(r.numbers)} in the claims · ${esc(r.anchored)} anchored by envelopes · ${esc(r.values_covered)} covered by Values</dd>
       <dt>Envelope errors</dt><dd>${esc(measureCount(r.envelope_errors.count))} estimated (${esc(r.envelope_errors.percent)}% of the numbers)</dd><dt>Values errors</dt><dd>${esc(measureCount(r.values_errors.count))} estimated (${esc(r.values_errors.percent)}%)</dd><dt>Margin</dt><dd>${esc(measureCount(r.margin))} numbers (1% of ${esc(r.numbers)})</dd>
-      <dt>Sample</dt><dd>every disagreement and a tenth of the agreeing numbers, each counting ${esc(measureCount(r.agreeing_weight))} · seed ${esc(m.seed)}</dd>
+      <dt>Sample</dt><dd>every disagreement and a tenth of the agreeing numbers, each counting ${esc(measureCount(r.agreeing_weight))} · seed ${esc(m.seed)}</dd>${measureScoredBy(r.scored_by)}
       ${listed(r.confirmed_envelope_errors,'Envelope errors to fix')}${listed(r.invented,'Invented')}${listed(r.strengthened,'Scope strengthened')}</dl>
-      <ul class="measure-checks">${checks}</ul>
+      <ul class="measure-checks">${checks}</ul>${measureProposedHtml(m)}
       ${unmatched ? `<details><summary>${(m.unmatched_verdicts || []).length} Values verdicts name no number</summary><ul>${unmatched}</ul></details>` : ''}${sharing ? `<details><summary>Claims sharing an ID, not scored</summary><ul>${sharing}</ul></details>` : ''}
       <p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/measurement" download="measurement.json">Download the measurement</a></p>
       <div class="measure-tabs" role="group" aria-label="Show">${tab('open','To score',sampled.length-done)}${tab('scored','Scored',done)}${tab('all','All numbers',rows.length)}</div>
       <div class="measure-rows">${pick.length ? pick.map(row=>measureRowHtml(row,x.sha256)).join('') : `<p class="hint">${filter==='open' ? 'Every sampled number is scored.' : 'Nothing here yet.'}</p>`}</div></details>`;
   }
-  async function measurePost(key, decision) {
+  async function measurePost(key, decision, replaces) {
     const root=`/api/runs/${encodeURIComponent(key)}/review-decisions`;
     const last=(await api(root)).last_entry;
-    return api(root, jsonPost({request_id:`ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`, expected_last_entry:last, interface:'dashboard', decision}));
+    return api(root, jsonPost({request_id:`ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`, expected_last_entry:last, interface:'dashboard', decision, ...(replaces ? {replaces} : {})}));
   }
   function measurePerson(form, status) {
     const name=form.elements.name.value.trim(), role=form.elements.role.value.trim() || 'scorer';
@@ -5408,15 +5439,36 @@
       S.measureFilter=button.dataset.measureFilter;
       renderDetail();
     });
+    document.addEventListener('click', async event => {
+      const button=event.target.closest('[data-rebuild-envelopes]');
+      if (!button) return;
+      const key=S.selected;
+      button.disabled=true;
+      button.textContent='Rebuilding…';
+      try {
+        const found=await api(`/api/runs/${encodeURIComponent(key)}/claim-envelopes/rebuild`, jsonPost({}));
+        const reasons=found.rebuild.reasons.length ? ` (${found.rebuild.reasons.join(', ')})` : '';
+        toast(found.rebuild.outcome==='new_edition' ? `Envelopes stored with new contribution edition ${found.edition.number}${reasons}.` : found.rebuild.outcome==='stored' ? `Envelopes stored with contribution edition ${found.edition.number}.` : 'The envelopes are unchanged.');
+        await loadAssessments(key);
+        if (S.selected===key) renderDetail();
+      } catch (error) {
+        toast(error.message);
+        button.disabled=false;
+        button.textContent='Rebuild envelopes';
+      }
+    });
     document.addEventListener('submit', async event => {
-      const form=event.target.closest('form.measure-form, form.measure-setup');
+      const form=event.target.closest('form.measure-form, form.measure-setup, form.measure-accept');
       if (!form) return;
       event.preventDefault();
       const key=S.selected, status=form.querySelector('.measure-status'), submit=form.querySelector('button[type=submit]');
       const person=measurePerson(form, status);
       if (!person) return;
-      let decision;
-      if (form.classList.contains('measure-setup')) {
+      let decision, replaces=null;
+      if (form.classList.contains('measure-accept')) {
+        decision={...S.measurement[key].proposed_setup.decision, status:'accepted', decided_by:person};
+        replaces=form.dataset.entry;
+      } else if (form.classList.contains('measure-setup')) {
         const file=form.elements.file.files[0], m=S.measurement[key];
         let values;
         try { values=JSON.parse(await file.text()); } catch { status.textContent='The Values file is not JSON.'; return; }
@@ -5437,8 +5489,8 @@
       submit.disabled=true;
       status.textContent='Saving…';
       try {
-        await measurePost(key, decision);
-        toast(form.classList.contains('measure-setup') ? 'Measurement set up.' : 'Score recorded.');
+        await measurePost(key, decision, replaces);
+        toast(form.classList.contains('measure-form') ? 'Score recorded.' : 'Measurement set up.');
         await measureReload(key);
       } catch (error) {
         status.textContent=error.message + (/newer review edition/.test(error.message) ? ' Reload to see it.' : '');
