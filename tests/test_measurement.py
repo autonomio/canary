@@ -325,7 +325,7 @@ def test_the_dashboard_says_who_scored_offers_a_proposed_setup_and_flags_old_env
         {'state': 'not_started', 'edition': {'number': 2, 'sha256': SHA}, 'proposed_setup': proposed}) + r''';
 const stale=envelopesHtml();
 assert.match(stale,/Contribution edition 3 has no envelopes yet; these are edition 2’s\./);
-assert.match(stale,/Envelopes built by an older builder <code>bbbbbbbbbbbb<\/code>; the current builder is <code>cccccccccccc<\/code>\./);
+assert.match(stale,/Envelopes may be out of date: built by older code <code>bbbbbbbbbbbb<\/code>; the current code is <code>cccccccccccc<\/code>\./);
 assert.match(stale,/1 decision that can change an envelope was recorded since they were built\./);
 assert.match(stale,/data-rebuild-envelopes/);
 S.envelopes.k={error:'No claim envelopes are stored for this run yet; rebuild them to store them', code:'envelopes_not_built'};
