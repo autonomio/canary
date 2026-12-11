@@ -1087,3 +1087,26 @@ def test_a_stored_set_that_is_not_json_or_names_no_builder_is_refused_and_import
     contribution_editions.checked(newer, 1, 'h9', {'builder_sha256': 'c' * 64})
     review_history._merge_envelopes(newer, older, [1])
     assert contribution_editions.last_check(newer, 1)['last_entry'] == 'h9'
+
+
+def test_the_editions_list_reports_a_refused_envelope_set_and_lists_the_rest():
+    import hashlib
+    import sqlite3
+
+    from canary import contribution_editions
+    db = sqlite3.connect(':memory:')
+    db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+               'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+    shas = {}
+    for number in (1, 2):
+        body = json.dumps({'sealed': number}).encode()
+        shas[number] = hashlib.sha256(body).hexdigest()
+        db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (?, NULL, ?, ?)', (number, shas[number], body))
+    wrong = json.dumps({'edition': {'number': 1, 'sha256': shas[2]}}).encode()
+    good = json.dumps({'edition': {'number': 2, 'sha256': shas[2]}}).encode()
+    contribution_editions.keep_envelopes(db, 1, None, {'builder_sha256': 'b' * 64}, wrong)
+    kept = contribution_editions.keep_envelopes(db, 2, None, {'builder_sha256': 'b' * 64}, good)
+    [first, second] = contribution_editions.stored(db)
+    assert first['envelopes_sha256'] is None and 'names another edition' in first['envelopes_refused']
+    assert second['envelopes_sha256'] == kept and 'envelopes_refused' not in second
+    assert 'names another edition' in contribution_editions.summary(first)['envelopes_refused']

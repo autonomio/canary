@@ -594,7 +594,7 @@ def schemas():
                                                      ['index','outcome','text'])),
                                    'reason':S,'evidence':arr(S),'decided_by':O,'checked_by':{}},
                                   ['entry_id','record','id','field','old','new','claims','reason','evidence','decided_by'])),
-            'envelopes_sha256':nullable(S),
+            'envelopes_sha256':nullable(S),'envelopes_refused':S,
             'provenance':obj({'reasons':arr({'enum':['envelope builder changed','envelope decisions recorded',
                                                      'envelopes changed']}),
                               'entry_ids':arr(S),

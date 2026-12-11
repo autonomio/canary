@@ -57,11 +57,13 @@ def stored(db: sqlite3.Connection, numbers: list[int] | None = None) -> list[Rec
         if _sha(body) != sha256:
             raise EditionRefused('A stored contribution edition has changed since it was recorded')
         found.append({'number': number, 'last_entry': last_entry, 'sha256': sha256, 'body': bytes(body)})
-    if found and _has(db, ENVELOPES):
-        sets = dict(db.execute(f"SELECT number, sha256 FROM {ENVELOPES} WHERE number IN ({','.join('?' * len(found))})",
-                               [row['number'] for row in found]).fetchall())
-        for row in found:
-            row['envelopes_sha256'] = sets.get(row['number'])
+    for row in found:
+        try:
+            held = envelope_set(db, row['number'])
+        except EditionRefused as error:
+            row.update(envelopes_sha256=None, envelopes_refused=str(error))
+            continue
+        row['envelopes_sha256'] = held['sha256'] if held else None
     return found
 
 
@@ -434,6 +436,8 @@ def summary(edition: Record) -> Record:
     found = {k: edition[k] for k in ('number', 'last_entry', 'sha256')}
     found.update(bytes=len(edition['body']), within_limit=len(edition['body']) <= bundle_connectors.CONTRIBUTION_LIMIT_BYTES)
     found.update(previous_sha256=None, corrections=[], envelopes_sha256=edition.get('envelopes_sha256'))
+    if edition.get('envelopes_refused'):
+        found['envelopes_refused'] = edition['envelopes_refused']
     if edition['number'] > 1:
         metadata = _expanded(edition['body'])['method_metadata']['contribution_edition']
         found.update(previous_sha256=metadata['previous_sha256'], corrections=metadata['corrections'])
