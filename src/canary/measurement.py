@@ -1,9 +1,11 @@
-"""The measurement: a person scores each number in the claims against the source papers, beside the Values check.
+"""The measurement: each number in the claims is scored against the source papers, beside the Values check.
 
 Every number in a claim's statement is a row, named by its claim, its text and which occurrence of that text it is.
 Each row carries the envelope value that anchors it, the source passages and the Values verdict for it. Rows where the
 envelope and Values disagree are all scored, and a seeded tenth of the rows where they agree; the result estimates the
-error count of each from those scores and says whether the envelopes pass.
+error count of each from those scores and says whether the envelopes pass. A row is scored by a person's accepted
+decision, or else by a software proposal no entry has replaced; the result names how many rows each scored, and which
+models.
 """
 from __future__ import annotations
 
@@ -229,7 +231,19 @@ def _rate(count: Fraction, total: int) -> Record:
     return {'count': str(count), 'rate': str(exact), 'percent': f'{float(exact) * 100:.2f}'}
 
 
-def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setup: Record, edition: Record) -> Record:
+def _scorers(drawn: list[str], scorers: dict[str, Record]) -> Record:
+    """Who scored the drawn rows: how many a person scored and how many software did, the models, and which of the two
+    scored them all, or mixed."""
+    kinds = [scorers[i]['kind'] for i in drawn if i in scorers]
+    people, software = kinds.count('person'), kinds.count('software')
+    models = sorted({scorers[i]['name'] for i in drawn if i in scorers and scorers[i]['kind'] == 'software'})
+    whole = 'software' if software and not people else 'person' if people and not software else \
+        'mixed' if people else 'nobody'
+    return {'by': whole, 'person': people, 'software': software, 'models': models}
+
+
+def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setup: Record, edition: Record,
+           scorers: dict[str, Record] | None = None) -> Record:
     """The estimated error counts and whether the envelopes pass. The agreeing rows count by the share drawn of them."""
     agreeing = [r for r in rows if not r['disagree']]
     weight = Fraction(len(agreeing), sum(1 for r in agreeing if r['id'] in drawn)) if agreeing else Fraction(0)
@@ -265,7 +279,8 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
             'values_covered': covered,
             'envelope_errors': _rate(envelope_errors, total), 'values_errors': _rate(values_errors, total),
             'margin': str(MARGIN * total), 'agreeing_weight': str(weight), 'unscored': unscored,
-            'confirmed_envelope_errors': confirmed, 'invented': invented, 'strengthened': strengthened}
+            'confirmed_envelope_errors': confirmed, 'invented': invented, 'strengthened': strengthened,
+            'scored_by': _scorers(drawn, scorers or {})}
 
 
 def read(envelopes: Record, workspace: Path, entries: list[Record], export: Export = None,
@@ -274,26 +289,36 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
     from .assessments import _subjects
     from .claim_envelopes import _standing
     rows_of, _ = _subjects(entries, 'measurement:')
+    replaced = {e.get('replaces') for e in entries if isinstance(e, dict)}
     standing: dict[str, Record] = {}
     for subject in dict.fromkeys(r['subject'] for r in rows_of):
-        found = _standing([r for r in rows_of if r['subject'] == subject], entries)
+        history = [r for r in rows_of if r['subject'] == subject]
+        found = _standing(history, entries) or [
+            r for r in history if r['decision']['status'] == 'proposed' and r['id'] not in replaced
+            and subject != SETUP and (r['decision'].get('proposed_by') or {}).get('kind') == 'software']
         if found:
             standing[subject] = found[-1]
     edition = envelopes.get('edition') or {}
+    open_setups = [r for r in rows_of if r['subject'] == SETUP and r['decision']['status'] == 'proposed'
+                   and r['id'] not in replaced]
+    proposed = {'entry_id': open_setups[-1]['id'], 'decision': open_setups[-1]['decision']} if open_setups else None
     if SETUP not in standing:
-        return {'state': 'not_started', 'edition': edition,
+        return {'state': 'not_started', 'edition': edition, 'proposed_setup': proposed,
                 'reason': 'No measurement:setup decision records the Values verdicts, the seed and the edition.'}
     setup_row = standing[SETUP]
     setup = setup_row['decision']['measurement']
     joined = join(envelopes, Path(workspace), setup, export, view)
     drawn = sample(joined['rows'], setup['seed'])
-    scored = {subject.removeprefix('measurement:'): row['decision']['measurement'] for subject, row in standing.items()
-              if subject != SETUP and row['decision']['measurement']['edition_sha256'] == setup['edition_sha256']}
+    held = {subject.removeprefix('measurement:'): row for subject, row in standing.items()
+            if subject != SETUP and row['decision']['measurement']['edition_sha256'] == setup['edition_sha256']}
+    scored = {row_id: row['decision']['measurement'] for row_id, row in held.items()}
+    scorers = {row_id: row['decision']['decided_by'] or row['decision']['proposed_by'] for row_id, row in held.items()}
     for row in joined['rows']:
         row['sampled'] = row['id'] in drawn
         row['score'] = scored.get(row['id'])
-    return {'state': 'started', 'setup_entry': setup_row['id'], 'seed': setup['seed'],
+        row['scored_by'] = scorers.get(row['id'])
+    return {'state': 'started', 'setup_entry': setup_row['id'], 'seed': setup['seed'], 'proposed_setup': proposed,
             'scored_edition': {'number': setup['edition_number'], 'sha256': setup['edition_sha256']}, 'edition': edition,
             'rows': joined['rows'], 'unmatched_verdicts': joined['unmatched_verdicts'],
             'claims_sharing_id': joined['claims_sharing_id'], 'dropped': joined['dropped'], 'sample': drawn,
-            'result': result(joined['rows'], scored, drawn, setup, edition)}
+            'result': result(joined['rows'], scored, drawn, setup, edition, scorers)}

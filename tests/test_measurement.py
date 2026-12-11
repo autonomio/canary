@@ -170,6 +170,8 @@ def test_the_api_mcp_and_cli_set_up_score_and_report_the_measurement(tmp_path, r
     route = '/api/runs/' + key
     listed = mcp_server.tool_catalog(api_contract.document())['canary_measurement']
     assert listed['path'].replace('{key}', key) == route + '/measurement'
+    assert client.get(route + '/measurement').json()['code'] == 'envelopes_not_built'
+    client.post(route + '/claim-envelopes/rebuild', json={})
     empty = client.get(route + '/measurement').json()
     jsonschema.validate(empty, listed['tool'].outputSchema)
     assert empty['state'] == 'not_started'
@@ -179,6 +181,7 @@ def test_the_api_mcp_and_cli_set_up_score_and_report_the_measurement(tmp_path, r
         'request_id': 'r1', 'expected_last_entry': last,
         'decision': correction('86.5%', revised('Eradication rose to 86.5% (95% CI 1.04 to 1.34) in 446 children.'))})
     assert posted.status_code == 200, posted.json()
+    assert client.post(route + '/claim-envelopes/rebuild', json={}).json()['edition']['number'] == 2
     statement = client.get(route + '/claim-envelopes').json()['claims'][0]['statement']
     found = measurement.numbers(statement)
     assert found, statement
@@ -202,12 +205,26 @@ def test_the_api_mcp_and_cli_set_up_score_and_report_the_measurement(tmp_path, r
     assert first['values'] == 'pass' and first['claim_id'] == 'C1'
     assert [v['claim_id'] for v in started['unmatched_verdicts']] == ['c9']
     assert started['result']['outcome'] == 'incomplete' and started['result']['unscored'] == started['sample']
+    model = {'kind': 'software', 'name': 'scorer-model', 'model_version': 'scorer-model', 'prompt_reference': 'row form'}
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    proposal = client.post(route + '/review-decisions', json={'request_id': 's1', 'expected_last_entry': last, 'decision': {
+        'subject': 'measurement:' + started['sample'][0], 'subject_id': 'measurement:' + started['sample'][0],
+        'judgement': 'value right', 'status': 'proposed', 'reason': 'Read against the passage.', 'evidence': ['p1'],
+        'proposed_by': model, 'decided_by': None, 'checked_by': None,
+        'measurement': {'edition_sha256': started['scored_edition']['sha256'], 'value': 'right',
+                        'role': 'no_envelope_value', 'scope': 'no_envelope_value', 'invented': False}}})
+    assert proposal.status_code == 200, proposal.json()
+    by_software = client.get(route + '/measurement').json()
+    jsonschema.validate(by_software, listed['tool'].outputSchema)
+    assert by_software['result']['scored_by'] == {'by': 'software', 'person': 0, 'software': 1, 'models': ['scorer-model']}
+    assert next(r for r in by_software['rows'] if r['id'] == started['sample'][0])['scored_by'] == model
     for row_id in started['sample']:
         assert cli.main(['measurement', key, '--score', row_id, '--value', 'right', '--number-role', 'no_envelope_value',
                          '--scope', 'no_envelope_value', *person]) == 0
     capsys.readouterr()
     scored = client.get(route + '/measurement').json()
     assert scored['result']['unscored'] == [] and scored['result']['outcome'] in ('pass', 'fail')
+    assert scored['result']['scored_by'] == {'by': 'person', 'person': len(scored['sample']), 'software': 0, 'models': []}
     assert all(r['score'] is not None for r in scored['rows'] if r['sampled'])
     assert cli.main(['measurement', key, '--port', '8789']) == 0
     assert json.loads(capsys.readouterr().out)['result'] == scored['result']
@@ -275,3 +292,44 @@ def test_dropped_numbers_are_listed_with_their_reason_and_anchors_are_counted_by
     setup = {'edition_sha256': 'a' * 64}
     found = measurement.result(joined['rows'], {}, measurement.sample(joined['rows'], 1), setup, {'sha256': 'a' * 64})
     assert found['anchored'] == 2 and found['anchored_by_origin'] == {'result_field': 1, 'text_checked': 1}
+
+
+def test_a_setup_proposed_by_software_waits_for_a_person_to_accept_it(workspace):
+    software = {'kind': 'software', 'name': 'canary', 'model_version': 'none', 'prompt_reference': 'number check'}
+    decision = {'subject': 'measurement:setup', 'subject_id': 'measurement:setup', 'judgement': 'Measure edition 1',
+                'status': 'proposed', 'reason': 'Values verdicts.', 'evidence': ['values.json'], 'proposed_by': software,
+                'decided_by': None, 'checked_by': None, 'measurement': setup([verdict('86.5')])}
+    envelopes = {'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}
+    proposed = [{'id': 'e1', 'replaces': None, 'decision': decision}]
+    waiting = measurement.read(envelopes, workspace, proposed)
+    assert waiting['state'] == 'not_started' and waiting['proposed_setup'] == {'entry_id': 'e1', 'decision': decision}
+    person = {'kind': 'person', 'name': 'A. Reviewer', 'role': 'scorer', 'identity': 'self_declared'}
+    accepted = proposed + [{'id': 'e2', 'replaces': 'e1', 'decision': dict(decision, status='accepted', decided_by=person)}]
+    found = measurement.read(envelopes, workspace, accepted)
+    assert found['state'] == 'started' and found['setup_entry'] == 'e2' and found['proposed_setup'] is None
+
+
+def test_the_dashboard_says_who_scored_offers_a_proposed_setup_and_flags_old_envelopes(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    software = {'kind': 'software', 'name': 'scorer-model', 'model_version': 'v', 'prompt_reference': 'row form'}
+    proposed = {'entry_id': 'e1', 'decision': {'judgement': 'Measure edition 2 with seed 411', 'reason': 'Values verdicts.',
+                                               'evidence': ['values.json'], 'proposed_by': software}}
+    envelopes = {'protocol': '1.4', 'counts': {'claims': 1, 'with_envelope': 1, 'values': 1, 'values_without_span': 0,
+                                                'with_issues': 0}, 'edition': {'number': 2, 'sha256': SHA},
+                 'built': {'builder_sha256': 'b' * 64, 'current_builder_sha256': 'c' * 64, 'older_builder': True,
+                           'decisions_since': ['x'], 'latest_edition': 3}}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(envelopes) + '; S.measurement.k=' + json.dumps(
+        {'state': 'not_started', 'edition': {'number': 2, 'sha256': SHA}, 'proposed_setup': proposed}) + r''';
+const stale=envelopesHtml();
+assert.match(stale,/Contribution edition 3 has no envelopes yet; these are edition 2’s\./);
+assert.match(stale,/Envelopes built by an older builder <code>bbbbbbbbbbbb<\/code>; the current builder is <code>cccccccccccc<\/code>\./);
+assert.match(stale,/1 decision that can change an envelope was recorded since they were built\./);
+assert.match(stale,/data-rebuild-envelopes/);
+S.envelopes.k={error:'No claim envelopes are stored for this run yet; rebuild them to store them', code:'envelopes_not_built'};
+assert.match(envelopesHtml(),/data-rebuild-envelopes/);
+const html=measurementHtml();
+assert.match(html,/Setup proposed by software<\/strong> \(<code>scorer-model<\/code>\): Measure edition 2 with seed 411\./);
+assert.match(html,/form class="measure-accept" data-entry="e1"/);
+assert.match(measureScorer({kind:'software', name:'scorer-model'}),/Scored by software: <code>scorer-model<\/code>/);
+assert.match(measureScoredBy({by:'software', person:0, software:26, models:['scorer-model']}),/Software · 0 by a person · 26 by software \(<code>scorer-model<\/code>\)/);
+''')
