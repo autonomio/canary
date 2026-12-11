@@ -304,7 +304,11 @@ statistics for is unknown and listed as `value_type_not_in_result`. Once a contr
 the synthesis used, no pooled value is sent and the claim lists `synthesis_uses_corrected_value`. Each number takes the span of the one place the claim writes its exact decimal text, as a whole number: a minus, minus
 sign or en dash before it belongs to it, and a value followed by more digits or by an exponent such as `e-3` or `×10`
 is not written there, nor is an exponent's own digits or the 10 of `×10`. A number written with a power of ten, such
-as `5 × 10^9`, `5×10⁹` or `5e9`, takes the span of those words when its value equals the decimal exactly.
+as `5 × 10^9`, `1,000 x 10^6`, `5×10⁹`, `5e9` or `−1.5 × 10^-3`, takes the span of those words when its signed value
+equals the decimal exactly, and a number written with a bare decimal point, such as `.03`, takes the span of those
+words for `0.03`. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
+same forms the assertion keeps a number for, so a number kept is a number anchored. An assertion keeps no number
+from words of the other sign.
 A value the claim does not write, or writes in more than one place, keeps no span and is listed, and each span is
 checked against the statement before it is served. `counts.values_without_span` counts the values with no span.
 
