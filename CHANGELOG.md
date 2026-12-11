@@ -2,7 +2,8 @@
 
 ## v0.27.1 on 11th of December, 2026
 
-- Fix the measurement keeping a year after a reference's first author, as in "Shafaghi 2016 in Iranian patients", as a row: a year after the surname of the first author of one of the run's references published that year is a publication year.
+- Fix the measurement keeping a year after a reference's first author, as in "Shafaghi 2016 in Iranian patients", as a row: a year after a word the first author of one of the run's references published that year is cited by is a publication year. The words are those of "Surname, Given", or the first and last words of a name written without a comma, leaving out suffixes such as Jr. and initials; accents and letters such as Ø are folded.
+- Fix the measurement failing on a research view whose references or passages are not a list.
 
 ## v0.27.0 on 11th of December, 2026
 
