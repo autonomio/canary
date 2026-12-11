@@ -141,7 +141,7 @@ def test_verified_projection_does_not_decode_an_unused_investigation(tmp_path, m
 
 
 @pytest.mark.parametrize('defect', [
-    'dangling-family', 'duplicate-study', 'malformed-duplicate-study', 'missing-ancestry',
+    'dangling-family', 'duplicate-study', 'malformed-duplicate-study', 'missing-ancestry', 'run-level-count',
     'legacy-accounting', 'legacy-audit', 'unrelated-finding', 'clean',
 ])
 def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findings(tmp_path, defect):
@@ -201,16 +201,17 @@ def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findin
         dict(audit['evidence_checks'][0], evidence_id=identifier, reference_ids=['W2'],
              passage_ids=['W2-p0001'], study_family_ids=['S3'])
         for identifier in ('E2', 'E3'))
-    if defect in ('missing-ancestry', 'legacy-audit', 'unrelated-finding'):
+    if defect in ('missing-ancestry', 'legacy-audit', 'unrelated-finding', 'run-level-count'):
         audit['findings'] = [{
             'id': 'F1', 'severity': 'material',
             'scope': 'other' if defect == 'unrelated-finding' else 'study_accounting',
             'description': 'The study records omit the report\'s documented editorial ancestry.',
-            'claim_ids': [], 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'],
+            'claim_ids': ['C1'] if defect == 'missing-ancestry' else [],
+            'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'],
         }]
     bound = audit_validation.bind(payload, audit)
     if defect == 'legacy-audit':
-        bound['study_accounting_findings'] = [row['id'] for row in bound['study_accounting_findings']]
+        bound['study_accounting_findings'] = ['F1']
     assert all(check['assessment'] == 'supported' for check in bound['claim_checks'])
     final = corrections.finalize(payload, bound, [])
     engine.record_verified_result(tmp_path, final, manifest)
@@ -223,6 +224,9 @@ def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findin
     assert corrections.targets(payload, bound) == (['C1'] if affected else [])
     assert [claim['id'] for claim in final['claims']] == (['C2'] if affected else ['C1', 'C2', 'C3'])
     assert bool(final['verification'].get('study_accounting_issues')) == (affected or legacy)
+    if defect == 'run-level-count':
+        assert bound['study_accounting_findings'] == []
+        assert [row['id'] for row in final['verification']['run_findings']] == ['F1']
     assert manifest['status'] == ('complete' if defect == 'clean' else 'partial')
 
     exported = bundle_connectors.export(tmp_path, 'resolvent')

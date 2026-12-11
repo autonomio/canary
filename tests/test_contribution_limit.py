@@ -420,7 +420,7 @@ def test_oversized_verified_export_with_study_accounting_issues(contract_api, tm
     review['findings'] = [{
         'id': 'F1', 'severity': 'material', 'scope': 'study_accounting',
         'description': 'The study table omits a documented shared cohort.',
-        'claim_ids': [], 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'],
+        'claim_ids': ['C1'], 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001'],
     }]
     audit = audit_validation.bind(payload, review)
     final = corrections.finalize(payload, audit, [])

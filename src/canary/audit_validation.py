@@ -307,12 +307,12 @@ def bind(payload, raw, *, passages=()):
         record = dict(finding, claim_ids=named)
         if finding.get('scope') == 'study_accounting' and finding.get('severity') == 'material':
             refs, ids = finding.get('reference_ids'), finding.get('passage_ids')
-            if (conforms(finding, finding_schema) and refs and ids and set(refs) <= reviewed
+            if not (conforms(finding, finding_schema) and refs and ids and set(refs) <= reviewed
                     and all(p not in passage_issues(payload) and passages.get(p, {}).get('reference_id') in refs
                             for p in ids)):
-                study_accounting_findings.append(dict(record, id=label))
-            else:
                 errors.append('Study accounting finding ' + label + ' lacks inspected source passages')
+            elif set(named) & known:
+                study_accounting_findings.append(dict(record, id=label))
         findings.append(record)
     audit.update(claim_checks=bound, evidence_checks=independence, findings=findings, validation_issues=errors,
         study_accounting_findings=study_accounting_findings,
