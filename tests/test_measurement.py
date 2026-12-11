@@ -1,9 +1,10 @@
 import json
 
 import pytest
-from test_review_decisions_api import review_client  # noqa: F401
 
 from canary import measurement, review_decisions
+
+pytest_plugins = ['test_review_decisions_api']
 
 SHA = 'a' * 64
 STATEMENT = 'Eradication rose to 86.5% (95% CI 1.04 to 1.34) in 446 children [3], against 86.5% before.'

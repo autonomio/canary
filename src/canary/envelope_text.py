@@ -148,7 +148,7 @@ def group_comparison(statement: str, result: Record, study: Record | None, issue
     return found
 
 
-TEST = re.compile(rf'\b[pP]\s*(=|<)\s*(\d*\.\d+|\d+)')
+TEST = re.compile(r'\b[pP]\s*(=|<)\s*(\d*\.\d+|\d+)')
 
 
 def test(statement: str, result: Record | None, issues: list[Record]) -> Record | None:

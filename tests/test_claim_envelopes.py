@@ -1,9 +1,10 @@
 import json
 
 from jsonschema import Draft202012Validator
-from test_review_decisions_api import review_client  # noqa: F401
 
 from canary import coverage_protocol as protocol
+
+pytest_plugins = ['test_review_decisions_api']
 
 SCOPE = {'population': 'Children with H. pylori infection', 'interventions': ['Synbiotic with triple therapy'],
          'comparators': ['Triple therapy alone'], 'setting': None, 'conditions': None, 'time': None}
@@ -916,7 +917,7 @@ def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(t
     import sqlite3
 
     from canary import claim_envelopes, contribution_editions
-    client, workspace, route = adopted(tmp_path, review_client)
+    client, _, route = adopted(tmp_path, review_client)
     rebuilt(client, route)
     first = client.get(route + '/claim-envelopes').json()
     listed = client.get(route + '/contribution-editions').json()['editions']
@@ -941,7 +942,7 @@ def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(t
 
 def test_a_builder_change_makes_a_new_edition_recorded_as_software(tmp_path, review_client, monkeypatch):
     from canary import contribution_editions
-    client, workspace, route = adopted(tmp_path, review_client)
+    client, _, route = adopted(tmp_path, review_client)
     first = rebuilt(client, route)
     real = contribution_editions.builder
     monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(real(), builder_sha256='0' * 64))
@@ -964,7 +965,7 @@ def test_a_builder_change_makes_a_new_edition_recorded_as_software(tmp_path, rev
 
 
 def test_a_decision_that_leaves_the_envelopes_unchanged_makes_no_edition(tmp_path, review_client):
-    client, workspace, route = adopted(tmp_path, review_client)
+    client, _, route = adopted(tmp_path, review_client)
     first = rebuilt(client, route)
     last = client.get(route + '/review-decisions').json()['last_entry']
     proposed = client.post(route + '/review-decisions', json={
