@@ -18,6 +18,13 @@
 - Fix reading claim envelopes or the measurement building envelopes and making contribution editions: a read only serves the newest stored set, so editing the code on disk no longer leaves editions in real runs.
 - Fix a contribution edition recording a stale Canary version: no edition is made while the installed version metadata differs from the checkout's `pyproject.toml`.
 - Fix the measurement showing no source passage text for a sealed run, whose passages live in its research view rather than in passage files.
+- Fix recording a value correction from a stale install dropping the connection: it returns 409 `install_mismatch`, as rebuilding does.
+- Fix the text reader stopping a whole rebuild on a zero-padded number such as `07 days`.
+- Fix the text reader taking the first event count that rounds to a group's proportion: it takes the count the statement writes over the group's total.
+- Fix a p-value in a claim on several study results being reported as missing from a result; it lists `test_without_one_result`, and an unsent test is no longer counted as read from the text.
+- Fix a year after a capitalised ordinary word, as in "Among 1999 adults", being dropped as a publication year.
+- Fix the measurement: a score for another edition no longer hides one for the edition set up, a later edition without envelopes yields `edition_changed`, a new dashboard score replaces the earlier one through the row's `score_entry`, unreadable decisions and passage lines are listed instead of hidden or failing the request, and unsaved score forms survive a reload.
+- Fix discussion and investigation decisions marking envelopes stale and making editions, and an imported envelope set hiding the last rebuild check of a later edition.
 
 ## v0.26.0 on 11th of December, 2026
 

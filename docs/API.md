@@ -269,8 +269,10 @@ dashboard shows these as envelopes built by an older builder, with a Rebuild but
 `canary_rebuild_claim_envelopes` build them: when the builder changed or the envelopes differ, a new contribution edition
 sending the same contribution takes them, recorded as software with Canary's version and the builder's SHA-256 and the
 reasons; equal envelopes are only noted as checked. The response adds `rebuild`, whose `outcome` is `new_edition`,
-`stored` or `unchanged`, with its `reasons`. Rebuilding returns 409 `install_mismatch` while Canary's installed version
-differs from its source's `pyproject.toml`.
+`stored` or `unchanged`, with its `reasons`. Rebuilding, and recording a decision that makes an edition, return 409
+`install_mismatch` while Canary's installed version differs from its source's `pyproject.toml`. The decisions that can
+change an envelope are those recording an envelope part, a risk-of-bias, missing-results or certainty assessment, or a
+value correction.
 
 The research model records each claim's asserted scope and assertion with the claim, from protocol 0.25.0 on; runs
 before that send them as unknown. A person records or corrects them with a review decision whose subject ID is
@@ -343,7 +345,7 @@ Each sampled row is scored with a review decision whose subject ID is `measureme
 holds the edition's SHA-256 and four judgements: `value` right or wrong against the source, `role` right or wrong,
 `scope` fine or strengthened, and `invented` when the number is not in the source at all. A row with no envelope value
 scores role and scope as `no_envelope_value`. The latest standing score of a row counts; a score recorded for another
-edition does not. A score proposed by software counts until a person decides it, and each row's `scored_by` names who
+edition does not, and never hides a score for the edition set up. A score proposed by software counts until a person decides it, and each row's `scored_by` names who
 scored it: the person, or the software and its model. The result's `scored_by` counts the rows scored by a person and by
 software, with the models, and its `label` says `scored by software`, `partly scored by software`, `scored by a person`
 or `not scored`; the dashboard shows "Scored by software" when software scored any row. Only measurement rows count a
@@ -361,7 +363,10 @@ are exact fractions, with a percentage of all numbers. The outcome is `pass` whe
 at most Values errors plus 1% of all numbers, no number is invented, no scope is strengthened, and the envelopes anchor
 at least as many numbers as Values covers with a pass or a fail. It is `fail` when any check fails, `incomplete` while a
 sampled row is unscored, and `edition_changed` once the run has a newer edition than the one scored, which needs a new
-setup. `confirmed_envelope_errors` lists the rows to fix.
+setup; a later edition counts even when it has no stored envelopes yet. `confirmed_envelope_errors` lists the rows to
+fix. Each row's `score_entry` names the decision that scores it, which a new score replaces. Measurement decisions that
+cannot be read are listed in `unreadable_decisions`, and passage lines that are not a passage with an ID and text in
+`unreadable_passages` by file and line.
 
 `canary measurement KEY --setup FILE --seed N` records the setup from a file holding `claim_ids` and `verdicts`, with
 the edition read from the run. `canary measurement KEY --score ROW --value right --number-role right --scope fine`
