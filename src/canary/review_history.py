@@ -112,6 +112,8 @@ def _index_subject(subjects: dict[str, tuple[str, str]], identifier: str, entry:
         parent = entry.get('replaces')
         original = identifier if parent is None else subjects[parent][0]
         decision = entry['decision']
+        if not isinstance(decision.get('subject'), str) or not isinstance(decision.get('status'), str):
+            raise TypeError('A decision without a subject or status')
         subjects[identifier] = subject_id(entry, original), decision['subject']
     except (KeyError, TypeError, AttributeError) as error:
         raise ReviewStorageError('Invalid subject or correction link in the saved history') from error
@@ -247,7 +249,7 @@ def _import_history(root: Path, target: Path, bundle_id: str, checksum: str | No
         _recover_binding(root, snapshot, bundle_id, checksum)
         with _connect(path, mode='ro') as incoming:
             head = _header(incoming, bundle_id, checksum)
-            _verify_entries(incoming, bundle_id)
+            _verify_entries(incoming, bundle_id, subjects={})
             if (target / NAME).exists():
                 with _connect(target / NAME) as stored, stored:
                     _merge_history(stored, incoming, bundle_id, head)

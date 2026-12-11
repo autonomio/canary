@@ -455,3 +455,21 @@ def test_a_first_import_refuses_an_envelope_set_filed_under_another_edition(tmp_
     store = tmp_path / 'service'
     with pytest.raises(review_history.ReviewStorageError, match='names another edition'):
         review_history.import_history(workspace, store)
+
+
+@pytest.mark.parametrize('malformed', [['not', 'a', 'decision'], {'subject': 'envelope:C1'}, {'status': 'accepted'}])
+def test_an_import_refuses_a_decision_without_a_subject_or_status(tmp_path, malformed):
+    from canary.research_spec import digest
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    prepared(workspace)
+    head = record(workspace, decision())
+    bundle_id = review_history.edition(workspace)['bundle_id']
+    with sqlite3.connect(workspace / review_history.NAME) as db:
+        entry = json.loads(db.execute('SELECT body FROM entries WHERE id = ?', (head,)).fetchone()[0])
+        entry = {'decision': malformed, 'replaces': None, 'previous': head}
+        forged = digest([bundle_id, entry])
+        db.execute('INSERT INTO entries (id, body) VALUES (?, ?)', (forged, json.dumps(entry)))
+        db.execute('UPDATE history SET last_entry = ?', (forged,))
+    with pytest.raises(review_history.ReviewStorageError, match='Invalid subject'):
+        review_history.import_history(workspace, tmp_path / 'service')
