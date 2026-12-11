@@ -140,7 +140,7 @@ def test_correction_loop_keeps_original_rounds_and_finishes_with_supported_only_
     if action == 'revise': assert result['claims'][0]['text'].startswith('Revised') and not result['withheld_claims']
     else: assert not result['claims'] and len(result['withheld_claims']) == 1
     assert 'Synthetic source-based response.' not in requests[-1][2]  # Worker prompt explicitly forbids its inspection below.
-    assert 'Do not inspect correction-input.json' in requests[-1][2]
+    assert 'Never inspect correction-input.json, correction responses or reasoning, researcher transcripts' in requests[-1][2]
     coverage_export.export_bundle(tmp_path)
     graph = engine.read(tmp_path/'answer.json')
     assert graph['claims'] == [] if action!='revise' else graph['source_checks'][0]['assessment']=='supported'

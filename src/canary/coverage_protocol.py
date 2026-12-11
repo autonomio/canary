@@ -791,7 +791,8 @@ def audit_session_prompt(question, command, manifest, *, round_index=None):
     if round_index is not None:
         prompt += (f'\nPrior findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
                    'Recheck every current claim and shared scientific record against original sources. '
-                   'Never inspect correction-input.json, correction responses/reasoning or other round files.\n')
+                   'Never inspect correction-input.json, correction responses or reasoning, researcher transcripts '
+                   'or other round files.\n')
     return prompt
 
 
