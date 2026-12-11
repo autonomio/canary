@@ -988,6 +988,16 @@ def test_intention_to_treat_and_per_protocol_counts_of_one_overlap_are_two_entri
     assert shared_kinds(legacy) == []
 
 
+def test_matching_unreported_or_malformed_populations_are_unmatchable_and_never_compared():
+    for population in ('not_reported', ['intention_to_treat']):
+        graph = pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 12, 30, 41)))
+        for study in graph:
+            study['shared_with'][0]['outcomes'][0]['analysis_population'] = population
+        kinds = [i['kind'] for i in study_table.issues(graph, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)]
+        assert 'shared_population_unstated' in kinds
+        assert 'shared_counts_disagree' not in kinds and 'shared_populations_differ' not in kinds
+
+
 def test_a_malformed_population_or_outcome_is_reported_without_breaking_the_study_issues():
     graph = pair(sharing('S2', ('Pain', 12, 40, 30)), sharing('S1', ('Pain', 12, 30, 40)))
     graph[0]['shared_with'][0]['outcomes'][0]['analysis_population'] = ['intention_to_treat']
@@ -1023,6 +1033,8 @@ assert.match(html,/<p>Pain, intention to treat: 12 shared · 40 in S1 · not rep
 assert.equal(studyIssueText({kind:'shared_populations_differ',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_populations:{S1:['intention_to_treat','per_protocol'],S2:['intention_to_treat']}}),'Studies S1 and S2 record the participants they share for Pain from different analysis populations: S1 intention to treat and per protocol; S2 intention to treat.');
 assert.equal(studyIssueText({kind:'shared_population_unstated',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_populations:{S1:['not_reported'],S2:[null]}}),'Studies S1 and S2 do not both state the analysis population of the participants they share for Pain, so their records cannot be matched by population: S1 population not reported; S2 unstated.');
 assert.equal(studyIssueText({kind:'shared_count_exceeds_size',study_id:'S1',shared_study_id:'S2',outcome:'Pain',analysis_population:'per_protocol',shared:45,size:40,other_size:50}),'Study S1 shares 45 subjects with study S2 for Pain (per protocol), more than its own 40.');
+assert.equal(studyIssueText({kind:'shared_counts_disagree',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_population:'["x"]'}),'Studies S1 and S2 give different shared counts or sizes of participants for Pain (population unstated).');
+assert.match(studyTableHtml({...graph, studies: graph.studies.map(s=>({...s, shared_with:s.shared_with.map(l=>({...l, outcomes:l.outcomes.map(o=>({...o, analysis_population:'bogus'}))}))}))}),/<p>Pain, population unstated: 12 shared/);
 assert.equal(studyIssueText({kind:'duplicate_shared_outcome',study_id:'S1',shared_study_id:'S2',outcome:'Pain',analysis_population:'not_applicable'}),'Study S1 records the subjects it shares with study S2 for Pain (population not applicable) more than once.');
 assert.match(studyTableHtml({...graph, studies: graph.studies.map(s=>({...s, shared_with:s.shared_with.map(l=>({...l, outcomes:l.outcomes.map(o=>({...o, analysis_population:'not_applicable'}))}))}))}),/<p>Pain, population not applicable: 12 shared/);
 assert.equal(studyIssueText({kind:'shared_counts_disagree',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_population:'per_protocol'}),'Studies S1 and S2 give different shared counts or sizes of participants for Pain (per protocol).');

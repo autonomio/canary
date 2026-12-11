@@ -932,6 +932,9 @@ def test_binding_rejects_padding_foreign_spans_and_keeps_raw_research(tmp_path):
     assert payload["accounting"]["substantively_reviewed_publications"] == 1
     assert payload["accounting"]["uncertain_publications"] == 1
     assert payload["accounting"]["uncertain_publication_ids"] == ["W2"]
+    from canary.coverage_export import export_bundle
+    coverage = export_bundle(tmp_path)["coverage"]
+    assert (coverage["uncertain_papers"], coverage["uncertain_paper_ids"]) == (1, ["W2"])
     assert payload["reviewed_papers"][0]["reason"] == "Measured at 25.6 kHz."
     assert payload["reviewed_papers"][0]["recorded_reason"] == "Measured at 25."
     assert payload["accounting"]["minimum_met"] is False

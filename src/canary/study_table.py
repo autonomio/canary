@@ -22,6 +22,7 @@ REGISTRY_NUMBERS = {
 REGISTRIES = (*REGISTRY_NUMBERS, 'other')
 SHARED_COUNTS = ('shared', 'size', 'other_size')
 ANALYSIS_POPULATIONS = ('intention_to_treat', 'per_protocol', 'as_treated', 'other', 'not_reported', 'not_applicable')
+STATED_POPULATIONS = tuple(p for p in ANALYSIS_POPULATIONS if p != 'not_reported')
 STATE_WORDS = {'not_measured': 'not measured', 'measured_not_reported': 'measured but not reported', 'unclear': 'unclear'}
 PRECISION_PARTS = ('level', 'low', 'high', 'number', 'text')
 
@@ -140,15 +141,18 @@ def issues(studies, *, references, passages, reviews, plan):
                 sides.setdefault(pair[0], set()).add(key[4])
     found.extend({'kind': 'shared_counts_disagree', 'study_ids': [first, second], 'shares': shares, 'outcome': outcome,
                   'analysis_population': population}
-                 for (first, second, shares, outcome, population), seen in counted.items() if len(seen) > 1)
+                 for (first, second, shares, outcome, population), seen in counted.items()
+                 if len(seen) > 1 and (population is None or population in STATED_POPULATIONS))
     for (first, second, shares, outcome), sides in populations.items():
-        if len(sides) != 2 or len({frozenset(recorded) for recorded in sides.values()}) == 1:
+        values = {value for recorded in sides.values() for value in recorded}
+        if len(sides) != 2 or values == {None}:
             continue
         place = {'study_ids': [first, second], 'shares': shares, 'outcome': outcome,
                  'analysis_populations': {side: sorted(recorded, key=str) for side, recorded in sides.items()}}
-        unstated = any(value not in ANALYSIS_POPULATIONS or value == 'not_reported'
-                       for recorded in sides.values() for value in recorded)
-        found.append({'kind': 'shared_population_unstated' if unstated else 'shared_populations_differ', **place})
+        if any(value not in STATED_POPULATIONS for value in values):
+            found.append({'kind': 'shared_population_unstated', **place})
+        elif len({frozenset(recorded) for recorded in sides.values()}) > 1:
+            found.append({'kind': 'shared_populations_differ', **place})
     registered = {}
     for study in studies:
         for entry in _rows(study.get('registrations')):

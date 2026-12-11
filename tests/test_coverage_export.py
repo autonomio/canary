@@ -511,6 +511,8 @@ def test_review_count_matches_actual_audit_binder_and_keeps_full_ledger(tmp_path
     assert counts["reviewed_papers"] == audit_input["accounting"]["substantively_reviewed_publications"] == 1
     assert counts["core_papers"] == audit_input["accounting"]["core_publications"]
     assert counts["supporting_papers"] == audit_input["accounting"]["supporting_publications"]
+    assert counts["uncertain_papers"] == audit_input["accounting"]["uncertain_publications"]
+    assert counts["uncertain_paper_ids"] == audit_input["accounting"]["uncertain_publication_ids"]
     assert counts["review_record_issues"] == [{"kind": "duplicate_review_record", "work_id": target,
         "record_count": 2, "counted_record_index": None if duplicate_version else 2,
         "eligible_record_indices": [2, 3], "retained_record_index": 2}]

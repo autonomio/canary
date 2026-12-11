@@ -275,7 +275,8 @@ def test_below_target_coverage_exposes_reported_scarcity_without_certifying_it(t
 const before=JSON.stringify(graph),data={run:{selection_method:'coverage-guided'},coverage:graph};
 const html=coverageSelectionHtml(data);
 assert.match(html,/27 reviewed publications · 9 core · 18 supporting · target 50 publications/);
-assert.doesNotMatch(cliSourceCounts(data), /included reports|included studies|participants/);
+assert.doesNotMatch(cliSourceCounts(data), /included reports|included studies|participants|uncertain/);
+assert.match(cliSourceCounts({...data,coverage:{...graph,uncertain_papers:2}}), /18 supporting · 2 read in full with eligibility uncertain · target 50/);
 assert.match(cliSourceCounts({...data,coverage:{...graph,participant_count:0}}), /participants: 0/);
 assert.match(html,/Reported scarcity; not independently verified\./);
 assert.match(html,/No further eligible publications in the assessed pool\./);
