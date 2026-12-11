@@ -442,8 +442,8 @@ its three numbers come from in `analysis_population`: `intention_to_treat`, `per
 each, so two entries for one outcome are a duplicate only when they name the same population. The two studies of a pair
 that record an outcome from different sets of stated populations are flagged as `shared_populations_differ`; when
 either side leaves a population unstated, records `not_reported` or records a value outside the list, the records cannot be matched and are flagged as
-`shared_population_unstated` instead. Entries saved
-before 0.26.0 name no population and are compared as before. The Resolvent export has no place for the population.
+`shared_population_unstated` instead, even when both sides record the same such value, and their counts are not
+compared. Entries saved before 0.26.0, where both sides name no population, are compared as before. The Resolvent export has no place for the population.
 
 From 0.24.0 each study lists its `registrations`: each registration number the reports give, with its registry, such
 as `nct` or `isrctn` (or `other` with the registry's name), and the passages that show it. Canary checks each number
