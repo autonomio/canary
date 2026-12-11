@@ -4119,7 +4119,7 @@
       }
 
       function formsOpen() {
-        return document.querySelector("#detail form.discussion-form, #detail form.investigation-form, #detail form.investigation-import");
+        return document.querySelector("#detail form.discussion-form, #detail form.investigation-form, #detail form.investigation-import, #detail form.measure-form[data-dirty]");
       }
 
       async function followAssessmentDraft(key, receipt) {
@@ -5427,10 +5427,30 @@
     try { localStorage.setItem(DISCUSSION_PERSON, JSON.stringify({name, role})); } catch {}
     return {kind:'person', name, role, identity:'self_declared'};
   }
-  async function measureReload(key) {
+  function measureDrafts() {
+    return [...document.querySelectorAll('#detail form.measure-form[data-dirty]')].map(form=>({row:form.dataset.row,
+      fields:[...form.elements].filter(e=>e.name).map(e=>({name:e.name, value:e.value, checked:e.checked}))}));
+  }
+  function restoreMeasureDrafts(drafts) {
+    for (const draft of drafts) {
+      const form=[...document.querySelectorAll('#detail form.measure-form')].find(f=>f.dataset.row===draft.row);
+      if (!form) continue;
+      for (const field of draft.fields) {
+        const element=[...form.elements].find(e=>e.name===field.name && (e.type!=='radio' || e.value===field.value));
+        if (!element) continue;
+        if (element.type==='radio' || element.type==='checkbox') element.checked=field.checked;
+        else element.value=field.value;
+      }
+      form.dataset.dirty='1';
+    }
+  }
+  async function measureReload(key, saved) {
     try { S.measurement[key]=await api(`/api/runs/${encodeURIComponent(key)}/measurement`); }
     catch (e) { S.measurement[key]={error:e.message}; }
-    if (S.selected===key) renderDetail();
+    if (S.selected!==key) return;
+    const drafts=measureDrafts().filter(d=>d.row!==saved);
+    renderDetail();
+    restoreMeasureDrafts(drafts);
   }
   function setUpMeasurement() {
     document.addEventListener('click', event => {
@@ -5457,6 +5477,10 @@
         button.textContent='Rebuild envelopes';
       }
     });
+    document.addEventListener('input', event => {
+      const form=event.target.closest('form.measure-form');
+      if (form) form.dataset.dirty='1';
+    });
     document.addEventListener('submit', async event => {
       const form=event.target.closest('form.measure-form, form.measure-setup, form.measure-accept');
       if (!form) return;
@@ -5480,6 +5504,7 @@
         const value=pick('value'), role=pick('role'), scope=pick('scope');
         if (!value || !role || !scope) { status.textContent='Choose each judgement before saving.'; return; }
         const row=(S.measurement[key].rows || []).find(r=>r.id===form.dataset.row);
+        replaces=row?.score_entry || null;
         decision={subject:'measurement:'+form.dataset.row, subject_id:'measurement:'+form.dataset.row,
           judgement:`value ${value}, role ${role}, scope ${scope}${form.elements.invented.checked ? ', invented' : ''}`, status:'accepted',
           reason:'Scored against the source passages.', evidence:(row?.passages || []).map(p=>p.id).concat(row?.passages?.length ? [] : ['The source papers']),
@@ -5491,7 +5516,7 @@
       try {
         await measurePost(key, decision, replaces);
         toast(form.classList.contains('measure-form') ? 'Score recorded.' : 'Measurement set up.');
-        await measureReload(key);
+        await measureReload(key, form.dataset.row);
       } catch (error) {
         status.textContent=error.message + (/newer review edition/.test(error.message) ? ' Reload to see it.' : '');
         submit.disabled=false;

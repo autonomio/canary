@@ -361,3 +361,45 @@ def test_a_software_proposal_counts_for_nothing_outside_the_measurement(tmp_path
     finish(tmp_path)
     record(tmp_path, correction('Corrected value', revised(), status='proposed') | {'proposed_by': software, 'decided_by': None})
     assert editions(tmp_path) == []
+
+
+def test_a_score_counts_only_for_the_edition_set_up_so_a_later_software_score_is_not_shadowed(workspace):
+    software = {'kind': 'software', 'name': 'claude-opus-5-5', 'model_version': 'claude-opus-5-5',
+                'prompt_reference': 'measurement trial'}
+    later = dict(setup([verdict('1.04')]), edition_number=2, edition_sha256='b' * 64)
+    envelopes = {'claims': [claim()], 'edition': {'number': 2, 'sha256': 'b' * 64}}
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:C1/1.04/1', score(value='wrong'))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:setup', later)},
+               {'id': 'e3', 'replaces': None,
+                'decision': dict(decision('measurement:C1/1.04/1', dict(score(), edition_sha256='b' * 64)),
+                                 status='proposed', proposed_by=software, decided_by=None)}]
+    rows = {r['id']: r for r in measurement.read(envelopes, workspace, entries)['rows']}
+    assert rows['C1/1.04/1']['score']['value'] == 'right' and rows['C1/1.04/1']['score_entry'] == 'e3'
+    assert rows['C1/1.04/1']['scored_by'] == software
+
+
+def test_a_later_edition_without_envelopes_leaves_the_measurement_on_an_old_edition():
+    rows = rows_for(10, 1)
+    assert measurement.result(rows, {}, ['A0/1/1'], setup([]), {'sha256': SHA}, latest_edition=1)['outcome'] != 'edition_changed'
+    assert measurement.result(rows, {}, ['A0/1/1'], setup([]), {'sha256': SHA}, latest_edition=2)['outcome'] == 'edition_changed'
+
+
+def test_unreadable_passages_and_decisions_are_listed_rather_than_failing_the_measurement(workspace):
+    with (workspace / 'passages' / 'W1.jsonl').open('a') as handle:
+        handle.write('{"page": 4}\nnot json\n')
+    unreadable = []
+    found = measurement.passage_texts(workspace, unreadable=unreadable)
+    assert set(found) == {'W1-p0001', 'W1-p0002'} and unreadable == [{'file': 'W1.jsonl', 'line': 3},
+                                                                       {'file': 'W1.jsonl', 'line': 4}]
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:C1/1.04/1', {'value': 'right'})}]
+    read = measurement.read({'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}, workspace, entries)
+    assert [u['entry_id'] for u in read['unreadable_decisions']] == ['e2']
+    assert read['unreadable_passages'] == unreadable
+
+
+def test_a_year_after_a_capitalised_ordinary_word_is_a_number_not_a_publication_year():
+    from canary.measurement import name_number, numbers
+    for statement in ('Among 1999 adults, eradication rose.', 'In 2019, eradication rose.', 'Total 2016 enrolled.'):
+        assert [name_number(statement, n['start'], n['end']) for n in numbers(statement)] == [None]
+    assert name_number('Smith 2019 found it.', 6, 10) == 'publication year'

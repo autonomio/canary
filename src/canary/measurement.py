@@ -34,9 +34,15 @@ VERDICTS = ('pass', 'fail', 'not_covered')
 SAMPLE = Fraction(1, 10)
 MARGIN = Fraction(1, 100)
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
+NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
+             'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
+             'Total', 'Under', 'Until', 'Up', 'With', 'Within')
 NAMES = [
-    ('publication year', re.compile(r"(?:et al\.(?:['\u2019]s)?|[A-Z\u00c0-\u024f][\w\u00c0-\u024f-]*)\s+$"),
-     re.compile(r'(19|20)[0-9]{2}$'), re.compile(r'\s*(%|(?:mg|g|kg|ml|mL|CFU|IU|days?|weeks?|months?|years?|patients|participants|children|people)\b)')),
+    ('publication year', re.compile(r"(?:et al\.(?:['\u2019]s)?|(?<![\w\u00c0-\u024f])(?!(?:" + '|'.join(NOT_NAMES)
+                                    + r")\s)[A-Z\u00c0-\u024f][\w\u00c0-\u024f-]*)\s+$"),
+     re.compile(r'(19|20)[0-9]{2}$'), re.compile(r'\s*(%|(?:mg|g|kg|ml|mL|CFU|IU|days?|weeks?|months?|years?|patients|'
+                                                 r'participants|children|people|adults|subjects|cases|individuals|women|'
+                                                 r'men|infants|volunteers|samples)\b)')),
     ('isotope label', re.compile(r'\b(?:carbon|nitrogen|oxygen|hydrogen|C|N|O|H)-$', re.IGNORECASE), None, None),
     ('strain or product code', re.compile(r'[A-Za-z]$'), None, None),
     ('table or figure label', re.compile(r'\b(?:Table|Figure|Fig\.)\s+$'), None, None),
@@ -125,9 +131,10 @@ def _anchor(envelope: Record | None, start: int, end: int, origins: Record | Non
     return None
 
 
-def passage_texts(workspace: Path, view: Record | None = None) -> dict[str, Record]:
+def passage_texts(workspace: Path, view: Record | None = None, unreadable: list[Record] | None = None) -> dict[str, Record]:
     """Every source passage of the run by ID: those the research view holds, which is where a sealed run keeps them,
-    then those in the workspace's passage files."""
+    then those in the workspace's passage files. A passage line that is not a passage with an ID and text is listed in
+    `unreadable` by file and line."""
     found = {}
     answer = (view or {}).get('answer') if isinstance((view or {}).get('answer'), dict) else {}
     for row in answer.get('passages') or []:
@@ -135,12 +142,20 @@ def passage_texts(workspace: Path, view: Record | None = None) -> dict[str, Reco
             found[row['id']] = {'id': row['id'], 'reference_id': row.get('reference_id'), 'page': row.get('page'),
                                 'text': row['text']}
     for path in sorted(Path(workspace, 'passages').glob('*.jsonl')):
-        for line in path.read_text(encoding='utf-8').splitlines():
-            if line.strip():
+        for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
                 row = json.loads(line)
-                if row['id'] not in found:
-                    found[row['id']] = {'id': row['id'], 'reference_id': row.get('reference_id'), 'page': row.get('page'),
-                                        'text': row['text']}
+            except ValueError:
+                row = None
+            if not isinstance(row, dict) or not isinstance(row.get('id'), str) or not isinstance(row.get('text'), str):
+                if unreadable is not None:
+                    unreadable.append({'file': path.name, 'line': number})
+                continue
+            if row['id'] not in found:
+                found[row['id']] = {'id': row['id'], 'reference_id': row.get('reference_id'), 'page': row.get('page'),
+                                    'text': row['text']}
     return found
 
 
@@ -170,7 +185,8 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
          view: Record | None = None) -> Record:
     """One row per number in each claim, joined with the Values verdicts. A verdict that names no row is listed. The
     Resolvent export, or a callable returning it, is read only when the verdicts name the contribution's claim IDs."""
-    texts = passage_texts(workspace, view)
+    unreadable: list[Record] = []
+    texts = passage_texts(workspace, view, unreadable)
     verdicts: dict[tuple, Record] = {}
     unmatched = []
     mapping = None
@@ -208,7 +224,8 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
             row['disagree'] = (anchor is not None) != (row['values'] == 'pass')
             rows.append(row)
     unmatched.extend(dict(v, reason='The claim writes no such number.') for v in verdicts.values())
-    return {'rows': rows, 'unmatched_verdicts': unmatched, 'claims_sharing_id': shared, 'dropped': dropped}
+    return {'rows': rows, 'unmatched_verdicts': unmatched, 'claims_sharing_id': shared, 'dropped': dropped,
+            'unreadable_passages': unreadable}
 
 
 def sample(rows: list[Record], seed: int) -> list[str]:
@@ -246,7 +263,7 @@ def _scorers(drawn: list[str], scorers: dict[str, Record]) -> Record:
 
 
 def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setup: Record, edition: Record,
-           scorers: dict[str, Record] | None = None) -> Record:
+           scorers: dict[str, Record] | None = None, latest_edition: int | None = None) -> Record:
     """The estimated error counts and whether the envelopes pass. The agreeing rows count by the share drawn of them."""
     agreeing = [r for r in rows if not r['disagree']]
     weight = Fraction(len(agreeing), sum(1 for r in agreeing if r['id'] in drawn)) if agreeing else Fraction(0)
@@ -272,7 +289,7 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
     anchored = sum(r['anchor'] is not None for r in rows)
     covered = sum(r['values'] in ('pass', 'fail') for r in rows)
     unscored = [i for i in drawn if i not in scored]
-    current = edition.get('sha256') == setup['edition_sha256']
+    current = edition.get('sha256') == setup['edition_sha256'] and (latest_edition is None or latest_edition <= setup['edition_number'])
     checks = {'errors_within_margin': envelope_errors <= values_errors + MARGIN * total, 'no_number_invented': not invented,
               'no_scope_strengthened': not strengthened, 'anchors_cover_values': anchored >= covered}
     outcome = ('edition_changed' if not current else 'incomplete' if unscored else
@@ -291,37 +308,43 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
     """The measurement of a run: its setup, rows, sample, scores and result, or why it has not started."""
     from .assessments import _subjects
     from .claim_envelopes import _standing
-    rows_of, _ = _subjects(entries, 'measurement:')
+    rows_of, unreadable = _subjects(entries, 'measurement:')
     replaced = {e.get('replaces') for e in entries if isinstance(e, dict)}
-    standing: dict[str, Record] = {}
-    for subject in dict.fromkeys(r['subject'] for r in rows_of):
-        history = [r for r in rows_of if r['subject'] == subject]
+
+    def standing_in(history: list[Record], software: bool) -> Record | None:
         found = _standing(history, entries) or [
-            r for r in history if r['decision']['status'] == 'proposed' and r['id'] not in replaced
-            and subject != SETUP and (r['decision'].get('proposed_by') or {}).get('kind') == 'software']
-        if found:
-            standing[subject] = found[-1]
+            r for r in history if software and r['decision']['status'] == 'proposed' and r['id'] not in replaced
+            and (r['decision'].get('proposed_by') or {}).get('kind') == 'software']
+        return found[-1] if found else None
+
+    setup_row = standing_in([r for r in rows_of if r['subject'] == SETUP], False)
     edition = envelopes.get('edition') or {}
     open_setups = [r for r in rows_of if r['subject'] == SETUP and r['decision']['status'] == 'proposed'
                    and r['id'] not in replaced]
     proposed = {'entry_id': open_setups[-1]['id'], 'decision': open_setups[-1]['decision']} if open_setups else None
-    if SETUP not in standing:
-        return {'state': 'not_started', 'edition': edition, 'proposed_setup': proposed,
+    if setup_row is None:
+        return {'state': 'not_started', 'edition': edition, 'proposed_setup': proposed, 'unreadable_decisions': unreadable,
                 'reason': 'No measurement:setup decision records the Values verdicts, the seed and the edition.'}
-    setup_row = standing[SETUP]
     setup = setup_row['decision']['measurement']
     joined = join(envelopes, Path(workspace), setup, export, view)
     drawn = sample(joined['rows'], setup['seed'])
-    held = {subject.removeprefix('measurement:'): row for subject, row in standing.items()
-            if subject != SETUP and row['decision']['measurement']['edition_sha256'] == setup['edition_sha256']}
+    held = {}
+    for subject in dict.fromkeys(r['subject'] for r in rows_of if r['subject'] != SETUP):
+        found = standing_in([r for r in rows_of if r['subject'] == subject
+                             and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']], True)
+        if found is not None:
+            held[subject.removeprefix('measurement:')] = found
     scored = {row_id: row['decision']['measurement'] for row_id, row in held.items()}
     scorers = {row_id: row['decision']['decided_by'] or row['decision']['proposed_by'] for row_id, row in held.items()}
     for row in joined['rows']:
         row['sampled'] = row['id'] in drawn
         row['score'] = scored.get(row['id'])
         row['scored_by'] = scorers.get(row['id'])
+        row['score_entry'] = held[row['id']]['id'] if row['id'] in held else None
     return {'state': 'started', 'setup_entry': setup_row['id'], 'seed': setup['seed'], 'proposed_setup': proposed,
             'scored_edition': {'number': setup['edition_number'], 'sha256': setup['edition_sha256']}, 'edition': edition,
             'rows': joined['rows'], 'unmatched_verdicts': joined['unmatched_verdicts'],
             'claims_sharing_id': joined['claims_sharing_id'], 'dropped': joined['dropped'], 'sample': drawn,
-            'result': result(joined['rows'], scored, drawn, setup, edition, scorers)}
+            'unreadable_decisions': unreadable, 'unreadable_passages': joined['unreadable_passages'],
+            'result': result(joined['rows'], scored, drawn, setup, edition, scorers,
+                             (envelopes.get('built') or {}).get('latest_edition'))}
