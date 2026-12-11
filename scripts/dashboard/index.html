@@ -4780,6 +4780,7 @@
       duplicate_shared_outcome:()=>`Study ${i.study_id} records the subjects it shares with study ${i.shared_study_id} for ${i.outcome}${sharedPopulation(i.analysis_population)} more than once.`,
       shared_count_exceeds_size:()=>`Study ${i.study_id} shares ${i.shared} subjects with study ${i.shared_study_id} for ${i.outcome}, more than ${i.shared > i.size ? `its own ${i.size}` : `the other study's ${i.other_size}`}.`,
       shared_counts_disagree:()=>`Studies ${(i.study_ids || []).join(' and ')} give different shared counts or sizes of ${i.shares || 'subjects'} for ${i.outcome}${sharedPopulation(i.analysis_population)}.`,
+      shared_population_unstated:()=>`Studies ${(i.study_ids || []).join(' and ')} do not both state the analysis population of the ${i.shares || 'subjects'} they share for ${i.outcome}, so their records cannot be matched by population.`,
       shared_populations_differ:()=>`Studies ${(i.study_ids || []).join(' and ')} record the ${i.shares || 'subjects'} they share for ${i.outcome} from different analysis populations: ${Object.entries(i.analysis_populations || {}).map(([s,p])=>`${s} ${p.map(x=>SHARED_POPULATIONS[x] || 'unstated').join(' and ')}`).join('; ')}.`,
       duplicate_shared_link:()=>`Study ${i.study_id} records sharing ${i.shares} with study ${i.shared_study_id} more than once.`,
       missing_planned_variable:()=>`Planned variable ${i.variable} is not recorded.`,

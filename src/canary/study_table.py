@@ -129,10 +129,13 @@ def issues(studies, *, references, passages, reviews, plan):
     found.extend({'kind': 'shared_counts_disagree', 'study_ids': [first, second], 'shares': shares, 'outcome': outcome,
                   'analysis_population': population}
                  for (first, second, shares, outcome, population), seen in counted.items() if len(seen) > 1)
-    found.extend({'kind': 'shared_populations_differ', 'study_ids': [first, second], 'shares': shares, 'outcome': outcome,
-                  'analysis_populations': {side: sorted(map(str, recorded)) for side, recorded in sides.items()}}
-                 for (first, second, shares, outcome), sides in populations.items()
-                 if len(sides) == 2 and len({frozenset(recorded) for recorded in sides.values()}) > 1)
+    for (first, second, shares, outcome), sides in populations.items():
+        if len(sides) != 2 or len({frozenset(recorded) for recorded in sides.values()}) == 1:
+            continue
+        place = {'study_ids': [first, second], 'shares': shares, 'outcome': outcome,
+                 'analysis_populations': {side: sorted(map(str, recorded)) for side, recorded in sides.items()}}
+        unstated = any(None in recorded or 'not_reported' in recorded for recorded in sides.values())
+        found.append({'kind': 'shared_population_unstated' if unstated else 'shared_populations_differ', **place})
     registered = {}
     for study in studies:
         for entry in _rows(study.get('registrations')):

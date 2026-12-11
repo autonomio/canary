@@ -972,6 +972,12 @@ def test_intention_to_treat_and_per_protocol_counts_of_one_overlap_are_two_entri
              if i['kind'] == 'shared_populations_differ']
     assert [i['analysis_populations'] for i in found] == [
         {'S1': ['intention_to_treat', 'per_protocol'], 'S2': ['intention_to_treat']}]
+    unstated = pair(sharing('S2', ('Pain', 12, 40, 30), population='not_reported'), sharing('S1', ('Pain', 12, 30, 40)))
+    del unstated[1]['shared_with'][0]['outcomes'][0]['analysis_population']
+    assert [(i['kind'], i['analysis_populations']) for i in study_table.issues(
+        unstated, references=REFERENCES, passages=PASSAGES, reviews=REVIEWS, plan=PLAN)
+        if i['kind'] in ('shared_populations_differ', 'shared_population_unstated', 'shared_counts_disagree')] == [
+        ('shared_population_unstated', {'S1': ['not_reported'], 'S2': ['None']})]
     assert shared_kinds(pair(sharing('S2', ('Pain', 68, 68, 446), ('Pain', 68, 68, 416)), None)) == [
         ('duplicate_shared_outcome', 'Pain'), ('shared_counts_disagree', 'Pain')]
     legacy = pair(sharing('S2', ('Pain', 12, 40, 30), population=None), sharing('S1', ('Pain', 12, 30, 40), population=None))
@@ -991,6 +997,7 @@ def test_the_dashboard_shows_shared_counts_and_sizes(tmp_path):
 const html=studyTableHtml(graph);
 assert.match(html,/<p>Pain, intention to treat: 12 shared · 40 in S1 · not reported in S2<\/p><p class="hint">Table 2\.<\/p>/);
 assert.equal(studyIssueText({kind:'shared_populations_differ',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_populations:{S1:['intention_to_treat','per_protocol'],S2:['intention_to_treat']}}),'Studies S1 and S2 record the participants they share for Pain from different analysis populations: S1 intention to treat and per protocol; S2 intention to treat.');
+assert.equal(studyIssueText({kind:'shared_population_unstated',study_ids:['S1','S2'],shares:'participants',outcome:'Pain'}),'Studies S1 and S2 do not both state the analysis population of the participants they share for Pain, so their records cannot be matched by population.');
 assert.equal(studyIssueText({kind:'shared_counts_disagree',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_population:'per_protocol'}),'Studies S1 and S2 give different shared counts or sizes of participants for Pain (per protocol).');
 assert.equal(studyIssueText({kind:'shared_count_exceeds_size',study_id:'S1',shared_study_id:'S2',outcome:'Pain',shared:45,size:40,other_size:50}),'Study S1 shares 45 subjects with study S2 for Pain, more than its own 40.');
 ''')
