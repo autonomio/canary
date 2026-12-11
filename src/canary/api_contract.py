@@ -574,8 +574,11 @@ def schemas():
                                                                 ['result_field','text_checked']),'values_covered':I,'envelope_errors':O,'values_errors':O,'margin':S,
                           'agreeing_weight':S,'unscored':arr(S),'confirmed_envelope_errors':arr(S),'invented':arr(S),
                           'strengthened':arr(S),
-                          'scored_by':obj({'by':{'enum':['person','software','mixed','nobody']},'person':I,'software':I,
-                                           'models':arr(S)},['by','person','software','models'])},closed=False)},
+                          'scored_by':obj({'by':{'enum':['person','software','mixed','nobody']},
+                                           'label':{'enum':['scored by a person','scored by software',
+                                                            'partly scored by software','not scored']},
+                                           'person':I,'software':I,'models':arr(S)},
+                                          ['by','label','person','software','models'])},closed=False)},
             ['key','state','edition']),
         'ContributionEditions':obj({'editions':arr(obj({
             'number':I,'last_entry':nullable(S),'sha256':S,'previous_sha256':nullable(S),'bytes':I,'within_limit':B,

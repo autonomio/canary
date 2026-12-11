@@ -216,7 +216,8 @@ def test_the_api_mcp_and_cli_set_up_score_and_report_the_measurement(tmp_path, r
     assert proposal.status_code == 200, proposal.json()
     by_software = client.get(route + '/measurement').json()
     jsonschema.validate(by_software, listed['tool'].outputSchema)
-    assert by_software['result']['scored_by'] == {'by': 'software', 'person': 0, 'software': 1, 'models': ['scorer-model']}
+    assert by_software['result']['scored_by'] == {'by': 'software', 'label': 'scored by software', 'person': 0,
+                                                  'software': 1, 'models': ['scorer-model']}
     assert next(r for r in by_software['rows'] if r['id'] == started['sample'][0])['scored_by'] == model
     for row_id in started['sample']:
         assert cli.main(['measurement', key, '--score', row_id, '--value', 'right', '--number-role', 'no_envelope_value',
@@ -224,7 +225,8 @@ def test_the_api_mcp_and_cli_set_up_score_and_report_the_measurement(tmp_path, r
     capsys.readouterr()
     scored = client.get(route + '/measurement').json()
     assert scored['result']['unscored'] == [] and scored['result']['outcome'] in ('pass', 'fail')
-    assert scored['result']['scored_by'] == {'by': 'person', 'person': len(scored['sample']), 'software': 0, 'models': []}
+    assert scored['result']['scored_by'] == {'by': 'person', 'label': 'scored by a person', 'person': len(scored['sample']),
+                                             'software': 0, 'models': []}
     assert all(r['score'] is not None for r in scored['rows'] if r['sampled'])
     assert cli.main(['measurement', key, '--port', '8789']) == 0
     assert json.loads(capsys.readouterr().out)['result'] == scored['result']
@@ -331,5 +333,30 @@ const html=measurementHtml();
 assert.match(html,/Setup proposed by software<\/strong> \(<code>scorer-model<\/code>\): Measure edition 2 with seed 411\./);
 assert.match(html,/form class="measure-accept" data-entry="e1"/);
 assert.match(measureScorer({kind:'software', name:'scorer-model'}),/Scored by software: <code>scorer-model<\/code>/);
+S.measurement.k={state:'started', seed:411, scored_edition:{number:2, sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, edition:{number:2, sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, rows:[], sample:[], unmatched_verdicts:[], claims_sharing_id:[], result:{outcome:'fail', checks:{}, numbers:1, anchored:1, values_covered:1, envelope_errors:{count:'0', percent:'0'}, values_errors:{count:'0', percent:'0'}, margin:'0', agreeing_weight:'1', confirmed_envelope_errors:[], invented:[], strengthened:[], scored_by:{by:'software', label:'scored by software', person:0, software:26, models:['scorer-model']}}};
+assert.match(measurementHtml(),/<span class="badge attention" data-qa="scored-by-software">Scored by software<\/span>/);
 assert.match(measureScoredBy({by:'software', person:0, software:26, models:['scorer-model']}),/Software · 0 by a person · 26 by software \(<code>scorer-model<\/code>\)/);
 ''')
+
+
+def test_a_software_proposal_counts_for_nothing_outside_the_measurement(tmp_path):
+    import test_assessments
+    import test_certainty
+    from test_contribution_editions import correction, editions, record, revised
+    from test_verified_exports import finish
+
+    from canary import assessments, certainty
+    software = test_assessments.SOFTWARE
+    graph = {'studies': [{'id': 'S1', 'citation': 'Synthetic 2020', 'reports': []}],
+             'study_results': [{'id': 'R1', 'study_id': 'S1'}], 'claims': [{'id': 'C1', 'study_result_ids': ['R1']}],
+             'syntheses': [{'id': 'Y1', 'study_result_ids': ['R1']}],
+             'study_table_editions': [{'number': 1, 'sha256': 'a', 'changes': []}]}
+    proposal = dict(test_assessments.synthetic_decision(), status='proposed', proposed_by=software, decided_by=None)
+    [subject] = assessments.review(graph, [test_assessments.entry('p1', proposal)])['studies'][0]['assessments']
+    assert subject['current'] == [] and [p['counts_as_review_assessment'] for p in subject['proposals']] == [False]
+    rating = dict(test_certainty.rating(), status='proposed', proposed_by=software, decided_by=None)
+    rated = certainty.review(test_certainty.graph(), [test_certainty.entry('p1', rating)])
+    assert rated['counts']['rated'] == 0 and rated['counts']['proposals_not_checked'] == 1
+    finish(tmp_path)
+    record(tmp_path, correction('Corrected value', revised(), status='proposed') | {'proposed_by': software, 'decided_by': None})
+    assert editions(tmp_path) == []

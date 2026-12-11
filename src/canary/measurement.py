@@ -5,7 +5,8 @@ Each row carries the envelope value that anchors it, the source passages and the
 envelope and Values disagree are all scored, and a seeded tenth of the rows where they agree; the result estimates the
 error count of each from those scores and says whether the envelopes pass. A row is scored by a person's accepted
 decision, or else by a software proposal no entry has replaced; the result names how many rows each scored, and which
-models.
+models, and says "scored by software" when software scored any. Only measurement rows count a software proposal; every
+other decision kind counts one only once a person accepts it.
 """
 from __future__ import annotations
 
@@ -239,7 +240,9 @@ def _scorers(drawn: list[str], scorers: dict[str, Record]) -> Record:
     models = sorted({scorers[i]['name'] for i in drawn if i in scorers and scorers[i]['kind'] == 'software'})
     whole = 'software' if software and not people else 'person' if people and not software else \
         'mixed' if people else 'nobody'
-    return {'by': whole, 'person': people, 'software': software, 'models': models}
+    label = {'software': 'scored by software', 'mixed': 'partly scored by software', 'person': 'scored by a person',
+             'nobody': 'not scored'}[whole]
+    return {'by': whole, 'label': label, 'person': people, 'software': software, 'models': models}
 
 
 def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setup: Record, edition: Record,
