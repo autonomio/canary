@@ -253,6 +253,11 @@ def _import_history(root: Path, target: Path, bundle_id: str, checksum: str | No
                     _merge_history(stored, incoming, bundle_id, head)
                 return
             _methods(incoming, bundle_id)
+            from . import contribution_editions
+            try:
+                contribution_editions.check_sets(incoming)
+            except contribution_editions.EditionRefused as error:
+                raise ReviewStorageError(str(error)) from error
         path.replace(target / NAME)
 
 

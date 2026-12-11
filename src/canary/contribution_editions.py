@@ -120,6 +120,13 @@ def _create_envelope_tables(db: sqlite3.Connection) -> None:
                'last_entry TEXT, builder_sha256 TEXT NOT NULL)')
 
 
+def check_sets(db: sqlite3.Connection) -> None:
+    """Refuse a history any of whose stored envelope sets `envelope_set` would refuse."""
+    if _has(db, ENVELOPES):
+        for (number,) in db.execute(f'SELECT number FROM {ENVELOPES} ORDER BY number').fetchall():
+            envelope_set(db, number)
+
+
 def envelope_set(db: sqlite3.Connection, number: int) -> Record | None:
     """The envelope set stored with edition `number`, or None when it has none. It is refused unless it matches its
     SHA-256, names that edition by number and SHA-256, and names its builder."""

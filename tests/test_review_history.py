@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import sqlite3
@@ -435,3 +436,22 @@ def test_service_decisions_written_before_release_keep_the_retained_methods(tmp_
         assert entries
         assert json.loads(archive.read('methods-appendix.json')) == methods.with_history(
             review_history.retained_methods(workspace, manifest['id'], checksum, None), entries)
+
+
+def test_a_first_import_refuses_an_envelope_set_filed_under_another_edition(tmp_path):
+    from canary import contribution_editions
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    prepared(workspace)
+    record(workspace, decision())
+    body = b'{"sealed":1}'
+    with sqlite3.connect(workspace / review_history.NAME) as db:
+        db.execute(f'CREATE TABLE IF NOT EXISTS {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, '
+                   'last_entry TEXT, sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+        db.execute(f'INSERT OR REPLACE INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)',
+                   (hashlib.sha256(body).hexdigest(), body))
+        other = json.dumps({'edition': {'number': 1, 'sha256': 'f' * 64}}).encode()
+        contribution_editions.keep_envelopes(db, 1, None, {'builder_sha256': 'b' * 64}, other)
+    store = tmp_path / 'service'
+    with pytest.raises(review_history.ReviewStorageError, match='names another edition'):
+        review_history.import_history(workspace, store)
