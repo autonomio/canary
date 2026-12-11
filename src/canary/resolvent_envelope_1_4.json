@@ -42,6 +42,16 @@
               "$ref": "#/$defs/unstated"
             }
           ]
+        },
+        "test": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/test_value"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -213,6 +223,91 @@
             "text"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "group_comparison"
+            },
+            "outcome_kind": {
+              "enum": [
+                "binary",
+                "continuous"
+              ]
+            },
+            "proportion_scale": {
+              "enum": [
+                "percent",
+                "fraction"
+              ]
+            },
+            "groups": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "type": "object"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "outcome_kind",
+            "groups"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "outcome_kind": {
+                    "const": "binary"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "groups": {
+                    "items": {
+                      "$ref": "#/$defs/binary_group"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "groups": {
+                    "items": {
+                      "$ref": "#/$defs/continuous_group"
+                    }
+                  }
+                },
+                "not": {
+                  "required": [
+                    "proportion_scale"
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "groups": {
+                    "contains": {
+                      "required": [
+                        "proportion"
+                      ]
+                    }
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "proportion_scale"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -648,6 +743,20 @@
             {
               "type": "string",
               "minLength": 1
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "quantities": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/quantity"
+              },
+              "minItems": 1
             },
             {
               "$ref": "#/$defs/unstated"
@@ -1138,6 +1247,244 @@
         "state"
       ],
       "additionalProperties": false
+    },
+    "binary_group": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "anyOf": [
+            {
+              "enum": [
+                "intervention",
+                "comparator"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "events": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "proportion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "continuous_group": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "anyOf": [
+            {
+              "enum": [
+                "intervention",
+                "comparator"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mean": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "sd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "test_value": {
+      "type": "object",
+      "properties": {
+        "statistic": {
+          "type": "string",
+          "minLength": 1,
+          "default": "p"
+        },
+        "comparison": {
+          "enum": [
+            "=",
+            "<"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/number"
+        },
+        "test": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "comparison",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "quantity": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "dose",
+            "duration",
+            "age"
+          ]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1
+        },
+        "statistic": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "low": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "high": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "unit"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "value"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "low"
+                ]
+              },
+              {
+                "required": [
+                  "high"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "low",
+            "high"
+          ],
+          "not": {
+            "required": [
+              "value"
+            ]
+          }
+        }
+      ]
     }
   }
 }

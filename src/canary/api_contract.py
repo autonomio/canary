@@ -539,7 +539,8 @@ def schemas():
                              'entries':arr(ref('ReviewEntry'))}, ['version','bundle_id','base_sha256','last_entry','entries']),
         'ReviewReceipt':obj({'last_entry':S}, ['last_entry']),
         'ClaimEnvelopes':obj({'key':S,'protocol':fixed('1.4'),
-            'edition':obj({'number':nullable(I),'sha256':nullable(S),'reason':S},['number','sha256'],closed=False),
+            'edition':obj({'number':nullable(I),'sha256':nullable(S),'reason':S,'envelopes_sha256':S},
+                          ['number','sha256','envelopes_sha256'],closed=False),
             'last_entry':nullable(S),
             'claims':arr(obj({'claim_id':S,'statement':nullable(S),'envelope':{'anyOf':[O,{'type':'null'}],
                                  'description':'The claim envelope in Resolvent contribution protocol 1.4, or null'},
@@ -547,8 +548,43 @@ def schemas():
                               'scope_notes':arr(S),'synthesis_id':S,'decision':O},
                              ['claim_id','statement','envelope','reason','issues','passages'],closed=False)),
             'studies':arr(O),'studies_not_sent':arr(O),'unattached':arr(O),
-            'counts':obj({'claims':I,'with_envelope':I,'with_issues':I,'values':I,'values_without_span':I})},
-            ['key','protocol','edition','last_entry','claims','studies','studies_not_sent','unattached','counts']),
+            'counts':obj({'claims':I,'with_envelope':I,'with_issues':I,'values':I,'values_without_span':I}),
+            'built':obj({'builder_sha256':S,'current_builder_sha256':S,'older_builder':B,'decisions_since':arr(S),
+                         'latest_edition':I},
+                        ['builder_sha256','current_builder_sha256','older_builder','decisions_since','latest_edition']),
+            'rebuild':obj({'outcome':{'enum':['new_edition','stored','unchanged']},'reasons':arr(S)},['outcome','reasons'])},
+            ['key','protocol','edition','last_entry','claims','studies','studies_not_sent','unattached','counts','built']),
+        'EnvelopeRebuildRequest':obj({},[]),
+        'Measurement':obj({'key':S,'state':{'enum':['not_started','started']},
+            'edition':obj({'number':nullable(I),'sha256':nullable(S),'reason':S},['number','sha256'],closed=False),
+            'reason':S,'setup_entry':S,'seed':I,'scored_edition':obj({'number':I,'sha256':S}),
+            'proposed_setup':{'anyOf':[obj({'entry_id':S,'decision':O},['entry_id','decision']),{'type':'null'}]},
+            'rows':arr(obj({'id':S,'claim_id':S,'statement':S,'number':O,'anchor':{'anyOf':[O,{'type':'null'}]},
+                            'scope':{'anyOf':[O,{'type':'null'}]},'passages':arr(O),
+                            'values':{'enum':['pass','fail','not_covered',None]},'disagree':B,'sampled':B,
+                            'score':{'anyOf':[O,{'type':'null'}]},'scored_by':{'anyOf':[O,{'type':'null'}]},
+                            'score_entry':nullable(S)},
+                           ['id','claim_id','number','anchor','passages','values','disagree','sampled','score'],closed=False)),
+            'unmatched_verdicts':arr(O),'claims_sharing_id':arr(O),'sample':arr(S),'last_entry':S,
+            'standing_conflicts':arr(obj({'subject_id':S,'entry_ids':arr(S)},['subject_id','entry_ids'])),
+            'built':{'anyOf':[O,{'type':'null'}]},
+            'unreadable_decisions':arr(obj({'entry_id':S,'subject_id':S,'problem':S},['entry_id','subject_id','problem'])),
+            'unreadable_passages':arr(obj({'file':S,'line':I},['file','line'])),
+            'dropped':arr(obj({'id':S,'claim_id':S,'number':O,'reason':{'enum':['publication year','isotope label',
+                                                                                 'strain or product code','table or figure label']},
+                               'context':S,'values':{'enum':['pass','fail','not_covered',None]}},
+                              ['id','claim_id','number','reason','context','values'])),
+            'result':obj({'outcome':{'enum':['pass','fail','incomplete','edition_changed']},'checks':O,'numbers':I,
+                          'anchored':I,'anchored_by_origin':obj({'result_field':I,'text_checked':I},
+                                                                ['result_field','text_checked']),'values_covered':I,'envelope_errors':O,'values_errors':O,'margin':S,
+                          'agreeing_weight':S,'unscored':arr(S),'confirmed_envelope_errors':arr(S),'invented':arr(S),
+                          'strengthened':arr(S),
+                          'scored_by':obj({'by':{'enum':['person','software','mixed','nobody']},
+                                           'label':{'enum':['scored by a person','scored by software',
+                                                            'partly scored by software','not scored']},
+                                           'person':I,'software':I,'models':arr(S)},
+                                          ['by','label','person','software','models'])},closed=False)},
+            ['key','state','edition']),
         'ContributionEditions':obj({'editions':arr(obj({
             'number':I,'last_entry':nullable(S),'sha256':S,'previous_sha256':nullable(S),'bytes':I,'within_limit':B,
             'corrections':arr(obj({'entry_id':S,'recorded_at':nullable(S),'record':{'enum':['result','study']},'id':S,
@@ -557,8 +593,16 @@ def schemas():
                                    'summary':arr(obj({'index':I,'outcome':{'enum':['revised','unchanged']},'text':nullable(S)},
                                                      ['index','outcome','text'])),
                                    'reason':S,'evidence':arr(S),'decided_by':O,'checked_by':{}},
-                                  ['entry_id','record','id','field','old','new','claims','reason','evidence','decided_by']))},
-            ['number','last_entry','sha256','previous_sha256','bytes','within_limit','corrections']))}, ['editions']),
+                                  ['entry_id','record','id','field','old','new','claims','reason','evidence','decided_by'])),
+            'envelopes_sha256':nullable(S),'envelopes_refused':S,
+            'provenance':obj({'reasons':arr({'enum':['envelope builder changed','envelope decisions recorded',
+                                                     'envelopes changed']}),
+                              'entry_ids':arr(S),
+                              'recorded_by':obj({'kind':fixed('software'),'name':S,'version':S,'builder_sha256':S},
+                                                ['kind','name','version','builder_sha256'])},
+                             ['reasons','entry_ids','recorded_by'])},
+            ['number','last_entry','sha256','previous_sha256','bytes','within_limit','corrections','envelopes_sha256']))},
+            ['editions']),
         'ReviewDecisionRequest':obj({'decision':ref('ReviewDecision'),'replaces':nullable(S),
             'interface':{'enum':list(review_history.INTERFACES),'description':'The interface the decision came through'},
             'request_id':{'type':'string','minLength':1,'maxLength':128,'not':{'pattern':r'\s'}},'expected_last_entry':dict(S,minLength=1)},
@@ -726,12 +770,36 @@ def document():
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     op('claim_envelopes','get','/api/runs/{key}/claim-envelopes',
        'Read every claim of a finished run with its claim envelope in Resolvent contribution protocol 1.4, or why it has '
-       'none: built from the latest contribution edition, named by its number and SHA-256, with each value tied to its '
-       'words in the claim where it can be, the passages beside it and the 1.4 study records the envelopes name',
+       'none, as stored with the newest contribution edition that has them, named by its number and SHA-256, with each value tied to its '
+       'words in the claim where it can be, the passages beside it and the 1.4 study records the envelopes name. A read '
+       'never builds envelopes or makes an edition; built says whether older code built them, so they may be out of date, which '
+       'decisions were recorded since and the latest edition, which may have none yet',
        'ClaimEnvelopes',params=[key],mcp=True)
-    for status, description in (('404', 'Unknown research bundle'), ('409', 'The research bundle has not finished'),
+    op('rebuild_claim_envelopes','post','/api/runs/{key}/claim-envelopes/rebuild',
+       'Rebuild a finished run\'s claim envelopes with the current builder. The latest edition takes them if it has none; '
+       'when the builder changed or the envelopes differ, a new contribution edition takes them, recorded as software with '
+       'the builder\'s version and SHA-256 and why; equal envelopes are only noted as checked',
+       'ClaimEnvelopes',params=[key],body='EnvelopeRebuildRequest',mcp=True)
+    for status, description in (('404', 'Unknown research bundle'),
+                                ('409', 'The research bundle has not finished, Canary\'s installed version differs from its '
+                                        'source, or decisions kept arriving during the rebuild'),
+                                ('500', 'The recorded review history or a stored contribution edition could not be read')):
+        result['paths']['/api/runs/{key}/claim-envelopes/rebuild']['post']['responses'][status] = {
+            'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
+    for status, description in (('404', 'Unknown research bundle'),
+                                ('409', 'The research bundle has not finished, or no envelopes are stored for it yet'),
                                 ('500', 'The recorded review history or a stored contribution edition could not be read')):
         result['paths']['/api/runs/{key}/claim-envelopes']['get']['responses'][status] = {
+            'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
+    op('measurement','get','/api/runs/{key}/measurement',
+       'Read the measurement of a finished run: one row per number in each claim with the envelope value that anchors '
+       'it, the source passages and the Values verdict; the rows to score, drawn with the recorded seed; the scores '
+       'recorded as measurement: review decisions; and the estimated envelope and Values errors with pass or fail',
+       'Measurement',params=[key],mcp=True)
+    for status, description in (('404', 'Unknown research bundle'),
+                                ('409', 'The research bundle has not finished, or no envelopes are stored for it yet'),
+                                ('500', 'The recorded review history or a stored contribution edition could not be read')):
+        result['paths']['/api/runs/{key}/measurement']['get']['responses'][status] = {
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     op('contribution_editions','get','/api/runs/{key}/contribution-editions',
        'List the contribution editions: edition 1 is the sealed export; each later one is the complete export with the '

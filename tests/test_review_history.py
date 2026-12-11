@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import sqlite3
@@ -435,3 +436,40 @@ def test_service_decisions_written_before_release_keep_the_retained_methods(tmp_
         assert entries
         assert json.loads(archive.read('methods-appendix.json')) == methods.with_history(
             review_history.retained_methods(workspace, manifest['id'], checksum, None), entries)
+
+
+def test_a_first_import_refuses_an_envelope_set_filed_under_another_edition(tmp_path):
+    from canary import contribution_editions
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    prepared(workspace)
+    record(workspace, decision())
+    body = b'{"sealed":1}'
+    with sqlite3.connect(workspace / review_history.NAME) as db:
+        db.execute(f'CREATE TABLE IF NOT EXISTS {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, '
+                   'last_entry TEXT, sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+        db.execute(f'INSERT OR REPLACE INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)',
+                   (hashlib.sha256(body).hexdigest(), body))
+        other = json.dumps({'edition': {'number': 1, 'sha256': 'f' * 64}}).encode()
+        contribution_editions.keep_envelopes(db, 1, None, {'builder_sha256': 'b' * 64}, other)
+    store = tmp_path / 'service'
+    with pytest.raises(review_history.ReviewStorageError, match='names another edition'):
+        review_history.import_history(workspace, store)
+
+
+@pytest.mark.parametrize('malformed', [['not', 'a', 'decision'], {'subject': 'envelope:C1'}, {'status': 'accepted'}])
+def test_an_import_refuses_a_decision_without_a_subject_or_status(tmp_path, malformed):
+    from canary.research_spec import digest
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    prepared(workspace)
+    head = record(workspace, decision())
+    bundle_id = review_history.edition(workspace)['bundle_id']
+    with sqlite3.connect(workspace / review_history.NAME) as db:
+        entry = json.loads(db.execute('SELECT body FROM entries WHERE id = ?', (head,)).fetchone()[0])
+        entry = {'decision': malformed, 'replaces': None, 'previous': head}
+        forged = digest([bundle_id, entry])
+        db.execute('INSERT INTO entries (id, body) VALUES (?, ?)', (forged, json.dumps(entry)))
+        db.execute('UPDATE history SET last_entry = ?', (forged,))
+    with pytest.raises(review_history.ReviewStorageError, match='Invalid subject'):
+        review_history.import_history(workspace, tmp_path / 'service')

@@ -914,6 +914,116 @@
           gap: 0 12px;
         }
       }
+      .measure-result {
+        display: grid;
+        grid-template-columns: minmax(120px, max-content) 1fr;
+        gap: 4px 16px;
+        margin: 8px 0;
+      }
+      .measure-result dt {
+        color: var(--muted);
+      }
+      .measure-result dd {
+        margin: 0;
+      }
+      .measure-checks {
+        list-style: none;
+        padding: 0;
+        margin: 8px 0 12px;
+      }
+      .measure-checks li {
+        padding: 2px 0;
+      }
+      .measure-checks li.failed {
+        color: var(--strong);
+        font-weight: 600;
+      }
+      .measure-tabs {
+        display: flex;
+        gap: 6px;
+        margin: 12px 0;
+      }
+      .measure-tabs [aria-pressed="true"] {
+        border-color: var(--strong);
+        color: var(--strong);
+        font-weight: 600;
+      }
+      .measure-row {
+        border: 1px solid var(--border);
+        padding: 12px 14px;
+        margin: 0 0 12px;
+      }
+      .measure-row.scored {
+        border-style: dashed;
+      }
+      .measure-row header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+      .measure-statement mark {
+        background: var(--line);
+        color: var(--ink);
+        border-bottom: 2px solid var(--blue);
+        padding: 0 2px;
+      }
+      .measure-row dl {
+        display: grid;
+        grid-template-columns: minmax(120px, max-content) 1fr;
+        gap: 4px 16px;
+        margin: 8px 0;
+      }
+      .measure-row dt {
+        color: var(--muted);
+      }
+      .measure-row dd {
+        margin: 0;
+      }
+      .measure-passages {
+        list-style: none;
+        padding: 0;
+        margin: 8px 0;
+      }
+      .measure-passages blockquote {
+        margin: 2px 0 8px;
+        padding: 4px 10px;
+        border-left: 2px solid var(--border);
+        white-space: pre-wrap;
+      }
+      .measure-choices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        margin: 8px 0;
+      }
+      .measure-choice {
+        border: 0;
+        padding: 0;
+        margin: 0;
+      }
+      .measure-choice legend {
+        color: var(--muted);
+        font-size: 11px;
+        padding: 0;
+      }
+      .measure-choice label {
+        margin-right: 10px;
+        white-space: nowrap;
+      }
+      .measure-scored {
+        font-weight: 600;
+      }
+      .envelope-stale,
+      .measure-accept {
+        border: 1px dashed var(--border);
+        border-radius: 6px;
+        padding: 10px 12px;
+        margin: 8px 0;
+      }
+      .envelope-stale .btn {
+        margin-left: 6px;
+      }
       .claim-envelope dl {
         display: grid;
         grid-template-columns: minmax(120px, max-content) 1fr;
@@ -1379,6 +1489,7 @@
         missing: {},
         investigations: {},
         envelopes: {},
+        measurement: {},
         errors: {},
         loading: {},
         refreshQueued: {},
@@ -1796,7 +1907,7 @@
       async function api(path, opts) {
         const r = await fetch(path, opts);
         const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
+        if (!r.ok) throw Object.assign(new Error(d.error || `Request failed (${r.status})`), {code: d.code});
         return d;
       }
       function recheckReceiptHtml(receipt) {
@@ -2090,10 +2201,10 @@
       async function loadAssessments(key) {
         const read=async (path,store)=>{
           try { store[key] = await api(`/api/runs/${encodeURIComponent(key)}/${path}`); }
-          catch (e) { store[key] = {error: e.message}; }
+          catch (e) { store[key] = {error: e.message, code: e.code}; }
         };
         delete S.assessmentsStale[key];
-        await Promise.all([read('assessments',S.assessments), read('certainty',S.certainty), read('missing-results',S.missing), read('investigations',S.investigations), read('claim-envelopes',S.envelopes)]);
+        await Promise.all([read('assessments',S.assessments), read('certainty',S.certainty), read('missing-results',S.missing), read('investigations',S.investigations), read('claim-envelopes',S.envelopes), read('measurement',S.measurement)]);
         api(`/api/runs/${encodeURIComponent(key)}/assessment-drafts`).then(found => found.drafts.forEach(receipt => {
           if (S.assessmentDrafts[`${key}:${receipt.kind}:${receipt.target}`]?.status !== "pending") followAssessmentDraft(key, receipt);
         })).catch(() => {});
@@ -3039,7 +3150,7 @@
             links.push(`<a class="text-action" href="${exportUrl}" download="resolvent-submission.json">Resolvent handoff</a>`);
           }
         }
-        return `<details class="coverage" data-detail="research-bundle"><summary>Research bundle · ${esc(b.state)}${b.execution?.status ? ` / ${esc(b.execution.status)}` : ''} · ${esc(p.spec_sha256.slice(0,12))}</summary><p class="hint">${esc(b.id || 'Input staged')} · compiler ${esc(p.compiler_version)}${retained ? " · Bundle only; full papers released" : ""}</p>${!retained ? '<p class="hint">Working sources are released only after the saved bundle passes integrity and input checks.</p>' : ""}${b.id ? '<button class="btn small" data-action="review-decisions">Review decisions</button>' : ''}${studyBriefHtml(spec)}${researchStateHtml(spec)}${bundleEncodingHtml(b)}${contributionHtml(b, d.answer?.verification)}${editionsHtml(d)}${envelopesHtml()}${localCorpusHtml(d)}${additionalSourcesHtml(d)}<p>${esc(spec.research.model)} / ${esc(spec.research.effort)} research · ${esc(spec.audit.model)} / ${esc(spec.audit.effort)} audit · ${esc(spec.retrieval.target_papers)} target papers · ${Number.isInteger(spec.audit.max_correction_rounds) ? `${esc(spec.audit.max_correction_rounds)} correction rounds · ` : ''}${spec.audit.budget_seconds === null ? 'No audit time limit' : Number.isFinite(spec.audit.budget_seconds) ? `${esc(spec.audit.budget_seconds)}s recorded audit limit` : 'Audit time limit not recorded'}</p><details><summary>Original YAML</summary><pre class="search-query">${esc(p.source_yaml)}</pre></details><details><summary>Resolved settings and recorded engine</summary><pre class="search-query">${esc(JSON.stringify({resolved:spec,engine:p.engine || null,checks:p.checks},null,2))}</pre></details><button class="btn small" data-action="repeat-bundle">Repeat these settings</button>${d.protocol_available ? protocolDownload(S.selected) : ''}${b.state==='finished' ? ` ${links.join(' · ')}<details><summary>Handoff semantics</summary><p class="hint">${d.answer?.export_policy?.connector_version>=4 ? "Audited reported findings export as source-attributed observed facts. Low uncertainty is retained only with audited independent, inspected supporting evidence; otherwise it remains at least medium. Revisions and withheld claims remain visible. " : "Original uncertainty and freshness are retained. Candidate uncertainty is at least medium until evidence independence is established. "}This is candidate input for Resolvent admission; export does not approve or publish findings.</p><p class="hint">Canary packs its own JSON losslessly and resolves it in code. Native Resolvent claims, evidence and sources remain readable in the smaller export. An oversized verified export is available in numbered parts with SHA-256 checksums for each part and the reassembled file. Native round records name each repeated payload snapshot by SHA-256; complete records stay in the research artifact and its round history.</p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/exports/resolvent?representation=expanded" download="research-bundle-expanded.json">Expanded JSON for reading (not size-bounded)</a></details>` : ''}<details><summary>Saved artifacts (${b.artifacts.length})</summary><ul>${b.artifacts.map(a=>`<li><a href="${root}/artifacts/${a.path.split('/').map(encodeURIComponent).join('/')}" download>${esc(a.path)}</a> · ${esc(a.bytes)} bytes · <code>${esc(a.sha256)}</code></li>`).join('')}</ul></details>${(b.limitations || []).map(x=>`<p class="hint">${esc(x)}</p>`).join('')}</details>`;
+        return `<details class="coverage" data-detail="research-bundle"><summary>Research bundle · ${esc(b.state)}${b.execution?.status ? ` / ${esc(b.execution.status)}` : ''} · ${esc(p.spec_sha256.slice(0,12))}</summary><p class="hint">${esc(b.id || 'Input staged')} · compiler ${esc(p.compiler_version)}${retained ? " · Bundle only; full papers released" : ""}</p>${!retained ? '<p class="hint">Working sources are released only after the saved bundle passes integrity and input checks.</p>' : ""}${b.id ? '<button class="btn small" data-action="review-decisions">Review decisions</button>' : ''}${studyBriefHtml(spec)}${researchStateHtml(spec)}${bundleEncodingHtml(b)}${contributionHtml(b, d.answer?.verification)}${editionsHtml(d)}${envelopesHtml()}${localCorpusHtml(d)}${additionalSourcesHtml(d)}<p>${esc(spec.research.model)} / ${esc(spec.research.effort)} research · ${esc(spec.audit.model)} / ${esc(spec.audit.effort)} audit · ${esc(spec.retrieval.target_papers)} target papers · ${Number.isInteger(spec.audit.max_correction_rounds) ? `${esc(spec.audit.max_correction_rounds)} correction rounds · ` : ''}${spec.audit.budget_seconds === null ? 'No audit time limit' : Number.isFinite(spec.audit.budget_seconds) ? `${esc(spec.audit.budget_seconds)}s recorded audit limit` : 'Audit time limit not recorded'}</p><details><summary>Original YAML</summary><pre class="search-query">${esc(p.source_yaml)}</pre></details><details><summary>Resolved settings and recorded engine</summary><pre class="search-query">${esc(JSON.stringify({resolved:spec,engine:p.engine || null,checks:p.checks},null,2))}</pre></details><button class="btn small" data-action="repeat-bundle">Repeat these settings</button>${d.protocol_available ? protocolDownload(S.selected) : ''}${b.state==='finished' ? ` ${links.join(' · ')}<details><summary>Handoff semantics</summary><p class="hint">${d.answer?.export_policy?.connector_version>=4 ? "Audited reported findings export as source-attributed observed facts. Low uncertainty is retained only with audited independent, inspected supporting evidence; otherwise it remains at least medium. Revisions and withheld claims remain visible. " : "Original uncertainty and freshness are retained. Candidate uncertainty is at least medium until evidence independence is established. "}This is candidate input for Resolvent admission; export does not approve or publish findings.</p><p class="hint">Canary packs its own JSON losslessly and resolves it in code. Native Resolvent claims, evidence and sources remain readable in the smaller export. An oversized verified export is available in numbered parts with SHA-256 checksums for each part and the reassembled file. Native round records name each repeated payload snapshot by SHA-256; complete records stay in the research artifact and its round history.</p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/exports/resolvent?representation=expanded" download="research-bundle-expanded.json">Expanded JSON for reading (not size-bounded)</a></details>` : ''}<details><summary>Saved artifacts (${b.artifacts.length})</summary><ul>${b.artifacts.map(a=>`<li><a href="${root}/artifacts/${a.path.split('/').map(encodeURIComponent).join('/')}" download>${esc(a.path)}</a> · ${esc(a.bytes)} bytes · <code>${esc(a.sha256)}</code></li>`).join('')}</ul></details>${(b.limitations || []).map(x=>`<p class="hint">${esc(x)}</p>`).join('')}</details>${b.state==='finished' ? measurementHtml() : ''}`;
       }
       function synthesisHtml(r, d) {
         const body = reportText(d.synthesis_md);
@@ -3106,6 +3217,9 @@
           S.certainty[key],
           S.missing[key],
           S.investigations[key],
+          S.envelopes[key],
+          S.measurement[key],
+          S.measureFilter,
           S.discussionDrafts[key],
           S.tab,
           S.errors[key],
@@ -4005,7 +4119,7 @@
       }
 
       function formsOpen() {
-        return document.querySelector("#detail form.discussion-form, #detail form.investigation-form, #detail form.investigation-import");
+        return document.querySelector("#detail form.discussion-form, #detail form.investigation-form, #detail form.investigation-import, #detail form.measure-form[data-dirty], #detail form.measure-setup[data-dirty], #detail form.measure-accept[data-dirty]");
       }
 
       async function followAssessmentDraft(key, receipt) {
@@ -5134,7 +5248,7 @@
   }
   function envelopeStatement(statement, envelope) {
     const spans=[], walk=x=>{ if (x && typeof x==='object') { if (x.span && 'decimal' in x) spans.push(x.span); else Object.values(x).forEach(walk); } };
-    walk(envelope?.assertion);
+    walk(envelope?.assertion); walk(envelope?.scope?.asserted);
     const text=String(statement || ''), sorted=spans.filter(s=>text.slice(s.start,s.end)===s.text).sort((a,b)=>a.start-b.start);
     let at=0, out='';
     for (const s of sorted) { if (s.start<at) continue; out+=esc(text.slice(at,s.start))+`<mark>${esc(s.text)}</mark>`; at=s.end; }
@@ -5144,12 +5258,30 @@
     if (!scope || envelopeUnstated(scope)) return envelopeUnstated(scope) || '<span class="muted">Not recorded</span>';
     const names={population:'Population',interventions:'Interventions',comparators:'Comparators',conditions:'Conditions',setting:'Setting',time:'Time'};
     const rows=Object.keys(names).filter(k=>k in scope).map(k=>`${names[k]}: ${envelopeText(scope[k])}`);
+    if (Array.isArray(scope.quantities)) rows.push(`Quantities: ${scope.quantities.map(envelopeQuantity).join('; ')}`);
+    else if (scope.quantities) rows.push(`Quantities: ${envelopeUnstated(scope.quantities)}`);
     return rows.length ? rows.join('<br>') : '<span class="muted">Nothing recorded</span>';
+  }
+  function envelopeQuantity(q) {
+    const amount='value' in q ? envelopeText(q.value) : `${envelopeText(q.low)} to ${envelopeText(q.high)}`;
+    return `${esc(q.kind)}${q.subject ? ` of ${esc(q.subject)}` : ''}${q.statistic ? ` (${esc(q.statistic)})` : ''} · ${amount} ${envelopeText(q.unit)}`;
+  }
+  function envelopeGroup(g, v) {
+    const role=typeof g.role==='string' ? esc(g.role[0].toUpperCase()+g.role.slice(1)) : `Role ${envelopeUnstated(g.role)}`;
+    const parts=v.outcome_kind==='continuous'
+      ? [['mean','mean'],['sd','SD'],['size','n']].filter(([k])=>k in g).map(([k,l])=>`${l} ${envelopeText(g[k])}`)
+      : [['events','events'],['total','total'],['proportion',v.proportion_scale==='percent' ? '%' : 'proportion']].filter(([k])=>k in g).map(([k,l])=>`${l} ${envelopeText(g[k])}`);
+    return `${role}${g.name ? ` (${esc(g.name)})` : ''}: ${parts.join(', ') || '<span class="muted">no number stated</span>'}`;
+  }
+  function envelopeTest(t) {
+    if (!t) return '<span class="muted">None stated</span>';
+    if (envelopeUnstated(t)) return envelopeUnstated(t);
+    return `${esc(t.statistic || 'p')} ${esc(t.comparison)} ${envelopeText(t.value)}${t.test ? ` · ${esc(t.test)}` : ''}`;
   }
   function envelopeValue(v) {
     if (!v) return '<span class="muted">Not recorded</span>';
     if (envelopeUnstated(v)) return envelopeUnstated(v);
-    const parts={quantitative:()=>envelopeText(v.number),distributional:()=>`${envelopeText(v.statistic)} ${envelopeText(v.centre)}`,interval:()=>`${envelopeText(v.low)} to ${envelopeText(v.high)}`,directional:()=>envelopeText(typeof v.direction==='string' ? v.direction.replaceAll('_',' ') : v.direction),boolean:()=>envelopeText(v.present),qualitative:()=>envelopeText(v.text)};
+    const parts={quantitative:()=>envelopeText(v.number),distributional:()=>`${envelopeText(v.statistic)} ${envelopeText(v.centre)}`,interval:()=>`${envelopeText(v.low)} to ${envelopeText(v.high)}`,directional:()=>envelopeText(typeof v.direction==='string' ? v.direction.replaceAll('_',' ') : v.direction),boolean:()=>envelopeText(v.present),qualitative:()=>envelopeText(v.text),group_comparison:()=>`${esc(v.outcome_kind)}<br>${(v.groups || []).map(g=>envelopeGroup(g, v)).join('<br>')}`};
     return `${esc(v.type)} · ${(parts[v.type] || (()=>esc(JSON.stringify(v))))()}`;
   }
   function envelopeUncertainty(u) {
@@ -5161,7 +5293,7 @@
     return `${esc(kind)}${level} · ${amount}`;
   }
   function envelopeIssue(i) {
-    const said={value_not_in_claim:'The claim does not write this value',value_ambiguous_in_claim:`The claim writes this value in ${i.places} places`,span_check_failed:'The span did not match the claim',relation_not_recorded:'No relation was recorded',value_type_not_recorded:'No value type was recorded',value_type_not_in_result:`The result cannot give a ${i.value_type} value`,pooled_estimate_not_reproduced:'The pooled estimate was not reproduced, so no number is sent',no_primary_analysis:'The synthesis has no primary analysis',bias_not_sent:'A risk-of-bias assessment is not sent: its study has no record that can be sent',study_without_identifier:'A study has no identifier 1.4 accepts',study_record_not_sent:'A study’s record does not meet the 1.4 schema, so the study is not named',studies_share_identifier:'Two studies share one identifier',envelope_not_valid:'The envelope did not meet the 1.4 schema',envelope_not_built:'The envelope could not be built',envelope_decisions_disagree:`People’s standing decisions disagree on the ${String(i.part).replaceAll('_',' ')}, so the differing values are sent as unknown`,unit_differs_from_protocol:`The result reports ${i.reported}; the protocol plans ${i.protocol}`,claim_id_ambiguous:'Several claims share this ID, so a person’s envelope decision on it is not applied',ambiguous_study_result:`${i.records} study results share this ID, so the claim's link to it is not used`,ambiguous_study:`${i.records} studies share this ID, so the study is not named`,synthesis_uses_corrected_value:`A study result the synthesis used was corrected in edition ${i.edition}, so no pooled value is sent`}[i.kind] || String(i.kind).replaceAll('_',' ');
+    const said={value_not_in_claim:'The claim does not write this value',value_not_stated:'The statement does not state this number, so it stays with the study result',group_scale_unknown:`The result’s groups are in ${i.unit ? esc(i.unit) : 'no stated unit'}, so they are not compared`,several_tests_in_claim:`The statement reports ${i.count} tests`,test_not_in_result:`The statement’s p ${esc(i.comparison)} ${esc(i.decimal)} is not in the study result, so it is not sent`,quantity_not_in_result:`The statement’s ${esc(i.quantity)} ${(i.decimals || []).map(esc).join(' to ')} is not in the study result, so it is not sent`,value_ambiguous_in_claim:`The claim writes this value in ${i.places} places`,span_check_failed:'The span did not match the claim',relation_not_recorded:'No relation was recorded',value_type_not_recorded:'No value type was recorded',value_type_not_in_result:`The result cannot give a ${i.value_type} value`,pooled_estimate_not_reproduced:'The pooled estimate was not reproduced, so no number is sent',no_primary_analysis:'The synthesis has no primary analysis',bias_not_sent:'A risk-of-bias assessment is not sent: its study has no record that can be sent',study_without_identifier:'A study has no identifier 1.4 accepts',study_record_not_sent:'A study’s record does not meet the 1.4 schema, so the study is not named',studies_share_identifier:'Two studies share one identifier',envelope_not_valid:'The envelope did not meet the 1.4 schema',envelope_not_built:'The envelope could not be built',envelope_decisions_disagree:`People’s standing decisions disagree on the ${String(i.part).replaceAll('_',' ')}, so the differing values are sent as unknown`,unit_differs_from_protocol:`The result reports ${i.reported}; the protocol plans ${i.protocol}`,claim_id_ambiguous:'Several claims share this ID, so a person’s envelope decision on it is not applied',ambiguous_study_result:`${i.records} study results share this ID, so the claim's link to it is not used`,ambiguous_study:`${i.records} studies share this ID, so the study is not named`,synthesis_uses_corrected_value:`A study result the synthesis used was corrected in edition ${i.edition}, so no pooled value is sent`}[i.kind] || String(i.kind).replaceAll('_',' ');
     const where=[i.where, i.decimal, i.study_id, i.key, i.study_result_id, i.synthesis_id, i.entry_id, ...(i.study_result_ids || []), ...(i.entry_ids || [])].filter(Boolean).map(esc).join(' · ');
     const fields=Object.values(i.fields || {}).map(note=>`<li>${esc(note)}</li>`).join('');
     return `<li>${esc(said)}${where ? ` <span class="hint">${where}</span>` : ''}${fields ? `<ul>${fields}</ul>` : ''}</li>`;
@@ -5175,18 +5307,232 @@
     const issuesHtml=issues.length ? `<p class="hint">Issues (${issues.length})</p><ul>${issues.map(envelopeIssue).join('')}</ul>` : '';
     if (!e) return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · <span class="muted">none sent</span></summary><p>${esc(row.reason || 'No envelope.')}</p>${issuesHtml}</details>`;
     const as=e.assertion || {}, by=row.recorded_by || {}, who=k=>by[k]==='person' ? ' <span class="badge">Recorded by a person</span>' : by[k]==='people disagree' ? ' <span class="badge attention">People disagree</span>' : '';
-    const facts=[typeof as.relation==='string' ? as.relation : 'relation unknown', as.value?.type || 'no value', a?.values ? `${a.anchored} of ${a.values} values tied to the claim` : '', issues.length ? `${issues.length} ${issues.length===1 ? 'issue' : 'issues'}` : ''].filter(Boolean);
+    const read=Object.values(row.origins || {}).filter(o=>o==='text_checked').length;
+    const facts=[typeof as.relation==='string' ? as.relation : 'relation unknown', as.value?.type || 'no value', a?.values ? `${a.anchored} of ${a.values} values tied to the claim` : '', read ? `${read} read from text and checked against the result` : '', issues.length ? `${issues.length} ${issues.length===1 ? 'issue' : 'issues'}` : ''].filter(Boolean);
     const design=e.design?.study_ids ? e.design.study_ids.map(k=>`<code>${esc(k)}</code>`).join(' ') : envelopeUnstated(e.design);
     const assessments=(e.assessments || []).map(x=>`<li>${esc(String(x.kind).replaceAll('_',' '))}${x.study_id ? ` · <code>${esc(x.study_id)}</code>` : ''}: ${typeof x.judgement==='string' ? esc(x.judgement) : envelopeUnstated(x.judgement)}</li>`).join('');
     const notes=(row.scope_notes || []).map(n=>`<p class="hint">${esc(n)}</p>`).join('');
-    return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · ${facts.map(esc).join(' · ')}</summary><p class="hint">Values tied to the claim’s words</p><p>${envelopeStatement(row.statement, e)}</p><dl><dt>Relation</dt><dd>${typeof as.relation==='string' ? esc(as.relation) : envelopeUnstated(as.relation)}${who('assertion')}</dd><dt>Value</dt><dd>${envelopeValue(as.value)}</dd><dt>Uncertainty</dt><dd>${envelopeUncertainty(as.uncertainty)}</dd><dt>Scope the claim asserts</dt><dd>${envelopeScope(e.scope?.asserted)}${who('asserted_scope')}</dd><dt>Scope the studies observed</dt><dd>${envelopeScope(e.scope?.observed)}${notes}</dd><dt>Outcome</dt><dd>${e.outcome ? envelopeText(e.outcome.name) : '<span class="muted">Not recorded</span>'}</dd><dt>Studies</dt><dd>${design || '<span class="muted">None</span>'}</dd>${assessments ? `<dt>Assessments</dt><dd><ul>${assessments}</ul></dd>` : ''}</dl>${issuesHtml}</details>`;
+    return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · ${facts.map(esc).join(' · ')}</summary><p class="hint">Values tied to the claim’s words</p><p>${envelopeStatement(row.statement, e)}</p><dl><dt>Relation</dt><dd>${typeof as.relation==='string' ? esc(as.relation) : envelopeUnstated(as.relation)}${who('assertion')}</dd><dt>Value</dt><dd>${envelopeValue(as.value)}</dd><dt>Uncertainty</dt><dd>${envelopeUncertainty(as.uncertainty)}</dd><dt>Test</dt><dd>${envelopeTest(as.test)}</dd><dt>Scope the claim asserts</dt><dd>${envelopeScope(e.scope?.asserted)}${who('asserted_scope')}</dd><dt>Scope the studies observed</dt><dd>${envelopeScope(e.scope?.observed)}${notes}</dd><dt>Outcome</dt><dd>${e.outcome ? envelopeText(e.outcome.name) : '<span class="muted">Not recorded</span>'}</dd><dt>Studies</dt><dd>${design || '<span class="muted">None</span>'}</dd>${assessments ? `<dt>Assessments</dt><dd><ul>${assessments}</ul></dd>` : ''}</dl>${issuesHtml}</details>`;
   }
   function envelopesHtml() {
     const found=S.envelopes[S.selected];
     if (!found) return '';
-    if (found.error) return `<p class="hint" data-qa="claim-envelopes">Claim envelopes: ${esc(found.error)}</p>`;
-    const n=found.counts || {}, x=found.edition || {};
-    return `<p class="hint" data-qa="claim-envelopes">Claim envelopes (Resolvent ${esc(found.protocol)}) · ${esc(n.with_envelope)} of ${esc(n.claims)} claims · ${esc(n.values - n.values_without_span)} of ${esc(n.values)} values tied to the claim’s words · ${esc(n.with_issues)} with issues · from contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code></p><p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/claim-envelopes" download="claim-envelopes.json">Download claim envelopes</a></p>`;
+    const rebuild=`<button type="button" class="btn small" data-rebuild-envelopes>Rebuild envelopes</button>`;
+    if (found.error) return `<p class="hint" data-qa="claim-envelopes">Claim envelopes: ${esc(found.error)}</p>${found.code==='envelopes_not_built' ? `<p>${rebuild}</p>` : ''}`;
+    const n=found.counts || {}, x=found.edition || {}, b=found.built || {}, since=(b.decisions_since || []).length;
+    const behind=b.latest_edition && b.latest_edition!==x.number;
+    const stale=b.older_builder || since || behind ? `<p class="envelope-stale" role="status" data-qa="envelopes-stale">${behind ? `Contribution edition ${esc(b.latest_edition)} has no envelopes yet; these are edition ${esc(x.number)}’s. ` : ''}${b.older_builder ? `Envelopes may be out of date: built by older code <code>${esc(String(b.builder_sha256 || '').slice(0,12))}</code>; the current code is <code>${esc(String(b.current_builder_sha256 || '').slice(0,12))}</code>.` : ''}${since ? ` ${esc(since)} decision${since===1 ? '' : 's'} that can change an envelope ${since===1 ? 'was' : 'were'} recorded since they were built.` : ''} Rebuilding makes a new contribution edition when they change. ${rebuild}</p>` : '';
+    return stale + `<p class="hint" data-qa="claim-envelopes">Claim envelopes (Resolvent ${esc(found.protocol)}) · ${esc(n.with_envelope)} of ${esc(n.claims)} claims · ${esc(n.values - n.values_without_span)} of ${esc(n.values)} values tied to the claim’s words · ${esc(n.with_issues)} with issues · from contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code></p><p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/claim-envelopes" download="claim-envelopes.json">Download claim envelopes</a></p>`;
+  }
+  const MEASURE_ROLES={'/assertion/value/number':'the value','/assertion/value/low':'the lower end of the value','/assertion/value/high':'the upper end of the value','/assertion/value/centre':'the centre of the value','/assertion/uncertainty/low':'the lower bound of the uncertainty','/assertion/uncertainty/high':'the upper bound of the uncertainty','/assertion/uncertainty/number':'the uncertainty','/assertion/uncertainty/level':'the uncertainty’s level'};
+  const MEASURE_OUTCOMES={pass:'Passes',fail:'Fails',incomplete:'Scoring incomplete',edition_changed:'A newer edition exists'};
+  const MEASURE_CHECKS={errors_within_margin:'Envelope errors are within Values errors plus 1% of all numbers',no_number_invented:'No number is invented',no_scope_strengthened:'No scope is strengthened',anchors_cover_values:'The envelopes anchor at least as many numbers as Values covers'};
+  function measureCount(exact) {
+    const [n, d]=String(exact).split('/').map(Number);
+    return d ? (n/d).toFixed(2) : String(exact);
+  }
+  function measureRole(a) {
+    if (!a) return '<span class="muted">No envelope value anchors this number</span>';
+    const kind=a.path.startsWith('/assertion/uncertainty') ? a.uncertainty_kind : a.value_type;
+    return `${esc(MEASURE_ROLES[a.path] || a.path)} <code>${esc(a.decimal)}</code>${kind ? ` · ${esc(String(kind).replaceAll('_',' '))}` : ''}${typeof a.relation==='string' ? ` · ${esc(a.relation)}` : ''}`;
+  }
+  function measureStatement(r) {
+    const s=r.statement || '', n=r.number;
+    return `${esc(s.slice(0,n.start))}<mark>${esc(s.slice(n.start,n.end))}</mark>${esc(s.slice(n.end))}`;
+  }
+  function measureVerdict(v) {
+    return v==null ? '<span class="badge attention">No Values verdict</span>' : `<span class="badge${v==='pass' ? ' ready' : ''}">Values: ${esc(v.replaceAll('_',' '))}</span>`;
+  }
+  function measureScoreText(s) {
+    if (!s) return '';
+    const role=s.role==='no_envelope_value' ? '' : ` · role ${s.role}`, scope=s.scope==='no_envelope_value' ? '' : ` · scope ${s.scope}`;
+    return `<p class="measure-scored">Scored: value ${esc(s.value)}${esc(role)}${esc(scope)}${s.invented ? ' · <strong>invented</strong>' : ''}</p>`;
+  }
+  function measureScorer(who) {
+    if (!who) return '';
+    return who.kind==='software' ? `<p class="hint measure-scorer">Scored by software: <code>${esc(who.name)}</code>, a proposal no person has decided</p>` : `<p class="hint measure-scorer">Scored by ${esc(who.name)}${who.role ? `, ${esc(who.role)}` : ''}</p>`;
+  }
+  function measureScoredBy(by) {
+    if (!by || by.by==='nobody') return '';
+    const models=by.models.length ? ` (${by.models.map(m=>`<code>${esc(m)}</code>`).join(', ')})` : '';
+    const label={software:'Software', person:'A person', mixed:'A person and software'}[by.by];
+    return `<dt>Scored by</dt><dd>${esc(label)} · ${esc(by.person)} by a person · ${esc(by.software)} by software${models}</dd>`;
+  }
+  function measureProposedHtml(m) {
+    const p=m.proposed_setup;
+    if (!p) return '';
+    const d=p.decision, who=d.proposed_by || {}, person=discussionPerson(), latest=m.built?.latest_edition;
+    if (latest!=null && d.measurement?.edition_number!=null && latest>d.measurement.edition_number) return `<p class="hint" data-qa="measure-proposal-behind">A setup was proposed for edition ${esc(d.measurement.edition_number)}, but the run is at edition ${esc(latest)}; it cannot be accepted. Rebuild the envelopes and record a new setup.</p>`;
+    return `<form class="measure-accept" data-entry="${esc(p.entry_id)}"><p><strong>Setup proposed by ${who.kind==='software' ? 'software' : 'a person'}</strong> (<code>${esc(who.name)}</code>): ${esc(d.judgement)}. ${esc(d.reason)}</p><p class="hint">${(d.evidence || []).map(e=>esc(e)).join(' · ')}</p>
+      <div class="discussion-person"><div class="field"><label for="ma-name">Your name</label><input id="ma-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="ma-role">Your role</label><input id="ma-role" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
+      <p class="hint measure-status" role="status"></p><button type="submit" class="btn primary small">Accept setup</button></form>`;
+  }
+  function measureChoice(name, label, options, chosen, id) {
+    return `<fieldset class="measure-choice"><legend>${esc(label)}</legend>${options.map(([value, text])=>`<label><input type="radio" name="${name}" value="${value}"${chosen===value ? ' checked' : ''} required> ${esc(text)}</label>`).join('')}</fieldset>`;
+  }
+  function measureRowHtml(r, scoredEdition) {
+    const s=r.score, anchored=!!r.anchor, person=discussionPerson();
+    const passages=(r.passages || []).map(p=>`<li><span class="hint">${esc(p.field.replace('outcome_result/','').replaceAll('/',' · '))} · <code>${esc(p.id)}</code>${p.page!=null ? ` · page ${esc(p.page)}` : ''}</span><blockquote>${p.found ? esc(p.text) : '<span class="muted">Passage text not in the run</span>'}</blockquote></li>`);
+    const shown=passages.slice(0,2).join(''), rest=passages.slice(2).join('');
+    const scope=anchored ? `<dl><dt>Scope the studies observed</dt><dd>${envelopeScope(r.scope?.observed)}</dd><dt>Scope the claim asserts</dt><dd>${envelopeScope(r.scope?.asserted)}</dd></dl>` : '';
+    const form=`<form class="measure-form" data-row="${esc(r.id)}" data-edition="${esc(scoredEdition)}">
+      <div class="measure-choices">${measureChoice('score-value','Value against the source',[['right','Right'],['wrong','Wrong']],s?.value)}
+      ${anchored ? measureChoice('score-role','Envelope role',[['right','Right'],['wrong','Wrong']],s?.role) + measureChoice('score-scope','Envelope scope',[['fine','Fine'],['strengthened','Strengthened']],s?.scope) : '<p class="hint measure-none">No envelope value, so role and scope are not scored.</p>'}
+      <fieldset class="measure-choice"><legend>Source</legend><label><input type="checkbox" name="invented"${s?.invented ? ' checked' : ''}> Not in the source at all</label></fieldset></div>
+      <div class="discussion-person"><div class="field"><label for="mp-name-${esc(r.id)}">Your name</label><input id="mp-name-${esc(r.id)}" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="mp-role-${esc(r.id)}">Your role</label><input id="mp-role-${esc(r.id)}" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
+      <p class="hint measure-status" role="status"></p><button type="submit" class="btn primary small">${s ? 'Change score' : 'Save score'}</button></form>`;
+    return `<article class="measure-row${s ? ' scored' : ''}" data-measure-row="${esc(r.id)}"><header><code>${esc(r.claim_id)}</code> · number <strong>${esc(r.number.text)}</strong>${r.number.occurrence>1 ? ` (occurrence ${esc(r.number.occurrence)})` : ''} <span class="badge${r.disagree ? ' attention' : ''}">${r.disagree ? 'Envelope and Values disagree' : 'Agreeing, sampled'}</span> ${measureVerdict(r.values)}</header>
+      <p class="measure-statement">${measureStatement(r)}</p><p><span class="hint">Envelope:</span> ${measureRole(r.anchor)}</p>${scope}
+      ${passages.length ? `<ul class="measure-passages">${shown}</ul>${rest ? `<details><summary>${passages.length-2} more passages</summary><ul class="measure-passages">${rest}</ul></details>` : ''}` : '<p class="hint">No source passage was recorded for this claim.</p>'}
+      ${measureScoreText(s)}${measureScorer(r.scored_by)}${form}</article>`;
+  }
+  function measureSetupHtml(m) {
+    const person=discussionPerson(), x=m.edition || {}, latest=m.built?.latest_edition;
+    if (latest!=null && x.number!=null && latest>x.number) return `<p class="hint" data-qa="measure-rebuild-first">The run is at edition ${esc(latest)}, but its envelopes are stored with edition ${esc(x.number)}. Rebuild the envelopes before recording a setup.</p>`;
+    return `<form class="measure-setup"${m.setup_entry ? ` data-replaces="${esc(m.setup_entry)}"` : ''}><div class="field"><label for="ms-file">Values verdicts (JSON)</label><input id="ms-file" name="file" type="file" accept="application/json,.json" required></div><div class="field"><label for="ms-seed">Seed</label><input id="ms-seed" name="seed" type="number" min="0" step="1" required></div>
+        <div class="discussion-person"><div class="field"><label for="ms-name">Your name</label><input id="ms-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="ms-role">Your role</label><input id="ms-role" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
+        <p class="hint measure-status" role="status"></p><button type="submit" class="btn primary small">Record setup</button></form>`;
+  }
+  function measurementHtml() {
+    const m=S.measurement[S.selected];
+    if (!m) return '';
+    if (m.error) return `<details class="coverage" data-detail="measurement"><summary>Measurement · <span class="muted">${esc(m.error)}</span></summary></details>`;
+    if (m.state!=='started') {
+      const person=discussionPerson(), x=m.edition || {};
+      return `<details class="coverage" data-detail="measurement"${m.proposed_setup ? ' open' : ''}><summary>Measurement · not started</summary>${measureProposedHtml(m)}<p>A person scores each number in the claims against the source papers, beside the Values check. Record the Values verdicts and the seed to draw the sample; the measurement is pinned to contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code>.</p>
+${measureSetupHtml(m)}</details>`;
+    }
+    const r=m.result, rows=m.rows || [], sampled=rows.filter(x=>x.sampled), done=sampled.filter(x=>x.score).length;
+    const filter=S.measureFilter || 'open', pick=filter==='open' ? sampled.filter(x=>!x.score) : filter==='scored' ? sampled.filter(x=>x.score) : rows;
+    const checks=Object.entries(r.checks).map(([k,ok])=>`<li class="${ok ? 'ok' : 'failed'}">${ok ? '✓' : '✗'} ${esc(MEASURE_CHECKS[k] || k)}</li>`).join('');
+    const listed=(ids,label)=>ids.length ? `<dt>${esc(label)}</dt><dd>${ids.map(i=>`<code>${esc(i)}</code>`).join(' ')}</dd>` : '';
+    const unmatched=(m.unmatched_verdicts || []).map(v=>`<li><code>${esc(v.claim_id)}</code> · ${esc(v.number)} (occurrence ${esc(v.occurrence)}): ${esc(v.reason)}</li>`).join('');
+    const sharing=(m.claims_sharing_id || []).map(c=>`<li><code>${esc(c.claim_id)}</code>: ${esc(c.reason)}</li>`).join('');
+    const unreadable=(m.unreadable_decisions || []).map(u=>`<li>Entry <code>${esc(u.entry_id)}</code> · ${esc(u.subject_id)}: ${esc(u.problem)}</li>`)
+      .concat((m.unreadable_passages || []).map(u=>`<li>Passage file <code>${esc(u.file)}</code>, line ${esc(u.line)}</li>`)).join('');
+    const conflicts=(m.standing_conflicts || []).length ? `<div class="study-callout" role="alert" data-qa="measure-conflicts"><p>Decisions that stand side by side; the latest counts until one replaces the others</p><ul>${m.standing_conflicts.map(c=>`<li>${esc(c.subject_id)}: ${c.entry_ids.map(i=>`<code>${esc(i.slice(0,12))}</code>`).join(', ')}</li>`).join('')}</ul></div>` : '';
+    const tab=(k,label,n)=>`<button type="button" class="btn small" data-measure-filter="${k}" aria-pressed="${filter===k}">${esc(label)} (${n})</button>`;
+    const x=m.scored_edition;
+    return `<details class="coverage" data-detail="measurement" open><summary>Measurement · <span class="badge${r.outcome==='pass' ? ' ready' : r.outcome==='fail' ? ' attention' : ''}">${esc(MEASURE_OUTCOMES[r.outcome] || r.outcome)}</span>${r.scored_by && r.scored_by.software ? ` · <span class="badge attention" data-qa="scored-by-software">${r.scored_by.by==='software' ? 'Scored by software' : 'Partly scored by software'}</span>` : ''} · ${done} of ${sampled.length} sampled numbers scored</summary>
+      <dl class="measure-result"><dt>Edition scored</dt><dd>edition ${esc(x.number)} · <code>${esc(x.sha256.slice(0,12))}</code>${r.outcome==='edition_changed' ? ` · the run is now at edition ${esc(m.built?.latest_edition ?? m.edition.number)}; record a new setup to measure it` : ''}</dd>
+      <dt>Numbers</dt><dd>${esc(r.numbers)} in the claims · ${esc(r.anchored)} anchored by envelopes · ${esc(r.values_covered)} covered by Values</dd>
+      <dt>Envelope errors</dt><dd>${esc(measureCount(r.envelope_errors.count))} estimated (${esc(r.envelope_errors.percent)}% of the numbers)</dd><dt>Values errors</dt><dd>${esc(measureCount(r.values_errors.count))} estimated (${esc(r.values_errors.percent)}%)</dd><dt>Margin</dt><dd>${esc(measureCount(r.margin))} numbers (1% of ${esc(r.numbers)})</dd>
+      <dt>Sample</dt><dd>every disagreement and a tenth of the agreeing numbers, each counting ${esc(measureCount(r.agreeing_weight))} · seed ${esc(m.seed)}</dd>${measureScoredBy(r.scored_by)}
+      ${listed(r.confirmed_envelope_errors,'Envelope errors to fix')}${listed(r.invented,'Invented')}${listed(r.strengthened,'Scope strengthened')}</dl>
+      <ul class="measure-checks">${checks}</ul>${measureProposedHtml(m)}${r.outcome==='edition_changed' ? `<h4 class="measure-new-setup">Record a new setup</h4>${measureSetupHtml(m)}` : ''}${conflicts}
+      ${unmatched ? `<details><summary>${(m.unmatched_verdicts || []).length} Values verdicts name no number</summary><ul>${unmatched}</ul></details>` : ''}${sharing ? `<details><summary>Claims sharing an ID, not scored</summary><ul>${sharing}</ul></details>` : ''}${unreadable ? `<div class="study-callout" role="alert" data-qa="measure-unreadable"><p>Records that could not be read</p><ul>${unreadable}</ul></div>` : ''}
+      <p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/measurement" download="measurement.json">Download the measurement</a></p>
+      <div class="measure-tabs" role="group" aria-label="Show">${tab('open','To score',sampled.length-done)}${tab('scored','Scored',done)}${tab('all','All numbers',rows.length)}</div>
+      <div class="measure-rows">${pick.length ? pick.map(row=>measureRowHtml(row,x.sha256)).join('') : `<p class="hint">${filter==='open' ? 'Every sampled number is scored.' : 'Nothing here yet.'}</p>`}</div></details>`;
+  }
+  async function measurePost(key, decision, replaces) {
+    const root=`/api/runs/${encodeURIComponent(key)}/review-decisions`;
+    const last=S.measurement[key]?.last_entry || (await api(root)).last_entry;
+    return api(root, jsonPost({request_id:`ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`, expected_last_entry:last, interface:'dashboard', decision, ...(replaces ? {replaces} : {})}));
+  }
+  function measurePerson(form, status) {
+    const name=form.elements.name.value.trim(), role=form.elements.role.value.trim() || 'scorer';
+    if (!name) { status.textContent='Give your name; the score is recorded as yours.'; form.elements.name.focus(); return null; }
+    try { localStorage.setItem(DISCUSSION_PERSON, JSON.stringify({name, role})); } catch {}
+    return {kind:'person', name, role, identity:'self_declared'};
+  }
+  function measureDrafts() {
+    return [...document.querySelectorAll('#detail form.measure-form[data-dirty], #detail form.measure-setup[data-dirty], #detail form.measure-accept[data-dirty]')].map(form=>({row:form.dataset.row || form.className,
+      fields:[...form.elements].filter(e=>e.name).map(e=>({name:e.name, value:e.value, checked:e.checked}))}));
+  }
+  function restoreMeasureDrafts(drafts) {
+    for (const draft of drafts) {
+      const form=[...document.querySelectorAll('#detail form.measure-form, #detail form.measure-setup, #detail form.measure-accept')].find(f=>(f.dataset.row || f.className)===draft.row);
+      if (!form) continue;
+      for (const field of draft.fields) {
+        const element=[...form.elements].find(e=>e.name===field.name && (e.type!=='radio' || e.value===field.value));
+        if (!element || element.type==='file') continue;
+        if (element.type==='radio' || element.type==='checkbox') element.checked=field.checked;
+        else element.value=field.value;
+      }
+      form.dataset.dirty='1';
+    }
+  }
+  async function measureReload(key, saved) {
+    try { S.measurement[key]=await api(`/api/runs/${encodeURIComponent(key)}/measurement`); }
+    catch (e) { S.measurement[key]={error:e.message}; }
+    if (S.selected!==key) return;
+    const drafts=measureDrafts().filter(d=>d.row!==saved);
+    renderDetail();
+    restoreMeasureDrafts(drafts);
+  }
+  function setUpMeasurement() {
+    document.addEventListener('click', event => {
+      const button=event.target.closest('[data-measure-filter]');
+      if (!button) return;
+      S.measureFilter=button.dataset.measureFilter;
+      renderDetail();
+    });
+    document.addEventListener('click', async event => {
+      const button=event.target.closest('[data-rebuild-envelopes]');
+      if (!button) return;
+      const key=S.selected;
+      button.disabled=true;
+      button.textContent='Rebuilding…';
+      try {
+        const found=await api(`/api/runs/${encodeURIComponent(key)}/claim-envelopes/rebuild`, jsonPost({}));
+        const reasons=found.rebuild.reasons.length ? ` (${found.rebuild.reasons.join(', ')})` : '';
+        toast(found.rebuild.outcome==='new_edition' ? `Envelopes stored with new contribution edition ${found.edition.number}${reasons}.` : found.rebuild.outcome==='stored' ? `Envelopes stored with contribution edition ${found.edition.number}.` : 'The envelopes are unchanged.');
+        const drafts=measureDrafts();
+        await loadAssessments(key);
+        if (S.selected===key) { renderDetail(); restoreMeasureDrafts(drafts); }
+      } catch (error) {
+        toast(error.message);
+        button.disabled=false;
+        button.textContent='Rebuild envelopes';
+      }
+    });
+    document.addEventListener('input', event => {
+      const form=event.target.closest('form.measure-form, form.measure-setup, form.measure-accept');
+      if (form) form.dataset.dirty='1';
+    });
+    document.addEventListener('submit', async event => {
+      const form=event.target.closest('form.measure-form, form.measure-setup, form.measure-accept');
+      if (!form) return;
+      event.preventDefault();
+      const key=S.selected, status=form.querySelector('.measure-status'), submit=form.querySelector('button[type=submit]');
+      const person=measurePerson(form, status);
+      if (!person) return;
+      let decision, replaces=null;
+      if (form.classList.contains('measure-accept')) {
+        decision={...S.measurement[key].proposed_setup.decision, status:'accepted', decided_by:person};
+        replaces=form.dataset.entry;
+      } else if (form.classList.contains('measure-setup')) {
+        replaces=form.dataset.replaces || null;
+        const file=form.elements.file.files[0], m=S.measurement[key];
+        let values;
+        try { values=JSON.parse(await file.text()); } catch { status.textContent='The Values file is not JSON.'; return; }
+        decision={subject:'measurement:setup', subject_id:'measurement:setup', judgement:`Measure edition ${m.edition.number} with seed ${form.elements.seed.value}`,
+          status:'accepted', reason:`Values verdicts from ${file.name}`, evidence:[file.name], proposed_by:null, decided_by:person, checked_by:null,
+          measurement:{edition_number:m.edition.number, edition_sha256:m.edition.sha256, seed:Number(form.elements.seed.value), claim_ids:values.claim_ids, verdicts:values.verdicts}};
+      } else {
+        const pick=name=>form.querySelector(`[name="score-${name}"]`) ? (form.querySelector(`[name="score-${name}"]:checked`)?.value ?? null) : 'no_envelope_value';
+        const value=pick('value'), role=pick('role'), scope=pick('scope');
+        if (!value || !role || !scope) { status.textContent='Choose each judgement before saving.'; return; }
+        const row=(S.measurement[key].rows || []).find(r=>r.id===form.dataset.row);
+        replaces=row?.score_entry || null;
+        decision={subject:'measurement:'+form.dataset.row, subject_id:'measurement:'+form.dataset.row,
+          judgement:`value ${value}, role ${role}, scope ${scope}${form.elements.invented.checked ? ', invented' : ''}`, status:'accepted',
+          reason:'Scored against the source passages.', evidence:(row?.passages || []).map(p=>p.id).concat(row?.passages?.length ? [] : ['The source papers']),
+          proposed_by:null, decided_by:person, checked_by:null,
+          measurement:{edition_sha256:form.dataset.edition, value, role, scope, invented:form.elements.invented.checked}};
+      }
+      submit.disabled=true;
+      status.textContent='Saving…';
+      try {
+        await measurePost(key, decision, replaces);
+        toast(form.classList.contains('measure-form') ? 'Score recorded.' : 'Measurement set up.');
+        await measureReload(key, form.dataset.row);
+      } catch (error) {
+        status.textContent=error.message + (/newer review edition/.test(error.message) ? ' Reload to see it.' : '');
+        submit.disabled=false;
+      }
+    });
   }
   function claimCertainty(id) {
     const found=certaintyFor(S.certainty[S.selected], r=>r.claim_ids.includes(id));
@@ -6036,6 +6382,7 @@
         openReviewDialog = setUpReviewDialog();
         setUpDiscussion();
         setUpAssessmentProposals();
+        setUpMeasurement();
         setUpInvestigations();
         setUpChecklistAnswers();
         const refreshRecheck = setUpRecheck();

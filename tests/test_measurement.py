@@ -1,0 +1,520 @@
+import json
+
+import pytest
+
+from canary import measurement, review_decisions
+
+pytest_plugins = ['test_review_decisions_api']
+
+SHA = 'a' * 64
+STATEMENT = 'Eradication rose to 86.5% (95% CI 1.04 to 1.34) in 446 children [3], against 86.5% before.'
+
+
+def claim(claim_id='C1', statement=STATEMENT, anchored=True):
+    start = statement.index('1.04')
+    envelope = {'scope': {'observed': {'population': 'children'}, 'asserted': {'population': 'children'}},
+                'assertion': {'relation': 'causal', 'value': {'type': 'quantitative', 'number': {'decimal': '1.18'}},
+                              'uncertainty': {'kind': 'confidence_interval', 'level': '95',
+                                              'low': {'decimal': '1.04', 'span': {'start': start, 'end': start + 4, 'text': '1.04'}},
+                                              'high': {'decimal': '1.34'}}}}
+    return {'claim_id': claim_id, 'statement': statement, 'envelope': envelope if anchored else None,
+            'passages': {'R1': {'outcome_result/estimate': {'passage_ids': ['W1-p0001']},
+                                'outcome_result/precision/low': {'passage_ids': ['W1-p0002']}}}}
+
+
+@pytest.fixture()
+def workspace(tmp_path):
+    (tmp_path / 'passages').mkdir()
+    rows = [{'id': 'W1-p0001', 'reference_id': 'W1', 'page': 3, 'text': 'RR 1.18'},
+            {'id': 'W1-p0002', 'reference_id': 'W1', 'page': 3, 'text': '95% CI 1.04-1.34'}]
+    (tmp_path / 'passages' / 'W1.jsonl').write_text('\n'.join(json.dumps(r) for r in rows) + '\n')
+    return tmp_path
+
+
+def setup(verdicts, seed=7, claim_ids='canary'):
+    return {'edition_number': 1, 'edition_sha256': SHA, 'seed': seed, 'claim_ids': claim_ids, 'verdicts': verdicts}
+
+
+def verdict(number, occurrence=1, result='pass', claim_id='C1'):
+    return {'claim_id': claim_id, 'number': number, 'occurrence': occurrence, 'verdict': result}
+
+
+def test_each_number_is_named_by_its_text_and_occurrence_and_citations_are_not_numbers():
+    found = measurement.numbers(STATEMENT + ' It was 1,250 of 3.2e-4 and 2.1 × 10^5.')
+    assert [(n['text'], n['occurrence']) for n in found] == [
+        ('86.5', 1), ('95', 1), ('1.04', 1), ('1.34', 1), ('446', 1), ('86.5', 2), ('1,250', 1), ('3.2', 1), ('2.1', 1)]
+
+
+def test_a_sealed_run_takes_its_passages_from_the_research_view(tmp_path, workspace):
+    view = {'answer': {'passages': [{'id': 'W1-p0002', 'reference_id': 'W1', 'page': 4, 'text': 'Sealed 1.04-1.34'}]}}
+    sealed = measurement.join({'claims': [claim()]}, tmp_path / 'sealed', setup([]), view=view)
+    low = {r['id']: r for r in sealed['rows']}['C1/1.04/1']
+    assert low['passages'][0]['text'] == 'Sealed 1.04-1.34' and low['passages'][0]['found']
+    assert not {r['id']: r for r in sealed['rows']}['C1/1.04/1']['passages'][1]['found']
+    both = measurement.passage_texts(workspace, view)
+    assert both['W1-p0002']['text'] == 'Sealed 1.04-1.34' and both['W1-p0001']['text'] == 'RR 1.18'
+
+
+def test_a_row_carries_its_anchor_scope_passages_and_values_verdict(workspace):
+    joined = measurement.join({'claims': [claim()]}, workspace, setup([verdict('1.04'), verdict('86.5', 2, 'fail')]))
+    rows = {r['id']: r for r in joined['rows']}
+    low = rows['C1/1.04/1']
+    assert low['anchor']['path'] == '/assertion/uncertainty/low'
+    assert low['anchor']['uncertainty_kind'] == 'confidence_interval' and low['anchor']['relation'] == 'causal'
+    assert low['scope'] == {'observed': {'population': 'children'}, 'asserted': {'population': 'children'}}
+    assert low['passages'][0] == {'id': 'W1-p0002', 'study_result_id': 'R1', 'field': 'outcome_result/precision/low',
+                                  'text': '95% CI 1.04-1.34', 'page': 3, 'found': True}
+    assert low['values'] == 'pass' and not low['disagree']
+    assert rows['C1/86.5/2']['values'] == 'fail' and rows['C1/86.5/2']['anchor'] is None
+    assert not rows['C1/86.5/2']['disagree']
+    assert rows['C1/446/1']['values'] is None and rows['C1/446/1']['scope'] is None
+    assert not joined['unmatched_verdicts']
+
+
+def test_a_verdict_naming_no_number_is_listed_and_contribution_ids_map_back(workspace):
+    export = {'method_metadata': {'id_map': {'claims': {'C1': 'c1'}}}}
+    joined = measurement.join({'claims': [claim()]}, workspace,
+                              setup([verdict('1.04', claim_id='c1'), verdict('9.9', claim_id='c1'),
+                                     verdict('1.04', claim_id='c7')], claim_ids='contribution'), export)
+    assert {r['id']: r['values'] for r in joined['rows']}['C1/1.04/1'] == 'pass'
+    assert [(v['number'], v['reason']) for v in joined['unmatched_verdicts']] == [
+        ('1.04', 'The contribution names no such claim.'), ('9.9', 'The claim writes no such number.')]
+
+
+def test_claims_sharing_an_id_are_listed_not_scored(workspace):
+    twins = [dict(claim(), claim_occurrence=0), dict(claim(), claim_occurrence=1)]
+    joined = measurement.join({'claims': twins}, workspace, setup([]))
+    assert joined['rows'] == [] and len(joined['claims_sharing_id']) == 2
+
+
+def test_the_sample_holds_every_disagreement_and_a_seeded_tenth_of_agreements():
+    rows = [{'id': f'C{i}/1/1', 'disagree': i < 3} for i in range(25)]
+    drawn = measurement.sample(rows, 11)
+    assert {'C0/1/1', 'C1/1/1', 'C2/1/1'} <= set(drawn) and len(drawn) == 3 + 3
+    assert drawn == measurement.sample(list(reversed(rows)), 11)
+
+
+def score(value='right', role='right', scope='fine', invented=False):
+    return {'edition_sha256': SHA, 'value': value, 'role': role, 'scope': scope, 'invented': invented}
+
+
+def rows_for(agreeing, disagreeing):
+    rows = [{'id': f'A{i}/1/1', 'disagree': False, 'anchor': {'path': '/assertion/value/number'}, 'values': 'pass'}
+            for i in range(agreeing)]
+    rows += [{'id': f'D{i}/1/1', 'disagree': True, 'anchor': None, 'values': 'pass'} for i in range(disagreeing)]
+    return rows
+
+
+def test_errors_are_estimated_by_weighting_the_agreeing_sample():
+    rows = rows_for(20, 2)
+    drawn = ['A0/1/1', 'A1/1/1', 'D0/1/1', 'D1/1/1']
+    scored = {'A0/1/1': score(role='wrong'), 'A1/1/1': score(), 'D0/1/1': score(value='wrong'), 'D1/1/1': score()}
+    found = measurement.result(rows, scored, drawn, setup([]), {'sha256': SHA})
+    assert found['agreeing_weight'] == '10'
+    assert found['envelope_errors']['count'] == '10' and found['values_errors']['count'] == '1'
+    assert found['confirmed_envelope_errors'] == ['A0/1/1']
+    assert found['outcome'] == 'fail' and not found['checks']['errors_within_margin']
+
+
+def test_the_envelopes_pass_only_within_the_margin_with_nothing_invented_or_strengthened():
+    rows = rows_for(10, 1)
+    rows[-1].update(anchor={'path': '/assertion/value/number'}, values='fail')
+    drawn = ['A0/1/1', 'D0/1/1']
+    scored = {'A0/1/1': score(), 'D0/1/1': score()}
+    passed = measurement.result(rows, scored, drawn, setup([]), {'sha256': SHA})
+    assert passed['outcome'] == 'pass' and passed['anchored'] == 11 and passed['values_covered'] == 11
+    rows[-1].update(anchor=None, values='pass')
+    short = measurement.result(rows, scored, drawn, setup([]), {'sha256': SHA})
+    assert short['outcome'] == 'fail' and short['checks'] == {'errors_within_margin': True, 'no_number_invented': True,
+                                                              'no_scope_strengthened': True, 'anchors_cover_values': False}
+    for bad, check in ((score(invented=True), 'no_number_invented'), (score(scope='strengthened'), 'no_scope_strengthened')):
+        found = measurement.result(rows, dict(scored, **{'A0/1/1': bad}), drawn, setup([]), {'sha256': SHA})
+        assert found['outcome'] == 'fail' and found['checks'][check] is False
+
+
+def test_unscored_rows_leave_the_result_incomplete_and_a_new_edition_is_named():
+    rows = rows_for(10, 1)
+    assert measurement.result(rows, {}, ['A0/1/1', 'D0/1/1'], setup([]), {'sha256': SHA})['outcome'] == 'incomplete'
+    assert measurement.result(rows, {}, ['A0/1/1'], setup([]), {'sha256': 'b' * 64})['outcome'] == 'edition_changed'
+
+
+def decision(subject, body):
+    return {'subject_id': subject, 'subject': subject, 'judgement': 'Scored against the source.', 'status': 'accepted',
+            'reason': 'Measurement.', 'evidence': ['W1-p0001'],
+            'proposed_by': None, 'checked_by': None,
+            'decided_by': {'kind': 'person', 'name': 'A. Reviewer', 'role': 'scorer', 'identity': 'self_declared'},
+            'measurement': body}
+
+
+def test_setups_and_scores_are_review_decisions():
+    review_decisions.validate(decision('measurement:setup', setup([verdict('1.04')])))
+    review_decisions.validate(decision('measurement:C1/1.04/1', score()))
+    review_decisions.validate(decision('measurement:C1/1,250/2', score(role='no_envelope_value', scope='no_envelope_value')))
+    for subject, body in (('measurement:C1/1.04', score()), ('measurement:setup', score()),
+                          ('measurement:C1/1.04/1', setup([])), ('measurement:C1/1.04/1', dict(score(), value='maybe')),
+                          ('measurement:setup', setup([verdict('1.04'), verdict('1.04')]))):
+        with pytest.raises(ValueError):
+            review_decisions.validate(decision(subject, body))
+
+
+def test_the_api_mcp_and_cli_set_up_score_and_report_the_measurement(tmp_path, review_client, monkeypatch, capsys):
+    import httpx
+    import jsonschema
+    from test_verified_exports import finish
+
+    from canary import api_contract, cli, command_client, mcp_server, runs
+    client, registry, _, dispatch = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    route = '/api/runs/' + key
+    listed = mcp_server.tool_catalog(api_contract.document())['canary_measurement']
+    assert listed['path'].replace('{key}', key) == route + '/measurement'
+    assert client.get(route + '/measurement').json()['code'] == 'envelopes_not_built'
+    client.post(route + '/claim-envelopes/rebuild', json={})
+    empty = client.get(route + '/measurement').json()
+    jsonschema.validate(empty, listed['tool'].outputSchema)
+    assert empty['state'] == 'not_started'
+    from test_contribution_editions import correction, revised
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    posted = client.post(route + '/review-decisions', json={
+        'request_id': 'r1', 'expected_last_entry': last,
+        'decision': correction('86.5%', revised('Eradication rose to 86.5% (95% CI 1.04 to 1.34) in 446 children.'))})
+    assert posted.status_code == 200, posted.json()
+    assert client.post(route + '/claim-envelopes/rebuild', json={}).json()['edition']['number'] == 2
+    statement = client.get(route + '/claim-envelopes').json()['claims'][0]['statement']
+    found = measurement.numbers(statement)
+    assert found, statement
+    values = tmp_path / 'values.json'
+    values.write_text(json.dumps({'claim_ids': 'contribution', 'verdicts': [
+        {'claim_id': 'c1', 'number': found[0]['text'], 'occurrence': 1, 'verdict': 'pass'},
+        {'claim_id': 'c9', 'number': '1', 'occurrence': 1, 'verdict': 'fail'}]}))
+    real = httpx.Client
+    monkeypatch.setattr(command_client.httpx, 'Client',
+                        lambda **options: real(base_url='http://127.0.0.1:8789', transport=httpx.MockTransport(dispatch)))
+    person = ['--by', 'A. Reviewer', '--role', 'scorer', '--port', '8789']
+    assert cli.main(['measurement', key, '--setup', str(values), '--seed', '3', *person]) == 0
+    capsys.readouterr()
+    started = client.get(route + '/measurement').json()
+    jsonschema.validate(started, listed['tool'].outputSchema)
+    assert started['state'] == 'started' and started['seed'] == 3
+    assert started['scored_edition'] == {k: started['edition'][k] for k in ('number', 'sha256')}
+    assert started['scored_edition']['number'] == 2
+    assert [r['id'] for r in started['rows']] == ['C1/86.5/1', 'C1/95/1', 'C1/1.04/1', 'C1/1.34/1', 'C1/446/1']
+    first = next(r for r in started['rows'] if r['number']['text'] == found[0]['text'])
+    assert first['values'] == 'pass' and first['claim_id'] == 'C1'
+    assert [v['claim_id'] for v in started['unmatched_verdicts']] == ['c9']
+    assert started['result']['outcome'] == 'incomplete' and started['result']['unscored'] == started['sample']
+    model = {'kind': 'software', 'name': 'scorer-model', 'model_version': 'scorer-model', 'prompt_reference': 'row form'}
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    proposal = client.post(route + '/review-decisions', json={'request_id': 's1', 'expected_last_entry': last, 'decision': {
+        'subject': 'measurement:' + started['sample'][0], 'subject_id': 'measurement:' + started['sample'][0],
+        'judgement': 'value right', 'status': 'proposed', 'reason': 'Read against the passage.', 'evidence': ['p1'],
+        'proposed_by': model, 'decided_by': None, 'checked_by': None,
+        'measurement': {'edition_sha256': started['scored_edition']['sha256'], 'value': 'right',
+                        'role': 'no_envelope_value', 'scope': 'no_envelope_value', 'invented': False}}})
+    assert proposal.status_code == 200, proposal.json()
+    by_software = client.get(route + '/measurement').json()
+    jsonschema.validate(by_software, listed['tool'].outputSchema)
+    assert by_software['result']['scored_by'] == {'by': 'software', 'label': 'scored by software', 'person': 0,
+                                                  'software': 1, 'models': ['scorer-model']}
+    assert next(r for r in by_software['rows'] if r['id'] == started['sample'][0])['scored_by'] == model
+    for row_id in started['sample']:
+        assert cli.main(['measurement', key, '--score', row_id, '--value', 'right', '--number-role', 'no_envelope_value',
+                         '--scope', 'no_envelope_value', *person]) == 0
+    capsys.readouterr()
+    scored = client.get(route + '/measurement').json()
+    assert scored['result']['unscored'] == [] and scored['result']['outcome'] in ('pass', 'fail')
+    assert scored['result']['scored_by'] == {'by': 'person', 'label': 'scored by a person', 'person': len(scored['sample']),
+                                             'software': 0, 'models': []}
+    assert all(r['score'] is not None for r in scored['rows'] if r['sampled'])
+    assert cli.main(['measurement', key, '--port', '8789']) == 0
+    assert json.loads(capsys.readouterr().out)['result'] == scored['result']
+    assert cli.main(['measurement', key, '--score', 'C1/404/9', '--value', 'right', '--number-role', 'right',
+                     '--scope', 'fine', *person]) == 1
+    assert client.get('/api/runs/missing/measurement').status_code == 404
+
+
+def test_the_dashboard_shows_the_result_and_a_scoring_form_for_each_sampled_number(tmp_path, workspace):
+    from test_coverage_evidence_ui import run_dashboard
+    chosen = setup([verdict('1.04', result='fail'), verdict('86.5')])
+    joined = measurement.join({'claims': [claim()]}, workspace, chosen)
+    drawn = measurement.sample(joined['rows'], 7)
+    for row in joined['rows']:
+        row.update(sampled=row['id'] in drawn, score=None)
+    found = {'state': 'started', 'seed': 7, 'scored_edition': {'number': 2, 'sha256': SHA},
+             'edition': {'number': 2, 'sha256': SHA}, 'rows': joined['rows'], 'sample': drawn,
+             'unmatched_verdicts': [dict(verdict('9.9'), reason='The claim writes no such number.')],
+             'claims_sharing_id': [], 'result': measurement.result(joined['rows'], {}, drawn, chosen, {'sha256': SHA})}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.measurement.k=' + json.dumps(found) + r''';
+const html=measurementHtml();
+assert.match(html,/Measurement · <span class="badge">Scoring incomplete<\/span> · 0 of \d+ sampled numbers scored/);
+assert.match(html,/edition 2 · <code>aaaaaaaaaaaa<\/code>/);
+assert.match(html,/Margin<\/dt><dd>0\.06 numbers \(1% of 6\)/);
+assert.match(html,/1 Values verdicts name no number/);
+assert.match(html,/data-row="C1\/1\.04\/1"/);
+assert.match(html,/the lower bound of the uncertainty <code>1\.04<\/code> · confidence interval · causal/);
+assert.match(html,/95% CI <mark>1\.04<\/mark> to 1\.34/);
+assert.match(html,/name="score-role" value="wrong"/);
+assert.match(html,/<blockquote>95% CI 1\.04-1\.34<\/blockquote>/);
+S.measureFilter='all';
+assert.match(measurementHtml(),/No envelope value, so role and scope are not scored\./);
+S.measurement.k={state:'not_started', edition:{number:2, sha256:'ab'.repeat(32)}, reason:'x'};
+assert.match(measurementHtml(),/Measurement · not started<\/summary>.*pinned to contribution edition 2 <code>abababababab<\/code>/s);
+assert.match(measurementHtml(),/<form class="measure-setup">/);
+S.measurement.k={error:'Claim envelopes are built from a finished research bundle'};
+assert.match(measurementHtml(),/Measurement · <span class="muted">Claim envelopes are built/);
+''')
+
+
+def test_numbers_that_name_something_are_dropped_by_a_stated_rule():
+    from canary.measurement import name_number, numbers
+    statement = ("In Üstündağ et al.'s 2017 trial and Wang 2024's arms, B. lactis B94 with carbon-14 breath tests (Table 3) "
+                 'gave 2017 mg in 2016 patients, 92.1% in 2019, and a 2020% rise.')
+    found = {(n['text'], n['occurrence']): name_number(statement, n['start'], n['end']) for n in numbers(statement)}
+    assert found == {('2017', 1): 'publication year', ('2024', 1): 'publication year', ('94', 1): 'strain or product code',
+                     ('14', 1): 'isotope label', ('3', 1): 'table or figure label', ('2017', 2): None, ('2016', 1): None,
+                     ('92.1', 1): None, ('2019', 1): None, ('2020', 1): None}
+
+
+def test_dropped_numbers_are_listed_with_their_reason_and_anchors_are_counted_by_origin(tmp_path):
+    from canary import measurement
+    statement = '(Wang 2024) gave 18/20 versus 19/20 at week 6.'
+    envelope = {'assertion': {'value': {'type': 'group_comparison', 'outcome_kind': 'binary', 'groups': [
+        {'role': 'intervention', 'events': {'decimal': '18', 'span': {'start': 17, 'end': 19, 'text': '18'}}}]}},
+        'scope': {'asserted': {'quantities': [{'kind': 'duration', 'unit': 'weeks', 'value': {
+            'decimal': '6', 'span': {'start': 44, 'end': 45, 'text': '6'}}}]}}}
+    origins = {'/assertion/value/groups/0/events': 'text_checked', '/scope/asserted/quantities/0/value': 'result_field'}
+    joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': envelope, 'origins': origins}]},
+                              tmp_path, None)
+    assert joined['dropped'] == [{'id': 'C1/2024/1', 'claim_id': 'C1', 'number': measurement.numbers(statement)[0],
+                                  'reason': 'publication year', 'context': '(Wang 2024) gave 18/20 ve', 'values': None}]
+    anchors = {r['id']: r['anchor'] for r in joined['rows']}
+    assert anchors['C1/18/1']['origin'] == 'text_checked' and anchors['C1/6/1']['path'] == '/scope/asserted/quantities/0/value'
+    setup = {'edition_sha256': 'a' * 64}
+    found = measurement.result(joined['rows'], {}, measurement.sample(joined['rows'], 1), setup, {'sha256': 'a' * 64})
+    assert found['anchored'] == 2 and found['anchored_by_origin'] == {'result_field': 1, 'text_checked': 1}
+
+
+def test_a_setup_proposed_by_software_waits_for_a_person_to_accept_it(workspace):
+    software = {'kind': 'software', 'name': 'canary', 'model_version': 'none', 'prompt_reference': 'number check'}
+    decision = {'subject': 'measurement:setup', 'subject_id': 'measurement:setup', 'judgement': 'Measure edition 1',
+                'status': 'proposed', 'reason': 'Values verdicts.', 'evidence': ['values.json'], 'proposed_by': software,
+                'decided_by': None, 'checked_by': None, 'measurement': setup([verdict('86.5')])}
+    envelopes = {'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}
+    proposed = [{'id': 'e1', 'replaces': None, 'decision': decision}]
+    waiting = measurement.read(envelopes, workspace, proposed)
+    assert waiting['state'] == 'not_started' and waiting['proposed_setup'] == {'entry_id': 'e1', 'decision': decision}
+    person = {'kind': 'person', 'name': 'A. Reviewer', 'role': 'scorer', 'identity': 'self_declared'}
+    accepted = proposed + [{'id': 'e2', 'replaces': 'e1', 'decision': dict(decision, status='accepted', decided_by=person)}]
+    found = measurement.read(envelopes, workspace, accepted)
+    assert found['state'] == 'started' and found['setup_entry'] == 'e2' and found['proposed_setup'] is None
+
+
+def test_the_dashboard_says_who_scored_offers_a_proposed_setup_and_flags_old_envelopes(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    software = {'kind': 'software', 'name': 'scorer-model', 'model_version': 'v', 'prompt_reference': 'row form'}
+    proposed = {'entry_id': 'e1', 'decision': {'judgement': 'Measure edition 2 with seed 411', 'reason': 'Values verdicts.',
+                                               'evidence': ['values.json'], 'proposed_by': software}}
+    envelopes = {'protocol': '1.4', 'counts': {'claims': 1, 'with_envelope': 1, 'values': 1, 'values_without_span': 0,
+                                                'with_issues': 0}, 'edition': {'number': 2, 'sha256': SHA},
+                 'built': {'builder_sha256': 'b' * 64, 'current_builder_sha256': 'c' * 64, 'older_builder': True,
+                           'decisions_since': ['x'], 'latest_edition': 3}}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(envelopes) + '; S.measurement.k=' + json.dumps(
+        {'state': 'not_started', 'edition': {'number': 2, 'sha256': SHA}, 'proposed_setup': proposed}) + r''';
+const stale=envelopesHtml();
+assert.match(stale,/Contribution edition 3 has no envelopes yet; these are edition 2’s\./);
+assert.match(stale,/Envelopes may be out of date: built by older code <code>bbbbbbbbbbbb<\/code>; the current code is <code>cccccccccccc<\/code>\./);
+assert.match(stale,/1 decision that can change an envelope was recorded since they were built\./);
+assert.match(stale,/data-rebuild-envelopes/);
+S.envelopes.k={error:'No claim envelopes are stored for this run yet; rebuild them to store them', code:'envelopes_not_built'};
+assert.match(envelopesHtml(),/data-rebuild-envelopes/);
+const html=measurementHtml();
+assert.match(html,/Setup proposed by software<\/strong> \(<code>scorer-model<\/code>\): Measure edition 2 with seed 411\./);
+assert.match(html,/form class="measure-accept" data-entry="e1"/);
+assert.match(measureScorer({kind:'software', name:'scorer-model'}),/Scored by software: <code>scorer-model<\/code>/);
+S.measurement.k={state:'started', seed:411, scored_edition:{number:2, sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, edition:{number:2, sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, rows:[], sample:[], unmatched_verdicts:[], claims_sharing_id:[], result:{outcome:'fail', checks:{}, numbers:1, anchored:1, values_covered:1, envelope_errors:{count:'0', percent:'0'}, values_errors:{count:'0', percent:'0'}, margin:'0', agreeing_weight:'1', confirmed_envelope_errors:[], invented:[], strengthened:[], scored_by:{by:'software', label:'scored by software', person:0, software:26, models:['scorer-model']}}};
+assert.match(measurementHtml(),/<span class="badge attention" data-qa="scored-by-software">Scored by software<\/span>/);
+assert.match(measureScoredBy({by:'software', person:0, software:26, models:['scorer-model']}),/Software · 0 by a person · 26 by software \(<code>scorer-model<\/code>\)/);
+''')
+
+
+def test_a_software_proposal_counts_for_nothing_outside_the_measurement(tmp_path):
+    import test_assessments
+    import test_certainty
+    from test_contribution_editions import correction, editions, record, revised
+    from test_verified_exports import finish
+
+    from canary import assessments, certainty
+    software = test_assessments.SOFTWARE
+    graph = {'studies': [{'id': 'S1', 'citation': 'Synthetic 2020', 'reports': []}],
+             'study_results': [{'id': 'R1', 'study_id': 'S1'}], 'claims': [{'id': 'C1', 'study_result_ids': ['R1']}],
+             'syntheses': [{'id': 'Y1', 'study_result_ids': ['R1']}],
+             'study_table_editions': [{'number': 1, 'sha256': 'a', 'changes': []}]}
+    proposal = dict(test_assessments.synthetic_decision(), status='proposed', proposed_by=software, decided_by=None)
+    [subject] = assessments.review(graph, [test_assessments.entry('p1', proposal)])['studies'][0]['assessments']
+    assert subject['current'] == [] and [p['counts_as_review_assessment'] for p in subject['proposals']] == [False]
+    rating = dict(test_certainty.rating(), status='proposed', proposed_by=software, decided_by=None)
+    rated = certainty.review(test_certainty.graph(), [test_certainty.entry('p1', rating)])
+    assert rated['counts']['rated'] == 0 and rated['counts']['proposals_not_checked'] == 1
+    finish(tmp_path)
+    record(tmp_path, correction('Corrected value', revised(), status='proposed') | {'proposed_by': software, 'decided_by': None})
+    assert editions(tmp_path) == []
+
+
+def test_a_score_counts_only_for_the_edition_set_up_so_a_later_software_score_is_not_shadowed(workspace):
+    software = {'kind': 'software', 'name': 'claude-opus-5-5', 'model_version': 'claude-opus-5-5',
+                'prompt_reference': 'measurement trial'}
+    later = dict(setup([verdict('1.04')]), edition_number=2, edition_sha256='b' * 64)
+    envelopes = {'claims': [claim()], 'edition': {'number': 2, 'sha256': 'b' * 64}}
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:C1/1.04/1', score(value='wrong'))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:setup', later)},
+               {'id': 'e3', 'replaces': None,
+                'decision': dict(decision('measurement:C1/1.04/1', dict(score(), edition_sha256='b' * 64)),
+                                 status='proposed', proposed_by=software, decided_by=None)}]
+    rows = {r['id']: r for r in measurement.read(envelopes, workspace, entries)['rows']}
+    assert rows['C1/1.04/1']['score']['value'] == 'right' and rows['C1/1.04/1']['score_entry'] == 'e3'
+    assert rows['C1/1.04/1']['scored_by'] == software
+
+
+def test_a_later_edition_without_envelopes_leaves_the_measurement_on_an_old_edition():
+    rows = rows_for(10, 1)
+    assert measurement.result(rows, {}, ['A0/1/1'], setup([]), {'sha256': SHA}, latest_edition=1)['outcome'] != 'edition_changed'
+    assert measurement.result(rows, {}, ['A0/1/1'], setup([]), {'sha256': SHA}, latest_edition=2)['outcome'] == 'edition_changed'
+
+
+def test_unreadable_passages_and_decisions_are_listed_rather_than_failing_the_measurement(workspace):
+    with (workspace / 'passages' / 'W1.jsonl').open('a') as handle:
+        handle.write('{"page": 4}\nnot json\n')
+    unreadable = []
+    found = measurement.passage_texts(workspace, unreadable=unreadable)
+    assert set(found) == {'W1-p0001', 'W1-p0002'} and unreadable == [{'file': 'W1.jsonl', 'line': 3},
+                                                                       {'file': 'W1.jsonl', 'line': 4}]
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:C1/1.04/1', {'value': 'right'})}]
+    read = measurement.read({'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}, workspace, entries)
+    assert [u['entry_id'] for u in read['unreadable_decisions']] == ['e2']
+    assert read['unreadable_passages'] == unreadable
+
+
+def test_a_year_after_a_capitalised_ordinary_word_is_a_number_not_a_publication_year():
+    from canary.measurement import name_number, numbers
+    for statement in ('Among 1999 adults, eradication rose.', 'In 2019, eradication rose.', 'Total 2016 enrolled.'):
+        assert [name_number(statement, n['start'], n['end']) for n in numbers(statement)] == [None]
+    assert name_number('Smith 2019 found it.', 6, 10) is None
+    for statement in ('(Smith 2019) found it.', "Smith 2019's trial found it.", 'As Smith et al. 2019 found.'):
+        [year] = [n for n in numbers(statement) if n['text'] == '2019']
+        assert name_number(statement, year['start'], year['end']) == 'publication year'
+
+
+def test_a_year_after_a_single_letter_or_before_units_or_trials_is_not_a_publication_year():
+    from canary.measurement import name_number, numbers
+    for statement in ('Vitamin D 2000 units daily.', 'Since 2010 trials grew.'):
+        assert [name_number(statement, n['start'], n['end']) for n in numbers(statement)] == [None]
+
+
+def test_a_passage_line_that_is_not_utf8_is_listed_and_the_rest_are_read(workspace):
+    with (workspace / 'passages' / 'W1.jsonl').open('ab') as handle:
+        handle.write(b'{"id": "W1-p0003", "text": "\xff"}\n')
+    unreadable = []
+    assert set(measurement.passage_texts(workspace, unreadable=unreadable)) == {'W1-p0001', 'W1-p0002'}
+    assert unreadable == [{'file': 'W1.jsonl', 'line': 3}]
+
+
+def test_a_score_that_contradicts_whether_its_row_is_anchored_is_listed_not_counted(workspace):
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
+               {'id': 'e2', 'replaces': None,
+                'decision': decision('measurement:C1/1.04/1', score(role='no_envelope_value', scope='no_envelope_value'))},
+               {'id': 'e3', 'replaces': None, 'decision': decision('measurement:C1/446/1', score())}]
+    read = measurement.read({'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}, workspace, entries)
+    assert [u['entry_id'] for u in read['unreadable_decisions']] == ['e2', 'e3']
+    assert all(r['score'] is None for r in read['rows'])
+
+
+def test_the_cli_refuses_a_contradicting_score_and_replaces_the_earlier_one():
+    from argparse import Namespace
+
+    from canary import measurement_cli
+    sent = []
+    found = {'state': 'started', 'last_entry': 'h7', 'scored_edition': {'number': 1, 'sha256': SHA},
+             'rows': [{'id': 'C1/1.04/1', 'anchor': {'path': '/x'}, 'passages': [], 'score_entry': 'e2'}]}
+
+    def request(method, path, json=None):
+        if method == 'POST':
+            sent.append(json)
+            return {'last_entry': 'h8'}
+        return found
+    args = Namespace(key='k', setup=None, seed=None, score='C1/1.04/1', value='right', number_role='right', scope='fine',
+                     invented=False, evidence=None, reason=None, by='A. Reviewer', role='scorer')
+    measurement_cli.run(args, request)
+    assert sent[0]['replaces'] == 'e2' and sent[0]['expected_last_entry'] == 'h7'
+    with pytest.raises(ValueError, match='envelope value'):
+        measurement_cli.run(Namespace(**{**vars(args), 'number_role': 'no_envelope_value', 'scope': 'no_envelope_value'}),
+                            request)
+
+
+def test_a_number_written_with_a_bare_decimal_point_is_a_row():
+    assert [(n['text'], n['occurrence']) for n in measurement.numbers('It held (p = .03).')] == [('.03', 1)]
+    review_decisions.validate(decision('measurement:C1/.03/1', score(role='no_envelope_value', scope='no_envelope_value')))
+
+
+def test_decisions_that_stand_side_by_side_are_listed(workspace):
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')], seed=8))}]
+    read = measurement.read({'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}, workspace, entries)
+    assert read['standing_conflicts'] == [{'subject_id': 'measurement:setup', 'entry_ids': ['e1', 'e2']}]
+    assert read['seed'] == 8
+
+
+def test_the_cli_records_a_setup_only_for_the_edition_with_envelopes_and_replaces_the_earlier_one(tmp_path):
+    from argparse import Namespace
+
+    from canary import measurement_cli
+    values = tmp_path / 'values.json'
+    values.write_text(json.dumps({'claim_ids': 'canary', 'verdicts': []}))
+    sent = []
+    found = {'state': 'started', 'setup_entry': 'e1', 'last_entry': 'h3', 'edition': {'number': 2, 'sha256': SHA},
+             'built': {'latest_edition': 2}}
+
+    def request(method, path, json=None):
+        if method == 'POST':
+            sent.append(json)
+            return {'last_entry': 'h4'}
+        return found
+    args = Namespace(key='k', setup=str(values), seed=3, score=None, by='A. Reviewer', role='scorer')
+    measurement_cli.run(args, request)
+    assert sent[0]['replaces'] == 'e1' and sent[0]['decision']['measurement']['edition_number'] == 2
+    found['built'] = {'latest_edition': 3}
+    with pytest.raises(ValueError, match='rebuild'):
+        measurement_cli.run(args, request)
+
+
+def test_a_score_from_an_earlier_edition_is_no_conflict_with_one_for_the_edition_set_up(workspace):
+    later = dict(setup([verdict('1.04')]), edition_number=2, edition_sha256='b' * 64)
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:C1/1.04/1', score(value='wrong'))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:setup', later)},
+               {'id': 'e3', 'replaces': None,
+                'decision': decision('measurement:C1/1.04/1', dict(score(), edition_sha256='b' * 64))}]
+    read = measurement.read({'claims': [claim()], 'edition': {'number': 2, 'sha256': 'b' * 64}}, workspace, entries)
+    assert read['standing_conflicts'] == [] and {r['id']: r['score_entry'] for r in read['rows']}['C1/1.04/1'] == 'e3'
+
+
+def test_a_year_is_a_publication_year_only_in_a_citation():
+    from canary.measurement import name_number, numbers
+    for statement in ('Patients 2000, of whom', 'Placebo 2000)', 'At Week 1999.', 'out of Placebo 1980; Drug 2010.'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}
+    for statement in ('(see Wang 2024)', 'as shown (Smith et al. 2019)'):
+        [year] = numbers(statement)
+        assert name_number(statement, year['start'], year['end']) == 'publication year'
+
+
+def test_a_later_software_score_does_not_outrank_a_score_a_person_accepted(workspace):
+    software = {'kind': 'software', 'name': 'scorer-model', 'model_version': 'v', 'prompt_reference': 'row form'}
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:C1/1.04/1', score())},
+               {'id': 'e3', 'replaces': None,
+                'decision': dict(decision('measurement:C1/1.04/1', score(value='wrong')), status='proposed',
+                                 proposed_by=software, decided_by=None)}]
+    read = measurement.read({'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}, workspace, entries)
+    assert {r['id']: r['score_entry'] for r in read['rows']}['C1/1.04/1'] == 'e2'

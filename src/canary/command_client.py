@@ -115,6 +115,9 @@ def run(args, port):
                 value = checklist_cli.run(args, lambda method, path, **kwargs: request(client, method, path, **kwargs))
                 if value is None:
                     return 0
+            elif args.cmd == 'measurement':
+                from . import measurement_cli
+                value = measurement_cli.run(args, lambda method, path, **kwargs: request(client, method, path, **kwargs))
             elif args.cmd in ('checklist', 'methods', 'protocol'):
                 value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/prisma/' + args.cmd)
             elif args.cmd == 'decisions':

@@ -260,6 +260,30 @@ claim citing it lists `study_record_not_sent` and sends no assessment of it. The
 `canary_claim_envelopes`, and `canary bundle KEY --envelopes` prints the same response. A run that has not finished
 returns 409 `envelopes_unavailable`.
 
+Reading envelopes serves the set stored with the newest edition that has one; a read never builds envelopes or makes an
+edition. A finished run with no stored set returns 409 `envelopes_not_built`. The builder's fingerprint is the
+SHA-256 of every file in the installed Canary package, since the builder reaches most of the package through its
+imports. `built` names the fingerprint of the code that last built or checked the set and of the current code,
+`older_builder` when they differ, the decisions recorded since the set was built, and the latest edition, which is
+later than `edition` when a correction made an edition after the set. A new fingerprint means the envelopes may be out
+of date, not that they changed, and the dashboard says so: "Envelopes may be out of date: built by older code", with a
+Rebuild button. `POST
+/api/runs/{key}/claim-envelopes/rebuild` with the body `{}`, `canary bundle KEY --rebuild-envelopes` and the MCP tool
+`canary_rebuild_claim_envelopes` build them. An edition changes only when what it sends changes: envelopes that differ from the
+stored set go to a new contribution edition sending the same contribution, recorded as software with Canary's version
+and the fingerprint and the reasons (`envelope builder changed` when the code changed); envelopes equal to the stored
+set make no edition and record a check of the edition number, the fingerprint, Canary's version and the time, which
+clears `older_builder`. The response adds `rebuild`, whose `outcome` is `new_edition`,
+`stored` or `unchanged`, with its `reasons`. A stored or imported envelope set is refused unless it names the edition it is filed under and its builder, and
+an import keeps the other side's rebuild checks. The contribution editions list gives each edition's envelope set
+SHA-256 only after the same check; a set that fails it is listed with `envelopes_sha256` null and the reason in
+`envelopes_refused`, and the other editions are listed as usual. An import is refused when any of its decisions has no
+subject or status. Rebuilding, and recording a decision that makes an edition, return 409
+`install_mismatch` while Canary's installed version differs from its source's `pyproject.toml`. The decisions that can
+change an envelope are those recording an envelope part, a risk-of-bias, missing-results or certainty assessment, or a
+value correction. A proposed assessment changes the envelope's note on it, so it counts; an envelope or correction
+proposal, and the rejection of one, change none.
+
 The research model records each claim's asserted scope and assertion with the claim, from protocol 0.25.0 on; runs
 before that send them as unknown. A person records or corrects them with a review decision whose subject ID is
 `envelope:CLAIM` and which carries an `envelope` object holding `asserted_scope`, `assertion` or both. A decision stands
@@ -287,7 +311,12 @@ for `qualitative`, and the claim's own record for `directional` and `boolean`; a
 statistics for is unknown and listed as `value_type_not_in_result`. Once a contribution edition corrects a study result
 the synthesis used, no pooled value is sent and the claim lists `synthesis_uses_corrected_value`. Each number takes the span of the one place the claim writes its exact decimal text, as a whole number: a minus, minus
 sign or en dash before it belongs to it, and a value followed by more digits or by an exponent such as `e-3` or `×10`
-is not written there, nor is an exponent's own digits or the 10 of `×10`.
+is not written there, nor is an exponent's own digits or the 10 of `×10`. A number written with a power of ten, such
+as `5 × 10^9`, `1,000 x 10^6`, `5×10⁹`, `5e9` or `−1.5 × 10^-3`, takes the span of those words when its signed value
+equals the decimal exactly, and a number written with a bare decimal point, such as `.03`, takes the span of those
+words for `0.03`. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
+same forms the assertion keeps a number for, so a number kept is a number anchored. An assertion keeps no number
+from words of the other sign.
 A value the claim does not write, or writes in more than one place, keeps no span and is listed, and each span is
 checked against the statement before it is served. `counts.values_without_span` counts the values with no span.
 
@@ -300,6 +329,72 @@ is listed as `unit_differs_from_protocol`. A risk-of-bias,
 missing-results or certainty assessment that is only proposed or disputed is sent as not assessed with the reason. The
 passages and report copies behind each value travel beside the envelope in `passages`, and anything Canary could not
 send is listed in the claim's `issues`. The Resolvent export is unchanged; the envelopes are served beside it.
+
+## Measurement
+
+A measurement is a person's check of the numbers in a finished run's claims against the source papers, scored beside
+the Values check's verdicts for the same claims. `GET /api/runs/{key}/measurement` returns one row per number in each
+claim, named `CLAIM/NUMBER/OCCURRENCE`, such as `C4/1.22/2` for the second 1.22 in claim C4. A number is a run of digits
+with optional thousands separators and decimals; citation markers and notation such as the 10 of `×10` are skipped. Each
+row carries the claim's statement, the number and its span, the envelope value that anchors it (its path, decimal text,
+relation, value type and uncertainty kind) or `anchor: null`, the observed and asserted scope when anchored, the source
+passages with the anchoring field's passages first, and the Values verdict. The MCP tool is `canary_measurement`.
+
+A person starts the measurement with a review decision whose subject ID is `measurement:setup` and whose `measurement`
+object names the contribution edition being scored by its number and SHA-256, the seed and the Values verdicts:
+
+```json
+{"edition_number": 2, "edition_sha256": "…", "seed": 7, "claim_ids": "canary",
+ "verdicts": [{"claim_id": "C4", "number": "1.22", "occurrence": 1, "verdict": "pass"}]}
+```
+
+A new setup replaces the standing one. The CLI and dashboard refuse to record or accept one while the run has an
+edition newer than the one its envelopes are stored with, until they are rebuilt; a setup recorded behind the
+latest edition through the API reads `edition_changed`. A number written with a bare decimal point, such as `.03`, is a row named by
+that text. A verdict is `pass`, `fail` or `not_covered`. `claim_ids` is `canary` for Canary's claim IDs, or `contribution` for the
+local IDs of the Resolvent export, which are mapped back through its claim ID map. A verdict that names no claim or no
+number is listed in `unmatched_verdicts`; claims that share one ID are listed in `claims_sharing_id` and give no rows.
+A row disagrees when the envelope anchors the number and Values does not pass it, or Values passes it and no envelope
+anchors it. The sample is every disagreeing row and a tenth of the agreeing rows, rounded up, drawn with the seed, so the
+same setup always draws the same rows.
+
+Each sampled row is scored with a review decision whose subject ID is `measurement:ROW` and whose `measurement` object
+holds the edition's SHA-256 and four judgements: `value` right or wrong against the source, `role` right or wrong,
+`scope` fine or strengthened, and `invented` when the number is not in the source at all. A row with no envelope value
+scores role and scope as `no_envelope_value`. The latest standing score of a row counts; a score recorded for another
+edition does not, and never hides a score for the edition set up. A score that says a row has no envelope value when
+the envelope anchors it, or one when it does not, is listed in `unreadable_decisions` and does not count; the CLI
+refuses it and, like the dashboard, replaces the row's `score_entry`. A score proposed by software counts until a person decides it, and each row's `scored_by` names who
+scored it: the person, or the software and its model. The result's `scored_by` counts the rows scored by a person and by
+software, with the models, and its `label` says `scored by software`, `partly scored by software`, `scored by a person`
+or `not scored`; the dashboard shows "Scored by software" when software scored any row. Only measurement rows count a
+software proposal: a setup proposed by software is listed in `proposed_setup` and counts once a person accepts it, and
+every other decision kind counts a software proposal only once a person accepts it.
+
+Some numbers are not rows: publication years, isotope labels, strain or product codes and table or figure labels are
+listed in `dropped` with the reason. The result's `anchored_by_origin` counts the anchors that come from a study result
+field, `result_field`, and from the text reader, `text_checked`.
+
+The `result` counts an envelope error for an anchored row whose value or role is wrong, whose scope is strengthened or
+whose number is invented, and a Values error for a row Values passes whose value is wrong or invented. A disagreeing row
+counts once and an agreeing row counts as many agreeing rows as were drawn per row, `agreeing_weight`. Counts and rates
+are exact fractions, with a percentage of all numbers. The outcome is `pass` when every check holds: envelope errors are
+at most Values errors plus 1% of all numbers, no number is invented, no scope is strengthened, and the envelopes anchor
+at least as many numbers as Values covers with a pass or a fail. It is `fail` when any check fails, `incomplete` while a
+sampled row is unscored, and `edition_changed` once the run has a newer edition than the one scored, which needs a new
+setup; a later edition counts even when it has no stored envelopes yet. `confirmed_envelope_errors` lists the rows to
+fix. Each row's `score_entry` names the decision that scores it, which a new score replaces. The response's `last_entry` is the review
+history's last entry, which a new score sends as `expected_last_entry`. Measurement decisions that
+cannot be read are listed in `unreadable_decisions`. Decisions on one subject that stand side by side are listed in
+`standing_conflicts`, and the latest of them counts. Passage lines that are not UTF-8, or not a passage with an ID
+and text, are listed in `unreadable_passages` by file and line. `built` repeats the envelopes' record of how they
+were built.
+
+`canary measurement KEY --setup FILE --seed N` records the setup from a file holding `claim_ids` and `verdicts`, with
+the edition read from the run. `canary measurement KEY --score ROW --value right --number-role right --scope fine`
+records a score, with `--invented`, `--evidence` and `--reason`; both take `--by NAME --role ROLE`. Without either it
+prints the measurement. The dashboard shows it under the run's answer: the setup form, the result and its checks, and a
+form for each sampled number with its passages.
 
 ## Risk-of-bias assessments
 

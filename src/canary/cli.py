@@ -179,6 +179,23 @@ def argument_parser():
     options = decisions.add_mutually_exclusive_group()
     options.add_argument("--edition", help="show the edition ending at this entry ID")
     options.add_argument("--submit", metavar="FILE", help="submit a decision request from a JSON file")
+    measure = sub.add_parser("measurement", help="read the measurement of a finished run, record its setup, or score a number")
+    measure.add_argument("key", help="research run key")
+    task = measure.add_mutually_exclusive_group()
+    task.add_argument("--setup", metavar="FILE", help="record the Values verdicts from a JSON file, with --seed")
+    task.add_argument("--score", metavar="ROW", help="score one number, named CLAIM/NUMBER/OCCURRENCE")
+    measure.add_argument("--seed", type=int, help="the seed the sample of agreeing rows is drawn with")
+    measure.add_argument("--value", choices=["right", "wrong"], help="whether the number matches the source")
+    measure.add_argument("--number-role", choices=["right", "wrong", "no_envelope_value"],
+                         help="whether the envelope gives the number its right role")
+    measure.add_argument("--scope", choices=["fine", "strengthened", "no_envelope_value"],
+                         help="whether the envelope's scope is faithful or strengthened")
+    measure.add_argument("--invented", action="store_true", help="the number is not in the source at all")
+    measure.add_argument("--evidence", action="append", help="a passage or location the score rests on; repeat for more")
+    measure.add_argument("--reason", help="why the number was scored so")
+    measure.add_argument("--by", help="the name of the person recording it")
+    measure.add_argument("--role", help="the role of the person recording it")
+    measure.add_argument("--port", type=int, default=None)
     bundle = sub.add_parser("bundle", help="read a research bundle or connector handoff through the API")
     bundle.add_argument("key")
     bundle.add_argument("--round", type=int, help="read one recorded scientific round")
@@ -191,6 +208,9 @@ def argument_parser():
     bundle.add_argument("--edition", type=int, help="download the exact bytes of one contribution edition")
     bundle.add_argument("--envelopes", action="store_true",
                         help="list every claim with its claim envelope in Resolvent protocol 1.4, or why it has none")
+    bundle.add_argument("--rebuild-envelopes", action="store_true",
+                        help="rebuild the claim envelopes with the current builder; a changed builder or changed envelopes "
+                             "make a new contribution edition")
     bundle.add_argument("--port", type=int, default=None)
     claim_recheck = sub.add_parser("recheck", help="recheck withheld claims from a Canary archive or verification export")
     recheck_actions = claim_recheck.add_subparsers(dest="recheck_cmd", required=True)

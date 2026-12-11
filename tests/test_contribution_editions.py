@@ -510,3 +510,36 @@ def test_a_retained_bundle_s_findings_view_carries_the_corrected_values_and_text
     assert [c['text'] for c in answer['claims']] == ['Revised claim.']
     sealed = contribution_editions._expanded(contribution_editions.body(tmp_path, 1))['method_metadata']['canary_view']['answer']
     assert sealed['study_results'][0]['fields']['value'] != answer['study_results'][0]['fields']['value']
+
+
+def test_no_edition_is_made_while_the_installed_version_differs_from_the_source(tmp_path, monkeypatch):
+    from canary import contribution_editions, evaluation_results
+    assert contribution_editions.source_version() == evaluation_results._package()
+    contribution_editions.check_installed()
+    monkeypatch.setattr(evaluation_results, '_package', lambda: '0.0.1')
+    try:
+        contribution_editions.check_installed()
+    except contribution_editions.InstallMismatch as error:
+        assert 'installed as 0.0.1' in str(error)
+    else:
+        raise AssertionError('a stale install was allowed to make an edition')
+    monkeypatch.setattr(contribution_editions, 'source_version', lambda: None)
+    contribution_editions.check_installed()
+
+
+def test_the_source_version_reads_either_quote_and_an_unreadable_version_matches_no_install(tmp_path, monkeypatch):
+    from canary import contribution_editions
+    source = tmp_path / 'src' / 'canary'
+    source.mkdir(parents=True)
+    monkeypatch.setattr(contribution_editions, '__file__', str(source / 'contribution_editions.py'))
+    (tmp_path / 'pyproject.toml').write_text("[project]\nname = 'canary'\nversion = '1.2.3'\n")
+    assert contribution_editions.source_version() == '1.2.3'
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname = "canary"\nversion = "0.9.0"  # bumped\n')
+    assert contribution_editions.source_version() == '0.9.0'
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname = "canary"\nversion = {attr = "x"}\n')
+    assert contribution_editions.source_version() == ''
+    for empty in ('version = ""', "version = ''"):
+        (tmp_path / 'pyproject.toml').write_text(f'[project]\nname = "canary"\n{empty}\n')
+        assert contribution_editions.source_version() == ''
+        with pytest.raises(contribution_editions.InstallMismatch):
+            contribution_editions.check_installed()

@@ -1,9 +1,10 @@
 import json
 
 from jsonschema import Draft202012Validator
-from test_review_decisions_api import review_client  # noqa: F401
 
 from canary import coverage_protocol as protocol
+
+pytest_plugins = ['test_review_decisions_api']
 
 SCOPE = {'population': 'Children with H. pylori infection', 'interventions': ['Synbiotic with triple therapy'],
          'comparators': ['Triple therapy alone'], 'setting': None, 'conditions': None, 'time': None}
@@ -84,14 +85,15 @@ def test_an_envelope_holds_the_observed_scope_outcome_value_design_and_provenanc
     assert envelope['scope']['observed'] == {'population': 'Children aged 6 to 16', 'interventions': ['Synbiotic'],
                                              'comparators': ['Triple therapy'], 'time': '6 weeks',
                                              'setting': {'state': 'not_applicable', 'note': 'Recorded as not applying.'},
-                                             'conditions': {'state': 'not_applicable', 'note': 'Recorded as not applying.'}}
+                                             'conditions': {'state': 'not_applicable', 'note': 'Recorded as not applying.'},
+                                             'quantities': [{'kind': 'duration', 'value': {'decimal': '6'}, 'unit': 'weeks'}]}
     assert rows[0]['scope_notes'] == ["Population for R1 is study S1's population."]
     assert envelope['outcome'] == {'name': 'H. pylori eradication', 'metric': 'Risk ratio', 'time_point': '6 weeks',
                                    'unit': {'state': 'not_applicable', 'note': 'Recorded as not applying.'}}
     assert envelope['assertion']['value'] == {'type': 'quantitative',
                                               'number': {'decimal': '1.22', 'span': {'start': 16, 'end': 20, 'text': '1.22'}}}
-    assert envelope['assertion']['uncertainty'] == {'kind': 'confidence_interval', 'level': '95',
-                                                    'low': {'decimal': '1.0'}, 'high': {'decimal': '1.49'}}
+    assert envelope['assertion']['uncertainty'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+    assert {'kind': 'value_not_stated', 'where': '/assertion/uncertainty/high', 'decimal': '1.49'} in rows[0]['issues']
     assert envelope['design'] == {'study_ids': ['doi:10.1000/x']}
     assert envelope['provenance'] == {'evidence_ids': ['E1'], 'source_ids': ['W1'], 'derivation': {'kind': 'reported'}}
     assert rows[0]['passages']['R1']['outcome_result/estimate'] == {'passage_ids': ['W1-p1'], 'report_copies': []}
@@ -144,8 +146,11 @@ def statistics(status):
             'reproduction': [{'model': 'random', 'status': status}, {'model': 'fixed', 'status': 'reproduced'}]}
 
 
+POOLED = 'Pooled, eradication was 1.18 times as likely (95% CI 1.04 to 1.34).'
+
+
 def synthesis_graph(**fields):
-    return {'syntheses': [{'id': 'Y1', 'claim_ids': ['C1'], 'study_result_ids': ['R1'], 'study_ids': ['S1'],
+    return {'claims': [claim(text=POOLED)], 'syntheses': [{'id': 'Y1', 'claim_ids': ['C1'], 'study_result_ids': ['R1'], 'study_ids': ['S1'],
                            'outcome': 'H. pylori eradication', 'comparison': 'Synbiotic against triple therapy',
                            'method': {'kind': 'statistical', 'description': 'Random effects.'}, **fields}]}
 
@@ -213,8 +218,9 @@ def test_the_bundle_and_the_decisions_are_read_under_one_lock(tmp_path, monkeypa
 def test_a_synthesis_sends_its_primary_pooled_estimate_only_when_canary_reproduced_it():
     rows, _ = built(synthesis_graph(**statistics('reproduced')))
     assertion = rows[0]['envelope']['assertion']
-    assert assertion['value'] == {'type': 'quantitative', 'number': {'decimal': '1.18'}}
-    assert assertion['uncertainty']['low'] == {'decimal': '1.04'} and assertion['uncertainty']['level']['state'] == 'unreported'
+    assert assertion['value'] == {'type': 'quantitative', 'number': {
+        'decimal': '1.18', 'span': {'start': POOLED.index('1.18'), 'end': POOLED.index('1.18') + 4, 'text': '1.18'}}}
+    assert assertion['uncertainty']['low']['decimal'] == '1.04' and assertion['uncertainty']['level']['state'] == 'unreported'
     assert rows[0]['synthesis_id'] == 'Y1' and rows[0]['envelope']['outcome']['comparison'] == 'Synbiotic against triple therapy'
     rows, _ = built(synthesis_graph(**statistics('differs')))
     assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown' and 'uncertainty' not in rows[0]['envelope']['assertion']
@@ -360,17 +366,20 @@ def test_each_value_is_tied_to_the_one_place_the_claim_writes_it():
 def test_a_value_the_claim_does_not_write_or_writes_twice_keeps_no_span_and_is_listed():
     row = anchored('Eradication rose from 1.0 to 1.0 with the synbiotic, a risk ratio of 1.220.')
     assertion = row['envelope']['assertion']
-    assert 'span' not in assertion['value']['number'] and 'span' not in assertion['uncertainty']['low']
+    assert assertion['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+    assert 'span' not in assertion['uncertainty']['low']
+    assert assertion['uncertainty']['high'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
     assert value_issues(row) == [
-        {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.22'},
-        {'kind': 'value_ambiguous_in_claim', 'where': '/assertion/uncertainty/low', 'decimal': '1.0', 'places': 2},
-        {'kind': 'value_not_in_claim', 'where': '/assertion/uncertainty/high', 'decimal': '1.49'}]
-    assert row['anchors'] == {'values': 3, 'anchored': 0}
+        {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.22'},
+        {'kind': 'value_not_stated', 'where': '/assertion/uncertainty/high', 'decimal': '1.49'},
+        {'kind': 'value_ambiguous_in_claim', 'where': '/assertion/uncertainty/low', 'decimal': '1.0', 'places': 2}]
+    assert row['anchors'] == {'values': 1, 'anchored': 0}
 
 
 def test_a_number_inside_a_longer_number_is_not_its_place():
     row = anchored('The risk ratio was 11.22, with 95% CI 1.0 to 1.49.')
-    assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.22'} in row['issues']
+    assert row['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+    assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.22'} in row['issues']
 
 
 def test_a_span_is_checked_against_the_statement_before_it_is_served():
@@ -390,9 +399,11 @@ def test_each_assertion_gives_its_relation_and_value_type_and_says_when_none_was
     assert built(words)[0][0]['envelope']['assertion']['value'] == {'type': 'qualitative', 'text': 'Fewer relapses'}
 
 
+TYPED = 'Eradication was 1.22 times as likely, from 0.9 to 1.5 across arms.'
+
+
 def typed(kind, **recorded):
-    rows, _ = built({'claims': [claim(text='Eradication was 1.22 times as likely.',
-                                      assertion=dict(ASSERTION, value_type=kind, **recorded))],
+    rows, _ = built({'claims': [claim(text=TYPED, assertion=dict(ASSERTION, value_type=kind, **recorded))],
                      'study_results': [result(precision={'kind': 'range', 'low': bound('0.9'), 'high': bound('1.5')})]})
     return rows[0]
 
@@ -401,8 +412,9 @@ def test_each_value_type_takes_its_value_from_the_result_or_the_claims_record():
     assert typed('distributional')['envelope']['assertion']['value'] == {
         'type': 'distributional', 'statistic': 'Risk ratio',
         'centre': {'decimal': '1.22', 'span': {'start': 16, 'end': 20, 'text': '1.22'}}}
-    assert typed('interval')['envelope']['assertion']['value'] == {'type': 'interval', 'low': {'decimal': '0.9'},
-                                                                  'high': {'decimal': '1.5'}}
+    assert typed('interval')['envelope']['assertion']['value'] == {
+        'type': 'interval', 'low': {'decimal': '0.9', 'span': {'start': TYPED.index('0.9'), 'end': TYPED.index('0.9') + 3, 'text': '0.9'}},
+        'high': {'decimal': '1.5', 'span': {'start': TYPED.index('1.5'), 'end': TYPED.index('1.5') + 3, 'text': '1.5'}}}
     assert typed('directional', direction='increase')['envelope']['assertion']['value'] == {'type': 'directional',
                                                                                            'direction': 'increase'}
     assert typed('boolean', present=True)['envelope']['assertion']['value'] == {'type': 'boolean', 'present': True}
@@ -491,33 +503,53 @@ def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition
     finish(workspace)
     key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
     route = '/api/runs/' + key
-    listed = mcp_server.tool_catalog(api_contract.document())['canary_claim_envelopes']
+    catalog = mcp_server.tool_catalog(api_contract.document())
+    listed, rebuilding = catalog['canary_claim_envelopes'], catalog['canary_rebuild_claim_envelopes']
     assert listed['path'].replace('{key}', key) == route + '/claim-envelopes'
+    assert rebuilding['path'].replace('{key}', key) == route + '/claim-envelopes/rebuild'
+    unbuilt = client.get(route + '/claim-envelopes')
+    assert unbuilt.status_code == 409 and unbuilt.json()['code'] == 'envelopes_not_built'
+    made = client.post(route + '/claim-envelopes/rebuild', json={}).json()
+    assert made['rebuild'] == {'outcome': 'stored', 'reasons': []}
+    jsonschema.validate(made, rebuilding['tool'].outputSchema)
     first = client.get(route + '/claim-envelopes').json()
+    assert first == {k: v for k, v in made.items() if k != 'rebuild'}
     jsonschema.validate(first, listed['tool'].outputSchema)
-    assert first['edition'] == {'number': 1, 'sha256': hashlib.sha256(contribution_editions.sealed_bytes(workspace)).hexdigest()}
+    assert first['built']['older_builder'] is False and first['built']['decisions_since'] == []
+    assert {k: first['edition'][k] for k in ('number', 'sha256')} == {
+        'number': 1, 'sha256': hashlib.sha256(contribution_editions.sealed_bytes(workspace)).hexdigest()}
     assert [c['claim_id'] for c in first['claims']] == ['C1'] and first['protocol'] == '1.4'
     for row in first['claims']:
         assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope'])
     last = client.get(route + '/review-decisions').json()['last_entry']
     client.post(route + '/review-decisions', json={'request_id': 'r1', 'expected_last_entry': last,
                                                    'decision': correction('Corrected value', revised())})
-    last = client.get(route + '/review-decisions').json()['last_entry']
-    posted = client.post(route + '/review-decisions', json={'request_id': 'r2', 'expected_last_entry': last,
+    corrected = client.get(route + '/review-decisions').json()['last_entry']
+    posted = client.post(route + '/review-decisions', json={'request_id': 'r2', 'expected_last_entry': corrected,
                                                             'decision': envelope_decision({'assertion': ASSERTION})})
     assert posted.status_code == 200, posted.json()
-    second = client.get(route + '/claim-envelopes').json()
-    stored = client.get(route + '/contribution-editions').json()['editions'][-1]
-    assert second['edition'] == {'number': 2, 'sha256': stored['sha256']}
-    assert second['claims'][0]['statement'] == 'Revised claim.'
-    assert second['claims'][0]['envelope']['assertion']['relation'] == 'comparative'
-    assert second['claims'][0]['recorded_by']['assertion'] == 'person'
+    behind = client.get(route + '/claim-envelopes').json()
+    assert behind['edition'] == first['edition'] and behind['claims'] == first['claims']
+    assert behind['built']['decisions_since'] == [corrected, posted.json()['last_entry']]
+    assert behind['built']['latest_edition'] == 2
+    assert [e['number'] for e in client.get(route + '/contribution-editions').json()['editions']] == [1, 2]
     real = httpx.Client
     monkeypatch.setattr(research_cli.httpx, 'Client',
                         lambda **options: real(base_url='http://127.0.0.1:8789', transport=httpx.MockTransport(dispatch)))
+    assert cli.main(['bundle', key, '--rebuild-envelopes', '--port', '8789']) == 0
+    assert capsys.readouterr().out.startswith('new edition: envelope decisions recorded; contribution edition 3, envelopes ')
+    second = client.get(route + '/claim-envelopes').json()
+    stored = client.get(route + '/contribution-editions').json()['editions'][-1]
+    assert second['edition'] == {'number': 3, 'sha256': stored['sha256'], 'envelopes_sha256': stored['envelopes_sha256']}
+    assert stored['provenance']['reasons'] == ['envelope decisions recorded']
+    assert stored['provenance']['entry_ids'] == [posted.json()['last_entry']]
+    assert second['claims'][0]['statement'] == 'Revised claim.'
+    assert second['claims'][0]['envelope']['assertion']['relation'] == 'comparative'
+    assert second['claims'][0]['recorded_by']['assertion'] == 'person'
     assert cli.main(['bundle', key, '--envelopes', '--port', '8789']) == 0
-    assert json.loads(capsys.readouterr().out)['edition']['number'] == 2
+    assert json.loads(capsys.readouterr().out)['edition']['number'] == 3
     assert cli.main(['bundle', key, '--envelopes', '--editions', '--port', '8789']) == 1
+    assert cli.main(['bundle', key, '--rebuild-envelopes', '--envelopes', '--port', '8789']) == 1
     assert client.get('/api/runs/missing/claim-envelopes').status_code == 404
 
 
@@ -535,12 +567,14 @@ def test_the_dashboard_shows_each_claims_envelope_its_tied_values_and_its_issues
              'counts': {'claims': 3, 'with_envelope': 2, 'with_issues': 1, 'values': 6, 'values_without_span': 2}}
     run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(found) + r''';
 const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2'), gone=claimEnvelopeHtml('C3');
-assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim<\/summary>/);
+assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim · 1 read from text and checked against the result<\/summary>/);
+assert.match(one,/Time: 6 weeks<br>Quantities: duration · 6 <span class="muted">\(not tied to the claim’s words\)<\/span> weeks/);
 assert.match(one,/\(RR <mark>1\.22<\/mark>, 95% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
 assert.match(one,/<dt>Scope the claim asserts<\/dt><dd>Population: Children with H\. pylori infection/);
 assert.match(one,/Population for R1 is study S1(&#39;|&#x27;|')s population\./);
 assert.match(two,/No relation was recorded for this claim\./);
-assert.match(two,/<li>The claim does not write this value <span class="hint">\/assertion\/value\/number · 1\.22<\/span><\/li>/);
+assert.match(two,/<li>The statement does not state this number, so it stays with the study result <span class="hint">\/assertion\/value\/number · 1\.22<\/span><\/li>/);
+assert.match(two,/<dt>Value<\/dt><dd><span class="muted">The statement does not state this number; it stays with the study result\.<\/span>/);
 assert.match(gone,/none sent<\/span><\/summary><p>The claim was withdrawn by a value correction\.<\/p>/);
 assert.match(envelopesHtml(),/2 of 3 claims · 4 of 6 values tied to the claim’s words · 1 with issues · from contribution edition 2 <code>abababababab<\/code>/);
 assert.equal(claimEnvelopeHtml('C9'),'');
@@ -565,8 +599,8 @@ def test_a_result_keeps_the_unit_it_reports_and_a_unit_differing_from_the_protoc
 def test_a_value_takes_no_span_inside_a_number_of_the_other_sign():
     for minus in ('-', '−', '–'):
         row = anchored(f'The effect was {minus}1.22, 95% CI 1.0 to 1.49.')
-        assert 'span' not in row['envelope']['assertion']['value']['number']
-        assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.22'} in row['issues']
+        assert row['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+        assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.22'} in row['issues']
     rows, _ = built({'claims': [claim(text='The difference was −0.5 points.')],
                      'study_results': [result(estimate=dict(bound('-0.5', 'W1-p1'), origin='reported'))]})
     number = rows[0]['envelope']['assertion']['value']['number']
@@ -603,7 +637,7 @@ def test_the_route_reads_decisions_and_the_edition_in_one_snapshot(tmp_path, rev
     def separate(*args, **kwargs):
         raise AssertionError('the edition was read outside the snapshot')
     monkeypatch.setattr(review_history, 'contribution_rows', separate)
-    found = client.get(route + '/claim-envelopes').json()
+    found = client.post(route + '/claim-envelopes/rebuild', json={}).json()
     assert found['edition']['number'] == 2 and found['claims'][0]['statement'] == 'Revised claim.'
     assert found['last_entry'] == client.get(route + '/review-decisions').json()['last_entry']
 
@@ -681,7 +715,8 @@ def test_a_disagreement_keeps_the_agreed_assertion_fields_and_infers_no_value():
     def standing(*assertions):
         rows = [{'id': f'e{n}', 'decision': envelope_decision({'assertion': dict(ASSERTION, **fields)})}
                 for n, fields in enumerate(assertions, 1)]
-        return built({'claims': [claim(assertion=ASSERTION)]}, decided=envelopes.decided_envelopes(rows))[0][0]
+        return built({'claims': [claim(text='Eradication was 1.22 times as likely.', assertion=ASSERTION)]},
+                     decided=envelopes.decided_envelopes(rows))[0][0]
     row = standing({'value_type': 'directional', 'direction': 'increase'}, {'value_type': 'directional', 'direction': 'decrease'})
     assertion = row['envelope']['assertion']
     assert assertion['relation'] == 'comparative'
@@ -732,8 +767,8 @@ def test_no_exponent_digit_takes_a_span():
                              ('1.5E+3', '3'), ('1.5·10^-3', '-3')):
         rows, _ = built({'claims': [claim(text=f'The estimate was {written}.')],
                          'study_results': [result(estimate=dict(bound(decimal, 'W1-p1'), origin='reported'))]})
-        assert 'span' not in rows[0]['envelope']['assertion']['value']['number'], written
-        assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': decimal} in rows[0]['issues'], written
+        assert rows[0]['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}, written
+        assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': decimal} in rows[0]['issues'], written
     rows, _ = built({'claims': [claim(text='The estimate was 1.5e-3 and also -3.')],
                      'study_results': [result(estimate=dict(bound('-3', 'W1-p1'), origin='reported'))]})
     assert rows[0]['envelope']['assertion']['value']['number']['span'] == {'start': 33, 'end': 35, 'text': '-3'}
@@ -817,8 +852,8 @@ def test_a_value_takes_no_span_inside_scientific_notation():
     for written in ('1.5e-3', '1.5E3', '1.5 e−3', '1.5×10^-3', '1.5 x 10⁻³', '1.5·10^3'):
         rows, _ = built({'claims': [claim(text=f'The estimate was {written}.')],
                          'study_results': [result(estimate=dict(bound('1.5', 'W1-p1'), origin='reported'))]})
-        assert 'span' not in rows[0]['envelope']['assertion']['value']['number'], written
-        assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.5'} in rows[0]['issues']
+        assert rows[0]['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}, written
+        assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.5'} in rows[0]['issues']
     assert not envelopes.check_span('1.5e-3', {'decimal': '1.5', 'span': {'start': 0, 'end': 3, 'text': '1.5'}})
     rows, _ = built({'claims': [claim(text='The estimate was 1.5, against 2.0 earlier.')],
                      'study_results': [result(estimate=dict(bound('1.5', 'W1-p1'), origin='reported'))]})
@@ -854,6 +889,275 @@ def test_a_stored_edition_that_fails_its_check_is_a_storage_error_not_a_crash(tm
     key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
     def changed(*args, **kwargs):
         raise contribution_editions.EditionRefused('A stored contribution edition has changed since it was recorded')
-    monkeypatch.setattr(review_history, 'snapshot', changed)
+    monkeypatch.setattr(review_history, 'envelope_snapshot', changed)
     response = client.get(f'/api/runs/{key}/claim-envelopes')
     assert response.status_code == 500 and response.json()['code'] == 'edition_storage_error'
+
+
+def adopted(tmp_path, review_client):
+    from test_verified_exports import finish
+
+    from canary import runs
+    client, registry, _, _ = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    route = '/api/runs/' + runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    return client, workspace, route
+
+
+def rebuilt(client, route):
+    response = client.post(route + '/claim-envelopes/rebuild', json={})
+    assert response.status_code == 200, response.json()
+    return response.json()
+
+
+def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(tmp_path, review_client, monkeypatch):
+    import hashlib
+    import sqlite3
+
+    from canary import claim_envelopes, contribution_editions
+    client, _, route = adopted(tmp_path, review_client)
+    rebuilt(client, route)
+    first = client.get(route + '/claim-envelopes').json()
+    listed = client.get(route + '/contribution-editions').json()['editions']
+    assert [e['number'] for e in listed] == [1] and listed[0]['envelopes_sha256'] == first['edition']['envelopes_sha256']
+    def built_again(*args, **kwargs):
+        raise AssertionError('the envelopes were built again at read time')
+    monkeypatch.setattr(claim_envelopes, 'read', built_again)
+    assert client.get(route + '/claim-envelopes').json() == first
+    body = contribution_editions.envelope_bytes({k: v for k, v in first.items() if k not in ('key', 'built')} |
+                                                {'edition': {k: first['edition'][k] for k in ('number', 'sha256')}})
+    assert hashlib.sha256(body).hexdigest() == first['edition']['envelopes_sha256']
+    db = sqlite3.connect(':memory:')
+    db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+               'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+    db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (first['edition']['sha256'], b''))
+    contribution_editions.keep_envelopes(db, 1, None, contribution_editions.builder(), body)
+    try:
+        contribution_editions.keep_envelopes(db, 1, None, contribution_editions.builder(), b'{}')
+    except contribution_editions.EditionRefused:
+        pass
+    else:
+        raise AssertionError('a second envelope set was stored for edition 1')
+    assert contribution_editions.envelope_set(db, 1)['body'] == body
+
+
+def test_new_code_with_the_same_envelopes_records_a_check_and_clears_the_flag_without_an_edition(
+        tmp_path, review_client, monkeypatch):
+    from canary import contribution_editions
+    client, workspace, route = adopted(tmp_path, review_client)
+    first = rebuilt(client, route)
+    real = contribution_editions.builder
+    monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(real(), builder_sha256='0' * 64))
+    stale = client.get(route + '/claim-envelopes').json()
+    assert stale['edition'] == first['edition'] and stale['built']['older_builder'] is True
+    assert stale['built']['builder_sha256'] == real()['builder_sha256']
+    again = rebuilt(client, route)
+    assert again['rebuild'] == {'outcome': 'unchanged', 'reasons': []} and again['edition'] == first['edition']
+    assert [e['number'] for e in client.get(route + '/contribution-editions').json()['editions']] == [1]
+    served = client.get(route + '/claim-envelopes').json()
+    assert served['built']['older_builder'] is False and served['built']['builder_sha256'] == '0' * 64
+
+
+def test_new_code_that_changes_the_envelopes_makes_a_new_edition_recorded_as_software(tmp_path, review_client, monkeypatch):
+    from canary import claim_envelopes, contribution_editions
+    client, _, route = adopted(tmp_path, review_client)
+    first = rebuilt(client, route)
+    real, read = contribution_editions.builder, claim_envelopes.read
+    monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(real(), builder_sha256='0' * 64))
+    monkeypatch.setattr(claim_envelopes, 'read', lambda *a, **k: dict(read(*a, **k), builder_note='changed'))
+    second = rebuilt(client, route)
+    assert second['rebuild'] == {'outcome': 'new_edition', 'reasons': ['envelope builder changed']}
+    listed = client.get(route + '/contribution-editions').json()['editions']
+    assert [e['number'] for e in listed] == [1, 2] and second['edition']['number'] == 2
+    assert listed[0]['envelopes_sha256'] == first['edition']['envelopes_sha256']
+    assert listed[1]['previous_sha256'] == listed[0]['sha256']
+    assert listed[1]['provenance'] == {'reasons': ['envelope builder changed'], 'entry_ids': [],
+                                       'recorded_by': dict(real(), builder_sha256='0' * 64)}
+    assert second['claims'] == first['claims'] and second['builder_note'] == 'changed'
+    assert rebuilt(client, route)['rebuild'] == {'outcome': 'unchanged', 'reasons': []}
+
+
+def test_the_fingerprint_covers_every_file_in_the_package_and_a_check_records_version_and_time(tmp_path, monkeypatch):
+    import importlib.resources
+    import sqlite3
+
+    from canary import contribution_editions
+    assert contribution_editions.builder()['builder_sha256'] == contribution_editions.fingerprint()
+    package = tmp_path / 'canary'
+    (package / 'schemas').mkdir(parents=True)
+    (package / '__pycache__').mkdir()
+    (package / 'coverage_protocol.py').write_text('A = 1\n')
+    (package / 'schemas' / 'envelope.json').write_text('{}')
+    (package / '__pycache__' / 'coverage_protocol.cpython-312.pyc').write_bytes(b'1')
+    monkeypatch.setattr(importlib.resources, 'files', lambda name: package)
+
+    def fingerprint():
+        contribution_editions.fingerprint.cache_clear()
+        return contribution_editions.fingerprint()
+    try:
+        before = fingerprint()
+        (package / '__pycache__' / 'coverage_protocol.cpython-312.pyc').write_bytes(b'2')
+        assert fingerprint() == before
+        for changed in (package / 'coverage_protocol.py', package / 'schemas' / 'envelope.json'):
+            body = changed.read_bytes()
+            changed.write_bytes(body + b' ')
+            assert fingerprint() != before, changed.name
+            changed.write_bytes(body)
+        (package / 'schemas' / 'envelope.json').rename(package / 'schemas' / 'renamed.json')
+        assert fingerprint() != before
+    finally:
+        monkeypatch.undo()
+        contribution_editions.fingerprint.cache_clear()
+    db = sqlite3.connect(':memory:')
+    contribution_editions.checked(db, 1, 'h1', {'builder_sha256': 'b' * 64, 'version': '0.27.0'})
+    check = contribution_editions.last_check(db, 1)
+    assert (check['builder_sha256'], check['version']) == ('b' * 64, '0.27.0') and check['checked_at'].endswith('+00:00')
+
+
+def test_a_decision_that_leaves_the_envelopes_unchanged_makes_no_edition(tmp_path, review_client):
+    client, _, route = adopted(tmp_path, review_client)
+    first = rebuilt(client, route)
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    proposed = client.post(route + '/review-decisions', json={
+        'request_id': 'p1', 'expected_last_entry': last,
+        'decision': envelope_decision({'assertion': ASSERTION}, status='proposed')})
+    assert proposed.status_code == 200, proposed.json()
+    again = rebuilt(client, route)
+    assert again['rebuild']['outcome'] == 'unchanged'
+    assert again['edition'] == first['edition'] and again['last_entry'] == first['last_entry']
+    assert [e['number'] for e in client.get(route + '/contribution-editions').json()['editions']] == [1]
+
+
+def test_a_stale_install_is_refused_with_409_when_rebuilding_or_correcting(tmp_path, review_client, monkeypatch):
+    from test_contribution_editions import correction, revised
+
+    from canary import evaluation_results
+    client, _, route = adopted(tmp_path, review_client)
+    monkeypatch.setattr(evaluation_results, '_package', lambda: '0.0.1')
+    refused = client.post(route + '/claim-envelopes/rebuild', json={})
+    assert refused.status_code == 409 and refused.json()['code'] == 'install_mismatch'
+    last = client.get(route + '/review-decisions').json()['last_entry']
+    posted = client.post(route + '/review-decisions', json={'request_id': 'r1', 'expected_last_entry': last,
+                                                            'decision': correction('Corrected value', revised())})
+    assert posted.status_code == 409 and posted.json()['code'] == 'install_mismatch'
+
+
+def test_only_decisions_that_feed_an_envelope_are_counted_as_changing_it():
+    from canary.review_history import _envelope_subjects
+
+    def entry(identifier, subject, replaces=None, subject_id=None):
+        return {'id': identifier, 'replaces': replaces,
+                'decision': {'subject': subject, **({'subject_id': subject_id} if subject_id else {})}}
+    entries = [entry('e1', 'envelope:C1'), entry('e2', 'discussion:review'), entry('e3', 'investigation:Y1:a'),
+               entry('e4', 'Score C1', subject_id='measurement:C1/1.04/1'), entry('e5', 'bias:S1'),
+               entry('e6', 'Revised', replaces='e1'), entry('e7', 'value:result:S1/fields/value')]
+    assert _envelope_subjects(entries, None) == ['e1', 'e5', 'e6', 'e7']
+    assert _envelope_subjects(entries, 'e5') == ['e6', 'e7']
+
+
+def test_the_last_check_is_read_for_each_edition():
+    import sqlite3
+
+    from canary import contribution_editions
+    db = sqlite3.connect(':memory:')
+    builder = {'builder_sha256': 'b' * 64}
+    contribution_editions.keep_envelopes(db, 3, 'h9', builder, b'{}')
+    contribution_editions.keep_envelopes(db, 2, 'h2', {'builder_sha256': 'c' * 64}, b'{"a":1}')
+    assert {k: v for k, v in contribution_editions.last_check(db, 3).items() if k != 'checked_at'} == {
+        'number': 3, 'last_entry': 'h9', 'builder_sha256': 'b' * 64, 'version': None}
+    assert contribution_editions.last_check(db, 4) is None
+
+
+def test_an_envelope_proposal_changes_no_envelope_but_an_assessment_proposal_changes_its_note():
+    from canary.review_history import _envelope_subjects
+    entries = [{'id': 'a', 'replaces': None, 'decision': {'subject': 'envelope:C1', 'status': 'accepted'}},
+               {'id': 'b', 'replaces': None, 'decision': {'subject': 'envelope:C2', 'status': 'proposed'}},
+               {'id': 'c', 'replaces': 'b', 'decision': {'subject': 'envelope:C2', 'status': 'rejected'}},
+               {'id': 'd', 'replaces': 'a', 'decision': {'subject': 'envelope:C1', 'status': 'rejected'}},
+               {'id': 'e', 'replaces': None, 'decision': {'subject': 'bias:S1', 'status': 'proposed'}}]
+    assert _envelope_subjects(entries, None) == ['a', 'd', 'e']
+
+
+def test_an_imported_envelope_set_must_name_the_edition_it_is_filed_under():
+    import hashlib
+    import sqlite3
+
+    import pytest
+
+    from canary import contribution_editions, review_history
+    incoming, stored = sqlite3.connect(':memory:'), sqlite3.connect(':memory:')
+    body = b'{"sealed":1}'
+    incoming.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+                     'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+    incoming.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (hashlib.sha256(body).hexdigest(), body))
+    other = json.dumps({'edition': {'number': 1, 'sha256': 'f' * 64}}).encode()
+    contribution_editions.keep_envelopes(incoming, 1, None, {'builder_sha256': 'b' * 64}, other)
+    with pytest.raises(review_history.ReviewStorageError, match='names another edition'):
+        review_history._merge_envelopes(stored, incoming, [1])
+    with pytest.raises(contribution_editions.EditionRefused, match='names another edition'):
+        contribution_editions.envelope_set(incoming, 1)
+
+
+def test_a_stored_set_that_is_not_json_or_names_no_builder_is_refused_and_imported_checks_are_kept():
+    import hashlib
+    import sqlite3
+
+    import pytest
+
+    from canary import contribution_editions, review_history
+    sealed = b'{"sealed":1}'
+    sha = hashlib.sha256(sealed).hexdigest()
+
+    def database():
+        db = sqlite3.connect(':memory:')
+        db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+                   'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+        db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (sha, sealed))
+        return db
+    good = json.dumps({'edition': {'number': 1, 'sha256': sha}}).encode()
+    for builder, body, problem in (({'builder_sha256': 'b' * 64}, b'not json', 'not JSON'),
+                                   ({}, good, 'names no builder')):
+        db = database()
+        contribution_editions.keep_envelopes(db, 1, None, builder | {'builder_sha256': 'b' * 64}, body)
+        if not builder:
+            db.execute(f'UPDATE {contribution_editions.ENVELOPES} SET builder = ?', ('{}',))
+        with pytest.raises(contribution_editions.EditionRefused, match=problem):
+            contribution_editions.envelope_set(db, 1)
+    incoming, stored = database(), database()
+    contribution_editions.keep_envelopes(incoming, 1, 'h1', {'builder_sha256': 'b' * 64}, good)
+    contribution_editions.checked(incoming, 1, 'h9', {'builder_sha256': 'c' * 64})
+    review_history._merge_envelopes(stored, incoming, [1])
+    assert {k: contribution_editions.last_check(stored, 1)[k] for k in ('number', 'last_entry', 'builder_sha256')} == {
+        'number': 1, 'last_entry': 'h9', 'builder_sha256': 'c' * 64}
+    older, newer = database(), database()
+    for db in (older, newer):
+        contribution_editions.keep_envelopes(db, 1, 'h1', {'builder_sha256': 'b' * 64}, good)
+    contribution_editions.checked(older, 1, 'h2', {'builder_sha256': 'd' * 64})
+    contribution_editions.checked(newer, 1, 'h9', {'builder_sha256': 'c' * 64})
+    review_history._merge_envelopes(newer, older, [1])
+    assert contribution_editions.last_check(newer, 1)['last_entry'] == 'h9'
+
+
+def test_the_editions_list_reports_a_refused_envelope_set_and_lists_the_rest():
+    import hashlib
+    import sqlite3
+
+    from canary import contribution_editions
+    db = sqlite3.connect(':memory:')
+    db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+               'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+    shas = {}
+    for number in (1, 2):
+        body = json.dumps({'sealed': number}).encode()
+        shas[number] = hashlib.sha256(body).hexdigest()
+        db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (?, NULL, ?, ?)', (number, shas[number], body))
+    wrong = json.dumps({'edition': {'number': 1, 'sha256': shas[2]}}).encode()
+    good = json.dumps({'edition': {'number': 2, 'sha256': shas[2]}}).encode()
+    contribution_editions.keep_envelopes(db, 1, None, {'builder_sha256': 'b' * 64}, wrong)
+    kept = contribution_editions.keep_envelopes(db, 2, None, {'builder_sha256': 'b' * 64}, good)
+    [first, second] = contribution_editions.stored(db)
+    assert first['envelopes_sha256'] is None and 'names another edition' in first['envelopes_refused']
+    assert second['envelopes_sha256'] == kept and 'envelopes_refused' not in second
+    assert 'names another edition' in contribution_editions.summary(first)['envelopes_refused']

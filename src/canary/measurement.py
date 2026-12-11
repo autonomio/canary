@@ -1,0 +1,380 @@
+"""The measurement: each number in the claims is scored against the source papers, beside the Values check.
+
+Every number in a claim's statement is a row, named by its claim, its text and which occurrence of that text it is.
+Each row carries the envelope value that anchors it, the source passages and the Values verdict for it. Rows where the
+envelope and Values disagree are all scored, and a seeded tenth of the rows where they agree; the result estimates the
+error count of each from those scores and says whether the envelopes pass. A row is scored by a person's accepted
+decision, or else by a software proposal no entry has replaced; the result names how many rows each scored, and which
+models, and says "scored by software" when software scored any. Only measurement rows count a software proposal; every
+other decision kind counts one only once a person accepts it.
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+import re
+from collections.abc import Callable
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+from .claim_envelopes import _in_notation, _stated_parts
+from .envelope_text import FIELD, TEXT
+
+Record = dict[str, Any]
+Export = Record | Callable[[], Record] | None
+
+SETUP = 'measurement:setup'
+ROW = re.compile(r'(?P<claim>[^/\s]+)/(?P<text>[0-9][0-9,]*(?:\.[0-9]+)?|\.[0-9]+)/(?P<occurrence>[1-9][0-9]*)')
+SUBJECT_SCHEMA_PATTERN = r'^measurement:(setup|[^/\s]+/([0-9][0-9,]*(\.[0-9]+)?|\.[0-9]+)/[1-9][0-9]*)$'
+NUMBER = re.compile(r'(?<![0-9.,])(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)')
+CITATION = re.compile(r'\[\s*[0-9]+(?:\s*[,–-]\s*[0-9]+)*\s*\]')
+VERDICTS = ('pass', 'fail', 'not_covered')
+SAMPLE = Fraction(1, 10)
+MARGIN = Fraction(1, 100)
+SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
+ETAL = re.compile(r"et al\.(?:['\u2019]s)?\s+$")
+POSSESSIVE = re.compile(r"['\u2019]s\b")
+BRACKETED = re.compile(r"[(\[][^()\[\]]*\s+$")
+CLOSED = re.compile(r"\s*[)\]]")
+NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
+             'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
+             'Total', 'Under', 'Until', 'Up', 'With', 'Within', 'Since', 'Through', 'Throughout', 'Despite', 'Than',
+             'Per', 'Across', 'Following', 'Versus')
+NAMES = [
+    ('publication year', re.compile(r"(?:et al\.(?:['\u2019]s)?|(?<![\w\u00c0-\u024f])(?!(?:" + '|'.join(NOT_NAMES)
+                                    + r")\s)[A-Z\u00c0-\u024f][\w\u00c0-\u024f-]+)\s+$"),
+     re.compile(r'(19|20)[0-9]{2}$'), re.compile(r'\s*(%|(?:mg|g|kg|ml|mL|CFU|IU|days?|weeks?|months?|years?|patients|'
+                                                 r'participants|children|people|adults|subjects|cases|individuals|women|'
+                                                 r'men|infants|volunteers|samples|units|trials|studies)\b)')),
+    ('isotope label', re.compile(r'\b(?:carbon|nitrogen|oxygen|hydrogen|C|N|O|H)-$', re.IGNORECASE), None, None),
+    ('strain or product code', re.compile(r'[A-Za-z]$'), None, None),
+    ('table or figure label', re.compile(r'\b(?:Table|Figure|Fig\.)\s+$'), None, None),
+]
+
+
+def schema() -> Record:
+    """What a person records under measurement:setup, or under measurement:CLAIM/NUMBER/OCCURRENCE for one row."""
+    verdict = {'type': 'object', 'additionalProperties': False, 'required': ['claim_id', 'number', 'occurrence', 'verdict'],
+               'properties': {'claim_id': {'type': 'string', 'minLength': 1}, 'number': {'type': 'string', 'minLength': 1},
+                              'occurrence': {'type': 'integer', 'minimum': 1}, 'verdict': {'enum': list(VERDICTS)}}}
+    setup = {'type': 'object', 'additionalProperties': False,
+             'required': ['edition_number', 'edition_sha256', 'seed', 'claim_ids', 'verdicts'],
+             'properties': {'edition_number': {'type': 'integer', 'minimum': 1}, 'edition_sha256': SHA256,
+                            'seed': {'type': 'integer', 'minimum': 0}, 'claim_ids': {'enum': ['canary', 'contribution']},
+                            'verdicts': {'type': 'array', 'items': verdict}}}
+    score = {'type': 'object', 'additionalProperties': False,
+             'required': ['edition_sha256', 'value', 'role', 'scope', 'invented'],
+             'properties': {'edition_sha256': SHA256, 'value': {'enum': ['right', 'wrong']},
+                            'role': {'enum': ['right', 'wrong', 'no_envelope_value']},
+                            'scope': {'enum': ['fine', 'strengthened', 'no_envelope_value']},
+                            'invented': {'type': 'boolean'}}}
+    return {'oneOf': [setup, score]}
+
+
+def validate(decision: Record) -> None:
+    """Raise ValueError when a measurement setup or score cannot be recorded."""
+    import jsonschema
+    subject = str(decision.get('subject_id') or decision.get('subject') or '')
+    found = decision.get('measurement')
+    if subject == SETUP:
+        if not isinstance(found, dict) or 'verdicts' not in found:
+            raise ValueError('measurement:setup records the edition, the seed and the Values verdicts')
+    elif ROW.fullmatch(subject.removeprefix('measurement:')) is None or not subject.startswith('measurement:'):
+        raise ValueError('A measurement score names its number as measurement:CLAIM/NUMBER/OCCURRENCE')
+    elif not isinstance(found, dict) or 'verdicts' in found:
+        raise ValueError('A measurement score records value, role, scope and invented')
+    error = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema()).iter_errors(found))
+    if error is not None:
+        raise ValueError('Invalid measurement decision at ' + error.json_path + ': ' + error.message[:160])
+    if subject == SETUP:
+        named = [(v['claim_id'], v['number'], v['occurrence']) for v in found['verdicts']]
+        if len(named) != len(set(named)):
+            raise ValueError('The Values file names one number more than once')
+
+
+def numbers(statement: str) -> list[Record]:
+    """Each number written in a statement: its text, which occurrence of that text it is, and where it is. Citation
+    markers and the digits of an exponent are not numbers of the claim."""
+    cited = [m.span() for m in CITATION.finditer(statement)]
+    found, seen = [], {}
+    for match in NUMBER.finditer(statement):
+        start, end = match.span()
+        if any(a <= start < b for a, b in cited) or _in_notation(statement, start, end):
+            continue
+        seen[match.group()] = seen.get(match.group(), 0) + 1
+        found.append({'text': match.group(), 'occurrence': seen[match.group()], 'start': start, 'end': end})
+    return found
+
+
+def name_number(statement: str, start: int, end: int) -> str | None:
+    """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
+    from 1900 to 2099 after "et al.", after a capitalised name with a possessive, as in "Wang 2024's trial", or after
+    a capitalised name inside brackets that close after the year, as in "(Wang 2024)"; never one followed by a unit or
+    %; a number after an
+    element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
+    Figure."""
+    before, written, after = statement[:start], statement[start:end], statement[end:]
+    for reason, preceding, shape, following in NAMES:
+        if preceding.search(before) and (shape is None or shape.fullmatch(written)) \
+                and (following is None or not following.match(after)):
+            cited = ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after))
+            if reason == 'publication year' and not cited:
+                continue
+            return reason
+    return None
+
+
+def _anchor(envelope: Record | None, start: int, end: int, origins: Record | None = None) -> Record | None:
+    """The envelope value whose span covers the number, with its role and where the builder took it from."""
+    if not envelope:
+        return None
+    assertion = envelope.get('assertion') or {}
+    for path, found in _stated_parts(envelope):
+        span = found.get('span')
+        if isinstance(span, dict) and span['start'] <= start and end <= span['end']:
+            value = assertion.get('value') if isinstance(assertion.get('value'), dict) else {}
+            precision = assertion.get('uncertainty') if isinstance(assertion.get('uncertainty'), dict) else {}
+            return {'path': path, 'decimal': found['decimal'], 'span': span, 'relation': assertion.get('relation'),
+                    'value_type': value.get('type'), 'uncertainty_kind': precision.get('kind'),
+                    'origin': (origins or {}).get(path)}
+    return None
+
+
+def passage_texts(workspace: Path, view: Record | None = None, unreadable: list[Record] | None = None) -> dict[str, Record]:
+    """Every source passage of the run by ID: those the research view holds, which is where a sealed run keeps them,
+    then those in the workspace's passage files. A passage line that is not a passage with an ID and text is listed in
+    `unreadable` by file and line."""
+    found = {}
+    answer = (view or {}).get('answer') if isinstance((view or {}).get('answer'), dict) else {}
+    for row in answer.get('passages') or []:
+        if isinstance(row, dict) and isinstance(row.get('id'), str) and isinstance(row.get('text'), str):
+            found[row['id']] = {'id': row['id'], 'reference_id': row.get('reference_id'), 'page': row.get('page'),
+                                'text': row['text']}
+    for path in sorted(Path(workspace, 'passages').glob('*.jsonl')):
+        for number, raw in enumerate(path.read_bytes().splitlines(), 1):
+            if not raw.strip():
+                continue
+            try:
+                row = json.loads(raw.decode('utf-8'))
+            except ValueError:
+                row = None
+            if not isinstance(row, dict) or not isinstance(row.get('id'), str) or not isinstance(row.get('text'), str):
+                if unreadable is not None:
+                    unreadable.append({'file': path.name, 'line': number})
+                continue
+            if row['id'] not in found:
+                found[row['id']] = {'id': row['id'], 'reference_id': row.get('reference_id'), 'page': row.get('page'),
+                                    'text': row['text']}
+    return found
+
+
+def _passages(claim: Record, texts: dict[str, Record], anchor: Record | None) -> list[Record]:
+    """The claim's source passages, each with the result and field it was read for, the anchoring value's first."""
+    rows = []
+    for result_id, fields in (claim.get('passages') or {}).items():
+        for field, held in fields.items():
+            for passage_id in held.get('passage_ids') or []:
+                text = texts.get(passage_id)
+                rows.append({'id': passage_id, 'study_result_id': result_id, 'field': field,
+                             'text': text['text'] if text else None, 'page': text['page'] if text else None,
+                             'found': text is not None})
+    if anchor is not None:
+        part = 'outcome_result/precision/' if anchor['path'].startswith('/assertion/uncertainty') else 'outcome_result/'
+        rows.sort(key=lambda r: not r['field'].startswith(part))
+    return rows
+
+
+def contribution_ids(export: Record) -> dict[str, str]:
+    """Canary's claim ID for each claim ID the Resolvent contribution uses."""
+    mapped = ((export.get('method_metadata') or {}).get('id_map') or {}).get('claims') or {}
+    return {local: canary for canary, local in mapped.items()}
+
+
+def join(envelopes: Record, workspace: Path, setup: Record | None, export: Export = None,
+         view: Record | None = None) -> Record:
+    """One row per number in each claim, joined with the Values verdicts. A verdict that names no row is listed. The
+    Resolvent export, or a callable returning it, is read only when the verdicts name the contribution's claim IDs."""
+    unreadable: list[Record] = []
+    texts = passage_texts(workspace, view, unreadable)
+    verdicts: dict[tuple, Record] = {}
+    unmatched = []
+    mapping = None
+    if setup and setup['claim_ids'] == 'contribution':
+        mapping = contribution_ids((export() if callable(export) else export) or {})
+    for verdict in (setup or {}).get('verdicts', []):
+        claim = verdict['claim_id'] if mapping is None else mapping.get(verdict['claim_id'])
+        if claim is None:
+            unmatched.append(dict(verdict, reason='The contribution names no such claim.'))
+            continue
+        verdicts[(claim, verdict['number'], verdict['occurrence'])] = verdict
+    rows, shared, dropped = [], [], []
+    for claim in envelopes.get('claims', []):
+        if claim.get('claim_occurrence') is not None:
+            shared.append({'claim_id': claim['claim_id'], 'claim_occurrence': claim['claim_occurrence'],
+                           'reason': 'Several claims share this ID, so a score or verdict cannot name one of them.'})
+            continue
+        statement = claim.get('statement') if isinstance(claim.get('statement'), str) else ''
+        for number in numbers(statement):
+            verdict = verdicts.pop((claim['claim_id'], number['text'], number['occurrence']), None)
+            reason = name_number(statement, number['start'], number['end'])
+            if reason is not None:
+                dropped.append({'id': f"{claim['claim_id']}/{number['text']}/{number['occurrence']}",
+                                'claim_id': claim['claim_id'], 'number': number, 'reason': reason,
+                                'context': statement[max(0, number['start'] - 30):number['end'] + 15],
+                                'values': verdict['verdict'] if verdict else None})
+                continue
+            anchor = _anchor(claim.get('envelope'), number['start'], number['end'], claim.get('origins'))
+            envelope = claim.get('envelope') or {}
+            scope = envelope.get('scope') if isinstance(envelope.get('scope'), dict) else {}
+            row = {'id': f"{claim['claim_id']}/{number['text']}/{number['occurrence']}", 'claim_id': claim['claim_id'],
+                   'statement': statement, 'number': number, 'anchor': anchor,
+                   'scope': {'observed': scope.get('observed'), 'asserted': scope.get('asserted')} if anchor else None,
+                   'passages': _passages(claim, texts, anchor), 'values': verdict['verdict'] if verdict else None}
+            row['disagree'] = (anchor is not None) != (row['values'] == 'pass')
+            rows.append(row)
+    unmatched.extend(dict(v, reason='The claim writes no such number.') for v in verdicts.values())
+    return {'rows': rows, 'unmatched_verdicts': unmatched, 'claims_sharing_id': shared, 'dropped': dropped,
+            'unreadable_passages': unreadable}
+
+
+def sample(rows: list[Record], seed: int) -> list[str]:
+    """The rows to score: every disagreeing row, and a tenth of the agreeing rows, rounded up, drawn with the seed."""
+    agreeing = sorted(r['id'] for r in rows if not r['disagree'])
+    drawn = random.Random(seed).sample(agreeing, math.ceil(len(agreeing) * SAMPLE)) if agreeing else []
+    return sorted([r['id'] for r in rows if r['disagree']] + drawn)
+
+
+def _envelope_error(row: Record, score: Record) -> bool:
+    return row['anchor'] is not None and (score['value'] == 'wrong' or score['role'] == 'wrong'
+                                          or score['scope'] == 'strengthened' or score['invented'])
+
+
+def _values_error(row: Record, score: Record) -> bool:
+    return row['values'] == 'pass' and (score['value'] == 'wrong' or score['invented'])
+
+
+def _rate(count: Fraction, total: int) -> Record:
+    exact = count / total if total else Fraction(0)
+    return {'count': str(count), 'rate': str(exact), 'percent': f'{float(exact) * 100:.2f}'}
+
+
+def _scorers(drawn: list[str], scorers: dict[str, Record]) -> Record:
+    """Who scored the drawn rows: how many a person scored and how many software did, the models, and which of the two
+    scored them all, or mixed."""
+    kinds = [scorers[i]['kind'] for i in drawn if i in scorers]
+    people, software = kinds.count('person'), kinds.count('software')
+    models = sorted({scorers[i]['name'] for i in drawn if i in scorers and scorers[i]['kind'] == 'software'})
+    whole = 'software' if software and not people else 'person' if people and not software else \
+        'mixed' if people else 'nobody'
+    label = {'software': 'scored by software', 'mixed': 'partly scored by software', 'person': 'scored by a person',
+             'nobody': 'not scored'}[whole]
+    return {'by': whole, 'label': label, 'person': people, 'software': software, 'models': models}
+
+
+def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setup: Record, edition: Record,
+           scorers: dict[str, Record] | None = None, latest_edition: int | None = None) -> Record:
+    """The estimated error counts and whether the envelopes pass. The agreeing rows count by the share drawn of them."""
+    agreeing = [r for r in rows if not r['disagree']]
+    weight = Fraction(len(agreeing), sum(1 for r in agreeing if r['id'] in drawn)) if agreeing else Fraction(0)
+    by_id = {r['id']: r for r in rows}
+    envelope_errors, values_errors = Fraction(0), Fraction(0)
+    confirmed, invented, strengthened = [], [], []
+    for row_id in drawn:
+        score = scored.get(row_id)
+        if score is None:
+            continue
+        row = by_id[row_id]
+        share = Fraction(1) if row['disagree'] else weight
+        if _envelope_error(row, score):
+            envelope_errors += share
+            confirmed.append(row_id)
+        if _values_error(row, score):
+            values_errors += share
+        if score['invented']:
+            invented.append(row_id)
+        if score['scope'] == 'strengthened':
+            strengthened.append(row_id)
+    total = len(rows)
+    anchored = sum(r['anchor'] is not None for r in rows)
+    covered = sum(r['values'] in ('pass', 'fail') for r in rows)
+    unscored = [i for i in drawn if i not in scored]
+    current = edition.get('sha256') == setup['edition_sha256'] and (latest_edition is None or latest_edition <= setup['edition_number'])
+    checks = {'errors_within_margin': envelope_errors <= values_errors + MARGIN * total, 'no_number_invented': not invented,
+              'no_scope_strengthened': not strengthened, 'anchors_cover_values': anchored >= covered}
+    outcome = ('edition_changed' if not current else 'incomplete' if unscored else
+               'pass' if all(checks.values()) else 'fail')
+    origins = {origin: sum(1 for r in rows if (r['anchor'] or {}).get('origin') == origin) for origin in (FIELD, TEXT)}
+    return {'outcome': outcome, 'checks': checks, 'numbers': total, 'anchored': anchored, 'anchored_by_origin': origins,
+            'values_covered': covered,
+            'envelope_errors': _rate(envelope_errors, total), 'values_errors': _rate(values_errors, total),
+            'margin': str(MARGIN * total), 'agreeing_weight': str(weight), 'unscored': unscored,
+            'confirmed_envelope_errors': confirmed, 'invented': invented, 'strengthened': strengthened,
+            'scored_by': _scorers(drawn, scorers or {})}
+
+
+def read(envelopes: Record, workspace: Path, entries: list[Record], export: Export = None,
+         view: Record | None = None) -> Record:
+    """The measurement of a run: its setup, rows, sample, scores and result, or why it has not started."""
+    from .assessments import _subjects
+    from .claim_envelopes import _standing
+    rows_of, unreadable = _subjects(entries, 'measurement:')
+    replaced = {e.get('replaces') for e in entries if isinstance(e, dict)}
+
+    def standing_in(history: list[Record], software: bool) -> Record | None:
+        found = _standing(history, entries) or [
+            r for r in history if software and r['decision']['status'] == 'proposed' and r['id'] not in replaced
+            and (r['decision'].get('proposed_by') or {}).get('kind') == 'software']
+        return found[-1] if found else None
+
+    def conflicting(subject: str, history: list[Record]) -> None:
+        several = _standing(history, entries)
+        if len(several) > 1:
+            conflicts.append({'subject_id': subject, 'entry_ids': [r['id'] for r in several]})
+
+    conflicts: list[Record] = []
+    conflicting(SETUP, [r for r in rows_of if r['subject'] == SETUP])
+    setup_row = standing_in([r for r in rows_of if r['subject'] == SETUP], False)
+    edition = envelopes.get('edition') or {}
+    open_setups = [r for r in rows_of if r['subject'] == SETUP and r['decision']['status'] == 'proposed'
+                   and r['id'] not in replaced]
+    proposed = {'entry_id': open_setups[-1]['id'], 'decision': open_setups[-1]['decision']} if open_setups else None
+    if setup_row is None:
+        return {'state': 'not_started', 'edition': edition, 'proposed_setup': proposed, 'unreadable_decisions': unreadable,
+                'standing_conflicts': conflicts, 'built': envelopes.get('built'),
+                'reason': 'No measurement:setup decision records the Values verdicts, the seed and the edition.'}
+    setup = setup_row['decision']['measurement']
+    joined = join(envelopes, Path(workspace), setup, export, view)
+    drawn = sample(joined['rows'], setup['seed'])
+    held = {}
+    for subject in dict.fromkeys(r['subject'] for r in rows_of if r['subject'] != SETUP):
+        history = [r for r in rows_of if r['subject'] == subject
+                   and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']]
+        conflicting(subject, history)
+        found = standing_in(history, True)
+        if found is not None:
+            held[subject.removeprefix('measurement:')] = found
+    anchored = {r['id']: r['anchor'] is not None for r in joined['rows']}
+    for row_id, row in list(held.items()):
+        body = row['decision']['measurement']
+        none = (body['role'] == 'no_envelope_value', body['scope'] == 'no_envelope_value')
+        if row_id in anchored and (any(none) if anchored[row_id] else not all(none)):
+            unreadable.append({'entry_id': row['id'], 'subject_id': 'measurement:' + row_id,
+                               'problem': 'The score says the row has an envelope value when it has none, or none when it has one.'})
+            del held[row_id]
+    scored = {row_id: row['decision']['measurement'] for row_id, row in held.items()}
+    scorers = {row_id: row['decision']['decided_by'] or row['decision']['proposed_by'] for row_id, row in held.items()}
+    for row in joined['rows']:
+        row['sampled'] = row['id'] in drawn
+        row['score'] = scored.get(row['id'])
+        row['scored_by'] = scorers.get(row['id'])
+        row['score_entry'] = held[row['id']]['id'] if row['id'] in held else None
+    return {'state': 'started', 'setup_entry': setup_row['id'], 'seed': setup['seed'], 'proposed_setup': proposed,
+            'standing_conflicts': conflicts, 'built': envelopes.get('built'),
+            'scored_edition': {'number': setup['edition_number'], 'sha256': setup['edition_sha256']}, 'edition': edition,
+            'rows': joined['rows'], 'unmatched_verdicts': joined['unmatched_verdicts'],
+            'claims_sharing_id': joined['claims_sharing_id'], 'dropped': joined['dropped'], 'sample': drawn,
+            'unreadable_decisions': unreadable, 'unreadable_passages': joined['unreadable_passages'],
+            'result': result(joined['rows'], scored, drawn, setup, edition, scorers,
+                             (envelopes.get('built') or {}).get('latest_edition'))}

@@ -42,7 +42,8 @@ def schema() -> dict[str, Any]:
 def _assessed() -> list[tuple]:
     """Each kind of recorded assessment: its subject prefix, the field that carries it, its subject pattern, its
     schema and its validator."""
-    from . import assessments, certainty, claim_envelopes, discussion, investigations, missing_results, value_corrections
+    from . import (assessments, certainty, claim_envelopes, discussion, investigations, measurement, missing_results,
+                   value_corrections)
     return [('bias:', 'assessment', assessments.SUBJECT_SCHEMA_PATTERN, assessments.schema, assessments.validate),
             ('certainty:', 'certainty', certainty.SUBJECT_SCHEMA_PATTERN, certainty.schema, certainty.validate),
             ('missing:', 'missing_results', missing_results.SUBJECT_SCHEMA_PATTERN, missing_results.schema,
@@ -51,7 +52,8 @@ def _assessed() -> list[tuple]:
             ('investigation:', 'investigation', investigations.SUBJECT_SCHEMA_PATTERN, investigations.schema, investigations.validate),
             ('value:', 'correction', value_corrections.SUBJECT_SCHEMA_PATTERN, value_corrections.schema,
              value_corrections.validate),
-            ('envelope:', 'envelope', claim_envelopes.SUBJECT_SCHEMA_PATTERN, claim_envelopes.schema, claim_envelopes.validate)]
+            ('envelope:', 'envelope', claim_envelopes.SUBJECT_SCHEMA_PATTERN, claim_envelopes.schema, claim_envelopes.validate),
+            ('measurement:', 'measurement', measurement.SUBJECT_SCHEMA_PATTERN, measurement.schema, measurement.validate)]
 
 
 def validate(decision: object) -> None:
