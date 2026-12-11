@@ -662,20 +662,7 @@ class Supervisor:
             shape = protocol.premise_audit_schema()
         else:
             model, effort = protocol.AUDIT_MODEL, protocol.AUDIT_EFFORT
-            prompt = protocol.audit_prompt(question, command, round_index=round_index) + (protocol.LOCAL_TEXT_SCOPE if local else '')
-            if additional:
-                from .source_adapters import GUIDANCE
-                prompt += GUIDANCE.format(sources=', '.join(additional))
-            if manifest.get("study_brief_supplied"):
-                prompt += protocol.STUDY_BRIEF_SCOPE
-            if manifest.get("citation_graph_requested"):
-                prompt += protocol.CITATION_AUDIT_SCOPE
-            if manifest.get("research_state"):
-                prompt += "\nRead research-state.json as supplied, unverified background. Check that inherited findings and reviews were not counted as fresh work; assess the stated continuation contribution.\n"
-            if round_index is not None:
-                prompt += (f'\nPrior findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
-                    'Recheck every current claim and shared scientific record against original sources. '
-                    'Never inspect correction-input.json, correction responses/reasoning or other round files.\n')
+            prompt = protocol.audit_session_prompt(question, command, manifest, round_index=round_index)
             shape = protocol.audit_schema()
         # An invalid correction response goes back to the same session once, with every problem named.
         from .correction_runtime import reviewer

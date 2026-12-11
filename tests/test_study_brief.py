@@ -72,6 +72,32 @@ assert.match(studyBriefHtml({study_brief:"<brief>"}),/&lt;brief&gt;/);
 ''')
 
 
+class Captured(Exception):
+    pass
+
+
+def test_the_service_audit_session_receives_the_audit_brief_scope(tmp_path, monkeypatch):
+    from canary import coverage_runtime as engine, dashboard, runs
+    root = tmp_path / 'service'
+    workspace = root / 'briefed'
+    workspace.mkdir(parents=True)
+    engine.write(workspace / 'run.json', {'question': QUESTION, 'status': 'auditing', 'study_brief_supplied': True})
+    supervisor = dashboard.Supervisor(registry=root / 'registry.json', root=root)
+    runs.register_start('briefed', 'Fixture', '', kind='question', bundle=str(workspace), status='running',
+                        path=supervisor.registry)
+    seen = {}
+
+    def scientific(path, role, model, effort, prompt, shape, **kwargs):
+        seen.update(role=role, prompt=prompt)
+        raise Captured
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    with pytest.raises(Captured):
+        supervisor.execute_scientific('briefed', {'role': 'audit'})
+    assert seen['role'] == 'audit'
+    assert coverage_protocol.STUDY_BRIEF_AUDIT_SCOPE in seen['prompt']
+    assert coverage_protocol.STUDY_BRIEF_SCOPE not in seen['prompt']
+
+
 def test_the_audit_checks_included_studies_against_the_briefs_exclusions(tmp_path, monkeypatch):
     from canary import correction_runtime, coverage_runtime as engine
     from test_corrections import audit_for, prepared

@@ -773,6 +773,28 @@ Never rewrite the research answer or invoke another agent/model. The persisted a
 
 
 
+def audit_session_prompt(question, command, manifest, *, round_index=None):
+    """The prompt an audit session receives, built from the run's manifest. The service and the worker both use it."""
+    prompt = audit_prompt(question, command, round_index=round_index)
+    if manifest.get("local_text"):
+        prompt += LOCAL_TEXT_SCOPE
+    if manifest.get("additional_sources"):
+        from .source_adapters import GUIDANCE
+        prompt += GUIDANCE.format(sources=', '.join(manifest["additional_sources"]))
+    if manifest.get("study_brief_supplied"):
+        prompt += STUDY_BRIEF_AUDIT_SCOPE
+    if manifest.get("citation_graph_requested"):
+        prompt += CITATION_AUDIT_SCOPE
+    if manifest.get("research_state"):
+        prompt += ("\nRead research-state.json as supplied, unverified background. Check that inherited findings and "
+                   "reviews were not counted as fresh work; assess the stated continuation contribution.\n")
+    if round_index is not None:
+        prompt += (f'\nPrior findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
+                   'Recheck every current claim and shared scientific record against original sources. '
+                   'Never inspect correction-input.json, correction responses/reasoning or other round files.\n')
+    return prompt
+
+
 def premise_audit_schema():
     return obj({'checks': arr(obj({'claim_id': S, 'excluded_premise_ids': SS,
         'assessment': enum('supported', 'needs_premise', 'unresolved'), 'reason': S, 'passage_ids': SS}))})
