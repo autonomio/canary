@@ -5402,6 +5402,8 @@
     const listed=(ids,label)=>ids.length ? `<dt>${esc(label)}</dt><dd>${ids.map(i=>`<code>${esc(i)}</code>`).join(' ')}</dd>` : '';
     const unmatched=(m.unmatched_verdicts || []).map(v=>`<li><code>${esc(v.claim_id)}</code> · ${esc(v.number)} (occurrence ${esc(v.occurrence)}): ${esc(v.reason)}</li>`).join('');
     const sharing=(m.claims_sharing_id || []).map(c=>`<li><code>${esc(c.claim_id)}</code>: ${esc(c.reason)}</li>`).join('');
+    const unreadable=(m.unreadable_decisions || []).map(u=>`<li>Entry <code>${esc(u.entry_id)}</code> · ${esc(u.subject_id)}: ${esc(u.problem)}</li>`)
+      .concat((m.unreadable_passages || []).map(u=>`<li>Passage file <code>${esc(u.file)}</code>, line ${esc(u.line)}</li>`)).join('');
     const tab=(k,label,n)=>`<button type="button" class="btn small" data-measure-filter="${k}" aria-pressed="${filter===k}">${esc(label)} (${n})</button>`;
     const x=m.scored_edition;
     return `<details class="coverage" data-detail="measurement" open><summary>Measurement · <span class="badge${r.outcome==='pass' ? ' ready' : r.outcome==='fail' ? ' attention' : ''}">${esc(MEASURE_OUTCOMES[r.outcome] || r.outcome)}</span>${r.scored_by && r.scored_by.software ? ` · <span class="badge attention" data-qa="scored-by-software">${r.scored_by.by==='software' ? 'Scored by software' : 'Partly scored by software'}</span>` : ''} · ${done} of ${sampled.length} sampled numbers scored</summary>
@@ -5411,14 +5413,14 @@
       <dt>Sample</dt><dd>every disagreement and a tenth of the agreeing numbers, each counting ${esc(measureCount(r.agreeing_weight))} · seed ${esc(m.seed)}</dd>${measureScoredBy(r.scored_by)}
       ${listed(r.confirmed_envelope_errors,'Envelope errors to fix')}${listed(r.invented,'Invented')}${listed(r.strengthened,'Scope strengthened')}</dl>
       <ul class="measure-checks">${checks}</ul>${measureProposedHtml(m)}
-      ${unmatched ? `<details><summary>${(m.unmatched_verdicts || []).length} Values verdicts name no number</summary><ul>${unmatched}</ul></details>` : ''}${sharing ? `<details><summary>Claims sharing an ID, not scored</summary><ul>${sharing}</ul></details>` : ''}
+      ${unmatched ? `<details><summary>${(m.unmatched_verdicts || []).length} Values verdicts name no number</summary><ul>${unmatched}</ul></details>` : ''}${sharing ? `<details><summary>Claims sharing an ID, not scored</summary><ul>${sharing}</ul></details>` : ''}${unreadable ? `<div class="study-callout" role="alert" data-qa="measure-unreadable"><p>Records that could not be read</p><ul>${unreadable}</ul></div>` : ''}
       <p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/measurement" download="measurement.json">Download the measurement</a></p>
       <div class="measure-tabs" role="group" aria-label="Show">${tab('open','To score',sampled.length-done)}${tab('scored','Scored',done)}${tab('all','All numbers',rows.length)}</div>
       <div class="measure-rows">${pick.length ? pick.map(row=>measureRowHtml(row,x.sha256)).join('') : `<p class="hint">${filter==='open' ? 'Every sampled number is scored.' : 'Nothing here yet.'}</p>`}</div></details>`;
   }
   async function measurePost(key, decision, replaces) {
     const root=`/api/runs/${encodeURIComponent(key)}/review-decisions`;
-    const last=(await api(root)).last_entry;
+    const last=S.measurement[key]?.last_entry || (await api(root)).last_entry;
     return api(root, jsonPost({request_id:`ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`, expected_last_entry:last, interface:'dashboard', decision, ...(replaces ? {replaces} : {})}));
   }
   function measurePerson(form, status) {
