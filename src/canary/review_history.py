@@ -469,9 +469,10 @@ def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry:
                    store: Path | None = None) -> Record:
     """Rebuild a run's envelopes: store those built from the latest edition through `expected_last_entry`, once. An
     edition without an envelope set takes them, unless a decision that can change an envelope was recorded after it.
-    Otherwise, when the builder changed or the envelopes differ from the stored set, a new edition sending the same
-    contribution takes them, naming why and the builder as the software that made it. Envelopes equal to the stored
-    set are only noted as checked. Returns the stored set as served, with what the rebuild did."""
+    An edition changes only when what it sends changes: envelopes that differ from the stored set go to a new edition
+    sending the same contribution, naming why and the builder as the software that made it, while envelopes equal to
+    the stored set are only noted as checked with the current fingerprint, whatever code built them. Returns the
+    stored set as served, with what the rebuild did."""
     from . import contribution_editions
     root = Path(workspace).resolve()
     contribution_editions.check_installed()
@@ -498,18 +499,18 @@ def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry:
             since = check['last_entry'] if check else held['last_entry']
             changed = _envelope_subjects(entries, since)
             built_by = check['builder_sha256'] if check else held['builder']['builder_sha256']
-            if built_by != made_by['builder_sha256']:
-                reasons.append('envelope builder changed')
             stored_value = json.loads(held['body'])
             same = all(stored_value.get(k) == found.get(k) for k in set(stored_value) | set(found)
                        if k not in ('edition', 'last_entry'))
-            if not reasons and same:
+            if same:
                 contribution_editions.checked(db, latest['number'], head, made_by)
                 return dict(served_envelopes(dict(held, built=dict(fresh, latest_edition=latest['number']))),
                             rebuild={'outcome': 'unchanged', 'reasons': []})
-            if not same and changed:
+            if built_by != made_by['builder_sha256']:
+                reasons.append('envelope builder changed')
+            if changed:
                 reasons.append('envelope decisions recorded')
-            if not same and not changed and not reasons:
+            if not reasons:
                 reasons.append('envelopes changed')
         target = latest
         if reasons:

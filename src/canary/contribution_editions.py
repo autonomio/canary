@@ -1,5 +1,7 @@
 """Contribution editions: the sealed export, then each complete export with the run's decided corrections applied."""
 from copy import deepcopy
+from datetime import datetime, timezone
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +14,6 @@ from . import value_corrections
 TABLE = 'contribution_editions'
 ENVELOPES = 'envelope_sets'
 CHECKS = 'envelope_checks'
-BUILDER_FILES = ('claim_envelopes.py', 'envelope_text.py', 'resolvent_envelope_1_4.json')
 RESEARCH = 'canary-research.json'
 APPLIED = ('accepted', 'modified')
 Record = dict[str, Any]
@@ -72,15 +73,32 @@ def _has(db: sqlite3.Connection, name: str) -> bool:
 
 
 def builder() -> Record:
-    """The envelope builder as software: Canary's version and the SHA-256 of the builder's code and the 1.4 schema it
-    builds to. Any change to either is a builder change."""
-    from importlib.resources import files
-
+    """The envelope builder as software: Canary's version and the fingerprint of the installed Canary package. A new
+    fingerprint means the envelopes may be out of date, not that they changed."""
     from .evaluation_results import _package
+    return {'kind': 'software', 'name': 'canary', 'version': _package() or 'unknown', 'builder_sha256': fingerprint()}
+
+
+@lru_cache(maxsize=1)
+def fingerprint() -> str:
+    """The SHA-256 of every file in the installed Canary package, by its path in the package, skipping compiled
+    bytecode. The builder reaches most of the package through its imports, so the whole package is its fingerprint."""
+    from importlib.resources import files
     digest = hashlib.sha256()
-    for name in BUILDER_FILES:
-        digest.update(hashlib.sha256(files('canary').joinpath(name).read_bytes()).digest())
-    return {'kind': 'software', 'name': 'canary', 'version': _package() or 'unknown', 'builder_sha256': digest.hexdigest()}
+    pending = [('', files('canary'))]
+    found = []
+    while pending:
+        prefix, folder = pending.pop()
+        for item in folder.iterdir():
+            path = prefix + item.name
+            if item.is_dir():
+                if item.name != '__pycache__':
+                    pending.append((path + '/', item))
+            elif not item.name.endswith('.pyc'):
+                found.append((path, item))
+    for path, item in sorted(found, key=lambda pair: pair[0]):
+        digest.update(path.encode() + b'\0' + hashlib.sha256(item.read_bytes()).digest())
+    return digest.hexdigest()
 
 
 class InstallMismatch(Exception):
@@ -119,7 +137,11 @@ def _create_envelope_tables(db: sqlite3.Connection) -> None:
     db.execute(f'CREATE TABLE IF NOT EXISTS {ENVELOPES}(number INTEGER PRIMARY KEY, last_entry TEXT, builder TEXT NOT NULL, '
                'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
     db.execute(f'CREATE TABLE IF NOT EXISTS {CHECKS}(id INTEGER PRIMARY KEY AUTOINCREMENT, number INTEGER NOT NULL, '
-               'last_entry TEXT, builder_sha256 TEXT NOT NULL)')
+               'last_entry TEXT, builder_sha256 TEXT NOT NULL, version TEXT, checked_at TEXT)')
+    held = {row[1] for row in db.execute(f'PRAGMA table_info({CHECKS})')}
+    for column in ('version', 'checked_at'):
+        if column not in held:
+            db.execute(f'ALTER TABLE {CHECKS} ADD COLUMN {column} TEXT')
 
 
 def check_sets(db: sqlite3.Connection) -> None:
@@ -154,12 +176,16 @@ def envelope_set(db: sqlite3.Connection, number: int) -> Record | None:
 
 def last_check(db: sqlite3.Connection, number: int) -> Record | None:
     """The most recent time edition `number`'s envelopes were built and compared with its stored set: the edition,
-    the decisions through which they were built and the builder."""
+    the decisions through which they were built, the fingerprint and Canary version that built them, and when."""
     if not _has(db, CHECKS):
         return None
-    row = db.execute(f'SELECT number, last_entry, builder_sha256 FROM {CHECKS} WHERE number=? ORDER BY id DESC LIMIT 1',
-                     (number,)).fetchone()
-    return {'number': row[0], 'last_entry': row[1], 'builder_sha256': row[2]} if row else None
+    held = {row[1] for row in db.execute(f'PRAGMA table_info({CHECKS})')}
+    extra = [c if c in held else 'NULL' for c in ('version', 'checked_at')]
+    row = db.execute(f'SELECT number, last_entry, builder_sha256, {", ".join(extra)} FROM {CHECKS} WHERE number=? '
+                     'ORDER BY id DESC LIMIT 1', (number,)).fetchone()
+    if row is None:
+        return None
+    return {'number': row[0], 'last_entry': row[1], 'builder_sha256': row[2], 'version': row[3], 'checked_at': row[4]}
 
 
 def take_checks(db: sqlite3.Connection, incoming: sqlite3.Connection, numbers: list[int]) -> None:
@@ -169,13 +195,15 @@ def take_checks(db: sqlite3.Connection, incoming: sqlite3.Connection, numbers: l
     if not numbers or not _has(incoming, CHECKS):
         return
     _create_envelope_tables(db)
+    held = {row[1] for row in incoming.execute(f'PRAGMA table_info({CHECKS})')}
+    extra = [c if c in held else 'NULL' for c in ('version', 'checked_at')]
     for number in numbers:
-        rows = incoming.execute(f'SELECT last_entry, builder_sha256 FROM {CHECKS} WHERE number=? ORDER BY id',
-                                (number,)).fetchall()
-        for last_entry, builder_sha256 in rows[1:]:
+        rows = incoming.execute(f'SELECT last_entry, builder_sha256, {", ".join(extra)} FROM {CHECKS} WHERE number=? '
+                                'ORDER BY id', (number,)).fetchall()
+        for last_entry, builder_sha256, version, checked_at in rows[1:]:
             if isinstance(builder_sha256, str) and re.fullmatch('[0-9a-f]{64}', builder_sha256):
-                db.execute(f'INSERT INTO {CHECKS}(number, last_entry, builder_sha256) VALUES (?, ?, ?)',
-                           (number, last_entry, builder_sha256))
+                db.execute(f'INSERT INTO {CHECKS}(number, last_entry, builder_sha256, version, checked_at) '
+                           'VALUES (?, ?, ?, ?, ?)', (number, last_entry, builder_sha256, version, checked_at))
 
 
 def envelope_bytes(found: Record) -> bytes:
@@ -195,10 +223,12 @@ def keep_envelopes(db: sqlite3.Connection, number: int, last_entry: str | None, 
 
 
 def checked(db: sqlite3.Connection, number: int, last_entry: str | None, made_by: Record) -> None:
-    """Record that the envelopes built through `last_entry` equal edition `number`'s stored set."""
+    """Record that the envelopes built through `last_entry` equal edition `number`'s stored set: the fingerprint and
+    Canary version that built them, and when."""
     _create_envelope_tables(db)
-    db.execute(f'INSERT INTO {CHECKS}(number, last_entry, builder_sha256) VALUES (?, ?, ?)',
-               (number, last_entry, made_by['builder_sha256']))
+    db.execute(f'INSERT INTO {CHECKS}(number, last_entry, builder_sha256, version, checked_at) VALUES (?, ?, ?, ?, ?)',
+               (number, last_entry, made_by['builder_sha256'], made_by.get('version'),
+                datetime.now(timezone.utc).isoformat(timespec='seconds')))
 
 
 def _expanded(body: bytes) -> Record:

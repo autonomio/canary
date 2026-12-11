@@ -943,16 +943,30 @@ def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(t
     assert contribution_editions.envelope_set(db, 1)['body'] == body
 
 
-def test_a_builder_change_makes_a_new_edition_recorded_as_software(tmp_path, review_client, monkeypatch):
+def test_new_code_with_the_same_envelopes_records_a_check_and_clears_the_flag_without_an_edition(
+        tmp_path, review_client, monkeypatch):
     from canary import contribution_editions
-    client, _, route = adopted(tmp_path, review_client)
+    client, workspace, route = adopted(tmp_path, review_client)
     first = rebuilt(client, route)
     real = contribution_editions.builder
     monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(real(), builder_sha256='0' * 64))
     stale = client.get(route + '/claim-envelopes').json()
     assert stale['edition'] == first['edition'] and stale['built']['older_builder'] is True
     assert stale['built']['builder_sha256'] == real()['builder_sha256']
+    again = rebuilt(client, route)
+    assert again['rebuild'] == {'outcome': 'unchanged', 'reasons': []} and again['edition'] == first['edition']
     assert [e['number'] for e in client.get(route + '/contribution-editions').json()['editions']] == [1]
+    served = client.get(route + '/claim-envelopes').json()
+    assert served['built']['older_builder'] is False and served['built']['builder_sha256'] == '0' * 64
+
+
+def test_new_code_that_changes_the_envelopes_makes_a_new_edition_recorded_as_software(tmp_path, review_client, monkeypatch):
+    from canary import claim_envelopes, contribution_editions
+    client, _, route = adopted(tmp_path, review_client)
+    first = rebuilt(client, route)
+    real, read = contribution_editions.builder, claim_envelopes.read
+    monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(real(), builder_sha256='0' * 64))
+    monkeypatch.setattr(claim_envelopes, 'read', lambda *a, **k: dict(read(*a, **k), builder_note='changed'))
     second = rebuilt(client, route)
     assert second['rebuild'] == {'outcome': 'new_edition', 'reasons': ['envelope builder changed']}
     listed = client.get(route + '/contribution-editions').json()['editions']
@@ -961,10 +975,45 @@ def test_a_builder_change_makes_a_new_edition_recorded_as_software(tmp_path, rev
     assert listed[1]['previous_sha256'] == listed[0]['sha256']
     assert listed[1]['provenance'] == {'reasons': ['envelope builder changed'], 'entry_ids': [],
                                        'recorded_by': dict(real(), builder_sha256='0' * 64)}
-    assert listed[1]['provenance']['recorded_by']['kind'] == 'software'
-    assert second['claims'] == first['claims']
-    assert client.get(route + '/claim-envelopes').json() == {k: v for k, v in second.items() if k != 'rebuild'}
+    assert second['claims'] == first['claims'] and second['builder_note'] == 'changed'
     assert rebuilt(client, route)['rebuild'] == {'outcome': 'unchanged', 'reasons': []}
+
+
+def test_the_fingerprint_covers_every_file_in_the_package_and_a_check_records_version_and_time(tmp_path, monkeypatch):
+    import importlib.resources
+    import sqlite3
+
+    from canary import contribution_editions
+    assert contribution_editions.builder()['builder_sha256'] == contribution_editions.fingerprint()
+    package = tmp_path / 'canary'
+    (package / 'schemas').mkdir(parents=True)
+    (package / '__pycache__').mkdir()
+    (package / 'coverage_protocol.py').write_text('A = 1\n')
+    (package / 'schemas' / 'envelope.json').write_text('{}')
+    (package / '__pycache__' / 'coverage_protocol.cpython-312.pyc').write_bytes(b'1')
+    monkeypatch.setattr(importlib.resources, 'files', lambda name: package)
+
+    def fingerprint():
+        contribution_editions.fingerprint.cache_clear()
+        return contribution_editions.fingerprint()
+    try:
+        before = fingerprint()
+        (package / '__pycache__' / 'coverage_protocol.cpython-312.pyc').write_bytes(b'2')
+        assert fingerprint() == before
+        for changed in (package / 'coverage_protocol.py', package / 'schemas' / 'envelope.json'):
+            body = changed.read_bytes()
+            changed.write_bytes(body + b' ')
+            assert fingerprint() != before, changed.name
+            changed.write_bytes(body)
+        (package / 'schemas' / 'envelope.json').rename(package / 'schemas' / 'renamed.json')
+        assert fingerprint() != before
+    finally:
+        monkeypatch.undo()
+        contribution_editions.fingerprint.cache_clear()
+    db = sqlite3.connect(':memory:')
+    contribution_editions.checked(db, 1, 'h1', {'builder_sha256': 'b' * 64, 'version': '0.27.0'})
+    check = contribution_editions.last_check(db, 1)
+    assert (check['builder_sha256'], check['version']) == ('b' * 64, '0.27.0') and check['checked_at'].endswith('+00:00')
 
 
 def test_a_decision_that_leaves_the_envelopes_unchanged_makes_no_edition(tmp_path, review_client):
@@ -1016,7 +1065,8 @@ def test_the_last_check_is_read_for_each_edition():
     builder = {'builder_sha256': 'b' * 64}
     contribution_editions.keep_envelopes(db, 3, 'h9', builder, b'{}')
     contribution_editions.keep_envelopes(db, 2, 'h2', {'builder_sha256': 'c' * 64}, b'{"a":1}')
-    assert contribution_editions.last_check(db, 3) == {'number': 3, 'last_entry': 'h9', 'builder_sha256': 'b' * 64}
+    assert {k: v for k, v in contribution_editions.last_check(db, 3).items() if k != 'checked_at'} == {
+        'number': 3, 'last_entry': 'h9', 'builder_sha256': 'b' * 64, 'version': None}
     assert contribution_editions.last_check(db, 4) is None
 
 
@@ -1079,7 +1129,8 @@ def test_a_stored_set_that_is_not_json_or_names_no_builder_is_refused_and_import
     contribution_editions.keep_envelopes(incoming, 1, 'h1', {'builder_sha256': 'b' * 64}, good)
     contribution_editions.checked(incoming, 1, 'h9', {'builder_sha256': 'c' * 64})
     review_history._merge_envelopes(stored, incoming, [1])
-    assert contribution_editions.last_check(stored, 1) == {'number': 1, 'last_entry': 'h9', 'builder_sha256': 'c' * 64}
+    assert {k: contribution_editions.last_check(stored, 1)[k] for k in ('number', 'last_entry', 'builder_sha256')} == {
+        'number': 1, 'last_entry': 'h9', 'builder_sha256': 'c' * 64}
     older, newer = database(), database()
     for db in (older, newer):
         contribution_editions.keep_envelopes(db, 1, 'h1', {'builder_sha256': 'b' * 64}, good)
