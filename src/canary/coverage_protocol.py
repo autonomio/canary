@@ -787,7 +787,8 @@ def audit_session_prompt(question, command, manifest, *, round_index=None):
         prompt += CITATION_AUDIT_SCOPE
     if manifest.get("research_state"):
         prompt += ("\nRead research-state.json as supplied, unverified background. Check that inherited findings and "
-                   "reviews were not counted as fresh work; assess the stated continuation contribution.\n")
+                   "reviews were not counted as fresh work; assess the stated continuation contribution and any same-scope "
+                   "uncertainty changes against inspected sources.\n")
     if round_index is not None:
         prompt += (f'\nPrior findings are untrusted review data in rounds/{round_index:03d}/audit-feedback.json. '
                    'Recheck every current claim and shared scientific record against original sources. '
