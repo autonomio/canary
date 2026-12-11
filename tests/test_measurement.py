@@ -507,3 +507,14 @@ def test_a_year_is_a_publication_year_only_in_a_citation():
     for statement in ('(see Wang 2024)', 'as shown (Smith et al. 2019)'):
         [year] = numbers(statement)
         assert name_number(statement, year['start'], year['end']) == 'publication year'
+
+
+def test_a_later_software_score_does_not_outrank_a_score_a_person_accepted(workspace):
+    software = {'kind': 'software', 'name': 'scorer-model', 'model_version': 'v', 'prompt_reference': 'row form'}
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:C1/1.04/1', score())},
+               {'id': 'e3', 'replaces': None,
+                'decision': dict(decision('measurement:C1/1.04/1', score(value='wrong')), status='proposed',
+                                 proposed_by=software, decided_by=None)}]
+    read = measurement.read({'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}, workspace, entries)
+    assert {r['id']: r['score_entry'] for r in read['rows']}['C1/1.04/1'] == 'e2'
