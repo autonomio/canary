@@ -1,0 +1,126 @@
+from test_claim_envelopes import ASSERTION, bound, built, claim, result, study
+
+from canary import claim_envelopes as envelopes
+from canary import envelope_text
+
+STATEMENT = ('In children aged 6–16 years, inulin 900 mg daily for 14 days with triple therapy gave eradication in '
+             '27/35 versus 20/34 children 4–6 weeks after treatment (p = 0.16).')
+SYNBIOTIC = 'Inulin 900 mg daily for 14 days with triple therapy'
+CONTROL = 'Triple therapy alone'
+
+
+def groups(*rows):
+    return [{'group_id': g, 'value': bound(v), 'standard_deviation': None, 'denominator': bound(n)} for g, v, n in rows]
+
+
+def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=None, qualitative='Authors report p = 0.16.',
+             units='%', population='Children aged 6–16 years', time='4–6 weeks after treatment'):
+    found = result(estimate=dict(bound('1.31'), origin='calculated'), groups=rows or groups(('G1', '77.1', '35'), ('G2', '58.8', '34')),
+                   qualitative=bound(qualitative), time_point=bound(time),
+                   precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('0.94'), 'high': bound('1.83')})
+    found['fields'].update(intervention=bound(SYNBIOTIC), comparator=bound(CONTROL), units=bound(units))
+    described = study(groups=[{'id': 'G1', 'description': bound(synbiotic)}, {'id': 'G2', 'description': bound(control)}])
+    described['characteristics']['population'] = bound(population)
+    rows, _ = built({'claims': [claim(text=statement, assertion=ASSERTION)], 'study_results': [found], 'studies': [described]})
+    return rows[0]
+
+
+def span(text, written, after=0):
+    start = STATEMENT.index(written, after)
+    return {'start': start, 'end': start + len(written), 'text': written}
+
+
+def test_a_calculated_ratio_the_claim_does_not_state_gives_way_to_the_groups_it_states():
+    row = compared()
+    assertion = row['envelope']['assertion']
+    assert assertion['value'] == {'type': 'group_comparison', 'outcome_kind': 'binary', 'groups': [
+        {'role': 'intervention', 'events': {'decimal': '27', 'span': span(STATEMENT, '27')},
+         'total': {'decimal': '35', 'span': span(STATEMENT, '35')}},
+        {'role': 'comparator', 'events': {'decimal': '20', 'span': span(STATEMENT, '20/') | {'end': span(STATEMENT, '20/')['end'] - 1, 'text': '20'}},
+         'total': {'decimal': '34', 'span': span(STATEMENT, '34')}}]}
+    assert assertion['uncertainty'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+    assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.31'} in row['issues']
+    assert row['origins']['/assertion/value/groups/0/events'] == envelope_text.TEXT
+
+
+def test_a_proportion_is_kept_only_as_the_result_records_it_and_events_only_when_they_give_it():
+    text = 'Eradication was 27/33 (81.8%) with the synbiotic versus 20/31 (64.5%) without.'
+    row = compared(text, rows=groups(('G1', '81.8', '33'), ('G2', '64.5', '31')))
+    first, second = row['envelope']['assertion']['value']['groups']
+    assert [first['events']['decimal'], first['total']['decimal'], first['proportion']['decimal']] == ['27', '33', '81.8']
+    assert [second['events']['decimal'], second['proportion']['span']['text']] == ['20', '64.5']
+    assert row['envelope']['assertion']['value']['proportion_scale'] == 'percent'
+    wrong = compared('Eradication was 26/33 (81.8%) with the synbiotic versus 20/31 (64.5%) without.',
+                     rows=groups(('G1', '81.8', '33'), ('G2', '64.5', '31')))
+    first, _ = wrong['envelope']['assertion']['value']['groups']
+    assert 'events' not in first and first['total']['decimal'] == '33'
+    assert '26' not in str(wrong['envelope']['assertion'])
+
+
+def test_a_role_is_stated_only_when_a_description_matches_the_arm_text_exactly():
+    row = compared(synbiotic=SYNBIOTIC + '.')
+    first, second = row['envelope']['assertion']['value']['groups']
+    assert first['role'] == {'state': 'unknown', 'note': envelope_text.NO_ROLE} and second['role'] == 'comparator'
+
+
+def test_groups_in_an_unstated_unit_are_not_compared():
+    row = compared(units='participants')
+    assert row['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+    assert {'kind': 'group_scale_unknown', 'study_result_id': 'R1', 'unit': 'participants'} in row['issues']
+
+
+def test_a_p_value_is_sent_only_when_the_result_records_the_same():
+    row = compared()
+    assert row['envelope']['assertion']['test'] == {'comparison': '=', 'value': {'decimal': '0.16', 'span': span(STATEMENT, '0.16')}}
+    assert row['origins']['/assertion/test/value'] == envelope_text.TEXT
+    row = compared(qualitative='Authors report p = 0.19.')
+    assert row['envelope']['assertion']['test'] == {'state': 'unknown', 'note': envelope_text.UNCHECKED}
+    assert {'kind': 'test_not_in_result', 'comparison': '=', 'decimal': '0.16'} in row['issues']
+    row = compared(STATEMENT.replace('p = 0.16', 'p < 0.05'), qualitative='Significant, p<.05.')
+    assert row['envelope']['assertion']['test']['comparison'] == '<'
+
+
+def test_each_dose_duration_and_age_the_statement_writes_is_kept_only_when_a_result_writes_it():
+    row = compared()
+    observed = row['envelope']['scope']['observed']['quantities']
+    assert {'kind': 'dose', 'subject': 'Inulin', 'value': {'decimal': '900'}, 'unit': 'mg'} in observed
+    asserted = row['envelope']['scope']['asserted']['quantities']
+    assert asserted == [
+        {'kind': 'age', 'low': {'decimal': '6', 'span': span(STATEMENT, '6')}, 'high': {'decimal': '16', 'span': span(STATEMENT, '16')},
+         'unit': 'years'},
+        {'kind': 'dose', 'value': {'decimal': '900', 'span': span(STATEMENT, '900')}, 'unit': 'mg', 'subject': 'inulin'},
+        {'kind': 'duration', 'value': {'decimal': '14', 'span': span(STATEMENT, '14')}, 'unit': 'days'},
+        {'kind': 'duration', 'low': {'decimal': '4', 'span': span(STATEMENT, '4–') | {'end': span(STATEMENT, '4–')['end'] - 1, 'text': '4'}},
+         'high': {'decimal': '6', 'span': span(STATEMENT, '6 weeks') | {'end': span(STATEMENT, '6 weeks')['start'] + 1, 'text': '6'}},
+         'unit': 'weeks'}]
+    assert all(row['origins'][p] == envelope_text.TEXT for p in row['origins'] if p.startswith('/scope/'))
+    row = compared(population='Children')
+    age = row['envelope']['scope']['asserted']['quantities'][0]
+    assert age == {'kind': 'age', 'low': {'state': 'unknown', 'note': envelope_text.UNCHECKED},
+                   'high': {'state': 'unknown', 'note': envelope_text.UNCHECKED}, 'unit': 'years'}
+    assert {'kind': 'quantity_not_in_result', 'quantity': 'age', 'decimals': ['6', '16']} in row['issues']
+
+
+def test_a_claim_on_no_result_sends_nothing_read_from_its_words():
+    rows, _ = built({'claims': [claim(text='Methods give amoxicillin for 7 days versus 14 days (p = 0.01).', study_result_ids=[])]})
+    envelope = rows[0]['envelope']
+    assert envelope['assertion']['test'] == {'state': 'unknown', 'note': envelope_text.UNCHECKED}
+    assert [q['value'] for q in envelope['scope']['asserted']['quantities']] == [
+        {'state': 'unknown', 'note': envelope_text.UNCHECKED}] * 2
+
+
+def test_numbers_from_result_fields_are_marked_as_such():
+    rows, _ = built({'claims': [claim(text='Eradication was 1.22 times as likely.')]})
+    assert rows[0]['origins']['/assertion/value/number'] == envelope_text.FIELD
+
+
+def test_scientific_notation_is_written_out_and_carries_no_span():
+    found = envelope_text.quantities('B. lactis 5 × 10^9 CFU daily', spans=True)
+    assert found == [{'kind': 'dose', 'value': {'decimal': '5000000000'}, 'unit': 'CFU', 'subject': 'lactis'}]
+
+
+def test_a_dash_after_a_word_or_number_joins_rather_than_negates():
+    for text, start in (('at week-6 after', 8), ('aged 6–16 years', 7)):
+        written = text[start:].split()[0]
+        assert envelopes.check_span(text, {'decimal': written, 'span': {'start': start, 'end': start + len(written), 'text': written}})
+    assert not envelopes.check_span('fell by -6 points', {'decimal': '6', 'span': {'start': 9, 'end': 10, 'text': '6'}})

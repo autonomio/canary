@@ -5238,7 +5238,7 @@
   }
   function envelopeStatement(statement, envelope) {
     const spans=[], walk=x=>{ if (x && typeof x==='object') { if (x.span && 'decimal' in x) spans.push(x.span); else Object.values(x).forEach(walk); } };
-    walk(envelope?.assertion);
+    walk(envelope?.assertion); walk(envelope?.scope?.asserted);
     const text=String(statement || ''), sorted=spans.filter(s=>text.slice(s.start,s.end)===s.text).sort((a,b)=>a.start-b.start);
     let at=0, out='';
     for (const s of sorted) { if (s.start<at) continue; out+=esc(text.slice(at,s.start))+`<mark>${esc(s.text)}</mark>`; at=s.end; }
@@ -5248,12 +5248,30 @@
     if (!scope || envelopeUnstated(scope)) return envelopeUnstated(scope) || '<span class="muted">Not recorded</span>';
     const names={population:'Population',interventions:'Interventions',comparators:'Comparators',conditions:'Conditions',setting:'Setting',time:'Time'};
     const rows=Object.keys(names).filter(k=>k in scope).map(k=>`${names[k]}: ${envelopeText(scope[k])}`);
+    if (Array.isArray(scope.quantities)) rows.push(`Quantities: ${scope.quantities.map(envelopeQuantity).join('; ')}`);
+    else if (scope.quantities) rows.push(`Quantities: ${envelopeUnstated(scope.quantities)}`);
     return rows.length ? rows.join('<br>') : '<span class="muted">Nothing recorded</span>';
+  }
+  function envelopeQuantity(q) {
+    const amount='value' in q ? envelopeText(q.value) : `${envelopeText(q.low)} to ${envelopeText(q.high)}`;
+    return `${esc(q.kind)}${q.subject ? ` of ${esc(q.subject)}` : ''}${q.statistic ? ` (${esc(q.statistic)})` : ''} · ${amount} ${envelopeText(q.unit)}`;
+  }
+  function envelopeGroup(g, v) {
+    const role=typeof g.role==='string' ? esc(g.role[0].toUpperCase()+g.role.slice(1)) : `Role ${envelopeUnstated(g.role)}`;
+    const parts=v.outcome_kind==='continuous'
+      ? [['mean','mean'],['sd','SD'],['size','n']].filter(([k])=>k in g).map(([k,l])=>`${l} ${envelopeText(g[k])}`)
+      : [['events','events'],['total','total'],['proportion',v.proportion_scale==='percent' ? '%' : 'proportion']].filter(([k])=>k in g).map(([k,l])=>`${l} ${envelopeText(g[k])}`);
+    return `${role}${g.name ? ` (${esc(g.name)})` : ''}: ${parts.join(', ') || '<span class="muted">no number stated</span>'}`;
+  }
+  function envelopeTest(t) {
+    if (!t) return '<span class="muted">None stated</span>';
+    if (envelopeUnstated(t)) return envelopeUnstated(t);
+    return `${esc(t.statistic || 'p')} ${esc(t.comparison)} ${envelopeText(t.value)}${t.test ? ` · ${esc(t.test)}` : ''}`;
   }
   function envelopeValue(v) {
     if (!v) return '<span class="muted">Not recorded</span>';
     if (envelopeUnstated(v)) return envelopeUnstated(v);
-    const parts={quantitative:()=>envelopeText(v.number),distributional:()=>`${envelopeText(v.statistic)} ${envelopeText(v.centre)}`,interval:()=>`${envelopeText(v.low)} to ${envelopeText(v.high)}`,directional:()=>envelopeText(typeof v.direction==='string' ? v.direction.replaceAll('_',' ') : v.direction),boolean:()=>envelopeText(v.present),qualitative:()=>envelopeText(v.text)};
+    const parts={quantitative:()=>envelopeText(v.number),distributional:()=>`${envelopeText(v.statistic)} ${envelopeText(v.centre)}`,interval:()=>`${envelopeText(v.low)} to ${envelopeText(v.high)}`,directional:()=>envelopeText(typeof v.direction==='string' ? v.direction.replaceAll('_',' ') : v.direction),boolean:()=>envelopeText(v.present),qualitative:()=>envelopeText(v.text),group_comparison:()=>`${esc(v.outcome_kind)}<br>${(v.groups || []).map(g=>envelopeGroup(g, v)).join('<br>')}`};
     return `${esc(v.type)} · ${(parts[v.type] || (()=>esc(JSON.stringify(v))))()}`;
   }
   function envelopeUncertainty(u) {
@@ -5265,7 +5283,7 @@
     return `${esc(kind)}${level} · ${amount}`;
   }
   function envelopeIssue(i) {
-    const said={value_not_in_claim:'The claim does not write this value',value_ambiguous_in_claim:`The claim writes this value in ${i.places} places`,span_check_failed:'The span did not match the claim',relation_not_recorded:'No relation was recorded',value_type_not_recorded:'No value type was recorded',value_type_not_in_result:`The result cannot give a ${i.value_type} value`,pooled_estimate_not_reproduced:'The pooled estimate was not reproduced, so no number is sent',no_primary_analysis:'The synthesis has no primary analysis',bias_not_sent:'A risk-of-bias assessment is not sent: its study has no record that can be sent',study_without_identifier:'A study has no identifier 1.4 accepts',study_record_not_sent:'A study’s record does not meet the 1.4 schema, so the study is not named',studies_share_identifier:'Two studies share one identifier',envelope_not_valid:'The envelope did not meet the 1.4 schema',envelope_not_built:'The envelope could not be built',envelope_decisions_disagree:`People’s standing decisions disagree on the ${String(i.part).replaceAll('_',' ')}, so the differing values are sent as unknown`,unit_differs_from_protocol:`The result reports ${i.reported}; the protocol plans ${i.protocol}`,claim_id_ambiguous:'Several claims share this ID, so a person’s envelope decision on it is not applied',ambiguous_study_result:`${i.records} study results share this ID, so the claim's link to it is not used`,ambiguous_study:`${i.records} studies share this ID, so the study is not named`,synthesis_uses_corrected_value:`A study result the synthesis used was corrected in edition ${i.edition}, so no pooled value is sent`}[i.kind] || String(i.kind).replaceAll('_',' ');
+    const said={value_not_in_claim:'The claim does not write this value',value_not_stated:'The statement does not state this number, so it stays with the study result',group_scale_unknown:`The result’s groups are in ${i.unit ? esc(i.unit) : 'no stated unit'}, so they are not compared`,several_tests_in_claim:`The statement reports ${i.count} tests`,test_not_in_result:`The statement’s p ${esc(i.comparison)} ${esc(i.decimal)} is not in the study result, so it is not sent`,quantity_not_in_result:`The statement’s ${esc(i.quantity)} ${(i.decimals || []).map(esc).join(' to ')} is not in the study result, so it is not sent`,value_ambiguous_in_claim:`The claim writes this value in ${i.places} places`,span_check_failed:'The span did not match the claim',relation_not_recorded:'No relation was recorded',value_type_not_recorded:'No value type was recorded',value_type_not_in_result:`The result cannot give a ${i.value_type} value`,pooled_estimate_not_reproduced:'The pooled estimate was not reproduced, so no number is sent',no_primary_analysis:'The synthesis has no primary analysis',bias_not_sent:'A risk-of-bias assessment is not sent: its study has no record that can be sent',study_without_identifier:'A study has no identifier 1.4 accepts',study_record_not_sent:'A study’s record does not meet the 1.4 schema, so the study is not named',studies_share_identifier:'Two studies share one identifier',envelope_not_valid:'The envelope did not meet the 1.4 schema',envelope_not_built:'The envelope could not be built',envelope_decisions_disagree:`People’s standing decisions disagree on the ${String(i.part).replaceAll('_',' ')}, so the differing values are sent as unknown`,unit_differs_from_protocol:`The result reports ${i.reported}; the protocol plans ${i.protocol}`,claim_id_ambiguous:'Several claims share this ID, so a person’s envelope decision on it is not applied',ambiguous_study_result:`${i.records} study results share this ID, so the claim's link to it is not used`,ambiguous_study:`${i.records} studies share this ID, so the study is not named`,synthesis_uses_corrected_value:`A study result the synthesis used was corrected in edition ${i.edition}, so no pooled value is sent`}[i.kind] || String(i.kind).replaceAll('_',' ');
     const where=[i.where, i.decimal, i.study_id, i.key, i.study_result_id, i.synthesis_id, i.entry_id, ...(i.study_result_ids || []), ...(i.entry_ids || [])].filter(Boolean).map(esc).join(' · ');
     const fields=Object.values(i.fields || {}).map(note=>`<li>${esc(note)}</li>`).join('');
     return `<li>${esc(said)}${where ? ` <span class="hint">${where}</span>` : ''}${fields ? `<ul>${fields}</ul>` : ''}</li>`;
@@ -5279,11 +5297,12 @@
     const issuesHtml=issues.length ? `<p class="hint">Issues (${issues.length})</p><ul>${issues.map(envelopeIssue).join('')}</ul>` : '';
     if (!e) return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · <span class="muted">none sent</span></summary><p>${esc(row.reason || 'No envelope.')}</p>${issuesHtml}</details>`;
     const as=e.assertion || {}, by=row.recorded_by || {}, who=k=>by[k]==='person' ? ' <span class="badge">Recorded by a person</span>' : by[k]==='people disagree' ? ' <span class="badge attention">People disagree</span>' : '';
-    const facts=[typeof as.relation==='string' ? as.relation : 'relation unknown', as.value?.type || 'no value', a?.values ? `${a.anchored} of ${a.values} values tied to the claim` : '', issues.length ? `${issues.length} ${issues.length===1 ? 'issue' : 'issues'}` : ''].filter(Boolean);
+    const read=Object.values(row.origins || {}).filter(o=>o==='text_checked').length;
+    const facts=[typeof as.relation==='string' ? as.relation : 'relation unknown', as.value?.type || 'no value', a?.values ? `${a.anchored} of ${a.values} values tied to the claim` : '', read ? `${read} read from text and checked against the result` : '', issues.length ? `${issues.length} ${issues.length===1 ? 'issue' : 'issues'}` : ''].filter(Boolean);
     const design=e.design?.study_ids ? e.design.study_ids.map(k=>`<code>${esc(k)}</code>`).join(' ') : envelopeUnstated(e.design);
     const assessments=(e.assessments || []).map(x=>`<li>${esc(String(x.kind).replaceAll('_',' '))}${x.study_id ? ` · <code>${esc(x.study_id)}</code>` : ''}: ${typeof x.judgement==='string' ? esc(x.judgement) : envelopeUnstated(x.judgement)}</li>`).join('');
     const notes=(row.scope_notes || []).map(n=>`<p class="hint">${esc(n)}</p>`).join('');
-    return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · ${facts.map(esc).join(' · ')}</summary><p class="hint">Values tied to the claim’s words</p><p>${envelopeStatement(row.statement, e)}</p><dl><dt>Relation</dt><dd>${typeof as.relation==='string' ? esc(as.relation) : envelopeUnstated(as.relation)}${who('assertion')}</dd><dt>Value</dt><dd>${envelopeValue(as.value)}</dd><dt>Uncertainty</dt><dd>${envelopeUncertainty(as.uncertainty)}</dd><dt>Scope the claim asserts</dt><dd>${envelopeScope(e.scope?.asserted)}${who('asserted_scope')}</dd><dt>Scope the studies observed</dt><dd>${envelopeScope(e.scope?.observed)}${notes}</dd><dt>Outcome</dt><dd>${e.outcome ? envelopeText(e.outcome.name) : '<span class="muted">Not recorded</span>'}</dd><dt>Studies</dt><dd>${design || '<span class="muted">None</span>'}</dd>${assessments ? `<dt>Assessments</dt><dd><ul>${assessments}</ul></dd>` : ''}</dl>${issuesHtml}</details>`;
+    return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · ${facts.map(esc).join(' · ')}</summary><p class="hint">Values tied to the claim’s words</p><p>${envelopeStatement(row.statement, e)}</p><dl><dt>Relation</dt><dd>${typeof as.relation==='string' ? esc(as.relation) : envelopeUnstated(as.relation)}${who('assertion')}</dd><dt>Value</dt><dd>${envelopeValue(as.value)}</dd><dt>Uncertainty</dt><dd>${envelopeUncertainty(as.uncertainty)}</dd><dt>Test</dt><dd>${envelopeTest(as.test)}</dd><dt>Scope the claim asserts</dt><dd>${envelopeScope(e.scope?.asserted)}${who('asserted_scope')}</dd><dt>Scope the studies observed</dt><dd>${envelopeScope(e.scope?.observed)}${notes}</dd><dt>Outcome</dt><dd>${e.outcome ? envelopeText(e.outcome.name) : '<span class="muted">Not recorded</span>'}</dd><dt>Studies</dt><dd>${design || '<span class="muted">None</span>'}</dd>${assessments ? `<dt>Assessments</dt><dd><ul>${assessments}</ul></dd>` : ''}</dl>${issuesHtml}</details>`;
   }
   function envelopesHtml() {
     const found=S.envelopes[S.selected];

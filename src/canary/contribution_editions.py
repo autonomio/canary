@@ -11,7 +11,7 @@ from . import value_corrections
 TABLE = 'contribution_editions'
 ENVELOPES = 'envelope_sets'
 CHECKS = 'envelope_checks'
-BUILDER_FILES = ('claim_envelopes.py', 'resolvent_envelope_1_4.json')
+BUILDER_FILES = ('claim_envelopes.py', 'envelope_text.py', 'resolvent_envelope_1_4.json')
 RESEARCH = 'canary-research.json'
 APPLIED = ('accepted', 'modified')
 Record = dict[str, Any]

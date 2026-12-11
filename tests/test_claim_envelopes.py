@@ -84,14 +84,15 @@ def test_an_envelope_holds_the_observed_scope_outcome_value_design_and_provenanc
     assert envelope['scope']['observed'] == {'population': 'Children aged 6 to 16', 'interventions': ['Synbiotic'],
                                              'comparators': ['Triple therapy'], 'time': '6 weeks',
                                              'setting': {'state': 'not_applicable', 'note': 'Recorded as not applying.'},
-                                             'conditions': {'state': 'not_applicable', 'note': 'Recorded as not applying.'}}
+                                             'conditions': {'state': 'not_applicable', 'note': 'Recorded as not applying.'},
+                                             'quantities': [{'kind': 'duration', 'value': {'decimal': '6'}, 'unit': 'weeks'}]}
     assert rows[0]['scope_notes'] == ["Population for R1 is study S1's population."]
     assert envelope['outcome'] == {'name': 'H. pylori eradication', 'metric': 'Risk ratio', 'time_point': '6 weeks',
                                    'unit': {'state': 'not_applicable', 'note': 'Recorded as not applying.'}}
     assert envelope['assertion']['value'] == {'type': 'quantitative',
                                               'number': {'decimal': '1.22', 'span': {'start': 16, 'end': 20, 'text': '1.22'}}}
-    assert envelope['assertion']['uncertainty'] == {'kind': 'confidence_interval', 'level': '95',
-                                                    'low': {'decimal': '1.0'}, 'high': {'decimal': '1.49'}}
+    assert envelope['assertion']['uncertainty'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+    assert {'kind': 'value_not_stated', 'where': '/assertion/uncertainty/high', 'decimal': '1.49'} in rows[0]['issues']
     assert envelope['design'] == {'study_ids': ['doi:10.1000/x']}
     assert envelope['provenance'] == {'evidence_ids': ['E1'], 'source_ids': ['W1'], 'derivation': {'kind': 'reported'}}
     assert rows[0]['passages']['R1']['outcome_result/estimate'] == {'passage_ids': ['W1-p1'], 'report_copies': []}
@@ -144,8 +145,11 @@ def statistics(status):
             'reproduction': [{'model': 'random', 'status': status}, {'model': 'fixed', 'status': 'reproduced'}]}
 
 
+POOLED = 'Pooled, eradication was 1.18 times as likely (95% CI 1.04 to 1.34).'
+
+
 def synthesis_graph(**fields):
-    return {'syntheses': [{'id': 'Y1', 'claim_ids': ['C1'], 'study_result_ids': ['R1'], 'study_ids': ['S1'],
+    return {'claims': [claim(text=POOLED)], 'syntheses': [{'id': 'Y1', 'claim_ids': ['C1'], 'study_result_ids': ['R1'], 'study_ids': ['S1'],
                            'outcome': 'H. pylori eradication', 'comparison': 'Synbiotic against triple therapy',
                            'method': {'kind': 'statistical', 'description': 'Random effects.'}, **fields}]}
 
@@ -213,8 +217,9 @@ def test_the_bundle_and_the_decisions_are_read_under_one_lock(tmp_path, monkeypa
 def test_a_synthesis_sends_its_primary_pooled_estimate_only_when_canary_reproduced_it():
     rows, _ = built(synthesis_graph(**statistics('reproduced')))
     assertion = rows[0]['envelope']['assertion']
-    assert assertion['value'] == {'type': 'quantitative', 'number': {'decimal': '1.18'}}
-    assert assertion['uncertainty']['low'] == {'decimal': '1.04'} and assertion['uncertainty']['level']['state'] == 'unreported'
+    assert assertion['value'] == {'type': 'quantitative', 'number': {
+        'decimal': '1.18', 'span': {'start': POOLED.index('1.18'), 'end': POOLED.index('1.18') + 4, 'text': '1.18'}}}
+    assert assertion['uncertainty']['low']['decimal'] == '1.04' and assertion['uncertainty']['level']['state'] == 'unreported'
     assert rows[0]['synthesis_id'] == 'Y1' and rows[0]['envelope']['outcome']['comparison'] == 'Synbiotic against triple therapy'
     rows, _ = built(synthesis_graph(**statistics('differs')))
     assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown' and 'uncertainty' not in rows[0]['envelope']['assertion']
@@ -360,17 +365,20 @@ def test_each_value_is_tied_to_the_one_place_the_claim_writes_it():
 def test_a_value_the_claim_does_not_write_or_writes_twice_keeps_no_span_and_is_listed():
     row = anchored('Eradication rose from 1.0 to 1.0 with the synbiotic, a risk ratio of 1.220.')
     assertion = row['envelope']['assertion']
-    assert 'span' not in assertion['value']['number'] and 'span' not in assertion['uncertainty']['low']
+    assert assertion['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+    assert 'span' not in assertion['uncertainty']['low']
+    assert assertion['uncertainty']['high'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
     assert value_issues(row) == [
-        {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.22'},
-        {'kind': 'value_ambiguous_in_claim', 'where': '/assertion/uncertainty/low', 'decimal': '1.0', 'places': 2},
-        {'kind': 'value_not_in_claim', 'where': '/assertion/uncertainty/high', 'decimal': '1.49'}]
-    assert row['anchors'] == {'values': 3, 'anchored': 0}
+        {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.22'},
+        {'kind': 'value_not_stated', 'where': '/assertion/uncertainty/high', 'decimal': '1.49'},
+        {'kind': 'value_ambiguous_in_claim', 'where': '/assertion/uncertainty/low', 'decimal': '1.0', 'places': 2}]
+    assert row['anchors'] == {'values': 1, 'anchored': 0}
 
 
 def test_a_number_inside_a_longer_number_is_not_its_place():
     row = anchored('The risk ratio was 11.22, with 95% CI 1.0 to 1.49.')
-    assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.22'} in row['issues']
+    assert row['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+    assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.22'} in row['issues']
 
 
 def test_a_span_is_checked_against_the_statement_before_it_is_served():
@@ -390,9 +398,11 @@ def test_each_assertion_gives_its_relation_and_value_type_and_says_when_none_was
     assert built(words)[0][0]['envelope']['assertion']['value'] == {'type': 'qualitative', 'text': 'Fewer relapses'}
 
 
+TYPED = 'Eradication was 1.22 times as likely, from 0.9 to 1.5 across arms.'
+
+
 def typed(kind, **recorded):
-    rows, _ = built({'claims': [claim(text='Eradication was 1.22 times as likely.',
-                                      assertion=dict(ASSERTION, value_type=kind, **recorded))],
+    rows, _ = built({'claims': [claim(text=TYPED, assertion=dict(ASSERTION, value_type=kind, **recorded))],
                      'study_results': [result(precision={'kind': 'range', 'low': bound('0.9'), 'high': bound('1.5')})]})
     return rows[0]
 
@@ -401,8 +411,9 @@ def test_each_value_type_takes_its_value_from_the_result_or_the_claims_record():
     assert typed('distributional')['envelope']['assertion']['value'] == {
         'type': 'distributional', 'statistic': 'Risk ratio',
         'centre': {'decimal': '1.22', 'span': {'start': 16, 'end': 20, 'text': '1.22'}}}
-    assert typed('interval')['envelope']['assertion']['value'] == {'type': 'interval', 'low': {'decimal': '0.9'},
-                                                                  'high': {'decimal': '1.5'}}
+    assert typed('interval')['envelope']['assertion']['value'] == {
+        'type': 'interval', 'low': {'decimal': '0.9', 'span': {'start': TYPED.index('0.9'), 'end': TYPED.index('0.9') + 3, 'text': '0.9'}},
+        'high': {'decimal': '1.5', 'span': {'start': TYPED.index('1.5'), 'end': TYPED.index('1.5') + 3, 'text': '1.5'}}}
     assert typed('directional', direction='increase')['envelope']['assertion']['value'] == {'type': 'directional',
                                                                                            'direction': 'increase'}
     assert typed('boolean', present=True)['envelope']['assertion']['value'] == {'type': 'boolean', 'present': True}
@@ -538,12 +549,14 @@ def test_the_dashboard_shows_each_claims_envelope_its_tied_values_and_its_issues
              'counts': {'claims': 3, 'with_envelope': 2, 'with_issues': 1, 'values': 6, 'values_without_span': 2}}
     run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(found) + r''';
 const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2'), gone=claimEnvelopeHtml('C3');
-assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim<\/summary>/);
+assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim · 1 read from text and checked against the result<\/summary>/);
+assert.match(one,/Time: 6 weeks<br>Quantities: duration · 6 <span class="muted">\(not tied to the claim’s words\)<\/span> weeks/);
 assert.match(one,/\(RR <mark>1\.22<\/mark>, 95% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
 assert.match(one,/<dt>Scope the claim asserts<\/dt><dd>Population: Children with H\. pylori infection/);
 assert.match(one,/Population for R1 is study S1(&#39;|&#x27;|')s population\./);
 assert.match(two,/No relation was recorded for this claim\./);
-assert.match(two,/<li>The claim does not write this value <span class="hint">\/assertion\/value\/number · 1\.22<\/span><\/li>/);
+assert.match(two,/<li>The statement does not state this number, so it stays with the study result <span class="hint">\/assertion\/value\/number · 1\.22<\/span><\/li>/);
+assert.match(two,/<dt>Value<\/dt><dd><span class="muted">The statement does not state this number; it stays with the study result\.<\/span>/);
 assert.match(gone,/none sent<\/span><\/summary><p>The claim was withdrawn by a value correction\.<\/p>/);
 assert.match(envelopesHtml(),/2 of 3 claims · 4 of 6 values tied to the claim’s words · 1 with issues · from contribution edition 2 <code>abababababab<\/code>/);
 assert.equal(claimEnvelopeHtml('C9'),'');
@@ -568,8 +581,8 @@ def test_a_result_keeps_the_unit_it_reports_and_a_unit_differing_from_the_protoc
 def test_a_value_takes_no_span_inside_a_number_of_the_other_sign():
     for minus in ('-', '−', '–'):
         row = anchored(f'The effect was {minus}1.22, 95% CI 1.0 to 1.49.')
-        assert 'span' not in row['envelope']['assertion']['value']['number']
-        assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.22'} in row['issues']
+        assert row['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+        assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.22'} in row['issues']
     rows, _ = built({'claims': [claim(text='The difference was −0.5 points.')],
                      'study_results': [result(estimate=dict(bound('-0.5', 'W1-p1'), origin='reported'))]})
     number = rows[0]['envelope']['assertion']['value']['number']
@@ -684,7 +697,8 @@ def test_a_disagreement_keeps_the_agreed_assertion_fields_and_infers_no_value():
     def standing(*assertions):
         rows = [{'id': f'e{n}', 'decision': envelope_decision({'assertion': dict(ASSERTION, **fields)})}
                 for n, fields in enumerate(assertions, 1)]
-        return built({'claims': [claim(assertion=ASSERTION)]}, decided=envelopes.decided_envelopes(rows))[0][0]
+        return built({'claims': [claim(text='Eradication was 1.22 times as likely.', assertion=ASSERTION)]},
+                     decided=envelopes.decided_envelopes(rows))[0][0]
     row = standing({'value_type': 'directional', 'direction': 'increase'}, {'value_type': 'directional', 'direction': 'decrease'})
     assertion = row['envelope']['assertion']
     assert assertion['relation'] == 'comparative'
@@ -735,8 +749,8 @@ def test_no_exponent_digit_takes_a_span():
                              ('1.5E+3', '3'), ('1.5·10^-3', '-3')):
         rows, _ = built({'claims': [claim(text=f'The estimate was {written}.')],
                          'study_results': [result(estimate=dict(bound(decimal, 'W1-p1'), origin='reported'))]})
-        assert 'span' not in rows[0]['envelope']['assertion']['value']['number'], written
-        assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': decimal} in rows[0]['issues'], written
+        assert rows[0]['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}, written
+        assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': decimal} in rows[0]['issues'], written
     rows, _ = built({'claims': [claim(text='The estimate was 1.5e-3 and also -3.')],
                      'study_results': [result(estimate=dict(bound('-3', 'W1-p1'), origin='reported'))]})
     assert rows[0]['envelope']['assertion']['value']['number']['span'] == {'start': 33, 'end': 35, 'text': '-3'}
@@ -820,8 +834,8 @@ def test_a_value_takes_no_span_inside_scientific_notation():
     for written in ('1.5e-3', '1.5E3', '1.5 e−3', '1.5×10^-3', '1.5 x 10⁻³', '1.5·10^3'):
         rows, _ = built({'claims': [claim(text=f'The estimate was {written}.')],
                          'study_results': [result(estimate=dict(bound('1.5', 'W1-p1'), origin='reported'))]})
-        assert 'span' not in rows[0]['envelope']['assertion']['value']['number'], written
-        assert {'kind': 'value_not_in_claim', 'where': '/assertion/value/number', 'decimal': '1.5'} in rows[0]['issues']
+        assert rows[0]['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}, written
+        assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.5'} in rows[0]['issues']
     assert not envelopes.check_span('1.5e-3', {'decimal': '1.5', 'span': {'start': 0, 'end': 3, 'text': '1.5'}})
     rows, _ = built({'claims': [claim(text='The estimate was 1.5, against 2.0 earlier.')],
                      'study_results': [result(estimate=dict(bound('1.5', 'W1-p1'), origin='reported'))]})

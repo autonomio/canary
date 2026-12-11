@@ -1,0 +1,275 @@
+"""Numbers a claim states that the research protocol does not yet record as typed values: each compared group's
+events, total, proportion and role, a statistical test, and the doses, durations and ages of its scope. They are
+read from the claim's words and kept only when the study result checks them; a number the result cannot check is
+unstated. Issue #420 records them in the protocol and retires this reader."""
+from fractions import Fraction
+import re
+from typing import Any
+
+Record = dict[str, Any]
+FIELD = 'result_field'
+TEXT = 'text_checked'
+NUMBER = r'(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
+DASH = re.escape('-\u2013\u2212')
+UNCHECKED = 'Read from the statement, but the study result does not hold it, so it is not sent.'
+NO_ROLE = "The group's description matches neither the result's intervention nor its comparator text exactly."
+
+
+def _unstated(state: str, note: str) -> Record:
+    return {'state': state, 'note': note}
+
+
+def _text(field: Any) -> str | None:
+    if isinstance(field, dict):
+        field = field.get('value')
+    if isinstance(field, bool):
+        return None
+    if isinstance(field, (int, float)):
+        return str(field)
+    return field if isinstance(field, str) else None
+
+
+def _fraction(text: Any) -> Fraction | None:
+    try:
+        return Fraction(str(text).replace(',', ''))
+    except (ValueError, ZeroDivisionError, TypeError):
+        return None
+
+
+def decimal(text: str) -> str | None:
+    """A number as written, as 1.4 decimal text, or None when it has no such form."""
+    found = text.replace(',', '')
+    if found.startswith('.'):
+        found = '0' + found
+    return found if re.fullmatch(r'(0|[1-9][0-9]*)(\.[0-9]+)?', found) else None
+
+
+def _number(statement: str, start: int, end: int) -> Record:
+    written = statement[start:end]
+    found = {'decimal': decimal(written)}
+    if re.sub(r'\D', '', written) == re.sub(r'\D', '', found['decimal']):
+        found['span'] = {'start': start, 'end': end, 'text': written}
+    return found
+
+
+def places(statement: str, value: str, after: str = '') -> list[re.Match]:
+    """Each place the statement writes `value` as a whole number, followed by `after`."""
+    return list(re.finditer(rf'(?<![0-9.{DASH}^])({re.escape(value)}){after}(?![0-9]|\.[0-9])', statement))
+
+
+def _stated(statement: str, value: str | None, after: str = '') -> Record | None:
+    """The number `value` where the statement writes it: with its span when written once, without when written more
+    than once, or None when not written."""
+    if value is None or decimal(value) is None:
+        return None
+    found = places(statement, value, after)
+    if not found:
+        return None
+    if len(found) == 1:
+        return _number(statement, found[0].start(1), found[0].end(1))
+    return {'decimal': decimal(value)}
+
+
+def roles(result: Record, study: Record | None) -> dict[str, str | None]:
+    """Each group's role, where its description is exactly the result's intervention or comparator text."""
+    fields = result.get('fields') or {}
+    intervention, comparator = _text(fields.get('intervention')), _text(fields.get('comparator'))
+    found = {}
+    for group in (study or {}).get('groups') or []:
+        if not isinstance(group, dict):
+            continue
+        described = _text(group.get('description'))
+        role = None
+        if described is not None and described == intervention and described != comparator:
+            role = 'intervention'
+        elif described is not None and described == comparator and described != intervention:
+            role = 'comparator'
+        found[group.get('id')] = role
+    return found
+
+
+def _events(proportion: str, total: str) -> str | None:
+    """The event count that gives `proportion` percent of `total`, rounded as the proportion is written."""
+    share, size = _fraction(proportion), _fraction(total)
+    if share is None or size is None or size <= 0 or size.denominator != 1:
+        return None
+    places_after = len(proportion.split('.')[1]) if '.' in proportion else 0
+    for count in range(int(size) + 1):
+        if round(Fraction(count * 100) / size, places_after) == round(share, places_after):
+            return str(count)
+    return None
+
+
+def group_comparison(statement: str, result: Record, study: Record | None, issues: list[Record]) -> Record | None:
+    """The groups' results as the statement writes them, each number checked against the study result's groups."""
+    recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+    rows = [g for g in recorded.get('groups') or [] if isinstance(g, dict)]
+    if len(rows) < 2:
+        return None
+    named = roles(result, study)
+    continuous = any(_text(g.get('standard_deviation')) is not None for g in rows)
+    unit = _text((result.get('fields') or {}).get('units'))
+    if not continuous and unit != '%':
+        issues.append({'kind': 'group_scale_unknown', 'study_result_id': result.get('id'), 'unit': unit})
+        return None
+    groups, stated = [], False
+    for row in rows:
+        role = named.get(row.get('group_id'))
+        group: Record = {'role': role if role else _unstated('unknown', NO_ROLE)}
+        value, size = _text(row.get('value')), _text(row.get('denominator'))
+        if continuous:
+            for name, found in (('mean', _stated(statement, value)),
+                                ('sd', _stated(statement, _text(row.get('standard_deviation')))),
+                                ('size', _stated(statement, size))):
+                if found is not None:
+                    group[name] = found
+        else:
+            count = _events(value, size) if value is not None and size is not None else None
+            pair = places(statement, count, rf'\s*/\s*({re.escape(size)})') if count is not None else []
+            if len(pair) == 1:
+                group['events'] = _number(statement, pair[0].start(1), pair[0].end(1))
+                group['total'] = _number(statement, pair[0].start(2), pair[0].end(2))
+            elif pair:
+                group['events'], group['total'] = {'decimal': count}, {'decimal': decimal(size)}
+            else:
+                found = _stated(statement, size)
+                if found is not None:
+                    group['total'] = found
+            share = _stated(statement, value, r'\s*%')
+            if share is not None:
+                group['proportion'] = share
+        stated = stated or len(group) > 1
+        groups.append(group)
+    if not stated:
+        return None
+    found = {'type': 'group_comparison', 'outcome_kind': 'continuous' if continuous else 'binary', 'groups': groups}
+    if any('proportion' in g for g in groups):
+        found['proportion_scale'] = 'percent'
+    return found
+
+
+TEST = re.compile(rf'\b[pP]\s*(=|<)\s*(\d*\.\d+|\d+)')
+
+
+def test(statement: str, result: Record | None, issues: list[Record]) -> Record | None:
+    """The statement's p-value, when the study result's recorded text holds the same comparison and value."""
+    written = list(TEST.finditer(statement))
+    if not written:
+        return None
+    if len(written) > 1:
+        issues.append({'kind': 'several_tests_in_claim', 'count': len(written)})
+        return _unstated('unknown', 'The statement reports more than one test.')
+    comparison, value = written[0].group(1), written[0].group(2)
+    recorded = (result or {}).get('outcome_result') if isinstance((result or {}).get('outcome_result'), dict) else {}
+    held = ' '.join(t for t in (_text(recorded.get('qualitative')), _text(recorded.get('precision'))) if t)
+    if not any(m.group(1) == comparison and _fraction(m.group(2)) == _fraction(value) for m in TEST.finditer(held)):
+        issues.append({'kind': 'test_not_in_result', 'comparison': comparison, 'decimal': decimal(value)})
+        return _unstated('unknown', UNCHECKED)
+    return {'comparison': comparison, 'value': _number(statement, written[0].start(2), written[0].end(2))}
+
+
+DOSE_UNITS = r'mg|g|µg|μg|mcg|CFU|IU'
+TIME_UNITS = {'day': 'days', 'week': 'weeks', 'month': 'months'}
+READERS = [
+    ('age', re.compile(rf'aged\s+({NUMBER})\s*[{DASH}]\s*({NUMBER})\s+years'), 'range', 'years'),
+    ('age', re.compile(rf'mean age\s+({NUMBER})\s+years'), 'mean', 'years'),
+    ('dose', re.compile(rf'({NUMBER})\s*[x×]\s*10\^(\d+)\s*(CFU)\b'), 'notation', None),
+    ('dose', re.compile(rf'(?<![0-9.,^{DASH}])({NUMBER})\s*({DOSE_UNITS})\b'), 'value', None),
+    ('duration', re.compile(rf'(?<![0-9.,])({NUMBER})\s*[{DASH}]\s*({NUMBER})[\s-]+(day|week|month)s?\b', re.IGNORECASE),
+     'range', None),
+    ('duration', re.compile(rf'(?<![0-9.,{DASH}])({NUMBER})[\s-]+(day|week|month)s?\b', re.IGNORECASE), 'value', None),
+    ('duration', re.compile(rf'\bweek[\s-]+({NUMBER})\b', re.IGNORECASE), 'week', 'weeks'),
+]
+
+
+def quantities(text: str, *, spans: bool) -> list[Record]:
+    """Each dose, duration and age the text writes, in order, with spans when `spans`."""
+    found = []
+    for kind, pattern, form, unit in READERS:
+        for match in pattern.finditer(text):
+            number = (lambda i: _number(text, match.start(i), match.end(i))) if spans else \
+                (lambda i: {'decimal': decimal(match.group(i))})
+            if form == 'range':
+                row = {'kind': kind, 'low': number(1), 'high': number(2),
+                       'unit': unit or TIME_UNITS[match.group(3).lower()]}
+            elif form == 'mean':
+                row = {'kind': kind, 'statistic': 'mean', 'value': number(1), 'unit': unit}
+            elif form == 'notation':
+                whole = Fraction(match.group(1)) * 10 ** int(match.group(2))
+                if whole.denominator != 1:
+                    continue
+                row = {'kind': kind, 'value': {'decimal': str(whole.numerator)}, 'unit': match.group(3)}
+            elif form == 'week':
+                row = {'kind': kind, 'value': number(1), 'unit': unit}
+            else:
+                row = {'kind': kind, 'value': number(1),
+                       'unit': TIME_UNITS[match.group(2).lower()] if kind == 'duration' else match.group(2)}
+            if kind == 'dose':
+                before = re.search(r'([A-Za-z][A-Za-z-]*)\s*$', text[:match.start()])
+                if before and before.group(1).lower() not in ('and', 'plus', 'of', 'with', 'or', 'to'):
+                    row['subject'] = before.group(1)
+            if any(isinstance(row.get(k), dict) and row[k].get('decimal') is None for k in ('value', 'low', 'high')):
+                continue
+            if any(_overlaps(row, other) for other in found):
+                continue
+            found.append(row)
+    return sorted(found, key=_start)
+
+
+def _start(row: Record) -> int:
+    first = row.get('value') or row.get('low') or {}
+    return (first.get('span') or {}).get('start', 0)
+
+
+def _overlaps(row: Record, other: Record) -> bool:
+    mine = [n['span'] for n in (row.get('value'), row.get('low'), row.get('high')) if isinstance(n, dict) and 'span' in n]
+    theirs = [n['span'] for n in (other.get('value'), other.get('low'), other.get('high')) if isinstance(n, dict) and 'span' in n]
+    return any(a['start'] < b['end'] and b['start'] < a['end'] for a in mine for b in theirs)
+
+
+def _signature(row: Record) -> tuple:
+    parts = tuple(_fraction(row[k]['decimal']) if isinstance(row.get(k), dict) and 'decimal' in row[k] else None
+                  for k in ('value', 'low', 'high'))
+    return row['kind'], parts, row['unit'], row.get('statistic')
+
+
+def result_texts(results: list[Record], studies: dict[str, Record]) -> list[str]:
+    """The text a study result records its scope in: its intervention, comparator, setup, conditions and time
+    point, and its study's population and groups."""
+    found = []
+    for result in results:
+        fields = result.get('fields') or {}
+        for name in ('intervention', 'comparator', 'setup', 'conditions', 'sample_size'):
+            found.append(_text(fields.get(name)))
+        recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        found.append(_text(recorded.get('time_point')))
+        study = studies.get(result.get('study_id')) or {}
+        characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
+        found.extend(_text(characteristics.get(k)) for k in ('population', 'setting'))
+        found.extend(_text(g.get('description')) for g in study.get('groups') or [] if isinstance(g, dict))
+    return [t for t in found if t]
+
+
+def observed_quantities(results: list[Record], studies: dict[str, Record]) -> list[Record]:
+    """The doses, durations and ages the study results' scope text writes, each once."""
+    seen, found = set(), []
+    for text in result_texts(results, studies):
+        for row in quantities(text, spans=False):
+            if _signature(row) not in seen:
+                seen.add(_signature(row))
+                found.append(row)
+    return found
+
+
+def asserted_quantities(statement: str, observed: list[Record], issues: list[Record]) -> list[Record]:
+    """The doses, durations and ages the statement writes, each kept only when a study result writes the same; any
+    other has its numbers unstated."""
+    held = {_signature(row) for row in observed}
+    found = []
+    for row in quantities(statement, spans=True):
+        if _signature(row) not in held:
+            issues.append({'kind': 'quantity_not_in_result', 'quantity': row['kind'],
+                           'decimals': [row[k]['decimal'] for k in ('value', 'low', 'high') if k in row]})
+            row = {k: (_unstated('unknown', UNCHECKED) if k in ('value', 'low', 'high') else v) for k, v in row.items()}
+        found.append(row)
+    return found

@@ -6,6 +6,7 @@ from functools import lru_cache
 from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
+from . import envelope_text
 from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS
 
 if TYPE_CHECKING:
@@ -503,13 +504,62 @@ def passages(results: list[Record]) -> Record:
 
 
 def _numbers(node: Any, path: str = '') -> Iterator[tuple[str, Record]]:
-    """Each 1.4 number in an envelope's assertion, with its path."""
+    """Each 1.4 number in part of an envelope, with its path."""
     if isinstance(node, dict):
         if 'decimal' in node and isinstance(node.get('decimal'), str):
             yield path, node
             return
         for key, value in node.items():
             yield from _numbers(value, f'{path}/{key}')
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from _numbers(value, f'{path}/{index}')
+
+
+def _stated_parts(envelope: Record) -> Iterator[tuple[str, Record]]:
+    """Each number of the parts an envelope says the statement states: its assertion and its asserted scope."""
+    yield from _numbers(envelope.get('assertion') or {}, '/assertion')
+    yield from _numbers(((envelope.get('scope') or {}).get('asserted')) or {}, '/scope/asserted')
+
+
+def _places(text: str, value: str) -> list[re.Match]:
+    """Each place `text` writes the decimal `value` as a whole number."""
+    negative = value.startswith('-')
+    signs = re.escape(MINUS)
+    pattern = (f'[{signs}]' if negative else '') + re.escape(value.lstrip('-'))
+    return [m for m in re.finditer(rf'(?<![0-9.{signs}]){pattern}', text)
+            if not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
+
+
+NOT_STATED = 'The statement does not state this number; it stays with the study result.'
+
+
+def _states_a_number(value: Any) -> bool:
+    """Whether an assertion's value says something without a number, or keeps a number the statement writes."""
+    if not isinstance(value, dict) or 'state' in value:
+        return False
+    if value.get('type') in ('directional', 'boolean', 'qualitative'):
+        return True
+    return any(True for _ in _numbers(value))
+
+
+def stated_only(statement: Any, assertion: Record, issues: list[Record]) -> None:
+    """Keep in the assertion's value and uncertainty only the numbers the statement writes. Every other number is
+    unreported there, and a part none of whose numbers the statement writes is unreported as a whole."""
+    text = statement if isinstance(statement, str) else ''
+    for part in ('value', 'uncertainty'):
+        found = assertion.get(part)
+        if not isinstance(found, dict) or 'state' in found:
+            continue
+        numbers = list(_numbers(found, '/assertion/' + part))
+        missing = [(path, number) for path, number in numbers if not _places(text, number['decimal'])]
+        issues.extend({'kind': 'value_not_stated', 'where': path, 'decimal': number['decimal']} for path, number in missing)
+        if numbers and len(missing) == len(numbers):
+            assertion[part] = unstated('unreported', NOT_STATED)
+            continue
+        for _, number in missing:
+            number.clear()
+            number.update(unstated('unreported', NOT_STATED))
 
 
 MINUS = '-\u2212\u2013'
@@ -543,33 +593,35 @@ def _signed(text: str) -> str:
     return ('-' if stripped[:1] in MINUS else '') + _digits(stripped)
 
 
+def _ranged(statement: str, start: int) -> bool:
+    """Whether the dash before the number at `start` joins it to what comes before, as in 6–16 or week-6, rather
+    than making it negative."""
+    return start >= 2 and statement[start - 1] in MINUS and statement[start - 2].isalnum()
+
+
 def check_span(statement: str, found: Record) -> bool:
     """Whether a number's span lies in the statement, quotes it exactly, and its digits equal the value's."""
     span = found.get('span')
     return (isinstance(span, dict) and isinstance(statement, str) and 0 <= span.get('start', -1) < span.get('end', -1)
             <= len(statement) and statement[span['start']:span['end']] == span.get('text')
             and _signed(span['text']) == _signed(found['decimal'])
-            and (span['start'] == 0 or statement[span['start'] - 1] not in MINUS + '0123456789.')
+            and (span['start'] == 0 or statement[span['start'] - 1] not in MINUS + '0123456789.' or _ranged(statement, span['start']))
             and not _continues(statement, span['end']) and not _in_notation(statement, span['start'], span['end']))
 
 
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
-    """Tie each value in the assertion to its words in the claim: the one place the claim writes its exact decimal
-    text. A value written nowhere, or in more than one place, keeps no span and is listed. Every span is then checked
-    against the statement before the envelope is served."""
+    """Tie each value in the assertion and the asserted scope to its words in the claim: the span the text reader
+    found it at, else the one place the claim writes its exact decimal text. A value written nowhere, or in more than
+    one place, keeps no span and is listed. Every span is then checked against the statement before the envelope is
+    served."""
     counted = {'values': 0, 'anchored': 0}
     text = statement if isinstance(statement, str) else ''
-    for path, found in _numbers(envelope.get('assertion') or {}, '/assertion'):
+    for path, found in _stated_parts(envelope):
         counted['values'] += 1
-        negative = found['decimal'].startswith('-')
-        body = re.escape(found['decimal'].lstrip('-'))
-        signs = re.escape(MINUS)
-        pattern = (f'[{signs}]' if negative else '') + body
-        places = [m for m in re.finditer(rf'(?<![0-9.{signs}]){pattern}', text)
-                  if not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
+        places = _places(text, found['decimal']) if 'span' not in found else []
         if len(places) == 1:
             found['span'] = {'start': places[0].start(), 'end': places[0].end(), 'text': places[0].group()}
-        else:
+        elif 'span' not in found:
             issues.append({'kind': 'value_not_in_claim' if not places else 'value_ambiguous_in_claim', 'where': path,
                            'decimal': found['decimal'], **({'places': len(places)} if places else {})})
         if 'span' in found and not check_span(text, found):
@@ -787,8 +839,38 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             assertion['value'] = recorded_only(claimed.get('value_type'), claimed, issues) \
                 if claimed.get('value_type') in ('directional', 'boolean') else \
                 unstated('not_applicable', 'The claim rests on no study result.')
+        text = claim.get('text') if isinstance(claim.get('text'), str) else ''
+        stated_only(text, assertion, issues)
+        mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
+        single = mine[0] if len(mine) == 1 else None
+        read = []
+        if single is not None and not _states_a_number(assertion.get('value')):
+            compared = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')), issues)
+            if compared is not None:
+                assertion['value'] = compared
+                read.append('/assertion/value')
+        tested = envelope_text.test(text, single, issues)
+        if tested is not None:
+            assertion['test'] = tested
+            read.append('/assertion/test')
         envelope['assertion'] = assertion
+        observed_quantities = envelope_text.observed_quantities(own, studies)
+        if observed_quantities and 'observed' in envelope.get('scope', {}):
+            envelope['scope']['observed']['quantities'] = observed_quantities
+            read.append('/scope/observed/quantities')
+        stated_quantities = envelope_text.asserted_quantities(text, observed_quantities, issues)
+        if stated_quantities:
+            scope = envelope.setdefault('scope', {})
+            scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
+            read.append('/scope/asserted/quantities')
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
+        row['origins'] = {path: envelope_text.TEXT if any(path.startswith(place + '/') for place in read)
+                          else envelope_text.FIELD
+                          for part in ('observed', 'asserted')
+                          for path, _ in _numbers((envelope.get('scope') or {}).get(part) or {}, '/scope/' + part)}
+        row['origins'].update({path: envelope_text.TEXT if any(path.startswith(place + '/') for place in read)
+                               else envelope_text.FIELD
+                               for path, _ in _numbers(envelope['assertion'], '/assertion')})
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
         cited.update(study_ids)
         if study_ids:
