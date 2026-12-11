@@ -28,6 +28,9 @@
 - Fix the text reader reading a number inside a grouped one, such as the 120 of 1,120, rounding a half down when matching an event count to its percentage, reading "week 12" as a twelve-week duration, and naming a dose after whatever word preceded it.
 - Fix a proposal, or the rejection of one, counting as an envelope change, and an unreadable `pyproject.toml` version letting a stale install make editions.
 - Fix the dashboard's score form sending the newest history entry instead of the one it was drawn from, so two scorers saving at once now conflict; the measurement's `last_entry` carries it. Unreadable measurement decisions and passage lines are shown.
+- Fix a group's number being read from a dose, duration or age the statement writes, and a grouped mantissa such as `1,000 x 10^6` stopping the rebuild.
+- Fix the measurement: a passage file that is not UTF-8 fails only its lines, a score contradicting whether its row is anchored is listed and not counted, and the CLI refuses such a score and replaces the row's earlier score.
+- Fix an imported envelope set being filed under an edition it does not name, the dashboard losing unsaved score forms on a rebuild or an unsaved setup on a refresh, and a person's proposed setup being labelled as proposed by software.
 
 ## v0.26.0 on 11th of December, 2026
 
