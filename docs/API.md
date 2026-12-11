@@ -270,7 +270,10 @@ dashboard shows these as envelopes built by an older builder, with a Rebuild but
 sending the same contribution takes them, recorded as software with Canary's version and the builder's SHA-256 and the
 reasons; equal envelopes are only noted as checked. The response adds `rebuild`, whose `outcome` is `new_edition`,
 `stored` or `unchanged`, with its `reasons`. A stored or imported envelope set is refused unless it names the edition it is filed under and its builder, and
-an import keeps the other side's rebuild checks. Rebuilding, and recording a decision that makes an edition, return 409
+an import keeps the other side's rebuild checks. The contribution editions list gives each edition's envelope set
+SHA-256 only after the same check; a set that fails it is listed with `envelopes_sha256` null and the reason in
+`envelopes_refused`, and the other editions are listed as usual. An import is refused when any of its decisions has no
+subject or status. Rebuilding, and recording a decision that makes an edition, return 409
 `install_mismatch` while Canary's installed version differs from its source's `pyproject.toml`. The decisions that can
 change an envelope are those recording an envelope part, a risk-of-bias, missing-results or certainty assessment, or a
 value correction. A proposed assessment changes the envelope's note on it, so it counts; an envelope or correction
