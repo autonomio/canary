@@ -1,4 +1,5 @@
 """Claim envelopes in Resolvent contribution protocol 1.4, built from what Canary recorded for each claim."""
+from fractions import Fraction
 import json
 import re
 from collections.abc import Iterator
@@ -599,14 +600,37 @@ def _ranged(statement: str, start: int) -> bool:
     return start >= 2 and statement[start - 1] in MINUS and statement[start - 2].isalnum()
 
 
+SUPERSCRIPT = str.maketrans('\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079\u207a\u207b', '0123456789+-')
+POWER = re.compile('([0-9]+(?:\\.[0-9]+)?)(?:\\s*[x\u00d7\u00b7*]\\s*10\\s*(?:\\^\\s*([+\\-\u2212]?[0-9]+)'
+                   '|([\u207a\u207b]?[\u2070\u00b9\u00b2\u00b3\u2074-\u2079]+))|[eE]([+\\-\u2212]?[0-9]+))')
+
+
+def power_value(text: str) -> Fraction | None:
+    """The exact value of a number written with a power of ten, as in 5 × 10^9, 5×10⁹ or 5e9, or None."""
+    found = POWER.fullmatch(text)
+    if found is None:
+        return None
+    exponent = found.group(2) or (found.group(3) or '').translate(SUPERSCRIPT) or found.group(4)
+    return Fraction(found.group(1)) * Fraction(10) ** int(exponent.replace('\u2212', '-'))
+
+
+def _same(written: str, decimal: str) -> bool:
+    """Whether a span's text states the decimal: the same signed digits, or a power of ten whose value is exactly the
+    decimal's."""
+    powered = power_value(written)
+    return powered == Fraction(decimal) if powered is not None else _signed(written) == _signed(decimal)
+
+
 def check_span(statement: str, found: Record) -> bool:
-    """Whether a number's span lies in the statement, quotes it exactly, and its digits equal the value's."""
+    """Whether a number's span lies in the statement, quotes it exactly, and states the value: its digits equal the
+    value's, or it is a power of ten exactly equal to it."""
     span = found.get('span')
     return (isinstance(span, dict) and isinstance(statement, str) and 0 <= span.get('start', -1) < span.get('end', -1)
             <= len(statement) and statement[span['start']:span['end']] == span.get('text')
-            and _signed(span['text']) == _signed(found['decimal'])
+            and _same(span['text'], found['decimal'])
             and (span['start'] == 0 or statement[span['start'] - 1] not in MINUS + '0123456789.' or _ranged(statement, span['start']))
-            and not _continues(statement, span['end']) and not _in_notation(statement, span['start'], span['end']))
+            and not _continues(statement, span['end'])
+            and (power_value(span['text']) is not None or not _in_notation(statement, span['start'], span['end'])))
 
 
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:

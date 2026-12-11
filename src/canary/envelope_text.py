@@ -198,7 +198,10 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
                 whole = Fraction(match.group(1)) * 10 ** int(match.group(2))
                 if whole.denominator != 1:
                     continue
-                row = {'kind': kind, 'value': {'decimal': str(whole.numerator)}, 'unit': match.group(3)}
+                written = {'decimal': str(whole.numerator)}
+                if spans:
+                    written['span'] = {'start': match.start(1), 'end': match.end(2), 'text': text[match.start(1):match.end(2)]}
+                row = {'kind': kind, 'value': written, 'unit': match.group(3)}
             elif form == 'week':
                 row = {'kind': kind, 'value': number(1), 'unit': unit}
             else:

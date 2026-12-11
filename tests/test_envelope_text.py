@@ -114,9 +114,17 @@ def test_numbers_from_result_fields_are_marked_as_such():
     assert rows[0]['origins']['/assertion/value/number'] == envelope_text.FIELD
 
 
-def test_scientific_notation_is_written_out_and_carries_no_span():
+def test_a_number_written_with_a_power_of_ten_is_written_out_and_tied_to_its_words():
     found = envelope_text.quantities('B. lactis 5 × 10^9 CFU daily', spans=True)
-    assert found == [{'kind': 'dose', 'value': {'decimal': '5000000000'}, 'unit': 'CFU', 'subject': 'lactis'}]
+    assert found == [{'kind': 'dose', 'value': {'decimal': '5000000000', 'span': {'start': 10, 'end': 18, 'text': '5 × 10^9'}},
+                      'unit': 'CFU', 'subject': 'lactis'}]
+    statement = 'B. lactis 5 × 10^9 CFU daily'
+    assert envelopes.check_span(statement, found[0]['value'])
+    for written, decimal, ok in (('5×10⁹', '5000000000', True), ('2.5e3', '2500', True), ('1.5 × 10^-3', '0.0015', True),
+                                 ('5 × 10^9', '500000000', False), ('5 × 10^9', '59', False)):
+        text = f'Dose {written} CFU.'
+        span = {'start': 5, 'end': 5 + len(written), 'text': written}
+        assert envelopes.check_span(text, {'decimal': decimal, 'span': span}) is ok, written
 
 
 def test_a_dash_after_a_word_or_number_joins_rather_than_negates():
