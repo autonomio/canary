@@ -144,14 +144,14 @@ def native_answers(server, monkeypatch):
                             path=server['registry'], status=status, worker=worker)
 
     reads = Counter()
-    read_text = Path.read_text
+    read_bytes = Path.read_bytes
 
     def track(path, *args, **kwargs):
         if path.name == 'answer.json':
             reads[path.parent.name] += 1
-        return read_text(path, *args, **kwargs)
+        return read_bytes(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, 'read_text', track)
+    monkeypatch.setattr(Path, 'read_bytes', track)
     return reads
 
 
@@ -240,12 +240,12 @@ def test_a_poll_over_more_answers_than_ever_cached_before_decodes_each_once(tmp_
         (bundle / 'answer.json').write_text('{"claims": [{"text": "x"}]}')
         bundles.append(bundle)
     decoded = Counter()
-    loads = runs.json.loads
+    read = runs.artifact_json.read
 
-    def counted(text, *args, **kwargs):
+    def counted(path):
         decoded['answers'] += 1
-        return loads(text, *args, **kwargs)
-    monkeypatch.setattr(runs.json, 'loads', counted)
+        return read(path)
+    monkeypatch.setattr(runs.artifact_json, 'read', counted)
     for _ in range(2):
         assert all(runs.answer_metadata(bundle).claims_count == 1 for bundle in bundles)
     assert decoded['answers'] == 1500
@@ -258,14 +258,14 @@ def test_an_answer_decoded_just_before_retention_removes_it_is_still_returned(tm
     bundle.mkdir()
     answer = bundle / 'answer.json'
     answer.write_text(json.dumps({'claims': [{'text': 'Kept', 'evidence_ids': ['E1']}], 'executive_summary': ['Found.']}))
-    read_text = Path.read_text
+    read_bytes = Path.read_bytes
 
     def released(path, *args, **kwargs):
-        text = read_text(path, *args, **kwargs)
+        body = read_bytes(path, *args, **kwargs)
         if path == answer.absolute():
             path.unlink()
-        return text
-    monkeypatch.setattr(Path, 'read_text', released)
+        return body
+    monkeypatch.setattr(Path, 'read_bytes', released)
     found = runs.answer_metadata(bundle)
     assert (found.claims_count, found.has_findings) == (1, True)
     assert answer.absolute() not in runs._answer_cache

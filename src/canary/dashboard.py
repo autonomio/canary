@@ -31,7 +31,7 @@ from xml.etree import ElementTree
 
 from . import runs
 from .codex_auth import AuthError, CodexAuth
-from . import bundle_connectors, jsonl, methods, prisma, review_history
+from . import artifact_json, bundle_connectors, jsonl, methods, prisma, review_history
 from . import research_bundle as bundle_store
 from .research_spec import CompileError, compile_research, compile_mapping, verify_compiled, verify_recorded
 from .runtime_paths import resource_root
@@ -902,7 +902,7 @@ def _read_capped(path: Path, limit: int) -> tuple[str | None, bool]:
 
 def _load_json_file(path: Path, default):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return artifact_json.read(path)
     except (OSError, ValueError):
         return default
 

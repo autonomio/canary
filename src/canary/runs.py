@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
 
-from . import jsonl
+from . import artifact_json, jsonl
 from .processes import FINALIZATION_TIMEOUT_SECONDS
 from .runtime_paths import data_root
 
@@ -634,7 +634,7 @@ def answer_metadata(bundle: Path) -> AnswerMetadata:
         if entry.version == before:
             return entry.metadata
         try:
-            metadata = _answer_metadata(json.loads(path.read_text(encoding="utf-8")))
+            metadata = _answer_metadata(artifact_json.read(path))
         except (OSError, ValueError):
             if not path.exists():
                 _forget_answer(path, entry)
