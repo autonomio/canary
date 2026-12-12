@@ -177,16 +177,25 @@ def asserted_scope(recorded: Any) -> Record | None:
     return scope
 
 
+def _outcome_key(link: Record) -> tuple[str, str | None] | None:
+    identifier, version = link.get('id'), link.get('protocol_version')
+    if isinstance(identifier, str) and identifier and (version is None or isinstance(version, str)):
+        return identifier, version
+    return None
+
+
 def outcome(results: list[Record], protocol: list[Record], synthesis: Record | None, values: Values,
             issues: list[Record] | None = None) -> Record:
     """What was measured: the planned outcome from the protocol, with the results' metric, unit and time point. Each
     result's unit is the one it reports; the protocol's unit stands in only when the result reports none, and a result
     reporting another unit is listed."""
-    defined = {(o.get('id'), o.get('protocol_version')): o for o in _rows(protocol)}
+    defined = {key: o for o in _rows(protocol) if (key := _outcome_key(o))}
     names, metrics, units, times = [], [], [], []
     for result in results:
-        link = result.get('outcome') if isinstance(result.get('outcome'), dict) else {}
-        planned = defined.get((link.get('id'), link.get('protocol_version'))) or {}
+        link = result.get('outcome')
+        if not isinstance(link, dict):
+            link = {}
+        planned = defined.get(key, {}) if (key := _outcome_key(link)) else {}
         recorded = result.get('outcome_result') or {}
         fields = result.get('fields') or {}
         names.append(_text(planned.get('name')) or _text(link.get('name')) or values.text(fields.get('outcome')))
@@ -384,7 +393,7 @@ def _analysis_population(entry: Record) -> str | Record:
 
 def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dict[str, Record], dict[str, set[str]]]:
     """Match the protocol's spelling and use a time only if every recorded follow-up agrees."""
-    defined = {(o['id'], o.get('protocol_version')): o for o in _rows(protocol) if o.get('id')}
+    defined = {key: o for o in _rows(protocol) if (key := _outcome_key(o))}
     names: dict[str, str] = {}
     times: dict[str, set[str]] = {}
 
@@ -405,7 +414,7 @@ def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dic
         link = result.get('outcome')
         if not isinstance(link, dict):
             continue
-        planned = defined.get((link.get('id'), link.get('protocol_version'))) or {}
+        planned = defined.get(key, {}) if (key := _outcome_key(link)) else {}
         recorded = result.get('outcome_result')
         point = recorded.get('time_point') if isinstance(recorded, dict) else None
         remember(_text(planned.get('name')) or _text(link.get('name')),

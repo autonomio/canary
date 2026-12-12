@@ -1209,3 +1209,13 @@ def test_unmapped_precision_explains_what_canary_retains():
         assert detail in precision['note']
         assert 'Canary keeps this precision in the study result' in precision['note']
         assert '1.4 has no' not in precision['note']
+
+
+def test_malformed_outcome_keys_leave_unrelated_claims_intact():
+    expected = built({})
+    planned = {'id': 'O1', 'protocol_version': 'v1', 'name': 'H. pylori eradication', 'unit': None}
+    for field in ('id', 'protocol_version'):
+        broken = result('R2', 'S2')
+        broken['outcome'][field] = []
+        assert built({'study_results': [result(), broken]}) == expected
+        assert built({'protocol_outcomes': [planned, dict(planned, **{field: {}})]}) == expected
