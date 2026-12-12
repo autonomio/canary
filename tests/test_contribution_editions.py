@@ -543,3 +543,65 @@ def test_the_source_version_reads_either_quote_and_an_unreadable_version_matches
         assert contribution_editions.source_version() == ''
         with pytest.raises(contribution_editions.InstallMismatch):
             contribution_editions.check_installed()
+
+
+def test_correcting_the_population_rebuilds_the_edition_and_marks_the_study(tmp_path, monkeypatch):
+    from canary import coverage_runtime
+    from test_value_corrections import shared_studies
+
+    bind = coverage_runtime.bind_payload
+    def with_sharing(*args, **kwargs):
+        payload = bind(*args, **kwargs)
+        if not payload.get('study_results'):
+            return payload
+        studies = json.dumps(shared_studies()['studies']).replace('R1-p1', 'W1-p0001').replace('R1', 'W1')
+        payload['studies'] = json.loads(studies)
+        payload['study_results'][0]['study_id'] = 'S1'
+        return payload
+    monkeypatch.setattr(coverage_runtime, 'bind_payload', with_sharing)
+    research, _ = finish(tmp_path)
+    path = 'shared_with/0/outcomes/0/analysis_population'
+    decision = correction('', revised(), 'value:study:S1/' + path)
+    decision['correction']['value'] = 'per_protocol'
+    record(tmp_path, decision)
+    body = contribution_editions.body(tmp_path, 2)
+    changes = contribution_editions.listing(tmp_path)[-1]['corrections']
+    assert changes[0]['field'] == path
+    assert changes[0]['evidence'] == ['W1-p0001']
+    assert changes[0]['old'] == 'intention_to_treat'
+    sent = document(body)
+    _, corrected = contribution_editions._research(sent)
+    assert corrected['studies'][0]['shared_with'][0]['outcomes'][0]['analysis_population'] == 'per_protocol'
+    shown = contribution_editions.annotate(research, tmp_path)
+    row = shown['studies'][0]['shared_with'][0]['outcomes'][0]
+    assert row['analysis_population'] == 'per_protocol'
+    assert row['corrected_fields']['analysis_population']['old'] == 'intention_to_treat'
+
+
+def test_dashboard_corrects_shared_counts_with_their_claims_and_citing_summary(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    from test_value_corrections import shared_studies
+
+    data = shared_studies()
+    data['executive_summary'] = [{'text': 'One.', 'claim_ids': ['C2']}, {'text': 'Two.', 'claim_ids': ['C1']}]
+    run_dashboard(tmp_path, data, r"""
+const held=sharedCorrection(graph,{dataset:{study:'S1',link:'0',index:'0'}});
+assert.match(studyTableHtml(graph),/data-correct-shared/);
+const html=sharedFormHtml(held);
+assert.match(html,/Analysis population/);
+assert.match(html,/value="per_protocol"/);
+assert.match(html,/Summary entry 2/);
+assert.doesNotMatch(html,/Claim C2|Summary entry 1/);
+const answers={field:'analysis_population',analysis_population:'per_protocol',passages:'R1-p1, R1-p2',
+  author:'Reviewer',role:'author',reason:'See table 1.'};
+const decide=()=>sharedDecision(held,{get:k=>answers[k],getAll:()=>[graph.claims[0].text,'Revised.']});
+const d=decide();
+assert.equal(d.subject_id,'value:study:S1/shared_with/0/outcomes/0/analysis_population');
+assert.deepEqual(d.evidence,['R1-p1','R1-p2']);
+assert.deepEqual(d.correction,{value:'per_protocol',claims:[{claim_id:'C1',outcome:'unchanged',text:null}],
+   summary:[{index:2,outcome:'revised',text:'Revised.'}]});
+answers.field='shared';answers.shared='0';
+assert.equal(decide().correction.value,0);
+answers.shared='';
+assert.equal(decide().correction.value,null);
+""")

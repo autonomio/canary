@@ -4227,7 +4227,7 @@
           slot.querySelector("textarea, button[type=submit]").focus();
         });
         document.addEventListener("submit", async event => {
-          const form = event.target.closest(".discussion-form:not(.assessment-decision)");
+          const form = event.target.closest("[data-discussion-key] .discussion-form:not(.assessment-decision)");
           if (!form) return;
           event.preventDefault();
           const key = form.closest("[data-discussion-key]").dataset.discussionKey;
@@ -4995,6 +4995,94 @@
     if(!found.assessments.length) return '<span class="muted">No risk-of-bias assessment recorded</span>';
     return found.assessments.map(a=>`${a.dispute ? `<p role="alert">${esc(a.dispute)}</p>` : ''}${(a.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(a.binding || []).map(x=>['unknown_result','other_study'].includes(x.kind) ? `<p role="alert">${esc(x.text)}</p>` : `<p class="hint">${esc(x.text)}</p>`).join('')}${(a.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(a.dependents_to_recheck.map(x=>`${x.kind} ${x.id}`).join(', '))}: they were written before this assessment changed or while it is disputed.</p>` : ''}${a.current.map(biasEntryHtml).join('')}${a.proposals.map(e=>biasEntryHtml({...e,open:true})).join('')}${a.earlier.length ? `<details><summary>Earlier entries (${a.earlier.length})</summary>${a.earlier.map(biasEntryHtml).join('')}</details>` : ''}`).join('') + '<p class="hint">The auditor\u2019s uncertainty grade for each claim is a separate judgement and does not change these assessments.</p>';
   }
+  const SHARED_FIELDS={analysis_population:'Analysis population',shared:'Shared count',size:'This study’s size',other_size:'Other study’s size'};
+
+  function sharedCorrection(g, button) {
+    const {study,link,index}=button.dataset;
+    const row=g.studies.find(s=>s.id===study).shared_with[link].outcomes[index];
+    const results=new Set((g.study_results || []).filter(r=>r.study_id===study).map(r=>r.id));
+    const claims=(g.claims || []).filter(c=>c.corrected?.outcome!=='withdrawn' && c.study_result_ids?.some(id=>results.has(id)));
+    const ids=new Set(claims.map(c=>c.id));
+    const summary=(g.executive_summary || []).flatMap((entry,i)=>entry.claim_ids?.some(id=>ids.has(id)) ? [{...entry,index:i+1}] : []);
+    return {row,claims,summary,prefix:`value:study:${study}/shared_with/${link}/outcomes/${index}/`};
+  }
+
+  function sharedFormHtml({row,claims,summary}) {
+    const person=discussionPerson();
+    const options=(labels,selected)=>Object.entries(labels).map(([key,label])=>`<option value="${esc(key)}"${key===selected ? ' selected' : ''}>${esc(label)}</option>`).join('');
+    const counts=Object.fromEntries(Object.entries(SHARED_FIELDS).filter(([key])=>key!=='analysis_population'));
+    const fields=Object.hasOwn(row,'analysis_population') ? SHARED_FIELDS : counts;
+    const text=(label,value)=>`<label>${esc(label)}<textarea required name="wording">${esc(value)}</textarea></label>`;
+    return `<form class="discussion-form shared-correction">
+      <label>Field<select name="field" required><option value="">Choose a field</option>${options(fields)}</select></label>
+      <label data-shared-field="analysis_population">Correct population<select name="analysis_population" required><option value="">Select a population</option>${options(SHARED_POPULATIONS,row.analysis_population)}</select></label>
+      ${Object.entries(counts).map(([key,label])=>`<label data-shared-field="${key}">${label} (leave blank if unreported)<input name="${key}" type="number" min="0" step="1" value="${esc(row[key] ?? '')}"></label>`).join('')}
+      <label>Passage IDs, separated by commas<input name="passages" required value="${esc((row.passage_ids || []).join(', '))}"></label>
+      <label>Reason for this correction<textarea name="reason" required></textarea></label>
+      ${claims.length ? '<p>Check each affected statement. Edit the text if the correction changes it.</p>' : ''}
+      ${claims.map(c=>text('Claim '+c.id,c.text)).join('')}${summary.map(s=>text('Summary entry '+s.index,s.text)).join('')}
+      <label>Your name<input name="author" required value="${esc(person.name)}"></label>
+      <label>Role<input name="role" required value="${esc(person.role || 'author')}"></label>
+      <button class="btn" type="submit">Save correction</button> <button class="btn quiet" type="button" data-cancel-shared>Cancel</button>
+      <p role="status" class="discussion-status"></p></form>`;
+  }
+
+  function sharedDecision({claims,summary,prefix}, data) {
+    const field=data.get('field'), words=data.getAll('wording');
+    const value=field==='analysis_population' ? data.get(field) : data.get(field) ? Number(data.get(field)) : null;
+    const answer=(old,wording)=>old===wording ? {outcome:'unchanged',text:null} : {outcome:'revised',text:wording};
+    return {subject:'Corrected value',subject_id:prefix+field,judgement:'Corrected',status:'accepted',
+      reason:data.get('reason').trim(),evidence:data.get('passages').split(',').map(s=>s.trim()).filter(Boolean),
+      proposed_by:null,checked_by:null,decided_by:{kind:'person',identity:'self_declared',name:data.get('author').trim(),role:data.get('role').trim()},
+      correction:{value,claims:claims.map((c,i)=>({claim_id:c.id,...answer(c.text,words[i])})),
+        summary:summary.map((s,i)=>({index:s.index,...answer(s.text,words[claims.length+i])}))}};
+  }
+
+  function setUpSharedCorrections() {
+    document.addEventListener('click',async event=>{
+      const button=event.target.closest('[data-correct-shared]');
+      if (!button) return;
+      const key=S.selected, root=`/api/runs/${encodeURIComponent(key)}`;
+      const held=sharedCorrection(qaGraph(S.research[key]),button);
+      button.disabled=true;
+      try {
+        const history=await api(root+'/review-decisions');
+        if (key!==S.selected || !button.isConnected) { button.disabled=false; return; }
+        const actions=button.closest('.source-actions');
+        actions.insertAdjacentHTML('afterend',sharedFormHtml(held));
+        const form=actions.nextElementSibling, fields=form.elements;
+        const close=()=>{form.remove();button.disabled=false;button.focus();};
+        form.querySelector('[data-cancel-shared]').onclick=close;
+        fields.field.onchange=()=>{
+          for (const label of form.querySelectorAll('[data-shared-field]')) {
+            label.hidden=label.dataset.sharedField!==fields.field.value;
+            fields[label.dataset.sharedField].disabled=label.hidden;
+          }
+        };
+        fields.field.onchange();
+        fields.field.focus();
+        form.onsubmit=async e=>{
+          e.preventDefault();
+          if (key!==S.selected) return;
+          const decision=sharedDecision(held,new FormData(form));
+          const replaces=held.row.corrected_fields?.[fields.field.value]?.entry_id || null;
+          const request=reviewRequest({decision,replaces,interface:'dashboard'},history.last_entry);
+          const submit=form.querySelector('[type="submit"]');
+          submit.disabled=true;
+          try {
+            await api(root+'/review-decisions',jsonPost(request));
+            close();
+            toast('Correction saved in a new contribution edition.');
+            await loadResearch(key);
+          } catch (error) {
+            form.querySelector('.discussion-status').textContent=error.message;
+            submit.disabled=false;
+          }
+        };
+      } catch (error) { button.disabled=false; toast(error.message,true); }
+    });
+  }
+
   function studyTableHtml(g) {
     if(!Array.isArray(g?.studies)) return '';
     const assessed=S.assessments[S.selected], byStudy=Object.fromEntries((assessed?.studies || []).map(x=>[x.study_id,x]));
@@ -5012,7 +5100,7 @@
       const groups=(st.groups || []).map(x=>`<p>${esc(x.id)}</p>${x.description || x.corrected_fields?.description ? cell(x.description,x.corrected_fields?.description) : ''}${x.sample_size || x.corrected_fields?.sample_size ? `<p class="hint">Sample size</p>${cell(x.sample_size,x.corrected_fields?.sample_size)}` : ''}`).join('') || '<span class="muted">None recorded</span>';
       const variables=(st.planned_variables || []).map(v=>`<p>${esc(v.name)}</p>${cell(v.value,v.corrected_fields?.value)}`).join('') || '<span class="muted">None planned</span>';
       const count=n=>Number.isInteger(n) ? esc(fmt(n)) : 'not reported';
-      const shared=(st.shared_with || []).map(x=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}</div>${(x.outcomes || []).map(o=>`<p>${esc(o.outcome)}${populationName(o.analysis_population) ? `, ${esc(populationName(o.analysis_population))}` : ''}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}${['shared','size','other_size'].map(k=>correctedHtml(o.corrected_fields?.[k])).join('')}<div class="source-actions">${sources(o.passage_ids)}</div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
+      const shared=(st.shared_with || []).map((x,link)=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}</div>${(x.outcomes || []).map((o,index)=>`<p>${esc(o.outcome)}${populationName(o.analysis_population) ? `, ${esc(populationName(o.analysis_population))}` : ''}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}${Object.keys(SHARED_FIELDS).map(k=>correctedHtml(o.corrected_fields?.[k])).join('')}<div class="source-actions">${sources(o.passage_ids)}<button type="button" class="btn small" data-correct-shared data-study="${esc(st.id)}" data-link="${link}" data-index="${index}">Correct population or counts</button></div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
       const replaced=new Set((reading?.status_replaces || []).map(i=>JSON.stringify(i)));
       const flagged=issues.filter(i=>i.study_id===st.id && !replaced.has(JSON.stringify(i))), alerts=flagged.map(i=>`<p role="alert">${esc(studyIssueText(i))}</p>`).join('');
       const linked=(g.study_results || []).filter(x=>x.study_id===st.id), results=linked.map(x=>studyResultButton(x.id,'')).join(' ') || '<span class="muted">None recorded</span>';
@@ -6395,6 +6483,7 @@ ${measureSetupHtml(m)}</details>`;
         openReviewDialog = setUpReviewDialog();
         setUpDiscussion();
         setUpAssessmentProposals();
+        setUpSharedCorrections();
         setUpMeasurement();
         setUpInvestigations();
         setUpChecklistAnswers();

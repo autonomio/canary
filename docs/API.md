@@ -188,6 +188,15 @@ use `GET /api/runs/{key}/revisions/{round}/{kind}`.
 
 ## Value corrections and contribution editions
 
+In the dashboard, open a study and choose **Correct population or counts** beside the shared outcome.
+Choose one field, cite the passages, and check the claims and summary entries that use it.
+Canary saves your decision and the new edition together. Rebuild the envelopes to see how the correction
+affects the proposed 1.4 grade.
+
+For example, `value:study:S1/shared_with/0/outcomes/0/analysis_population` identifies the population
+behind the first set of shared counts. Use `intention_to_treat`, `per_protocol`, `as_treated`, `other`,
+`not_reported` or `not_applicable`. The decision must cite at least one passage the run holds.
+
 A value correction is a review decision that corrects one field the contribution sends: a study result's value,
 precision or group figure, or a study's characteristic, group, planned variable, subject count, registration or shared
 count. Filling in a value the study did not report, or changing a field's state, is a correction too. Its subject names

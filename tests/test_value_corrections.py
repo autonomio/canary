@@ -194,3 +194,67 @@ def test_a_correction_s_evidence_names_passages_the_run_holds_even_for_a_scalar_
     estimate = correction('value:result:SR1/outcome_result/estimate', {'text': '4.3', 'passage_ids': ['R1-p2']}, revised())
     with pytest.raises(ValueError, match='R9-p1'):
         value_corrections.apply(payload(), dict(estimate, evidence=['R1-p2', 'R9-p1']), HELD)
+
+
+def shared_studies():
+    data = payload()
+    first = data['studies'][0]
+    first['shared_with'] = [{'study_id': 'S2', 'shares': 'participants', 'status': 'confirmed',
+                             'basis': 'Same cohort.', 'passage_ids': ['R1-p1'],
+                             'outcomes': [{'outcome': 'Strength', 'shared': 2, 'size': 40, 'other_size': 40,
+                                           'analysis_population': 'intention_to_treat', 'basis': 'Table 1',
+                                           'passage_ids': ['R1-p1']}]}]
+    data['studies'].append(dict(first, id='S2', shared_with=[], reports=[]))
+    return data
+
+
+def test_shared_population_corrections_need_a_known_value_passage_and_every_claim():
+    data = shared_studies()
+    name = 'value:study:S1/shared_with/0/outcomes/0/analysis_population'
+    decision = correction(name, 'per_protocol', revised())
+    updated, change = value_corrections.apply(data, decision, HELD)
+    assert change['old'] == 'intention_to_treat' and change['new'] == 'per_protocol'
+    assert updated['studies'][0]['shared_with'][0]['outcomes'][0]['analysis_population'] == 'per_protocol'
+    for bad, error in [(dict(decision, evidence=[]), 'cite a passage'),
+                       (dict(decision, evidence=['missing']), 'does not hold'),
+                       (correction(name, 'all', revised()), 'shape'),
+                       (correction(name, 'as_treated', []), 'missing C1')]:
+        with pytest.raises(ValueError, match=error):
+            value_corrections.apply(data, bad, HELD)
+
+
+def test_every_shared_outcome_value_can_be_corrected_with_its_extraction_schema():
+    from canary.coverage_protocol import _studies_schema
+    studies = _studies_schema({})['items']['properties']
+    fields = studies['shared_with']['items']['properties']['outcomes']['items']['properties']
+    for name in fields.keys() - {'outcome', 'basis', 'passage_ids'}:
+        path = 'shared_with/0/outcomes/0/' + name
+        kind = value_corrections._kind('study', path)
+        assert kind, name
+        assert value_corrections._field_schema('study', kind, path) == fields[name]
+
+
+def test_every_extracted_study_and_result_value_has_a_correction_path():
+    from canary.coverage_protocol import investigation_schema
+    fields = investigation_schema()['properties']
+    study = fields['studies']['items']['properties']
+    result = fields['study_results']['items']['properties']
+    outcome = result['outcome_result']['anyOf'][0]['properties']
+
+    def paths(record, prefix, properties, *metadata):
+        for field in properties.keys() - set(metadata):
+            assert value_corrections._kind(record, prefix + field), prefix + field
+
+    paths('study', '', study, 'id', 'citation', 'subject', 'reports', 'registrations', 'characteristics',
+          'groups', 'planned_variables', 'shared_with')
+    paths('study', 'characteristics/', study['characteristics']['properties'])
+    paths('study', 'registrations/0/', study['registrations']['items']['properties'], 'passage_ids')
+    paths('study', 'groups/0/', study['groups']['items']['properties'], 'id')
+    paths('study', 'planned_variables/0/', study['planned_variables']['items']['properties'], 'name')
+    paths('result', '', result, 'id', 'reference_ids', 'result_type', 'fields', 'version_or_cohort_note',
+          'study_id', 'outcome', 'outcome_result')
+    paths('result', 'fields/', result['fields']['properties'])
+    paths('result', 'outcome_result/', outcome, 'availability', 'protocol_agreement', 'groups', 'estimate_basis',
+          'larger_value_favours')
+    paths('result', 'outcome_result/groups/0/', outcome['groups']['items']['properties'], 'group_id')
+    paths('result', 'outcome_result/precision/', outcome['precision']['anyOf'][0]['properties'])
