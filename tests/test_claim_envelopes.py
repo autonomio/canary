@@ -583,6 +583,10 @@ assert.match(two,/<dt>Value<\/dt><dd><span class="muted">The statement does not 
 assert.match(gone,/none sent<\/span><\/summary><p>The claim was withdrawn by a value correction\.<\/p>/);
 assert.match(envelopesHtml(),/2 of 3 claims · 4 of 6 values tied to the claim’s words · 1 with issues · from contribution edition 2 <code>abababababab<\/code>/);
 assert.equal(claimEnvelopeHtml('C9'),'');
+S.envelopes.k.claims[0].envelope.design={state:'unknown'};
+S.envelopes.k.built.export.claims.C1.worth.studies=[];
+assert.match(claimEnvelopeHtml('C1'),/Low uncertainty requires known studies/);
+assert.doesNotMatch(claimEnvelopeHtml('C1'),/worth of at least 1.8/);
 S.envelopes.k={error:'Claim envelopes are built from a finished research bundle'};
 assert.equal(claimEnvelopeHtml('C1'),'');
 assert.match(envelopesHtml(),/finished research bundle/);
@@ -1177,7 +1181,7 @@ def test_the_editions_list_reports_a_refused_envelope_set_and_lists_the_rest():
 
 def test_shared_counts_identify_the_population_and_only_an_unambiguous_time():
     outcomes = [dict(outcome='Eradication', shared=10, size=100, other_size=100, analysis_population=population)
-                for population in ('intention_to_treat', 'per_protocol', 'as_treated', 'not_reported')]
+                for population in ('intention_to_treat', 'per_protocol', 'as_treated', 'not_reported', 'other')]
     source = study(shared_with=[{'study_id': 'S2', 'shares': 'participants', 'outcomes': outcomes}])
     graph = {'claims': [claim(), claim(id='C2', study_result_ids=['R2'])],
              'study_results': [result(), result('R2', study='S2')],
@@ -1186,7 +1190,8 @@ def test_shared_counts_identify_the_population_and_only_an_unambiguous_time():
     _, studies = built(graph)
     counts = studies[0]['sharing'][0]['outcomes']
     assert [o['analysis_population'] for o in counts] == ['intention_to_treat', 'per_protocol',
-                                                          {'other': 'as treated'}, {'state': 'unreported'}]
+                                                          {'other': 'as treated'}, {'state': 'unreported'},
+                                                          {'state': 'unknown', 'note': 'Canary recorded the population as “other” without its name.'}]
     assert counts[0]['outcome']['time_point'] == '6 weeks'
     graph['protocol_outcomes'][0]['time_point'] = None
     _, studies = built(graph)

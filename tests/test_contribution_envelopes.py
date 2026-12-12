@@ -99,3 +99,33 @@ def test_a_source_without_a_paper_is_named_in_the_preview():
     doc = edition()
     doc['sources'][0]['locator'] = '{}'
     assert 's1' in preview(json.dumps(doc).encode(), stored())['error']
+
+
+def test_uncited_reports_keep_the_claim_preview_but_block_preparation():
+    rows = overlap(10)
+    rows['studies'][0]['identifiers']['reports'].append({'source_ids': ['W3', 'W4']})
+    doc = edition()
+    shown = preview(json.dumps(doc).encode(), rows)
+    assert 'W3' in shown['error'] and 'W4' in shown['error']
+    assert shown['claims']['C1']['worth']['decimal'] == '1.8182'
+    assert shown['claims']['C1']['provenance']['source_ids'] == ['s1', 's2']
+    assert shown['claims']['C2']['id'] == 'c2'
+    with pytest.raises(ValueError, match='W3.*W4'):
+        prepare(doc, rows)
+
+
+@pytest.mark.parametrize('problem', ['study', 'duplicate'])
+def test_invalid_design_or_duplicate_preserves_other_grades(problem):
+    rows = overlap(10)
+    rows['claims'][1]['envelope'] = {'design': {'study_ids': ['pmid:1']}}
+    if problem == 'study':
+        rows['claims'][0]['envelope']['design']['study_ids'] = ['pmid:3']
+    else:
+        rows['claims'].append(rows['claims'][0])
+    doc = edition()
+    shown = preview(json.dumps(doc).encode(), rows)
+    assert shown['error']
+    assert shown['claims']['C1']['worth'] is None
+    assert shown['claims']['C2']['worth']['decimal'] == '1.0000'
+    with pytest.raises(ValueError):
+        prepare(doc, rows)

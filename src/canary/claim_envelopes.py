@@ -373,6 +373,8 @@ def _analysis_population(entry: Record):
         return population
     if population == 'as_treated':
         return {'other': 'as treated'}
+    if population == 'other':
+        return unstated('unknown', 'Canary recorded the population as “other” without its name.')
     if population == 'not_applicable':
         return unstated('not_applicable')
     if population == 'not_reported':

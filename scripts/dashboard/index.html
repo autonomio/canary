@@ -5407,8 +5407,9 @@
     const count=worth?.studies.length;
     const amount=worth && !worth.at_least_1_8 && worth.decimal==='1.8000' ? 'just under 1.8' : worth?.decimal;
     const overlap=worth?.pairs?.some(pair=>pair.unknown) ? ' Missing counts or time points are treated as complete overlap.' : '';
-    const reason=count ? `${count} ${count===1 ? 'study' : 'studies'} · worth ${esc(amount)} after overlap.` : 'No studies identified.';
-    const grade=worth ? `<dt>Resolvent 1.4</dt><dd>${reason}${overlap} ${mapped.uncertainty!==mapped.original_uncertainty ? 'Uncertainty rises from low to medium. Low requires a worth of at least 1.8.' : 'Uncertainty stays '+esc(mapped.uncertainty)+'.'}</dd>` : '';
+    const unknown=e.design?.state;
+    const reason=unknown ? 'The studies are unknown. Low uncertainty requires known studies.' : count ? `${count} ${count===1 ? 'study' : 'studies'} · worth ${esc(amount)} after overlap.` : 'No studies identified.';
+    const grade=worth ? `<dt>Resolvent 1.4</dt><dd>${reason}${overlap} ${mapped.uncertainty!==mapped.original_uncertainty ? 'Uncertainty rises from low to medium.'+(unknown ? '' : ' Low requires a worth of at least 1.8.') : 'Uncertainty stays '+esc(mapped.uncertainty)+'.'}</dd>` : '';
     const design=Array.isArray(e.design?.study_ids) ? e.design.study_ids.map(k=>`<code>${esc(k)}</code>`).join(' ') : envelopeUnstated(e.design);
     const assessments=(e.assessments || []).map(x=>`<li>${esc(String(x.kind).replaceAll('_',' '))}${x.study_id ? ` · <code>${esc(x.study_id)}</code>` : ''}: ${typeof x.judgement==='string' ? esc(x.judgement) : envelopeUnstated(x.judgement)}</li>`).join('');
     const notes=(row.scope_notes || []).map(n=>`<p class="hint">${esc(n)}</p>`).join('');
