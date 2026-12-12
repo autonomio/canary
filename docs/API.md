@@ -248,6 +248,12 @@ and `canary bundle KEY --editions` and `canary bundle KEY --edition N` do the sa
 
 ## Claim envelopes
 
+The dashboard and API show which contribution IDs each envelope would use under protocol 1.4.
+`built.export.claims` maps each Canary claim to its contribution ID and provenance. Evidence items
+share their group's ID. A paper maps to all the passages cited from it, including in study reports.
+If a reference has no counterpart, preparation stops and `built.export.error` names it.
+The original IDs remain in the stored envelopes. The download still uses the current protocol.
+
 A claim envelope is the record Resolvent's contribution protocol 1.4 keeps for one claim: the scope it asserts and the
 scope its studies observed, its outcome, its assertion (relation, value and uncertainty), the studies behind it, its
 provenance and the assessments decided for them. `GET /api/runs/{key}/claim-envelopes` lists every claim of a finished

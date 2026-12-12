@@ -550,7 +550,7 @@ def schemas():
             'studies':arr(O),'studies_not_sent':arr(O),'unattached':arr(O),
             'counts':obj({'claims':I,'with_envelope':I,'with_issues':I,'values':I,'values_without_span':I}),
             'built':obj({'builder_sha256':S,'current_builder_sha256':S,'older_builder':B,'decisions_since':arr(S),
-                         'latest_edition':I},
+                         'latest_edition':I,'export':obj({'claims':O,'error':S},[])},
                         ['builder_sha256','current_builder_sha256','older_builder','decisions_since','latest_edition']),
             'rebuild':obj({'outcome':{'enum':['new_edition','stored','unchanged']},'reasons':arr(S)},['outcome','reasons'])},
             ['key','protocol','edition','last_entry','claims','studies','studies_not_sent','unattached','counts','built']),

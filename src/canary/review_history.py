@@ -429,11 +429,12 @@ def _stored_envelopes(db: sqlite3.Connection, entries: list[Record], latest: int
                               'latest_edition': latest})
 
 
-def served_envelopes(found: Record) -> Record:
+def served_envelopes(found: Record, contribution: bytes) -> Record:
     """A stored envelope set as served, naming its own SHA-256 beside its edition's, and how it stands."""
+    from .contribution_envelopes import preview
     value = json.loads(found['body'])
     value['edition'] = dict(value['edition'], envelopes_sha256=found['sha256'])
-    value['built'] = found['built']
+    value['built'] = dict(found['built'], export=preview(contribution, value))
     return value
 
 
@@ -460,6 +461,11 @@ def envelope_snapshot(workspace: str | Path, *, store: Path | None = None,
                     edition = _edition(db, bundle_id, checksum, None)
                     editions = contribution_editions.stored(db, [-1])
                     current = _stored_envelopes(db, edition['entries'], editions[-1]['number'] if editions else 1)
+                    if current:
+                        source = editions[-1]
+                        if source['number'] != current['number']:
+                            source = contribution_editions.stored(db, [current['number']])[0]
+                        current = served_envelopes(current, source['body'])
                     return edition, editions, seen, current
                 finally:
                     db.rollback()
@@ -504,7 +510,7 @@ def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry:
                        if k not in ('edition', 'last_entry'))
             if same:
                 contribution_editions.checked(db, latest['number'], head, made_by)
-                return dict(served_envelopes(dict(held, built=dict(fresh, latest_edition=latest['number']))),
+                return dict(served_envelopes(dict(held, built=dict(fresh, latest_edition=latest['number'])), latest['body']),
                             rebuild={'outcome': 'unchanged', 'reasons': []})
             if built_by != made_by['builder_sha256']:
                 reasons.append('envelope builder changed')
@@ -519,7 +525,8 @@ def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry:
         value = dict(found, edition={'number': target['number'], 'sha256': target['sha256']}, last_entry=head)
         body = contribution_editions.envelope_bytes(value)
         sha = contribution_editions.keep_envelopes(db, target['number'], head, made_by, body)
-        return dict(served_envelopes({'body': body, 'sha256': sha, 'built': dict(fresh, latest_edition=target['number'])}),
+        return dict(served_envelopes({'body': body, 'sha256': sha, 'built': dict(fresh, latest_edition=target['number'])},
+                                     latest['body']),
                     rebuild={'outcome': 'new_edition' if reasons else 'stored', 'reasons': reasons})
 
 
