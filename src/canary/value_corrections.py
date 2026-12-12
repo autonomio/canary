@@ -208,8 +208,8 @@ def held_passages(payload: dict, workspace=None) -> dict[str, dict]:
     return found
 
 
-def _issues(payload: dict, record: str, identifier: str, held: dict[str, dict]) -> list[tuple]:
-    from .study_table import issues, result_issues
+def _issues(payload: dict, record: str, identifier: str, held: dict[str, dict]) -> set[str]:
+    from .study_table import STATED_POPULATIONS, issues, result_issues
     studies = _session(payload.get('studies', []))
     passages = {pid: {'reference_id': row.get('reference_id')} for pid, row in held.items()}
     if record == 'result':
@@ -219,7 +219,16 @@ def _issues(payload: dict, record: str, identifier: str, held: dict[str, dict]) 
         references = {r.get('reference_id'): {} for s in studies for r in s.get('reports', []) if isinstance(r, dict)}
         found = [i for i in issues(studies, references=references, passages=passages, reviews=[], plan=None)
                  if i.get('study_id') == identifier or identifier in i.get('study_ids', [])]
-    return sorted(repr(sorted(i.items())) for i in found)
+    keys = set()
+    for issue in found:
+        if issue['kind'] == 'shared_population_unstated':
+            pair = {k: v for k, v in issue.items() if k != 'analysis_populations'}
+            for side, populations in issue['analysis_populations'].items():
+                if any(p not in STATED_POPULATIONS for p in populations):
+                    keys.add(repr(sorted(dict(pair, unstated_side=side).items())))
+        else:
+            keys.add(repr(sorted(issue.items())))
+    return keys
 
 
 def linked_claims(payload: dict, record: str, identifier: str) -> list[str]:
@@ -336,7 +345,7 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
     if isinstance(old, dict) and 'verbatims' in old and isinstance(parent[key], dict):
         parent[key]['verbatims'] = [known[pid] for pid in parent[key].get('passage_ids', [])]
     added = sorted(issue for item in affected for issue in
-                   set(_issues(corrected, record, item, known)) - set(_issues(payload, record, item, known)))
+                   _issues(corrected, record, item, known) - _issues(payload, record, item, known))
     if added:
         raise ValueError('The corrected value fails a check the sent value passes: ' + '; '.join(added)[:400])
     linked = list(dict.fromkeys(c for item in affected for c in linked_claims(payload, record, item)))

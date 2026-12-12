@@ -368,3 +368,23 @@ def test_unreported_populations_do_not_identify_the_same_observation() -> None:
     assert 'paired' not in change
     assert updated['studies'][1] == second
     assert type(change['new']) is int
+
+
+def test_correct_each_unreported_population_without_changing_the_other_study() -> None:
+    from copy import deepcopy
+
+    data = shared_studies()
+    first, second = data['studies']
+    first['shared_with'][0]['outcomes'][0]['analysis_population'] = 'not_reported'
+    second['shared_with'] = [dict(deepcopy(first['shared_with'][0]), study_id='S1')]
+    path = '/shared_with/0/outcomes/0/analysis_population'
+    one = correction('value:study:S1' + path, 'per_protocol', revised())
+    partial, _ = value_corrections.apply(data, one, HELD)
+    assert partial['studies'][1] == second
+    conflict = correction('value:study:S2' + path, 'as_treated', [])
+    with pytest.raises(ValueError, match='shared_populations_differ'):
+        value_corrections.apply(partial, conflict, HELD)
+    two = correction('value:study:S2' + path, 'per_protocol', [])
+    updated, _ = value_corrections.apply(partial, two, HELD)
+    assert all(s['shared_with'][0]['outcomes'][0]['analysis_population'] == 'per_protocol'
+               for s in updated['studies'])
