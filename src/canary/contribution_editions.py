@@ -9,7 +9,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import value_corrections
+from . import contribution_privacy, value_corrections
 
 TABLE = 'contribution_editions'
 ENVELOPES = 'envelope_sets'
@@ -457,6 +457,7 @@ def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
     found = rows[0]['body']
     if len(found) > bundle_connectors.CONTRIBUTION_LIMIT_BYTES:
         raise bundle_connectors.ContributionTooLarge(len(found))
+    contribution_privacy.check(_expanded(found))
     return found
 
 

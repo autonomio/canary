@@ -249,9 +249,9 @@ def test_multipart_requests_share_one_verified_build_per_revision(contract_api, 
     builds = []
     compact = bundle_connectors.compact
 
-    def counted_compact(value):
+    def counted_compact(value, expanded=None):
         builds.append(value['id'])
-        return compact(value)
+        return compact(value, expanded)
 
     monkeypatch.setattr(bundle_connectors, 'compact', counted_compact)
     numbers = range(1, export_parts.count(len(expected), limit) + 1)

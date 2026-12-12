@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import shutil
 
-from . import bundle_encoding
+from . import bundle_encoding, contribution_privacy
 
 NAME = 'resolvent.json'
 CHECKSUM = '.resolvent.sha256'
@@ -74,6 +74,10 @@ def _manifest(workspace, result):
     delivery = compact(result, decoded)
     value['contribution'] = contribution(
         delivery, size=value['artifacts'][0]['bytes'] if delivery is result else None)
+    try:
+        contribution_privacy.check(decoded)
+    except ValueError as error:
+        value['contribution']['delivery_error'] = str(error)
     return value
 
 
@@ -171,6 +175,7 @@ def _retain(workspace):
         raise ValueError('Corrections remain pending; frozen sources must remain available')
     inventory = _sealed_inventory(workspace)
     parsed = runs.parse_bundle(workspace)
+    parsed.pop('bundle', None)
     summary = dashboard.research_summary({'bundle': str(workspace)})
     kept = (json.dumps(evaluation_results.inputs(workspace), ensure_ascii=False) + '\n').encode()
     run = json.loads((workspace / 'run.json').read_text())
