@@ -212,3 +212,30 @@ def test_an_assessment_cannot_borrow_a_study_from_another_claim() -> None:
     envelope['assessments'] = [{'study_id': 'pmid:2'}]
     with pytest.raises(ValueError, match='outside its design'):
         prepare(edition(), rows)
+
+
+@pytest.mark.parametrize('name', ['Eradication rate', 'eradication RATE', '  eradication   rate  ', 'Earlier name'])
+def test_shared_counts_follow_the_protocol_outcome_across_spellings(name: str) -> None:
+    from test_claim_envelopes import bound, built, claim, result, study
+
+    link = {'study_id': 'S2', 'shares': 'participants', 'outcomes': [
+        {'outcome': ' eradication  RATE ', 'analysis_population': 'per_protocol', 'shared': 10, 'size': 100, 'other_size': 100}]}
+    planned = {'id': 'O1', 'protocol_version': 'v1', 'name': 'Eradication rate'}
+    graph = {'protocol_outcomes': [planned], 'claims': [claim(study_result_ids=['R1', 'R2'])],
+             'study_results': [result(), result('R2', 'S2')],
+             'studies': [study(shared_with=[link]),
+                         study('S2', reports=[{'kind': 'primary', 'identifiers': {'doi': '10.1000/b'}}])]}
+    doc = edition()
+    doc['method_metadata']['id_map']['evidence']['E1'] = 'e1'
+    doc['sources'][0]['locator'] = json.dumps({'reference_id': 'W1'})
+
+    def grade() -> str:
+        rows, studies = built(graph)
+        mapped, _ = prepare(doc, {'claims': rows, 'studies': studies})
+        return mapped['claims'][0]['uncertainty']
+
+    assert grade() == 'low'
+    later = result('R3', 'S2', time_point=bound('12 weeks'))
+    later['outcome']['name'] = name
+    graph['study_results'].append(later)
+    assert grade() == 'medium'

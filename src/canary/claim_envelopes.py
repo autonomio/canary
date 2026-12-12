@@ -382,23 +382,36 @@ def _analysis_population(entry: Record) -> str | Record:
     return unstated('unknown', 'The study names no specific analysis population.')
 
 
-def _shared_time_points(protocol: list[Record], results: list[Record]) -> dict[str, str]:
-    """A shared count names only its outcome. Use a time only when that name identifies one follow-up."""
+def _shared_outcomes(protocol: list[Record], results: list[Record]) -> dict[str, Record]:
+    """Match the protocol's spelling and use a time only if every recorded follow-up agrees."""
+    defined = {(o['id'], o.get('protocol_version')): o for o in _rows(protocol) if o.get('id')}
+    names: dict[str, str] = {}
     times: dict[str, set[str]] = {}
-    for outcome in _rows(protocol):
-        if (name := _text(outcome.get('name'))) and (time := _text(outcome.get('time_point'))):
-            times.setdefault(name, set()).add(time)
+
+    def remember(name: str | None, time: str | None) -> None:
+        if name:
+            key = study_table._outcome_name(name)
+            names.setdefault(key, name)
+            if time:
+                times.setdefault(key, set()).add(time)
+
+    for planned in _rows(protocol):
+        remember(_text(planned.get('name')), _text(planned.get('time_point')))
     for result in results:
         link = result.get('outcome')
+        if not isinstance(link, dict):
+            continue
+        planned = defined.get((link.get('id'), link.get('protocol_version'))) or {}
         recorded = result.get('outcome_result')
-        name = _text(link.get('name')) if isinstance(link, dict) else None
         point = recorded.get('time_point') if isinstance(recorded, dict) else None
-        if name and isinstance(point, dict) and (time := _text(point.get('value'))):
-            times.setdefault(name, set()).add(time)
-    return {name: next(iter(recorded)) for name, recorded in times.items() if len(recorded) == 1}
+        remember(_text(planned.get('name')) or _text(link.get('name')),
+                 _text(point.get('value')) if isinstance(point, dict) else None)
+    return {key: {'name': name, 'time_point': next(iter(times[key])) if len(times.get(key, ())) == 1 else
+                  unstated('unknown', 'No single time point for the shared outcome.')}
+            for key, name in names.items()}
 
 
-def study_record(study: Record, keys: dict[str, str], values: Values, times: dict[str, str]) -> Record:
+def study_record(study: Record, keys: dict[str, str], values: Values, outcomes_by_name: dict[str, Record]) -> Record:
     """A study as a 1.4 study record: its key, every identifier it has, its design and what it shares."""
     main = next((r for r in _rows(study.get('reports')) if r.get('kind') == 'primary'), None)
     reports = [dict(main=r is main, **_report_keys(r), source_ids=[r['reference_id']]) if _text(r.get('reference_id'))
@@ -416,8 +429,8 @@ def study_record(study: Record, keys: dict[str, str], values: Values, times: dic
     sharing = []
     for link in _rows(study.get('shared_with')):
         other = keys.get(link.get('study_id'))
-        outcomes = [{'outcome': {'name': o['outcome'], 'time_point': times.get(o['outcome']) or
-                                 unstated('unknown', 'No single time point for the shared outcome.')},
+        outcomes = [{'outcome': outcomes_by_name.get(study_table._outcome_name(o['outcome']), {
+                         'name': o['outcome'], 'time_point': unstated('unknown', 'No single time point for the shared outcome.')}),
                      'analysis_population': _analysis_population(o),
                      **{n: value if (value := study_table.whole_count(o.get(n))) is not None else unstated('unknown', 'Not recorded.')
                         for n in study_table.SHARED_COUNTS}}
@@ -820,7 +833,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 keys[identifier] = key
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
             unsent[identifier] = {'study_id': identifier, 'key': None, 'errors': [f'{type(error).__name__}: {str(error)[:200]}']}
-    times = _shared_time_points(graph.get('protocol_outcomes') or [], list(results.values()))
+    shared_outcomes = _shared_outcomes(graph.get('protocol_outcomes') or [], list(results.values()))
     outcomes: dict[str, set[str]] = {}
     for result in results.values():
         result_outcome = result.get('outcome')
@@ -838,7 +851,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                         raise ValueError('A known overlap has no outcome to attach its unknown counts to.')
                     link = dict(link, outcomes=[{'outcome': name} for name in sorted(names)])
                 links.append(link)
-            record = study_record(dict(study, shared_with=links), keys, values, times)
+            record = study_record(dict(study, shared_with=links), keys, values, shared_outcomes)
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
             unsent[identifier] = {'study_id': identifier, 'key': keys[identifier],
                                   'errors': [f'{type(error).__name__}: {str(error)[:200]}']}

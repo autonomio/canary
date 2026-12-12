@@ -275,9 +275,9 @@ def test_every_exported_study_value_has_a_working_correction():
     def sent(payload):
         study = contribution_editions._exported(payload['studies'][0])
         results = contribution_editions._exported(payload['study_results'])
-        times = claim_envelopes._shared_time_points([], results)
+        outcomes = claim_envelopes._shared_outcomes([], results)
         keys = {'S1': claim_envelopes.study_key(study), 'S2': 'pmid:456'}
-        return claim_envelopes.study_record(study, keys, claim_envelopes.Values(True), times)
+        return claim_envelopes.study_record(study, keys, claim_envelopes.Values(True), outcomes)
 
     def leaves(node, prefix=''):
         if isinstance(node, (list, dict)) and node:
