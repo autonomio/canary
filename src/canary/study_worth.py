@@ -153,7 +153,7 @@ def _pair(ids: tuple, reports: dict | None, stated: bool) -> dict:
     chosen = (0, None, None) if independent else (None, None, None)
     correlation = NONE if independent else UNKNOWN
     if counts:
-        def squared(entry):
+        def squared(entry: tuple) -> Fraction:
             value, root = _correlation(*entry)
             return value * value / root
         chosen = max(sorted(counts, key=repr), key=squared)

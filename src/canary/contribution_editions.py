@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any
+from typing import Any, Iterator
 
 from . import contribution_privacy, value_corrections
 
@@ -439,7 +439,7 @@ def carry(workspace: Path, db: sqlite3.Connection, head: str, provenance: Record
     return _next(workspace, db, [], head, provenance)
 
 
-def _downloads(rows: list[Record]):
+def _downloads(rows: list[Record]) -> Iterator[Record]:
     """Repack legacy editions in order so each download names the previous download."""
     from . import bundle_connectors, export_parts
     previous = None
