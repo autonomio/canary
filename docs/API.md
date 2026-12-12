@@ -252,7 +252,15 @@ The dashboard and API show which contribution IDs each envelope would use under 
 `built.export.claims` maps each Canary claim to its contribution ID and provenance. Evidence items
 share their group's ID. A paper maps to all the passages cited from it, including in study reports.
 If a reference has no counterpart, preparation stops and `built.export.error` names it.
+For claims with a study design, `worth` shows how much independent evidence remains after overlap.
+It gives each pair’s counts and the exact threshold decision. A claim with low uncertainty goes to medium
+if its studies are unknown or worth less than 1.8. The dashboard shows the grade proposed for 1.4
+beside the claim. If a shared outcome has no unambiguous follow-up time, Resolvent counts the two studies as fully overlapping.
 The original IDs remain in the stored envelopes. The download still uses the current protocol.
+
+Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/26810bf/scripts/worth.py).
+The copy in `study_worth.py` and the 1.4 definitions in `resolvent_envelope_1_4.json` come from that revision.
+Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
 A claim envelope is the record Resolvent's contribution protocol 1.4 keeps for one claim: the scope it asserts and the
 scope its studies observed, its outcome, its assertion (relation, value and uncertainty), the studies behind it, its

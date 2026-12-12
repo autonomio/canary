@@ -566,7 +566,12 @@ def test_the_dashboard_shows_each_claims_envelope_its_tied_values_and_its_issues
     found = {'protocol': '1.4', 'edition': {'number': 2, 'sha256': 'ab' * 32}, 'claims': rows, 'studies': studies,
              'counts': {'claims': 3, 'with_envelope': 2, 'with_issues': 1, 'values': 6, 'values_without_span': 2}}
     run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(found) + r''';
+S.envelopes.k.built={export:{claims:{C1:{id:'c1',provenance:{evidence_ids:['e1'],source_ids:['s1']},
+  uncertainty:'medium',original_uncertainty:'low',worth:{studies:[{}],decimal:'1.0000',at_least_1_8:false}}}}};
 const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2'), gone=claimEnvelopeHtml('C3');
+assert.match(one,/c1 · e1 · s1/);
+assert.match(one,/1 study · worth 1.0000 after overlap/);
+assert.match(one,/Uncertainty rises from low to medium/);
 assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim · 1 read from text and checked against the result<\/summary>/);
 assert.match(one,/Time: 6 weeks<br>Quantities: duration · 6 <span class="muted">\(not tied to the claim’s words\)<\/span> weeks/);
 assert.match(one,/\(RR <mark>1\.22<\/mark>, 95% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
@@ -795,10 +800,10 @@ def test_claims_sharing_an_id_are_told_apart_and_take_no_decision_by_that_id():
 
 def test_a_study_record_that_cannot_be_built_is_listed_and_the_other_claims_are_kept(monkeypatch):
     real = envelopes.study_record
-    def broken(study, keys, values):
+    def broken(study, keys, values, times):
         if study['id'] == 'S1':
             raise KeyError('outcome')
-        return real(study, keys, values)
+        return real(study, keys, values, times)
     monkeypatch.setattr(envelopes, 'study_record', broken)
     graph = {'protocol_outcomes': [], 'claims': [claim(), claim(id='C2', study_result_ids=['R2'])],
              'study_results': [result(), result('R2', study='S2')],
@@ -1161,3 +1166,24 @@ def test_the_editions_list_reports_a_refused_envelope_set_and_lists_the_rest():
     assert first['envelopes_sha256'] is None and 'names another edition' in first['envelopes_refused']
     assert second['envelopes_sha256'] == kept and 'envelopes_refused' not in second
     assert 'names another edition' in contribution_editions.summary(first)['envelopes_refused']
+
+
+def test_shared_counts_identify_the_population_and_only_an_unambiguous_time():
+    outcomes = [dict(outcome='Eradication', shared=10, size=100, other_size=100, analysis_population=population)
+                for population in ('intention_to_treat', 'per_protocol', 'as_treated', 'not_reported')]
+    source = study(shared_with=[{'study_id': 'S2', 'shares': 'participants', 'outcomes': outcomes}])
+    graph = {'claims': [claim(), claim(id='C2', study_result_ids=['R2'])],
+             'study_results': [result(), result('R2', study='S2')],
+             'studies': [source, study('S2', reports=[{'kind': 'primary', 'identifiers': {'doi': '10.1000/b'}}])],
+             'protocol_outcomes': [{'name': 'Eradication', 'time_point': '6 weeks'}]}
+    _, studies = built(graph)
+    counts = studies[0]['sharing'][0]['outcomes']
+    assert [o['analysis_population'] for o in counts] == ['intention_to_treat', 'per_protocol',
+                                                          {'other': 'as treated'}, {'state': 'unreported'}]
+    assert counts[0]['outcome']['time_point'] == '6 weeks'
+    graph['protocol_outcomes'][0]['time_point'] = None
+    _, studies = built(graph)
+    assert studies[0]['sharing'][0]['outcomes'][0]['outcome']['time_point'] == '6 weeks'
+    graph['protocol_outcomes'].append({'name': 'Eradication', 'time_point': '12 weeks'})
+    _, studies = built(graph)
+    assert studies[0]['sharing'][0]['outcomes'][0]['outcome']['time_point']['state'] == 'unknown'

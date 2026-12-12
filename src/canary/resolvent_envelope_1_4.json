@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Resolvent contribution protocol 1.4: claim envelope and study record",
-  "description": "Copied from autonomio/resolvent docs/schemas/submission.schema.json at 5bfa7b0 (#92); only the envelope, the study record and the definitions they use.",
+  "description": "Copied from autonomio/resolvent docs/schemas/submission.schema.json at 26810bf (#97); only the envelope, the study record and the definitions they use.",
   "$defs": {
     "assertion": {
       "type": "object",
@@ -293,10 +293,14 @@
               "if": {
                 "properties": {
                   "groups": {
-                    "contains": {
-                      "required": [
-                        "proportion"
-                      ]
+                    "not": {
+                      "items": {
+                        "not": {
+                          "required": [
+                            "proportion"
+                          ]
+                        }
+                      }
                     }
                   }
                 }
@@ -528,6 +532,9 @@
               "minLength": 1
             },
             {
+              "$ref": "#/$defs/time_point"
+            },
+            {
               "$ref": "#/$defs/unstated"
             }
           ]
@@ -558,6 +565,9 @@
             {
               "type": "string",
               "minLength": 1
+            },
+            {
+              "$ref": "#/$defs/time_point"
             },
             {
               "$ref": "#/$defs/unstated"
@@ -787,7 +797,8 @@
         "end",
         "text"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "The span of the statement that writes a number: its start and end, counted in code points, and its text. The text writes the decimal: the same sign, digits and decimal point, allowing thousands separators, a minus sign written as − and a leading +; or it writes the number with a power of ten (a mantissa, which may carry a sign, then ×, x or ·, then 10 with an exponent after ^ or in superscript, or the e form such as 5e9) whose value is exactly the decimal."
     },
     "statistical_uncertainty": {
       "oneOf": [
@@ -893,6 +904,83 @@
             "kind",
             "low",
             "high"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A range from the smallest to the largest value the study reports.",
+          "properties": {
+            "kind": {
+              "const": "range"
+            },
+            "minimum": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/number"
+                },
+                {
+                  "$ref": "#/$defs/unstated"
+                }
+              ]
+            },
+            "maximum": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/number"
+                },
+                {
+                  "$ref": "#/$defs/unstated"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "minimum",
+            "maximum"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A precision the study names that is none of the typed kinds, such as a coefficient of variation, kept exactly as reported and never calculated with.",
+          "properties": {
+            "kind": {
+              "const": "other"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A precision whose kind the study does not state, such as \"± 2.1\" with no label. Its value is kept and it is never treated as a standard deviation.",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/unstated"
+            },
+            "number": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/number"
+                },
+                {
+                  "$ref": "#/$defs/unstated"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "number"
           ],
           "additionalProperties": false
         }
@@ -1184,13 +1272,17 @@
                           "$ref": "#/$defs/unstated"
                         }
                       ]
+                    },
+                    "analysis_population": {
+                      "$ref": "#/$defs/analysis_population"
                     }
                   },
                   "required": [
                     "outcome",
                     "shared",
                     "size",
-                    "other_size"
+                    "other_size",
+                    "analysis_population"
                   ],
                   "additionalProperties": false
                 },
@@ -1395,7 +1487,8 @@
           "enum": [
             "dose",
             "duration",
-            "age"
+            "age",
+            "sample_size"
           ]
         },
         "subject": {
@@ -1446,6 +1539,9 @@
               "$ref": "#/$defs/unstated"
             }
           ]
+        },
+        "analysis_population": {
+          "$ref": "#/$defs/analysis_population"
         }
       },
       "required": [
@@ -1484,7 +1580,139 @@
             ]
           }
         }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "sample_size"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "decimal": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      }
+                    }
+                  },
+                  {
+                    "$ref": "#/$defs/unstated"
+                  }
+                ]
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "analysis_population"
+              ]
+            }
+          }
+        }
       ]
+    },
+    "analysis_population": {
+      "description": "The analysis population a count belongs to: intention to treat, per protocol, another the study names (its name as the study gives it), or unreported.",
+      "anyOf": [
+        {
+          "enum": [
+            "intention_to_treat",
+            "per_protocol"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "other": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "other"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/unstated"
+        }
+      ]
+    },
+    "time_point": {
+      "description": "When an outcome was measured, typed: a value, its unit, and the start it is counted from (randomization, the start or end of treatment, or another the study names). Each part may be unknown, unreported or not applicable. A time point the study gives in words only stays text.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "enum": [
+                "day",
+                "week",
+                "month",
+                "year"
+              ]
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        },
+        "from": {
+          "anyOf": [
+            {
+              "enum": [
+                "randomization",
+                "start_of_treatment",
+                "end_of_treatment"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "other": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "other"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "$ref": "#/$defs/unstated"
+            }
+          ]
+        }
+      },
+      "required": [
+        "value",
+        "unit",
+        "from"
+      ],
+      "additionalProperties": false
     }
   }
 }

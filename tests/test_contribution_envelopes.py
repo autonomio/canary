@@ -21,7 +21,7 @@ def stored():
 
 def test_mapping_uses_the_edition_and_leaves_the_stored_ids_alone():
     original, envelopes = edition(), stored()
-    mapped = prepare(original, envelopes)
+    mapped, _ = prepare(original, envelopes)
     expected = {'evidence_ids': ['e1'], 'source_ids': ['s1', 's2']}
     assert mapped['claims'][0]['envelope']['provenance'] == expected
     assert mapped['studies'][0]['identifiers']['reports'][0]['source_ids'] == expected['source_ids']
@@ -44,3 +44,52 @@ def test_unresolved_references_stop_preparation_and_name_the_missing_id(missing)
     with pytest.raises(ValueError, match=missing):
         prepare(doc, rows)
     assert missing in preview(json.dumps(doc).encode(), rows)['error']
+
+
+def overlap(shared, size=100):
+    rows = stored()
+    rows['studies'].append({'id': 'pmid:2', 'identifiers': {'reports': []}})
+    outcome = {'name': 'Eradication', 'time_point': '6 weeks'}
+    rows['claims'][0]['envelope'].update(design={'study_ids': ['pmid:1', 'pmid:2']}, outcome=outcome)
+    rows['studies'][0]['sharing'] = [{'study_id': 'pmid:2', 'shares': 'participants', 'outcomes': [
+        {'outcome': outcome, 'shared': shared, 'size': size, 'other_size': size, 'analysis_population': 'per_protocol'}]}]
+    return rows
+
+
+@pytest.mark.parametrize('shared,size,grade', [(10, 100, 'low'), (12, 100, 'medium'), (1, 9, 'low'),
+                                                (100001, 900000, 'medium'), (0, 100, 'low')])
+def test_low_requires_the_exact_worth_floor(shared, size, grade):
+    doc = edition()
+    mapped, reports = prepare(doc, overlap(shared, size))
+    assert mapped['claims'][0]['uncertainty'] == grade
+    assert reports['c1']['at_least_1_8'] == (grade == 'low')
+    assert doc['claims'][0]['uncertainty'] == 'low'
+
+
+def test_worth_uses_the_envelopes_studies_outcome_and_population():
+    rows = overlap(40)
+    counts = rows['studies'][0]['sharing'][0]['outcomes']
+    counts.append(dict(counts[0], shared=10, analysis_population='intention_to_treat'))
+    def check(grade, number):
+        item = preview(json.dumps(edition()).encode(), rows)['claims']['C1']
+        assert (item['uncertainty'], item['worth']['decimal']) == (grade, number)
+    check('low', '1.8182')
+    envelope = rows['claims'][0]['envelope']
+    envelope['outcome'] = dict(envelope['outcome'], time_point='1 year')
+    check('medium', '1.0000')
+    envelope['design'] = {'study_ids': ['pmid:1']}
+    check('medium', '1.0000')
+    envelope['design'] = {'state': 'unknown'}
+    check('medium', '0.0000')
+    del envelope['design']
+    assert prepare(edition(), rows)[0]['claims'][0]['uncertainty'] == 'low'
+
+
+def test_worth_never_promotes_a_claim_or_counts_a_link_twice():
+    doc, rows = edition(), overlap(10)
+    doc['claims'][0]['uncertainty'] = 'high'
+    link = rows['studies'][0]['sharing'][0]
+    rows['studies'][1]['sharing'] = [dict(link, study_id='pmid:1')]
+    mapped, reports = prepare(doc, rows)
+    assert mapped['claims'][0]['uncertainty'] == 'high'
+    assert reports['c1']['decimal'] == '1.8182'
