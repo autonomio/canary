@@ -577,6 +577,16 @@ def test_correcting_the_population_rebuilds_the_edition_and_marks_the_study(tmp_
     assert row['analysis_population'] == 'per_protocol'
     assert row['corrected_fields']['analysis_population']['old'] == 'intention_to_treat'
 
+    decision = correction('', revised(), 'value:study:S1/shared_with/0/shares')
+    decision['correction']['value'] = 'datasets'
+    record(tmp_path, decision, 'r2')
+    _, corrected = contribution_editions._research(document(contribution_editions.body(tmp_path, 3)))
+    link = corrected['studies'][0]['shared_with'][0]
+    assert link['shares'] == 'datasets'
+    assert link['outcomes'][0]['analysis_population'] == 'per_protocol'
+    shown = contribution_editions.annotate(research, tmp_path)
+    assert shown['studies'][0]['shared_with'][0]['corrected_fields']['shares']['old'] == 'participants'
+
 
 def test_dashboard_corrects_shared_counts_with_their_claims_and_citing_summary(tmp_path):
     from test_coverage_evidence_ui import run_dashboard
@@ -604,4 +614,10 @@ answers.field='shared';answers.shared='0';
 assert.equal(decide().correction.value,0);
 answers.shared='';
 assert.equal(decide().correction.value,null);
+const sharedLink=sharedCorrection(graph,{dataset:{study:'S1',link:'0'}});
+assert.match(sharedFormHtml(sharedLink),/What the studies share/);
+answers.field='shares';answers.shares='datasets';
+const change=sharedDecision(sharedLink,{get:k=>answers[k],getAll:()=>[graph.claims[0].text,'Two.']});
+assert.equal(change.subject_id,'value:study:S1/shared_with/0/shares');
+assert.equal(change.correction.value,'datasets');
 """)

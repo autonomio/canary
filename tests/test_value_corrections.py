@@ -258,3 +258,72 @@ def test_every_extracted_study_and_result_value_has_a_correction_path():
           'larger_value_favours')
     paths('result', 'outcome_result/groups/0/', outcome['groups']['items']['properties'], 'group_id')
     paths('result', 'outcome_result/precision/', outcome['precision']['anyOf'][0]['properties'])
+
+
+def test_every_exported_study_value_has_a_working_correction():
+    from canary import claim_envelopes, contribution_editions
+
+    data = shared_studies()
+    first = data['studies'][0]
+    first['characteristics'].update(design=field('Trial'), population=field('Adults'),
+                                    sample_size=field('40'), funding=field('University'))
+    first['registrations'] = [{'registry': 'nct', 'registry_name': None, 'number': 'NCT01234567',
+                               'passage_ids': ['R1-p1']}]
+    first['reports'][0]['identifiers'] = {'doi': '10.1000/example', 'openalex': 'W123', 'pmid': '123'}
+    data['study_results'][0]['outcome'] = {'name': 'Strength'}
+
+    def sent(payload):
+        study = contribution_editions._exported(payload['studies'][0])
+        results = contribution_editions._exported(payload['study_results'])
+        times = claim_envelopes._shared_time_points([], results)
+        keys = {'S1': claim_envelopes.study_key(study), 'S2': 'pmid:456'}
+        return claim_envelopes.study_record(study, keys, claim_envelopes.Values(True), times)
+
+    def leaves(node, prefix=''):
+        if isinstance(node, (list, dict)) and node:
+            for key, value in (enumerate(node) if isinstance(node, list) else node.items()):
+                yield from leaves(value, f'{prefix}/{key}')
+        else:
+            yield prefix, node
+
+    identifiers = {'/sharing/0/study_id', '/sharing/0/outcomes/0/outcome/name',
+                   '/identifiers/reports/0/main', '/identifiers/reports/0/source_ids/0',
+                   '/identifiers/reports/0/doi', '/identifiers/reports/0/openalex', '/identifiers/reports/0/pmid'}
+    before = dict(leaves(sent(data)))
+    covered = set()
+    shared = 'study:S1/shared_with/0/outcomes/0/'
+    for path, value in [
+        ('study:S1/registrations/0/number', 'NCT07654321'),
+        ('study:S1/characteristics/design', field('Cohort')),
+        ('study:S1/characteristics/population', field('Older adults')),
+        ('study:S1/characteristics/sample_size', field('41')),
+        ('study:S1/characteristics/funding', field('Foundation')),
+        ('study:S1/shared_with/0/shares', 'datasets'),
+        ('result:SR1/outcome_result/time_point', field('48 hours')),
+        (shared + 'analysis_population', 'per_protocol'),
+        (shared + 'shared', 3), (shared + 'size', 41), (shared + 'other_size', 42),
+    ]:
+        updated, _ = value_corrections.apply(data, correction('value:' + path, value, revised()), HELD)
+        after = dict(leaves(sent(updated)))
+        if path.endswith('/shares'):
+            assert after['/sharing/0/shares'] == 'data'
+        assert after.keys() == before.keys(), path
+        changed = {key for key in before if after[key] != before[key]}
+        assert changed, path
+        covered.update(changed)
+    assert before.keys() - identifiers == covered
+
+
+def test_correcting_what_studies_share_checks_the_link_and_evidence():
+    data = shared_studies()
+    name = 'value:study:S1/shared_with/0/shares'
+    decision = correction(name, 'datasets', revised())
+    for bad, error in [(dict(decision, evidence=[]), 'cite a passage'),
+                       (correction(name, 'unknown', revised()), 'shape'),
+                       (correction(name, 'datasets', []), 'missing C1')]:
+        with pytest.raises(ValueError, match=error):
+            value_corrections.apply(data, bad, HELD)
+    links = data['studies'][0]['shared_with']
+    links.append(dict(links[0], shares='datasets'))
+    with pytest.raises(ValueError, match='duplicate_shared_link'):
+        value_corrections.apply(data, decision, HELD)

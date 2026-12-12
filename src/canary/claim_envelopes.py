@@ -423,7 +423,11 @@ def study_record(study: Record, keys: dict[str, str], values: Values, times: dic
                         for n in ('shared', 'size', 'other_size')}}
                     for o in _rows(link.get('outcomes')) if _text(o.get('outcome'))]
         if other and outcomes:
-            shares = link.get('shares') if link.get('shares') in ('participants', 'data') else unstated('unknown')
+            shares = link.get('shares')
+            if shares == 'datasets':
+                shares = 'data'
+            elif shares not in ('participants', 'data'):
+                shares = unstated('unknown')
             sharing.append({'study_id': other, 'shares': shares, 'outcomes': outcomes})
     if sharing:
         record['sharing'] = sharing

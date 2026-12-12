@@ -94,6 +94,8 @@ def _kind(record: str, path: str) -> str | None:
     for kind, table in (('value', _VALUES), ('count', _COUNTS), ('registration', _REGISTRATIONS)):
         if any(re.fullmatch(pattern, path) for pattern in table.get(record, [])):
             return kind
+    if record == 'study' and re.fullmatch(rf'shared_with/{_INDEX}/shares', path):
+        return 'shares'
     if record == 'study' and re.fullmatch(rf'shared_with/{_INDEX}/outcomes/{_INDEX}/analysis_population', path):
         return 'population'
     if record == 'result' and path == 'outcome_result/precision/kind':
@@ -104,10 +106,12 @@ def _kind(record: str, path: str) -> str | None:
 def _field_schema(record: str, kind: str, path: str) -> dict:
     """The shape the extraction gives this field; a result value may also be a cited text saved before calculations."""
     from .coverage_protocol import _precision_schema, _state_schema, _value_schema
-    from .study_table import ANALYSIS_POPULATIONS, PRECISION_KINDS, REGISTRIES
+    from .study_table import ANALYSIS_POPULATIONS, PRECISION_KINDS, REGISTRIES, SUBJECTS
     field = obj({'text': {'type': 'string'}, 'passage_ids': arr({'type': 'string'})})
     if kind == 'count':
         return {'anyOf': [{'type': 'integer', 'minimum': 0}, {'type': 'null'}]}
+    if kind == 'shares':
+        return enum(*SUBJECTS[:-1])
     if kind == 'population':
         return enum(*ANALYSIS_POPULATIONS)
     if kind == 'precision_kind':
@@ -266,8 +270,8 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
     missing = [pid for pid in cited if pid not in known]
     if missing:
         raise ValueError('The corrected value cites passages the run does not hold: ' + ', '.join(missing))
-    if kind == 'population' and not decision.get('evidence'):
-        raise ValueError('An analysis population correction must cite a passage the run holds')
+    if kind in ('population', 'shares') and not decision.get('evidence'):
+        raise ValueError('A correction to shared studies must cite a passage the run holds')
     unheld = [str(pid) for pid in decision.get('evidence') or [] if not isinstance(pid, str) or pid not in known]
     if unheld:
         raise ValueError('A value correction\'s evidence names passages the run holds; it does not hold: ' + ', '.join(unheld))

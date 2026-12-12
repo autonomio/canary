@@ -195,7 +195,10 @@ affects the proposed 1.4 grade.
 
 For example, `value:study:S1/shared_with/0/outcomes/0/analysis_population` identifies the population
 behind the first set of shared counts. Use `intention_to_treat`, `per_protocol`, `as_treated`, `other`,
-`not_reported` or `not_applicable`. The decision must cite at least one passage the run holds.
+`not_reported` or `not_applicable`. To correct what the two studies share, use
+`value:study:S1/shared_with/0/shares` with `participants`, `specimens`, `experiments` or `datasets`.
+Both decisions must cite a passage the run holds. Protocol 1.4 calls shared datasets `data` and
+has no separate category for specimens or experiments.
 
 A value correction is a review decision that corrects one field the contribution sends: a study result's value,
 precision or group figure, or a study's characteristic, group, planned variable, subject count, registration or shared

@@ -4999,12 +4999,14 @@
 
   function sharedCorrection(g, button) {
     const {study,link,index}=button.dataset;
-    const row=g.studies.find(s=>s.id===study).shared_with[link].outcomes[index];
+    const relationship=g.studies.find(s=>s.id===study).shared_with[link];
+    const row=index==null ? relationship : relationship.outcomes[index];
     const results=new Set((g.study_results || []).filter(r=>r.study_id===study).map(r=>r.id));
     const claims=(g.claims || []).filter(c=>c.corrected?.outcome!=='withdrawn' && c.study_result_ids?.some(id=>results.has(id)));
     const ids=new Set(claims.map(c=>c.id));
     const summary=(g.executive_summary || []).flatMap((entry,i)=>entry.claim_ids?.some(id=>ids.has(id)) ? [{...entry,index:i+1}] : []);
-    return {row,claims,summary,prefix:`value:study:${study}/shared_with/${link}/outcomes/${index}/`};
+    const prefix=`value:study:${study}/shared_with/${link}/`;
+    return {row,claims,summary,prefix:index==null ? prefix : prefix+`outcomes/${index}/`};
   }
 
   function sharedFormHtml({row,claims,summary}) {
@@ -5014,9 +5016,12 @@
     const fields=Object.hasOwn(row,'analysis_population') ? SHARED_FIELDS : counts;
     const text=(label,value)=>`<label>${esc(label)}<textarea required name="wording">${esc(value)}</textarea></label>`;
     return `<form class="discussion-form shared-correction">
+      ${Object.hasOwn(row,'shares') ? `<input type="hidden" name="field" value="shares">
+      <label>What the studies share<select name="shares" required>${options({participants:'Participants',specimens:'Specimens',experiments:'Experiments',datasets:'Datasets'},row.shares)}</select></label>` : `
       <label>Field<select name="field" required><option value="">Choose a field</option>${options(fields)}</select></label>
       <label data-shared-field="analysis_population">Correct population<select name="analysis_population" required><option value="">Select a population</option>${options(SHARED_POPULATIONS,row.analysis_population)}</select></label>
       ${Object.entries(counts).map(([key,label])=>`<label data-shared-field="${key}">${label} (leave blank if unreported)<input name="${key}" type="number" min="0" step="1" value="${esc(row[key] ?? '')}"></label>`).join('')}
+      `}
       <label>Passage IDs, separated by commas<input name="passages" required value="${esc((row.passage_ids || []).join(', '))}"></label>
       <label>Reason for this correction<textarea name="reason" required></textarea></label>
       ${claims.length ? '<p>Check each affected statement. Edit the text if the correction changes it.</p>' : ''}
@@ -5029,7 +5034,7 @@
 
   function sharedDecision({claims,summary,prefix}, data) {
     const field=data.get('field'), words=data.getAll('wording');
-    const value=field==='analysis_population' ? data.get(field) : data.get(field) ? Number(data.get(field)) : null;
+    const value=['shares','analysis_population'].includes(field) ? data.get(field) : data.get(field) ? Number(data.get(field)) : null;
     const answer=(old,wording)=>old===wording ? {outcome:'unchanged',text:null} : {outcome:'revised',text:wording};
     return {subject:'Corrected value',subject_id:prefix+field,judgement:'Corrected',status:'accepted',
       reason:data.get('reason').trim(),evidence:data.get('passages').split(',').map(s=>s.trim()).filter(Boolean),
@@ -5060,7 +5065,7 @@
           }
         };
         fields.field.onchange();
-        fields.field.focus();
+        (fields.shares || fields.field).focus();
         form.onsubmit=async e=>{
           e.preventDefault();
           if (key!==S.selected) return;
@@ -5100,7 +5105,7 @@
       const groups=(st.groups || []).map(x=>`<p>${esc(x.id)}</p>${x.description || x.corrected_fields?.description ? cell(x.description,x.corrected_fields?.description) : ''}${x.sample_size || x.corrected_fields?.sample_size ? `<p class="hint">Sample size</p>${cell(x.sample_size,x.corrected_fields?.sample_size)}` : ''}`).join('') || '<span class="muted">None recorded</span>';
       const variables=(st.planned_variables || []).map(v=>`<p>${esc(v.name)}</p>${cell(v.value,v.corrected_fields?.value)}`).join('') || '<span class="muted">None planned</span>';
       const count=n=>Number.isInteger(n) ? esc(fmt(n)) : 'not reported';
-      const shared=(st.shared_with || []).map((x,link)=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}</div>${(x.outcomes || []).map((o,index)=>`<p>${esc(o.outcome)}${populationName(o.analysis_population) ? `, ${esc(populationName(o.analysis_population))}` : ''}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}${Object.keys(SHARED_FIELDS).map(k=>correctedHtml(o.corrected_fields?.[k])).join('')}<div class="source-actions">${sources(o.passage_ids)}<button type="button" class="btn small" data-correct-shared data-study="${esc(st.id)}" data-link="${link}" data-index="${index}">Correct population or counts</button></div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
+      const shared=(st.shared_with || []).map((x,link)=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}<button type="button" class="btn small" data-correct-shared data-study="${esc(st.id)}" data-link="${link}">Correct what the studies share</button></div>${correctedHtml(x.corrected_fields?.shares)}${(x.outcomes || []).map((o,index)=>`<p>${esc(o.outcome)}${populationName(o.analysis_population) ? `, ${esc(populationName(o.analysis_population))}` : ''}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}${Object.keys(SHARED_FIELDS).map(k=>correctedHtml(o.corrected_fields?.[k])).join('')}<div class="source-actions">${sources(o.passage_ids)}<button type="button" class="btn small" data-correct-shared data-study="${esc(st.id)}" data-link="${link}" data-index="${index}">Correct population or counts</button></div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
       const replaced=new Set((reading?.status_replaces || []).map(i=>JSON.stringify(i)));
       const flagged=issues.filter(i=>i.study_id===st.id && !replaced.has(JSON.stringify(i))), alerts=flagged.map(i=>`<p role="alert">${esc(studyIssueText(i))}</p>`).join('');
       const linked=(g.study_results || []).filter(x=>x.study_id===st.id), results=linked.map(x=>studyResultButton(x.id,'')).join(' ') || '<span class="muted">None recorded</span>';
