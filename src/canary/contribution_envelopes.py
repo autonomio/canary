@@ -1,26 +1,75 @@
 """Prepare a stored envelope set for the contribution that supplied its claims."""
-from copy import deepcopy
 import json
 import re
+from copy import deepcopy
 
-from .study_worth import worth, worth_report
+from .claim_envelopes import _validator
+from .study_worth import field_key, population_key, time_point, worth, worth_report
 
 
-def _grades(claims, studies, errors):
-    records = {study['id']: [study] for study in studies}
-    if len(records) != len(studies):
-        errors.append('Two studies have the same identifier. Check the study records.')
-        return {}
+def _study_errors(study: dict, ids: set[str]) -> list[str]:
+    identifier = study['id']
+    identifiers = study['identifiers']
+    reports = identifiers['reports']
+    groups = study.get('design', {}).get('groups')
+    if isinstance(groups, list) and len({group['name'] for group in groups}) != len(groups):
+        return [f'{identifier} repeats a group name.']
+    if sum(r['main'] for r in reports) > 1:
+        return [f'{identifier} has several main reports.']
+    seen = set()
+    errors = []
+    for link in study.get('sharing', []):
+        target = link['study_id']
+        if target == identifier or target not in ids:
+            errors.append(f'{identifier} has an invalid sharing link to {target}.')
+        for entry in link['outcomes']:
+            outcome = entry['outcome']
+            key = (target, field_key(link['shares']), outcome['name'], time_point(outcome['time_point']),
+                   field_key(outcome.get('measurement')), population_key(entry))
+            if key in seen:
+                errors.append(f"{identifier} repeats a shared count for {outcome['name']}.")
+            seen.add(key)
+            if type(entry['shared']) is int and any(type(entry[k]) is int and entry['shared'] > entry[k]
+                                                    for k in ('size', 'other_size')):
+                errors.append(f'{identifier} shares more than a study size with {target}.')
+    return errors
+
+
+def _grades(claims: list[dict], studies: list[dict], errors: list[str]) -> dict:
+    ids = {s['id'] for s in studies if isinstance(s.get('id'), str)}
+    records = {}
     owners = {}
+    invalid = set()
     for study in studies:
+        identifier = study.get('id')
+        if not isinstance(identifier, str):
+            errors.append('A contribution study has no identifier.')
+            continue
+        if identifier in records:
+            errors.append(f'Two studies have the same identifier {identifier}.')
+            invalid.add(identifier)
+        records[identifier] = [study]
+        problem = next(_validator('study').iter_errors(study), None)
+        if problem:
+            errors.append(f'{identifier} at {problem.json_path}: {problem.message[:160]}. Rebuild the envelopes.')
+            invalid.add(identifier)
+            continue
         identifiers = study['identifiers']
-        keys = [study['id'], *identifiers.get('registrations', [])]
+        keys = set(identifiers['registrations'])
         for report in identifiers['reports']:
-            keys.extend(report[k] for k in ('doi', 'openalex', 'pmid') if k in report)
-        for key in keys:
-            if owners.setdefault(key, study['id']) != study['id']:
+            keys.update(report[k] for k in ('doi', 'openalex', 'pmid') if k in report)
+        if identifier not in keys:
+            errors.append(f'{identifier} is not one of the study’s identifiers.')
+            invalid.add(identifier)
+        for key in sorted(keys):
+            previous = owners.setdefault(key, identifier)
+            if previous != identifier:
                 errors.append(f'More than one study uses {key}.')
-                return {}
+                invalid.update((previous, identifier))
+        problems = _study_errors(study, ids)
+        if problems:
+            errors.extend(problems)
+            invalid.add(identifier)
     reports = {}
     for claim in claims:
         envelope = claim.get('envelope', {})
@@ -31,6 +80,8 @@ def _grades(claims, studies, errors):
         missing = [key for key in ids if key not in records]
         if missing:
             errors.extend(f'No contribution study for {key}.' for key in missing)
+            continue
+        if invalid.intersection(ids):
             continue
         found = worth(ids, envelope.get('outcome'), records, owners)
         report = worth_report(found, owners)
@@ -61,7 +112,7 @@ def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
         except (KeyError, TypeError, ValueError):
             errors.append(f"Cannot identify the paper for contribution source {source['id']}.")
 
-    def sources(values):
+    def sources(values: list[str]) -> list[str]:
         found = []
         for paper in values:
             if paper not in papers:
@@ -70,7 +121,7 @@ def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
             found.extend(papers[paper])
         return list(dict.fromkeys(found))
 
-    def group(identifier):
+    def group(identifier: str) -> str | None:
         groups = names['evidence']
         key, _, suffix = identifier.rpartition('.')
         local = groups.get(identifier)
@@ -82,10 +133,6 @@ def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
         return local
 
     studies = deepcopy(envelopes['studies'])
-    for study in studies:
-        for report in study['identifiers']['reports']:
-            if 'source_ids' in report:
-                report['source_ids'] = sources(report['source_ids'])
     ambiguous = set()
     for row in envelopes['claims']:
         if row['envelope'] is None:
@@ -108,6 +155,10 @@ def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
         claims[local]['envelope'] = envelope
     prepared = dict(contribution, claims=list(claims.values()), studies=studies)
     reports = _grades(prepared['claims'], studies, errors)
+    for study in studies:
+        for report in study.get('identifiers', {}).get('reports', []):
+            if 'source_ids' in report:
+                report['source_ids'] = sources(report['source_ids'])
     return prepared, reports, list(dict.fromkeys(errors))
 
 

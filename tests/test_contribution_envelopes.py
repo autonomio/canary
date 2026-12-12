@@ -16,7 +16,8 @@ def stored():
     return {'claims': [{'claim_id': 'C1', 'envelope': {
                 'provenance': {'evidence_ids': ['E-X.1~1', 'E-X.3', 'E-X'], 'source_ids': ['W2']}}},
             {'claim_id': 'C2', 'envelope': None}, {'claim_id': 'C3', 'envelope': None}],
-            'studies': [{'id': 'pmid:1', 'identifiers': {'reports': [{'source_ids': ['W2']}]}}]}
+            'studies': [{'id': 'pmid:1', 'identifiers': {'registrations': [], 'reports': [
+                {'main': True, 'pmid': 'pmid:1', 'source_ids': ['W2']}]}, 'design': {}}]}
 
 
 def test_mapping_uses_the_edition_and_leaves_the_stored_ids_alone():
@@ -48,7 +49,7 @@ def test_unresolved_references_stop_preparation_and_name_the_missing_id(missing)
 
 def overlap(shared, size=100):
     rows = stored()
-    rows['studies'].append({'id': 'pmid:2', 'identifiers': {'reports': []}})
+    rows['studies'].append({'id': 'pmid:2', 'identifiers': {'registrations': [], 'reports': [{'main': True, 'pmid': 'pmid:2'}]}, 'design': {}})
     outcome = {'name': 'Eradication', 'time_point': '6 weeks'}
     rows['claims'][0]['envelope'].update(design={'study_ids': ['pmid:1', 'pmid:2']}, outcome=outcome)
     rows['studies'][0]['sharing'] = [{'study_id': 'pmid:2', 'shares': 'participants', 'outcomes': [
@@ -103,7 +104,7 @@ def test_a_source_without_a_paper_is_named_in_the_preview():
 
 def test_uncited_reports_keep_the_claim_preview_but_block_preparation():
     rows = overlap(10)
-    rows['studies'][0]['identifiers']['reports'].append({'source_ids': ['W3', 'W4']})
+    rows['studies'][0]['identifiers']['reports'].append({'main': False, 'pmid': 'pmid:3', 'source_ids': ['W3', 'W4']})
     doc = edition()
     shown = preview(json.dumps(doc).encode(), rows)
     assert 'W3' in shown['error'] and 'W4' in shown['error']
@@ -129,3 +130,47 @@ def test_invalid_design_or_duplicate_preserves_other_grades(problem):
     assert shown['claims']['C2']['worth']['decimal'] == '1.0000'
     with pytest.raises(ValueError):
         prepare(doc, rows)
+
+
+@pytest.mark.parametrize('problem', ['duplicate', 'missing', 'target', 'population', 'size', 'identifier'])
+def test_invalid_studies_do_not_hide_other_grades(problem: str) -> None:
+    rows = overlap(10)
+    first = rows['studies'][0]
+    link = first['sharing'][0]
+    rows['claims'][1]['envelope'] = {'design': {'study_ids': ['pmid:2']}}
+    if problem == 'duplicate':
+        rows['studies'].append(first)
+    elif problem == 'missing':
+        del first['identifiers']
+    elif problem == 'target':
+        link['study_id'] = 'pmid:3'
+    elif problem == 'population':
+        del link['outcomes'][0]['analysis_population']
+    elif problem == 'size':
+        link['outcomes'][0]['size'] = 9
+    else:
+        first['identifiers']['reports'][0]['pmid'] = 'pmid:3'
+    with pytest.raises(ValueError):
+        prepare(edition(), rows)
+    result = preview(json.dumps(edition()).encode(), rows)
+    assert result['error']
+    assert result['claims']['C1']['worth'] is None
+    assert result['claims']['C2']['worth']['exact'] == '1'
+
+
+def test_a_known_overlap_without_counts_still_counts_against_worth() -> None:
+    from test_claim_envelopes import built, claim, result, study
+
+    link = {'study_id': 'S2', 'shares': 'participants', 'status': 'confirmed', 'outcomes': []}
+    graph = {'claims': [claim(study_result_ids=['R1', 'R2'])], 'study_results': [result(), result('R2', 'S2')],
+             'studies': [study(shared_with=[link]),
+                         study('S2', reports=[{'kind': 'primary', 'identifiers': {'doi': '10.1000/b'}}])]}
+    rows, studies = built(graph)
+    doc = edition()
+    doc['method_metadata']['id_map']['evidence']['E1'] = 'e1'
+    doc['sources'][0]['locator'] = json.dumps({'reference_id': 'W1'})
+    mapped, reports = prepare(doc, {'claims': rows, 'studies': studies})
+    assert reports['c1']['decimal'] == '1.0000'
+    assert mapped['claims'][0]['uncertainty'] == 'medium'
+    graph['claims'] = [claim(study_result_ids=['R1'])]
+    assert len(built(graph)[1]) == 2

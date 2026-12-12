@@ -367,7 +367,7 @@ def study_key(study: Record) -> str | None:
     return next((keys[name] for name in ('doi', 'openalex', 'pmid') if name in keys), None)
 
 
-def _analysis_population(entry: Record):
+def _analysis_population(entry: Record) -> str | Record:
     population = entry.get('analysis_population')
     if population in ('intention_to_treat', 'per_protocol'):
         return population
@@ -411,7 +411,7 @@ def study_record(study: Record, keys: dict[str, str], values: Values, times: dic
               'sample_size': int(size) if isinstance(size, str) and size.isdigit() else
               (size if isinstance(size, dict) else None),
               'funding': values.text(characteristics.get('funding'))}
-    record = {'id': keys[study['id']], 'identifiers': {'registrations': registration_keys(study), 'reports': reports},
+    record: Record = {'id': keys[study['id']], 'identifiers': {'registrations': registration_keys(study), 'reports': reports},
               'design': {k: v for k, v in design.items() if v is not None}}
     sharing = []
     for link in _rows(study.get('shared_with')):
@@ -821,9 +821,23 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
             unsent[identifier] = {'study_id': identifier, 'key': None, 'errors': [f'{type(error).__name__}: {str(error)[:200]}']}
     times = _shared_time_points(graph.get('protocol_outcomes') or [], list(results.values()))
+    outcomes: dict[str, set[str]] = {}
+    for result in results.values():
+        result_outcome = result.get('outcome')
+        if isinstance(result_outcome, dict) and (name := _text(result_outcome.get('name'))):
+            outcomes.setdefault(result.get('study_id'), set()).add(name)
     for identifier in list(keys):
         try:
-            record = study_record(studies[identifier], keys, values, times)
+            study = studies[identifier]
+            links = []
+            for link in _rows(study.get('shared_with')):
+                if not link.get('outcomes') and link.get('study_id') in keys:
+                    names = outcomes.get(identifier, set()) | outcomes.get(link['study_id'], set())
+                    if not names:
+                        raise ValueError('A known overlap has no outcome to attach its unknown counts to.')
+                    link = dict(link, outcomes=[{'outcome': name} for name in sorted(names)])
+                links.append(link)
+            record = study_record(dict(study, shared_with=links), keys, values, times)
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
             unsent[identifier] = {'study_id': identifier, 'key': keys[identifier],
                                   'errors': [f'{type(error).__name__}: {str(error)[:200]}']}
@@ -997,6 +1011,13 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                         'reason': 'Canary could not build an envelope from what this claim records.',
                         'issues': [{'kind': 'envelope_not_built', 'error': f'{type(error).__name__}: {str(error)[:200]}'}],
                         'passages': {}})
+    pending = list(named)
+    while pending:
+        for link in _rows(studies[pending.pop()].get('shared_with')):
+            target = link.get('study_id')
+            if target in records and target not in named:
+                named.add(target)
+                pending.append(target)
     return out, [records[s] for s in studies if s in named], [unsent[s] for s in studies if s in unsent and s in cited]
 
 
