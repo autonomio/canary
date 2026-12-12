@@ -41,6 +41,8 @@ def test_every_edition_is_portable(tmp_path, monkeypatch):
                                     'account private-operator', 'see /data/sources/file',
                                     'See **/Users/operator/a.pdf**', 'notes|/home/operator/file',
                                     '_/tmp/draft_', '~~/data/old~~',
+                                    'see /custom/file', '/archive/.notes', 'see **/custom/file**',
+                                    '/資料/記録', '/123/report', 'see /custom/file.',
                                     'file:///tmp/download', '$HOME/papers', r'%USERPROFILE%\papers'])
 def test_local_details_inside_an_artifact_stop_delivery_without_editing_it(monkeypatch, detail):
     monkeypatch.setattr(getpass, 'getuser', lambda: 'private-operator')
@@ -133,7 +135,10 @@ def test_delivery_distinguishes_scientific_units_from_machine_details(monkeypatc
 
 def test_prose_punctuation_and_decimal_units(monkeypatch):
     monkeypatch.setattr(getpass, 'getuser', lambda: 'alice')
-    contribution_privacy.check({'quote': 'eGFR 60 mL /min/1.73 m²'})
-    for text in ['See “/Users/alice/file.pdf”', '‘/home/alice/data’', '«/tmp/record»', 'username: “alice”']:
+    contribution_privacy.check({'quote': 'eGFR 60 mL /min/1.73 m²', 'dose': '5 mg /kg/day.',
+                                'identifier': 'escholarship.org:ark:/13030/qt9nk921mb'})
+    contribution_privacy.check({'dose': '5 mg /kg/minute', 'interval': 'per kg /kg/hour'})
+    for text in ['paper.pdf,/Users/alice/a.pdf', 'PDF—/home/alice/document.pdf', 'see;/custom/file',
+                 'See “/Users/alice/file.pdf”', '‘/home/alice/data’', '«/tmp/record»', 'username: “alice”']:
         with pytest.raises(ValueError, match='local'):
             contribution_privacy.check({'quote': text})
