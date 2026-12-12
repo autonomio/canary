@@ -428,7 +428,7 @@ def _next(workspace: Path, db: sqlite3.Connection, chosen: list[Record], head: s
     number = latest['number'] + 1
     body, _ = build(latest['body'], sealed, chosen, number, head, listed, workspace, provenance)
     db.execute(f'INSERT INTO {TABLE} VALUES (?, ?, ?, ?)', (number, head, _sha(body), body))
-    return {'number': number, 'last_entry': head, 'sha256': _sha(body)}
+    return {'number': number, 'last_entry': head, 'sha256': _sha(body), 'body': body}
 
 
 def carry(workspace: Path, db: sqlite3.Connection, head: str, provenance: Record) -> Record:

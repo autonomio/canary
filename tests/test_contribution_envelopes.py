@@ -93,3 +93,9 @@ def test_worth_never_promotes_a_claim_or_counts_a_link_twice():
     mapped, reports = prepare(doc, rows)
     assert mapped['claims'][0]['uncertainty'] == 'high'
     assert reports['c1']['decimal'] == '1.8182'
+
+
+def test_a_source_without_a_paper_is_named_in_the_preview():
+    doc = edition()
+    doc['sources'][0]['locator'] = '{}'
+    assert 's1' in preview(json.dumps(doc).encode(), stored())['error']

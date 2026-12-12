@@ -44,8 +44,11 @@ def prepare(contribution: dict, envelopes: dict) -> tuple[dict, dict]:
     evidence = {row['id'] for row in contribution['evidence']}
     papers: dict[str, list[str]] = {}
     for source in contribution['sources']:
-        locator = json.loads(source['locator'])
-        papers.setdefault(locator['reference_id'], []).append(source['id'])
+        try:
+            locator = json.loads(source['locator'])
+            papers.setdefault(locator['reference_id'], []).append(source['id'])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"Cannot identify the paper for contribution source {source['id']}") from error
 
     def sources(values):
         found = []

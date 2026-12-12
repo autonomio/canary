@@ -969,6 +969,13 @@ def test_new_code_that_changes_the_envelopes_makes_a_new_edition_recorded_as_sof
     from canary import claim_envelopes, contribution_editions
     client, _, route = adopted(tmp_path, review_client)
     first = rebuilt(client, route)
+    from canary import contribution_envelopes
+    preview = contribution_envelopes.preview
+    def check_edition(body, envelopes):
+        import hashlib
+        assert hashlib.sha256(body).hexdigest() == envelopes['edition']['sha256']
+        return preview(body, envelopes)
+    monkeypatch.setattr(contribution_envelopes, 'preview', check_edition)
     real, read = contribution_editions.builder, claim_envelopes.read
     monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(real(), builder_sha256='0' * 64))
     monkeypatch.setattr(claim_envelopes, 'read', lambda *a, **k: dict(read(*a, **k), builder_note='changed'))

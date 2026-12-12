@@ -526,7 +526,7 @@ def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry:
         body = contribution_editions.envelope_bytes(value)
         sha = contribution_editions.keep_envelopes(db, target['number'], head, made_by, body)
         return dict(served_envelopes({'body': body, 'sha256': sha, 'built': dict(fresh, latest_edition=target['number'])},
-                                     latest['body']),
+                                     target['body']),
                     rebuild={'outcome': 'new_edition' if reasons else 'stored', 'reasons': reasons})
 
 
