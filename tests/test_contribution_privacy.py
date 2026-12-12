@@ -39,6 +39,8 @@ def test_every_edition_is_portable(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('detail', ['/project/paper.pdf', '~/work', r'C:\papers\a.pdf', 'see /Users/operator/a',
                                     'account private-operator', 'see /data/sources/file',
+                                    'See **/Users/operator/a.pdf**', 'notes|/home/operator/file',
+                                    '_/tmp/draft_', '~~/data/old~~',
                                     'file:///tmp/download', '$HOME/papers', r'%USERPROFILE%\papers'])
 def test_local_details_inside_an_artifact_stop_delivery_without_editing_it(monkeypatch, detail):
     monkeypatch.setattr(getpass, 'getuser', lambda: 'private-operator')

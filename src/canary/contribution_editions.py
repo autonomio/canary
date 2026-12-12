@@ -464,7 +464,23 @@ def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
     if not rows:
         sealed = sealed_bytes(Path(workspace))
         rows = [{'number': 1, 'last_entry': None, 'sha256': _sha(sealed), 'body': sealed}]
-    return [summary(row) for row in _downloads(rows)]
+    items = []
+    for row in _downloads(rows):
+        item = summary(row)
+        corrections = item.pop('corrections')
+        contribution_privacy.check(item)
+        visible = []
+        for correction in corrections:
+            try:
+                contribution_privacy.check(correction)
+            except ValueError:
+                continue
+            visible.append(correction)
+        item['corrections'] = visible
+        if len(visible) < len(corrections):
+            item['corrections_withheld'] = len(corrections) - len(visible)
+        items.append(item)
+    return items
 
 
 def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:

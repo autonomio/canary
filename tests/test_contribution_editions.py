@@ -7,7 +7,8 @@ from pathlib import Path
 
 from canary import bundle_encoding, contribution_editions, review_history
 from test_verified_exports import finish
-from test_review_decisions_api import review_client
+
+pytest_plugins = ['test_review_decisions_api']
 
 PERSON = {'kind': 'person', 'name': 'Reviewer', 'role': 'review author', 'identity': 'self_declared'}
 
@@ -634,3 +635,29 @@ const change=sharedDecision(sharedLink,{get:k=>answers[k],getAll:()=>[graph.clai
 assert.equal(change.subject_id,'value:study:S1/shared_with/0/shares');
 assert.equal(change.correction.value,'datasets');
 """)
+
+
+@pytest.mark.parametrize('private', ['/Users/example/notes.pdf', 'username: private-operator'])
+def test_edition_list_withholds_private_corrections_even_in_later_editions(tmp_path, review_client, monkeypatch, private):
+    from canary import api_contract, mcp_server, runs
+    monkeypatch.setattr('getpass.getuser', lambda: 'private-operator')
+    client, registry, _, _ = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    first = record(workspace, correction('Corrected value', revised()) | {'reason': private})
+    second = review_history.append(workspace, correction('Corrected again', revised('Revised twice.'), status='modified'),
+                                   request_id='r2', expected_last_entry=first, replaces=first)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    route = f'/api/runs/{key}/contribution-editions'
+    response = client.get(route)
+    assert response.status_code == 200 and private not in response.text
+    tool = mcp_server.tool_catalog(api_contract.document())['canary_contribution_editions']
+    jsonschema.validate(response.json(), tool['tool'].outputSchema)
+    one, two, three = response.json()['editions']
+    assert 'corrections_withheld' not in one
+    assert two['corrections_withheld'] == three['corrections_withheld'] == 1
+    assert two['corrections'] == []
+    assert [c['entry_id'] for c in three['corrections']] == [second]
+    assert client.get(route + '/3').status_code == 400
+    assert contribution_editions.summary(editions(workspace)[-1])['corrections'][0]['reason'] == private

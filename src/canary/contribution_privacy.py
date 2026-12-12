@@ -4,7 +4,7 @@ import json
 import re
 
 _PATH = re.compile(
-    r"""(?:^|[\s"'\x60(\[{:<=“‘«「【])(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\|file:/|"""
+    r"""(?:^|[\s"'\x60(\[{:<=“‘«「【|])(?:\*{1,3}|_{1,3}|~~)?(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\|file:/|"""
     r"""(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)(?:[\\/]|$)|"""
     r"""/(?:home|users|private|tmp|var|opt|data|mnt|root|usr|etc|volumes|workspace|app|srv|projects?)(?:/|$)|"""
     r"""/[^\s/]+/(?:[^\s/]+/|[^\s/]+\.[a-z][a-z0-9]{0,11}\b))""", re.IGNORECASE)
