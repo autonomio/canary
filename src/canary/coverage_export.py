@@ -14,7 +14,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import jsonl
+from . import artifact_json, jsonl
 from .runs import answers_question, has_native_findings
 from .claim_freshness import unknown as unknown_freshness
 from .claim_uncertainty import review as uncertainty_review
@@ -41,7 +41,7 @@ def _study_count(investigation: dict, reviewed: list) -> StudyCount | None:
 
 def _load(path: Path, default):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return artifact_json.read(path)
     except (OSError, ValueError):
         return default
 
