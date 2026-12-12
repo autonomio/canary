@@ -249,6 +249,7 @@ def pointers(payload: dict, claim: str) -> list[str]:
 
 def _reciprocal(studies: list[dict], row: dict, path: list[str]) -> tuple[dict, list[str]] | None:
     """Find the matching copy of the same observation, reversing the two study sizes."""
+    from .study_table import STATED_POPULATIONS
     link = row['shared_with'][int(path[1])]
     matches = []
     for other in studies:
@@ -262,6 +263,9 @@ def _reciprocal(studies: list[dict], row: dict, path: list[str]) -> tuple[dict, 
                 matches.append((other, prefix + ['shares']))
                 continue
             entry = link['outcomes'][int(path[3])]
+            population = entry.get('analysis_population')
+            if population is not None and population not in STATED_POPULATIONS:
+                return None
             reverse = {'size': 'other_size', 'other_size': 'size'}
             fields = ('outcome', 'analysis_population', 'shared', 'size', 'other_size')
             for j, candidate in enumerate(back.get('outcomes') or []):
@@ -286,6 +290,8 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
         raise ValueError('Canary cannot correct this field: ' + joined)
     new = _session(correction['value'])
     _shape(record, kind, joined, new)
+    if kind == 'count' and new is not None:
+        new = int(new)
     collection = 'study_results' if record == 'result' else 'studies'
     rows = [r for r in payload.get(collection, []) if isinstance(r, dict) and r.get('id') == identifier]
     if len(rows) != 1:

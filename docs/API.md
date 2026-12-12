@@ -202,6 +202,7 @@ has no separate category for specimens or experiments.
 
 When both studies record the same overlap, one correction updates both copies in the same edition.
 Canary matches the studies, what they share, the outcome, population and counts, reversing the study sizes.
+A population marked `not_reported` cannot establish a match, so its counts are corrected separately.
 For a change to what the studies share, it matches the two links directly. Answer for the claims of both
 studies and the summary entries that cite them. The edition lists each changed field under the same decision.
 

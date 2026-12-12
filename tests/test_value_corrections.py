@@ -347,3 +347,24 @@ def test_matching_shared_counts_change_together(field: str, reverse: str, value:
     assert change['paired'] == {'id': 'S1', 'field': prefix + reverse}
     for row, name in zip(updated['studies'], [reverse, field]):
         assert row['shared_with'][0]['outcomes'][0][name] == value
+
+
+@pytest.mark.parametrize('field,value', [('shared', 41.0), ('size', 1.0), ('other_size', 1.0)])
+def test_integral_json_corrections_cannot_exceed_either_size(field: str, value: float) -> None:
+    name = 'value:study:S1/shared_with/0/outcomes/0/' + field
+    with pytest.raises(ValueError, match='shared_count_exceeds_size'):
+        value_corrections.apply(shared_studies(), correction(name, value, revised()), HELD)
+
+
+def test_unreported_populations_do_not_identify_the_same_observation() -> None:
+    from copy import deepcopy
+
+    data = shared_studies()
+    first, second = data['studies']
+    first['shared_with'][0]['outcomes'][0]['analysis_population'] = 'not_reported'
+    second['shared_with'] = [dict(deepcopy(first['shared_with'][0]), study_id='S1')]
+    decision = correction('value:study:S1/shared_with/0/outcomes/0/shared', 3.0, revised())
+    updated, change = value_corrections.apply(data, decision, HELD)
+    assert 'paired' not in change
+    assert updated['studies'][1] == second
+    assert type(change['new']) is int

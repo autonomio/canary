@@ -5004,6 +5004,7 @@
     const other=g.studies.find(s=>s.id===relationship.study_id && s.id!==study);
     const links=(other?.shared_with || []).filter(r=>r.study_id===study && r.shares===relationship.shares);
     const matches=index==null ? links : links.flatMap(r=>r.outcomes || []).filter(o=>
+      (row.analysis_population==null || (Object.hasOwn(SHARED_POPULATIONS,row.analysis_population) && row.analysis_population!=='not_reported')) &&
       o.outcome===row.outcome && o.analysis_population===row.analysis_population && o.shared===row.shared &&
       o.size===row.other_size && o.other_size===row.size);
     const paired=matches.length===1 ? other.id : null;
