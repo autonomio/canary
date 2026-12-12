@@ -142,3 +142,47 @@ def test_prose_punctuation_and_decimal_units(monkeypatch):
                  'See “/Users/alice/file.pdf”', '‘/home/alice/data’', '«/tmp/record»', 'username: “alice”']:
         with pytest.raises(ValueError, match='local'):
             contribution_privacy.check({'quote': text})
+
+@pytest.mark.parametrize('record', [
+    {'pdf_url': 'https://example.org/article;/public/download'},
+    {'supporting_abstract_text': 'The published reference is /12/34.'},
+    {'specification': {
+        'source_yaml': 'research_state: {reference_pointer: /selection/primary_sources/source_entries}\n',
+        'resolved': {'research_state': {'reference_pointer': '/selection/primary_sources/source_entries'}},
+    }},
+    {'specification': {'source_yaml': r'question: "Record \\alpha and \\beta"' + '\n',
+                       'resolved': {'question': r'Record \alpha and \beta'}}},
+])
+def test_export_keeps_non_path_source_notation(tmp_path, monkeypatch, record):
+    prepared(tmp_path)
+    compact_bundle.retain(tmp_path)
+    stored = compact_bundle.read(tmp_path, expanded=True)
+    artifact = stored['result']['artifacts'][0]
+    content = json.loads(artifact['content'])
+    content.update(record)
+    artifact['content'] = json.dumps(content)
+    encoded = bundle_encoding.encode(stored)
+    assert bundle_encoding.header(encoded)
+    assert encoded['result']['artifacts'][0]['content'].startswith('/')
+    original = json.dumps(encoded)
+    monkeypatch.setattr(compact_bundle, 'read', lambda *args, **kwargs: encoded)
+
+    for representation in ('compact', 'expanded'):
+        delivered = bundle_encoding.expand(bundle_connectors.export(tmp_path, 'resolvent', representation=representation))
+        assert json.loads(delivered['result']['artifacts'][0]['content']) == content
+        assert 'bundle' not in delivered['method_metadata']['canary_record']
+    assert json.dumps(encoded) == original
+
+
+@pytest.mark.parametrize('document', [
+    {'pdf_url': 'file:///home/operator/report.pdf'},
+    {'pdf_url': 'https://example.org/?path=/home/operator/report.pdf'},
+    {'reference_pointer': '/home/operator/report'},
+    {'supporting_abstract_text': 'The text includes /123/456/private.txt.'},
+    {'excerpt': r'Open \\machine\share\report.txt.'},
+    {'source_yaml': 'question: Synthetic question\n# Machine location: /custom/report\n'},
+    {'source_yaml': r'question: "Open \u002fhome/operator/report.txt."' + '\n'},
+])
+def test_export_still_rejects_local_paths(document):
+    with pytest.raises(ValueError, match='containing a local path'):
+        contribution_privacy.check(document)
