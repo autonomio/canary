@@ -264,6 +264,10 @@ and `within_limit: false`, and refused whole with the export's `contribution_too
 and `canary bundle KEY --editions` and `canary bundle KEY --edition N` do the same from the command line. The export at
 `/api/runs/{key}/exports/resolvent` serves edition 1.
 
+The edition list omits any correction that contains a local path or account name. When this happens,
+`corrections_withheld` gives the number omitted from that edition. The local review history keeps
+the full corrections. Canary refuses the download of an edition that contains private details.
+
 Older compact runs saved the workspace path in `method_metadata.canary_record.bundle`. Canary omits
 that field from download copies. For these copies, `sha256`, `previous_sha256` and `bytes` describe
 the downloads. The list also gives `sealed_sha256` for the original stored edition. The envelope set
