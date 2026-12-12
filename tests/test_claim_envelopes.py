@@ -422,7 +422,7 @@ def test_each_value_type_takes_its_value_from_the_result_or_the_claims_record():
     quantitative = typed('quantitative')
     assert quantitative['issues'] == []
     assert quantitative['envelope']['assertion']['uncertainty'] == {
-        'state': 'unknown', 'note': 'The study reports a range, which 1.4 has no statistical uncertainty type for.'}
+        'state': 'unknown', 'note': 'The study reports a range. Canary keeps this precision in the study result and omits it from the envelope.'}
 
 
 def test_a_value_type_the_result_cannot_give_is_listed():
@@ -1200,3 +1200,12 @@ def test_shared_counts_identify_the_population_and_only_an_unambiguous_time():
     graph['protocol_outcomes'].append({'name': 'Eradication', 'time_point': '12 weeks'})
     _, studies = built(graph)
     assert studies[0]['sharing'][0]['outcomes'][0]['outcome']['time_point']['state'] == 'unknown'
+
+
+def test_unmapped_precision_explains_what_canary_retains():
+    for kind, detail in [('range', 'range'), ('other', 'own words'), ('not_reported', '±')]:
+        precision = envelopes.uncertainty({'kind': kind}, envelopes.Values(True), [])
+        assert precision['state'] == 'unknown'
+        assert detail in precision['note']
+        assert 'Canary keeps this precision in the study result' in precision['note']
+        assert '1.4 has no' not in precision['note']

@@ -221,9 +221,9 @@ def uncertainty(precision: Any, values: Values, issues: list[Record]) -> Any:
         text = values.text(precision)
         return unstated('unknown', f'Recorded before precision was typed, as "{text}".') if isinstance(text, str) else None
     if kind not in UNCERTAINTY_KINDS:
-        words = {'range': 'a range', 'not_reported': 'a ± value of unstated kind', 'other': 'another kind'}[kind] \
-            if kind in ('range', 'not_reported', 'other') else kind
-        return unstated('unknown', f'The study reports {words}, which 1.4 has no statistical uncertainty type for.')
+        detail = {'range': 'The study reports a range.', 'not_reported': 'The study gives a ± value without naming the kind of precision.',
+                  'other': 'The study describes precision in its own words.'}.get(kind, 'The study reports a different kind of precision.')
+        return unstated('unknown', detail + ' Canary keeps this precision in the study result and omits it from the envelope.')
     part = lambda name: number(precision.get(name), values, issues, 'precision/' + name)
     if kind == 'confidence_interval':
         level = part('level')
