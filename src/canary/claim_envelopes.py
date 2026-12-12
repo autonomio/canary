@@ -7,7 +7,7 @@ from functools import lru_cache
 from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
-from . import envelope_text
+from . import envelope_text, study_table
 from .envelope_text import POWER, digits_of, power_value
 from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS
 
@@ -419,8 +419,8 @@ def study_record(study: Record, keys: dict[str, str], values: Values, times: dic
         outcomes = [{'outcome': {'name': o['outcome'], 'time_point': times.get(o['outcome']) or
                                  unstated('unknown', 'No single time point for the shared outcome.')},
                      'analysis_population': _analysis_population(o),
-                     **{n: o[n] if type(o.get(n)) is int else unstated('unknown', 'Not recorded.')
-                        for n in ('shared', 'size', 'other_size')}}
+                     **{n: value if (value := study_table.whole_count(o.get(n))) is not None else unstated('unknown', 'Not recorded.')
+                        for n in study_table.SHARED_COUNTS}}
                     for o in _rows(link.get('outcomes')) if _text(o.get('outcome'))]
         if other and outcomes:
             shares = link.get('shares')
@@ -824,14 +824,15 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
     outcomes: dict[str, set[str]] = {}
     for result in results.values():
         result_outcome = result.get('outcome')
-        if isinstance(result_outcome, dict) and (name := _text(result_outcome.get('name'))):
-            outcomes.setdefault(result.get('study_id'), set()).add(name)
+        study_id = result.get('study_id')
+        if isinstance(study_id, str) and isinstance(result_outcome, dict) and (name := _text(result_outcome.get('name'))):
+            outcomes.setdefault(study_id, set()).add(name)
     for identifier in list(keys):
         try:
             study = studies[identifier]
             links = []
             for link in _rows(study.get('shared_with')):
-                if not link.get('outcomes') and link.get('study_id') in keys:
+                if link.get('study_id') in keys and not any(_text(o.get('outcome')) for o in _rows(link.get('outcomes'))):
                     names = outcomes.get(identifier, set()) | outcomes.get(link['study_id'], set())
                     if not names:
                         raise ValueError('A known overlap has no outcome to attach its unknown counts to.')

@@ -158,10 +158,11 @@ def test_invalid_studies_do_not_hide_other_grades(problem: str) -> None:
     assert result['claims']['C2']['worth']['exact'] == '1'
 
 
-def test_a_known_overlap_without_counts_still_counts_against_worth() -> None:
+@pytest.mark.parametrize('entries', [[], [None], [{'outcome': '   '}]])
+def test_a_known_overlap_without_counts_still_counts_against_worth(entries: list) -> None:
     from test_claim_envelopes import built, claim, result, study
 
-    link = {'study_id': 'S2', 'shares': 'participants', 'status': 'confirmed', 'outcomes': []}
+    link = {'study_id': 'S2', 'shares': 'participants', 'status': 'confirmed', 'outcomes': entries}
     graph = {'claims': [claim(study_result_ids=['R1', 'R2'])], 'study_results': [result(), result('R2', 'S2')],
              'studies': [study(shared_with=[link]),
                          study('S2', reports=[{'kind': 'primary', 'identifiers': {'doi': '10.1000/b'}}])]}
@@ -174,3 +175,20 @@ def test_a_known_overlap_without_counts_still_counts_against_worth() -> None:
     assert mapped['claims'][0]['uncertainty'] == 'medium'
     graph['claims'] = [claim(study_result_ids=['R1'])]
     assert len(built(graph)[1]) == 2
+
+
+@pytest.mark.parametrize('bad', [None, {'id': 'pmid:1', 'identifiers': None},
+                                 {'id': 'pmid:1', 'identifiers': {'reports': None}}])
+def test_invalid_reports_do_not_hide_an_unrelated_claim(bad: dict | None) -> None:
+    rows = overlap(10)
+    rows['studies'][0] = bad
+    rows['claims'][1]['envelope'] = {'design': {'study_ids': ['pmid:2']}}
+    result = preview(json.dumps(edition()).encode(), rows)
+    assert result['error']
+    assert result['claims']['C2']['worth']['exact'] == '1'
+
+
+def test_integral_json_counts_obey_the_same_bounds() -> None:
+    with pytest.raises(ValueError, match='shares more'):
+        prepare(edition(), overlap(101.0))
+    assert prepare(edition(), overlap(10.0))[1] == prepare(edition(), overlap(10))[1]

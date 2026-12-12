@@ -450,10 +450,11 @@ def test_a_withdrawn_claim_is_listed_with_no_envelope():
 
 
 def test_a_study_record_that_does_not_meet_the_schema_is_listed_not_dropped(monkeypatch):
-    monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values: {'id': keys[study['id']], 'identifiers': {}})
+    monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values, times: {'id': keys[study['id']], 'identifiers': {}})
     graph = {'protocol_outcomes': [], 'claims': [claim()], 'study_results': [result()], 'studies': [study()], 'syntheses': []}
     rows, studies, unsent = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})
-    assert studies == [] and unsent[0]['study_id'] == 'S1' and unsent[0]['key'] == 'doi:10.1000/x' and unsent[0]['errors']
+    assert studies == [] and unsent[0]['study_id'] == 'S1' and unsent[0]['key'] == 'doi:10.1000/x'
+    assert any(error.startswith('$.identifiers:') for error in unsent[0]['errors'])
     row, = rows
     assert row['envelope']['design'] == {'state': 'unknown', 'note': 'Studies S1 have no study record that can be sent.'}
     assert {'kind': 'study_record_not_sent', 'study_id': 'S1', 'key': 'doi:10.1000/x'} in row['issues']
@@ -463,7 +464,7 @@ def test_a_study_record_that_does_not_meet_the_schema_is_listed_not_dropped(monk
 
 
 def test_a_study_no_claim_cites_is_not_listed_as_unsent(monkeypatch):
-    monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values: {'id': keys[study['id']], 'identifiers': {}})
+    monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values, times: {'id': keys[study['id']], 'identifiers': {}})
     graph = {'protocol_outcomes': [], 'claims': [], 'study_results': [result()], 'studies': [study()], 'syntheses': []}
     assert envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})[2] == []
 

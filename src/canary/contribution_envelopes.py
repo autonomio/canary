@@ -1,10 +1,11 @@
 """Prepare a stored envelope set for the contribution that supplied its claims."""
 import json
 import re
+from collections.abc import Callable
 from copy import deepcopy
 
 from .claim_envelopes import _validator
-from .study_worth import field_key, population_key, time_point, worth, worth_report
+from .study_worth import field_key, population_key, sharing_counts, time_point, worth, worth_report
 
 
 def _study_errors(study: dict, ids: set[str]) -> list[str]:
@@ -29,19 +30,20 @@ def _study_errors(study: dict, ids: set[str]) -> list[str]:
             if key in seen:
                 errors.append(f"{identifier} repeats a shared count for {outcome['name']}.")
             seen.add(key)
-            if type(entry['shared']) is int and any(type(entry[k]) is int and entry['shared'] > entry[k]
-                                                    for k in ('size', 'other_size')):
+            shared, *sizes = sharing_counts(entry)
+            if shared is not None and any(n is not None and shared > n for n in sizes):
                 errors.append(f'{identifier} shares more than a study size with {target}.')
     return errors
 
 
-def _grades(claims: list[dict], studies: list[dict], errors: list[str]) -> dict:
-    ids = {s['id'] for s in studies if isinstance(s.get('id'), str)}
+def _grades(claims: list[dict], studies: list[dict], errors: list[str],
+            sources: Callable[[list[str]], list[str]]) -> dict:
+    ids = {s['id'] for s in studies if isinstance(s, dict) and isinstance(s.get('id'), str)}
     records = {}
-    owners = {}
+    owners: dict[str, str] = {}
     invalid = set()
     for study in studies:
-        identifier = study.get('id')
+        identifier = study.get('id') if isinstance(study, dict) else None
         if not isinstance(identifier, str):
             errors.append('A contribution study has no identifier.')
             continue
@@ -57,6 +59,8 @@ def _grades(claims: list[dict], studies: list[dict], errors: list[str]) -> dict:
         identifiers = study['identifiers']
         keys = set(identifiers['registrations'])
         for report in identifiers['reports']:
+            if 'source_ids' in report:
+                report['source_ids'] = sources(report['source_ids'])
             keys.update(report[k] for k in ('doi', 'openalex', 'pmid') if k in report)
         if identifier not in keys:
             errors.append(f'{identifier} is not one of the study’s identifiers.')
@@ -154,11 +158,7 @@ def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
             provenance['source_ids'] = sources(provenance['source_ids'])
         claims[local]['envelope'] = envelope
     prepared = dict(contribution, claims=list(claims.values()), studies=studies)
-    reports = _grades(prepared['claims'], studies, errors)
-    for study in studies:
-        for report in study.get('identifiers', {}).get('reports', []):
-            if 'source_ids' in report:
-                report['source_ids'] = sources(report['source_ids'])
+    reports = _grades(prepared['claims'], studies, errors, sources)
     return prepared, reports, list(dict.fromkeys(errors))
 
 

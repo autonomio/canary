@@ -60,6 +60,13 @@ def _key(value):
     return value if value is None or isinstance(value, (str, int)) else json.dumps(value, sort_keys=True, default=str)
 
 
+def whole_count(value: object) -> int | None:
+    """Read a whole JSON number as an integer, including a count written with a decimal point."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value if type(value) is int else None
+
+
 def _population(entry):
     return _key(entry.get('analysis_population'))
 
@@ -123,8 +130,8 @@ def issues(studies, *, references, passages, reviews, plan):
                     found.extend(_cited(identifier, f"shared with {shared} for {entry.get('outcome')}"
                                         + (f" ({population.replace('_', ' ')})" if isinstance(population, str) else ''),
                                         entry.get('passage_ids', []), passages, None))
-                if type(entry.get('shared')) is int and any(type(entry.get(k)) is int and entry['shared'] > entry[k]
-                                                             for k in ('size', 'other_size')):
+                shared_count, *sizes = (whole_count(n) for n in numbers)
+                if shared_count is not None and any(n is not None and shared_count > n for n in sizes):
                     found.append({'kind': 'shared_count_exceeds_size', **place, 'outcome': entry.get('outcome'),
                                   'analysis_population': _population(entry),
                                   **{k: entry.get(k) for k in SHARED_COUNTS}})
