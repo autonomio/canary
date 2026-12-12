@@ -116,3 +116,14 @@ const html=bundleHtml(graph);
 assert.match(html,/bundle\/archive/);
 assert.match(html,/exports\/resolvent/);
 """)
+
+
+def test_delivery_distinguishes_scientific_units_from_machine_details(monkeypatch):
+    monkeypatch.setattr(getpass, 'getuser', lambda: 'alice')
+    contribution_privacy.check({'dose': 'mg /kg/day', 'rate': 'mortality /100/person-years', 'unit': '/day'})
+    for detail in ['see [/home/alice/a.pdf]', 'source:/Users/alice/private.pdf', 'username: "alice"',
+                   'See `/work/review/paper`', '<file:///tmp/file>']:
+        with pytest.raises(ValueError, match='local'):
+            contribution_privacy.check({'note': detail})
+    with pytest.raises(ValueError, match='local'):
+        contribution_privacy.check({'file_path': '/custom'})

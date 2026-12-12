@@ -4,9 +4,12 @@ import json
 import re
 
 _PATH = re.compile(
-    r"""(?:^|[\s"'(=])(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\|file:/|/(?!/|\d+(?:[-–,/]\d+)*/(?=[^\w/]|$))[^\s/]+/|"""
-    r"""(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)(?:[\\/]|$))""", re.IGNORECASE)
-_ACCOUNT = re.compile(r'\b(?:login|account|user(?:name)?)\s*[:=]?\s*([\w.-]+)', re.IGNORECASE)
+    r"""(?:^|[\s"'\x60(\[{:<=])(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\|file:/|"""
+    r"""(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)(?:[\\/]|$)|"""
+    r"""/(?:home|users|private|tmp|var|opt|data|mnt|root|usr|etc|volumes|workspace|app|srv|projects?)(?:/|$)|"""
+    r"""/[^\s/]+/(?:[^\s/]+/|[^\s/]+\.[a-z0-9]{1,12}\b))""", re.IGNORECASE)
+_ACCOUNT = re.compile(r"""\b(?:login|account|user(?:name)?)\b["']?\s*[:=]?\s*["'\x60]?([\w.-]+)""", re.IGNORECASE)
+_PATH_FIELDS = {'file', 'path', 'directory', 'cwd', 'bundle', 'workspace', 'filename', 'local_file'}
 
 
 def portable(document: dict) -> dict:
@@ -27,14 +30,14 @@ def check(contribution: dict) -> None:
     except (KeyError, OSError):
         user = ''
 
-    def inspect(value, field=''):
+    def inspect(value: object, field: str = '') -> None:
         if isinstance(value, dict):
             for key, item in value.items():
                 inspect(key)
                 inspect(item, key.casefold())
         elif isinstance(value, list):
             for item in value:
-                inspect(item)
+                inspect(item, field)
         elif isinstance(value, str):
             if value.startswith(('{', '[')):
                 try:
@@ -44,7 +47,8 @@ def check(contribution: dict) -> None:
                 else:
                     inspect(nested)
                     return
-            if _PATH.search(value) or re.fullmatch(r'/[^/\s]+', value):
+            path_field = field in _PATH_FIELDS or field.endswith(('_path', '_file', '_dir'))
+            if _PATH.search(value) or (path_field and value.startswith('/')):
                 raise ValueError('Cannot send a contribution containing a local path.')
             account = field in ('username', 'user', 'login', 'account') and value.casefold() == user
             if user and (account or any(m[1].rstrip('.').casefold() == user for m in _ACCOUNT.finditer(value))):

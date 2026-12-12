@@ -1979,7 +1979,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if measured:
                 found = measurement.read(found, workspace, edition['entries'],
-                                         lambda: bundle_connectors.export(row['bundle'], 'resolvent', representation='expanded'),
+                                         lambda: bundle_connectors.resolvent(workspace),
                                          seen[0])
                 found['last_entry'] = edition['last_entry']
         except contribution_editions.EditionRefused:

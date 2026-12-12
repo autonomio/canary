@@ -186,6 +186,8 @@ def test_the_api_mcp_and_cli_set_up_score_and_report_the_measurement(tmp_path, r
     statement = client.get(route + '/claim-envelopes').json()['claims'][0]['statement']
     found = measurement.numbers(statement)
     assert found, statement
+    from canary import bundle_connectors
+    monkeypatch.setattr(bundle_connectors, 'export', lambda *a, **kw: pytest.fail('Measurement tried to download the contribution'))
     values = tmp_path / 'values.json'
     values.write_text(json.dumps({'claim_ids': 'contribution', 'verdicts': [
         {'claim_id': 'c1', 'number': found[0]['text'], 'occurrence': 1, 'verdict': 'pass'},
