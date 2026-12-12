@@ -239,3 +239,28 @@ def test_shared_counts_follow_the_protocol_outcome_across_spellings(name: str) -
     later['outcome']['name'] = name
     graph['study_results'].append(later)
     assert grade() == 'medium'
+
+
+def test_synthesis_and_unknown_overlap_use_the_same_protocol_outcome() -> None:
+    from test_claim_envelopes import built, result, study, synthesis_graph
+
+    link = {'study_id': 'S2', 'shares': 'participants', 'outcomes': []}
+    graph = synthesis_graph(outcome=' eradication   RATE ', study_ids=['S1', 'S2'], study_result_ids=['R1', 'R2'])
+    graph.update(protocol_outcomes=[{'id': 'O1', 'protocol_version': 'v1', 'name': 'Eradication rate'}],
+                 study_results=[result(), result('R2', 'S2')],
+                 studies=[study(shared_with=[link]),
+                          study('S2', reports=[{'kind': 'primary', 'identifiers': {'doi': '10.1000/b'}}])])
+    graph['study_results'][0]['outcome']['name'] = 'Eradication rate'
+    graph['study_results'][1]['outcome']['name'] = 'eradication  RATE'
+    rows, studies = built(graph)
+    assert len(studies) == 2
+    entry, = studies[0]['sharing'][0]['outcomes']
+    assert entry['outcome']['name'] == rows[0]['envelope']['outcome']['name'] == 'Eradication rate'
+    assert entry['shared']['state'] == 'unknown'
+    link['outcomes'] = [{'outcome': 'ERADICATION RATE', 'shared': 10, 'size': 100, 'other_size': 100,
+                         'analysis_population': 'per_protocol'}]
+    rows, studies = built(graph)
+    doc = edition()
+    doc['method_metadata']['id_map']['evidence']['E1'] = 'e1'
+    doc['sources'][0]['locator'] = json.dumps({'reference_id': 'W1'})
+    assert prepare(doc, {'claims': rows, 'studies': studies})[1]['c1']['exact'] == '20/11'

@@ -258,7 +258,7 @@ def pointers(payload: dict, claim: str) -> list[str]:
 
 def _reciprocal(studies: list[dict], row: dict, path: list[str]) -> tuple[dict, list[str]] | None:
     """Find the matching copy of the same observation, reversing the two study sizes."""
-    from .study_table import STATED_POPULATIONS
+    from .study_table import STATED_POPULATIONS, _outcome_name
     link = row['shared_with'][int(path[1])]
     matches = []
     for other in studies:
@@ -276,8 +276,10 @@ def _reciprocal(studies: list[dict], row: dict, path: list[str]) -> tuple[dict, 
             if population is not None and population not in STATED_POPULATIONS:
                 return None
             reverse = {'size': 'other_size', 'other_size': 'size'}
-            fields = ('outcome', 'analysis_population', 'shared', 'size', 'other_size')
+            fields = ('analysis_population', 'shared', 'size', 'other_size')
             for j, candidate in enumerate(back.get('outcomes') or []):
+                if _outcome_name(entry.get('outcome')) != _outcome_name(candidate.get('outcome')):
+                    continue
                 if all(entry.get(k) == candidate.get(reverse.get(k, k)) for k in fields):
                     field = reverse.get(path[-1], path[-1])
                     if field in candidate:

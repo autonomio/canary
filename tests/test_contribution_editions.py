@@ -614,7 +614,8 @@ const entries=['accepted','proposed','rejected'].map((status,i)=>({id:String(i+1
 const request=sharedRequest({entries,last_entry:'3'},{...d});
 assert.equal(request.replaces,'3');
 assert.equal(request.decision.subject,'Original name');
-graph.studies[1].shared_with=[{...graph.studies[0].shared_with[0],study_id:'S1'}];
+graph.studies[1].shared_with=[{...graph.studies[0].shared_with[0],study_id:'S1',
+  outcomes:[{...graph.studies[0].shared_with[0].outcomes[0],outcome:'  STRENGTH '}]}];
 assert.match(sharedFormHtml(sharedCorrection(graph,{dataset:{study:'S2',link:'0',index:'0'}})),/matching record in study S1/);
 graph.studies[0].shared_with[0].outcomes[0].analysis_population='not_reported';
 assert.equal(sharedCorrection(graph,{dataset:{study:'S2',link:'0',index:'0'}}).paired,null);

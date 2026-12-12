@@ -382,16 +382,20 @@ def _analysis_population(entry: Record) -> str | Record:
     return unstated('unknown', 'The study names no specific analysis population.')
 
 
-def _shared_outcomes(protocol: list[Record], results: list[Record]) -> dict[str, Record]:
+def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dict[str, Record], dict[str, set[str]]]:
     """Match the protocol's spelling and use a time only if every recorded follow-up agrees."""
     defined = {(o['id'], o.get('protocol_version')): o for o in _rows(protocol) if o.get('id')}
     names: dict[str, str] = {}
     times: dict[str, set[str]] = {}
 
-    def remember(name: str | None, time: str | None) -> None:
+    by_study: dict[str, set[str]] = {}
+
+    def remember(name: str | None, time: str | None, study: str | None = None) -> None:
         if name:
             key = study_table._outcome_name(name)
             names.setdefault(key, name)
+            if isinstance(study, str):
+                by_study.setdefault(study, set()).add(key)
             if time:
                 times.setdefault(key, set()).add(time)
 
@@ -405,10 +409,10 @@ def _shared_outcomes(protocol: list[Record], results: list[Record]) -> dict[str,
         recorded = result.get('outcome_result')
         point = recorded.get('time_point') if isinstance(recorded, dict) else None
         remember(_text(planned.get('name')) or _text(link.get('name')),
-                 _text(point.get('value')) if isinstance(point, dict) else None)
+                 _text(point.get('value')) if isinstance(point, dict) else None, result.get('study_id'))
     return {key: {'name': name, 'time_point': next(iter(times[key])) if len(times.get(key, ())) == 1 else
                   unstated('unknown', 'No single time point for the shared outcome.')}
-            for key, name in names.items()}
+            for key, name in names.items()}, by_study
 
 
 def study_record(study: Record, keys: dict[str, str], values: Values, outcomes_by_name: dict[str, Record]) -> Record:
@@ -833,13 +837,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 keys[identifier] = key
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
             unsent[identifier] = {'study_id': identifier, 'key': None, 'errors': [f'{type(error).__name__}: {str(error)[:200]}']}
-    shared_outcomes = _shared_outcomes(graph.get('protocol_outcomes') or [], list(results.values()))
-    outcomes: dict[str, set[str]] = {}
-    for result in results.values():
-        result_outcome = result.get('outcome')
-        study_id = result.get('study_id')
-        if isinstance(study_id, str) and isinstance(result_outcome, dict) and (name := _text(result_outcome.get('name'))):
-            outcomes.setdefault(study_id, set()).add(name)
+    shared_outcomes, outcomes = _shared_outcomes(graph.get('protocol_outcomes') or [], list(results.values()))
     for identifier in list(keys):
         try:
             study = studies[identifier]
@@ -920,7 +918,12 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             observed, notes = observed_scope(own, studies, values, shared_studies)
             row['scope_notes'] = notes
             envelope['scope'] = {'observed': observed, **({'asserted': asserted} if asserted is not None else {})}
-            envelope['outcome'] = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values, issues)
+            measured = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values, issues)
+            if isinstance(measured.get('name'), str):
+                canonical = shared_outcomes.get(study_table._outcome_name(measured['name']))
+                if canonical:
+                    measured['name'] = canonical['name']
+            envelope['outcome'] = measured
         elif asserted is not None:
             envelope['scope'] = {'asserted': asserted}
         claimed = merged['assertion'][0] if 'assertion' in merged else recorded_assertion({'assertion': recorded['assertion']})

@@ -5003,9 +5003,10 @@
     const row=index==null ? relationship : relationship.outcomes[index];
     const other=g.studies.find(s=>s.id===relationship.study_id && s.id!==study);
     const links=(other?.shared_with || []).filter(r=>r.study_id===study && r.shares===relationship.shares);
+    const outcomeName=name=>String(name).trim().replace(/\s+/g,' ').toLowerCase();
     const matches=index==null ? links : links.flatMap(r=>r.outcomes || []).filter(o=>
       (row.analysis_population==null || (Object.hasOwn(SHARED_POPULATIONS,row.analysis_population) && row.analysis_population!=='not_reported')) &&
-      o.outcome===row.outcome && o.analysis_population===row.analysis_population && o.shared===row.shared &&
+      outcomeName(o.outcome)===outcomeName(row.outcome) && o.analysis_population===row.analysis_population && o.shared===row.shared &&
       o.size===row.other_size && o.other_size===row.size);
     const paired=matches.length===1 ? other.id : null;
     const results=new Set((g.study_results || []).filter(r=>r.study_id===study || (paired && r.study_id===paired)).map(r=>r.id));

@@ -275,7 +275,7 @@ def test_every_exported_study_value_has_a_working_correction():
     def sent(payload):
         study = contribution_editions._exported(payload['studies'][0])
         results = contribution_editions._exported(payload['study_results'])
-        outcomes = claim_envelopes._shared_outcomes([], results)
+        outcomes, _ = claim_envelopes._shared_outcomes([], results)
         keys = {'S1': claim_envelopes.study_key(study), 'S2': 'pmid:456'}
         return claim_envelopes.study_record(study, keys, claim_envelopes.Values(True), outcomes)
 
@@ -338,6 +338,7 @@ def test_matching_shared_counts_change_together(field: str, reverse: str, value:
     data = shared_studies()
     first, second = data['studies']
     second['shared_with'] = [dict(deepcopy(first['shared_with'][0]), study_id='S1')]
+    second['shared_with'][0]['outcomes'][0]['outcome'] = '  STRENGTH '
     prefix = 'shared_with/0/outcomes/0/'
     decision = correction('value:study:S2/' + prefix + field, value, [])
     with pytest.raises(ValueError, match='missing C1'):
