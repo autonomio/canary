@@ -556,6 +556,7 @@ def test_correcting_the_population_rebuilds_the_edition_and_marks_the_study(tmp_
             return payload
         studies = json.dumps(shared_studies()['studies']).replace('R1-p1', 'W1-p0001').replace('R1', 'W1')
         payload['studies'] = json.loads(studies)
+        payload['studies'][1]['shared_with'] = [dict(json.loads(studies)[0]['shared_with'][0], study_id='S1')]
         payload['study_results'][0]['study_id'] = 'S1'
         return payload
     monkeypatch.setattr(coverage_runtime, 'bind_payload', with_sharing)
@@ -566,6 +567,7 @@ def test_correcting_the_population_rebuilds_the_edition_and_marks_the_study(tmp_
     record(tmp_path, decision)
     body = contribution_editions.body(tmp_path, 2)
     changes = contribution_editions.listing(tmp_path)[-1]['corrections']
+    assert [item['id'] for item in changes] == ['S1', 'S2']
     assert changes[0]['field'] == path
     assert changes[0]['evidence'] == ['W1-p0001']
     assert changes[0]['old'] == 'intention_to_treat'
@@ -606,6 +608,14 @@ const answers={field:'analysis_population',analysis_population:'per_protocol',pa
   author:'Reviewer',role:'author',reason:'See table 1.'};
 const decide=()=>sharedDecision(held,{get:k=>answers[k],getAll:()=>[graph.claims[0].text,'Revised.']});
 const d=decide();
+global.crypto ??= require('node:crypto').webcrypto;
+const entries=['accepted','proposed','rejected'].map((status,i)=>({id:String(i+1),replaces:i ? String(i) : null,
+  decision:{...d,status,subject:'Original name'}}));
+const request=sharedRequest({entries,last_entry:'3'},{...d});
+assert.equal(request.replaces,'3');
+assert.equal(request.decision.subject,'Original name');
+graph.studies[1].shared_with=[{...graph.studies[0].shared_with[0],study_id:'S1'}];
+assert.match(sharedFormHtml(sharedCorrection(graph,{dataset:{study:'S2',link:'0',index:'0'}})),/matching record in study S1/);
 assert.equal(d.subject_id,'value:study:S1/shared_with/0/outcomes/0/analysis_population');
 assert.deepEqual(d.evidence,['R1-p1','R1-p2']);
 assert.deepEqual(d.correction,{value:'per_protocol',claims:[{claim_id:'C1',outcome:'unchanged',text:null}],

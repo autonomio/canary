@@ -200,6 +200,11 @@ behind the first set of shared counts. Use `intention_to_treat`, `per_protocol`,
 Both decisions must cite a passage the run holds. Protocol 1.4 calls shared datasets `data` and
 has no separate category for specimens or experiments.
 
+When both studies record the same overlap, one correction updates both copies in the same edition.
+Canary matches the studies, what they share, the outcome, population and counts, reversing the study sizes.
+For a change to what the studies share, it matches the two links directly. Answer for the claims of both
+studies and the summary entries that cite them. The edition lists each changed field under the same decision.
+
 A value correction is a review decision that corrects one field the contribution sends: a study result's value,
 precision or group figure, or a study's characteristic, group, planned variable, subject count, registration or shared
 count. Filling in a value the study did not report, or changing a field's state, is a correction too. Its subject names

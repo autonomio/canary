@@ -247,6 +247,31 @@ def pointers(payload: dict, claim: str) -> list[str]:
     return found
 
 
+def _reciprocal(studies: list[dict], row: dict, path: list[str]) -> tuple[dict, list[str]] | None:
+    """Find the matching copy of the same observation, reversing the two study sizes."""
+    link = row['shared_with'][int(path[1])]
+    matches = []
+    for other in studies:
+        if other.get('id') != link['study_id'] or other is row:
+            continue
+        for i, back in enumerate(other.get('shared_with') or []):
+            if back.get('study_id') != row['id'] or back.get('shares') != link['shares']:
+                continue
+            prefix = ['shared_with', str(i)]
+            if path[-1] == 'shares':
+                matches.append((other, prefix + ['shares']))
+                continue
+            entry = link['outcomes'][int(path[3])]
+            reverse = {'size': 'other_size', 'other_size': 'size'}
+            fields = ('outcome', 'analysis_population', 'shared', 'size', 'other_size')
+            for j, candidate in enumerate(back.get('outcomes') or []):
+                if all(entry.get(k) == candidate.get(reverse.get(k, k)) for k in fields):
+                    field = reverse.get(path[-1], path[-1])
+                    if field in candidate:
+                        matches.append((other, prefix + ['outcomes', str(j), field]))
+    return matches[0] if len(matches) == 1 else None
+
+
 def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) -> tuple[dict, dict]:
     """The payload with one correction applied, checked as an extracted value is, and what it changed.
 
@@ -287,20 +312,28 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
         check = calculation_check(calculated)
         if check is not None and check['status'] == 'not_reproduced':
             raise ValueError(f"The corrected calculation does not reproduce its value; Canary computes {check['computed']}")
-    before = _issues(payload, record, identifier, known)
     corrected = deepcopy(payload)
     row = next(r for r in corrected[collection] if isinstance(r, dict) and r.get('id') == identifier)
     parent, key = _locate(row, path)
     old = deepcopy(parent[key])
     if _session(old) == new:
         raise ValueError('The corrected value is the value already sent')
+    affected = [identifier]
+    paired = None
+    if path[0] == 'shared_with' and (match := _reciprocal(corrected[collection], row, path)):
+        other, reverse = match
+        affected.append(other['id'])
+        counterpart, field = _locate(other, reverse)
+        counterpart[field] = new
+        paired = {'id': other['id'], 'field': '/'.join(reverse)}
     parent[key] = deepcopy(new)
     if isinstance(old, dict) and 'verbatims' in old and isinstance(parent[key], dict):
         parent[key]['verbatims'] = [known[pid] for pid in parent[key].get('passage_ids', [])]
-    added = sorted(set(_issues(corrected, record, identifier, known)) - set(before))
+    added = sorted(issue for item in affected for issue in
+                   set(_issues(corrected, record, item, known)) - set(_issues(payload, record, item, known)))
     if added:
         raise ValueError('The corrected value fails a check the sent value passes: ' + '; '.join(added)[:400])
-    linked = linked_claims(payload, record, identifier)
+    linked = list(dict.fromkeys(c for item in affected for c in linked_claims(payload, record, item)))
     answered = {c['claim_id']: c for c in correction['claims']}
     if sorted(answered) != sorted(linked):
         left, extra = sorted(set(linked) - set(answered)), sorted(set(answered) - set(linked))
@@ -328,4 +361,6 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
     change = {'record': record, 'id': identifier, 'field': joined, 'old': old, 'new': deepcopy(new),
               'claims': [{'claim_id': c, 'outcome': answered[c]['outcome'], 'text': answered[c]['text']} for c in linked],
               'summary': [{'index': i, 'outcome': summarised[i]['outcome'], 'text': summarised[i]['text']} for i in entries]}
+    if paired:
+        change['paired'] = paired
     return corrected, change

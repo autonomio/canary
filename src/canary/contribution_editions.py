@@ -324,7 +324,10 @@ def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, la
             research, change = value_corrections.apply(research, entry['decision'], held)
         except ValueError as error:
             raise EditionRefused(str(error)) from error
+        paired = change.pop('paired', None)
         changes.append(_change(entry, change))
+        if paired:
+            changes.append(_change(entry, dict(change, **paired, claims=[], summary=[])))
     try:
         _verify(research, original)
     except ValueError as error:

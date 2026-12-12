@@ -5001,21 +5001,28 @@
     const {study,link,index}=button.dataset;
     const relationship=g.studies.find(s=>s.id===study).shared_with[link];
     const row=index==null ? relationship : relationship.outcomes[index];
-    const results=new Set((g.study_results || []).filter(r=>r.study_id===study).map(r=>r.id));
+    const other=g.studies.find(s=>s.id===relationship.study_id && s.id!==study);
+    const links=(other?.shared_with || []).filter(r=>r.study_id===study && r.shares===relationship.shares);
+    const matches=index==null ? links : links.flatMap(r=>r.outcomes || []).filter(o=>
+      o.outcome===row.outcome && o.analysis_population===row.analysis_population && o.shared===row.shared &&
+      o.size===row.other_size && o.other_size===row.size);
+    const paired=matches.length===1 ? other.id : null;
+    const results=new Set((g.study_results || []).filter(r=>r.study_id===study || (paired && r.study_id===paired)).map(r=>r.id));
     const claims=(g.claims || []).filter(c=>c.corrected?.outcome!=='withdrawn' && c.study_result_ids?.some(id=>results.has(id)));
     const ids=new Set(claims.map(c=>c.id));
     const summary=(g.executive_summary || []).flatMap((entry,i)=>entry.claim_ids?.some(id=>ids.has(id)) ? [{...entry,index:i+1}] : []);
     const prefix=`value:study:${study}/shared_with/${link}/`;
-    return {row,claims,summary,prefix:index==null ? prefix : prefix+`outcomes/${index}/`};
+    return {row,claims,summary,paired,prefix:index==null ? prefix : prefix+`outcomes/${index}/`};
   }
 
-  function sharedFormHtml({row,claims,summary}) {
+  function sharedFormHtml({row,claims,summary,paired}) {
     const person=discussionPerson();
     const options=(labels,selected)=>Object.entries(labels).map(([key,label])=>`<option value="${esc(key)}"${key===selected ? ' selected' : ''}>${esc(label)}</option>`).join('');
     const counts=Object.fromEntries(Object.entries(SHARED_FIELDS).filter(([key])=>key!=='analysis_population'));
     const fields=Object.hasOwn(row,'analysis_population') ? SHARED_FIELDS : counts;
     const text=(label,value)=>`<label>${esc(label)}<textarea required name="wording">${esc(value)}</textarea></label>`;
     return `<form class="discussion-form shared-correction">
+      ${paired ? `<p>This also updates the matching record in study ${esc(paired)}.</p>` : ''}
       ${Object.hasOwn(row,'shares') ? `<input type="hidden" name="field" value="shares">
       <label>What the studies share<select name="shares" required>${options({participants:'Participants',specimens:'Specimens',experiments:'Experiments',datasets:'Datasets'},row.shares)}</select></label>` : `
       <label>Field<select name="field" required><option value="">Choose a field</option>${options(fields)}</select></label>
@@ -5041,6 +5048,14 @@
       proposed_by:null,checked_by:null,decided_by:{kind:'person',identity:'self_declared',name:data.get('author').trim(),role:data.get('role').trim()},
       correction:{value,claims:claims.map((c,i)=>({claim_id:c.id,...answer(c.text,words[i])})),
         summary:summary.map((s,i)=>({index:s.index,...answer(s.text,words[claims.length+i])}))}};
+  }
+
+  function sharedRequest(history, decision) {
+    const replaced=new Set(history.entries.map(e=>e.replaces));
+    const current=history.entries.filter(e=>!replaced.has(e.id) && (e.subject_id || e.decision.subject_id)===decision.subject_id);
+    if (current.length>1) throw new Error('There are several current decisions for this field. Check the decision history.');
+    if (current.length) decision.subject=current[0].decision.subject;
+    return reviewRequest({decision,replaces:current[0]?.id || null,interface:'dashboard'},history.last_entry);
   }
 
   function setUpSharedCorrections() {
@@ -5070,12 +5085,10 @@
           e.preventDefault();
           if (key!==S.selected) return;
           const decision=sharedDecision(held,new FormData(form));
-          const replaces=held.row.corrected_fields?.[fields.field.value]?.entry_id || null;
-          const request=reviewRequest({decision,replaces,interface:'dashboard'},history.last_entry);
           const submit=form.querySelector('[type="submit"]');
           submit.disabled=true;
           try {
-            await api(root+'/review-decisions',jsonPost(request));
+            await api(root+'/review-decisions',jsonPost(sharedRequest(history,decision)));
             close();
             toast('Correction saved in a new contribution edition.');
             await loadResearch(key);

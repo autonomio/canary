@@ -327,3 +327,23 @@ def test_correcting_what_studies_share_checks_the_link_and_evidence():
     links.append(dict(links[0], shares='datasets'))
     with pytest.raises(ValueError, match='duplicate_shared_link'):
         value_corrections.apply(data, decision, HELD)
+
+
+@pytest.mark.parametrize('field,reverse,value', [('size', 'other_size', 49), ('other_size', 'size', 50),
+                                                ('analysis_population', 'analysis_population', 'per_protocol'),
+                                                ('shared', 'shared', 3)])
+def test_matching_shared_counts_change_together(field: str, reverse: str, value: str | int) -> None:
+    from copy import deepcopy
+
+    data = shared_studies()
+    first, second = data['studies']
+    second['shared_with'] = [dict(deepcopy(first['shared_with'][0]), study_id='S1')]
+    prefix = 'shared_with/0/outcomes/0/'
+    decision = correction('value:study:S2/' + prefix + field, value, [])
+    with pytest.raises(ValueError, match='missing C1'):
+        value_corrections.apply(data, decision, HELD)
+    decision['correction']['claims'] = revised()
+    updated, change = value_corrections.apply(data, decision, HELD)
+    assert change['paired'] == {'id': 'S1', 'field': prefix + reverse}
+    for row, name in zip(updated['studies'], [reverse, field]):
+        assert row['shared_with'][0]['outcomes'][0][name] == value
