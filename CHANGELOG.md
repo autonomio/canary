@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.28.0 on 12th of December, 2026
+
+- Preview how Resolvent 1.4 will read each claim. The dashboard shows which evidence and studies support it and whether the studies overlap too much for low uncertainty. The current export protocol stays the same.
+- Correct the analysis population, shared counts and what two studies share from the study table. When both studies record the same overlap, one correction updates both records in a new edition.
+- Keep workspace paths out of contributions. Downloads omit the workspace field from older runs and leave the sealed files intact. Canary refuses a download if it detects another local path or a local account name.
+
 ## v0.27.1 on 11th of December, 2026
 
 - Fix the measurement keeping a year after a reference's first author, as in "Shafaghi 2016 in Iranian patients", as a row: a year after a word the first author of one of the run's references published that year is cited by is a publication year. The words are those before the comma of "Surname, Given", or else the last word that is not a suffix such as Jr., with the word before it when the last word could be initials; accents, letters such as Ø and curly apostrophes are folded, a name may hold an apostrophe, as in O'Brien, and a year after a month name is a date.
