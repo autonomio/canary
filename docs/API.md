@@ -273,7 +273,8 @@ and the findings view still identify the stored edition. New runs omit the path 
 
 The dashboard and API show which contribution IDs each envelope would use under protocol 1.4.
 `built.export.claims` maps each Canary claim to its contribution ID and provenance. Evidence items
-share their group's ID. A paper maps to all the passages cited from it, including in study reports.
+share their group's ID. After grouping, the evidence must match the evidence on that claim.
+Each assessment that names a study must refer to one in the claim's design. A paper maps to all the passages cited from it, including in study reports.
 If a reference has no counterpart, `built.export.error` names each missing reference. The preview still
 shows the IDs it could match and the grades. Any missing reference prevents a 1.4 contribution from being prepared.
 For claims with a study design, `worth` shows how much independent evidence remains after overlap.

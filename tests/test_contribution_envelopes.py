@@ -6,7 +6,7 @@ from canary.contribution_envelopes import prepare, preview
 
 
 def edition():
-    return {'claims': [{'id': 'c1', 'uncertainty': 'low'}, {'id': 'c2', 'uncertainty': 'high'}],
+    return {'claims': [{'id': 'c1', 'uncertainty': 'low', 'evidence_ids': ['e1']}, {'id': 'c2', 'uncertainty': 'high'}],
             'evidence': [{'id': 'e1'}],
             'sources': [{'id': sid, 'locator': json.dumps({'reference_id': 'W2'})} for sid in ('s1', 's2')],
             'method_metadata': {'id_map': {'claims': {'C1': 'c1', 'C2': 'c2', 'C3': 'c3'}, 'evidence': {'E-X': 'e1'}}}}
@@ -192,3 +192,23 @@ def test_integral_json_counts_obey_the_same_bounds() -> None:
     with pytest.raises(ValueError, match='shares more'):
         prepare(edition(), overlap(101.0))
     assert prepare(edition(), overlap(10.0))[1] == prepare(edition(), overlap(10))[1]
+
+
+@pytest.mark.parametrize('ids', [[], ['E2.999'], ['E-X', 'E2']])
+def test_provenance_must_match_the_claims_own_evidence(ids: list[str]) -> None:
+    doc, rows = edition(), stored()
+    doc['evidence'].append({'id': 'e2'})
+    doc['method_metadata']['id_map']['evidence']['E2'] = 'e2'
+    rows['claims'][0]['envelope']['provenance']['evidence_ids'] = ids
+    with pytest.raises(ValueError, match='Evidence for C1'):
+        prepare(doc, rows)
+    assert 'e2' not in preview(json.dumps(doc).encode(), rows)['claims']['C1']['provenance']['evidence_ids']
+
+
+def test_an_assessment_cannot_borrow_a_study_from_another_claim() -> None:
+    rows = overlap(10)
+    envelope = rows['claims'][0]['envelope']
+    envelope['design']['study_ids'] = ['pmid:1']
+    envelope['assessments'] = [{'study_id': 'pmid:2'}]
+    with pytest.raises(ValueError, match='outside its design'):
+        prepare(edition(), rows)

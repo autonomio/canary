@@ -152,8 +152,17 @@ def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
             continue
         envelope = deepcopy(row['envelope'])
         provenance = envelope.get('provenance', {})
+        mapped = list(dict.fromkeys(filter(None, map(group, provenance.get('evidence_ids', [])))))
+        expected = set(claims[local].get('evidence_ids', []))
+        if set(mapped) != expected:
+            errors.append(f"Evidence for {row['claim_id']} differs from the contribution claim: "
+                          + ', '.join(sorted(set(mapped) ^ expected)) + '.')
         if 'evidence_ids' in provenance:
-            provenance['evidence_ids'] = list(dict.fromkeys(filter(None, map(group, provenance['evidence_ids']))))
+            provenance['evidence_ids'] = [key for key in mapped if key in expected]
+        named = envelope.get('design', {}).get('study_ids', [])
+        for assessment in envelope.get('assessments', []):
+            if 'study_id' in assessment and assessment['study_id'] not in named:
+                errors.append(f"Assessment for {row['claim_id']} names a study outside its design: {assessment['study_id']}.")
         if 'source_ids' in provenance:
             provenance['source_ids'] = sources(provenance['source_ids'])
         claims[local]['envelope'] = envelope
