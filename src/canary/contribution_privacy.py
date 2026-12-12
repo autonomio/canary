@@ -4,11 +4,11 @@ import json
 import re
 
 _PATH = re.compile(
-    r"""(?:^|[\s"'\x60(\[{:<=])(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\|file:/|"""
+    r"""(?:^|[\s"'\x60(\[{:<=“‘«「【])(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\|file:/|"""
     r"""(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)(?:[\\/]|$)|"""
     r"""/(?:home|users|private|tmp|var|opt|data|mnt|root|usr|etc|volumes|workspace|app|srv|projects?)(?:/|$)|"""
-    r"""/[^\s/]+/(?:[^\s/]+/|[^\s/]+\.[a-z0-9]{1,12}\b))""", re.IGNORECASE)
-_ACCOUNT = re.compile(r"""\b(?:login|account|user(?:name)?)\b["']?\s*[:=]?\s*["'\x60]?([\w.-]+)""", re.IGNORECASE)
+    r"""/[^\s/]+/(?:[^\s/]+/|[^\s/]+\.[a-z][a-z0-9]{0,11}\b))""", re.IGNORECASE)
+_ACCOUNT = re.compile(r"""\b(?:login|account|user(?:name)?)\b["']?\s*[:=]?\s*["'\x60“‘«]?([\w.-]+)""", re.IGNORECASE)
 _PATH_FIELDS = {'file', 'path', 'directory', 'cwd', 'bundle', 'workspace', 'filename', 'local_file'}
 
 

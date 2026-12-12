@@ -127,3 +127,11 @@ def test_delivery_distinguishes_scientific_units_from_machine_details(monkeypatc
             contribution_privacy.check({'note': detail})
     with pytest.raises(ValueError, match='local'):
         contribution_privacy.check({'file_path': '/custom'})
+
+
+def test_prose_punctuation_and_decimal_units(monkeypatch):
+    monkeypatch.setattr(getpass, 'getuser', lambda: 'alice')
+    contribution_privacy.check({'quote': 'eGFR 60 mL /min/1.73 m²'})
+    for text in ['See “/Users/alice/file.pdf”', '‘/home/alice/data’', '«/tmp/record»', 'username: “alice”']:
+        with pytest.raises(ValueError, match='local'):
+            contribution_privacy.check({'quote': text})
