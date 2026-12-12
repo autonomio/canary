@@ -235,6 +235,24 @@ def test_shared_counts_follow_the_protocol_outcome_across_spellings(name: str) -
         return mapped['claims'][0]['uncertainty']
 
     assert grade() == 'low'
+    later_plan = dict(planned, protocol_version='v2', name='ERADICATION   rate')
+    graph['protocol_outcomes'].append(later_plan)
+    graph['study_results'][1]['outcome']['protocol_version'] = 'v2'
+    assert grade() == 'low'
+    later_plan['name'] = 'Another outcome'
+    assert grade() == 'medium'
+    later_plan['name'] = planned['name']
+    planned['time_point'] = '6 weeks'
+    follow_up = graph['study_results'][1]['outcome_result']
+    original = follow_up.pop('time_point')
+    assert grade() == 'medium'
+    for missing in (None, {}, bound(' '), {'state': 'unclear'}):
+        follow_up['time_point'] = missing
+        rows, studies = built(graph)
+        assert studies[0]['sharing'][0]['outcomes'][0]['outcome']['time_point']['state'] == 'unknown'
+        assert grade() == 'medium'
+    follow_up['time_point'] = original
+    assert grade() == 'low'
     later = result('R3', 'S2', time_point=bound('12 weeks'))
     later['outcome']['name'] = name
     graph['study_results'].append(later)

@@ -185,7 +185,7 @@ def _outcome_key(link: Record) -> tuple[str, str | None] | None:
 
 
 def outcome(results: list[Record], protocol: list[Record], synthesis: Record | None, values: Values,
-            issues: list[Record] | None = None) -> Record:
+            shared_outcomes: dict[str, Record], issues: list[Record] | None = None) -> Record:
     """What was measured: the planned outcome from the protocol, with the results' metric, unit and time point. Each
     result's unit is the one it reports; the protocol's unit stands in only when the result reports none, and a result
     reporting another unit is listed."""
@@ -211,6 +211,8 @@ def outcome(results: list[Record], protocol: list[Record], synthesis: Record | N
     if synthesis is not None:
         names = [_text(synthesis.get('outcome'))] if _text(synthesis.get('outcome')) else names
         metrics = [_text(synthesis.get('effect_measure'))] if _text(synthesis.get('effect_measure')) else metrics
+    names = [shared_outcomes.get(study_table._outcome_name(name), {}).get('name', name)
+             if isinstance(name, str) else name for name in names]
     found = {'name': _merge(names, 'the outcome'), 'metric': _merge(metrics, 'the effect measure'),
              'unit': _merge(units, 'the unit'), 'time_point': _merge(times, 'the time point'),
              'comparison': _text((synthesis or {}).get('comparison'))}
@@ -396,7 +398,7 @@ def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dic
     defined = {key: o for o in _rows(protocol) if (key := _outcome_key(o))}
     names: dict[str, str] = {}
     times: dict[str, set[str]] = {}
-
+    incomplete: set[str] = set()
     by_study: dict[str, set[str]] = {}
 
     def remember(name: str | None, time: str | None, study: str | None = None) -> None:
@@ -407,6 +409,8 @@ def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dic
                 by_study.setdefault(study, set()).add(key)
             if time:
                 times.setdefault(key, set()).add(time)
+            elif study is not None:
+                incomplete.add(key)
 
     for planned in _rows(protocol):
         remember(_text(planned.get('name')), _text(planned.get('time_point')))
@@ -419,9 +423,13 @@ def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dic
         point = recorded.get('time_point') if isinstance(recorded, dict) else None
         remember(_text(planned.get('name')) or _text(link.get('name')),
                  _text(point.get('value')) if isinstance(point, dict) else None, result.get('study_id'))
-    return {key: {'name': name, 'time_point': next(iter(times[key])) if len(times.get(key, ())) == 1 else
-                  unstated('unknown', 'No single time point for the shared outcome.')}
-            for key, name in names.items()}, by_study
+    outcomes: dict[str, Record] = {}
+    for label, name in names.items():
+        points = times.get(label, set())
+        agreed = label not in incomplete and len(points) == 1
+        outcomes[label] = {'name': name, 'time_point': next(iter(points)) if agreed else
+                           unstated('unknown', 'No single time point for the shared outcome.')}
+    return outcomes, by_study
 
 
 def study_record(study: Record, keys: dict[str, str], values: Values, outcomes_by_name: dict[str, Record]) -> Record:
@@ -927,12 +935,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             observed, notes = observed_scope(own, studies, values, shared_studies)
             row['scope_notes'] = notes
             envelope['scope'] = {'observed': observed, **({'asserted': asserted} if asserted is not None else {})}
-            measured = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values, issues)
-            if isinstance(measured.get('name'), str):
-                canonical = shared_outcomes.get(study_table._outcome_name(measured['name']))
-                if canonical:
-                    measured['name'] = canonical['name']
-            envelope['outcome'] = measured
+            envelope['outcome'] = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values,
+                                          shared_outcomes, issues)
         elif asserted is not None:
             envelope['scope'] = {'asserted': asserted}
         claimed = merged['assertion'][0] if 'assertion' in merged else recorded_assertion({'assertion': recorded['assertion']})
