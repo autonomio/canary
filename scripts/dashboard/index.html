@@ -2220,8 +2220,9 @@
         if (d.contribution_edition_error) return `<p role="alert">Canary could not read the corrected contribution editions: ${esc(d.contribution_edition_error)}</p>`;
         const x=d.answer?.contribution_edition;
         if (!x) return '';
+        if (d.compiled_bundle?.contribution?.delivery_error) return `<p>Contribution edition ${esc(x.number)} · ${esc(d.compiled_bundle.contribution.delivery_error)}</p>`;
         const route=`/api/runs/${encodeURIComponent(S.selected)}/contribution-editions`;
-        return `<p class="hint" data-qa="contribution-edition">Contribution edition ${esc(x.number)} · <code>${esc(String(x.sha256).slice(0,12))}</code> · replaces <code>${esc(String(x.previous_sha256 || '').slice(0,12))}</code> · values below show its corrections. The Resolvent handoff is edition 1, the sealed export.</p><p><a class="text-action" href="${route}/${encodeURIComponent(x.number)}" download="contribution-edition-${esc(x.number)}.json">Download edition ${esc(x.number)}</a> <a class="text-action" href="${route}" download="contribution-editions.json">List editions and corrections</a></p>`;
+        return `<p class="hint" data-qa="contribution-edition">Contribution edition ${esc(x.number)} · stored hash <code>${esc(String(x.sha256).slice(0,12))}</code> · replaces <code>${esc(String(x.previous_sha256 || '').slice(0,12))}</code> · values below show its corrections. The Resolvent handoff uses edition 1. Downloads omit the workspace path from older runs.</p><p><a class="text-action" href="${route}/${encodeURIComponent(x.number)}" download="contribution-edition-${esc(x.number)}.json">Download edition ${esc(x.number)}</a> <a class="text-action" href="${route}" download="contribution-editions.json">List editions and corrections</a></p>`;
       }
       function contributionHtml(b, verification) {
         const c=b.contribution, mb=x=>(x/1000000).toFixed(2);
@@ -3132,16 +3133,19 @@
         if (!b) return '';
         if (!b.specification) return `<details class="coverage" data-detail="research-bundle"><summary>Research bundle · ${esc(b.state.replaceAll('_',' '))}</summary>${(b.limitations || []).map(x=>`<p>${esc(x)}</p>`).join('')}</details>`;
         const retained=b.retention?.mode==='bundle_only', partCount=b.contribution?.part_count;
+        const blocked=b.contribution?.delivery_error;
         const singleFile=b.contribution?.within_limit!==false;
         const p=b.specification, spec=p.resolved, root=`/api/runs/${encodeURIComponent(S.selected)}/bundle`;
         const exportUrl=`/api/runs/${encodeURIComponent(S.selected)}/exports/resolvent`;
         const links=[];
         if (b.state==='finished') {
-          const jsonDownload=retained && singleFile;
+          const jsonDownload=retained && singleFile && !blocked;
           if (jsonDownload) links.push(`<a class="text-action" href="${exportUrl}" download="research-bundle.json">Download research bundle</a>`);
           const archiveLabel=jsonDownload ? "Download full bundle (ZIP)" : retained ? "Download retained bundle archive" : "Download bundle";
           links.push(`<a class="text-action" href="${root}/archive" download="research-bundle.zip">${archiveLabel}</a>`);
-          if (partCount) {
+          if (blocked) {
+            links.push(`<p role="alert">${esc(blocked)} The original ZIP contains the saved files. Check it before sharing.</p>`);
+          } else if (partCount) {
             links.push(`<a class="text-action" href="${exportUrl}" download="export-manifest.json">Download export manifest</a>`);
             for (let part=1;part<=partCount;part++) {
               links.push(`<a class="text-action" href="${exportUrl}?part=${part}" download="export-part-${part}.json">Download part ${part}</a>`);
@@ -3150,7 +3154,7 @@
             links.push(`<a class="text-action" href="${exportUrl}" download="resolvent-submission.json">Resolvent handoff</a>`);
           }
         }
-        return `<details class="coverage" data-detail="research-bundle"><summary>Research bundle · ${esc(b.state)}${b.execution?.status ? ` / ${esc(b.execution.status)}` : ''} · ${esc(p.spec_sha256.slice(0,12))}</summary><p class="hint">${esc(b.id || 'Input staged')} · compiler ${esc(p.compiler_version)}${retained ? " · Bundle only; full papers released" : ""}</p>${!retained ? '<p class="hint">Working sources are released only after the saved bundle passes integrity and input checks.</p>' : ""}${b.id ? '<button class="btn small" data-action="review-decisions">Review decisions</button>' : ''}${studyBriefHtml(spec)}${researchStateHtml(spec)}${bundleEncodingHtml(b)}${contributionHtml(b, d.answer?.verification)}${editionsHtml(d)}${envelopesHtml()}${localCorpusHtml(d)}${additionalSourcesHtml(d)}<p>${esc(spec.research.model)} / ${esc(spec.research.effort)} research · ${esc(spec.audit.model)} / ${esc(spec.audit.effort)} audit · ${esc(spec.retrieval.target_papers)} target papers · ${Number.isInteger(spec.audit.max_correction_rounds) ? `${esc(spec.audit.max_correction_rounds)} correction rounds · ` : ''}${spec.audit.budget_seconds === null ? 'No audit time limit' : Number.isFinite(spec.audit.budget_seconds) ? `${esc(spec.audit.budget_seconds)}s recorded audit limit` : 'Audit time limit not recorded'}</p><details><summary>Original YAML</summary><pre class="search-query">${esc(p.source_yaml)}</pre></details><details><summary>Resolved settings and recorded engine</summary><pre class="search-query">${esc(JSON.stringify({resolved:spec,engine:p.engine || null,checks:p.checks},null,2))}</pre></details><button class="btn small" data-action="repeat-bundle">Repeat these settings</button>${d.protocol_available ? protocolDownload(S.selected) : ''}${b.state==='finished' ? ` ${links.join(' · ')}<details><summary>Handoff semantics</summary><p class="hint">${d.answer?.export_policy?.connector_version>=4 ? "Audited reported findings export as source-attributed observed facts. Low uncertainty is retained only with audited independent, inspected supporting evidence; otherwise it remains at least medium. Revisions and withheld claims remain visible. " : "Original uncertainty and freshness are retained. Candidate uncertainty is at least medium until evidence independence is established. "}This is candidate input for Resolvent admission; export does not approve or publish findings.</p><p class="hint">Canary packs its own JSON losslessly and resolves it in code. Native Resolvent claims, evidence and sources remain readable in the smaller export. An oversized verified export is available in numbered parts with SHA-256 checksums for each part and the reassembled file. Native round records name each repeated payload snapshot by SHA-256; complete records stay in the research artifact and its round history.</p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/exports/resolvent?representation=expanded" download="research-bundle-expanded.json">Expanded JSON for reading (not size-bounded)</a></details>` : ''}<details><summary>Saved artifacts (${b.artifacts.length})</summary><ul>${b.artifacts.map(a=>`<li><a href="${root}/artifacts/${a.path.split('/').map(encodeURIComponent).join('/')}" download>${esc(a.path)}</a> · ${esc(a.bytes)} bytes · <code>${esc(a.sha256)}</code></li>`).join('')}</ul></details>${(b.limitations || []).map(x=>`<p class="hint">${esc(x)}</p>`).join('')}</details>${b.state==='finished' ? measurementHtml() : ''}`;
+        return `<details class="coverage" data-detail="research-bundle"><summary>Research bundle · ${esc(b.state)}${b.execution?.status ? ` / ${esc(b.execution.status)}` : ''} · ${esc(p.spec_sha256.slice(0,12))}</summary><p class="hint">${esc(b.id || 'Input staged')} · compiler ${esc(p.compiler_version)}${retained ? " · Bundle only; full papers released" : ""}</p>${!retained ? '<p class="hint">Working sources are released only after the saved bundle passes integrity and input checks.</p>' : ""}${b.id ? '<button class="btn small" data-action="review-decisions">Review decisions</button>' : ''}${studyBriefHtml(spec)}${researchStateHtml(spec)}${bundleEncodingHtml(b)}${contributionHtml(b, d.answer?.verification)}${editionsHtml(d)}${envelopesHtml()}${localCorpusHtml(d)}${additionalSourcesHtml(d)}<p>${esc(spec.research.model)} / ${esc(spec.research.effort)} research · ${esc(spec.audit.model)} / ${esc(spec.audit.effort)} audit · ${esc(spec.retrieval.target_papers)} target papers · ${Number.isInteger(spec.audit.max_correction_rounds) ? `${esc(spec.audit.max_correction_rounds)} correction rounds · ` : ''}${spec.audit.budget_seconds === null ? 'No audit time limit' : Number.isFinite(spec.audit.budget_seconds) ? `${esc(spec.audit.budget_seconds)}s recorded audit limit` : 'Audit time limit not recorded'}</p><details><summary>Original YAML</summary><pre class="search-query">${esc(p.source_yaml)}</pre></details><details><summary>Resolved settings and recorded engine</summary><pre class="search-query">${esc(JSON.stringify({resolved:spec,engine:p.engine || null,checks:p.checks},null,2))}</pre></details><button class="btn small" data-action="repeat-bundle">Repeat these settings</button>${d.protocol_available ? protocolDownload(S.selected) : ''}${b.state==='finished' ? ` ${links.join(' · ')}${blocked ? '' : `<details><summary>Handoff semantics</summary><p class="hint">${d.answer?.export_policy?.connector_version>=4 ? "Audited reported findings export as source-attributed observed facts. Low uncertainty is retained only with audited independent, inspected supporting evidence; otherwise it remains at least medium. Revisions and withheld claims remain visible. " : "Original uncertainty and freshness are retained. Candidate uncertainty is at least medium until evidence independence is established. "}This is candidate input for Resolvent admission; export does not approve or publish findings.</p><p class="hint">Canary packs its own JSON losslessly and resolves it in code. Native Resolvent claims, evidence and sources remain readable in the smaller export. An oversized verified export is available in numbered parts with SHA-256 checksums for each part and the reassembled file. Native round records name each repeated payload snapshot by SHA-256; complete records stay in the research artifact and its round history.</p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/exports/resolvent?representation=expanded" download="research-bundle-expanded.json">Expanded JSON for reading (not size-bounded)</a></details>`}` : ''}<details><summary>Saved artifacts (${b.artifacts.length})</summary><ul>${b.artifacts.map(a=>`<li><a href="${root}/artifacts/${a.path.split('/').map(encodeURIComponent).join('/')}" download>${esc(a.path)}</a> · ${esc(a.bytes)} bytes · <code>${esc(a.sha256)}</code></li>`).join('')}</ul></details>${(b.limitations || []).map(x=>`<p class="hint">${esc(x)}</p>`).join('')}</details>${b.state==='finished' ? measurementHtml() : ''}`;
       }
       function synthesisHtml(r, d) {
         const body = reportText(d.synthesis_md);
@@ -4223,7 +4227,7 @@
           slot.querySelector("textarea, button[type=submit]").focus();
         });
         document.addEventListener("submit", async event => {
-          const form = event.target.closest(".discussion-form:not(.assessment-decision)");
+          const form = event.target.closest("[data-discussion-key] .discussion-form:not(.assessment-decision)");
           if (!form) return;
           event.preventDefault();
           const key = form.closest("[data-discussion-key]").dataset.discussionKey;
@@ -4991,6 +4995,114 @@
     if(!found.assessments.length) return '<span class="muted">No risk-of-bias assessment recorded</span>';
     return found.assessments.map(a=>`${a.dispute ? `<p role="alert">${esc(a.dispute)}</p>` : ''}${(a.look_again || []).map(x=>`<p role="alert">Look again: ${esc(x)}</p>`).join('')}${(a.binding || []).map(x=>['unknown_result','other_study'].includes(x.kind) ? `<p role="alert">${esc(x.text)}</p>` : `<p class="hint">${esc(x.text)}</p>`).join('')}${(a.dependents_to_recheck || []).length ? `<p role="alert">Look again at ${esc(a.dependents_to_recheck.map(x=>`${x.kind} ${x.id}`).join(', '))}: they were written before this assessment changed or while it is disputed.</p>` : ''}${a.current.map(biasEntryHtml).join('')}${a.proposals.map(e=>biasEntryHtml({...e,open:true})).join('')}${a.earlier.length ? `<details><summary>Earlier entries (${a.earlier.length})</summary>${a.earlier.map(biasEntryHtml).join('')}</details>` : ''}`).join('') + '<p class="hint">The auditor\u2019s uncertainty grade for each claim is a separate judgement and does not change these assessments.</p>';
   }
+  const SHARED_FIELDS={analysis_population:'Analysis population',shared:'Shared count',size:'This study’s size',other_size:'Other study’s size'};
+
+  function sharedCorrection(g, button) {
+    const {study,link,index}=button.dataset;
+    const relationship=g.studies.find(s=>s.id===study).shared_with[link];
+    const row=index==null ? relationship : relationship.outcomes[index];
+    const other=g.studies.find(s=>s.id===relationship.study_id && s.id!==study);
+    const links=(other?.shared_with || []).filter(r=>r.study_id===study && r.shares===relationship.shares);
+    const outcomeName=name=>String(name).trim().replace(/\s+/g,' ').toLowerCase();
+    const matches=index==null ? links : links.flatMap(r=>r.outcomes || []).filter(o=>
+      (row.analysis_population==null || (Object.hasOwn(SHARED_POPULATIONS,row.analysis_population) && row.analysis_population!=='not_reported')) &&
+      outcomeName(o.outcome)===outcomeName(row.outcome) && o.analysis_population===row.analysis_population && o.shared===row.shared &&
+      o.size===row.other_size && o.other_size===row.size);
+    const paired=matches.length===1 ? other.id : null;
+    const results=new Set((g.study_results || []).filter(r=>r.study_id===study || (paired && r.study_id===paired)).map(r=>r.id));
+    const claims=(g.claims || []).filter(c=>c.corrected?.outcome!=='withdrawn' && c.study_result_ids?.some(id=>results.has(id)));
+    const ids=new Set(claims.map(c=>c.id));
+    const summary=(g.executive_summary || []).flatMap((entry,i)=>entry.claim_ids?.some(id=>ids.has(id)) ? [{...entry,index:i+1}] : []);
+    const prefix=`value:study:${study}/shared_with/${link}/`;
+    return {row,claims,summary,paired,prefix:index==null ? prefix : prefix+`outcomes/${index}/`};
+  }
+
+  function sharedFormHtml({row,claims,summary,paired}) {
+    const person=discussionPerson();
+    const options=(labels,selected)=>Object.entries(labels).map(([key,label])=>`<option value="${esc(key)}"${key===selected ? ' selected' : ''}>${esc(label)}</option>`).join('');
+    const counts=Object.fromEntries(Object.entries(SHARED_FIELDS).filter(([key])=>key!=='analysis_population'));
+    const fields=Object.hasOwn(row,'analysis_population') ? SHARED_FIELDS : counts;
+    const text=(label,value)=>`<label>${esc(label)}<textarea required name="wording">${esc(value)}</textarea></label>`;
+    return `<form class="discussion-form shared-correction">
+      ${paired ? `<p>This also updates the matching record in study ${esc(paired)}.</p>` : ''}
+      ${Object.hasOwn(row,'shares') ? `<input type="hidden" name="field" value="shares">
+      <label>What the studies share<select name="shares" required>${options({participants:'Participants',specimens:'Specimens',experiments:'Experiments',datasets:'Datasets'},row.shares)}</select></label>` : `
+      <label>Field<select name="field" required><option value="">Choose a field</option>${options(fields)}</select></label>
+      <label data-shared-field="analysis_population">Correct population<select name="analysis_population" required><option value="">Select a population</option>${options(SHARED_POPULATIONS,row.analysis_population)}</select></label>
+      ${Object.entries(counts).map(([key,label])=>`<label data-shared-field="${key}">${label} (leave blank if unreported)<input name="${key}" type="number" min="0" step="1" value="${esc(row[key] ?? '')}"></label>`).join('')}
+      `}
+      <label>Passage IDs, separated by commas<input name="passages" required value="${esc((row.passage_ids || []).join(', '))}"></label>
+      <label>Reason for this correction<textarea name="reason" required></textarea></label>
+      ${claims.length ? '<p>Check each affected statement. Edit the text if the correction changes it.</p>' : ''}
+      ${claims.map(c=>text('Claim '+c.id,c.text)).join('')}${summary.map(s=>text('Summary entry '+s.index,s.text)).join('')}
+      <label>Your name<input name="author" required value="${esc(person.name)}"></label>
+      <label>Role<input name="role" required value="${esc(person.role || 'author')}"></label>
+      <button class="btn" type="submit">Save correction</button> <button class="btn quiet" type="button" data-cancel-shared>Cancel</button>
+      <p role="status" class="discussion-status"></p></form>`;
+  }
+
+  function sharedDecision({claims,summary,prefix}, data) {
+    const field=data.get('field'), words=data.getAll('wording');
+    const value=['shares','analysis_population'].includes(field) ? data.get(field) : data.get(field) ? Number(data.get(field)) : null;
+    const answer=(old,wording)=>old===wording ? {outcome:'unchanged',text:null} : {outcome:'revised',text:wording};
+    return {subject:'Corrected value',subject_id:prefix+field,judgement:'Corrected',status:'accepted',
+      reason:data.get('reason').trim(),evidence:data.get('passages').split(',').map(s=>s.trim()).filter(Boolean),
+      proposed_by:null,checked_by:null,decided_by:{kind:'person',identity:'self_declared',name:data.get('author').trim(),role:data.get('role').trim()},
+      correction:{value,claims:claims.map((c,i)=>({claim_id:c.id,...answer(c.text,words[i])})),
+        summary:summary.map((s,i)=>({index:s.index,...answer(s.text,words[claims.length+i])}))}};
+  }
+
+  function sharedRequest(history, decision) {
+    const replaced=new Set(history.entries.map(e=>e.replaces));
+    const current=history.entries.filter(e=>!replaced.has(e.id) && (e.subject_id || e.decision.subject_id)===decision.subject_id);
+    if (current.length>1) throw new Error('There are several current decisions for this field. Check the decision history.');
+    if (current.length) decision.subject=current[0].decision.subject;
+    return reviewRequest({decision,replaces:current[0]?.id || null,interface:'dashboard'},history.last_entry);
+  }
+
+  function setUpSharedCorrections() {
+    document.addEventListener('click',async event=>{
+      const button=event.target.closest('[data-correct-shared]');
+      if (!button) return;
+      const key=S.selected, root=`/api/runs/${encodeURIComponent(key)}`;
+      const held=sharedCorrection(qaGraph(S.research[key]),button);
+      button.disabled=true;
+      try {
+        const history=await api(root+'/review-decisions');
+        if (key!==S.selected || !button.isConnected) { button.disabled=false; return; }
+        const actions=button.closest('.source-actions');
+        actions.insertAdjacentHTML('afterend',sharedFormHtml(held));
+        const form=actions.nextElementSibling, fields=form.elements;
+        const close=()=>{form.remove();button.disabled=false;button.focus();};
+        form.querySelector('[data-cancel-shared]').onclick=close;
+        fields.field.onchange=()=>{
+          for (const label of form.querySelectorAll('[data-shared-field]')) {
+            label.hidden=label.dataset.sharedField!==fields.field.value;
+            fields[label.dataset.sharedField].disabled=label.hidden;
+          }
+        };
+        fields.field.onchange();
+        (fields.shares || fields.field).focus();
+        form.onsubmit=async e=>{
+          e.preventDefault();
+          if (key!==S.selected) return;
+          const decision=sharedDecision(held,new FormData(form));
+          const submit=form.querySelector('[type="submit"]');
+          submit.disabled=true;
+          try {
+            await api(root+'/review-decisions',jsonPost(sharedRequest(history,decision)));
+            close();
+            toast('Correction saved in a new contribution edition.');
+            await loadResearch(key);
+          } catch (error) {
+            form.querySelector('.discussion-status').textContent=error.message;
+            submit.disabled=false;
+          }
+        };
+      } catch (error) { button.disabled=false; toast(error.message,true); }
+    });
+  }
+
   function studyTableHtml(g) {
     if(!Array.isArray(g?.studies)) return '';
     const assessed=S.assessments[S.selected], byStudy=Object.fromEntries((assessed?.studies || []).map(x=>[x.study_id,x]));
@@ -5008,7 +5120,7 @@
       const groups=(st.groups || []).map(x=>`<p>${esc(x.id)}</p>${x.description || x.corrected_fields?.description ? cell(x.description,x.corrected_fields?.description) : ''}${x.sample_size || x.corrected_fields?.sample_size ? `<p class="hint">Sample size</p>${cell(x.sample_size,x.corrected_fields?.sample_size)}` : ''}`).join('') || '<span class="muted">None recorded</span>';
       const variables=(st.planned_variables || []).map(v=>`<p>${esc(v.name)}</p>${cell(v.value,v.corrected_fields?.value)}`).join('') || '<span class="muted">None planned</span>';
       const count=n=>Number.isInteger(n) ? esc(fmt(n)) : 'not reported';
-      const shared=(st.shared_with || []).map(x=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}</div>${(x.outcomes || []).map(o=>`<p>${esc(o.outcome)}${populationName(o.analysis_population) ? `, ${esc(populationName(o.analysis_population))}` : ''}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}${['shared','size','other_size'].map(k=>correctedHtml(o.corrected_fields?.[k])).join('')}<div class="source-actions">${sources(o.passage_ids)}</div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
+      const shared=(st.shared_with || []).map((x,link)=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}<button type="button" class="btn small" data-correct-shared data-study="${esc(st.id)}" data-link="${link}">Correct what the studies share</button></div>${correctedHtml(x.corrected_fields?.shares)}${(x.outcomes || []).map((o,index)=>`<p>${esc(o.outcome)}${populationName(o.analysis_population) ? `, ${esc(populationName(o.analysis_population))}` : ''}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}${Object.keys(SHARED_FIELDS).map(k=>correctedHtml(o.corrected_fields?.[k])).join('')}<div class="source-actions">${sources(o.passage_ids)}<button type="button" class="btn small" data-correct-shared data-study="${esc(st.id)}" data-link="${link}" data-index="${index}">Correct population or counts</button></div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
       const replaced=new Set((reading?.status_replaces || []).map(i=>JSON.stringify(i)));
       const flagged=issues.filter(i=>i.study_id===st.id && !replaced.has(JSON.stringify(i))), alerts=flagged.map(i=>`<p role="alert">${esc(studyIssueText(i))}</p>`).join('');
       const linked=(g.study_results || []).filter(x=>x.study_id===st.id), results=linked.map(x=>studyResultButton(x.id,'')).join(' ') || '<span class="muted">None recorded</span>';
@@ -5309,10 +5421,19 @@
     const as=e.assertion || {}, by=row.recorded_by || {}, who=k=>by[k]==='person' ? ' <span class="badge">Recorded by a person</span>' : by[k]==='people disagree' ? ' <span class="badge attention">People disagree</span>' : '';
     const read=Object.values(row.origins || {}).filter(o=>o==='text_checked').length;
     const facts=[typeof as.relation==='string' ? as.relation : 'relation unknown', as.value?.type || 'no value', a?.values ? `${a.anchored} of ${a.values} values tied to the claim` : '', read ? `${read} read from text and checked against the result` : '', issues.length ? `${issues.length} ${issues.length===1 ? 'issue' : 'issues'}` : ''].filter(Boolean);
-    const design=e.design?.study_ids ? e.design.study_ids.map(k=>`<code>${esc(k)}</code>`).join(' ') : envelopeUnstated(e.design);
+    const mapped=found.built?.export?.claims?.[id], links=mapped?.provenance || {};
+    const refs=mapped ? [mapped.id,...(links.evidence_ids || []),...(links.source_ids || [])].map(esc).join(' · ') : '';
+    const worth=mapped?.worth;
+    const count=worth?.studies.length;
+    const amount=worth && !worth.at_least_1_8 && worth.decimal==='1.8000' ? 'just under 1.8' : worth?.decimal;
+    const overlap=worth?.pairs?.some(pair=>pair.unknown) ? ' Missing counts or time points are treated as complete overlap.' : '';
+    const unknown=e.design?.state;
+    const reason=unknown ? 'The studies are unknown. Low uncertainty requires known studies.' : count ? `${count} ${count===1 ? 'study' : 'studies'} · worth ${esc(amount)} after overlap.` : 'No studies identified.';
+    const grade=worth ? `<dt>Resolvent 1.4</dt><dd>${reason}${overlap} ${mapped.uncertainty!==mapped.original_uncertainty ? 'Uncertainty rises from low to medium.'+(unknown ? '' : ' Low requires a worth of at least 1.8.') : 'Uncertainty stays '+esc(mapped.uncertainty)+'.'}</dd>` : '';
+    const design=Array.isArray(e.design?.study_ids) ? e.design.study_ids.map(k=>`<code>${esc(k)}</code>`).join(' ') : envelopeUnstated(e.design);
     const assessments=(e.assessments || []).map(x=>`<li>${esc(String(x.kind).replaceAll('_',' '))}${x.study_id ? ` · <code>${esc(x.study_id)}</code>` : ''}: ${typeof x.judgement==='string' ? esc(x.judgement) : envelopeUnstated(x.judgement)}</li>`).join('');
     const notes=(row.scope_notes || []).map(n=>`<p class="hint">${esc(n)}</p>`).join('');
-    return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · ${facts.map(esc).join(' · ')}</summary><p class="hint">Values tied to the claim’s words</p><p>${envelopeStatement(row.statement, e)}</p><dl><dt>Relation</dt><dd>${typeof as.relation==='string' ? esc(as.relation) : envelopeUnstated(as.relation)}${who('assertion')}</dd><dt>Value</dt><dd>${envelopeValue(as.value)}</dd><dt>Uncertainty</dt><dd>${envelopeUncertainty(as.uncertainty)}</dd><dt>Test</dt><dd>${envelopeTest(as.test)}</dd><dt>Scope the claim asserts</dt><dd>${envelopeScope(e.scope?.asserted)}${who('asserted_scope')}</dd><dt>Scope the studies observed</dt><dd>${envelopeScope(e.scope?.observed)}${notes}</dd><dt>Outcome</dt><dd>${e.outcome ? envelopeText(e.outcome.name) : '<span class="muted">Not recorded</span>'}</dd><dt>Studies</dt><dd>${design || '<span class="muted">None</span>'}</dd>${assessments ? `<dt>Assessments</dt><dd><ul>${assessments}</ul></dd>` : ''}</dl>${issuesHtml}</details>`;
+    return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · ${facts.map(esc).join(' · ')}</summary><p class="hint">Values tied to the claim’s words</p><p>${envelopeStatement(row.statement, e)}</p><dl><dt>Relation</dt><dd>${typeof as.relation==='string' ? esc(as.relation) : envelopeUnstated(as.relation)}${who('assertion')}</dd><dt>Value</dt><dd>${envelopeValue(as.value)}</dd><dt>Uncertainty</dt><dd>${envelopeUncertainty(as.uncertainty)}</dd><dt>Test</dt><dd>${envelopeTest(as.test)}</dd><dt>Scope the claim asserts</dt><dd>${envelopeScope(e.scope?.asserted)}${who('asserted_scope')}</dd><dt>Scope the studies observed</dt><dd>${envelopeScope(e.scope?.observed)}${notes}</dd><dt>Outcome</dt><dd>${e.outcome ? envelopeText(e.outcome.name) : '<span class="muted">Not recorded</span>'}</dd>${grade}${refs ? `<dt>Contribution IDs</dt><dd>${refs}</dd>` : ''}<dt>Studies</dt><dd>${design || '<span class="muted">None</span>'}</dd>${assessments ? `<dt>Assessments</dt><dd><ul>${assessments}</ul></dd>` : ''}</dl>${issuesHtml}</details>`;
   }
   function envelopesHtml() {
     const found=S.envelopes[S.selected];
@@ -5322,7 +5443,8 @@
     const n=found.counts || {}, x=found.edition || {}, b=found.built || {}, since=(b.decisions_since || []).length;
     const behind=b.latest_edition && b.latest_edition!==x.number;
     const stale=b.older_builder || since || behind ? `<p class="envelope-stale" role="status" data-qa="envelopes-stale">${behind ? `Contribution edition ${esc(b.latest_edition)} has no envelopes yet; these are edition ${esc(x.number)}’s. ` : ''}${b.older_builder ? `Envelopes may be out of date: built by older code <code>${esc(String(b.builder_sha256 || '').slice(0,12))}</code>; the current code is <code>${esc(String(b.current_builder_sha256 || '').slice(0,12))}</code>.` : ''}${since ? ` ${esc(since)} decision${since===1 ? '' : 's'} that can change an envelope ${since===1 ? 'was' : 'were'} recorded since they were built.` : ''} Rebuilding makes a new contribution edition when they change. ${rebuild}</p>` : '';
-    return stale + `<p class="hint" data-qa="claim-envelopes">Claim envelopes (Resolvent ${esc(found.protocol)}) · ${esc(n.with_envelope)} of ${esc(n.claims)} claims · ${esc(n.values - n.values_without_span)} of ${esc(n.values)} values tied to the claim’s words · ${esc(n.with_issues)} with issues · from contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code></p><p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/claim-envelopes" download="claim-envelopes.json">Download claim envelopes</a></p>`;
+    const problem=b.export?.error ? `<p class="notice">Cannot prepare this edition for Resolvent 1.4. ${esc(b.export.error)}</p>` : '';
+    return stale + problem + `<p class="hint" data-qa="claim-envelopes">Claim envelopes (Resolvent ${esc(found.protocol)}) · ${esc(n.with_envelope)} of ${esc(n.claims)} claims · ${esc(n.values - n.values_without_span)} of ${esc(n.values)} values tied to the claim’s words · ${esc(n.with_issues)} with issues · from contribution edition ${esc(x.number)} <code>${esc(String(x.sha256 || '').slice(0,12))}</code></p><p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/claim-envelopes" download="claim-envelopes.json">Download claim envelopes</a></p>`;
   }
   const MEASURE_ROLES={'/assertion/value/number':'the value','/assertion/value/low':'the lower end of the value','/assertion/value/high':'the upper end of the value','/assertion/value/centre':'the centre of the value','/assertion/uncertainty/low':'the lower bound of the uncertainty','/assertion/uncertainty/high':'the upper bound of the uncertainty','/assertion/uncertainty/number':'the uncertainty','/assertion/uncertainty/level':'the uncertainty’s level'};
   const MEASURE_OUTCOMES={pass:'Passes',fail:'Fails',incomplete:'Scoring incomplete',edition_changed:'A newer edition exists'};
@@ -6382,6 +6504,7 @@ ${measureSetupHtml(m)}</details>`;
         openReviewDialog = setUpReviewDialog();
         setUpDiscussion();
         setUpAssessmentProposals();
+        setUpSharedCorrections();
         setUpMeasurement();
         setUpInvestigations();
         setUpChecklistAnswers();

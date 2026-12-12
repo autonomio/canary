@@ -20,7 +20,7 @@ from zipfile import BadZipFile, ZipFile, is_zipfile
 
 import jsonschema
 
-from . import audit_validation, bundle_encoding, compact_bundle, corrections, coverage_protocol as protocol
+from . import audit_validation, bundle_encoding, compact_bundle, contribution_privacy, corrections, coverage_protocol as protocol
 from . import coverage_runtime as engine, coverage_sources, research_bundle, source_adapters
 from .research_spec import digest, verify_recorded
 
@@ -448,7 +448,7 @@ def contribution(receipt):
             'independent': False, 'limitations': ['Source independence was not assessed.'], 'premise_claim_ids': []})
         metadata[claim_id] = {key: original[key] for key in ('statement_sha256', 'claim_snapshot_sha256')}
         metadata[claim_id].update(original_claim_id=check['claim_id'], final_verdict='supported')
-    return {'schema_version': '1.0', 'id': 'RUN-' + receipt['id'], 'input_method': 'source_material',
+    result = {'schema_version': '1.0', 'id': 'RUN-' + receipt['id'], 'input_method': 'source_material',
         'created_at': receipt['created_at'], 'researcher': 'Canary', 'title': title[:200], 'scope': title,
         'origin': {'mode': 'retrospective', 'coverage': 'partial', 'limitations': ['Selected historical claims only.']},
         'parent_run_id': None, 'brief': None, 'sources': sources, 'evidence': evidence, 'claims': claims,
@@ -461,6 +461,8 @@ def contribution(receipt):
         'method_metadata': {'producer': 'canary', 'bundle_id': snapshot['bundle_id'], 'claim_metadata': metadata,
             'verification': {'recheck_id': receipt['id'], 'snapshot': snapshot, 'checks': receipt['claims'],
                              'audit': receipt.get('audit')}}}
+    contribution_privacy.check(result)
+    return result
 
 
 

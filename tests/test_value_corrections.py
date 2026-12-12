@@ -194,3 +194,198 @@ def test_a_correction_s_evidence_names_passages_the_run_holds_even_for_a_scalar_
     estimate = correction('value:result:SR1/outcome_result/estimate', {'text': '4.3', 'passage_ids': ['R1-p2']}, revised())
     with pytest.raises(ValueError, match='R9-p1'):
         value_corrections.apply(payload(), dict(estimate, evidence=['R1-p2', 'R9-p1']), HELD)
+
+
+def shared_studies():
+    data = payload()
+    first = data['studies'][0]
+    first['shared_with'] = [{'study_id': 'S2', 'shares': 'participants', 'status': 'confirmed',
+                             'basis': 'Same cohort.', 'passage_ids': ['R1-p1'],
+                             'outcomes': [{'outcome': 'Strength', 'shared': 2, 'size': 40, 'other_size': 40,
+                                           'analysis_population': 'intention_to_treat', 'basis': 'Table 1',
+                                           'passage_ids': ['R1-p1']}]}]
+    data['studies'].append(dict(first, id='S2', shared_with=[], reports=[]))
+    return data
+
+
+def test_shared_population_corrections_need_a_known_value_passage_and_every_claim():
+    data = shared_studies()
+    name = 'value:study:S1/shared_with/0/outcomes/0/analysis_population'
+    decision = correction(name, 'per_protocol', revised())
+    updated, change = value_corrections.apply(data, decision, HELD)
+    assert change['old'] == 'intention_to_treat' and change['new'] == 'per_protocol'
+    assert updated['studies'][0]['shared_with'][0]['outcomes'][0]['analysis_population'] == 'per_protocol'
+    for bad, error in [(dict(decision, evidence=[]), 'cite a passage'),
+                       (dict(decision, evidence=['missing']), 'does not hold'),
+                       (correction(name, 'all', revised()), 'shape'),
+                       (correction(name, 'as_treated', []), 'missing C1')]:
+        with pytest.raises(ValueError, match=error):
+            value_corrections.apply(data, bad, HELD)
+
+
+def test_every_shared_outcome_value_can_be_corrected_with_its_extraction_schema():
+    from canary.coverage_protocol import _studies_schema
+    studies = _studies_schema({})['items']['properties']
+    fields = studies['shared_with']['items']['properties']['outcomes']['items']['properties']
+    for name in fields.keys() - {'outcome', 'basis', 'passage_ids'}:
+        path = 'shared_with/0/outcomes/0/' + name
+        kind = value_corrections._kind('study', path)
+        assert kind, name
+        assert value_corrections._field_schema('study', kind, path) == fields[name]
+
+
+def test_every_extracted_study_and_result_value_has_a_correction_path():
+    from canary.coverage_protocol import investigation_schema
+    fields = investigation_schema()['properties']
+    study = fields['studies']['items']['properties']
+    result = fields['study_results']['items']['properties']
+    outcome = result['outcome_result']['anyOf'][0]['properties']
+
+    def paths(record, prefix, properties, *metadata):
+        for field in properties.keys() - set(metadata):
+            assert value_corrections._kind(record, prefix + field), prefix + field
+
+    paths('study', '', study, 'id', 'citation', 'subject', 'reports', 'registrations', 'characteristics',
+          'groups', 'planned_variables', 'shared_with')
+    paths('study', 'characteristics/', study['characteristics']['properties'])
+    paths('study', 'registrations/0/', study['registrations']['items']['properties'], 'passage_ids')
+    paths('study', 'groups/0/', study['groups']['items']['properties'], 'id')
+    paths('study', 'planned_variables/0/', study['planned_variables']['items']['properties'], 'name')
+    paths('result', '', result, 'id', 'reference_ids', 'result_type', 'fields', 'version_or_cohort_note',
+          'study_id', 'outcome', 'outcome_result')
+    paths('result', 'fields/', result['fields']['properties'])
+    paths('result', 'outcome_result/', outcome, 'availability', 'protocol_agreement', 'groups', 'estimate_basis',
+          'larger_value_favours')
+    paths('result', 'outcome_result/groups/0/', outcome['groups']['items']['properties'], 'group_id')
+    paths('result', 'outcome_result/precision/', outcome['precision']['anyOf'][0]['properties'])
+
+
+def test_every_exported_study_value_has_a_working_correction():
+    from canary import claim_envelopes, contribution_editions
+
+    data = shared_studies()
+    first = data['studies'][0]
+    first['characteristics'].update(design=field('Trial'), population=field('Adults'),
+                                    sample_size=field('40'), funding=field('University'))
+    first['registrations'] = [{'registry': 'nct', 'registry_name': None, 'number': 'NCT01234567',
+                               'passage_ids': ['R1-p1']}]
+    first['reports'][0]['identifiers'] = {'doi': '10.1000/example', 'openalex': 'W123', 'pmid': '123'}
+    data['study_results'][0]['outcome'] = {'name': 'Strength'}
+
+    def sent(payload):
+        study = contribution_editions._exported(payload['studies'][0])
+        results = contribution_editions._exported(payload['study_results'])
+        outcomes, _ = claim_envelopes._shared_outcomes([], results)
+        keys = {'S1': claim_envelopes.study_key(study), 'S2': 'pmid:456'}
+        return claim_envelopes.study_record(study, keys, claim_envelopes.Values(True), outcomes)
+
+    def leaves(node, prefix=''):
+        if isinstance(node, (list, dict)) and node:
+            for key, value in (enumerate(node) if isinstance(node, list) else node.items()):
+                yield from leaves(value, f'{prefix}/{key}')
+        else:
+            yield prefix, node
+
+    identifiers = {'/sharing/0/study_id', '/sharing/0/outcomes/0/outcome/name',
+                   '/identifiers/reports/0/main', '/identifiers/reports/0/source_ids/0',
+                   '/identifiers/reports/0/doi', '/identifiers/reports/0/openalex', '/identifiers/reports/0/pmid'}
+    before = dict(leaves(sent(data)))
+    covered = set()
+    shared = 'study:S1/shared_with/0/outcomes/0/'
+    for path, value in [
+        ('study:S1/registrations/0/number', 'NCT07654321'),
+        ('study:S1/characteristics/design', field('Cohort')),
+        ('study:S1/characteristics/population', field('Older adults')),
+        ('study:S1/characteristics/sample_size', field('41')),
+        ('study:S1/characteristics/funding', field('Foundation')),
+        ('study:S1/shared_with/0/shares', 'datasets'),
+        ('result:SR1/outcome_result/time_point', field('48 hours')),
+        (shared + 'analysis_population', 'per_protocol'),
+        (shared + 'shared', 3), (shared + 'size', 41), (shared + 'other_size', 42),
+    ]:
+        updated, _ = value_corrections.apply(data, correction('value:' + path, value, revised()), HELD)
+        after = dict(leaves(sent(updated)))
+        if path.endswith('/shares'):
+            assert after['/sharing/0/shares'] == 'data'
+        assert after.keys() == before.keys(), path
+        changed = {key for key in before if after[key] != before[key]}
+        assert changed, path
+        covered.update(changed)
+    assert before.keys() - identifiers == covered
+
+
+def test_correcting_what_studies_share_checks_the_link_and_evidence():
+    data = shared_studies()
+    name = 'value:study:S1/shared_with/0/shares'
+    decision = correction(name, 'datasets', revised())
+    for bad, error in [(dict(decision, evidence=[]), 'cite a passage'),
+                       (correction(name, 'unknown', revised()), 'shape'),
+                       (correction(name, 'datasets', []), 'missing C1')]:
+        with pytest.raises(ValueError, match=error):
+            value_corrections.apply(data, bad, HELD)
+    links = data['studies'][0]['shared_with']
+    links.append(dict(links[0], shares='datasets'))
+    with pytest.raises(ValueError, match='duplicate_shared_link'):
+        value_corrections.apply(data, decision, HELD)
+
+
+@pytest.mark.parametrize('field,reverse,value', [('size', 'other_size', 49), ('other_size', 'size', 50),
+                                                ('analysis_population', 'analysis_population', 'per_protocol'),
+                                                ('shared', 'shared', 3)])
+def test_matching_shared_counts_change_together(field: str, reverse: str, value: str | int) -> None:
+    from copy import deepcopy
+
+    data = shared_studies()
+    first, second = data['studies']
+    second['shared_with'] = [dict(deepcopy(first['shared_with'][0]), study_id='S1')]
+    second['shared_with'][0]['outcomes'][0]['outcome'] = '  STRENGTH '
+    prefix = 'shared_with/0/outcomes/0/'
+    decision = correction('value:study:S2/' + prefix + field, value, [])
+    with pytest.raises(ValueError, match='missing C1'):
+        value_corrections.apply(data, decision, HELD)
+    decision['correction']['claims'] = revised()
+    updated, change = value_corrections.apply(data, decision, HELD)
+    assert change['paired'] == {'id': 'S1', 'field': prefix + reverse}
+    for row, name in zip(updated['studies'], [reverse, field]):
+        assert row['shared_with'][0]['outcomes'][0][name] == value
+
+
+@pytest.mark.parametrize('field,value', [('shared', 41.0), ('size', 1.0), ('other_size', 1.0)])
+def test_integral_json_corrections_cannot_exceed_either_size(field: str, value: float) -> None:
+    name = 'value:study:S1/shared_with/0/outcomes/0/' + field
+    with pytest.raises(ValueError, match='shared_count_exceeds_size'):
+        value_corrections.apply(shared_studies(), correction(name, value, revised()), HELD)
+
+
+def test_unreported_populations_do_not_identify_the_same_observation() -> None:
+    from copy import deepcopy
+
+    data = shared_studies()
+    first, second = data['studies']
+    first['shared_with'][0]['outcomes'][0]['analysis_population'] = 'not_reported'
+    second['shared_with'] = [dict(deepcopy(first['shared_with'][0]), study_id='S1')]
+    decision = correction('value:study:S1/shared_with/0/outcomes/0/shared', 3.0, revised())
+    updated, change = value_corrections.apply(data, decision, HELD)
+    assert 'paired' not in change
+    assert updated['studies'][1] == second
+    assert type(change['new']) is int
+
+
+def test_correct_each_unreported_population_without_changing_the_other_study() -> None:
+    from copy import deepcopy
+
+    data = shared_studies()
+    first, second = data['studies']
+    first['shared_with'][0]['outcomes'][0]['analysis_population'] = 'not_reported'
+    second['shared_with'] = [dict(deepcopy(first['shared_with'][0]), study_id='S1')]
+    path = '/shared_with/0/outcomes/0/analysis_population'
+    one = correction('value:study:S1' + path, 'per_protocol', revised())
+    partial, _ = value_corrections.apply(data, one, HELD)
+    assert partial['studies'][1] == second
+    conflict = correction('value:study:S2' + path, 'as_treated', [])
+    with pytest.raises(ValueError, match='shared_populations_differ'):
+        value_corrections.apply(partial, conflict, HELD)
+    two = correction('value:study:S2' + path, 'per_protocol', [])
+    updated, _ = value_corrections.apply(partial, two, HELD)
+    assert all(s['shared_with'][0]['outcomes'][0]['analysis_population'] == 'per_protocol'
+               for s in updated['studies'])

@@ -7,7 +7,7 @@ from functools import lru_cache
 from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
-from . import envelope_text
+from . import envelope_text, study_table
 from .envelope_text import POWER, digits_of, power_value
 from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS
 
@@ -177,16 +177,25 @@ def asserted_scope(recorded: Any) -> Record | None:
     return scope
 
 
+def _outcome_key(link: Record) -> tuple[str, str | None] | None:
+    identifier, version = link.get('id'), link.get('protocol_version')
+    if isinstance(identifier, str) and identifier and (version is None or isinstance(version, str)):
+        return identifier, version
+    return None
+
+
 def outcome(results: list[Record], protocol: list[Record], synthesis: Record | None, values: Values,
-            issues: list[Record] | None = None) -> Record:
+            shared_outcomes: dict[str, Record], issues: list[Record] | None = None) -> Record:
     """What was measured: the planned outcome from the protocol, with the results' metric, unit and time point. Each
     result's unit is the one it reports; the protocol's unit stands in only when the result reports none, and a result
     reporting another unit is listed."""
-    defined = {(o.get('id'), o.get('protocol_version')): o for o in _rows(protocol)}
+    defined = {key: o for o in _rows(protocol) if (key := _outcome_key(o))}
     names, metrics, units, times = [], [], [], []
     for result in results:
-        link = result.get('outcome') if isinstance(result.get('outcome'), dict) else {}
-        planned = defined.get((link.get('id'), link.get('protocol_version'))) or {}
+        link = result.get('outcome')
+        if not isinstance(link, dict):
+            link = {}
+        planned = defined.get(key, {}) if (key := _outcome_key(link)) else {}
         recorded = result.get('outcome_result') or {}
         fields = result.get('fields') or {}
         names.append(_text(planned.get('name')) or _text(link.get('name')) or values.text(fields.get('outcome')))
@@ -202,6 +211,8 @@ def outcome(results: list[Record], protocol: list[Record], synthesis: Record | N
     if synthesis is not None:
         names = [_text(synthesis.get('outcome'))] if _text(synthesis.get('outcome')) else names
         metrics = [_text(synthesis.get('effect_measure'))] if _text(synthesis.get('effect_measure')) else metrics
+    names = [shared_outcomes.get(study_table._outcome_name(name), {}).get('name', name)
+             if isinstance(name, str) else name for name in names]
     found = {'name': _merge(names, 'the outcome'), 'metric': _merge(metrics, 'the effect measure'),
              'unit': _merge(units, 'the unit'), 'time_point': _merge(times, 'the time point'),
              'comparison': _text((synthesis or {}).get('comparison'))}
@@ -221,9 +232,9 @@ def uncertainty(precision: Any, values: Values, issues: list[Record]) -> Any:
         text = values.text(precision)
         return unstated('unknown', f'Recorded before precision was typed, as "{text}".') if isinstance(text, str) else None
     if kind not in UNCERTAINTY_KINDS:
-        words = {'range': 'a range', 'not_reported': 'a ± value of unstated kind', 'other': 'another kind'}[kind] \
-            if kind in ('range', 'not_reported', 'other') else kind
-        return unstated('unknown', f'The study reports {words}, which 1.4 has no statistical uncertainty type for.')
+        detail = {'range': 'The study reports a range.', 'not_reported': 'The study gives a ± value without naming the kind of precision.',
+                  'other': 'The study describes precision in its own words.'}.get(kind, 'The study reports a different kind of precision.')
+        return unstated('unknown', detail + ' Canary keeps this precision in the study result and omits it from the envelope.')
     part = lambda name: number(precision.get(name), values, issues, 'precision/' + name)
     if kind == 'confidence_interval':
         level = part('level')
@@ -367,7 +378,61 @@ def study_key(study: Record) -> str | None:
     return next((keys[name] for name in ('doi', 'openalex', 'pmid') if name in keys), None)
 
 
-def study_record(study: Record, keys: dict[str, str], values: Values) -> Record:
+def _analysis_population(entry: Record) -> str | Record:
+    population = entry.get('analysis_population')
+    if population in ('intention_to_treat', 'per_protocol'):
+        return population
+    if population == 'as_treated':
+        return {'other': 'as treated'}
+    if population == 'other':
+        return unstated('unknown', 'Canary recorded the population as “other” without its name.')
+    if population == 'not_applicable':
+        return unstated('not_applicable')
+    if population == 'not_reported':
+        return unstated('unreported')
+    return unstated('unknown', 'The study names no specific analysis population.')
+
+
+def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dict[str, Record], dict[str, set[str]]]:
+    """Match the protocol's spelling and use a time only if every recorded follow-up agrees."""
+    defined = {key: o for o in _rows(protocol) if (key := _outcome_key(o))}
+    names: dict[str, str] = {}
+    times: dict[str, set[str]] = {}
+    incomplete: set[str] = set()
+    by_study: dict[str, set[str]] = {}
+
+    def remember(name: str | None, time: str | None, study: str | None = None) -> None:
+        if name:
+            key = study_table._outcome_name(name)
+            names.setdefault(key, name)
+            if isinstance(study, str):
+                by_study.setdefault(study, set()).add(key)
+            if time:
+                times.setdefault(key, set()).add(time)
+            elif study is not None:
+                incomplete.add(key)
+
+    for planned in _rows(protocol):
+        remember(_text(planned.get('name')), _text(planned.get('time_point')))
+    for result in results:
+        link = result.get('outcome')
+        if not isinstance(link, dict):
+            continue
+        planned = defined.get(key, {}) if (key := _outcome_key(link)) else {}
+        recorded = result.get('outcome_result')
+        point = recorded.get('time_point') if isinstance(recorded, dict) else None
+        remember(_text(planned.get('name')) or _text(link.get('name')),
+                 _text(point.get('value')) if isinstance(point, dict) else None, result.get('study_id'))
+    outcomes: dict[str, Record] = {}
+    for label, name in names.items():
+        points = times.get(label, set())
+        agreed = label not in incomplete and len(points) == 1
+        outcomes[label] = {'name': name, 'time_point': next(iter(points)) if agreed else
+                           unstated('unknown', 'No single time point for the shared outcome.')}
+    return outcomes, by_study
+
+
+def study_record(study: Record, keys: dict[str, str], values: Values, outcomes_by_name: dict[str, Record]) -> Record:
     """A study as a 1.4 study record: its key, every identifier it has, its design and what it shares."""
     main = next((r for r in _rows(study.get('reports')) if r.get('kind') == 'primary'), None)
     reports = [dict(main=r is main, **_report_keys(r), source_ids=[r['reference_id']]) if _text(r.get('reference_id'))
@@ -380,17 +445,23 @@ def study_record(study: Record, keys: dict[str, str], values: Values) -> Record:
               'sample_size': int(size) if isinstance(size, str) and size.isdigit() else
               (size if isinstance(size, dict) else None),
               'funding': values.text(characteristics.get('funding'))}
-    record = {'id': keys[study['id']], 'identifiers': {'registrations': registration_keys(study), 'reports': reports},
+    record: Record = {'id': keys[study['id']], 'identifiers': {'registrations': registration_keys(study), 'reports': reports},
               'design': {k: v for k, v in design.items() if v is not None}}
     sharing = []
     for link in _rows(study.get('shared_with')):
         other = keys.get(link.get('study_id'))
-        outcomes = [{'outcome': {'name': o['outcome'], 'time_point': unstated('unknown', 'Not recorded for the sharing.')},
-                     **{n: o[n] if type(o.get(n)) is int else unstated('unknown', 'Not recorded.')
-                        for n in ('shared', 'size', 'other_size')}}
+        outcomes = [{'outcome': outcomes_by_name.get(study_table._outcome_name(o['outcome']), {
+                         'name': o['outcome'], 'time_point': unstated('unknown', 'No single time point for the shared outcome.')}),
+                     'analysis_population': _analysis_population(o),
+                     **{n: value if (value := study_table.whole_count(o.get(n))) is not None else unstated('unknown', 'Not recorded.')
+                        for n in study_table.SHARED_COUNTS}}
                     for o in _rows(link.get('outcomes')) if _text(o.get('outcome'))]
         if other and outcomes:
-            shares = link.get('shares') if link.get('shares') in ('participants', 'data') else unstated('unknown')
+            shares = link.get('shares')
+            if shares == 'datasets':
+                shares = 'data'
+            elif shares not in ('participants', 'data'):
+                shares = unstated('unknown')
             sharing.append({'study_id': other, 'shares': shares, 'outcomes': outcomes})
     if sharing:
         record['sharing'] = sharing
@@ -783,9 +854,19 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 keys[identifier] = key
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
             unsent[identifier] = {'study_id': identifier, 'key': None, 'errors': [f'{type(error).__name__}: {str(error)[:200]}']}
+    shared_outcomes, outcomes = _shared_outcomes(graph.get('protocol_outcomes') or [], list(results.values()))
     for identifier in list(keys):
         try:
-            record = study_record(studies[identifier], keys, values)
+            study = studies[identifier]
+            links = []
+            for link in _rows(study.get('shared_with')):
+                if link.get('study_id') in keys and not any(_text(o.get('outcome')) for o in _rows(link.get('outcomes'))):
+                    names = outcomes.get(identifier, set()) | outcomes.get(link['study_id'], set())
+                    if not names:
+                        raise ValueError('A known overlap has no outcome to attach its unknown counts to.')
+                    link = dict(link, outcomes=[{'outcome': name} for name in sorted(names)])
+                links.append(link)
+            record = study_record(dict(study, shared_with=links), keys, values, shared_outcomes)
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
             unsent[identifier] = {'study_id': identifier, 'key': keys[identifier],
                                   'errors': [f'{type(error).__name__}: {str(error)[:200]}']}
@@ -854,7 +935,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             observed, notes = observed_scope(own, studies, values, shared_studies)
             row['scope_notes'] = notes
             envelope['scope'] = {'observed': observed, **({'asserted': asserted} if asserted is not None else {})}
-            envelope['outcome'] = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values, issues)
+            envelope['outcome'] = outcome(own, graph.get('protocol_outcomes') or [], synthesis, values,
+                                          shared_outcomes, issues)
         elif asserted is not None:
             envelope['scope'] = {'asserted': asserted}
         claimed = merged['assertion'][0] if 'assertion' in merged else recorded_assertion({'assertion': recorded['assertion']})
@@ -959,6 +1041,13 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                         'reason': 'Canary could not build an envelope from what this claim records.',
                         'issues': [{'kind': 'envelope_not_built', 'error': f'{type(error).__name__}: {str(error)[:200]}'}],
                         'passages': {}})
+    pending = list(named)
+    while pending:
+        for link in _rows(studies[pending.pop()].get('shared_with')):
+            target = link.get('study_id')
+            if target in records and target not in named:
+                named.add(target)
+                pending.append(target)
     return out, [records[s] for s in studies if s in named], [unsent[s] for s in studies if s in unsent and s in cited]
 
 

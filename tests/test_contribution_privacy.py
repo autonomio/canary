@@ -1,0 +1,144 @@
+import getpass
+import hashlib
+import json
+
+import pytest
+
+from canary import bundle_connectors, bundle_encoding, compact_bundle, contribution_editions, contribution_privacy, runs
+from test_compact_bundle import prepared
+from test_contribution_editions import correction, record, revised
+from test_verified_exports import finish
+
+
+def test_compaction_keeps_the_workspace_local(tmp_path):
+    workspace = tmp_path / getpass.getuser() / 'workspace'
+    workspace.mkdir(parents=True)
+    prepared(workspace)
+    compact_bundle.retain(workspace)
+    assert runs.parse_bundle(workspace)['bundle'] == str(workspace)
+    for representation in ('compact', 'expanded'):
+        doc = bundle_connectors.export(workspace, 'resolvent', representation=representation)
+        assert 'bundle' not in doc['method_metadata']['canary_record']
+        assert str(workspace) not in json.dumps(doc)
+
+
+def test_every_edition_is_portable(tmp_path, monkeypatch):
+    monkeypatch.setattr(getpass, 'getuser', lambda: 'private-operator')
+    workspace = tmp_path / getpass.getuser() / 'review'
+    workspace.mkdir(parents=True)
+    finish(workspace)
+    (workspace / '.run-reservation').touch()
+    compact_bundle.retain(workspace)
+    record(workspace, correction('First change', revised()))
+    record(workspace, correction('Second change', revised('Updated.'), subject='value:result:S1/fields/units'), 'r2')
+    for number in (1, 2, 3):
+        body = contribution_editions.body(workspace, number)
+        rendered = json.dumps(bundle_encoding.expand(json.loads(body)))
+        assert str(tmp_path) not in rendered and getpass.getuser() not in rendered
+
+
+@pytest.mark.parametrize('detail', ['/project/paper.pdf', '~/work', r'C:\papers\a.pdf', 'see /Users/operator/a',
+                                    'account private-operator', 'see /data/sources/file',
+                                    'See **/Users/operator/a.pdf**', 'notes|/home/operator/file',
+                                    '_/tmp/draft_', '~~/data/old~~',
+                                    'see /custom/file', '/archive/.notes', 'see **/custom/file**',
+                                    '/資料/記録', '/123/report', 'see /custom/file.',
+                                    'file:///tmp/download', '$HOME/papers', r'%USERPROFILE%\papers'])
+def test_local_details_inside_an_artifact_stop_delivery_without_editing_it(monkeypatch, detail):
+    monkeypatch.setattr(getpass, 'getuser', lambda: 'private-operator')
+    text = json.dumps({'note': detail})
+    with pytest.raises(ValueError, match='local'):
+        contribution_privacy.check({'result': {'artifacts': [{'content': text}]}})
+    contribution_privacy.check({'url': 'https://example.org/123', 'path': 'papers/a.pdf', 'value': '12 mg/day'})
+
+
+def test_legacy_downloads_remove_only_the_workspace(tmp_path, monkeypatch):
+    prepared(tmp_path)
+    compact_bundle.retain(tmp_path)
+    old = compact_bundle.read(tmp_path)
+    old['method_metadata']['canary_record']['bundle'] = '/Users/operator/work'
+    monkeypatch.setattr(compact_bundle, 'read', lambda *a, **kw: old)
+    for representation in ('compact', 'expanded'):
+        delivered = bundle_connectors.export(tmp_path, 'resolvent', representation=representation)
+        assert 'bundle' not in delivered['method_metadata']['canary_record']
+    assert b'/Users/operator' not in contribution_editions.body(tmp_path, 1)
+    assert old['method_metadata']['canary_record']['bundle'] == '/Users/operator/work'
+
+
+def test_container_identity_and_numbered_citations_are_portable(tmp_path, monkeypatch):
+    monkeypatch.setattr(getpass, 'getuser', lambda: 'canary')
+    prepared(tmp_path)
+    compact_bundle.retain(tmp_path)
+    for mode in ('compact', 'expanded'):
+        bundle_connectors.export(tmp_path, 'resolvent', representation=mode)
+    contribution_editions.body(tmp_path, 1)
+    contribution_privacy.check({'researcher': 'Canary', 'quote': 'from /11/. See website, /16/. Publications, /12-13/.', 'other': '/11/', 'quoted': '“/11/”'})
+    with pytest.raises(ValueError, match='account'):
+        contribution_privacy.check({'username': 'canary'})
+
+
+def test_legacy_edition_download_chain(tmp_path, monkeypatch):
+    finish(tmp_path)
+    (tmp_path / '.run-reservation').touch()
+    compact_bundle.retain(tmp_path)
+    original = compact_bundle.read(tmp_path)
+    original['method_metadata']['canary_record']['bundle'] = '/Users/operator/work'
+    read = compact_bundle.read
+    monkeypatch.setattr(compact_bundle, 'read', lambda path, **kw: read(path, **kw) if kw.get('expanded') else original)
+    record(tmp_path, correction('First change', revised()))
+    record(tmp_path, correction('Second change', revised('Updated.'), subject='value:result:S1/fields/units'), 'r2')
+    previous = None
+    listings = contribution_editions.listing(tmp_path)
+    assert len(listings) == 3
+    for row in listings:
+        content = contribution_editions.body(tmp_path, row['number'])
+        assert row['sha256'] == hashlib.sha256(content).hexdigest() != row['sealed_sha256']
+        assert row['bytes'] == len(content)
+        assert row['previous_sha256'] == previous
+        decoded = bundle_encoding.expand(json.loads(content))
+        assert 'bundle' not in decoded['method_metadata']['canary_record']
+        previous = row['sha256']
+
+
+def test_an_ordinary_word_in_a_quotation_is_not_an_account_name(monkeypatch):
+    monkeypatch.setattr(getpass, 'getuser', lambda: 'will')
+    contribution_privacy.check({'excerpt': 'The effect will vary by age.'})
+
+
+def test_dashboard_offers_older_downloads_without_the_workspace(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+
+    prepared(tmp_path)
+    compact_bundle.retain(tmp_path)
+    old = compact_bundle.read(tmp_path)
+    old['method_metadata']['canary_record']['bundle'] = '/Users/operator/work'
+    manifest = compact_bundle._manifest(tmp_path, old)
+    assert 'delivery_error' not in manifest['contribution']
+    run_dashboard(tmp_path, {'compiled_bundle': manifest}, r"""
+const html=bundleHtml(graph);
+
+assert.match(html,/bundle\/archive/);
+assert.match(html,/exports\/resolvent/);
+""")
+
+
+def test_delivery_distinguishes_scientific_units_from_machine_details(monkeypatch):
+    monkeypatch.setattr(getpass, 'getuser', lambda: 'alice')
+    contribution_privacy.check({'dose': 'mg /kg/day', 'rate': 'mortality /100/person-years', 'unit': '/day'})
+    for detail in ['see [/home/alice/a.pdf]', 'source:/Users/alice/private.pdf', 'username: "alice"',
+                   'See `/work/review/paper`', '<file:///tmp/file>']:
+        with pytest.raises(ValueError, match='local'):
+            contribution_privacy.check({'note': detail})
+    with pytest.raises(ValueError, match='local'):
+        contribution_privacy.check({'file_path': '/custom'})
+
+
+def test_prose_punctuation_and_decimal_units(monkeypatch):
+    monkeypatch.setattr(getpass, 'getuser', lambda: 'alice')
+    contribution_privacy.check({'quote': 'eGFR 60 mL /min/1.73 m²', 'dose': '5 mg /kg/day.',
+                                'identifier': 'escholarship.org:ark:/13030/qt9nk921mb'})
+    contribution_privacy.check({'dose': '5 mg /kg/minute', 'interval': 'per kg /kg/hour'})
+    for text in ['paper.pdf,/Users/alice/a.pdf', 'PDF—/home/alice/document.pdf', 'see;/custom/file',
+                 'See “/Users/alice/file.pdf”', '‘/home/alice/data’', '«/tmp/record»', 'username: “alice”']:
+        with pytest.raises(ValueError, match='local'):
+            contribution_privacy.check({'quote': text})

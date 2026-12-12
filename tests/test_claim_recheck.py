@@ -239,6 +239,10 @@ def test_portable_export_reacquires_each_source_and_exports_only_supported_claim
     assert metadata['claim_metadata'][claim['id']]['claim_snapshot_sha256'] == receipt['claims'][0]['original']['claim_snapshot_sha256']
     assert metadata['verification']['snapshot'] == receipt['snapshot']
     assert metadata['verification']['checks'] == receipt['claims']
+    from canary import claim_recheck
+    receipt['claims'][0]['reason'] = 'See /Users/alice/private.pdf'
+    with pytest.raises(ValueError, match='local path'):
+        claim_recheck.contribution(receipt)
 
     archived = submit(client, compact_archive, ['C1'])
     assert settled(client, archived.json()['id'])['claims'][0]['verdict'] == 'supported'

@@ -267,6 +267,14 @@ remain subsequent slices. The primary README remains the final delivery step in
 
 ## Resolvent pilot and further consumers
 
+Canary keeps the workspace location in the local run registry. New compact contributions omit that path.
+Before delivering a contribution, Canary checks the expanded records, including the embedded JSON files,
+for absolute local paths and local account details. The check also applies to claim rechecks, numbered editions and multipart
+downloads. A failed check stops delivery and preserves the sealed bytes. For older compact runs Canary removes
+the workspace field from download copies and links each copy to the preceding download by its hash.
+The originals remain unchanged in storage and may contain the workspace path in the ZIP.
+
+
 The selected pilot is [autonomio/resolvent](https://github.com/autonomio/resolvent), contract revision `4993e7210429014cf217b0414e260156c95c8263`. Its validator accepts files up to 10 MiB; the earlier pin `7d7e2da29b97814a70b42bd7bf442ee455b3da09` accepted 2 MiB. The old `Vaquum/Resolvent` URL redirects to the predecessor world model. The adapter normalizes a finished bundle into the current [source-material submission](https://github.com/autonomio/resolvent/blob/4993e7210429014cf217b0414e260156c95c8263/docs/contracts/activity/model_input_source.json), validated in tests against the pinned destination schema. No new topic research or canonical world-model write occurs during export.
 
 The handoff uses a stable `RUN-<bundle uuid>` ID, deterministic local ID mappings and exact source excerpts/offsets/hashes. Connector **version 5** maps the producer's supported-only final graph, as version 4 did; it differs only in how round records are listed (below). Audited `reported_finding` records with linked study results become source-attributed `observed_fact` candidates; recommendations, documentary `source_record` records and other interpretations remain `derived_inference`. This records the stated study observation, not universal truth or consumer admission.

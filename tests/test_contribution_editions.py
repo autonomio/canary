@@ -7,7 +7,8 @@ from pathlib import Path
 
 from canary import bundle_encoding, contribution_editions, review_history
 from test_verified_exports import finish
-from test_review_decisions_api import review_client
+
+pytest_plugins = ['test_review_decisions_api']
 
 PERSON = {'kind': 'person', 'name': 'Reviewer', 'role': 'review author', 'identity': 'self_declared'}
 
@@ -543,3 +544,120 @@ def test_the_source_version_reads_either_quote_and_an_unreadable_version_matches
         assert contribution_editions.source_version() == ''
         with pytest.raises(contribution_editions.InstallMismatch):
             contribution_editions.check_installed()
+
+
+def test_correcting_the_population_rebuilds_the_edition_and_marks_the_study(tmp_path, monkeypatch):
+    from canary import coverage_runtime
+    from test_value_corrections import shared_studies
+
+    bind = coverage_runtime.bind_payload
+    def with_sharing(*args, **kwargs):
+        payload = bind(*args, **kwargs)
+        if not payload.get('study_results'):
+            return payload
+        studies = json.dumps(shared_studies()['studies']).replace('R1-p1', 'W1-p0001').replace('R1', 'W1')
+        payload['studies'] = json.loads(studies)
+        payload['studies'][1]['shared_with'] = [dict(json.loads(studies)[0]['shared_with'][0], study_id='S1')]
+        payload['study_results'][0]['study_id'] = 'S1'
+        return payload
+    monkeypatch.setattr(coverage_runtime, 'bind_payload', with_sharing)
+    research, _ = finish(tmp_path)
+    path = 'shared_with/0/outcomes/0/analysis_population'
+    decision = correction('', revised(), 'value:study:S1/' + path)
+    decision['correction']['value'] = 'per_protocol'
+    record(tmp_path, decision)
+    body = contribution_editions.body(tmp_path, 2)
+    changes = contribution_editions.listing(tmp_path)[-1]['corrections']
+    assert [item['id'] for item in changes] == ['S1', 'S2']
+    assert changes[0]['field'] == path
+    assert changes[0]['evidence'] == ['W1-p0001']
+    assert changes[0]['old'] == 'intention_to_treat'
+    sent = document(body)
+    _, corrected = contribution_editions._research(sent)
+    assert corrected['studies'][0]['shared_with'][0]['outcomes'][0]['analysis_population'] == 'per_protocol'
+    shown = contribution_editions.annotate(research, tmp_path)
+    row = shown['studies'][0]['shared_with'][0]['outcomes'][0]
+    assert row['analysis_population'] == 'per_protocol'
+    assert row['corrected_fields']['analysis_population']['old'] == 'intention_to_treat'
+
+    decision = correction('', revised(), 'value:study:S1/shared_with/0/shares')
+    decision['correction']['value'] = 'datasets'
+    record(tmp_path, decision, 'r2')
+    _, corrected = contribution_editions._research(document(contribution_editions.body(tmp_path, 3)))
+    link = corrected['studies'][0]['shared_with'][0]
+    assert link['shares'] == 'datasets'
+    assert link['outcomes'][0]['analysis_population'] == 'per_protocol'
+    shown = contribution_editions.annotate(research, tmp_path)
+    assert shown['studies'][0]['shared_with'][0]['corrected_fields']['shares']['old'] == 'participants'
+
+
+def test_dashboard_corrects_shared_counts_with_their_claims_and_citing_summary(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    from test_value_corrections import shared_studies
+
+    data = shared_studies()
+    data['executive_summary'] = [{'text': 'One.', 'claim_ids': ['C2']}, {'text': 'Two.', 'claim_ids': ['C1']}]
+    run_dashboard(tmp_path, data, r"""
+const held=sharedCorrection(graph,{dataset:{study:'S1',link:'0',index:'0'}});
+assert.match(studyTableHtml(graph),/data-correct-shared/);
+const html=sharedFormHtml(held);
+assert.match(html,/Analysis population/);
+assert.match(html,/value="per_protocol"/);
+assert.match(html,/Summary entry 2/);
+assert.doesNotMatch(html,/Claim C2|Summary entry 1/);
+const answers={field:'analysis_population',analysis_population:'per_protocol',passages:'R1-p1, R1-p2',
+  author:'Reviewer',role:'author',reason:'See table 1.'};
+const decide=()=>sharedDecision(held,{get:k=>answers[k],getAll:()=>[graph.claims[0].text,'Revised.']});
+const d=decide();
+global.crypto ??= require('node:crypto').webcrypto;
+const entries=['accepted','proposed','rejected'].map((status,i)=>({id:String(i+1),replaces:i ? String(i) : null,
+  decision:{...d,status,subject:'Original name'}}));
+const request=sharedRequest({entries,last_entry:'3'},{...d});
+assert.equal(request.replaces,'3');
+assert.equal(request.decision.subject,'Original name');
+graph.studies[1].shared_with=[{...graph.studies[0].shared_with[0],study_id:'S1',
+  outcomes:[{...graph.studies[0].shared_with[0].outcomes[0],outcome:'  STRENGTH '}]}];
+assert.match(sharedFormHtml(sharedCorrection(graph,{dataset:{study:'S2',link:'0',index:'0'}})),/matching record in study S1/);
+graph.studies[0].shared_with[0].outcomes[0].analysis_population='not_reported';
+assert.equal(sharedCorrection(graph,{dataset:{study:'S2',link:'0',index:'0'}}).paired,null);
+assert.equal(d.subject_id,'value:study:S1/shared_with/0/outcomes/0/analysis_population');
+assert.deepEqual(d.evidence,['R1-p1','R1-p2']);
+assert.deepEqual(d.correction,{value:'per_protocol',claims:[{claim_id:'C1',outcome:'unchanged',text:null}],
+   summary:[{index:2,outcome:'revised',text:'Revised.'}]});
+answers.field='shared';answers.shared='0';
+assert.equal(decide().correction.value,0);
+answers.shared='';
+assert.equal(decide().correction.value,null);
+const sharedLink=sharedCorrection(graph,{dataset:{study:'S1',link:'0'}});
+assert.match(sharedFormHtml(sharedLink),/What the studies share/);
+answers.field='shares';answers.shares='datasets';
+const change=sharedDecision(sharedLink,{get:k=>answers[k],getAll:()=>[graph.claims[0].text,'Two.']});
+assert.equal(change.subject_id,'value:study:S1/shared_with/0/shares');
+assert.equal(change.correction.value,'datasets');
+""")
+
+
+@pytest.mark.parametrize('private', ['/Users/example/notes.pdf', 'username: private-operator'])
+def test_edition_list_withholds_private_corrections_even_in_later_editions(tmp_path, review_client, monkeypatch, private):
+    from canary import api_contract, mcp_server, runs
+    monkeypatch.setattr('getpass.getuser', lambda: 'private-operator')
+    client, registry, _, _ = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    first = record(workspace, correction('Corrected value', revised()) | {'reason': private})
+    second = review_history.append(workspace, correction('Corrected again', revised('Revised twice.'), status='modified'),
+                                   request_id='r2', expected_last_entry=first, replaces=first)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    route = f'/api/runs/{key}/contribution-editions'
+    response = client.get(route)
+    assert response.status_code == 200 and private not in response.text
+    tool = mcp_server.tool_catalog(api_contract.document())['canary_contribution_editions']
+    jsonschema.validate(response.json(), tool['tool'].outputSchema)
+    one, two, three = response.json()['editions']
+    assert 'corrections_withheld' not in one
+    assert two['corrections_withheld'] == three['corrections_withheld'] == 1
+    assert two['corrections'] == []
+    assert [c['entry_id'] for c in three['corrections']] == [second]
+    assert client.get(route + '/3').status_code == 400
+    assert contribution_editions.summary(editions(workspace)[-1])['corrections'][0]['reason'] == private

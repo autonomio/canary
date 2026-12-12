@@ -188,6 +188,24 @@ use `GET /api/runs/{key}/revisions/{round}/{kind}`.
 
 ## Value corrections and contribution editions
 
+In the dashboard, open a study and choose **Correct population or counts** beside the shared outcome.
+Choose one field, cite the passages, and check the claims and summary entries that use it.
+Canary saves your decision and the new edition together. Rebuild the envelopes to see how the correction
+affects the proposed 1.4 grade.
+
+For example, `value:study:S1/shared_with/0/outcomes/0/analysis_population` identifies the population
+behind the first set of shared counts. Use `intention_to_treat`, `per_protocol`, `as_treated`, `other`,
+`not_reported` or `not_applicable`. To correct what the two studies share, use
+`value:study:S1/shared_with/0/shares` with `participants`, `specimens`, `experiments` or `datasets`.
+Both decisions must cite a passage the run holds. Protocol 1.4 calls shared datasets `data` and
+has no separate category for specimens or experiments.
+
+When both studies record the same overlap, one correction updates both copies in the same edition.
+Canary matches the studies, what they share, the outcome, population and counts, reversing the study sizes.
+A population marked `not_reported` cannot establish a match, so its counts are corrected separately.
+For a change to what the studies share, it matches the two links directly. Answer for the claims of both
+studies and the summary entries that cite them. The edition lists each changed field under the same decision.
+
 A value correction is a review decision that corrects one field the contribution sends: a study result's value,
 precision or group figure, or a study's characteristic, group, planned variable, subject count, registration or shared
 count. Filling in a value the study did not report, or changing a field's state, is a correction too. Its subject names
@@ -241,12 +259,37 @@ flag a synthesis that pools a corrected study result as `synthesis_uses_correcte
 replace `result.summary`.
 
 `GET /api/runs/{key}/contribution-editions` lists the editions; `GET /api/runs/{key}/contribution-editions/{number}`
-returns one edition's exact bytes. An edition above the file size Resolvent accepts is stored, listed with its `bytes`
+returns the bytes identified by the listed `sha256`. An edition above the file size Resolvent accepts is stored, listed with its `bytes`
 and `within_limit: false`, and refused whole with the export's `contribution_too_large` response. The MCP tools are `canary_contribution_editions` and `canary_contribution_edition`,
 and `canary bundle KEY --editions` and `canary bundle KEY --edition N` do the same from the command line. The export at
-`/api/runs/{key}/exports/resolvent` is unchanged and still returns the sealed export.
+`/api/runs/{key}/exports/resolvent` serves edition 1.
+
+The edition list omits any correction that contains a local path or account name. When this happens,
+`corrections_withheld` gives the number omitted from that edition. The local review history keeps
+the full corrections. Canary refuses the download of an edition that contains private details.
+
+Older compact runs saved the workspace path in `method_metadata.canary_record.bundle`. Canary omits
+that field from download copies. For these copies, `sha256`, `previous_sha256` and `bytes` describe
+the downloads. The list also gives `sealed_sha256` for the original stored edition. The envelope set
+and the findings view still identify the stored edition. New runs omit the path before sealing.
 
 ## Claim envelopes
+
+The dashboard and API show which contribution IDs each envelope would use under protocol 1.4.
+`built.export.claims` maps each Canary claim to its contribution ID and provenance. Evidence items
+share their group's ID. After grouping, the evidence must match the evidence on that claim.
+Each assessment that names a study must refer to one in the claim's design. A paper maps to all the passages cited from it, including in study reports.
+If a reference has no counterpart, `built.export.error` names each missing reference. The preview still
+shows the IDs it could match and the grades. Any missing reference prevents a 1.4 contribution from being prepared.
+For claims with a study design, `worth` shows how much independent evidence remains after overlap.
+It gives each pair’s counts and the exact threshold decision. A claim with low uncertainty goes to medium
+if its studies are unknown or worth less than 1.8. The dashboard shows the grade proposed for 1.4
+beside the claim. If a shared outcome has no unambiguous follow-up time, Resolvent counts the two studies as fully overlapping.
+The original IDs remain in the stored envelopes. The download still uses the current protocol.
+
+Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/26810bf/scripts/worth.py).
+The copy in `study_worth.py` and the 1.4 definitions in `resolvent_envelope_1_4.json` come from that revision.
+Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
 A claim envelope is the record Resolvent's contribution protocol 1.4 keeps for one claim: the scope it asserts and the
 scope its studies observed, its outcome, its assertion (relation, value and uncertainty), the studies behind it, its

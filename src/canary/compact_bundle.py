@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import shutil
 
-from . import bundle_encoding
+from . import bundle_encoding, contribution_privacy
 
 NAME = 'resolvent.json'
 CHECKSUM = '.resolvent.sha256'
@@ -71,9 +71,14 @@ def _manifest(workspace, result):
                              'stored_bytes': (Path(workspace) / NAME).stat().st_size,
                              'expanded_bytes': bundle_encoding.serialized_size(decoded)}
     # Report the delivery size and part count after any repacking of the saved layout.
-    delivery = compact(result, decoded)
+    portable = contribution_privacy.portable(decoded)
+    delivery = compact(result if portable is decoded else portable, portable)
     value['contribution'] = contribution(
         delivery, size=value['artifacts'][0]['bytes'] if delivery is result else None)
+    try:
+        contribution_privacy.check(portable)
+    except ValueError as error:
+        value['contribution']['delivery_error'] = str(error)
     return value
 
 
@@ -171,6 +176,7 @@ def _retain(workspace):
         raise ValueError('Corrections remain pending; frozen sources must remain available')
     inventory = _sealed_inventory(workspace)
     parsed = runs.parse_bundle(workspace)
+    parsed.pop('bundle', None)
     summary = dashboard.research_summary({'bundle': str(workspace)})
     kept = (json.dumps(evaluation_results.inputs(workspace), ensure_ascii=False) + '\n').encode()
     run = json.loads((workspace / 'run.json').read_text())

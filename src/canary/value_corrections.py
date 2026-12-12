@@ -94,6 +94,10 @@ def _kind(record: str, path: str) -> str | None:
     for kind, table in (('value', _VALUES), ('count', _COUNTS), ('registration', _REGISTRATIONS)):
         if any(re.fullmatch(pattern, path) for pattern in table.get(record, [])):
             return kind
+    if record == 'study' and re.fullmatch(rf'shared_with/{_INDEX}/shares', path):
+        return 'shares'
+    if record == 'study' and re.fullmatch(rf'shared_with/{_INDEX}/outcomes/{_INDEX}/analysis_population', path):
+        return 'population'
     if record == 'result' and path == 'outcome_result/precision/kind':
         return 'precision_kind'
     return None
@@ -102,10 +106,14 @@ def _kind(record: str, path: str) -> str | None:
 def _field_schema(record: str, kind: str, path: str) -> dict:
     """The shape the extraction gives this field; a result value may also be a cited text saved before calculations."""
     from .coverage_protocol import _precision_schema, _state_schema, _value_schema
-    from .study_table import PRECISION_KINDS, REGISTRIES
+    from .study_table import ANALYSIS_POPULATIONS, PRECISION_KINDS, REGISTRIES, SUBJECTS
     field = obj({'text': {'type': 'string'}, 'passage_ids': arr({'type': 'string'})})
     if kind == 'count':
         return {'anyOf': [{'type': 'integer', 'minimum': 0}, {'type': 'null'}]}
+    if kind == 'shares':
+        return enum(*SUBJECTS[:-1])
+    if kind == 'population':
+        return enum(*ANALYSIS_POPULATIONS)
     if kind == 'precision_kind':
         return enum(*PRECISION_KINDS)
     if kind == 'registration':
@@ -200,8 +208,8 @@ def held_passages(payload: dict, workspace=None) -> dict[str, dict]:
     return found
 
 
-def _issues(payload: dict, record: str, identifier: str, held: dict[str, dict]) -> list[tuple]:
-    from .study_table import issues, result_issues
+def _issues(payload: dict, record: str, identifier: str, held: dict[str, dict]) -> set[str]:
+    from .study_table import STATED_POPULATIONS, issues, result_issues
     studies = _session(payload.get('studies', []))
     passages = {pid: {'reference_id': row.get('reference_id')} for pid, row in held.items()}
     if record == 'result':
@@ -211,7 +219,16 @@ def _issues(payload: dict, record: str, identifier: str, held: dict[str, dict]) 
         references = {r.get('reference_id'): {} for s in studies for r in s.get('reports', []) if isinstance(r, dict)}
         found = [i for i in issues(studies, references=references, passages=passages, reviews=[], plan=None)
                  if i.get('study_id') == identifier or identifier in i.get('study_ids', [])]
-    return sorted(repr(sorted(i.items())) for i in found)
+    keys = set()
+    for issue in found:
+        if issue['kind'] == 'shared_population_unstated':
+            pair = {k: v for k, v in issue.items() if k != 'analysis_populations'}
+            for side, populations in issue['analysis_populations'].items():
+                if any(p not in STATED_POPULATIONS for p in populations):
+                    keys.add(repr(sorted(dict(pair, unstated_side=side).items())))
+        else:
+            keys.add(repr(sorted(issue.items())))
+    return keys
 
 
 def linked_claims(payload: dict, record: str, identifier: str) -> list[str]:
@@ -239,6 +256,37 @@ def pointers(payload: dict, claim: str) -> list[str]:
     return found
 
 
+def _reciprocal(studies: list[dict], row: dict, path: list[str]) -> tuple[dict, list[str]] | None:
+    """Find the matching copy of the same observation, reversing the two study sizes."""
+    from .study_table import STATED_POPULATIONS, _outcome_name
+    link = row['shared_with'][int(path[1])]
+    matches = []
+    for other in studies:
+        if other.get('id') != link['study_id'] or other is row:
+            continue
+        for i, back in enumerate(other.get('shared_with') or []):
+            if back.get('study_id') != row['id'] or back.get('shares') != link['shares']:
+                continue
+            prefix = ['shared_with', str(i)]
+            if path[-1] == 'shares':
+                matches.append((other, prefix + ['shares']))
+                continue
+            entry = link['outcomes'][int(path[3])]
+            population = entry.get('analysis_population')
+            if population is not None and population not in STATED_POPULATIONS:
+                return None
+            reverse = {'size': 'other_size', 'other_size': 'size'}
+            fields = ('analysis_population', 'shared', 'size', 'other_size')
+            for j, candidate in enumerate(back.get('outcomes') or []):
+                if _outcome_name(entry.get('outcome')) != _outcome_name(candidate.get('outcome')):
+                    continue
+                if all(entry.get(k) == candidate.get(reverse.get(k, k)) for k in fields):
+                    field = reverse.get(path[-1], path[-1])
+                    if field in candidate:
+                        matches.append((other, prefix + ['outcomes', str(j), field]))
+    return matches[0] if len(matches) == 1 else None
+
+
 def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) -> tuple[dict, dict]:
     """The payload with one correction applied, checked as an extracted value is, and what it changed.
 
@@ -253,6 +301,8 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
         raise ValueError('Canary cannot correct this field: ' + joined)
     new = _session(correction['value'])
     _shape(record, kind, joined, new)
+    if kind == 'count' and new is not None:
+        new = int(new)
     collection = 'study_results' if record == 'result' else 'studies'
     rows = [r for r in payload.get(collection, []) if isinstance(r, dict) and r.get('id') == identifier]
     if len(rows) != 1:
@@ -262,6 +312,8 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
     missing = [pid for pid in cited if pid not in known]
     if missing:
         raise ValueError('The corrected value cites passages the run does not hold: ' + ', '.join(missing))
+    if kind in ('population', 'shares') and not decision.get('evidence'):
+        raise ValueError('A correction to shared studies must cite a passage the run holds')
     unheld = [str(pid) for pid in decision.get('evidence') or [] if not isinstance(pid, str) or pid not in known]
     if unheld:
         raise ValueError('A value correction\'s evidence names passages the run holds; it does not hold: ' + ', '.join(unheld))
@@ -277,20 +329,28 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
         check = calculation_check(calculated)
         if check is not None and check['status'] == 'not_reproduced':
             raise ValueError(f"The corrected calculation does not reproduce its value; Canary computes {check['computed']}")
-    before = _issues(payload, record, identifier, known)
     corrected = deepcopy(payload)
     row = next(r for r in corrected[collection] if isinstance(r, dict) and r.get('id') == identifier)
     parent, key = _locate(row, path)
     old = deepcopy(parent[key])
     if _session(old) == new:
         raise ValueError('The corrected value is the value already sent')
+    affected = [identifier]
+    paired = None
+    if path[0] == 'shared_with' and (match := _reciprocal(corrected[collection], row, path)):
+        other, reverse = match
+        affected.append(other['id'])
+        counterpart, field = _locate(other, reverse)
+        counterpart[field] = new
+        paired = {'id': other['id'], 'field': '/'.join(reverse)}
     parent[key] = deepcopy(new)
     if isinstance(old, dict) and 'verbatims' in old and isinstance(parent[key], dict):
         parent[key]['verbatims'] = [known[pid] for pid in parent[key].get('passage_ids', [])]
-    added = sorted(set(_issues(corrected, record, identifier, known)) - set(before))
+    added = sorted(issue for item in affected for issue in
+                   _issues(corrected, record, item, known) - _issues(payload, record, item, known))
     if added:
         raise ValueError('The corrected value fails a check the sent value passes: ' + '; '.join(added)[:400])
-    linked = linked_claims(payload, record, identifier)
+    linked = list(dict.fromkeys(c for item in affected for c in linked_claims(payload, record, item)))
     answered = {c['claim_id']: c for c in correction['claims']}
     if sorted(answered) != sorted(linked):
         left, extra = sorted(set(linked) - set(answered)), sorted(set(answered) - set(linked))
@@ -318,4 +378,6 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
     change = {'record': record, 'id': identifier, 'field': joined, 'old': old, 'new': deepcopy(new),
               'claims': [{'claim_id': c, 'outcome': answered[c]['outcome'], 'text': answered[c]['text']} for c in linked],
               'summary': [{'index': i, 'outcome': summarised[i]['outcome'], 'text': summarised[i]['text']} for i in entries]}
+    if paired:
+        change['paired'] = paired
     return corrected, change

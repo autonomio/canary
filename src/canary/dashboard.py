@@ -1977,10 +1977,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(409, {'error': 'No claim envelopes are stored for this run yet; rebuild them to store them',
                                  'code': 'envelopes_not_built'})
                 return
-            found = review_history.served_envelopes(found)
             if measured:
                 found = measurement.read(found, workspace, edition['entries'],
-                                         lambda: bundle_connectors.export(row['bundle'], 'resolvent', representation='expanded'),
+                                         lambda: bundle_connectors.resolvent(workspace),
                                          seen[0])
                 found['last_entry'] = edition['last_entry']
         except contribution_editions.EditionRefused:

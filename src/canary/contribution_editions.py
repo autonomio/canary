@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any
+from typing import Any, Iterator
 
-from . import value_corrections
+from . import contribution_privacy, value_corrections
 
 TABLE = 'contribution_editions'
 ENVELOPES = 'envelope_sets'
@@ -28,7 +28,7 @@ def _table(db: sqlite3.Connection) -> bool:
 
 
 def sealed_bytes(workspace: Path) -> bytes:
-    """Edition 1: the sealed export, exactly as the export endpoint serves it."""
+    """Edition 1, including any workspace field recorded before portable downloads."""
     from . import bundle_connectors, export_parts
     return export_parts.file_bytes(bundle_connectors.compact(bundle_connectors.resolvent(workspace)))
 
@@ -324,7 +324,10 @@ def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, la
             research, change = value_corrections.apply(research, entry['decision'], held)
         except ValueError as error:
             raise EditionRefused(str(error)) from error
+        paired = change.pop('paired', None)
         changes.append(_change(entry, change))
+        if paired:
+            changes.append(_change(entry, dict(change, **paired, claims=[], summary=[])))
     try:
         _verify(research, original)
     except ValueError as error:
@@ -428,12 +431,30 @@ def _next(workspace: Path, db: sqlite3.Connection, chosen: list[Record], head: s
     number = latest['number'] + 1
     body, _ = build(latest['body'], sealed, chosen, number, head, listed, workspace, provenance)
     db.execute(f'INSERT INTO {TABLE} VALUES (?, ?, ?, ?)', (number, head, _sha(body), body))
-    return {'number': number, 'last_entry': head, 'sha256': _sha(body)}
+    return {'number': number, 'last_entry': head, 'sha256': _sha(body), 'body': body}
 
 
 def carry(workspace: Path, db: sqlite3.Connection, head: str, provenance: Record) -> Record:
     """A new edition that sends what the latest one sends, made for the reason `provenance` names."""
     return _next(workspace, db, [], head, provenance)
+
+
+def _downloads(rows: list[Record]) -> Iterator[Record]:
+    """Repack legacy editions in order so each download names the previous download."""
+    from . import bundle_connectors, export_parts
+    previous = None
+    for row in rows:
+        if b'"canary_record"' in row['body'] and b'"bundle"' in row['body']:
+            original = _expanded(row['body'])
+            portable = contribution_privacy.portable(original)
+            if portable is not original:
+                metadata = portable['method_metadata']
+                if previous is not None:
+                    metadata['contribution_edition'] = dict(metadata['contribution_edition'], previous_sha256=previous)
+                body = export_parts.file_bytes(bundle_connectors.compact(portable))
+                row = dict(row, body=body, sealed_sha256=row['sha256'], sha256=_sha(body))
+        previous = row['sha256']
+        yield row
 
 
 def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
@@ -443,7 +464,23 @@ def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
     if not rows:
         sealed = sealed_bytes(Path(workspace))
         rows = [{'number': 1, 'last_entry': None, 'sha256': _sha(sealed), 'body': sealed}]
-    return [summary(row) for row in rows]
+    items = []
+    for row in _downloads(rows):
+        item = summary(row)
+        corrections = item.pop('corrections')
+        contribution_privacy.check(item)
+        visible = []
+        for correction in corrections:
+            try:
+                contribution_privacy.check(correction)
+            except ValueError:
+                continue
+            visible.append(correction)
+        item['corrections'] = visible
+        if len(visible) < len(corrections):
+            item['corrections_withheld'] = len(corrections) - len(visible)
+        items.append(item)
+    return items
 
 
 def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
@@ -451,12 +488,18 @@ def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
     from . import bundle_connectors, review_history
     rows = review_history.contribution_rows(workspace, store=store, numbers=[number])
     if not rows and number == 1:
-        rows = [{'number': 1, 'body': sealed_bytes(Path(workspace))}]
+        sealed = sealed_bytes(Path(workspace))
+        rows = [{'number': 1, 'body': sealed, 'sha256': _sha(sealed)}]
     if not rows:
         raise KeyError(number)
     found = rows[0]['body']
+    if b'"canary_record"' in found and b'"bundle"' in found:
+        if number > 1:
+            rows = review_history.contribution_rows(workspace, store=store, numbers=list(range(1, number + 1)))
+        found = next(row['body'] for row in _downloads(rows) if row['number'] == number)
     if len(found) > bundle_connectors.CONTRIBUTION_LIMIT_BYTES:
         raise bundle_connectors.ContributionTooLarge(len(found))
+    contribution_privacy.check(_expanded(found))
     return found
 
 
@@ -464,6 +507,8 @@ def summary(edition: Record) -> Record:
     """An edition without its bytes."""
     from . import bundle_connectors
     found = {k: edition[k] for k in ('number', 'last_entry', 'sha256')}
+    if 'sealed_sha256' in edition:
+        found['sealed_sha256'] = edition['sealed_sha256']
     found.update(bytes=len(edition['body']), within_limit=len(edition['body']) <= bundle_connectors.CONTRIBUTION_LIMIT_BYTES)
     found.update(previous_sha256=None, corrections=[], envelopes_sha256=edition.get('envelopes_sha256'))
     if edition.get('envelopes_refused'):

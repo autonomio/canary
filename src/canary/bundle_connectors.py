@@ -15,7 +15,7 @@ from threading import Lock
 from urllib.parse import urlparse
 from weakref import WeakValueDictionary
 
-from . import bundle_encoding, compact_bundle, export_parts, research_bundle, review_history
+from . import bundle_encoding, compact_bundle, contribution_privacy, export_parts, research_bundle, review_history
 from .claim_freshness import unknown as unknown_freshness
 from .claim_uncertainty import review as uncertainty_review
 from .source_adapters import record_metadata
@@ -496,7 +496,9 @@ def export(workspace, connector, *, representation='compact', part=None, cache=N
         raise InvalidExportPart('Export part must be a positive integer in the compact representation')
     exporter = EXPORTERS[connector]
     if representation == 'expanded':
-        return bundle_encoding.expand(exporter(workspace))
+        expanded = contribution_privacy.portable(bundle_encoding.expand(exporter(workspace)))
+        contribution_privacy.check(expanded)
+        return expanded
     if cache is not None:
         return cache.compact(workspace, connector, exporter, part)
     return _compact_response(_build_compact(exporter(workspace), part), part)
@@ -507,7 +509,10 @@ def _compact_response(result, part):
 
 
 def _build_compact(result, part, artifacts=(), *, retained=None, spool=None):
-    packed = compact(result)
+    expanded = bundle_encoding.expand(result)
+    portable = contribution_privacy.portable(expanded)
+    contribution_privacy.check(portable)
+    packed = compact(result if portable is expanded else portable, portable)
     if retained is not None and packed is result:
         path, sha256 = retained
         size = contribution(packed, size=path.stat().st_size)

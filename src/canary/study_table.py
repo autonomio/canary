@@ -60,6 +60,13 @@ def _key(value):
     return value if value is None or isinstance(value, (str, int)) else json.dumps(value, sort_keys=True, default=str)
 
 
+def whole_count(value: object) -> int | None:
+    """Read a whole JSON number as an integer, including a count written with a decimal point."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value if type(value) is int else None
+
+
 def _population(entry):
     return _key(entry.get('analysis_population'))
 
@@ -71,6 +78,12 @@ def issues(studies, *, references, passages, reviews, plan):
     found = [{'kind': 'duplicate_study_id', 'study_id': key} for key, count in counts.items() if count > 1]
     planned = [v for v in plan.get('other_variables', []) if isinstance(v, str)] if isinstance(plan, dict) else []
     members = {}
+    outcome_labels = {}
+
+    def shared_name(entry: dict) -> str:
+        name = _key(entry.get('outcome'))
+        return outcome_labels.setdefault(_outcome_name(name), name)
+
     for study in studies:
         identifier = study.get('id')
         reports = [r.get('reference_id') for r in _rows(study.get('reports'))]
@@ -115,7 +128,7 @@ def issues(studies, *, references, passages, reviews, plan):
             outcomes = _rows(link.get('outcomes'))
             found.extend({'kind': 'duplicate_shared_outcome', **place, 'outcome': name, 'analysis_population': population}
                          for (name, population), count in
-                         Counter((_key(o.get('outcome')), _population(o)) for o in outcomes).items() if count > 1)
+                         Counter((shared_name(o), _population(o)) for o in outcomes).items() if count > 1)
             for entry in outcomes:
                 numbers = [entry.get(k) for k in SHARED_COUNTS]
                 if any(n is not None for n in numbers):
@@ -123,8 +136,8 @@ def issues(studies, *, references, passages, reviews, plan):
                     found.extend(_cited(identifier, f"shared with {shared} for {entry.get('outcome')}"
                                         + (f" ({population.replace('_', ' ')})" if isinstance(population, str) else ''),
                                         entry.get('passage_ids', []), passages, None))
-                if type(entry.get('shared')) is int and any(type(entry.get(k)) is int and entry['shared'] > entry[k]
-                                                             for k in ('size', 'other_size')):
+                shared_count, *sizes = (whole_count(n) for n in numbers)
+                if shared_count is not None and any(n is not None and shared_count > n for n in sizes):
                     found.append({'kind': 'shared_count_exceeds_size', **place, 'outcome': entry.get('outcome'),
                                   'analysis_population': _population(entry),
                                   **{k: entry.get(k) for k in SHARED_COUNTS}})
@@ -133,7 +146,7 @@ def issues(studies, *, references, passages, reviews, plan):
         for link in _rows(study.get('shared_with')):
             for entry in _rows(link.get('outcomes')):
                 pair = (study.get('id'), link.get('study_id'))
-                key = (*sorted(pair, key=str), _key(link.get('shares')), _key(entry.get('outcome')), _population(entry))
+                key = (*sorted(pair, key=str), _key(link.get('shares')), shared_name(entry), _population(entry))
                 sizes = (entry.get('size'), entry.get('other_size'))
                 own = sizes if pair[0] == key[0] else sizes[::-1]
                 counted.setdefault(key, set()).add((entry.get('shared'), *own))

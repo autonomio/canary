@@ -422,7 +422,7 @@ def test_each_value_type_takes_its_value_from_the_result_or_the_claims_record():
     quantitative = typed('quantitative')
     assert quantitative['issues'] == []
     assert quantitative['envelope']['assertion']['uncertainty'] == {
-        'state': 'unknown', 'note': 'The study reports a range, which 1.4 has no statistical uncertainty type for.'}
+        'state': 'unknown', 'note': 'The study reports a range. Canary keeps this precision in the study result and omits it from the envelope.'}
 
 
 def test_a_value_type_the_result_cannot_give_is_listed():
@@ -450,10 +450,11 @@ def test_a_withdrawn_claim_is_listed_with_no_envelope():
 
 
 def test_a_study_record_that_does_not_meet_the_schema_is_listed_not_dropped(monkeypatch):
-    monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values: {'id': keys[study['id']], 'identifiers': {}})
+    monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values, times: {'id': keys[study['id']], 'identifiers': {}})
     graph = {'protocol_outcomes': [], 'claims': [claim()], 'study_results': [result()], 'studies': [study()], 'syntheses': []}
     rows, studies, unsent = envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})
-    assert studies == [] and unsent[0]['study_id'] == 'S1' and unsent[0]['key'] == 'doi:10.1000/x' and unsent[0]['errors']
+    assert studies == [] and unsent[0]['study_id'] == 'S1' and unsent[0]['key'] == 'doi:10.1000/x'
+    assert any(error.startswith('$.identifiers:') for error in unsent[0]['errors'])
     row, = rows
     assert row['envelope']['design'] == {'state': 'unknown', 'note': 'Studies S1 have no study record that can be sent.'}
     assert {'kind': 'study_record_not_sent', 'study_id': 'S1', 'key': 'doi:10.1000/x'} in row['issues']
@@ -463,7 +464,7 @@ def test_a_study_record_that_does_not_meet_the_schema_is_listed_not_dropped(monk
 
 
 def test_a_study_no_claim_cites_is_not_listed_as_unsent(monkeypatch):
-    monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values: {'id': keys[study['id']], 'identifiers': {}})
+    monkeypatch.setattr(envelopes, 'study_record', lambda study, keys, values, times: {'id': keys[study['id']], 'identifiers': {}})
     graph = {'protocol_outcomes': [], 'claims': [], 'study_results': [result()], 'studies': [study()], 'syntheses': []}
     assert envelopes.build(graph, null_applies=True, bias={}, missing={}, certainty={}, decided={})[2] == []
 
@@ -566,7 +567,12 @@ def test_the_dashboard_shows_each_claims_envelope_its_tied_values_and_its_issues
     found = {'protocol': '1.4', 'edition': {'number': 2, 'sha256': 'ab' * 32}, 'claims': rows, 'studies': studies,
              'counts': {'claims': 3, 'with_envelope': 2, 'with_issues': 1, 'values': 6, 'values_without_span': 2}}
     run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(found) + r''';
+S.envelopes.k.built={export:{claims:{C1:{id:'c1',provenance:{evidence_ids:['e1'],source_ids:['s1']},
+  uncertainty:'medium',original_uncertainty:'low',worth:{studies:[{}],decimal:'1.0000',at_least_1_8:false}}}}};
 const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2'), gone=claimEnvelopeHtml('C3');
+assert.match(one,/c1 · e1 · s1/);
+assert.match(one,/1 study · worth 1.0000 after overlap/);
+assert.match(one,/Uncertainty rises from low to medium/);
 assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim · 1 read from text and checked against the result<\/summary>/);
 assert.match(one,/Time: 6 weeks<br>Quantities: duration · 6 <span class="muted">\(not tied to the claim’s words\)<\/span> weeks/);
 assert.match(one,/\(RR <mark>1\.22<\/mark>, 95% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
@@ -578,6 +584,10 @@ assert.match(two,/<dt>Value<\/dt><dd><span class="muted">The statement does not 
 assert.match(gone,/none sent<\/span><\/summary><p>The claim was withdrawn by a value correction\.<\/p>/);
 assert.match(envelopesHtml(),/2 of 3 claims · 4 of 6 values tied to the claim’s words · 1 with issues · from contribution edition 2 <code>abababababab<\/code>/);
 assert.equal(claimEnvelopeHtml('C9'),'');
+S.envelopes.k.claims[0].envelope.design={state:'unknown'};
+S.envelopes.k.built.export.claims.C1.worth.studies=[];
+assert.match(claimEnvelopeHtml('C1'),/Low uncertainty requires known studies/);
+assert.doesNotMatch(claimEnvelopeHtml('C1'),/worth of at least 1.8/);
 S.envelopes.k={error:'Claim envelopes are built from a finished research bundle'};
 assert.equal(claimEnvelopeHtml('C1'),'');
 assert.match(envelopesHtml(),/finished research bundle/);
@@ -795,10 +805,10 @@ def test_claims_sharing_an_id_are_told_apart_and_take_no_decision_by_that_id():
 
 def test_a_study_record_that_cannot_be_built_is_listed_and_the_other_claims_are_kept(monkeypatch):
     real = envelopes.study_record
-    def broken(study, keys, values):
+    def broken(study, keys, values, times):
         if study['id'] == 'S1':
             raise KeyError('outcome')
-        return real(study, keys, values)
+        return real(study, keys, values, times)
     monkeypatch.setattr(envelopes, 'study_record', broken)
     graph = {'protocol_outcomes': [], 'claims': [claim(), claim(id='C2', study_result_ids=['R2'])],
              'study_results': [result(), result('R2', study='S2')],
@@ -964,6 +974,13 @@ def test_new_code_that_changes_the_envelopes_makes_a_new_edition_recorded_as_sof
     from canary import claim_envelopes, contribution_editions
     client, _, route = adopted(tmp_path, review_client)
     first = rebuilt(client, route)
+    from canary import contribution_envelopes
+    preview = contribution_envelopes.preview
+    def check_edition(body, envelopes):
+        import hashlib
+        assert hashlib.sha256(body).hexdigest() == envelopes['edition']['sha256']
+        return preview(body, envelopes)
+    monkeypatch.setattr(contribution_envelopes, 'preview', check_edition)
     real, read = contribution_editions.builder, claim_envelopes.read
     monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(real(), builder_sha256='0' * 64))
     monkeypatch.setattr(claim_envelopes, 'read', lambda *a, **k: dict(read(*a, **k), builder_note='changed'))
@@ -1161,3 +1178,44 @@ def test_the_editions_list_reports_a_refused_envelope_set_and_lists_the_rest():
     assert first['envelopes_sha256'] is None and 'names another edition' in first['envelopes_refused']
     assert second['envelopes_sha256'] == kept and 'envelopes_refused' not in second
     assert 'names another edition' in contribution_editions.summary(first)['envelopes_refused']
+
+
+def test_shared_counts_identify_the_population_and_only_an_unambiguous_time():
+    outcomes = [dict(outcome='Eradication', shared=10, size=100, other_size=100, analysis_population=population)
+                for population in ('intention_to_treat', 'per_protocol', 'as_treated', 'not_reported', 'other')]
+    source = study(shared_with=[{'study_id': 'S2', 'shares': 'participants', 'outcomes': outcomes}])
+    graph = {'claims': [claim(), claim(id='C2', study_result_ids=['R2'])],
+             'study_results': [result(), result('R2', study='S2')],
+             'studies': [source, study('S2', reports=[{'kind': 'primary', 'identifiers': {'doi': '10.1000/b'}}])],
+             'protocol_outcomes': [{'name': 'Eradication', 'time_point': '6 weeks'}]}
+    _, studies = built(graph)
+    counts = studies[0]['sharing'][0]['outcomes']
+    assert [o['analysis_population'] for o in counts] == ['intention_to_treat', 'per_protocol',
+                                                          {'other': 'as treated'}, {'state': 'unreported'},
+                                                          {'state': 'unknown', 'note': 'Canary recorded the population as “other” without its name.'}]
+    assert counts[0]['outcome']['time_point'] == '6 weeks'
+    graph['protocol_outcomes'][0]['time_point'] = None
+    _, studies = built(graph)
+    assert studies[0]['sharing'][0]['outcomes'][0]['outcome']['time_point'] == '6 weeks'
+    graph['protocol_outcomes'].append({'name': 'Eradication', 'time_point': '12 weeks'})
+    _, studies = built(graph)
+    assert studies[0]['sharing'][0]['outcomes'][0]['outcome']['time_point']['state'] == 'unknown'
+
+
+def test_unmapped_precision_explains_what_canary_retains():
+    for kind, detail in [('range', 'range'), ('other', 'own words'), ('not_reported', '±')]:
+        precision = envelopes.uncertainty({'kind': kind}, envelopes.Values(True), [])
+        assert precision['state'] == 'unknown'
+        assert detail in precision['note']
+        assert 'Canary keeps this precision in the study result' in precision['note']
+        assert '1.4 has no' not in precision['note']
+
+
+def test_malformed_outcome_keys_leave_unrelated_claims_intact():
+    expected = built({})
+    planned = {'id': 'O1', 'protocol_version': 'v1', 'name': 'H. pylori eradication', 'unit': None}
+    for field in ('id', 'protocol_version'):
+        broken = result('R2', 'S2')
+        broken['outcome'][field] = []
+        assert built({'study_results': [result(), broken]}) == expected
+        assert built({'protocol_outcomes': [planned, dict(planned, **{field: {}})]}) == expected
