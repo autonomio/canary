@@ -496,7 +496,7 @@ def export(workspace, connector, *, representation='compact', part=None, cache=N
         raise InvalidExportPart('Export part must be a positive integer in the compact representation')
     exporter = EXPORTERS[connector]
     if representation == 'expanded':
-        expanded = bundle_encoding.expand(exporter(workspace))
+        expanded = contribution_privacy.portable(bundle_encoding.expand(exporter(workspace)))
         contribution_privacy.check(expanded)
         return expanded
     if cache is not None:
@@ -510,8 +510,9 @@ def _compact_response(result, part):
 
 def _build_compact(result, part, artifacts=(), *, retained=None, spool=None):
     expanded = bundle_encoding.expand(result)
-    contribution_privacy.check(expanded)
-    packed = compact(result, expanded)
+    portable = contribution_privacy.portable(expanded)
+    contribution_privacy.check(portable)
+    packed = compact(result if portable is expanded else portable, portable)
     if retained is not None and packed is result:
         path, sha256 = retained
         size = contribution(packed, size=path.stat().st_size)

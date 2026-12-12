@@ -250,10 +250,15 @@ flag a synthesis that pools a corrected study result as `synthesis_uses_correcte
 replace `result.summary`.
 
 `GET /api/runs/{key}/contribution-editions` lists the editions; `GET /api/runs/{key}/contribution-editions/{number}`
-returns one edition's exact bytes. An edition above the file size Resolvent accepts is stored, listed with its `bytes`
+returns the bytes identified by the listed `sha256`. An edition above the file size Resolvent accepts is stored, listed with its `bytes`
 and `within_limit: false`, and refused whole with the export's `contribution_too_large` response. The MCP tools are `canary_contribution_editions` and `canary_contribution_edition`,
 and `canary bundle KEY --editions` and `canary bundle KEY --edition N` do the same from the command line. The export at
-`/api/runs/{key}/exports/resolvent` is unchanged and still returns the sealed export.
+`/api/runs/{key}/exports/resolvent` serves edition 1.
+
+Older compact runs saved the workspace path in `method_metadata.canary_record.bundle`. Canary omits
+that field from download copies. For these copies, `sha256`, `previous_sha256` and `bytes` describe
+the downloads. The list also gives `sealed_sha256` for the original stored edition. The envelope set
+and the findings view still identify the stored edition. New runs omit the path before sealing.
 
 ## Claim envelopes
 

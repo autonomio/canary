@@ -71,11 +71,12 @@ def _manifest(workspace, result):
                              'stored_bytes': (Path(workspace) / NAME).stat().st_size,
                              'expanded_bytes': bundle_encoding.serialized_size(decoded)}
     # Report the delivery size and part count after any repacking of the saved layout.
-    delivery = compact(result, decoded)
+    portable = contribution_privacy.portable(decoded)
+    delivery = compact(result if portable is decoded else portable, portable)
     value['contribution'] = contribution(
         delivery, size=value['artifacts'][0]['bytes'] if delivery is result else None)
     try:
-        contribution_privacy.check(decoded)
+        contribution_privacy.check(portable)
     except ValueError as error:
         value['contribution']['delivery_error'] = str(error)
     return value

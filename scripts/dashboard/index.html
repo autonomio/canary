@@ -2222,7 +2222,7 @@
         if (!x) return '';
         if (d.compiled_bundle?.contribution?.delivery_error) return `<p>Contribution edition ${esc(x.number)} · ${esc(d.compiled_bundle.contribution.delivery_error)}</p>`;
         const route=`/api/runs/${encodeURIComponent(S.selected)}/contribution-editions`;
-        return `<p class="hint" data-qa="contribution-edition">Contribution edition ${esc(x.number)} · <code>${esc(String(x.sha256).slice(0,12))}</code> · replaces <code>${esc(String(x.previous_sha256 || '').slice(0,12))}</code> · values below show its corrections. The Resolvent handoff is edition 1, the sealed export.</p><p><a class="text-action" href="${route}/${encodeURIComponent(x.number)}" download="contribution-edition-${esc(x.number)}.json">Download edition ${esc(x.number)}</a> <a class="text-action" href="${route}" download="contribution-editions.json">List editions and corrections</a></p>`;
+        return `<p class="hint" data-qa="contribution-edition">Contribution edition ${esc(x.number)} · stored hash <code>${esc(String(x.sha256).slice(0,12))}</code> · replaces <code>${esc(String(x.previous_sha256 || '').slice(0,12))}</code> · values below show its corrections. The Resolvent handoff uses edition 1. Downloads omit the workspace path from older runs.</p><p><a class="text-action" href="${route}/${encodeURIComponent(x.number)}" download="contribution-edition-${esc(x.number)}.json">Download edition ${esc(x.number)}</a> <a class="text-action" href="${route}" download="contribution-editions.json">List editions and corrections</a></p>`;
       }
       function contributionHtml(b, verification) {
         const c=b.contribution, mb=x=>(x/1000000).toFixed(2);

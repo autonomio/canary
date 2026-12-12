@@ -586,7 +586,7 @@ def schemas():
                                           ['by','label','person','software','models'])},closed=False)},
             ['key','state','edition']),
         'ContributionEditions':obj({'editions':arr(obj({
-            'number':I,'last_entry':nullable(S),'sha256':S,'previous_sha256':nullable(S),'bytes':I,'within_limit':B,
+            'number':I,'last_entry':nullable(S),'sha256':S,'previous_sha256':nullable(S),'sealed_sha256':S,'bytes':I,'within_limit':B,
             'corrections':arr(obj({'entry_id':S,'recorded_at':nullable(S),'record':{'enum':['result','study']},'id':S,
                                    'field':S,'old':{},'new':{},'claims':arr(obj({'claim_id':S,'outcome':{'enum':['revised','unchanged','withdrawn']},
                                                                               'text':nullable(S)},['claim_id','outcome','text'])),

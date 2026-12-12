@@ -28,7 +28,7 @@ def _table(db: sqlite3.Connection) -> bool:
 
 
 def sealed_bytes(workspace: Path) -> bytes:
-    """Edition 1: the sealed export, exactly as the export endpoint serves it."""
+    """Edition 1, including any workspace field recorded before portable downloads."""
     from . import bundle_connectors, export_parts
     return export_parts.file_bytes(bundle_connectors.compact(bundle_connectors.resolvent(workspace)))
 
@@ -436,6 +436,24 @@ def carry(workspace: Path, db: sqlite3.Connection, head: str, provenance: Record
     return _next(workspace, db, [], head, provenance)
 
 
+def _downloads(rows: list[Record]):
+    """Repack legacy editions in order so each download names the previous download."""
+    from . import bundle_connectors, export_parts
+    previous = None
+    for row in rows:
+        if b'"canary_record"' in row['body'] and b'"bundle"' in row['body']:
+            original = _expanded(row['body'])
+            portable = contribution_privacy.portable(original)
+            if portable is not original:
+                metadata = portable['method_metadata']
+                if previous is not None:
+                    metadata['contribution_edition'] = dict(metadata['contribution_edition'], previous_sha256=previous)
+                body = export_parts.file_bytes(bundle_connectors.compact(portable))
+                row = dict(row, body=body, sealed_sha256=row['sha256'], sha256=_sha(body))
+        previous = row['sha256']
+        yield row
+
+
 def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
     """Every contribution edition of a sealed run, oldest first, without their bytes. Edition 1 is the sealed export."""
     from . import review_history
@@ -443,7 +461,7 @@ def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
     if not rows:
         sealed = sealed_bytes(Path(workspace))
         rows = [{'number': 1, 'last_entry': None, 'sha256': _sha(sealed), 'body': sealed}]
-    return [summary(row) for row in rows]
+    return [summary(row) for row in _downloads(rows)]
 
 
 def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
@@ -451,10 +469,15 @@ def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
     from . import bundle_connectors, review_history
     rows = review_history.contribution_rows(workspace, store=store, numbers=[number])
     if not rows and number == 1:
-        rows = [{'number': 1, 'body': sealed_bytes(Path(workspace))}]
+        sealed = sealed_bytes(Path(workspace))
+        rows = [{'number': 1, 'body': sealed, 'sha256': _sha(sealed)}]
     if not rows:
         raise KeyError(number)
     found = rows[0]['body']
+    if b'"canary_record"' in found and b'"bundle"' in found:
+        if number > 1:
+            rows = review_history.contribution_rows(workspace, store=store, numbers=list(range(1, number + 1)))
+        found = next(row['body'] for row in _downloads(rows) if row['number'] == number)
     if len(found) > bundle_connectors.CONTRIBUTION_LIMIT_BYTES:
         raise bundle_connectors.ContributionTooLarge(len(found))
     contribution_privacy.check(_expanded(found))
@@ -465,6 +488,8 @@ def summary(edition: Record) -> Record:
     """An edition without its bytes."""
     from . import bundle_connectors
     found = {k: edition[k] for k in ('number', 'last_entry', 'sha256')}
+    if 'sealed_sha256' in edition:
+        found['sealed_sha256'] = edition['sealed_sha256']
     found.update(bytes=len(edition['body']), within_limit=len(edition['body']) <= bundle_connectors.CONTRIBUTION_LIMIT_BYTES)
     found.update(previous_sha256=None, corrections=[], envelopes_sha256=edition.get('envelopes_sha256'))
     if edition.get('envelopes_refused'):

@@ -270,8 +270,9 @@ remain subsequent slices. The primary README remains the final delivery step in
 Canary keeps the workspace location in the local run registry. New compact contributions omit that path.
 Before delivering a contribution, Canary checks the expanded records, including the embedded JSON files,
 for absolute local paths and local account details. The check also applies to numbered editions and multipart
-downloads. A failed check stops delivery and preserves the sealed bytes. This can affect older compact runs
-that recorded the workspace path. Their original ZIP remains available and can contain those details.
+downloads. A failed check stops delivery and preserves the sealed bytes. For older compact runs Canary removes
+the workspace field from download copies and links each copy to the preceding download by its hash.
+The originals remain unchanged in storage and may contain the workspace path in the ZIP.
 
 
 The selected pilot is [autonomio/resolvent](https://github.com/autonomio/resolvent), contract revision `4993e7210429014cf217b0414e260156c95c8263`. Its validator accepts files up to 10 MiB; the earlier pin `7d7e2da29b97814a70b42bd7bf442ee455b3da09` accepted 2 MiB. The old `Vaquum/Resolvent` URL redirects to the predecessor world model. The adapter normalizes a finished bundle into the current [source-material submission](https://github.com/autonomio/resolvent/blob/4993e7210429014cf217b0414e260156c95c8263/docs/contracts/activity/model_input_source.json), validated in tests against the pinned destination schema. No new topic research or canonical world-model write occurs during export.
