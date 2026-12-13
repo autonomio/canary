@@ -169,14 +169,15 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
     ungraded = {claim['id']: claim['uncertainty'] for claim in document['claims']}
     reason = (found.get('failure') or {}).get('error')
     failed: dict[str, str] = {}
-    left: list[str] = []
+    left: dict[str, str] = {}
+    issues: list[str] = []
     if reason is not None:
         reason = 'The envelope builder failed: ' + reason
     else:
         from . import contribution_envelopes
         try:
-            document, _, failed, left = contribution_envelopes.prepare_each(document, found)
-        except (ValueError, KeyError, TypeError) as error:
+            document, _, failed, left, issues = contribution_envelopes.prepare_each(document, found)
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
             reason = 'The envelopes could not be mapped onto this contribution: ' + failure(error)
     graded = {}
     if reason is None:
@@ -222,7 +223,10 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
             status.pop('not_sent')
         document['result']['limitations'] = [*document['result']['limitations'], NOT_MAPPED]
     if reason is None and left:
-        status['studies_left_out'] = [sendable(key[:200], 'A study') for key in left]
+        status['studies_left_out'] = [{'study_id': sendable(key[:200], 'A study'),
+                                       'reason': sendable(text[:600], 'A mapping error')} for key, text in left.items()]
+    if reason is None and issues:
+        status['contribution_issues'] = [sendable(text[:600], 'A mapping error') for text in issues]
     if reason is not None:
         status['reason'] = reason
         status['not_sent'] = [{'claim_id': claim['id'], 'reason': reason} for claim in claims if 'envelope' not in claim]

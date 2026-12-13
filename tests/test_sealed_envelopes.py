@@ -600,7 +600,8 @@ def test_a_bad_study_no_claim_names_leaves_every_envelope_sent(tmp_path):
     status = sent['method_metadata']['claim_envelopes']
     assert status['built'] is True and status['with_envelope'] == 1
     assert 'unrelated-bad-study' not in json.dumps(sent.get('studies'))
-    assert status['studies_left_out'] == ['unrelated-bad-study']
+    assert [s['study_id'] for s in status['studies_left_out']] == ['unrelated-bad-study']
+    assert 'unrelated-bad-study' in status['studies_left_out'][0]['reason']
 
 
 def test_an_unreadable_earlier_edition_is_reported_not_raised():
@@ -610,3 +611,48 @@ def test_an_unreadable_earlier_edition_is_reported_not_raised():
     problems = contribution_editions.unlinked([{'number': 1, 'body': b'not json'}, later])
     assert problems == ['Contribution edition 1 cannot be read',
                         'Contribution edition 2 follows an edition that cannot be read']
+
+
+def mapping_inputs(tmp_path):
+    workspace = sealed_run(tmp_path / 'run')
+    contribution = sealed_envelopes.bare(bundle_connectors.resolvent(workspace))
+    found = json.loads((workspace / sealed_envelopes.NAME).read_text())
+    return contribution, found
+
+
+def test_two_claims_that_conflict_leave_the_first_sent(tmp_path):
+    from canary import contribution_envelopes
+    contribution, found = mapping_inputs(tmp_path)
+    contribution['method_metadata']['id_map']['claims']['C2'] = contribution['method_metadata']['id_map']['claims']['C1']
+    found['claims'].append(dict(found['claims'][0], claim_id='C2'))
+    prepared, _, failed, left, issues = contribution_envelopes.prepare_each(contribution, found)
+    assert list(failed) == ['C2'] and 'More than one envelope' in failed['C2']
+    assert sum('envelope' in claim for claim in prepared['claims']) == 1 and left == {} and issues == []
+
+
+def test_a_study_entry_that_is_not_a_record_is_left_out_with_its_reason(tmp_path):
+    from canary import contribution_envelopes
+    contribution, found = mapping_inputs(tmp_path)
+    found['studies'].append(None)
+    prepared, _, failed, left, _ = contribution_envelopes.prepare_each(contribution, found)
+    assert failed == {} and sum('envelope' in claim for claim in prepared['claims']) == 1
+    assert list(left) == [f"entry {len(found['studies'])}"] and 'no identifier' in next(iter(left.values()))
+
+
+def test_an_unreadable_contribution_source_is_reported_without_dropping_envelopes(tmp_path):
+    from canary import contribution_envelopes
+    contribution, found = mapping_inputs(tmp_path)
+    contribution['sources'].append(dict(contribution['sources'][0], id='broken-source', locator='not json'))
+    prepared, _, failed, _, issues = contribution_envelopes.prepare_each(contribution, found)
+    assert failed == {} and sum('envelope' in claim for claim in prepared['claims']) == 1
+    assert issues == ['Cannot identify the paper for contribution source broken-source.']
+
+
+def test_an_envelope_that_breaks_the_mapper_is_left_out_not_raised(tmp_path):
+    from canary import contribution_envelopes
+    contribution, found = mapping_inputs(tmp_path)
+    contribution['method_metadata']['id_map']['claims']['C2'] = 'c-missing'
+    found['claims'].append(dict(found['claims'][0], claim_id='C2', envelope=dict(found['claims'][0]['envelope'],
+                                                                                   design=None)))
+    _, _, failed, _, _ = contribution_envelopes.prepare_each(contribution, found)
+    assert list(failed) == ['C2']

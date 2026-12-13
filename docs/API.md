@@ -428,11 +428,14 @@ sends the missing envelopes as a later edition. The claim envelope response adds
 edition with its number, or null when that edition is sent under an older protocol; the dashboard shows it beside the
 envelopes.
 
-An envelope that cannot be mapped onto the contribution goes without it and the others are sent: a claim the
+Claims are added in order, and an envelope that cannot be joined with those already kept, alone or because it
+conflicts with an earlier claim's, goes without it and the others are sent: a claim the
 contribution has is listed in `method_metadata.claim_envelopes.not_sent`, a Canary claim it lacks in `unmapped`, each
 with the reason, and the limitations say so. Each claim is checked with only the studies its envelope names and those
 they share an overlap with, so a bad study or contribution source reaches only the claims that use it, and the edition
-sends the studies the sent envelopes name; any other study of the set is listed in `studies_left_out`. Only when no envelope can be mapped is the edition sent without any.
+sends the studies the sent envelopes name; any other entry of the set is listed in `studies_left_out` with why, and a
+problem with the contribution itself that leaves no claim out, such as a source whose paper cannot be read, in
+`contribution_issues`. Only when no envelope can be mapped is the edition sent without any.
 Sealing a finished run and attaching its envelopes happen under one hold of the bundle lock, and a run whose edition 1
 a decision stored first keeps that edition, with the reason in the service log. The contribution editions list gives each edition's `protocol`, and under 1.4 its `edition` record and
 `envelopes` status. An import whose 1.4 editions do not each name their own number and the canonical-JSON digest of

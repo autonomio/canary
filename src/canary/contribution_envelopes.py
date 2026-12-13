@@ -103,44 +103,67 @@ def prepare(contribution: dict, envelopes: dict) -> tuple[dict, dict]:
     return prepared, reports
 
 
-def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[str, str], list[str]]:
-    """Join an edition claim by claim: a claim whose envelope cannot be mapped goes without it, so one bad claim never
-    drops the others. Returns the joined edition, the worth reports, the reason for each envelope left out, by the
-    Canary claim ID, and the studies of the set left out because no sent envelope names them. Each claim is checked with only the studies its envelope names and those they share an overlap
-    with, so a bad study or contribution source reaches only the claims that use it; the edition sends the studies the
-    sent envelopes name. Raises ValueError when no envelope can be mapped or the remaining ones still cannot."""
-    prepared, reports, errors = _map(contribution, envelopes)
-    if not errors:
-        return prepared, reports, {}, []
+def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[str, str], dict[str, str], list[str]]:
+    """Join an edition claim by claim: claims are added in order, and a claim whose envelope cannot be joined with
+    those already kept goes without it, so one bad claim, or two claims that conflict, never drop the others. Each
+    claim is joined with only the studies the kept envelopes name and those they share an overlap with. Returns the
+    joined edition, the worth reports, the reason for each envelope left out by Canary claim ID, the reason for each
+    study of the set left out by its ID, and the problems with the contribution itself that leave no claim out.
+    Raises ValueError when no envelope can be joined."""
+    issues = [error for error in _mapped(contribution, dict(envelopes, claims=[], studies=[]))[2]]
+    general = set(issues)
+    whole = _mapped(contribution, envelopes)
+    if not [error for error in whole[2] if error not in general]:
+        return whole[0], whole[1], {}, {}, issues
     rows = envelopes['claims']
-    general = set(_map(contribution, dict(envelopes, claims=[], studies=[]))[2])
+    accepted: list[dict] = [row for row in rows if not isinstance(row, dict) or row.get('envelope') is None]
     failed: dict[str, str] = {}
-    for claim_id in dict.fromkeys(row['claim_id'] for row in rows if row['envelope'] is not None):
-        mine = [row for row in rows if row['claim_id'] == claim_id]
-        _, _, own = _map(contribution, dict(envelopes, claims=mine, studies=_studies(envelopes['studies'], mine)))
-        own = [error for error in own if error not in general]
-        if own:
-            failed[claim_id] = ' '.join(own)
-    kept = [dict(row, envelope=None) if row['claim_id'] in failed else row for row in rows]
-    if not any(row['envelope'] is not None for row in kept):
-        raise ValueError(' '.join(errors))
-    studies = _studies(envelopes['studies'], kept)
-    prepared, reports, errors = _map(contribution, dict(envelopes, claims=kept, studies=studies))
-    errors = [error for error in errors if error not in general]
-    if errors:
-        raise ValueError(' '.join(errors))
-    sent = {s.get('id') for s in studies if isinstance(s, dict)}
-    left = list(dict.fromkeys(str(s.get('id')) for s in envelopes['studies'] if isinstance(s, dict) and s.get('id') not in sent))
-    return prepared, reports, failed, left
+    best = None
+    for claim_id in dict.fromkeys(row['claim_id'] for row in rows if isinstance(row, dict) and row.get('envelope') is not None):
+        trial = [*accepted, *[row for row in rows if isinstance(row, dict) and row['claim_id'] == claim_id]]
+        found = _mapped(contribution, dict(envelopes, claims=trial, studies=_studies(envelopes['studies'], trial)))
+        errors = [error for error in found[2] if error not in general]
+        if errors:
+            failed[claim_id] = ' '.join(errors)
+            continue
+        accepted, best = trial, found
+    if best is None:
+        raise ValueError(' '.join(error for error in whole[2] if error not in general))
+    kept = [dict(row, envelope=None) if isinstance(row, dict) and row.get('claim_id') in failed else row for row in rows]
+    prepared, reports, _ = _mapped(contribution, dict(envelopes, claims=kept,
+                                                      studies=_studies(envelopes['studies'], accepted)))
+    sent = {id(study) for study in _studies(envelopes['studies'], accepted)}
+    left: dict[str, str] = {}
+    for study in envelopes['studies']:
+        if id(study) in sent:
+            continue
+        key = str(study.get('id')) if isinstance(study, dict) else f'entry {envelopes["studies"].index(study) + 1}'
+        alone = [error for error in _mapped(contribution, dict(envelopes, claims=[], studies=[study]))[2]
+                 if error not in general]
+        left[key] = ' '.join(alone) if alone else 'No sent envelope names it.'
+    return prepared, reports, failed, left, issues
+
+
+def _mapped(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
+    """`_map`, with an envelope or study that breaks it reported as an error instead of raised."""
+    try:
+        return _map(contribution, envelopes)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        return contribution, {}, [f'{type(error).__name__}: {str(error)[:300]}']
 
 
 def _studies(studies: list, rows: list[dict]) -> list:
-    """The studies the envelopes in `rows` name, by design or assessment, with every study they share an overlap with."""
+    """The study records the envelopes in `rows` name, by design or assessment, with every study they share an overlap
+    with. An entry that is not a record cannot be named and is never included."""
     named: set = set()
     for row in rows:
-        if isinstance(row.get('envelope'), dict):
-            named |= set(row['envelope'].get('design', {}).get('study_ids', []))
-            named |= {a['study_id'] for a in row['envelope'].get('assessments', []) if 'study_id' in a}
+        envelope = row.get('envelope') if isinstance(row, dict) else None
+        if not isinstance(envelope, dict):
+            continue
+        design = envelope.get('design') if isinstance(envelope.get('design'), dict) else {}
+        named |= {key for key in design.get('study_ids') or [] if isinstance(key, str)}
+        named |= {a['study_id'] for a in envelope.get('assessments') or []
+                  if isinstance(a, dict) and isinstance(a.get('study_id'), str)}
     records: dict = {}
     for study in studies:
         if isinstance(study, dict):
@@ -149,10 +172,10 @@ def _studies(studies: list, rows: list[dict]) -> list:
     while pending:
         for study in records.get(pending.pop(), []):
             for link in study.get('sharing') or []:
-                if isinstance(link, dict) and link.get('study_id') not in named:
-                    named.add(link.get('study_id'))
-                    pending.append(link.get('study_id'))
-    return [s for s in studies if not isinstance(s, dict) or s.get('id') in named]
+                if isinstance(link, dict) and isinstance(link.get('study_id'), str) and link['study_id'] not in named:
+                    named.add(link['study_id'])
+                    pending.append(link['study_id'])
+    return [s for s in studies if isinstance(s, dict) and s.get('id') in named]
 
 
 def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:

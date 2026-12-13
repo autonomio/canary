@@ -571,7 +571,8 @@ def schemas():
                                   'claims':I,'with_envelope':I,'graded':obj({},closed=False),'reason':S,
                                   'not_sent':arr(obj({'claim_id':S,'reason':S},['claim_id','reason'])),
                                   'unmapped':arr(obj({'canary_claim_id':S,'reason':S},['canary_claim_id','reason'])),
-                                  'studies_left_out':arr(S)},
+                                  'studies_left_out':arr(obj({'study_id':S,'reason':S},['study_id','reason'])),
+                                  'contribution_issues':arr(S)},
                                  ['edition','protocol','built_at','built','builder','claims','with_envelope']),
                              {'type':'null'}],
                     'description':'What the latest contribution edition sends under Resolvent contribution protocol '
