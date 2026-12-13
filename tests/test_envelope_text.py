@@ -265,7 +265,7 @@ def test_a_continuous_comparison_takes_its_means_sds_and_sizes_from_the_recorded
     assert value['outcome_kind'] == 'continuous'
     assert [(g['mean']['decimal'], g['sd']['decimal'], g['size']['decimal']) for g in value['groups']] == [
         ('12.4', '3.1', '40'), ('10.2', '2.9', '38')]
-    assert set(v for p, v in row['origins'].items() if '/groups/' in p) == {envelope_text.FIELD}
+    assert {v for p, v in row['origins'].items() if '/groups/' in p} == {envelope_text.FIELD}
 
 
 def test_an_unstated_or_unmatched_role_stays_unstated():

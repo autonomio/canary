@@ -1,8 +1,8 @@
 import jsonschema
 import pytest
+from test_study_table import PASSAGES, VERSIONS, result, study
 
 from canary import coverage_protocol, study_table, value_corrections
-from test_study_table import PASSAGES, VERSIONS, result, study
 
 
 def value(text, *passage_ids, origin='reported'):
