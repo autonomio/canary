@@ -386,15 +386,16 @@ def _signature(row: Record) -> tuple:
 
 
 def result_texts(results: list[Record], studies: dict[str, Record]) -> list[str]:
-    """The text a study result records its scope in: its intervention, comparator, setup, conditions and time
-    point, and its study's population and groups."""
+    """The text a study result records its scope in: its intervention, comparator, setup and conditions, its time
+    point when the result records no typed timing to hold it, and its study's population and groups."""
     found = []
     for result in results:
         fields = result.get('fields') or {}
         for name in ('intervention', 'comparator', 'setup', 'conditions', 'sample_size'):
             found.append(_text(fields.get(name)))
         recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
-        found.append(_text(recorded.get('time_point')))
+        if not isinstance(recorded.get('timing'), dict):
+            found.append(_text(recorded.get('time_point')))
         study = studies.get(result.get('study_id')) or {}
         characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
         found.extend(_text(characteristics.get(k)) for k in ('population', 'setting'))

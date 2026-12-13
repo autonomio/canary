@@ -576,7 +576,7 @@ const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2'), gone=claimEnvelo
 assert.match(one,/c1 · e1 · s1/);
 assert.match(one,/1 study · worth 1.0000 after overlap/);
 assert.match(one,/Uncertainty rises from low to medium/);
-assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim · 1 read from text and checked against the result<\/summary>/);
+assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim · 3 from recorded result fields · 1 read from text and checked against the result<\/summary>/);
 assert.match(one,/Time: 6 weeks<br>Quantities: duration · 6 <span class="muted">\(not tied to the claim’s words\)<\/span> weeks/);
 assert.match(one,/\(RR <mark>1\.22<\/mark>, 95% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
 assert.match(one,/<dt>Scope the claim asserts<\/dt><dd>Population: Children with H\. pylori infection/);

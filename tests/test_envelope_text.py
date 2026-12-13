@@ -338,3 +338,13 @@ def test_the_time_point_is_typed_from_the_recorded_timing_and_kept_in_words_with
     assert from_fields()['envelope']['outcome']['time_point'] == '4–6 weeks after treatment'
     ranged = from_fields(timing=dict(timing, value=bound('4–6')))
     assert ranged['envelope']['outcome']['time_point'] == '4–6 weeks after treatment'
+
+
+def test_a_typed_time_point_keeps_its_words_out_of_the_scope_durations():
+    timing = {'value': bound('6'), 'unit': 'week', 'from': 'end_of_treatment', 'from_other': None}
+    row = from_fields(timing=timing, quantities=[quantity('duration', 'days', '14', subject='inulin')])
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    assert [q['kind'] for q in row['envelope']['scope']['observed']['quantities']] == ['duration', 'age']
+    untyped = from_fields(quantities=[quantity('duration', 'days', '14', subject='inulin')])
+    assert {'kind': 'text_disagrees_with_field', 'where': 'quantities', 'quantity': 'duration', 'text': ['4', '6']} \
+        in untyped['issues']
