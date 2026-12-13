@@ -146,9 +146,22 @@ def test_prose_punctuation_and_decimal_units(monkeypatch):
 
 _EXCERPT_WITH_SLASH_WORDS = 'Respondents used /short-answer/no at intake and \u201c/group/self-rated\u201d later.'
 
+_CODE_ROUTE = "The route table contains {'path': '/gateway/api/{item}/status'}."
+_ADMITTED_SOURCE = 'S-' + '0' * 32
+_ADMITTED_EXCERPT = "The documentation calls get('/status/show_state')."
+_ADMITTED_STATE = {'prior_sources': {_ADMITTED_SOURCE: {
+    'id': _ADMITTED_SOURCE, 'kind': 'web', 'title': 'API manual', 'uri': 'https://example.org/manual',
+    'date': None, 'locator': 'Examples', 'excerpt': _ADMITTED_EXCERPT, 'access': 'inspected',
+}}}
+
 
 @pytest.mark.parametrize('record', [
     {'specification': {'resolved': {'research_state': {'sources': [{'excerpt': _EXCERPT_WITH_SLASH_WORDS}]}}}},
+    {'specification': {'resolved': {'research_state': _ADMITTED_STATE}}},
+    {'specification': {'source_yaml': research_spec.compile_mapping(
+        {'question': 'Synthetic question?', 'research_state': _ADMITTED_STATE})['source_yaml']}},
+    {'specification': {'source_yaml': research_spec.compile_mapping(
+        {'question': 'Synthetic question?', 'research_state': {'sources': [{'excerpt': _CODE_ROUTE}]}})['source_yaml']}},
     {'specification': {'source_yaml': f'research_state:\n  sources:\n  - excerpt: "{_EXCERPT_WITH_SLASH_WORDS}"\n'}},
     {'pdf_url': 'https://example.org/article;/public/download'},
     {'supporting_abstract_text': 'The published reference is /12/34.'},
@@ -180,7 +193,28 @@ def test_export_keeps_non_path_source_notation(tmp_path, monkeypatch, record):
     assert json.dumps(encoded) == original
 
 
+@pytest.mark.parametrize('answer', [
+    {'evidence': [{'quote': _ADMITTED_EXCERPT}]},
+    {'passages': [{'text': _CODE_ROUTE}]},
+])
+def test_compact_export_keeps_retained_code_examples(tmp_path, monkeypatch, answer):
+    prepared(tmp_path)
+    compact_bundle.retain(tmp_path)
+    stored = compact_bundle.read(tmp_path, expanded=True)
+    view = stored['method_metadata']['canary_view']['answer']
+    view.update(answer)
+    encoded = bundle_encoding.encode(stored)
+    original = json.dumps(encoded)
+    monkeypatch.setattr(compact_bundle, 'read', lambda *args, **kwargs: encoded)
+
+    for representation in ('compact', 'expanded'):
+        delivered = bundle_encoding.expand(bundle_connectors.export(tmp_path, 'resolvent', representation=representation))
+        assert delivered['method_metadata']['canary_view']['answer'] == view
+    assert json.dumps(encoded) == original
+
+
 @pytest.mark.parametrize('record', [
+    {'evidence': [{'verbatims': [{'text': _CODE_ROUTE}]}]},
     {'study_results': [{'fields': {'units': {'verbatims': [{'text': 'Reported as /4)/u in print.'}]}}}]},
     {'evidence': [{'verbatims': [{'text': 'The caption labels the series /x/variant.'}]}]},
     {'selection': {'decisions': [{'supporting_abstract_text': 'The labels include /x/variant.'}]}},
@@ -220,6 +254,13 @@ def test_source_prose_keeps_account_check(monkeypatch):
     {'sources': [{'excerpt': 'The caption uses /metric/raw. Open /home/operator/private.'}]},
     {'sources': [{'excerpt': 'The caption uses /metric/raw. File: /custom-root/receipt.'}]},
     {'sources': [{'excerpt': 'File: **/custom-root/receipt**.'}]},
+    {'sources': [{'excerpt': "The example includes {'path': '/home/operator/private'}."}]},
+    {'sources': [{'excerpt': "File: '/custom-root/receipt'."}]},
+    {'evidence': [{'quote': "File: '/custom-root/receipt'."}]},
+    {'passages': [{'text': "The example includes {'path': '/var/records/private'}."}]},
+    {'prior_sources': {_ADMITTED_SOURCE: {'excerpt': "Open /home/operator/private."}}},
+    {'prior_sources': {_ADMITTED_SOURCE: {'local_file': '/custom-root/receipt'}}},
+    {'prior_sources': {_ADMITTED_SOURCE: {'title': '/custom-root/receipt'}}},
     {'sources': [{'excerpt': 'Path: "_/custom-root/receipt_".'}]},
     {'paper_metadata': {'raw_type': 'Directory: ~~"/custom-root/receipt"~~.'}},
     {'study_results': [{'fields': {'units': {'verbatims': [{'text': 'Open file:///private/report.'}]}}}]},
