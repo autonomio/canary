@@ -5,20 +5,31 @@ import re
 
 import yaml
 
-_PATH = re.compile(
-    r"""(?:^|[\s"'\x60(\[{:<=“‘«「【|,;—–])(?:\*{1,3}|_{1,3}|~~)?(?:[A-Za-z]:[\\/]|\\\\[^\s\\/]+\\[^\s\\/]|file:/|"""
+_PATH_START = r"""(?:^|[\s"'\x60(\[{:<=\u201c\u2018\u00ab\u300c\u3010|,;\u2014\u2013])(?:\*{1,3}|_{1,3}|~~)?"""
+_MACHINE_PATH_FORM = (
+    r"""[A-Za-z]:[\\/]|\\\\[^\s\\/]+\\[^\s\\/]|file:/|"""
     r"""(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)(?:[\\/]|$)|"""
-    r"""/(?:home|users|private|tmp|var|opt|data|mnt|root|usr|etc|volumes|workspace|app|srv|projects?)(?:/|$)|"""
-    r"""(?P<generic>(?<!\bark:)/(?!(?:(?:kg|g|m²|m2|ml|l)/(?:s|sec|second|min|minute|h|hr|hour|day|week|month|year)s?|"""
-    r"""\d+/(?:(?:person|patient)-years?|\d+/?)|min/\d+(?:\.\d+)?)(?=$|[\s"',;:)\]}”’»]|\.(?!\w)))[^\s/]+/[.]*[\w~-]))""", re.IGNORECASE)
+    r"""/(?:home|users|private|tmp|var|opt|data|mnt|root|usr|etc|volumes|workspace|app|srv|projects?)(?:/|$)""")
+_MACHINE_PATH = re.compile(_PATH_START + r'(?:' + _MACHINE_PATH_FORM + r')', re.IGNORECASE)
+_PATH = re.compile(
+    _PATH_START + r'(?:' + _MACHINE_PATH_FORM + r'|' +
+    r"""(?<!\bark:)/(?!(?:(?:kg|g|m\u00b2|m2|ml|l)/(?:s|sec|second|min|minute|h|hr|hour|day|week|month|year)s?|"""
+    r"""\d+/(?:(?:person|patient)-years?|\d+/?)|min/\d+(?:\.\d+)?)(?=$|[\s"',;:)\]}\u201d\u2019\u00bb]|\.(?!\w)))[^\s/]+/[.]*[\w~-])""",
+    re.IGNORECASE)
 _ACCOUNT = re.compile(r"""\b(?:login|account|user(?:name)?)\b["']?\s*[:=]?\s*["'\x60“‘«]?([\w.-]+)""", re.IGNORECASE)
 _PATH_FIELDS = {'file', 'path', 'directory', 'cwd', 'bundle', 'workspace', 'filename', 'local_file'}
 _WEB_URL = re.compile(r'https?://[^\s/?#]+[^\s]*', re.IGNORECASE)
 _REFERENCE_POINTER = re.compile(r'(?:/[A-Za-z_]+)+')
-_EXCERPT_WORD_PAIR = re.compile(
-    r"/(?:[^\W\d_]+-[^\W\d_]+/[^\W\d_]+|[^\W\d_]+/[^\W\d_]+-[^\W\d_]+)"
-    r"""(?=$|[\s"'\x60,;:!?)\]}\u201d\u2019\u00bb]|\.(?![\w./]))""")
-_EXCERPT_PATH_LABEL = re.compile(r"""\b(?:file|path|folder|directory)\s*[:=]\s*["'\x60\u201c\u2018]*$""", re.IGNORECASE)
+_SOURCE_TEXT = {
+    ('sources', 'excerpt'),
+    ('verbatims', 'text'),
+    ('context_passages', 'text'),
+    ('decisions', 'supporting_abstract_text'),
+}
+_SOURCE_METADATA = {'paper_metadata', 'source_metadata'}
+_LABELLED_PATH = re.compile(
+    r"""\b(?:file|path|folder|directory|workspace|cwd)["']?\s*[:=]\s*["'\x60\u201c\u2018]*/[^/\s]""",
+    re.IGNORECASE)
 
 
 def portable(document: dict) -> dict:
@@ -32,16 +43,7 @@ def portable(document: dict) -> dict:
     return dict(document, method_metadata=dict(metadata, canary_record=local))
 
 
-def _excerpt_word_pair(value, start):
-    pair = _EXCERPT_WORD_PAIR.match(value, start)
-    if pair is None:
-        return False
-    before = value[:start]
-    return not _EXCERPT_PATH_LABEL.search(before) and any(
-        letter.isalpha() for letter in before + value[pair.end():])
-
-
-def _local_path(value, field):
+def _local_path(value, field, source_content):
     path_field = field in _PATH_FIELDS or field.endswith(('_path', '_file', '_dir'))
     if path_field and value.startswith('/'):
         return True
@@ -49,14 +51,9 @@ def _local_path(value, field):
     web_url = (field in ('uri', 'url') or field.endswith('_url')) and _WEB_URL.fullmatch(value)
     pointer = field == 'reference_pointer' and _REFERENCE_POINTER.fullmatch(value)
     if web_url or pointer:
-        return any(match['generic'] is None for match in _PATH.finditer(value))
-    if field == 'excerpt':
-        # A pair of words inside a verbatim excerpt is ambiguous. Explicit machine paths still match.
-        for match in _PATH.finditer(value):
-            start = match.start('generic')
-            if start == -1 or not _excerpt_word_pair(value, start):
-                return True
-        return False
+        return _MACHINE_PATH.search(value) is not None
+    if source_content and not path_field:
+        return _MACHINE_PATH.search(value) is not None or _LABELLED_PATH.search(value) is not None
     return _PATH.search(value) is not None
 
 
@@ -69,36 +66,39 @@ def check(contribution: dict) -> None:
 
     def inspect_yaml(source, root):
         # Inspect the decoded values and the original text outside scalars, including comments.
-        pending, seen, spans = [(root, '')], set(), set()
+        pending, seen, spans = [(root, '', '', False)], set(), set()
         while pending:
-            node, field = pending.pop()
-            identity = (id(node), field)
+            node, field, parent, source_content = pending.pop()
+            identity = (id(node), field, parent, source_content)
             if identity in seen:
                 continue
             seen.add(identity)
             if isinstance(node, yaml.ScalarNode):
                 spans.add((node.start_mark.index, node.end_mark.index))
-                inspect(node.value, field)
+                inspect(node.value, field, parent, source_content)
             elif isinstance(node, yaml.SequenceNode):
-                pending.extend((item, field) for item in node.value)
+                pending.extend((item, field, parent, source_content) for item in node.value)
             elif isinstance(node, yaml.MappingNode):
+                source_content = source_content or field in _SOURCE_METADATA
                 for key, item in node.value:
-                    pending.append((key, ''))
-                    pending.append((item, key.value.casefold() if isinstance(key, yaml.ScalarNode) else ''))
+                    name = key.value.casefold() if isinstance(key, yaml.ScalarNode) else ''
+                    pending.append((key, '', '', False))
+                    pending.append((item, name, field, source_content))
         end = 0
         for start, stop in sorted(spans):
             inspect(source[end:start])
             end = stop
         inspect(source[end:])
 
-    def inspect(value: object, field: str = '') -> None:
+    def inspect(value: object, field: str = '', parent: str = '', source_content: bool = False) -> None:
         if isinstance(value, dict):
+            source_content = source_content or field in _SOURCE_METADATA
             for key, item in value.items():
                 inspect(key)
-                inspect(item, key.casefold())
+                inspect(item, key.casefold(), field, source_content)
         elif isinstance(value, list):
             for item in value:
-                inspect(item, field)
+                inspect(item, field, parent, source_content)
         elif isinstance(value, str):
             if field == 'source_yaml' and ('\\' in value or _PATH.search(value)):
                 try:
@@ -116,7 +116,8 @@ def check(contribution: dict) -> None:
                 else:
                     inspect(nested)
                     return
-            if _local_path(value, field):
+            source_content = source_content or (parent, field) in _SOURCE_TEXT
+            if _local_path(value, field, source_content):
                 raise ValueError('Cannot send a contribution containing a local path.')
             account = field in ('username', 'user', 'login', 'account') and value.casefold() == user
             if user and (account or any(m[1].rstrip('.').casefold() == user for m in _ACCOUNT.finditer(value))):

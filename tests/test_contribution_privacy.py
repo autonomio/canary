@@ -4,9 +4,10 @@ import json
 
 import pytest
 
-from canary import bundle_connectors, bundle_encoding, compact_bundle, contribution_editions, contribution_privacy, runs
+from canary import bundle_connectors, bundle_encoding, compact_bundle, contribution_editions, contribution_privacy, research_bundle, research_spec, runs
 from test_compact_bundle import prepared
 from test_contribution_editions import correction, record, revised
+from test_research_bundle import seed
 from test_verified_exports import finish
 
 
@@ -179,7 +180,51 @@ def test_export_keeps_non_path_source_notation(tmp_path, monkeypatch, record):
     assert json.dumps(encoded) == original
 
 
+@pytest.mark.parametrize('record', [
+    {'study_results': [{'fields': {'units': {'verbatims': [{'text': 'Reported as /4)/u in print.'}]}}}]},
+    {'evidence': [{'verbatims': [{'text': 'The caption labels the series /x/variant.'}]}]},
+    {'selection': {'decisions': [{'supporting_abstract_text': 'The labels include /x/variant.'}]}},
+    {'context_passages': [{'text': 'The caption labels the series /x/variant.'}]},
+    {'sources': [{'excerpt': 'The caption labels the series /metric/raw.'}]},
+    {'references': [{'paper_metadata': {'attributes': {'locations': [{'raw_type': '/ab/cases/raws/reportedvalues'}]}}}]},
+])
+def test_source_records_distinguish_public_slash_notation_from_paths(record):
+    content = json.dumps(record)
+    contribution_privacy.check({'claim_revisions': [{'payload': record}],
+                                'result': {'artifacts': [{'content': content}]}})
+
+
+def test_uncompacted_export_preserves_source_excerpts_in_both_specifications(tmp_path):
+    state = {'sources': [{'excerpt': 'The paper uses /a)b/c for the first case.'},
+                         {'excerpt': 'The caption labels the other series /metric/raw.'}]}
+    packet = research_spec.compile_mapping({'question': 'Synthetic question?', 'research_state': state})
+    research_bundle.initialize(tmp_path, packet)
+    seed(tmp_path)
+    research_bundle.seal(tmp_path)
+    assert not compact_bundle.exists(tmp_path)
+    for representation in ('compact', 'expanded'):
+        delivered = bundle_encoding.expand(bundle_connectors.export(tmp_path, 'resolvent', representation=representation))
+        manifest = json.loads(delivered['result']['artifacts'][0]['content'])
+        assert manifest['specification']['resolved']['research_state'] == state
+        assert manifest['specification']['source_yaml'] == packet['source_yaml']
+    assert (tmp_path / 'research.yaml').read_text() == packet['source_yaml']
+
+
+def test_source_prose_keeps_account_check(monkeypatch):
+    monkeypatch.setattr(getpass, 'getuser', lambda: 'private-operator')
+    with pytest.raises(ValueError, match='local account name'):
+        contribution_privacy.check({'sources': [{'excerpt': 'Captured by username: private-operator.'}]})
+
+
 @pytest.mark.parametrize('document', [
+    {'sources': [{'excerpt': 'The caption uses /metric/raw. Open /home/operator/private.'}]},
+    {'sources': [{'excerpt': 'The caption uses /metric/raw. File: /custom-root/receipt.'}]},
+    {'study_results': [{'fields': {'units': {'verbatims': [{'text': 'Open file:///private/report.'}]}}}]},
+    {'context_passages': [{'text': r'Open C:\work\report.txt.'}]},
+    {'paper_metadata': {'attributes': {'locations': [{'raw_type': '~/private/report'}]}}},
+    {'method_metadata': {'paper_metadata': {'W1': {'original_file': '/custom-root'}}}},
+    {'source_yaml': 'research_state: {sources: [{excerpt: "Open /var/records/private."}]}\n'},
+    {'note': 'The caption uses /metric/raw.'},
     {'excerpt': 'The source points to /workspace/private-note.'},
     {'excerpt': 'The source points to /record-cache/receipt.txt.'},
     {'excerpt': 'The source points to /record-cache/generated/receipt.'},
