@@ -7,6 +7,8 @@
 - Build envelope numbers from the recorded fields first. The text reader supplies only what a result does not record, each number's origin says which, and a number it finds that disagrees with a recorded field is listed as `text_disagrees_with_field` and never preferred. A role the study does not state stays unstated.
 - Require a claim to link every study result whose numbers it states, and flag a claim that writes an unlinked result's numbers in the mechanical claim checks and the audit, under the new issue type `unlinked_study_result`.
 - Show the new fields, issues and number origins in the study table and the claim envelope.
+- Score a binary result's recorded events in the extraction evaluation, and give them with the proportion in PRISMA item 19, which follows the recorded outcome kind.
+- Fix a claim linking study results with different time points losing its envelope: the time point is unknown, with each result's named.
 
 ## v0.29.0 on 13th of December, 2026
 
