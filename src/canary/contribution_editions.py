@@ -45,7 +45,11 @@ def unlinked(editions: list[Record]) -> list[str]:
             continue
         if not sealed_envelopes.protocol(document):
             continue
-        expected = None if index == 0 else sealed_envelopes.digest(json.loads(editions[index - 1]['body']))
+        try:
+            expected = None if index == 0 else sealed_envelopes.digest(json.loads(editions[index - 1]['body']))
+        except (TypeError, ValueError):
+            problems.append(f"Contribution edition {row['number']} follows an edition that cannot be read")
+            continue
         if document.get('edition') != {'number': row['number'], 'replaces_sha256': expected}:
             problems.append(f"Contribution edition {row['number']} does not name its number and the edition it follows")
     return problems

@@ -437,15 +437,18 @@ def finish_bundle(staged, workspace, *, continuation=False):
     premise_interrupted = paused and (manifest.get('capacity_hold') or {}).get('reason') == 'premise_audit_interrupted'
     if tracking:
         finalization.cursor('exporting')
+    exported = False
     try:
         coverage_export.export_bundle(workspace)
+        exported = True
     finally:
         if tracking:
             finalization.cursor('sealing')
-        seal(workspace, state='running' if premise_interrupted else 'finished')
-    if not premise_interrupted:
-        from . import sealed_envelopes
-        sealed_envelopes.attach(workspace)
+        if premise_interrupted:
+            seal(workspace, state='running')
+        else:
+            from . import sealed_envelopes
+            sealed_envelopes.seal_finished(workspace, envelopes=exported)
     manifest = coverage_runtime.read(workspace/'run.json', {})
     if not paused:
         Path(staged).with_suffix('.verification-capacity.json').unlink(missing_ok=True)

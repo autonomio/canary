@@ -80,6 +80,18 @@ def attach(workspace: Path) -> None:
         _attach(workspace)
 
 
+def seal_finished(workspace: Path, *, envelopes: bool = True) -> None:
+    """Seal a run as finished and, when `envelopes`, attach its envelope set under the same bundle lock, so no decision
+    stores edition 1 between the two seals."""
+    from . import research_bundle as bundle_store
+    from . import review_history
+    workspace = Path(workspace).resolve()
+    with review_history.locked(workspace):
+        bundle_store._seal(workspace, 'finished')
+        if envelopes:
+            _attach(workspace)
+
+
 def _attach(workspace: Path) -> None:
     """Build, write and seal the envelope set of a finished run while its bundle lock is held."""
     from . import compact_bundle, contribution_editions

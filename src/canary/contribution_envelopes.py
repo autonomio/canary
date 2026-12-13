@@ -106,36 +106,50 @@ def prepare(contribution: dict, envelopes: dict) -> tuple[dict, dict]:
 def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[str, str]]:
     """Join an edition claim by claim: a claim whose envelope cannot be mapped goes without it, so one bad claim never
     drops the others. Returns the joined edition, the worth reports and the reason for each envelope left out, by the
-    Canary claim ID. Raises ValueError when no envelope can be mapped or the remaining ones still cannot."""
+    Canary claim ID. Each claim is checked with only the studies its envelope names and those they share an overlap
+    with, so a bad study or contribution source reaches only the claims that use it; the edition sends the studies the
+    sent envelopes name. Raises ValueError when no envelope can be mapped or the remaining ones still cannot."""
     prepared, reports, errors = _map(contribution, envelopes)
     if not errors:
         return prepared, reports, {}
     rows = envelopes['claims']
+    general = set(_map(contribution, dict(envelopes, claims=[], studies=[]))[2])
     failed: dict[str, str] = {}
     for claim_id in dict.fromkeys(row['claim_id'] for row in rows if row['envelope'] is not None):
-        _, _, own = _map(contribution, dict(envelopes, claims=[row for row in rows if row['claim_id'] == claim_id]))
+        mine = [row for row in rows if row['claim_id'] == claim_id]
+        _, _, own = _map(contribution, dict(envelopes, claims=mine, studies=_studies(envelopes['studies'], mine)))
+        own = [error for error in own if error not in general]
         if own:
             failed[claim_id] = ' '.join(own)
     kept = [dict(row, envelope=None) if row['claim_id'] in failed else row for row in rows]
-    if not failed or not any(row['envelope'] is not None for row in kept):
+    if not any(row['envelope'] is not None for row in kept):
         raise ValueError(' '.join(errors))
-    named: set[str] = set()
-    for row in kept:
-        if row['envelope'] is not None:
-            named |= set(row['envelope'].get('design', {}).get('study_ids', []))
-            named |= {a['study_id'] for a in row['envelope'].get('assessments', []) if 'study_id' in a}
-    records = {s.get('id'): s for s in envelopes['studies'] if isinstance(s, dict)}
-    pending = list(named)
-    while pending:
-        for link in (records.get(pending.pop()) or {}).get('sharing') or []:
-            if isinstance(link, dict) and link.get('study_id') not in named:
-                named.add(link.get('study_id'))
-                pending.append(link.get('study_id'))
-    studies = [s for s in envelopes['studies'] if isinstance(s, dict) and s.get('id') in named]
-    prepared, reports, errors = _map(contribution, dict(envelopes, claims=kept, studies=studies))
+    prepared, reports, errors = _map(contribution, dict(envelopes, claims=kept, studies=_studies(envelopes['studies'], kept)))
+    errors = [error for error in errors if error not in general]
     if errors:
         raise ValueError(' '.join(errors))
     return prepared, reports, failed
+
+
+def _studies(studies: list, rows: list[dict]) -> list:
+    """The studies the envelopes in `rows` name, by design or assessment, with every study they share an overlap with."""
+    named: set = set()
+    for row in rows:
+        if isinstance(row.get('envelope'), dict):
+            named |= set(row['envelope'].get('design', {}).get('study_ids', []))
+            named |= {a['study_id'] for a in row['envelope'].get('assessments', []) if 'study_id' in a}
+    records: dict = {}
+    for study in studies:
+        if isinstance(study, dict):
+            records.setdefault(study.get('id'), []).append(study)
+    pending = list(named)
+    while pending:
+        for study in records.get(pending.pop(), []):
+            for link in study.get('sharing') or []:
+                if isinstance(link, dict) and link.get('study_id') not in named:
+                    named.add(link.get('study_id'))
+                    pending.append(link.get('study_id'))
+    return [s for s in studies if not isinstance(s, dict) or s.get('id') in named]
 
 
 def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:

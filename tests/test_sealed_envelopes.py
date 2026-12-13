@@ -584,3 +584,28 @@ def test_a_merged_import_whose_new_1_4_edition_does_not_follow_is_refused(tmp_pa
     with pytest.raises(review_history.ReviewStorageError, match='edition 3 does not name'):
         review_history.import_history(workspace, store)
     assert len(review_history.contribution_rows(workspace, store=store)) == 2
+
+
+def test_a_bad_study_no_claim_names_leaves_every_envelope_sent(tmp_path):
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    finish(workspace)
+    sealed_envelopes.attach(workspace)
+    path = workspace / sealed_envelopes.NAME
+    found = json.loads(path.read_text())
+    found['studies'].append({'id': 'unrelated-bad-study'})
+    path.write_text(json.dumps(found))
+    research_bundle.seal(workspace)
+    sent = bundle_connectors.resolvent(workspace)
+    status = sent['method_metadata']['claim_envelopes']
+    assert status['built'] is True and status['with_envelope'] == 1
+    assert 'unrelated-bad-study' not in json.dumps(sent.get('studies'))
+
+
+def test_an_unreadable_earlier_edition_is_reported_not_raised():
+    from canary import contribution_editions
+    later = {'number': 2, 'body': json.dumps({'schema_version': '1.4', 'edition': {'number': 2,
+                                                                                   'replaces_sha256': 'f' * 64}})}
+    problems = contribution_editions.unlinked([{'number': 1, 'body': b'not json'}, later])
+    assert problems == ['Contribution edition 1 cannot be read',
+                        'Contribution edition 2 follows an edition that cannot be read']
