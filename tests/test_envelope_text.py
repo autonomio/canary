@@ -468,12 +468,13 @@ def test_a_written_total_proportion_mean_sd_or_size_that_differs_from_the_record
         ('G1', 'mean', '12.9'), ('G2', 'sd', '2.7'), ('G2', 'size', '39')}
 
 
-def test_a_shared_total_or_sd_ties_a_written_group_only_once_the_other_group_is_written():
+def test_a_shared_total_or_sd_alone_ties_no_written_group():
     rows = recorded_groups(('G1', 'intervention', '74.3', '26', '35'), ('G2', 'comparator', '57.1', '20', '35'))
-    row = from_fields('Eradication was 27/35 versus 20/35.', rows=rows)
-    assert [(i['group_id'], i['text']) for i in row['issues'] if i['kind'] == 'text_disagrees_with_field'] == [('G1', '27')]
     row = from_fields('Eradication was 27/35 versus 21/35.', rows=rows)
     assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    row = from_fields('Eradication was 27/35 (74.3%) versus 20/35.', rows=rows)
+    assert [(i['group_id'], i['where'], i['text']) for i in row['issues'] if i['kind'] == 'text_disagrees_with_field'] == [
+        ('G1', 'events', '27')]
     means = [{'group_id': g, 'role': r, 'value': bound(m), 'events': None, 'standard_deviation': bound('3.1'),
               'denominator': bound('40')} for g, r, m in (('G1', 'intervention', '12.4'), ('G2', 'comparator', '10.2'))]
     row = from_fields('Scores were 12.4 (SD 3.1) versus 10.2 (SD 3.1).', rows=means, kind='continuous', units='points')
@@ -527,7 +528,7 @@ def test_counts_with_thousands_separators_are_placed_and_compared():
     row = from_fields('Events were 1,027 of 1,240 versus 992 of 1,240.', rows=rows, units='participants')
     first = row['envelope']['assertion']['value']['groups'][0]
     assert (first['events']['span']['text'], first['total']['span']['text']) == ('1,027', '1,240')
-    wrong = from_fields('Events were 1,028 of 1,240 versus 992 of 1,240.', rows=rows, units='participants')
+    wrong = from_fields('Events were 1,028 of 1,240 (82.8%) versus 992 of 1,240.', rows=rows, units='participants')
     assert [(i['group_id'], i['text']) for i in wrong['issues'] if i['kind'] == 'text_disagrees_with_field'] == [
         ('G1', '1,028')]
 
@@ -550,3 +551,47 @@ def test_sample_size_populations_map_to_1_4():
         {'state': 'not_applicable', 'note': 'The subjects are not trial participants.'},
         {'state': 'unknown', 'note': 'Another population the study names; the record does not give its name.'},
         {'other': 'as treated'}, None]
+
+
+def test_another_outcomes_counts_over_the_same_totals_are_never_compared():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    for text in ('Eradication was 77.1% versus 58.8%; adverse events occurred in 5/35 versus 3/34.',
+                 'Eradication was 77.1% versus 58.8%, with 2 of 35 versus 1 of 34 lost to follow-up.',
+                 'Eradication rose from 10/35 at baseline.'):
+        assert not any(i['kind'] == 'text_disagrees_with_field' for i in from_fields(text, rows=rows)['issues']), text
+
+
+def test_a_rounded_percentage_or_a_proportion_recorded_as_a_fraction_agrees():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    assert not any(i['kind'] == 'text_disagrees_with_field'
+                   for i in from_fields('Eradication was 27/35 (77%) vs 20/34 (59%).', rows=rows)['issues'])
+    fractions = recorded_groups(('G1', 'intervention', '0.771', '27', '35'), ('G2', 'comparator', '0.588', '20', '34'))
+    assert not any(i['kind'] == 'text_disagrees_with_field'
+                   for i in from_fields('Eradication was 27/35 (77.1%) vs 20/34 (58.8%).', rows=fractions,
+                                        units='proportion')['issues'])
+
+
+def test_a_result_text_quantity_and_a_group_description_that_disagree_with_the_record_are_listed():
+    first = result(quantities=[quantity('dose', 'mg', '900')])
+    first['fields']['intervention'] = bound('Inulin 500 mg daily')
+    rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [first], 'studies': [study()]})
+    assert {'kind': 'text_disagrees_with_field', 'where': 'quantities', 'study_result_id': 'R1', 'quantity': 'dose',
+            'text': ['500']} in rows[0]['issues']
+    assert [q['value']['decimal'] for q in rows[0]['envelope']['scope']['observed']['quantities']] == ['900']
+    groups = recorded_groups(('G1', 'comparator', '77.1', '27', '35'), ('G2', 'intervention', '58.8', '20', '34'))
+    found = result(estimate=dict(bound('1.31'), origin='calculated'), outcome_kind='binary', quantities=[], timing=None,
+                   groups=groups)
+    found['fields'].update(intervention=bound(SYNBIOTIC), comparator=bound(CONTROL), units=bound('%'))
+    described = study(groups=[{'id': 'G1', 'description': bound(SYNBIOTIC)}, {'id': 'G2', 'description': bound(CONTROL)}])
+    rows, _ = built({'claims': [claim(text=STATEMENT, assertion=ASSERTION)], 'study_results': [found],
+                     'studies': [described]})
+    assert {'kind': 'text_disagrees_with_field', 'where': 'role', 'study_result_id': 'R1', 'group_id': 'G1',
+            'field': 'comparator', 'text': 'intervention'} in rows[0]['issues']
+    assert rows[0]['envelope']['assertion']['value']['groups'][0]['role'] == 'comparator'
+
+
+def test_malformed_groups_or_quantities_containers_keep_the_envelope():
+    for broken in ({'quantities': 5}, {'quantities': True}, {'groups': 7}):
+        rows, _ = built({'claims': [claim(text='Inulin 900 mg for 14 days helped.')],
+                         'study_results': [result(**broken)], 'studies': [study()]})
+        assert rows[0]['envelope'] is not None, broken

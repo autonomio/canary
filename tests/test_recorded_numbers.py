@@ -293,3 +293,16 @@ def test_a_malformed_population_does_not_break_the_result_view(tmp_path):
     run_dashboard(tmp_path, graph, r"""
 assert.match(outcomeResultHtml(graph,graph.study_results[0]),/<dt>Sample size \(participants\)<\/dt>/);
 """)
+
+
+def test_a_malformed_time_point_or_quantity_list_is_a_study_issue():
+    assert issues(recorded(timing=7, quantities=5)) == [('result_field_malformed', 'outcome_result/quantities'),
+                                                        ('result_field_malformed', 'outcome_result/timing')]
+
+
+def test_envelope_issues_name_a_role_from_a_description_and_a_reversed_range(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r"""
+assert.match(envelopeIssue({kind:'text_disagrees_with_field',where:'role',group_id:'G1',field:'comparator',text:'intervention'}),/The study’s description of group G1 matches its intervention text where the result records it as comparator; the recorded role is kept/);
+assert.match(envelopeIssue({kind:'quantity_range_reversed',quantity_kind:'age',quantity:3}),/Recorded age range 3 runs high to low, so it is not sent/);
+""")

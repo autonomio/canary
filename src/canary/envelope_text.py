@@ -29,6 +29,10 @@ def _unstated(state: str, note: str) -> Record:
     return {'state': state, 'note': note}
 
 
+def _list(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
 def _text(field: Any) -> str | None:
     if isinstance(field, dict):
         field = field.get('value')
@@ -127,7 +131,7 @@ def roles(result: Record, study: Record | None) -> dict[str, str | None]:
     fields = result.get('fields') or {}
     intervention, comparator = _text(fields.get('intervention')), _text(fields.get('comparator'))
     found = {}
-    for group in (study or {}).get('groups') or []:
+    for group in _list((study or {}).get('groups')):
         if not isinstance(group, dict):
             continue
         described = _text(group.get('description'))
@@ -207,49 +211,64 @@ def _same(written: str | None, recorded: str | None) -> bool:
     return written is not None and recorded is not None and _fraction(written.replace(',', '')) == _fraction(recorded)
 
 
+def _same_share(written: str | None, recorded: str | None) -> bool:
+    """Whether a written percentage is the recorded proportion, as a percentage or a fraction of one, rounded half up
+    to the places the statement writes."""
+    share, value = _fraction((written or '').replace(',', '')), _fraction(recorded)
+    if share is None or value is None or value < 0:
+        return False
+    places_after = len(written.split('.')[1]) if '.' in written else 0
+    return any(_half_up(scaled, places_after) == share for scaled in (value, value * 100))
+
+
 def _disagreements(statement: str, result: Record, row: Record, recorded: dict[str, str | None], issues: list[Record],
                    siblings: list[dict[str, str | None]], *, held: Record | None = None) -> None:
     """List each number the statement writes for this group that differs from its recorded field. A written group is
-    tied to this group by its count or mean, or by a number only this group records: the total under a count, or the SD
-    beside a mean; when another group shares that number, only once that group's own count or mean is written elsewhere.
-    A tied written group that gives this group's count or mean is the one compared; otherwise one is compared only when
-    it is the only one tied, as a baseline or second count over the same total leaves which is the result unclear."""
+    this group's when numbers that name one group match it and no other group: its count, its total with its
+    percentage, or a count over its total that gives its recorded proportion, for a binary group; its mean, or its SD
+    with its size, for a continuous one. A shared total or SD alone
+    names no group, so another outcome's counts or a baseline figure over the same total are never compared. When
+    several written groups are this group's, the one that matches it exactly is compared, or none."""
     where = {'study_result_id': result.get('id'), 'group_id': row.get('group_id')}
+    same = {'proportion': _same_share}
 
-    def differs(name: str, text: str) -> None:
-        field = recorded.get(name)
-        if field is None and name == 'events' and held is not None:
-            field = held['state']
-        issues.append({'kind': 'text_disagrees_with_field', 'where': name, **where, 'field': field, 'text': text})
+    def matches(name: str, text: str | None, record: dict[str, str | None]) -> bool:
+        return same.get(name, _same)(text, record.get(name))
 
-    def tied(main: str, pin: str, written: str, pinned_by: str, all_written: list[str]) -> bool:
-        if any(_same(written, s.get(main)) for s in siblings):
+    def implied(written: dict[str, str | None], record: dict[str, str | None]) -> bool:
+        count = _fraction((written.get('events') or '').replace(',', ''))
+        total = _fraction((written.get('total') or '').replace(',', ''))
+        share = _fraction(record.get('proportion'))
+        if count is None or not total or share is None or not _same(written['total'], record.get('total')):
             return False
-        sharing = [s for s in siblings if _same(pinned_by, s.get(pin))]
-        return all(any(_same(w, s.get(main)) for w in all_written) for s in sharing)
-    def own(main: str, written: str) -> bool:
-        return _same(written, recorded[main]) and not any(_same(written, s.get(main)) for s in siblings)
+        places = len(str(record['proportion']).partition('.')[2])
+        return share in (_half_up(count * 100 / total, places), _half_up(count / total, places))
 
-    def compare(tied: list[tuple[dict[str, str | None], str]]) -> None:
-        exact = [written for written, main in tied if _same(written[main], recorded.get(main))]
-        for written in exact[:1] or ([tied[0][0]] if len(tied) == 1 else []):
+    def names(written: dict[str, str | None], record: dict[str, str | None], keys: list[tuple[str, ...]]) -> bool:
+        return any(implied(written, record) if key == ('implied',) else
+                   all(written.get(k) is not None and matches(k, written[k], record) for k in key) for key in keys)
+
+    def compare(found: list[dict[str, str | None]], keys: list[tuple[str, ...]]) -> None:
+        mine = [w for w in found if names(w, recorded, keys) and not any(names(w, s, keys) for s in siblings)]
+        exact = [w for w in mine if all(text is None or matches(k, text, recorded) for k, text in w.items()
+                                        if recorded.get(k) is not None)]
+        for written in exact[:1] or mine[:1] if len(mine) == 1 or exact else []:
             for name, text in written.items():
-                if text is not None and (name == 'events' and held is not None or
-                                         recorded.get(name) is not None and not _same(text, recorded[name])):
-                    differs(name, text)
-
+                if text is None:
+                    continue
+                if name == 'events' and held is not None:
+                    field = held['state']
+                elif recorded.get(name) is not None and not matches(name, text, recorded):
+                    field = recorded[name]
+                else:
+                    continue
+                issues.append({'kind': 'text_disagrees_with_field', 'where': name, **where, 'field': field, 'text': text})
     if 'mean' in recorded:
-        found = list(SPREAD.finditer(statement))
-        means = [m.group(1) for m in found]
-        compare([({'mean': m.group(1), 'sd': m.group(2), 'size': m.group(3)}, 'mean') for m in found
-                 if _same(m.group(2), recorded['sd']) and tied('mean', 'sd', m.group(1), m.group(2), means)
-                 or own('mean', m.group(1))])
+        compare([{'mean': m.group(1), 'sd': m.group(2), 'size': m.group(3)} for m in SPREAD.finditer(statement)],
+                [('mean',), ('sd', 'size')])
         return
-    found = list(PAIR.finditer(statement))
-    counts = [m.group(1) for m in found]
-    compare([({'events': m.group(1), 'total': m.group(2), 'proportion': m.group(3)}, 'events') for m in found
-             if _same(m.group(2), recorded['total']) and tied('events', 'total', m.group(1), m.group(2), counts)
-             or own('events', m.group(1))])
+    compare([{'events': m.group(1), 'total': m.group(2), 'proportion': m.group(3)} for m in PAIR.finditer(statement)],
+            [('events',), ('total', 'proportion'), ('implied',)])
 
 
 def group_comparison(statement: str, result: Record, study: Record | None,
@@ -259,7 +278,7 @@ def group_comparison(statement: str, result: Record, study: Record | None,
     record them. A binary group's events come from the reader only when the result records none: the count the
     statement writes over the total that gives the recorded proportion."""
     recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
-    rows = [g for g in recorded.get('groups') or [] if isinstance(g, dict)]
+    rows = [g for g in _list(recorded.get('groups')) if isinstance(g, dict)]
     if len(rows) < 2:
         return None, []
     named = roles(result, study)
@@ -276,8 +295,8 @@ def group_comparison(statement: str, result: Record, study: Record | None,
         if kind == 'continuous':
             sd = _recorded(row.get('standard_deviation'))
             _disagreements(statement, result, row, {'mean': value, 'sd': sd, 'size': size}, issues,
-                           [{'mean': _recorded(s.get('value')), 'sd': _recorded(s.get('standard_deviation'))}
-                            for s in rows if s is not row])
+                           [{'mean': _recorded(s.get('value')), 'sd': _recorded(s.get('standard_deviation')),
+                             'size': _recorded(s.get('denominator'))} for s in rows if s is not row])
             for name, found in (('mean', _stated(statement, value)), ('sd', _stated(statement, sd)),
                                 ('size', _stated(statement, size))):
                 if found is not None:
@@ -300,8 +319,8 @@ def group_comparison(statement: str, result: Record, study: Record | None,
                 and held is None and events is None else (None, [])
             if held is not None or events is not None:
                 _disagreements(statement, result, row, {'events': events, 'total': size, 'proportion': value}, issues,
-                               [{'events': _recorded(s.get('events')), 'total': _recorded(s.get('denominator'))}
-                                for s in rows if s is not row], held=held)
+                               [{'events': _recorded(s.get('events')), 'total': _recorded(s.get('denominator')),
+                                 'proportion': _recorded(s.get('value'))} for s in rows if s is not row], held=held)
             if held is not None:
                 found = _stated(statement, size)
                 if found is not None:
@@ -485,7 +504,7 @@ def result_texts(results: list[Record], studies: dict[str, Record]) -> list[tupl
         study = studies.get(result.get('study_id')) or {}
         characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
         texts.extend(_text(characteristics.get(k)) for k in ('population', 'setting'))
-        texts.extend(_text(g.get('description')) for g in study.get('groups') or [] if isinstance(g, dict))
+        texts.extend(_text(g.get('description')) for g in _list(study.get('groups')) if isinstance(g, dict))
         found.extend((result.get('id'), t) for t in texts if t)
     return found
 
@@ -496,7 +515,7 @@ def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Rec
     seen, found = set(), []
     for result in results:
         recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
-        for index, quantity in enumerate(recorded.get('quantities') or []):
+        for index, quantity in enumerate(_list(recorded.get('quantities'))):
             if not isinstance(quantity, dict) or quantity.get('kind') not in ('dose', 'duration', 'age', 'sample_size'):
                 continue
             row: Record = {'kind': quantity['kind']}

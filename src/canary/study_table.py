@@ -349,6 +349,9 @@ def _count_issues(owner, recorded):
             yield {'kind': 'sample_size_not_a_count', **place, 'value': quantity['value'].get('text')}
         if quantity.get('kind') == 'sample_size' and (quantity.get('low') is not None or quantity.get('high') is not None):
             yield {'kind': 'sample_size_range', **place}
+    for name, shape in (('timing', dict), ('quantities', list)):
+        if recorded.get(name) is not None and not isinstance(recorded[name], shape):
+            yield {'kind': 'result_field_malformed', **owner, 'field': f'outcome_result/{name}'}
     timing = recorded.get('timing')
     if isinstance(timing, dict) and timing.get('from') == 'other' and not (
             isinstance(timing.get('from_other'), str) and timing['from_other'].strip()):
