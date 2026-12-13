@@ -15,7 +15,8 @@ from threading import Lock
 from urllib.parse import urlparse
 from weakref import WeakValueDictionary
 
-from . import bundle_encoding, compact_bundle, contribution_privacy, export_parts, research_bundle, review_history
+from . import (bundle_encoding, compact_bundle, contribution_privacy, export_parts, research_bundle, review_history,
+               sealed_envelopes)
 from .claim_freshness import unknown as unknown_freshness
 from .claim_uncertainty import review as uncertainty_review
 from .source_adapters import record_metadata
@@ -112,7 +113,11 @@ def resolvent(workspace, *, verified_artifacts=None):
         return (type(start) is int and type(end) is int and 0 <= start < end <= len(text)
                 and text[start:end] == passage['text'])
 
-    return _resolvent_projection(bundle, payload, check_passage)
+    result = _resolvent_projection(bundle, payload, check_passage)
+    if sealed_envelopes.NAME in inventory:
+        sealed = json.loads(checked_artifact(sealed_envelopes.NAME).read_text(encoding='utf-8'))
+        result = sealed_envelopes.contribution(result, sealed)
+    return result
 
 
 def _resolvent_projection(bundle, payload, check_passage):

@@ -443,6 +443,9 @@ def finish_bundle(staged, workspace, *, continuation=False):
         if tracking:
             finalization.cursor('sealing')
         seal(workspace, state='running' if premise_interrupted else 'finished')
+    if not premise_interrupted:
+        from . import sealed_envelopes
+        sealed_envelopes.attach(workspace)
     manifest = coverage_runtime.read(workspace/'run.json', {})
     if not paused:
         Path(staged).with_suffix('.verification-capacity.json').unlink(missing_ok=True)
