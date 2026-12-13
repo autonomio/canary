@@ -143,7 +143,12 @@ def test_prose_punctuation_and_decimal_units(monkeypatch):
         with pytest.raises(ValueError, match='local'):
             contribution_privacy.check({'quote': text})
 
+_EXCERPT_WITH_SLASH_WORDS = 'Respondents used /short-answer/no at intake and \u201c/group/self-rated\u201d later.'
+
+
 @pytest.mark.parametrize('record', [
+    {'specification': {'resolved': {'research_state': {'sources': [{'excerpt': _EXCERPT_WITH_SLASH_WORDS}]}}}},
+    {'specification': {'source_yaml': f'research_state:\n  sources:\n  - excerpt: "{_EXCERPT_WITH_SLASH_WORDS}"\n'}},
     {'pdf_url': 'https://example.org/article;/public/download'},
     {'supporting_abstract_text': 'The published reference is /12/34.'},
     {'specification': {
@@ -175,6 +180,12 @@ def test_export_keeps_non_path_source_notation(tmp_path, monkeypatch, record):
 
 
 @pytest.mark.parametrize('document', [
+    {'excerpt': 'The source points to /workspace/private-note.'},
+    {'excerpt': 'The source points to /record-cache/receipt.txt.'},
+    {'excerpt': 'The source points to /record-cache/generated/receipt.'},
+    {'excerpt': '"/record-cache/receipt"'},
+    {'excerpt': 'They used /short-answer/no at intake. File: \u201c/record-cache/receipt\u201d.'},
+    {'note': 'The source points to /record-cache/receipt.'},
     {'pdf_url': 'file:///home/operator/report.pdf'},
     {'pdf_url': 'https://example.org/?path=/home/operator/report.pdf'},
     {'reference_pointer': '/home/operator/report'},
