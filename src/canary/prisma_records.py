@@ -446,21 +446,25 @@ def _result_name(result: dict) -> str:
 
 def _group_statistics(index: int, result: dict) -> tuple[str, list[str], bool]:
     """A result's summary statistics for each group, the paths it cites and whether every group has what its outcome
-    needs: a value and a size, and for a continuous outcome a standard deviation too."""
+    needs: a value and a size, events in place of the value for a binary result that records them, and for a continuous
+    outcome a standard deviation too."""
     found = _dict(result.get('outcome_result'))
     groups = _indexed(found.get('groups'))
     measure = _said(found.get('effect_measure'))
     continuous = effect_sizes.continuous(measure) or (not effect_sizes.counted(measure) and any(
         _said(_dict(g).get('standard_deviation')) for _, g in groups))
-    needed = ('value', 'standard_deviation', 'denominator') if continuous else ('value', 'denominator')
-    labels = {'value': 'mean' if continuous else 'value', 'standard_deviation': 'SD', 'denominator': 'n'}
+    counted = not continuous and any('events' in _dict(g) for _, g in groups)
+    needed = ('value', 'standard_deviation', 'denominator') if continuous else ('events', 'denominator') if counted \
+        else ('value', 'denominator')
+    labels = {'value': 'mean' if continuous else 'proportion' if counted else 'value', 'events': 'events',
+              'standard_deviation': 'SD', 'denominator': 'n'}
+    keys = ('events', 'value', 'standard_deviation', 'denominator') if counted else ('value', 'standard_deviation', 'denominator')
     parts, evidence, complete = [], [], bool(groups)
     for g, group in groups:
-        said = {key: _said(group.get(key)) for key in ('value', 'standard_deviation', 'denominator')}
+        said = {key: _said(group.get(key)) for key in keys}
         states = {key: field_state(group.get(key)) for key in said}
         complete = complete and all(said[key] for key in needed)
-        stated = [f"{labels[key]} {said[key] or STATE_WORDS[states[key]]}" for key in ('value', 'standard_deviation', 'denominator')
-                  if said[key] or states[key]]
+        stated = [f"{labels[key]} {said[key] or STATE_WORDS[states[key]]}" for key in keys if said[key] or states[key]]
         missing = [labels[key] for key in needed if not said[key] and not states[key]]
         parts.append(f"{_text(group.get('group_id')) or 'unnamed group'} " + ', '.join(
             stated + ([f"{', '.join(missing[:-1]) + ' and ' + missing[-1] if len(missing) > 1 else missing[0]} not recorded"]
