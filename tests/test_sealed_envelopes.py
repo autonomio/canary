@@ -745,3 +745,61 @@ def test_an_edition_that_returns_to_an_older_protocol_after_1_4_is_refused(tmp_p
     older.pop('edition', None)
     problems = contribution_editions.unlinked([rows[0], dict(rows[1], body=json.dumps(older).encode())])
     assert problems == ['Contribution edition 2 follows a protocol 1.4 edition under an older protocol']
+
+
+def test_the_receiver_proof_pins_each_export_to_its_protocol_and_checks_a_1_4_archive(tmp_path):
+    import io
+
+    from scripts.verify_resolvent_receiver import receiver_pin, verify_archive
+    older = tmp_path / 'older'
+    older.mkdir()
+    finish(older)
+    assert receiver_pin(bundle_connectors.export(older, 'resolvent')) == bundle_connectors.RESOLVENT_REVISION
+    workspace = sealed_run(tmp_path / 'run')
+    handoff = bundle_connectors.export(workspace, 'resolvent')
+    assert handoff['schema_version'] == '1.4' and receiver_pin(handoff) == sealed_envelopes.RESOLVENT_REVISION
+    assert handoff['method_metadata']['destination_contract_revision'] == sealed_envelopes.RESOLVENT_REVISION
+    archive = io.BytesIO()
+    research_bundle.archive(workspace, archive)
+    assert verify_archive(research_bundle.read(workspace), archive.getvalue(), handoff) >= 1
+
+
+def test_the_receiver_proof_refuses_an_earlier_receiver_for_a_1_4_export_before_writing(tmp_path, monkeypatch):
+    import pytest
+
+    from scripts import verify_resolvent_receiver as verifier
+    workspace = sealed_run(tmp_path / 'run')
+    handoff = bundle_connectors.export(workspace, 'resolvent')
+
+    class Response:
+        def __init__(self, value):
+            self.value = value
+            self.content = json.dumps(value).encode()
+
+        def raise_for_status(self):
+            return self
+
+        def json(self):
+            return self.value
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, path):
+            if path.endswith('/bundle'):
+                return Response({'bundle': research_bundle.read(workspace)})
+            return Response(handoff)
+    monkeypatch.setattr(verifier.httpx, 'Client', Client)
+    monkeypatch.setattr(verifier.subprocess, 'check_output', lambda *a, **k: bundle_connectors.RESOLVENT_REVISION)
+    receiver, output = tmp_path / 'receiver', tmp_path / 'output'
+    receiver.mkdir()
+    with pytest.raises(AssertionError, match=sealed_envelopes.RESOLVENT_REVISION):
+        verifier.verify('http://api', 'run', receiver, tmp_path / 'decisions.json', output)
+    assert not output.exists() and not list(receiver.iterdir())
