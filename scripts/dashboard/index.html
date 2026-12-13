@@ -4821,7 +4821,7 @@
   }
   function claimReviewChecksHtml(g) {
     const rows=g?.claim_review_checks || [];
-    return rows.length ? `<details data-detail="claim-review-checks"><summary>Claim checks (${rows.length})</summary><p class="hint">Missing study results require correction. Wording and duplicate cues require source review; they do not decide scientific validity or merge claims.</p>${rows.map(r=>`<article><p>${r.blocking ? 'Correction required' : 'Review cue'} · ${esc(r.message)}</p>${r.claim_ids.map(id=>qaButton('data-qa-claim',id,id)).join(' ')}</article>`).join('')}</details>` : '';
+    return rows.length ? `<details data-detail="claim-review-checks"><summary>Claim checks (${rows.length})</summary><p class="hint">Missing study results require correction. Numbers from an unlinked study result, wording and duplicate cues require source review; they do not decide scientific validity or merge claims.</p>${rows.map(r=>`<article><p>${r.blocking ? 'Correction required' : 'Review cue'} · ${esc(r.message)}</p>${r.claim_ids.map(id=>qaButton('data-qa-claim',id,id)).join(' ')}</article>`).join('')}</details>` : '';
   }
   function evidenceIndependenceHtml(g) {
     const rows=g?.evidence_independence || [];

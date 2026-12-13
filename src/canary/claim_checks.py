@@ -26,8 +26,60 @@ def check(payload):
             key = digest({'references': sorted(result['reference_ids']), 'fields': fields,
                 'result_type': result.get('result_type'), 'version_or_cohort_note': result.get('version_or_cohort_note')})
             repeated[key].add(claim['id'])
+    for claim in payload.get('claims', []):
+        own = set(claim.get('study_result_ids', []))
+        for result in payload.get('study_results', []):
+            if result.get('id') in own:
+                continue
+            written = numbers_written(claim.get('text', ''), result, alone=not own)
+            if written:
+                records.append({'kind': 'unlinked_result_numbers', 'claim_ids': [claim['id']], 'blocking': False,
+                    'study_result_id': result.get('id'), 'numbers': written,
+                    'message': f"The statement writes {', '.join(written)}, as study result {result.get('id')} records them, "
+                               'but does not link that result. Link it if the claim states its numbers.'})
     for ids in repeated.values():
         if len(ids) > 1:
             records.append({'kind': 'possible_duplicate', 'claim_ids': sorted(ids), 'blocking': False,
                 'message': 'Claims cite the same reference and typed value/context fields. Review whether they express distinct propositions; code does not merge them.'})
     return records
+
+
+def _text(field):
+    found = field.get('text') if isinstance(field, dict) and 'state' not in field else None
+    return found.strip() if isinstance(found, str) and found.strip() else None
+
+
+def _written(statement, number, after=''):
+    """Whether the statement writes `number` as a whole number, followed by `after`."""
+    return number is not None and re.search(rf'(?<![0-9.,]){re.escape(number)}{after}(?![0-9]|[.,][0-9])', statement) is not None
+
+
+UNITS = {'day': r'\s*-?\s*days?', 'week': r'\s*-?\s*weeks?', 'month': r'\s*-?\s*months?', 'year': r'\s*-?\s*years?'}
+
+
+def numbers_written(statement, result, *, alone):
+    """The numbers of `result` that `statement` writes in a form that ties them to it: a group's events over its total,
+    or its proportion as a percentage together with its total; and, for a claim that links no result at all, the
+    result's time point or a dose, duration, age or sample size with its unit."""
+    recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+    found = []
+    for group in recorded.get('groups') or []:
+        if not isinstance(group, dict):
+            continue
+        events, total, share = _text(group.get('events')), _text(group.get('denominator')), _text(group.get('value'))
+        if events and total and re.search(rf'(?<![0-9.,]){re.escape(events)}\s*(?:/|of|out of)\s*{re.escape(total)}(?![0-9])', statement):
+            found.append(f'{events}/{total}')
+        elif share and total and _written(statement, share, r'\s*%') and _written(statement, total):
+            found.append(f'{share}% of {total}')
+    if alone:
+        timing = recorded.get('timing') if isinstance(recorded.get('timing'), dict) else {}
+        rows = [(timing.get('value'), timing.get('unit'))]
+        for quantity in recorded.get('quantities') or []:
+            if isinstance(quantity, dict):
+                unit = str(quantity.get('unit') or '').strip().lower().rstrip('s')
+                rows += [(quantity.get(part), unit) for part in ('value', 'low', 'high')]
+        for field, unit in rows:
+            number, pattern = _text(field), UNITS.get(str(unit or '').lower().rstrip('s'))
+            if number and pattern and _written(statement, number, pattern) and f'{number} {unit}s' not in found:
+                found.append(f'{number} {unit}s')
+    return found

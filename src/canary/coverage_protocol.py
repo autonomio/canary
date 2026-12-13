@@ -491,7 +491,7 @@ PRESENTATION_ISSUE_TYPES = (*CITATION_PRESENTATION_ISSUE_TYPES, "presentation_te
 
 AUDIT_ISSUE_TYPES = ("missing_scope", "unresolved_reference", "compound", "overstatement", "causal_wording",
                      "wrong_endpoint", "wrong_denominator", "misattribution", "source_version_mismatch",
-                     "claim_relationship", "unsupported_independence", "excluded_study_type", "other", *PRESENTATION_ISSUE_TYPES)
+                     "claim_relationship", "unsupported_independence", "excluded_study_type", "unlinked_study_result", "other", *PRESENTATION_ISSUE_TYPES)
 
 
 def clarification_schema():
@@ -780,6 +780,7 @@ Record the study-family identifiers and source-based family_basis. Use unknown w
 Independent requires inspected, addressable original-source evidence and a reason explaining independence from the other evidence supporting the claim. Do not equate independent with true or high quality.
 For each claim_check, use independence_evidence_ids only when the proposition itself asserts or relies on independent study families. List one directly supporting, claim-linked evidence ID per family asserted, without premise claims. Each listed row must identify its own study family from inspected sources. A report that shares a study family with a different evidence row can represent that family once. Use [] for propositions that do not rely on independence, such as a finding attributed to one study. If the required distinct families are unverified, use correction_needed and unsupported_independence, naming the evidence and missing family basis. Assess source support separately from independence and from the uncertainty grade.
 Read claim_review_checks in audit-input.json. Missing linked study results are structural failures to correct.
+A claim that states a study result's numbers (a group's events, total, proportion, mean or size, a dose, duration, age or sample size, or a time point), including a discrepancy or misprint in them, without linking that result needs correction_needed with issue type unlinked_study_result, naming the result. claim_review_checks lists the unlinked results whose numbers each claim writes; confirm each against the sources and check every other claim the same way.
 Context wording and possible duplicate checks are review cues, not semantic verdicts. Resolve them against the sources; do not mechanically reject or merge claims.
 Audit claim_links and evidence premise_claim_ids for source support, direction, scope and dependencies. For each claim, trace which other claims, if any, its reasoning relies on. Check for omitted relationships even when both arrays are empty.
 Check that a distinct conclusion in the executive summary is represented by a claim and has its actual premises recorded. Summary citations that restate existing findings do not establish relationships among those findings.

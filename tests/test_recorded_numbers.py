@@ -141,3 +141,34 @@ def test_the_protocol_requires_a_claim_to_link_every_result_whose_numbers_it_sta
     for prompt in (coverage_protocol.research_prompt('Q', 'tools'), coverage_protocol.SCIENTIFIC_RULES):
         assert 'A claim links every study result whose numbers it states' in prompt
         assert 'including a discrepancy or misprint in them, links that result' in prompt
+
+
+def test_a_claim_that_writes_an_unlinked_results_numbers_is_flagged_for_the_audit():
+    from canary.claim_checks import check
+    groups = [{'group_id': 'G2', 'value': value('58.8', 'p'), 'events': value('20', 'p'), 'denominator': value('34', 'p')}]
+    durations = [{'kind': 'duration', 'value': value(days, 'p'), 'unit': 'days'} for days in ('7', '14')]
+    payload = {'claims': [
+        {'id': 'C-U-DISCREPANCY', 'kind': 'source_record', 'study_result_ids': [],
+         'text': 'Control eradication was 20/34, given as 58.8% in the text and 56.8% in Table 3.'},
+        {'id': 'C-SHARE', 'kind': 'reported_finding', 'study_result_ids': ['R-S-RAW'],
+         'text': 'Control eradication was 58.8% of 34 patients.'},
+        {'id': 'C-S-DURATION', 'kind': 'source_record', 'study_result_ids': [],
+         'text': 'Amoxicillin was given for 7 days versus 14 days.'},
+        {'id': 'C-LINKED', 'kind': 'reported_finding', 'study_result_ids': ['R-U-ITT'],
+         'text': 'Eradication was 20/34 in the control group over 14 days.'},
+        {'id': 'C-OTHER', 'kind': 'reported_finding', 'study_result_ids': ['R-U-ITT'],
+         'text': 'Eradication was 20/35 at 14 days.'}],
+        'study_results': [{'id': 'R-U-ITT', 'outcome_result': {'groups': groups}},
+                          {'id': 'R-S-RAW', 'outcome_result': {'groups': [], 'quantities': durations}}]}
+    found = [(r['claim_ids'][0], r['study_result_id'], r['numbers']) for r in check(payload)
+             if r['kind'] == 'unlinked_result_numbers']
+    assert found == [('C-U-DISCREPANCY', 'R-U-ITT', ['20/34']), ('C-SHARE', 'R-U-ITT', ['58.8% of 34']),
+                     ('C-S-DURATION', 'R-S-RAW', ['7 days', '14 days'])]
+    assert all(not r['blocking'] for r in check(payload) if r['kind'] == 'unlinked_result_numbers')
+
+
+def test_the_audit_corrects_a_claim_that_states_an_unlinked_results_numbers():
+    prompt = coverage_protocol.audit_prompt('Q', 'tools')
+    assert 'without linking that result needs correction_needed with issue type unlinked_study_result' in prompt
+    assert 'unlinked_study_result' in coverage_protocol.audit_schema()['properties']['claim_checks']['items'][
+        'properties']['issue_types']['items']['enum']
