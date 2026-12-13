@@ -184,6 +184,26 @@ def _outcome_key(link: Record) -> tuple[str, str | None] | None:
     return None
 
 
+TIME_ORIGINS = ('randomization', 'start_of_treatment', 'end_of_treatment')
+
+
+def typed_time_point(timing: Any, values: Values, issues: list[Record] | None, result_id: Any) -> Record | None:
+    """A result's recorded time point as a 1.4 typed time point, or None when the result records it in words only."""
+    if not isinstance(timing, dict) or not isinstance(timing.get('value'), dict):
+        return None
+    found = number(timing['value'], values, issues if issues is not None else [], f'{result_id}/outcome_result/timing/value')
+    if 'state' in found:
+        return None
+    unit = timing.get('unit')
+    start = timing.get('from')
+    other = _text(timing.get('from_other'))
+    return {'value': found,
+            'unit': unit if unit in ('day', 'week', 'month', 'year') else unstated('unknown', 'No unit was recorded.'),
+            'from': start if start in TIME_ORIGINS else {'other': other} if start == 'other' and other
+            else unstated('unreported', 'The study does not say what the time point is counted from.')
+            if start == 'not_reported' else unstated('unknown', 'The start the time point is counted from is not recorded.')}
+
+
 def outcome(results: list[Record], protocol: list[Record], synthesis: Record | None, values: Values,
             shared_outcomes: dict[str, Record], issues: list[Record] | None = None) -> Record:
     """What was measured: the planned outcome from the protocol, with the results' metric, unit and time point. Each
@@ -207,7 +227,9 @@ def outcome(results: list[Record], protocol: list[Record], synthesis: Record | N
                 and issues is not None:
             issues.append({'kind': 'unit_differs_from_protocol', 'study_result_id': result.get('id'),
                            'reported': reported, 'protocol': protocol_unit})
-        times.append(values.text(recorded.get('time_point')) if 'time_point' in recorded else _text(planned.get('time_point')))
+        typed = typed_time_point(recorded.get('timing'), values, issues, result.get('id'))
+        times.append(typed if typed is not None else values.text(recorded.get('time_point')) if 'time_point' in recorded
+                     else _text(planned.get('time_point')))
     if synthesis is not None:
         names = [_text(synthesis.get('outcome'))] if _text(synthesis.get('outcome')) else names
         metrics = [_text(synthesis.get('effect_measure'))] if _text(synthesis.get('effect_measure')) else metrics
@@ -722,6 +744,19 @@ def check_span(statement: str, found: Record) -> bool:
             and (power_value(span['text']) is not None or not _in_notation(statement, span['start'], span['end'])))
 
 
+def origins(envelope: Record, read: list[str]) -> Record:
+    """Where each number of an envelope came from: text_checked for one the text reader supplied, at or under a path in
+    `read`, and result_field for every other, taken from a study result's recorded field."""
+    found = {}
+    for path, _ in (*_numbers((envelope.get('scope') or {}).get('observed') or {}, '/scope/observed'),
+                    *_numbers((envelope.get('scope') or {}).get('asserted') or {}, '/scope/asserted'),
+                    *_numbers(envelope.get('outcome') or {}, '/outcome'),
+                    *_numbers(envelope.get('assertion') or {}, '/assertion')):
+        found[path] = envelope_text.TEXT if any(path == place or path.startswith(place + '/') for place in read) \
+            else envelope_text.FIELD
+    return found
+
+
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     """Tie each value in the assertion and the asserted scope to its words in the claim: the span the text reader
     found it at, else the one place the claim writes its exact decimal text. A value written nowhere, or in more than
@@ -970,33 +1005,27 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         single = mine[0] if len(mine) == 1 else None
         read = []
         if single is not None and not _states_a_number(assertion.get('value')):
-            compared = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')), issues)
+            compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')), issues)
             if compared is not None:
                 assertion['value'] = compared
-                read.append('/assertion/value')
+                read.extend('/assertion/value' + path for path in from_text)
         tested = envelope_text.test(text, single, issues)
         if tested is not None:
             assertion['test'] = tested
             if 'state' not in tested:
                 read.append('/assertion/test')
         envelope['assertion'] = assertion
-        observed_quantities = envelope_text.observed_quantities(own, studies)
+        observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues)
         if observed_quantities and 'observed' in envelope.get('scope', {}):
             envelope['scope']['observed']['quantities'] = observed_quantities
-            read.append('/scope/observed/quantities')
-        stated_quantities = envelope_text.asserted_quantities(text, observed_quantities, issues)
+            read.extend(f'/scope/observed/quantities/{i}' for i in observed_read)
+        stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues, observed_read)
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
-            read.append('/scope/asserted/quantities')
+            read.extend(f'/scope/asserted/quantities/{i}' for i in stated_read)
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
-        row['origins'] = {path: envelope_text.TEXT if any(path.startswith(place + '/') for place in read)
-                          else envelope_text.FIELD
-                          for part in ('observed', 'asserted')
-                          for path, _ in _numbers((envelope.get('scope') or {}).get(part) or {}, '/scope/' + part)}
-        row['origins'].update({path: envelope_text.TEXT if any(path.startswith(place + '/') for place in read)
-                               else envelope_text.FIELD
-                               for path, _ in _numbers(envelope['assertion'], '/assertion')})
+        row['origins'] = origins(envelope, read)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
         cited.update(study_ids)
         if study_ids:
