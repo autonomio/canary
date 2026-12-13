@@ -427,3 +427,63 @@ def test_an_asserted_statistic_matches_only_a_quantity_with_the_same_or_no_stati
         same = [{k: v for k, v in dict(observed[0], statistic=held).items() if v is not None}]
         matched, _ = envelope_text.asserted_quantities('mean age 50 years', same, [])
         assert matched[0]['value']['decimal'] == '50'
+
+
+def test_each_result_falls_back_to_its_own_text_for_a_kind_it_records_none_of():
+    first = result(quantities=[quantity('dose', 'mg', '900')])
+    second = result('R2', study='S2', quantities=[])
+    second['fields']['intervention'] = bound('Inulin 500 mg daily')
+    rows, _ = built({'claims': [claim(text='Inulin helped.', study_result_ids=['R1', 'R2'])],
+                     'study_results': [first, second], 'studies': [study(), study('S2')]})
+    row = rows[0]
+    doses = [q['value']['decimal'] for q in row['envelope']['scope']['observed']['quantities'] if q['kind'] == 'dose']
+    assert doses == ['900', '500']
+    assert row['origins']['/scope/observed/quantities/1/value'] == envelope_text.TEXT
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+
+
+def test_impossible_recorded_events_are_listed_and_not_sent():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27.5', '35'), ('G2', 'comparator', '58.8', '40', '34'))
+    row = from_fields('Eradication was 27.5/35 versus 40/34.', rows=rows)
+    groups = row['envelope']['assertion']['value']['groups']
+    assert all('events' not in g for g in groups)
+    kinds = {(i['kind'], i['group_id']) for i in row['issues'] if i['kind'] in ('events_not_a_count', 'events_exceed_total')}
+    assert kinds == {('events_not_a_count', 'G1'), ('events_exceed_total', 'G2')}
+
+
+def test_a_written_total_proportion_mean_sd_or_size_that_differs_from_the_record_is_listed():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '36'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields('Eradication was 27/35 (75.0%) versus 20/34 (58.8%).', rows=rows)
+    assert {(i['where'], i['field'], i['text']) for i in row['issues'] if i['kind'] == 'text_disagrees_with_field'} == {
+        ('total', '36', '35'), ('proportion', '77.1', '75.0')}
+    row = from_fields('Eradication was 27/36 (77.3%) versus 20/34 (58.8%).', rows=rows)
+    assert {(i['where'], i['field'], i['text']) for i in row['issues'] if i['kind'] == 'text_disagrees_with_field'} == {
+        ('proportion', '77.1', '77.3')}
+    means = [{'group_id': g, 'role': r, 'value': bound(m), 'events': None, 'standard_deviation': bound(s),
+              'denominator': bound(n)} for g, r, m, s, n in (('G1', 'intervention', '12.4', '3.1', '40'),
+                                                             ('G2', 'comparator', '10.2', '2.9', '38'))]
+    row = from_fields('Scores were 12.9 (SD 3.1, n = 40) versus 10.2 (SD 2.7, n = 39).', rows=means, kind='continuous',
+                      units='points')
+    assert {(i['group_id'], i['where'], i['text']) for i in row['issues'] if i['kind'] == 'text_disagrees_with_field'} == {
+        ('G1', 'mean', '12.9'), ('G2', 'sd', '2.7'), ('G2', 'size', '39')}
+
+
+def test_a_shared_total_or_sd_ties_a_written_group_only_once_the_other_group_is_written():
+    rows = recorded_groups(('G1', 'intervention', '74.3', '26', '35'), ('G2', 'comparator', '57.1', '20', '35'))
+    row = from_fields('Eradication was 27/35 versus 20/35.', rows=rows)
+    assert [(i['group_id'], i['text']) for i in row['issues'] if i['kind'] == 'text_disagrees_with_field'] == [('G1', '27')]
+    row = from_fields('Eradication was 27/35 versus 21/35.', rows=rows)
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    means = [{'group_id': g, 'role': r, 'value': bound(m), 'events': None, 'standard_deviation': bound('3.1'),
+              'denominator': bound('40')} for g, r, m in (('G1', 'intervention', '12.4'), ('G2', 'comparator', '10.2'))]
+    row = from_fields('Scores were 12.4 (SD 3.1) versus 10.2 (SD 3.1).', rows=means, kind='continuous', units='points')
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+
+
+def test_malformed_recorded_events_are_listed_and_keep_the_reader_out():
+    rows = recorded_groups(('G1', 'intervention', '77.1', None, '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    rows[0]['events'] = ['27']
+    row = from_fields(rows=rows)
+    assert 'events' not in row['envelope']['assertion']['value']['groups'][0]
+    assert any(i['kind'] == 'value_not_decimal' and i['group_id'] == 'G1' for i in row['issues'])
+    assert envelope_text.TEXT not in {o for p, o in row['origins'].items() if '/groups/' in p}

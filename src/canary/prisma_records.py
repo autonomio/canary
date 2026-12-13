@@ -454,7 +454,8 @@ def _group_statistics(index: int, result: dict) -> tuple[str, list[str], bool]:
     kind = found.get('outcome_kind')
     continuous = kind == 'continuous' if kind in ('binary', 'continuous') else effect_sizes.continuous(measure) or (
         not effect_sizes.counted(measure) and any(_said(_dict(g).get('standard_deviation')) for _, g in groups))
-    counted = not continuous and any('events' in _dict(g) for _, g in groups)
+    counted = not continuous and (kind == 'binary' or any(
+        _said(_dict(g).get('events')) or field_state(_dict(g).get('events')) for _, g in groups))
     needed = ('value', 'standard_deviation', 'denominator') if continuous else ('events', 'denominator') if counted \
         else ('value', 'denominator')
     labels = {'value': 'mean' if continuous else 'proportion' if counted else 'value', 'events': 'events',

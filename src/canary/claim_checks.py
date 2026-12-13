@@ -78,7 +78,7 @@ def numbers_written(statement, result, *, alone):
     result's time point or a dose, duration, age or sample size with its unit."""
     recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
     found = []
-    for group in recorded.get('groups') or []:
+    for group in recorded.get('groups') if isinstance(recorded.get('groups'), list) else []:
         if not isinstance(group, dict):
             continue
         events, total, share = _text(group.get('events')), _text(group.get('denominator')), _text(group.get('value'))
@@ -89,7 +89,7 @@ def numbers_written(statement, result, *, alone):
     if alone:
         timing = recorded.get('timing') if isinstance(recorded.get('timing'), dict) else {}
         rows = [(timing.get('value'), timing.get('unit'))]
-        for quantity in recorded.get('quantities') or []:
+        for quantity in recorded.get('quantities') if isinstance(recorded.get('quantities'), list) else []:
             if isinstance(quantity, dict):
                 rows += [(quantity.get(part), quantity.get('unit')) for part in ('value', 'low', 'high')]
         for field, unit in rows:

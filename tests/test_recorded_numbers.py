@@ -128,13 +128,41 @@ def test_the_new_values_export_with_their_passages_and_a_value_only_where_one_wa
 
 
 def test_a_role_kind_or_quantity_label_can_be_corrected_with_evidence():
-    for path in ('outcome_result/outcome_kind', 'outcome_result/groups/0/role', 'outcome_result/timing/unit',
-                 'outcome_result/quantities/0/unit', 'outcome_result/groups/0/events', 'outcome_result/timing/value',
-                 'outcome_result/quantities/1/low'):
-        assert value_corrections._kind('result', path) is not None, path
-    value_corrections._shape('result', 'label', 'outcome_result/groups/0/role', 'comparator')
-    with pytest.raises(ValueError):
-        value_corrections._shape('result', 'label', 'outcome_result/groups/0/role', 'placebo')
+    from test_value_corrections import HELD, correction, payload
+    unchanged = [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]
+    sent = payload()
+    sent['study_results'][0]['outcome_result'].update(outcome_kind='binary', timing=None, quantities=[])
+    sent['study_results'][0]['outcome_result']['groups'][0].update(role='unstated', events=value('20', 'R1-p1'))
+    role = correction('value:result:SR1/outcome_result/groups/0/role', 'comparator', unchanged)
+    corrected, change = value_corrections.apply(sent, role, HELD)
+    assert corrected['study_results'][0]['outcome_result']['groups'][0]['role'] == 'comparator'
+    assert (change['old'], change['new']) == ('unstated', 'comparator')
+    with pytest.raises(ValueError, match='cite a passage'):
+        value_corrections.apply(sent, dict(role, evidence=[]), HELD)
+    with pytest.raises(ValueError, match='shape'):
+        value_corrections.apply(sent, correction('value:result:SR1/outcome_result/groups/0/role', 'placebo', unchanged), HELD)
+    for path, wrong in (('groups/0/events', value('50', 'R1-p2')), ('groups/0/events', value('12.5', 'R1-p2'))):
+        with pytest.raises(ValueError, match='fails a check'):
+            value_corrections.apply(sent, correction(f'value:result:SR1/outcome_result/{path}', wrong, unchanged), HELD)
+    timing = {'value': value('24', 'R1-p2'), 'unit': 'day', 'from': 'randomization', 'from_other': None}
+    corrected, change = value_corrections.apply(sent, correction('value:result:SR1/outcome_result/timing', timing,
+                                                                  unchanged), HELD)
+    assert corrected['study_results'][0]['outcome_result']['timing'] == timing and change['old'] is None
+    size = [{'kind': 'sample_size', 'subject': None, 'statistic': None, 'value': value('40.5', 'R1-p2'), 'low': None,
+             'high': None, 'unit': 'participants', 'analysis_population': None}]
+    with pytest.raises(ValueError, match='fails a check'):
+        value_corrections.apply(sent, correction('value:result:SR1/outcome_result/quantities', size, unchanged), HELD)
+
+
+def test_a_correction_can_add_a_field_a_result_saved_before_it_lacks():
+    from test_value_corrections import HELD, correction, payload
+    unchanged = [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]
+    corrected, change = value_corrections.apply(
+        payload(), correction('value:result:SR1/outcome_result/groups/0/events', value('12', 'R1-p2'), unchanged), HELD)
+    assert corrected['study_results'][0]['outcome_result']['groups'][0]['events'] == value('12', 'R1-p2')
+    assert change['old'] is None
+    with pytest.raises(ValueError, match='Canary cannot correct'):
+        value_corrections.apply(payload(), correction('value:result:SR1/outcome_result/groups/0/colour', 'red', unchanged), HELD)
 
 
 def test_the_protocol_requires_a_claim_to_link_every_result_whose_numbers_it_states():
@@ -223,3 +251,19 @@ def test_prisma_reads_a_recorded_continuous_kind_over_its_events_key():
                                                              'effect_measure': {'text': 'Change from baseline', 'passage_ids': []}}}]}}
     _, [passage] = prisma_records.studies_and_results(view)['19:1']
     assert 'G1 mean 12.4' in passage['text'] and 'proportion' not in passage['text'] and 'events' not in passage['text']
+
+
+def test_unlinked_number_checks_survive_malformed_groups_and_quantities():
+    from canary.claim_checks import numbers_written
+    assert numbers_written('Seven of 34.', {'outcome_result': {'groups': 5, 'quantities': 5}}, alone=True) == []
+
+
+def test_prisma_reads_groups_without_a_recorded_kind_or_events_as_values():
+    from canary import prisma_records
+    groups = [{'group_id': g, 'events': None, 'value': {'text': v, 'passage_ids': ['p']}, 'standard_deviation': None,
+               'denominator': {'text': '40', 'passage_ids': ['p']}} for g, v in (('G1', '3.2'), ('G2', '2.9'))]
+    view = {'answer': {'study_results': [{'id': 'R1', 'study_id': 'S1', 'outcome': {'name': 'Score'}, 'fields': {},
+                                          'outcome_result': {'outcome_kind': None, 'groups': groups,
+                                                             'effect_measure': {'text': 'Median difference', 'passage_ids': []}}}]}}
+    status, [passage] = prisma_records.studies_and_results(view)['19:1']
+    assert 'G1 value 3.2, n 40' in passage['text'] and status == 'complete'

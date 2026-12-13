@@ -195,6 +195,61 @@ def _role(row: Record, matched: str | None, issues: list[Record], result: Record
     return matched if matched else _unstated('unknown', NO_ROLE)
 
 
+PAIR = re.compile(rf'(?<![0-9.,{DASH}^])([0-9]+)\s*(?:/|of|out of)\s*([0-9]+)(?![0-9]|[.,][0-9])'
+                  rf'(?:\s*\(\s*({NUMBER})\s*%)?')
+SPREAD = re.compile(rf'(?<![0-9.,{DASH}^])({NUMBER})\s*(?:\(\s*SD\s*[=:]?\s*|±\s*)({NUMBER})'
+                    rf'(?:\s*[,;]?\s*n\s*=\s*([0-9]+))?')
+
+
+def _same(written: str | None, recorded: str | None) -> bool:
+    return written is not None and recorded is not None and _fraction(written.replace(',', '')) == _fraction(recorded)
+
+
+def _disagreements(statement: str, result: Record, row: Record, recorded: dict[str, str | None], issues: list[Record],
+                   siblings: list[dict[str, str | None]], *, held: Record | None = None) -> None:
+    """List each number the statement writes for this group that differs from its recorded field. A written group is
+    tied to this group by a number only this group records: the total under a count, or the SD beside a mean. One that
+    gives another group's count or mean is that group's, and when another group shares the tying number, it is tied only
+    once that group's own count or mean is written elsewhere."""
+    where = {'study_result_id': result.get('id'), 'group_id': row.get('group_id')}
+
+    def differs(name: str, text: str) -> None:
+        field = recorded.get(name)
+        if field is None and name == 'events' and held is not None:
+            field = held['state']
+        issues.append({'kind': 'text_disagrees_with_field', 'where': name, **where, 'field': field, 'text': text})
+
+    def tied(main: str, pin: str, written: str, pinned_by: str, all_written: list[str]) -> bool:
+        if any(_same(written, s.get(main)) for s in siblings):
+            return False
+        sharing = [s for s in siblings if _same(pinned_by, s.get(pin))]
+        return all(any(_same(w, s.get(main)) for w in all_written) for s in sharing)
+    def own(main: str, written: str) -> bool:
+        return _same(written, recorded[main]) and not any(_same(written, s.get(main)) for s in siblings)
+    if 'mean' in recorded:
+        found = list(SPREAD.finditer(statement))
+        means = [m.group(1) for m in found]
+        for match in found:
+            mean, sd, size = match.group(1), match.group(2), match.group(3)
+            if not (_same(sd, recorded['sd']) and tied('mean', 'sd', mean, sd, means) or own('mean', mean)):
+                continue
+            for name, text in (('mean', mean), ('sd', sd), ('size', size)):
+                if text is not None and recorded.get(name) is not None and not _same(text, recorded[name]):
+                    differs(name, text)
+        return
+    found = list(PAIR.finditer(statement))
+    counts = [m.group(1) for m in found]
+    for match in found:
+        count, total, share = match.group(1), match.group(2), match.group(3)
+        if not (_same(total, recorded['total']) and tied('events', 'total', count, total, counts) or own('events', count)):
+            continue
+        if held is not None or not _same(count, recorded['events']):
+            differs('events', count)
+        for name, text in (('total', total), ('proportion', share)):
+            if text is not None and recorded.get(name) is not None and not _same(text, recorded[name]):
+                differs(name, text)
+
+
 def group_comparison(statement: str, result: Record, study: Record | None,
                      issues: list[Record]) -> tuple[Record | None, list[str]]:
     """The groups' results the statement states, each number taken from the study result's recorded group and kept
@@ -216,27 +271,32 @@ def group_comparison(statement: str, result: Record, study: Record | None,
         group: Record = {'role': _role(row, named.get(row.get('group_id')), issues, result)}
         value, size = _recorded(row.get('value')), _recorded(row.get('denominator'))
         if kind == 'continuous':
-            for name, found in (('mean', _stated(statement, value)),
-                                ('sd', _stated(statement, _recorded(row.get('standard_deviation')))),
+            sd = _recorded(row.get('standard_deviation'))
+            _disagreements(statement, result, row, {'mean': value, 'sd': sd, 'size': size}, issues,
+                           [{'mean': _recorded(s.get('value')), 'sd': _recorded(s.get('standard_deviation'))}
+                            for s in rows if s is not row])
+            for name, found in (('mean', _stated(statement, value)), ('sd', _stated(statement, sd)),
                                 ('size', _stated(statement, size))):
                 if found is not None:
                     group[name] = found
         else:
-            events = _recorded(row.get('events'))
-            if events is None and _text(row.get('events')) is not None:
-                issues.append({'kind': 'value_not_decimal', 'where': 'events', 'study_result_id': result.get('id'),
-                               'group_id': row.get('group_id'), 'text': _text(row.get('events'))})
+            raw = row.get('events')
+            events = _recorded(raw)
+            held = raw if isinstance(raw, dict) and raw.get('state') else None
+            where = {'study_result_id': result.get('id'), 'group_id': row.get('group_id')}
+            if raw is not None and held is None and events is None:
+                issues.append({'kind': 'value_not_decimal', 'where': 'events', **where, 'text': _text(raw) or repr(raw)})
+                held = {'state': 'not_a_plain_decimal'}
+            elif events is not None and ('.' in events or size is not None and Fraction(events) > Fraction(size)):
+                issues.append({'kind': 'events_not_a_count' if '.' in events else 'events_exceed_total', 'where': 'events',
+                               **where, 'events': events, 'total': size})
+                held, events = {'state': events}, None
             count, pair = _events(statement, value, size) if value is not None and size is not None and unit == '%' \
-                else (None, [])
-            held = row.get('events') if isinstance(row.get('events'), dict) and row['events'].get('state') else \
-                {'state': 'not_a_plain_decimal'} if events is None and _text(row.get('events')) is not None else None
-            if count is None and (events is not None or held is not None) and size is not None:
-                other = {m.group(1) for m in re.finditer(rf'(?<![0-9.,{DASH}^])([0-9]+)\s*(?:/|of|out of)\s*'
-                                                          rf'{re.escape(size)}(?![0-9]|[.,][0-9])', statement)} - {events}
-                count = next(iter(other)) if len(other) == 1 else None
-            if (events is not None or held is not None) and count is not None and count != events:
-                issues.append({'kind': 'text_disagrees_with_field', 'where': 'events', 'study_result_id': result.get('id'),
-                               'group_id': row.get('group_id'), 'field': events or held['state'], 'text': count})
+                and held is None and events is None else (None, [])
+            if held is not None or events is not None:
+                _disagreements(statement, result, row, {'events': events, 'total': size, 'proportion': value}, issues,
+                               [{'events': _recorded(s.get('events')), 'total': _recorded(s.get('denominator'))}
+                                for s in rows if s is not row], held=held)
             if held is not None:
                 found = _stated(statement, size)
                 if found is not None:
@@ -477,18 +537,23 @@ def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Rec
 def observed_quantities(results: list[Record], studies: dict[str, Record],
                         issues: list[Record] | None = None) -> tuple[list[Record], list[int]]:
     """The doses, durations, ages and sample sizes of the claim's study results, each once, and the positions of those
-    the text reader supplied. Recorded quantities come first. The reader adds a kind only where no result records one
-    of that kind; a quantity it reads of a recorded kind that no recorded row holds is listed, never added."""
+    the text reader supplied. Recorded quantities come first. The reader adds, from each result's text, a kind that
+    result records none of; a quantity of a kind the result records that no recorded row holds is listed, never
+    added."""
     issues = [] if issues is None else issues
     found = recorded_quantities(results, issues)
-    kinds = {row['kind'] for row in found}
+    kinds: dict[Any, set] = {}
+    for result in results:
+        recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        rows = recorded.get('quantities') if isinstance(recorded.get('quantities'), list) else []
+        kinds.setdefault(result.get('id'), set()).update(q.get('kind') for q in rows if isinstance(q, dict))
     held = {_signature(row) for row in found}
     read = []
     for result_id, text in result_texts(results, studies):
         for row in quantities(text, spans=False):
             if _signature(row) in held:
                 continue
-            if row['kind'] in kinds:
+            if row['kind'] in kinds.get(result_id, set()):
                 issues.append({'kind': 'text_disagrees_with_field', 'where': 'quantities', 'study_result_id': result_id,
                                'quantity': row['kind'], 'text': [row[k]['decimal'] for k in ('value', 'low', 'high') if k in row]})
                 continue

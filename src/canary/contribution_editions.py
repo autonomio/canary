@@ -722,7 +722,7 @@ def annotate(answer: Record, workspace: Path, *, store: Path | None = None, rows
         mark = {'entry_id': change['entry_id'], 'old': _exported(first[key]), 'reason': change['reason'],
                 'decided_by': change['decided_by']}
         try:
-            parent, place = value_corrections._locate(row, _shown(record, field).split('/'))
+            parent, place = value_corrections._locate(row, _shown(record, field).split('/'), adding=True)
         except ValueError:
             continue
         new = _exported(change['new'])

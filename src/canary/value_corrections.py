@@ -104,12 +104,18 @@ def _kind(record: str, path: str) -> str | None:
         return 'population'
     if record == 'result' and path == 'outcome_result/precision/kind':
         return 'precision_kind'
+    if record == 'result' and path in ('outcome_result/timing', 'outcome_result/quantities'):
+        return 'label'
     return None
 
 
 def _label_schema(path: str) -> dict:
-    """The shape the extraction gives a classifying field of a result, such as a group's role or a quantity's unit."""
-    from .coverage_protocol import investigation_schema
+    """The shape the extraction gives a classifying field of a result, such as a group's role or a quantity's unit, or
+    the whole typed time point or list of quantities, each value of which may also be a cited text."""
+    from .coverage_protocol import _quantities_schema, _timing_schema, _value_schema, investigation_schema
+    if path in ('outcome_result/timing', 'outcome_result/quantities'):
+        value = {'anyOf': [_value_schema(), obj({'text': {'type': 'string'}, 'passage_ids': arr({'type': 'string'})})]}
+        return _timing_schema(value) if path.endswith('timing') else _quantities_schema(value)
     node = investigation_schema()['properties']['study_results']['items']['properties']['outcome_result']['anyOf'][0]
     for part in path.split('/')[1:]:
         if 'anyOf' in node:
@@ -170,14 +176,16 @@ def _calculations(node: Any) -> list[dict]:
     return own + [found for value in node.values() for found in _calculations(value)]
 
 
-def _locate(record: dict, path: list[str]) -> tuple[Any, str | int]:
+def _locate(record: dict, path: list[str], *, adding: bool = False) -> tuple[Any, str | int]:
+    """The container holding the field at `path` and its key; with `adding`, a field its record predates, such as a
+    group's events in a result saved before groups recorded them, is located where it would be."""
     parent: Any = record
     for step in path[:-1]:
         parent = _step(parent, step)
     last = path[-1]
     key: str | int = int(last) if isinstance(parent, list) and last.isdigit() else last
     if isinstance(parent, list) and not (isinstance(key, int) and key < len(parent)) or \
-            isinstance(parent, dict) and key not in parent or not isinstance(parent, (dict, list)):
+            isinstance(parent, dict) and key not in parent and not adding or not isinstance(parent, (dict, list)):
         raise ValueError('The corrected field does not exist in the sent record: ' + '/'.join(path))
     return parent, key
 
@@ -350,8 +358,8 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
             raise ValueError(f"The corrected calculation does not reproduce its value; Canary computes {check['computed']}")
     corrected = deepcopy(payload)
     row = next(r for r in corrected[collection] if isinstance(r, dict) and r.get('id') == identifier)
-    parent, key = _locate(row, path)
-    old = deepcopy(parent[key])
+    parent, key = _locate(row, path, adding=True)
+    old = deepcopy(parent.get(key)) if isinstance(parent, dict) else deepcopy(parent[key])
     if _session(old) == new:
         raise ValueError('The corrected value is the value already sent')
     affected = [identifier]
