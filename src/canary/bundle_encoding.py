@@ -112,8 +112,27 @@ def _extensions(value, artifacts, has_view):
 
 
 def _digest(value):
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-                                    separators=(',', ':')).encode('utf-8')).hexdigest()
+    """Hash the canonical extension JSON without copying whole artifact strings."""
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    digest = hashlib.sha256()
+    digest.update(b'{"artifacts":[')
+    chunk_characters = 1024**2
+    for index, content in enumerate(value['artifacts']):
+        if index:
+            digest.update(b',')
+        digest.update(b'"')
+        for offset in range(0, len(content), chunk_characters):
+            # Escaping is per character, so only the surrounding quotes are discarded.
+            escaped = encoder.encode(content[offset:offset + chunk_characters])
+            digest.update(escaped[1:-1].encode('utf-8'))
+        digest.update(b'"')
+    digest.update(b']')
+    if 'view' in value:
+        digest.update(b',"view":')
+        for fragment in encoder.iterencode(value['view']):
+            digest.update(fragment.encode('utf-8'))
+    digest.update(b'}')
+    return digest.hexdigest()
 
 
 def header(value) -> ReferenceEncoding | None:
