@@ -399,12 +399,19 @@ mapped onto the contribution make no edition, and the rebuild returns 409 `envel
 `built`, the `builder` by Canary version and fingerprint, the number of `claims` and of those `with_envelope`, and in
 `graded` the uncertainty each claim had before worth grading lowered it. When the builder that made an edition's
 envelopes differs from the one that made the previous edition's, the edition's `provenance` names both reasons,
-`value corrections recorded` and `envelope builder changed`, with both fingerprints in `builder_sha256`, so a
-difference the new builder makes is not read as part of the correction.
+`value corrections recorded` and `envelope builder changed`, the correction entries in `entry_ids`, the builder in
+`recorded_by`, and both fingerprints in `builder_sha256`, so a difference the new builder makes is not read as part of
+the correction. A retained run keeps `claim-envelopes.json` and its archive carries it, so an imported copy reads the
+envelopes sealed with the run.
 
 Building envelopes never stops sealing or a decision. When the builder fails, or its envelopes cannot be mapped, the
-edition is sent without them: at sealing no claim has one, and at a correction the claims the correction touched have
-none while every other claim keeps its previous envelope. `built` is false, `reason` gives the failure, `not_sent`
+edition is sent without them: at sealing no claim has one. At a correction a claim keeps its previous envelope only
+when nothing its envelope reads changed: its own record, its study results, those of the syntheses that name it, their
+studies and every study linked to them by a shared overlap. A change to the protocol outcomes, to the shared outcome
+names and follow-up times read across all results, or another decision since the previous edition that can change an
+envelope leaves every claim without one. The edition keeps only the study records the kept envelopes name, with those
+they share an overlap with. A failure message that names a local path or account is sent as its exception type alone,
+and the message goes to the service log. `built` is false, `reason` gives the failure, `not_sent`
 lists each claim sent without an envelope with that reason, and the edition's limitations say so. An explicit rebuild
 sends the missing envelopes as a later edition. The claim envelope response adds `sent`, this record for the latest
 edition with its number, or null when that edition is sent under an older protocol; the dashboard shows it beside the
