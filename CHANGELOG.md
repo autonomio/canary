@@ -3,8 +3,8 @@
 ## v0.30.0 on 14th of December, 2026
 
 - Record each group's role, its events for a binary outcome, the outcome kind, the time point typed with its value, unit and start, and each dose, duration, age and sample size of a study result, with passages and per-field states. Runs started on the previous schema keep reading.
-- Check recorded counts: events above their total, a fractional or negative count, a reversed range and a fractional sample size are study issues. Correct each new value, and each role, kind, unit and start with a cited passage.
-- Build envelope numbers from the recorded fields first. The text reader supplies only what a result does not record, each number's origin says which, and a number it finds that disagrees with a recorded field is listed as `text_disagrees_with_field` and never preferred. A role the study does not state stays unstated.
+- Check recorded counts: events above their total, a fractional or negative count, a reversed range and a fractional sample size are study issues. Correct each new value, and each role, kind, unit and start with a cited passage; a correction can add a field a result saved earlier lacks, or set the typed time point or the quantities whole.
+- Build envelope numbers from the recorded fields first. The text reader supplies only what a result does not record, each number's origin says which, and a number the statement writes that disagrees with a recorded field is listed as `text_disagrees_with_field` and never preferred. Recorded events above their total or not a whole count are listed and not sent. A role the study does not state stays unstated.
 - Require a claim to link every study result whose numbers it states, and flag a claim that writes an unlinked result's numbers in the mechanical claim checks and the audit, under the new issue type `unlinked_study_result`.
 - Show the new fields, issues and number origins in the study table and the claim envelope.
 - Score a binary result's recorded events in the extraction evaluation, and give them with the proportion in PRISMA item 19, which follows the recorded outcome kind.
