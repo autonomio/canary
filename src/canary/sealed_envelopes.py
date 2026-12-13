@@ -3,6 +3,7 @@ when a run is sealed for edition 1, again for each correction edition, and by an
 import copy
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -29,21 +30,35 @@ def protocol(document: Record) -> bool:
 
 
 def build(workspace: Path, entries: list[Record] | None = None, last_entry: str | None = None, *,
-          store: Path | None = None, editions: list[Record] | None = None) -> Record:
+          store: Path | None = None, editions: list[Record] | None = None, retained=None) -> Record:
     """A run's envelope set built from its finished bundle, the decisions in `entries` and the edition rows in
     `editions`, or the failure that stopped it. A failure is returned, never raised: neither sealing nor recording a
-    decision may depend on the envelope builder."""
+    decision may depend on the envelope builder. Inside a decision transaction, `retained` reads a retained bundle's
+    saved appendix through it."""
     from . import claim_envelopes, dashboard, methods
     from . import research_bundle as bundle_store
     entries = entries or []
     try:
         manifest = bundle_store.read(workspace)
         view = dashboard.research_bundle(workspace)
-        appendix = methods.for_bundle(workspace, manifest, store, view)
+        appendix = methods.for_bundle(workspace, manifest, store, view, retained=retained)
         ledger = methods.with_history(appendix, entries).get('records') if appendix else None
         return claim_envelopes.read(view, workspace, entries, ledger, last_entry, store=store, editions=editions or [])
     except Exception as error:
-        return {'protocol': PROTOCOL, 'failure': {'error': f'{type(error).__name__}: {str(error)[:600]}'}}
+        return {'protocol': PROTOCOL, 'failure': {'error': failure(error)}}
+
+
+def failure(error: BaseException) -> str:
+    """How a builder failure is sent: its type and message, or its type alone when the message names a local path or
+    account, which a contribution must not carry. The whole message goes to the service log."""
+    from . import contribution_privacy
+    text = f'{type(error).__name__}: {str(error)[:600]}'
+    try:
+        contribution_privacy.check({'reason': text})
+    except ValueError:
+        logging.getLogger(__name__).warning('Claim envelope builder failed: %s', text)
+        return f'{type(error).__name__} (its message names a local path or account and is kept in the service log)'
+    return text
 
 
 def attach(workspace: Path) -> None:
@@ -59,7 +74,7 @@ def attach(workspace: Path) -> None:
         made_by = contribution_editions.builder()
     except Exception as error:
         made_by = {'kind': 'software', 'name': 'canary', 'version': None, 'builder_sha256': None,
-                   'error': f'{type(error).__name__}: {str(error)[:200]}'}
+                   'error': failure(error)}
     found = dict(found, edition={'number': 1}, builder=made_by)
     temporary = workspace / (NAME + '.tmp')
     temporary.write_text(json.dumps(found, ensure_ascii=False, sort_keys=True) + '\n', encoding='utf-8')
@@ -121,8 +136,15 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
                 claim['uncertainty'] = held[claim['id']]['uncertainty']
                 if claim['id'] in earlier:
                     graded[claim['id']] = earlier[claim['id']]
-        if any('envelope' in claim for claim in document['claims']) and previous.get('studies'):
-            document['studies'] = previous['studies']
+        named = {key for claim in document['claims'] if 'envelope' in claim for key in _named(claim['envelope'])}
+        records = {s.get('id'): s for s in previous.get('studies') or [] if isinstance(s, dict)}
+        pending = list(named)
+        while pending:
+            for link in (records.get(pending.pop()) or {}).get('sharing') or []:
+                if isinstance(link, dict) and link.get('study_id') not in named:
+                    named.add(link.get('study_id'))
+                    pending.append(link.get('study_id'))
+        document['studies'] = [s for s in previous.get('studies') or [] if isinstance(s, dict) and s.get('id') in named]
     if not document.get('studies'):
         document.pop('studies', None)
     claims = document['claims']
@@ -137,6 +159,71 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
         document['result']['limitations'] = [*document['result']['limitations'], NOT_BUILT]
     document['method_metadata'] = dict(document['method_metadata'], claim_envelopes=status)
     return document
+
+
+def affected(prior: Record, research: Record) -> set[str] | None:
+    """The Canary IDs of the claims whose envelope may read a record that differs between the research payloads `prior`
+    and `research`: the claim itself, its study results, those of the syntheses that name it, their studies and every
+    study linked to those by a shared overlap, followed in both payloads. None when a difference can reach every claim:
+    the protocol outcomes, or the shared outcome names and follow-up times read across all results."""
+    from .claim_envelopes import _shared_outcomes
+
+    def rows(graph: Record, name: str) -> list[Record]:
+        found = graph.get(name)
+        return [row for row in found if isinstance(row, dict)] if isinstance(found, list) else []
+
+    def ids(values: Any) -> set[str]:
+        return {value for value in values if isinstance(value, str)} if isinstance(values, list) else set()
+    try:
+        if prior.get('protocol_outcomes') != research.get('protocol_outcomes'):
+            return None
+        if (_shared_outcomes(rows(prior, 'protocol_outcomes'), rows(prior, 'study_results'))
+                != _shared_outcomes(rows(research, 'protocol_outcomes'), rows(research, 'study_results'))):
+            return None
+        changed = {}
+        for name in ('claims', 'study_results', 'studies', 'syntheses'):
+            old = {row.get('id'): row for row in rows(prior, name)}
+            new = {row.get('id'): row for row in rows(research, name)}
+            changed[name] = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
+        results = [row for graph in (prior, research) for row in rows(graph, 'study_results')]
+        study_of: dict[str, set[str]] = {}
+        for row in results:
+            if isinstance(row.get('id'), str) and isinstance(row.get('study_id'), str):
+                study_of.setdefault(row['id'], set()).add(row['study_id'])
+        moved = changed['studies'] | {s for r in changed['study_results'] for s in study_of.get(r, set())}
+        links: dict[str, set[str]] = {}
+        for graph in (prior, research):
+            for study in rows(graph, 'studies'):
+                for link in study.get('shared_with') or []:
+                    if isinstance(link, dict) and isinstance(study.get('id'), str) and isinstance(link.get('study_id'), str):
+                        links.setdefault(study['id'], set()).add(link['study_id'])
+                        links.setdefault(link['study_id'], set()).add(study['id'])
+        syntheses = [row for graph in (prior, research) for row in rows(graph, 'syntheses')]
+        touched = set()
+        for claim in [*rows(prior, 'claims'), *rows(research, 'claims')]:
+            identifier = claim.get('id')
+            using = [s for s in syntheses if identifier in ids(s.get('claim_ids'))]
+            mine = ids(claim.get('study_result_ids')) | {r for s in using for r in ids(s.get('study_result_ids'))}
+            studies = {s for r in mine for s in study_of.get(r, set())} | {s for x in using for s in ids(x.get('study_ids'))}
+            pending = list(studies)
+            while pending:
+                for other in links.get(pending.pop(), set()) - studies:
+                    studies.add(other)
+                    pending.append(other)
+            if (identifier in changed['claims'] or mine & changed['study_results'] or studies & moved
+                    or any(s.get('id') in changed['syntheses'] for s in using)):
+                touched.add(identifier)
+        return touched
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+
+
+def _named(envelope: Record) -> set[str]:
+    """The study keys an envelope names: its design's and those of its assessments."""
+    design = envelope.get('design') if isinstance(envelope.get('design'), dict) else {}
+    keys = set(design.get('study_ids') or []) if isinstance(design.get('study_ids'), list) else set()
+    keys |= {a.get('study_id') for a in envelope.get('assessments') or [] if isinstance(a, dict) and a.get('study_id')}
+    return {key for key in keys if isinstance(key, str)}
 
 
 def status(document: Record) -> Record | None:

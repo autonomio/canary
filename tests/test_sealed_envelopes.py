@@ -115,8 +115,10 @@ def test_a_correction_built_by_another_builder_names_both_reasons_and_both_finge
     monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(before, builder_sha256='f' * 64))
     record(workspace, correction('Corrected value', revised()))
     sent = document(stored(workspace)[1]['body'])
+    entry = stored(workspace)[1]['last_entry']
     assert sent['method_metadata']['contribution_edition']['provenance'] == {
-        'reasons': ['value corrections recorded', 'envelope builder changed'],
+        'reasons': ['value corrections recorded', 'envelope builder changed'], 'entry_ids': [entry],
+        'recorded_by': dict(before, builder_sha256='f' * 64),
         'builder_sha256': {'previous': before['builder_sha256'], 'current': 'f' * 64}}
     assert sent['method_metadata']['claim_envelopes']['builder']['builder_sha256'] == 'f' * 64
 
@@ -219,3 +221,154 @@ def test_the_served_envelopes_say_what_the_latest_edition_sends(tmp_path, monkey
     assert found['edition']['number'] == 1 and found['built']['latest_edition'] == 2
     assert found['sent']['edition'] == 2 and found['sent']['built'] is False
     assert [c['claim_id'] for c in found['sent']['not_sent']] == ['c1']
+
+
+def retained_run(workspace):
+    from canary import compact_bundle
+    sealed_run(workspace)
+    (workspace / '.run-reservation').touch()
+    compact_bundle.retain(workspace)
+    return workspace
+
+
+def correct(workspace, store=None):
+    from test_contribution_editions import correction, revised
+
+    from canary import review_history
+    last = review_history.edition(workspace, store=store)['last_entry']
+    return review_history.append(workspace, correction('Corrected value', revised()), request_id='r1',
+                                 expected_last_entry=last, store=store)
+
+
+def latest_sent(workspace, store=None):
+    from test_contribution_editions import document
+
+    from canary import review_history
+    return document(review_history.contribution_rows(workspace, store=store, numbers=[-1])[0]['body'])
+
+
+def test_a_correction_of_a_retained_run_reads_its_appendix_through_the_decision_transaction(tmp_path, monkeypatch):
+    from canary import review_history
+    workspace = retained_run(tmp_path / 'run')
+
+    def outside(*args, **kwargs):
+        raise AssertionError('the appendix was read outside the decision transaction')
+    monkeypatch.setattr(review_history, 'retained_methods', outside)
+    correct(workspace)
+    status = latest_sent(workspace)['method_metadata']['claim_envelopes']
+    assert status['built'] is True and status['built_at'] == 'correction'
+
+
+def test_a_correction_of_an_imported_retained_run_finishes_and_builds_its_envelopes(tmp_path):
+    import threading
+    workspace = retained_run(tmp_path / 'run')
+    store = tmp_path / 'service' / 'review-decisions'
+    outcome = []
+    worker = threading.Thread(target=lambda: outcome.append(correct(workspace, store)), daemon=True)
+    worker.start()
+    worker.join(60)
+    assert outcome, 'recording the correction did not finish'
+    status = latest_sent(workspace, store)['method_metadata']['claim_envelopes']
+    assert status['built'] is True
+
+
+def test_a_retained_archive_carries_the_sealed_envelopes_and_its_copy_can_be_corrected(tmp_path):
+    import zipfile
+
+    from canary import contribution_editions
+    workspace = retained_run(tmp_path / 'run')
+    target = tmp_path / 'run.zip'
+    research_bundle.archive(workspace, target)
+    with zipfile.ZipFile(target) as archive:
+        assert sealed_envelopes.NAME in archive.namelist()
+        copy = tmp_path / 'copy'
+        archive.extractall(copy)
+    store = tmp_path / 'service' / 'review-decisions'
+    assert sealed_envelopes.sealed(copy) == sealed_envelopes.sealed(workspace)
+    correct(copy, store)
+    from test_contribution_editions import document
+
+    from canary import review_history
+    first, second = review_history.contribution_rows(copy, store=store)
+    assert first['envelopes_sha256'] and second['envelopes_sha256']
+    assert document(second['body'])['edition']['replaces_sha256'] == sealed_envelopes.digest(json.loads(first['body']))
+    assert contribution_editions.sealed_set(copy, first['body']) is not None
+
+
+def test_a_retained_copy_without_its_sealed_set_still_records_a_correction(tmp_path):
+    workspace = retained_run(tmp_path / 'run')
+    (workspace / sealed_envelopes.NAME).unlink()
+    correct(workspace)
+    sent = latest_sent(workspace)
+    assert sent['edition']['number'] == 2 and sent['method_metadata']['claim_envelopes']['built'] is True
+
+
+def graph(**changes):
+    base = {'protocol_outcomes': [], 'claims': [
+        {'id': 'C1', 'study_result_ids': ['R1']},
+        {'id': 'C2', 'study_result_ids': ['R2']},
+        {'id': 'C3', 'study_result_ids': ['R3']},
+        {'id': 'C4', 'study_result_ids': []}],
+        'study_results': [{'id': 'R1', 'study_id': 'S1'}, {'id': 'R2', 'study_id': 'S2'},
+                          {'id': 'R3', 'study_id': 'S3'}],
+        'studies': [{'id': 'S1'}, {'id': 'S2', 'shared_with': [{'study_id': 'S3'}]}, {'id': 'S3'}],
+        'syntheses': [{'id': 'X1', 'claim_ids': ['C4'], 'study_result_ids': ['R1']}]}
+    for name, rows in changes.items():
+        base[name] = rows
+    return base
+
+
+def test_a_failed_rebuild_counts_claims_reached_through_a_synthesis_or_a_shared_study_as_touched():
+    prior = graph()
+    studies = [{'id': 'S1', 'characteristics': {'population': 'adults'}}, *prior['studies'][1:]]
+    assert sealed_envelopes.affected(prior, graph(studies=studies)) == {'C1', 'C4'}
+    shared = [*prior['studies'][:2], {'id': 'S3', 'characteristics': {'population': 'children'}}]
+    assert sealed_envelopes.affected(prior, graph(studies=shared)) == {'C2', 'C3'}
+    results = [*prior['study_results'][:2], {'id': 'R3', 'study_id': 'S3', 'fields': {'value': '2'}}]
+    assert sealed_envelopes.affected(prior, graph(study_results=results)) == {'C2', 'C3'}
+    assert sealed_envelopes.affected(prior, graph(protocol_outcomes=[{'name': 'Mortality'}])) is None
+    assert sealed_envelopes.affected(prior, graph()) == set()
+
+
+def test_a_failed_rebuild_keeps_only_the_studies_the_kept_envelopes_name():
+    from canary import contribution_editions
+    previous = {'schema_version': '1.4', 'result': {'limitations': []}, 'method_metadata': {},
+                'claims': [{'id': 'c1', 'uncertainty': 'medium', 'envelope': {'design': {'study_ids': ['K1']}}},
+                           {'id': 'c2', 'uncertainty': 'medium', 'envelope': {'design': {'study_ids': ['K2']}}}],
+                'studies': [{'id': 'K1', 'sharing': [{'study_id': 'K3'}]}, {'id': 'K2'}, {'id': 'K3'}]}
+    failure = {'protocol': '1.4', 'failure': {'error': 'RuntimeError: builder broke'}}
+    sent = sealed_envelopes.embed(previous, failure, contribution_editions.builder(), 'correction', kept=previous,
+                                  touched={'c2'})
+    assert [s['id'] for s in sent['studies']] == ['K1', 'K3']
+    assert [c['claim_id'] for c in sent['method_metadata']['claim_envelopes']['not_sent']] == ['c2']
+
+
+def test_a_builder_failure_naming_a_local_path_keeps_the_edition_downloadable(tmp_path, monkeypatch):
+    from canary import contribution_editions
+    workspace = sealed_run(tmp_path / 'run')
+
+    def broken(*args, **kwargs):
+        raise FileNotFoundError(f'{workspace}/missing.json')
+    monkeypatch.setattr(claim_envelopes, 'read', broken)
+    correct(workspace)
+    status = latest_sent(workspace)['method_metadata']['claim_envelopes']
+    assert status['built'] is False and str(workspace) not in json.dumps(status)
+    assert status['reason'].startswith('The envelope builder failed: FileNotFoundError (its message names a local path')
+    assert contribution_editions.body(workspace, 2)
+
+
+def test_a_correction_with_a_new_builder_lists_its_provenance_within_the_published_schema(tmp_path, review_client,
+                                                                                           monkeypatch):
+    import jsonschema
+
+    from canary import api_contract, contribution_editions, mcp_server, runs
+    client, registry, _, _ = review_client
+    workspace = sealed_run(tmp_path / 'review')
+    before = contribution_editions.builder()
+    monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(before, builder_sha256='f' * 64))
+    correct(workspace)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    listed = client.get(f'/api/runs/{key}/contribution-editions').json()
+    tool = mcp_server.tool_catalog(api_contract.document())['canary_contribution_editions']
+    jsonschema.validate(listed, tool['tool'].outputSchema)
+    assert listed['editions'][1]['provenance']['reasons'] == ['value corrections recorded', 'envelope builder changed']

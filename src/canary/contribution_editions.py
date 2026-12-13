@@ -311,14 +311,17 @@ def _verify(research: Record, sealed: Record) -> None:
 
 def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, last_entry: str,
           earlier: list[Record], workspace: Path | None = None, provenance: Record | None = None, *,
-          envelopes: Callable[[Record], Record] | None = None, made_by: Record | None = None) -> tuple[bytes, list[Record]]:
+          envelopes: Callable[[Record], Record] | None = None, made_by: Record | None = None,
+          every_claim: bool = False) -> tuple[bytes, list[Record]]:
     """Edition `number`: edition number−1 with each correction in `entries` applied, checked as the sealed export is.
     An edition made for another reason than a correction names it in `provenance`. A protocol 1.4 edition names the
     edition it replaces by Resolvent's digest and carries the envelopes `envelopes` builds from the corrected edition
-    without them."""
+    without them. When the builder fails, `every_claim` says a decision since the previous edition can change any
+    claim's envelope, so none keeps its previous one."""
     from . import bundle_connectors, export_parts
     document = _expanded(previous)
     index, research = _research(document)
+    prior = deepcopy(research)
     _, original = _research(_expanded(sealed))
     changes = []
     held = value_corrections.held_passages(research, workspace)
@@ -388,16 +391,20 @@ def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, la
     if sealed_envelopes.protocol(document):
         document['edition'] = {'number': number, 'replaces_sha256': sealed_envelopes.digest(json.loads(previous))}
         if envelopes is not None:
-            now = {mapping.get(c['claim_id'], c['claim_id']) for change in changes for c in change['claims']}
+            reached = None if every_claim else sealed_envelopes.affected(prior, research)
+            now = ({c['id'] for c in document['claims']} if reached is None else
+                   {mapping.get(c['claim_id'], c['claim_id']) for change in changes for c in change['claims']}
+                   | {mapping.get(claim, claim) for claim in reached})
             document = _envelopes(document, _expanded(previous), envelopes, made_by or builder(), now, number, last_entry,
-                                  'correction' if entries else 'rebuild')
+                                  'correction' if entries else 'rebuild', [e['id'] for e in entries])
     return export_parts.file_bytes(bundle_connectors.compact(document)), listed
 
 
 def _envelopes(document: Record, prior: Record, envelopes: Callable[[Record], Record], made_by: Record,
-               touched: set[str], number: int, last_entry: str, built_at: str) -> Record:
+               touched: set[str], number: int, last_entry: str, built_at: str, entry_ids: list[str]) -> Record:
     """A 1.4 edition carrying the envelopes built from it. When the builder fails, the claims `touched` by this
-    edition's corrections go without one and every other claim keeps its previous envelope. A builder other than the
+    edition's corrections, directly or through a record their envelope reads, go without one and every other claim
+    keeps its previous envelope. A builder other than the
     one that built the previous edition's envelopes is named in the provenance, with both fingerprints, so its
     differences are not read as part of the correction."""
     from . import bundle_connectors, export_parts
@@ -409,8 +416,9 @@ def _envelopes(document: Record, prior: Record, envelopes: Callable[[Record], Re
     status = document['method_metadata']['claim_envelopes']
     if status['built'] and before != made_by.get('builder_sha256'):
         edition = document['method_metadata']['contribution_edition']
-        provenance = dict(edition.get('provenance') or {})
-        reasons = provenance.get('reasons') or (['value corrections recorded'] if edition['corrections'] else [])
+        provenance = dict(edition.get('provenance') or {'reasons': ['value corrections recorded'], 'entry_ids': entry_ids,
+                                                         'recorded_by': made_by})
+        reasons = provenance['reasons']
         provenance['reasons'] = [*reasons, *(['envelope builder changed'] if 'envelope builder changed' not in reasons else [])]
         provenance['builder_sha256'] = {'previous': before, 'current': made_by.get('builder_sha256')}
         edition['provenance'] = provenance
@@ -463,7 +471,10 @@ def sealed_set(workspace: Path, sealed: bytes) -> Record | None:
     status = sealed_envelopes.status(_expanded(sealed)) or {}
     if not status.get('built'):
         return None
-    found = sealed_envelopes.sealed(workspace)
+    try:
+        found = sealed_envelopes.sealed(workspace)
+    except (KeyError, ValueError, OSError):
+        return None
     made_by = found.pop('builder', None) if isinstance(found, dict) else None
     if not isinstance(made_by, dict) or not isinstance(made_by.get('builder_sha256'), str):
         return None
@@ -486,11 +497,20 @@ def _next(workspace: Path, db: sqlite3.Connection, chosen: list[Record], head: s
     built: list[Record] = []
 
     def envelopes(row: Record) -> Record:
-        value = found if found is not None else sealed_envelopes.build(workspace, entries, head, store=store, editions=[row])
+        from . import review_history
+        value = found if found is not None else sealed_envelopes.build(
+            workspace, entries, head, store=store, editions=[row],
+            retained=review_history.transaction_methods(db, Path(workspace), store))
         built.append(value)
         return value
+    every_claim = False
+    if entries is not None:
+        from . import review_history
+        applied = {entry['id'] for entry in chosen}
+        every_claim = any(i not in applied for i in review_history._envelope_subjects(entries, latest['last_entry']))
     body, _ = build(latest['body'], sealed, chosen, number, head, listed, workspace, provenance,
-                    envelopes=envelopes if found is not None or entries is not None else None, made_by=made_by)
+                    envelopes=envelopes if found is not None or entries is not None else None, made_by=made_by,
+                    every_claim=every_claim)
     db.execute(f'INSERT INTO {TABLE} VALUES (?, ?, ?, ?)', (number, head, _sha(body), body))
     status = sealed_envelopes.status(_expanded(body)) or {}
     if built and found is None and status.get('built'):

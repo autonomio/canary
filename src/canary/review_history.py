@@ -803,6 +803,19 @@ def has_methods(workspace: Path) -> bool:
         return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='methods'").fetchone() is not None
 
 
+def transaction_methods(db: sqlite3.Connection, workspace: Path, store: Path | None) -> Callable[[str], Record | None]:
+    """A reader of a retained bundle's saved appendix through the open transaction `db`, for a caller that already holds
+    the bundle's decisions: the service's copy, else the bundle's own when the service's has none yet. It takes no lock
+    and opens no second connection to the file being written."""
+    def read(bundle_id: str) -> Record | None:
+        result = _methods(db, bundle_id)
+        if result is None and store is not None and has_methods(workspace):
+            with _connect(workspace / NAME, mode=_read_mode(workspace / NAME)) as source:
+                result = _methods(source, bundle_id)
+        return result
+    return read
+
+
 def retained_methods(workspace: Path, bundle_id: str, checksum: str, store: Path | None) -> Record | None:
     """Read the compact review under the caller's bundle lock."""
     with _directory(workspace, bundle_id, checksum, store) as directory:

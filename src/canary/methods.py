@@ -1,6 +1,6 @@
 """Methods appendix assembled from the saved review."""
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
@@ -1366,12 +1366,16 @@ def recited(appendix: Appendix, kept: dict | None) -> Appendix:
     return appendix
 
 
-def for_bundle(workspace: Path, manifest: dict, store: Path | None = None, view: dict | None = None) -> Appendix:
-    """Read a finished bundle while the caller holds its read lock, reusing the review view the caller already read."""
+def for_bundle(workspace: Path, manifest: dict, store: Path | None = None, view: dict | None = None, *,
+               retained: Callable[[str], Appendix | None] | None = None) -> Appendix:
+    """Read a finished bundle while the caller holds its read lock, reusing the review view the caller already read. A
+    caller inside a decision transaction passes `retained`, which reads a retained bundle's saved appendix through that
+    transaction."""
     from . import compact_bundle, dashboard, review_history
     if compact_bundle.exists(workspace):
         checksum = (workspace / compact_bundle.CHECKSUM).read_text().strip()
-        saved = review_history.retained_methods(workspace, manifest['id'], checksum, store)
+        saved = (retained(manifest['id']) if retained is not None
+                 else review_history.retained_methods(workspace, manifest['id'], checksum, store))
         if saved is not None:
             result = recited(saved, compact_bundle.evaluation_input(workspace, 'research'))
             if 'disclosed' not in result:
