@@ -247,7 +247,8 @@ def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
 
 
 def preview(body: bytes, envelopes: dict) -> dict:
-    """Show the 1.4 references separately from the IDs used to navigate Canary's evidence."""
+    """Show the 1.4 references separately from the IDs used to navigate Canary's evidence, joined claim by claim as an
+    edition joins them, naming each envelope and study left out with the reason."""
     from .sealed_envelopes import bare, protocol
     try:
         original = json.loads(body)
@@ -256,6 +257,11 @@ def preview(body: bytes, envelopes: dict) -> dict:
         prepared, reports, errors = _map(original, envelopes)
     except ValueError as error:
         return {'error': str(error)}
+    try:
+        _, _, failed, left, issues = prepare_each(original, envelopes)
+        partial = True
+    except (ValueError, KeyError, TypeError, AttributeError):
+        failed, left, issues, partial = {}, {}, [], False
     ids = prepared['method_metadata']['id_map']['claims']
     by_id = {c['id']: c for c in prepared['claims']}
     grades = {c['id']: c['uncertainty'] for c in original['claims']}
@@ -263,6 +269,13 @@ def preview(body: bytes, envelopes: dict) -> dict:
                     'worth': reports.get(local), 'uncertainty': by_id[local]['uncertainty'],
                     'original_uncertainty': grades[local]}
               for key, local in ids.items() if local in by_id}
+    found: dict = {'claims': claims}
     if errors:
-        return {'claims': claims, 'error': ' '.join(errors)}
-    return {'claims': claims}
+        found.update(error=' '.join(errors), partial=partial)
+    if failed:
+        found['not_mapped'] = failed
+    if left:
+        found['studies_left_out'] = left
+    if issues:
+        found['contribution_issues'] = issues
+    return found

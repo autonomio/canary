@@ -561,7 +561,7 @@ def schemas():
                                                    'differs from builder_sha256, a later check found the edition sends '
                                                    'the same envelopes, and the set\'s issues, anchors and passages are '
                                                    'as that code found them'),
-                         'latest_edition':I,'export':obj({'claims':O,'error':S},[])},
+                         'latest_edition':I,'export':obj({'claims':O,'error':S,'partial':B,'not_mapped':O,'studies_left_out':O,'contribution_issues':arr(S)},[])},
                         ['builder_sha256','current_builder_sha256','older_builder','decisions_since','latest_edition']),
             'rebuild':obj({'outcome':{'enum':['new_edition','stored','unchanged']},'reasons':arr(S)},['outcome','reasons']),
             'decision_text':obj({'source':fixed('review history'),'stored_as_of_edition':I,'note':S},
