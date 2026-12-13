@@ -440,7 +440,8 @@ problem with the contribution itself that leaves no claim out, such as a source 
 Sealing a finished run and attaching its envelopes happen under one hold of the bundle lock, and a run whose edition 1
 a decision stored first keeps that edition, with the reason in the service log. The contribution editions list gives each edition's `protocol`, and under 1.4 its `edition` record and
 `envelopes` status. An import whose 1.4 editions do not each name their own number and the canonical-JSON digest of
-the edition before them is refused. A rebuild makes a 1.4 edition when anything it sends would change: the claims
+the edition before them, an edition that cannot be read, or one sent under an older protocol after a 1.4 edition is
+refused. A rebuild makes a 1.4 edition when anything it sends would change: the claims
 with their envelopes, the studies, the limitations or the envelope status other than when and by which code it was
 built. When the builder fails in any way, a correction still makes its
 edition; its envelopes travel in the bytes and are not stored as a set.

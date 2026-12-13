@@ -697,3 +697,51 @@ def test_an_edition_whose_envelope_status_alone_would_change_is_not_carried(tmp_
     assert contribution_editions.sent_envelopes(body, found, made_by)['carried'] is True
     found['claims'].append({'claim_id': 'C-ELSEWHERE', 'envelope': found['claims'][0]['envelope']})
     assert contribution_editions.sent_envelopes(body, found, made_by)['carried'] is False
+
+
+def test_a_study_whose_id_is_not_text_is_left_out_and_every_claim_still_sent(tmp_path):
+    from canary import contribution_envelopes
+    contribution, found = mapping_inputs(tmp_path)
+    found['studies'].append({'id': ['bad']})
+    prepared, _, failed, left, _ = contribution_envelopes.prepare_each(contribution, found)
+    assert failed == {} and sum('envelope' in claim for claim in prepared['claims']) == 1
+    assert list(left) == ["['bad']"]
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    assert sent['method_metadata']['claim_envelopes']['built'] is True
+
+
+def test_a_null_envelope_row_with_an_id_that_is_not_text_does_not_drop_the_others(tmp_path):
+    from canary import contribution_envelopes
+    contribution, found = mapping_inputs(tmp_path)
+    contribution['method_metadata']['id_map']['claims']['C2'] = 'c-missing'
+    found['claims'] += [{'claim_id': ['x'], 'envelope': None}, dict(found['claims'][0], claim_id='C2')]
+    prepared, _, failed, _, _ = contribution_envelopes.prepare_each(contribution, found)
+    assert set(failed) == {f"entry {len(found['claims']) - 1}", 'C2'}
+    assert sum('envelope' in claim for claim in prepared['claims']) == 1
+
+
+def test_a_kept_edition_whose_studies_or_names_are_not_text_still_keeps_its_envelopes(tmp_path):
+    contribution, found = mapping_inputs(tmp_path)
+    prior = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'sealing')
+    prior['studies'] = [*prior.get('studies', []), {'id': ['bad']}, {'id': 'odd', 'sharing': [{'study_id': ['x']}]}]
+    prior['claims'][0]['envelope']['assessments'] = [*prior['claims'][0]['envelope'].get('assessments', []),
+                                                     {'study_id': ['x']}]
+    failure = {'failure': {'error': 'RuntimeError: builder broke'}}
+    kept = sealed_envelopes.embed(prior, failure, contribution_editions.builder(), 'correction', kept=prior, touched=set())
+    assert sum('envelope' in claim for claim in kept['claims']) == 1
+
+
+@pytest.mark.parametrize('body', [b'[]', b'"text"', b'3'])
+def test_an_edition_that_is_json_but_not_a_record_is_reported_not_raised(body):
+    assert contribution_editions.unlinked([{'number': 1, 'body': body}]) == ['Contribution edition 1 cannot be read']
+
+
+def test_an_edition_that_returns_to_an_older_protocol_after_1_4_is_refused(tmp_path):
+    from canary import review_history
+    workspace = sealed_run(tmp_path / 'run')
+    correct(workspace)
+    rows = review_history.contribution_rows(workspace)
+    older = dict(json.loads(rows[1]['body']), schema_version='1.0')
+    older.pop('edition', None)
+    problems = contribution_editions.unlinked([rows[0], dict(rows[1], body=json.dumps(older).encode())])
+    assert problems == ['Contribution edition 2 follows a protocol 1.4 edition under an older protocol']

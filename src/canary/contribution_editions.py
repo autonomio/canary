@@ -35,16 +35,24 @@ def sealed_bytes(workspace: Path) -> bytes:
 
 def unlinked(editions: list[Record]) -> list[str]:
     """Why the protocol 1.4 editions among `editions`, all of a run's editions oldest first, do not follow one another:
-    each must give its own number and the canonical-JSON digest of the edition before it, and edition 1 none."""
+    each must give its own number and the canonical-JSON digest of the edition before it, and edition 1 none, and no
+    edition may return to an older protocol after one sent under 1.4."""
     problems = []
+    newer = False
     for index, row in enumerate(editions):
         try:
             document = json.loads(row['body'])
         except (TypeError, ValueError):
+            document = None
+        if not isinstance(document, dict):
             problems.append(f"Contribution edition {row['number']} cannot be read")
             continue
         if not sealed_envelopes.protocol(document):
+            if newer:
+                problems.append(f"Contribution edition {row['number']} follows a protocol 1.4 edition under an older "
+                                'protocol')
             continue
+        newer = True
         try:
             expected = None if index == 0 else sealed_envelopes.digest(json.loads(editions[index - 1]['body']))
         except (TypeError, ValueError):

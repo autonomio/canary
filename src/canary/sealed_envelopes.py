@@ -193,14 +193,15 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
                 if claim['id'] in earlier:
                     graded[claim['id']] = earlier[claim['id']]
         named = {key for claim in document['claims'] if 'envelope' in claim for key in _named(claim['envelope'])}
-        records = {s.get('id'): s for s in previous.get('studies') or [] if isinstance(s, dict)}
+        studies = [s for s in previous.get('studies') or [] if isinstance(s, dict) and isinstance(s.get('id'), str)]
+        records = {s['id']: s for s in studies}
         pending = list(named)
         while pending:
             for link in (records.get(pending.pop()) or {}).get('sharing') or []:
-                if isinstance(link, dict) and link.get('study_id') not in named:
-                    named.add(link.get('study_id'))
-                    pending.append(link.get('study_id'))
-        document['studies'] = [s for s in previous.get('studies') or [] if isinstance(s, dict) and s.get('id') in named]
+                if isinstance(link, dict) and isinstance(link.get('study_id'), str) and link['study_id'] not in named:
+                    named.add(link['study_id'])
+                    pending.append(link['study_id'])
+        document['studies'] = [s for s in studies if s['id'] in named]
     if not document.get('studies'):
         document.pop('studies', None)
     claims = document['claims']
@@ -305,8 +306,9 @@ def affected(prior: Record, research: Record) -> set[str] | None:
 def _named(envelope: Record) -> set[str]:
     """The study keys an envelope names: its design's and those of its assessments."""
     design = envelope.get('design') if isinstance(envelope.get('design'), dict) else {}
-    keys = set(design.get('study_ids') or []) if isinstance(design.get('study_ids'), list) else set()
-    keys |= {a.get('study_id') for a in envelope.get('assessments') or [] if isinstance(a, dict) and a.get('study_id')}
+    keys = list(design['study_ids']) if isinstance(design.get('study_ids'), list) else []
+    assessed = envelope.get('assessments') if isinstance(envelope.get('assessments'), list) else []
+    keys += [a.get('study_id') for a in assessed if isinstance(a, dict)]
     return {key for key in keys if isinstance(key, str)}
 
 

@@ -116,7 +116,7 @@ def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[
     failed: dict[str, str] = {}
     rows = []
     for number, row in enumerate(envelopes['claims'], 1):
-        if isinstance(row, dict) and 'envelope' in row and (row['envelope'] is None or isinstance(row.get('claim_id'), str)):
+        if isinstance(row, dict) and 'envelope' in row and isinstance(row.get('claim_id'), str):
             rows.append(row)
         else:
             failed[f'entry {number}'] = 'The envelope set holds an entry that is not a claim row with an envelope.'
@@ -168,13 +168,15 @@ def _studies(studies: list, rows: list[dict]) -> list:
         if not isinstance(envelope, dict):
             continue
         design = envelope.get('design') if isinstance(envelope.get('design'), dict) else {}
-        named |= {key for key in design.get('study_ids') or [] if isinstance(key, str)}
-        named |= {a['study_id'] for a in envelope.get('assessments') or []
+        listed = design.get('study_ids') if isinstance(design.get('study_ids'), list) else []
+        assessed = envelope.get('assessments') if isinstance(envelope.get('assessments'), list) else []
+        named |= {key for key in listed if isinstance(key, str)}
+        named |= {a['study_id'] for a in assessed
                   if isinstance(a, dict) and isinstance(a.get('study_id'), str)}
     records: dict = {}
     for study in studies:
-        if isinstance(study, dict):
-            records.setdefault(study.get('id'), []).append(study)
+        if isinstance(study, dict) and isinstance(study.get('id'), str):
+            records.setdefault(study['id'], []).append(study)
     pending = list(named)
     while pending:
         for study in records.get(pending.pop(), []):
@@ -182,7 +184,7 @@ def _studies(studies: list, rows: list[dict]) -> list:
                 if isinstance(link, dict) and isinstance(link.get('study_id'), str) and link['study_id'] not in named:
                     named.add(link['study_id'])
                     pending.append(link['study_id'])
-    return [s for s in studies if isinstance(s, dict) and s.get('id') in named]
+    return [s for s in studies if isinstance(s, dict) and isinstance(s.get('id'), str) and s['id'] in named]
 
 
 def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
