@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.30.0 on 14th of December, 2026
+
+- Record each group's role, its events for a binary outcome, the outcome kind, the time point typed with its value, unit and start, and each dose, duration, age and sample size of a study result, with passages and per-field states. Runs started on the previous schema keep reading.
+- Check recorded counts: events above their total, a fractional or negative count, a reversed range and a fractional sample size are study issues. Correct each new value, and each role, kind, unit and start with a cited passage.
+- Build envelope numbers from the recorded fields first. The text reader supplies only what a result does not record, each number's origin says which, and a number it finds that disagrees with a recorded field is listed as `text_disagrees_with_field` and never preferred. A role the study does not state stays unstated.
+- Require a claim to link every study result whose numbers it states, and flag a claim that writes an unlinked result's numbers in the mechanical claim checks and the audit, under the new issue type `unlinked_study_result`.
+- Show the new fields, issues and number origins in the study table and the claim envelope.
+
 ## v0.29.0 on 13th of December, 2026
 
 - Send claim envelopes under Resolvent contribution protocol 1.4. A run sealed from now on builds its envelopes at sealing and sends them in edition 1, with every field a 1.0 export sends. A run sealed earlier keeps its 1.0 edition 1 byte for byte until Resolvent admits 1.4 editions of such runs (autonomio/resolvent#100).
