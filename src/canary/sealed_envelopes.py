@@ -169,12 +169,13 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
     ungraded = {claim['id']: claim['uncertainty'] for claim in document['claims']}
     reason = (found.get('failure') or {}).get('error')
     failed: dict[str, str] = {}
+    left: list[str] = []
     if reason is not None:
         reason = 'The envelope builder failed: ' + reason
     else:
         from . import contribution_envelopes
         try:
-            document, _, failed = contribution_envelopes.prepare_each(document, found)
+            document, _, failed, left = contribution_envelopes.prepare_each(document, found)
         except (ValueError, KeyError, TypeError) as error:
             reason = 'The envelopes could not be mapped onto this contribution: ' + failure(error)
     graded = {}
@@ -220,6 +221,8 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
         if not status['not_sent']:
             status.pop('not_sent')
         document['result']['limitations'] = [*document['result']['limitations'], NOT_MAPPED]
+    if reason is None and left:
+        status['studies_left_out'] = [sendable(key[:200], 'A study') for key in left]
     if reason is not None:
         status['reason'] = reason
         status['not_sent'] = [{'claim_id': claim['id'], 'reason': reason} for claim in claims if 'envelope' not in claim]

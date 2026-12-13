@@ -103,15 +103,15 @@ def prepare(contribution: dict, envelopes: dict) -> tuple[dict, dict]:
     return prepared, reports
 
 
-def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[str, str]]:
+def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[str, str], list[str]]:
     """Join an edition claim by claim: a claim whose envelope cannot be mapped goes without it, so one bad claim never
-    drops the others. Returns the joined edition, the worth reports and the reason for each envelope left out, by the
-    Canary claim ID. Each claim is checked with only the studies its envelope names and those they share an overlap
+    drops the others. Returns the joined edition, the worth reports, the reason for each envelope left out, by the
+    Canary claim ID, and the studies of the set left out because no sent envelope names them. Each claim is checked with only the studies its envelope names and those they share an overlap
     with, so a bad study or contribution source reaches only the claims that use it; the edition sends the studies the
     sent envelopes name. Raises ValueError when no envelope can be mapped or the remaining ones still cannot."""
     prepared, reports, errors = _map(contribution, envelopes)
     if not errors:
-        return prepared, reports, {}
+        return prepared, reports, {}, []
     rows = envelopes['claims']
     general = set(_map(contribution, dict(envelopes, claims=[], studies=[]))[2])
     failed: dict[str, str] = {}
@@ -124,11 +124,14 @@ def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[
     kept = [dict(row, envelope=None) if row['claim_id'] in failed else row for row in rows]
     if not any(row['envelope'] is not None for row in kept):
         raise ValueError(' '.join(errors))
-    prepared, reports, errors = _map(contribution, dict(envelopes, claims=kept, studies=_studies(envelopes['studies'], kept)))
+    studies = _studies(envelopes['studies'], kept)
+    prepared, reports, errors = _map(contribution, dict(envelopes, claims=kept, studies=studies))
     errors = [error for error in errors if error not in general]
     if errors:
         raise ValueError(' '.join(errors))
-    return prepared, reports, failed
+    sent = {s.get('id') for s in studies if isinstance(s, dict)}
+    left = list(dict.fromkeys(str(s.get('id')) for s in envelopes['studies'] if isinstance(s, dict) and s.get('id') not in sent))
+    return prepared, reports, failed, left
 
 
 def _studies(studies: list, rows: list[dict]) -> list:

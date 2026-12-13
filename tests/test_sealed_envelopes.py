@@ -600,6 +600,7 @@ def test_a_bad_study_no_claim_names_leaves_every_envelope_sent(tmp_path):
     status = sent['method_metadata']['claim_envelopes']
     assert status['built'] is True and status['with_envelope'] == 1
     assert 'unrelated-bad-study' not in json.dumps(sent.get('studies'))
+    assert status['studies_left_out'] == ['unrelated-bad-study']
 
 
 def test_an_unreadable_earlier_edition_is_reported_not_raised():
