@@ -1,8 +1,10 @@
 import json
 
+import pytest
+
 from test_verified_exports import finish
 
-from canary import bundle_connectors, claim_envelopes, research_bundle, sealed_envelopes
+from canary import bundle_connectors, claim_envelopes, contribution_editions, research_bundle, sealed_envelopes
 
 pytest_plugins = ['test_review_decisions_api']
 
@@ -656,3 +658,42 @@ def test_an_envelope_that_breaks_the_mapper_is_left_out_not_raised(tmp_path):
                                                                                    design=None)))
     _, _, failed, _, _ = contribution_envelopes.prepare_each(contribution, found)
     assert list(failed) == ['C2']
+
+
+@pytest.mark.parametrize('entry', [None, 'C1', ['C1'], {'claim_id': 'C9'}, {'envelope': {}}, {'claim_id': ['C1'], 'envelope': {}}])
+def test_a_claim_entry_that_is_not_a_claim_row_is_left_out_and_the_rest_sent(tmp_path, entry):
+    from canary import contribution_envelopes
+    contribution, found = mapping_inputs(tmp_path)
+    found['claims'].insert(0, entry)
+    prepared, _, failed, _, _ = contribution_envelopes.prepare_each(contribution, found)
+    assert list(failed) == ['entry 1'] and 'not a claim row' in failed['entry 1']
+    assert sum('envelope' in claim for claim in prepared['claims']) == 1
+    shown = contribution_envelopes.preview(json.dumps(contribution).encode(), found)
+    assert list(shown['not_mapped']) == ['entry 1'] and shown['partial'] is True and len(shown['claims']) == 1
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    status = sent['method_metadata']['claim_envelopes']
+    assert status['built'] is True and status['with_envelope'] == 1
+    assert [row['canary_claim_id'] for row in status['unmapped']] == ['entry 1']
+
+
+def test_a_builder_that_fails_in_any_way_does_not_refuse_a_decision(tmp_path, monkeypatch):
+    workspace = sealed_run(tmp_path / 'run')
+
+    def broken():
+        raise RuntimeError('builder broke')
+    monkeypatch.setattr(contribution_editions, 'builder', broken)
+    correct(workspace)
+    sent = latest_sent(workspace)
+    assert sent['edition']['number'] == 2
+    assert sent['method_metadata']['contribution_edition']['provenance']['recorded_by']['error'] \
+        == 'RuntimeError: builder broke'
+
+
+def test_an_edition_whose_envelope_status_alone_would_change_is_not_carried(tmp_path):
+    workspace = sealed_run(tmp_path / 'run')
+    body = contribution_editions.sealed_bytes(workspace)
+    found = json.loads((workspace / sealed_envelopes.NAME).read_text())
+    made_by = contribution_editions.builder()
+    assert contribution_editions.sent_envelopes(body, found, made_by)['carried'] is True
+    found['claims'].append({'claim_id': 'C-ELSEWHERE', 'envelope': found['claims'][0]['envelope']})
+    assert contribution_editions.sent_envelopes(body, found, made_by)['carried'] is False

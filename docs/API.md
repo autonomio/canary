@@ -431,7 +431,8 @@ envelopes.
 Claims are added in order, and an envelope that cannot be joined with those already kept, alone or because it
 conflicts with an earlier claim's, goes without it and the others are sent: a claim the
 contribution has is listed in `method_metadata.claim_envelopes.not_sent`, a Canary claim it lacks in `unmapped`, each
-with the reason, and the limitations say so. Each claim is checked with only the studies its envelope names and those
+with the reason, and the limitations say so. An entry of the set that is not a claim row is listed in `unmapped` by
+its position, `entry N`, and the rest are sent. Each claim is checked with only the studies its envelope names and those
 they share an overlap with, so a bad study or contribution source reaches only the claims that use it, and the edition
 sends the studies the sent envelopes name; any other entry of the set is listed in `studies_left_out` with why, and a
 problem with the contribution itself that leaves no claim out, such as a source whose paper cannot be read, in
@@ -439,7 +440,9 @@ problem with the contribution itself that leaves no claim out, such as a source 
 Sealing a finished run and attaching its envelopes happen under one hold of the bundle lock, and a run whose edition 1
 a decision stored first keeps that edition, with the reason in the service log. The contribution editions list gives each edition's `protocol`, and under 1.4 its `edition` record and
 `envelopes` status. An import whose 1.4 editions do not each name their own number and the canonical-JSON digest of
-the edition before them is refused. When the builder's fingerprint cannot be read, a correction still makes its
+the edition before them is refused. A rebuild makes a 1.4 edition when anything it sends would change: the claims
+with their envelopes, the studies, the limitations or the envelope status other than when and by which code it was
+built. When the builder fails in any way, a correction still makes its
 edition; its envelopes travel in the bytes and are not stored as a set.
 
 ## Measurement

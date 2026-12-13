@@ -109,18 +109,25 @@ def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[
     claim is joined with only the studies the kept envelopes name and those they share an overlap with. Returns the
     joined edition, the worth reports, the reason for each envelope left out by Canary claim ID, the reason for each
     study of the set left out by its ID, and the problems with the contribution itself that leave no claim out.
-    Raises ValueError when no envelope can be joined."""
+    An entry of the set that is not a claim row is left out by its position, `entry N`. Raises ValueError when no
+    envelope can be joined."""
     issues = [error for error in _mapped(contribution, dict(envelopes, claims=[], studies=[]))[2]]
     general = set(issues)
+    failed: dict[str, str] = {}
+    rows = []
+    for number, row in enumerate(envelopes['claims'], 1):
+        if isinstance(row, dict) and 'envelope' in row and (row['envelope'] is None or isinstance(row.get('claim_id'), str)):
+            rows.append(row)
+        else:
+            failed[f'entry {number}'] = 'The envelope set holds an entry that is not a claim row with an envelope.'
+    envelopes = dict(envelopes, claims=rows)
     whole = _mapped(contribution, envelopes)
     if not [error for error in whole[2] if error not in general]:
-        return whole[0], whole[1], {}, {}, issues
-    rows = envelopes['claims']
-    accepted: list[dict] = [row for row in rows if not isinstance(row, dict) or row.get('envelope') is None]
-    failed: dict[str, str] = {}
+        return whole[0], whole[1], failed, {}, issues
+    accepted: list[dict] = [row for row in rows if row['envelope'] is None]
     best = None
-    for claim_id in dict.fromkeys(row['claim_id'] for row in rows if isinstance(row, dict) and row.get('envelope') is not None):
-        trial = [*accepted, *[row for row in rows if isinstance(row, dict) and row['claim_id'] == claim_id]]
+    for claim_id in dict.fromkeys(row['claim_id'] for row in rows if row['envelope'] is not None):
+        trial = [*accepted, *[row for row in rows if row['claim_id'] == claim_id]]
         found = _mapped(contribution, dict(envelopes, claims=trial, studies=_studies(envelopes['studies'], trial)))
         errors = [error for error in found[2] if error not in general]
         if errors:
@@ -129,7 +136,7 @@ def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[
         accepted, best = trial, found
     if best is None:
         raise ValueError(' '.join(error for error in whole[2] if error not in general))
-    kept = [dict(row, envelope=None) if isinstance(row, dict) and row.get('claim_id') in failed else row for row in rows]
+    kept = [dict(row, envelope=None) if row.get('claim_id') in failed else row for row in rows]
     prepared, reports, _ = _mapped(contribution, dict(envelopes, claims=kept,
                                                       studies=_studies(envelopes['studies'], accepted)))
     sent = {id(study) for study in _studies(envelopes['studies'], accepted)}
@@ -254,9 +261,9 @@ def preview(body: bytes, envelopes: dict) -> dict:
         original = json.loads(body)
         if protocol(original):
             original = bare(original)
-        prepared, reports, errors = _map(original, envelopes)
     except ValueError as error:
         return {'error': str(error)}
+    prepared, reports, errors = _mapped(original, envelopes)
     try:
         _, _, failed, left, issues = prepare_each(original, envelopes)
         partial = True

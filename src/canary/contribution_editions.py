@@ -517,7 +517,7 @@ def _next(workspace: Path, db: sqlite3.Connection, chosen: list[Record], head: s
     number = latest['number'] + 1
     try:
         made_by = builder()
-    except OSError as error:
+    except Exception as error:
         made_by = {'kind': 'software', 'name': 'canary', 'version': None, 'builder_sha256': None,
                    'error': sealed_envelopes.failure(error)}
     built: list[Record] = []
@@ -561,9 +561,15 @@ def sent_envelopes(body: bytes, found: Record, made_by: Record) -> Record | None
     built = carried['method_metadata']['claim_envelopes']
     if not built['built']:
         raise EnvelopesNotMapped(built['reason'])
-    same = (carried['claims'] == document['claims'] and carried.get('studies') == document.get('studies')
-            and status.get('built') is True)
+    same = status.get('built') is True and _sent_part(carried) == _sent_part(document)
     return {'status': status, 'carried': same}
+
+
+def _sent_part(document: Record) -> list:
+    """What a 1.4 edition sends about its envelopes, leaving out when and by which code they were built."""
+    status = {key: value for key, value in document['method_metadata']['claim_envelopes'].items()
+              if key not in ('built_at', 'builder')}
+    return [document['claims'], document.get('studies'), document['result'].get('limitations'), status]
 
 
 def carry(workspace: Path, db: sqlite3.Connection, head: str, provenance: Record, found: Record | None = None) -> Record:
