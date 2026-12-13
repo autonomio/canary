@@ -23,14 +23,19 @@ _WEB_URL = re.compile(r'https?://[^\s/?#]+[^\s]*', re.IGNORECASE)
 _REFERENCE_POINTER = re.compile(r'(?:/[A-Za-z_]+)+')
 _SOURCE_TEXT = {
     ('sources', 'excerpt'),
+    ('evidence', 'quote'),
+    ('passages', 'text'),
     ('verbatims', 'text'),
     ('context_passages', 'text'),
     ('decisions', 'supporting_abstract_text'),
 }
 _SOURCE_METADATA = {'paper_metadata', 'source_metadata'}
+# Admitted Resolvent sources can be indexed by their canonical IDs.
+_SOURCE_ID = re.compile(r's-[0-9a-f]{32}')
 _PATH_QUOTES = r"""["'\x60\u201c\u2018]*"""
+# Quoted dictionary keys in source examples do not label a local path.
 _LABELLED_PATH = re.compile(
-    r"""\b(?:file|path|folder|directory|workspace|cwd)["']?\s*[:=]\s*"""
+    r'\b(?:file|path|folder|directory|workspace|cwd)\s*[:=]\s*'
     + _PATH_QUOTES + rf'(?:{_PATH_EMPHASIS}{_PATH_QUOTES})?/[^/\s]',
     re.IGNORECASE)
 
@@ -119,7 +124,8 @@ def check(contribution: dict) -> None:
                 else:
                     inspect(nested)
                     return
-            source_content = source_content or (parent, field) in _SOURCE_TEXT
+            source_content = (source_content or (parent, field) in _SOURCE_TEXT
+                              or (field == 'excerpt' and _SOURCE_ID.fullmatch(parent) is not None))
             if _local_path(value, field, source_content):
                 raise ValueError('Cannot send a contribution containing a local path.')
             account = field in ('username', 'user', 'login', 'account') and value.casefold() == user
