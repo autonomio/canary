@@ -13,7 +13,8 @@ NAME = 'resolvent.json'
 CHECKSUM = '.resolvent.sha256'
 INPUTS = 'evaluation-inputs.json'
 INPUTS_CHECKSUM = '.evaluation-inputs.sha256'
-KEPT = ('analysis-imports.json', 'analysis-imports')
+ENVELOPES = 'claim-envelopes.json'
+KEPT = ('analysis-imports.json', 'analysis-imports', ENVELOPES)
 RESEARCH_OUTPUTS = ('investigation.json', 'research-response.json', 'research-saved-investigation.json', 'research-receipt.json')
 LIMITATION = ('Only the research bundle, exact cited excerpts and source locators/hashes are retained. '
               'Full papers and complete extracted texts are temporary working data; '
@@ -61,8 +62,9 @@ def _manifest(workspace, result):
     profile = decoded['method_metadata'].get('canary_view', {}).get('profile') or {}
     research = profile.get('roles', {}).get('research', {})
     outputs = [a for a in value['artifacts'] if a['path'] in RESEARCH_OUTPUTS] if research.get('research_output_note') else []
+    envelopes = [a for a in value['artifacts'] if a['path'] == ENVELOPES and (Path(workspace) / ENVELOPES).is_file()]
     value['artifacts'] = [{'path': NAME, 'bytes': (Path(workspace) / NAME).stat().st_size,
-                          'sha256': (Path(workspace) / CHECKSUM).read_text().strip()}, *outputs]
+                          'sha256': (Path(workspace) / CHECKSUM).read_text().strip()}, *outputs, *envelopes]
     value['retention'] = result['method_metadata']['retention']
     value['limitations'] = list(dict.fromkeys([*value['limitations'], LIMITATION]))
     encoding = bundle_encoding.header(result)

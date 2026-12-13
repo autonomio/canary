@@ -103,6 +103,90 @@ def prepare(contribution: dict, envelopes: dict) -> tuple[dict, dict]:
     return prepared, reports
 
 
+def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[str, str], dict[str, str], list[str]]:
+    """Join an edition claim by claim: claims are added in order, and a claim whose envelope cannot be joined with
+    those already kept goes without it, so one bad claim, or two claims that conflict, never drop the others. Each
+    claim is joined with only the studies the kept envelopes name and those they share an overlap with. Returns the
+    joined edition, the worth reports, the reason for each envelope left out by Canary claim ID, the reason for each
+    study of the set left out by its ID, and the problems with the contribution itself that leave no claim out.
+    An entry of the set that is not a claim row is left out by its position, `entry N`. Raises ValueError when no
+    envelope can be joined."""
+    issues = [error for error in _mapped(contribution, dict(envelopes, claims=[], studies=[]))[2]]
+    general = set(issues)
+    failed: dict[str, str] = {}
+    rows = []
+    for number, row in enumerate(envelopes['claims'], 1):
+        if isinstance(row, dict) and 'envelope' in row and isinstance(row.get('claim_id'), str):
+            rows.append(row)
+        else:
+            failed[f'entry {number}'] = 'The envelope set holds an entry that is not a claim row with an envelope.'
+    envelopes = dict(envelopes, claims=rows)
+    whole = _mapped(contribution, envelopes)
+    if not [error for error in whole[2] if error not in general]:
+        return whole[0], whole[1], failed, {}, issues
+    accepted: list[dict] = [row for row in rows if row['envelope'] is None]
+    best = None
+    for claim_id in dict.fromkeys(row['claim_id'] for row in rows if row['envelope'] is not None):
+        trial = [*accepted, *[row for row in rows if row['claim_id'] == claim_id]]
+        found = _mapped(contribution, dict(envelopes, claims=trial, studies=_studies(envelopes['studies'], trial)))
+        errors = [error for error in found[2] if error not in general]
+        if errors:
+            failed[claim_id] = ' '.join(errors)
+            continue
+        accepted, best = trial, found
+    if best is None:
+        raise ValueError(' '.join(error for error in whole[2] if error not in general))
+    kept = [dict(row, envelope=None) if row.get('claim_id') in failed else row for row in rows]
+    prepared, reports, _ = _mapped(contribution, dict(envelopes, claims=kept,
+                                                      studies=_studies(envelopes['studies'], accepted)))
+    sent = {id(study) for study in _studies(envelopes['studies'], accepted)}
+    left: dict[str, str] = {}
+    for study in envelopes['studies']:
+        if id(study) in sent:
+            continue
+        key = str(study.get('id')) if isinstance(study, dict) else f'entry {envelopes["studies"].index(study) + 1}'
+        alone = [error for error in _mapped(contribution, dict(envelopes, claims=[], studies=[study]))[2]
+                 if error not in general]
+        left[key] = ' '.join(alone) if alone else 'No sent envelope names it.'
+    return prepared, reports, failed, left, issues
+
+
+def _mapped(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
+    """`_map`, with an envelope or study that breaks it reported as an error instead of raised."""
+    try:
+        return _map(contribution, envelopes)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        return contribution, {}, [f'{type(error).__name__}: {str(error)[:300]}']
+
+
+def _studies(studies: list, rows: list[dict]) -> list:
+    """The study records the envelopes in `rows` name, by design or assessment, with every study they share an overlap
+    with. An entry that is not a record cannot be named and is never included."""
+    named: set = set()
+    for row in rows:
+        envelope = row.get('envelope') if isinstance(row, dict) else None
+        if not isinstance(envelope, dict):
+            continue
+        design = envelope.get('design') if isinstance(envelope.get('design'), dict) else {}
+        listed = design.get('study_ids') if isinstance(design.get('study_ids'), list) else []
+        assessed = envelope.get('assessments') if isinstance(envelope.get('assessments'), list) else []
+        named |= {key for key in listed if isinstance(key, str)}
+        named |= {a['study_id'] for a in assessed
+                  if isinstance(a, dict) and isinstance(a.get('study_id'), str)}
+    records: dict = {}
+    for study in studies:
+        if isinstance(study, dict) and isinstance(study.get('id'), str):
+            records.setdefault(study['id'], []).append(study)
+    pending = list(named)
+    while pending:
+        for study in records.get(pending.pop(), []):
+            for link in study.get('sharing') or []:
+                if isinstance(link, dict) and isinstance(link.get('study_id'), str) and link['study_id'] not in named:
+                    named.add(link['study_id'])
+                    pending.append(link['study_id'])
+    return [s for s in studies if isinstance(s, dict) and isinstance(s.get('id'), str) and s['id'] in named]
+
+
 def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
     errors = []
     names = contribution['method_metadata']['id_map']
@@ -172,12 +256,21 @@ def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
 
 
 def preview(body: bytes, envelopes: dict) -> dict:
-    """Show the 1.4 references separately from the IDs used to navigate Canary's evidence."""
+    """Show the 1.4 references separately from the IDs used to navigate Canary's evidence, joined claim by claim as an
+    edition joins them, naming each envelope and study left out with the reason."""
+    from .sealed_envelopes import bare, protocol
     try:
         original = json.loads(body)
-        prepared, reports, errors = _map(original, envelopes)
+        if protocol(original):
+            original = bare(original)
     except ValueError as error:
         return {'error': str(error)}
+    prepared, reports, errors = _mapped(original, envelopes)
+    try:
+        _, _, failed, left, issues = prepare_each(original, envelopes)
+        partial = True
+    except (ValueError, KeyError, TypeError, AttributeError):
+        failed, left, issues, partial = {}, {}, [], False
     ids = prepared['method_metadata']['id_map']['claims']
     by_id = {c['id']: c for c in prepared['claims']}
     grades = {c['id']: c['uncertainty'] for c in original['claims']}
@@ -185,6 +278,13 @@ def preview(body: bytes, envelopes: dict) -> dict:
                     'worth': reports.get(local), 'uncertainty': by_id[local]['uncertainty'],
                     'original_uncertainty': grades[local]}
               for key, local in ids.items() if local in by_id}
+    found: dict = {'claims': claims}
     if errors:
-        return {'claims': claims, 'error': ' '.join(errors)}
-    return {'claims': claims}
+        found.update(error=' '.join(errors), partial=partial)
+    if failed:
+        found['not_mapped'] = failed
+    if left:
+        found['studies_left_out'] = left
+    if issues:
+        found['contribution_issues'] = issues
+    return found

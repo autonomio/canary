@@ -11,8 +11,7 @@ import zipfile
 import httpx
 import yaml
 
-from canary import compact_bundle, export_parts
-from canary.bundle_connectors import RESOLVENT_REVISION
+from canary import bundle_connectors, compact_bundle, export_parts, sealed_envelopes
 
 # The receiver's own research-state reader must decode the exact preserved research artifact.
 READ_RESEARCH = '''import hashlib, json, sys
@@ -75,14 +74,20 @@ def verify_archive(manifest, content, handoff):
     return len(handoff['sources'])
 
 
+def receiver_pin(handoff):
+    """The Resolvent revision a receiver must run to admit `handoff`: the 1.4 contract for a protocol 1.4 edition,
+    which an older receiver refuses, and the earlier pin for a 1.0 export."""
+    if sealed_envelopes.protocol(handoff):
+        return sealed_envelopes.RESOLVENT_REVISION
+    return bundle_connectors.RESOLVENT_REVISION
+
+
 def verify(api_url, run, receiver, decisions, output):
     receiver, output = Path(receiver).resolve(), Path(output).resolve()
     # This verifier is deliberately for an empty disposable receiver only.
     assert not list((receiver/'input-artefacts').glob('RUN-*.json')), 'Receiver already contains contributions'
     assert not list((receiver/'claims').glob('C-*.yaml')), 'Receiver already contains claims'
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=receiver, text=True).strip()
-    # Contributions recorded against an earlier pin are received here too; the receipt names both.
-    assert revision == RESOLVENT_REVISION, 'Use a disposable receiver at the pinned revision ' + RESOLVENT_REVISION
     with httpx.Client(base_url=api_url, timeout=120, trust_env=False) as api:
         base = '/api/runs/' + run
         def get(path):
@@ -99,6 +104,9 @@ def verify(api_url, run, receiver, decisions, output):
                 f"This verifier requires one file within {handoff['limit_bytes']:,} bytes. "
                 "Download the manifest and numbered parts from the run's dashboard."
             )
+        pinned = receiver_pin(handoff)
+        # Contributions recorded against an earlier pin are received here too; the receipt names both.
+        assert revision == pinned, 'Use a disposable receiver at the pinned revision ' + pinned
         archive = get('/bundle/archive').content
     excerpts = verify_archive(manifest, archive, handoff)
     output.mkdir(parents=True, exist_ok=False)
@@ -144,6 +152,7 @@ def verify(api_url, run, receiver, decisions, output):
         kind = json.loads(source['locator']).get('source_kind', source['kind'])
         source_kinds[kind] = source_kinds.get(kind, 0) + 1
     report = {'run_key': run, 'bundle_id': manifest['id'], 'receiver_revision': revision,
+              'protocol': handoff.get('schema_version'),
               'recorded_contract_revision': handoff['method_metadata']['destination_contract_revision'],
               'bundle_archive_sha256': sha(archive), 'handoff_sha256': sha(incoming.read_bytes()),
               'handoff_bytes': incoming.stat().st_size,

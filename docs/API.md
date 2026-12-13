@@ -285,7 +285,9 @@ For claims with a study design, `worth` shows how much independent evidence rema
 It gives each pair’s counts and the exact threshold decision. A claim with low uncertainty goes to medium
 if its studies are unknown or worth less than 1.8. The dashboard shows the grade proposed for 1.4
 beside the claim. If a shared outcome has no unambiguous follow-up time, Resolvent counts the two studies as fully overlapping.
-The original IDs remain in the stored envelopes. The download still uses the current protocol.
+The original IDs remain in the stored envelopes. A run sealed before the switch to protocol 1.4 still downloads
+under protocol 1.0; a run sealed after it sends the mapped envelopes in its edition bytes, as
+[Envelopes in the edition](#envelopes-in-the-edition) describes.
 
 Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/26810bf/scripts/worth.py).
 The copy in `study_worth.py` and the 1.4 definitions in `resolvent_envelope_1_4.json` come from that revision.
@@ -304,7 +306,9 @@ claim citing it lists `study_record_not_sent` and sends no assessment of it. The
 returns 409 `envelopes_unavailable`.
 
 Reading envelopes serves the set stored with the newest edition that has one; a read never builds envelopes or makes an
-edition. A finished run with no stored set returns 409 `envelopes_not_built`. The builder's fingerprint is the
+edition. A run sealed under protocol 1.4 serves the set built when it was sealed until an edition is stored. A finished
+run with no stored set returns 409 `envelopes_not_built`; when its latest edition was sent under 1.4 without envelopes,
+the error names why and `sent` gives that edition's record. The builder's fingerprint is the
 SHA-256 of every file in the installed Canary package, since the builder reaches most of the package through its
 imports. `built` names the fingerprint of the code that last built or checked the set and of the current code,
 `older_builder` when they differ, the decisions recorded since the set was built, and the latest edition, which is
@@ -316,7 +320,18 @@ Rebuild button. `POST
 stored set go to a new contribution edition sending the same contribution, recorded as software with Canary's version
 and the fingerprint and the reasons (`envelope builder changed` when the code changed); envelopes equal to the stored
 set make no edition and record a check of the edition number, the fingerprint, Canary's version and the time, which
-clears `older_builder`. The response adds `rebuild`, whose `outcome` is `new_edition`,
+clears `older_builder`. Under protocol 1.4 the edition's bytes are what is sent, so a rebuild that leaves them unchanged
+also makes no edition, whatever changed in the set: a decision whose reason alone was reworded, or a new builder that
+sends the same envelopes. The check records the last decision it covers in `built.checked_through`, and
+`built.decisions_since` lists only later ones. `built.set_builder_sha256` names the code that built the stored set; when it differs from
+`builder_sha256`, the dashboard says the edition sends the same envelopes and that the set's issues, anchors and
+passages are as that code found them. When the builder fails at a correction, any difference outside the claims,
+study results, studies and syntheses leaves every claim without an envelope, and rows sharing an ID are compared
+together. Each claim's `decision` is read from the review history, with its
+current `reason`, who decided and when; the stored set keeps the wording as of its edition, and when it names other
+entries than the history now does the claim also gives them as `stored_decision`. `decision_text` says so and names
+the edition the stored set belongs to, and the dashboard shows the decision under **Person's decision** with that
+note. The response adds `rebuild`, whose `outcome` is `new_edition`,
 `stored` or `unchanged`, with its `reasons`. A stored or imported envelope set is refused unless it names the edition it is filed under and its builder, and
 an import keeps the other side's rebuild checks. The contribution editions list gives each edition's envelope set
 SHA-256 only after the same check; a set that fails it is listed with `envelopes_sha256` null and the reason in
@@ -372,6 +387,64 @@ is listed as `unit_differs_from_protocol`. A risk-of-bias,
 missing-results or certainty assessment that is only proposed or disputed is sent as not assessed with the reason. The
 passages and report copies behind each value travel beside the envelope in `passages`, and anything Canary could not
 send is listed in the claim's `issues`. The Resolvent export is unchanged; the envelopes are served beside it.
+
+## Envelopes in the edition
+
+A run sealed under Resolvent contribution protocol 1.4 sends its claim envelopes in the bytes of each contribution
+edition. When a run is sealed, Canary builds its envelopes before any decision, writes them to `claim-envelopes.json`
+and seals the bundle again, so its inventory pins that file. Edition 1 is then the export with `schema_version` `1.4`,
+`edition` `{"number": 1, "replaces_sha256": null}`, every field a 1.0 export sends, and each claim's envelope and the
+study records they name mapped onto the contribution's own IDs. A run sealed before the switch keeps its 1.0 edition 1
+byte for byte; Resolvent admits a 1.4 edition of such a run only after
+[autonomio/resolvent#100](https://github.com/autonomio/resolvent/issues/100).
+
+Each later edition of a 1.4 run names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
+SHA-256 of that edition's JSON with sorted keys, no whitespace and UTF-8. `method_metadata.contribution_edition`
+keeps naming it by the SHA-256 of its bytes in `previous_sha256`. A correction edition rebuilds the envelopes from
+the corrected edition and the decisions recorded through it, and stores the set with the edition. An explicit rebuild
+of a 1.4 run whose latest edition does not already carry the rebuilt envelopes makes a new edition carrying them, with
+the reason `envelopes not sent with this edition` when that edition was sent without them. Envelopes that cannot be
+mapped onto the contribution make no edition, and the rebuild returns 409 `envelopes_not_mapped`.
+
+`method_metadata.claim_envelopes` says what an edition sends: `built_at` (`sealing`, `correction` or `rebuild`),
+`built`, the `builder` by Canary version and fingerprint, the number of `claims` and of those `with_envelope`, and in
+`graded` the uncertainty each claim had before worth grading lowered it. When the builder that made an edition's
+envelopes differs from the one that made the previous edition's, the edition's `provenance` names both reasons,
+`value corrections recorded` and `envelope builder changed`, the correction entries in `entry_ids`, the builder in
+`recorded_by`, and both fingerprints in `builder_sha256`, so a difference the new builder makes is not read as part of
+the correction. A retained run keeps `claim-envelopes.json` and its archive carries it, so an imported copy reads the
+envelopes sealed with the run.
+
+Building envelopes never stops sealing or a decision. When the builder fails, or its envelopes cannot be mapped, the
+edition is sent without them: at sealing no claim has one. At a correction a claim keeps its previous envelope only
+when nothing its envelope reads changed: its own record, its study results, those of the syntheses that name it, their
+studies and every study linked to them by a shared overlap. A change to the protocol outcomes, to the shared outcome
+names and follow-up times read across all results, or another decision since the previous edition that can change an
+envelope leaves every claim without one. The edition keeps only the study records the kept envelopes name, with those
+they share an overlap with. A failure message that names a local path or account is sent as its exception type alone,
+and the message goes to the service log. `built` is false, `reason` gives the failure, `not_sent`
+lists each claim sent without an envelope with that reason, and the edition's limitations say so. An explicit rebuild
+sends the missing envelopes as a later edition. The claim envelope response adds `sent`, this record for the latest
+edition with its number, or null when that edition is sent under an older protocol; the dashboard shows it beside the
+envelopes.
+
+Claims are added in order, and an envelope that cannot be joined with those already kept, alone or because it
+conflicts with an earlier claim's, goes without it and the others are sent: a claim the
+contribution has is listed in `method_metadata.claim_envelopes.not_sent`, a Canary claim it lacks in `unmapped`, each
+with the reason, and the limitations say so. An entry of the set that is not a claim row is listed in `unmapped` by
+its position, `entry N`, and the rest are sent. Each claim is checked with only the studies its envelope names and those
+they share an overlap with, so a bad study or contribution source reaches only the claims that use it, and the edition
+sends the studies the sent envelopes name; any other entry of the set is listed in `studies_left_out` with why, and a
+problem with the contribution itself that leaves no claim out, such as a source whose paper cannot be read, in
+`contribution_issues`. Only when no envelope can be mapped is the edition sent without any.
+Sealing a finished run and attaching its envelopes happen under one hold of the bundle lock, and a run whose edition 1
+a decision stored first keeps that edition, with the reason in the service log. The contribution editions list gives each edition's `protocol`, and under 1.4 its `edition` record and
+`envelopes` status. An import whose 1.4 editions do not each name their own number and the canonical-JSON digest of
+the edition before them, an edition that cannot be read, or one sent under an older protocol after a 1.4 edition is
+refused. A rebuild makes a 1.4 edition when anything it sends would change: the claims
+with their envelopes, the studies, the limitations or the envelope status other than when and by which code it was
+built. When the builder fails in any way, a correction still makes its
+edition; its envelopes travel in the bytes and are not stored as a set.
 
 ## Measurement
 

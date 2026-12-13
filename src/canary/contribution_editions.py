@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
-from . import contribution_privacy, value_corrections
+from . import contribution_privacy, sealed_envelopes, value_corrections
 
 TABLE = 'contribution_editions'
 ENVELOPES = 'envelope_sets'
@@ -31,6 +31,36 @@ def sealed_bytes(workspace: Path) -> bytes:
     """Edition 1, including any workspace field recorded before portable downloads."""
     from . import bundle_connectors, export_parts
     return export_parts.file_bytes(bundle_connectors.compact(bundle_connectors.resolvent(workspace)))
+
+
+def unlinked(editions: list[Record]) -> list[str]:
+    """Why the protocol 1.4 editions among `editions`, all of a run's editions oldest first, do not follow one another:
+    each must give its own number and the canonical-JSON digest of the edition before it, and edition 1 none, and no
+    edition may return to an older protocol after one sent under 1.4."""
+    problems = []
+    newer = False
+    for index, row in enumerate(editions):
+        try:
+            document = json.loads(row['body'])
+        except (TypeError, ValueError):
+            document = None
+        if not isinstance(document, dict):
+            problems.append(f"Contribution edition {row['number']} cannot be read")
+            continue
+        if not sealed_envelopes.protocol(document):
+            if newer:
+                problems.append(f"Contribution edition {row['number']} follows a protocol 1.4 edition under an older "
+                                'protocol')
+            continue
+        newer = True
+        try:
+            expected = None if index == 0 else sealed_envelopes.digest(json.loads(editions[index - 1]['body']))
+        except (TypeError, ValueError):
+            problems.append(f"Contribution edition {row['number']} follows an edition that cannot be read")
+            continue
+        if document.get('edition') != {'number': row['number'], 'replaces_sha256': expected}:
+            problems.append(f"Contribution edition {row['number']} does not name its number and the edition it follows")
+    return problems
 
 
 def _sha(body: bytes) -> str:
@@ -310,12 +340,18 @@ def _verify(research: Record, sealed: Record) -> None:
 
 
 def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, last_entry: str,
-          earlier: list[Record], workspace: Path | None = None, provenance: Record | None = None) -> tuple[bytes, list[Record]]:
+          earlier: list[Record], workspace: Path | None = None, provenance: Record | None = None, *,
+          envelopes: Callable[[Record], Record] | None = None, made_by: Record | None = None,
+          every_claim: bool = False) -> tuple[bytes, list[Record]]:
     """Edition `number`: edition number−1 with each correction in `entries` applied, checked as the sealed export is.
-    An edition made for another reason than a correction names it in `provenance`."""
+    An edition made for another reason than a correction names it in `provenance`. A protocol 1.4 edition names the
+    edition it replaces by Resolvent's digest and carries the envelopes `envelopes` builds from the corrected edition
+    without them. When the builder fails, `every_claim` says a decision since the previous edition can change any
+    claim's envelope, so none keeps its previous one."""
     from . import bundle_connectors, export_parts
     document = _expanded(previous)
     index, research = _research(document)
+    prior = deepcopy(research)
     _, original = _research(_expanded(sealed))
     changes = []
     held = value_corrections.held_passages(research, workspace)
@@ -382,7 +418,41 @@ def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, la
     limitations = document['result'].setdefault('limitations', [])
     if UNAUDITED not in limitations and (revised or restated or based):
         limitations.append(UNAUDITED)
+    if sealed_envelopes.protocol(document):
+        document['edition'] = {'number': number, 'replaces_sha256': sealed_envelopes.digest(json.loads(previous))}
+        if envelopes is not None:
+            reached = None if every_claim else sealed_envelopes.affected(prior, research)
+            now = ({c['id'] for c in document['claims']} if reached is None else
+                   {mapping.get(c['claim_id'], c['claim_id']) for change in changes for c in change['claims']}
+                   | {mapping.get(claim, claim) for claim in reached})
+            document = _envelopes(document, _expanded(previous), envelopes, made_by or builder(), now, number, last_entry,
+                                  'correction' if entries else 'rebuild', [e['id'] for e in entries])
     return export_parts.file_bytes(bundle_connectors.compact(document)), listed
+
+
+def _envelopes(document: Record, prior: Record, envelopes: Callable[[Record], Record], made_by: Record,
+               touched: set[str], number: int, last_entry: str, built_at: str, entry_ids: list[str]) -> Record:
+    """A 1.4 edition carrying the envelopes built from it. When the builder fails, the claims `touched` by this
+    edition's corrections, directly or through a record their envelope reads, go without one and every other claim
+    keeps its previous envelope. A builder other than the
+    one that built the previous edition's envelopes is named in the provenance, with both fingerprints, so its
+    differences are not read as part of the correction."""
+    from . import bundle_connectors, export_parts
+    held = sealed_envelopes.bare(document)
+    body = export_parts.file_bytes(bundle_connectors.compact(held))
+    found = envelopes({'number': number, 'last_entry': last_entry, 'sha256': _sha(body), 'body': body})
+    document = sealed_envelopes.embed(document, found, made_by, built_at, kept=prior, touched=touched)
+    before = ((sealed_envelopes.status(prior) or {}).get('builder') or {}).get('builder_sha256')
+    status = document['method_metadata']['claim_envelopes']
+    if status['built'] and before != made_by.get('builder_sha256'):
+        edition = document['method_metadata']['contribution_edition']
+        provenance = dict(edition.get('provenance') or {'reasons': ['value corrections recorded'], 'entry_ids': entry_ids,
+                                                         'recorded_by': made_by})
+        reasons = provenance['reasons']
+        provenance['reasons'] = [*reasons, *(['envelope builder changed'] if 'envelope builder changed' not in reasons else [])]
+        provenance['builder_sha256'] = {'previous': before, 'current': made_by.get('builder_sha256')}
+        edition['provenance'] = provenance
+    return document
 
 
 UNAUDITED = ('This contribution edition carries value corrections a person decided after the independent audit. '
@@ -396,7 +466,8 @@ _NOTES = {'revised': 'Revised by a value correction after the independent audit;
                        'audit; neither the audit nor the verification receipt covers the corrected value.'}
 
 
-def record(workspace: Path, db: sqlite3.Connection, entries: list[Record], head: str) -> Record | None:
+def record(workspace: Path, db: sqlite3.Connection, entries: list[Record], head: str,
+           store: Path | None = None) -> Record | None:
     """Store the next edition when the decisions after the latest one change what is sent. Called inside the
     transaction that records them, so a refused edition refuses the decisions."""
     editions = stored(db, [1, -1])
@@ -406,7 +477,7 @@ def record(workspace: Path, db: sqlite3.Connection, entries: list[Record], head:
     chosen = _corrections(fresh, entries)
     if not chosen:
         return None
-    return _next(workspace, db, chosen, head)
+    return _next(workspace, db, chosen, head, entries=entries, store=store)
 
 
 def first(workspace: Path, db: sqlite3.Connection) -> list[Record]:
@@ -417,26 +488,102 @@ def first(workspace: Path, db: sqlite3.Connection) -> list[Record]:
         db.execute(f'CREATE TABLE IF NOT EXISTS {TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, sha256 TEXT NOT NULL, '
                    'body BLOB NOT NULL)')
         db.execute(f'INSERT INTO {TABLE} VALUES (1, NULL, ?, ?)', (_sha(sealed), sealed))
+        found = sealed_set(workspace, sealed)
+        if found is not None:
+            keep_envelopes(db, 1, None, found['builder'], found['body'])
         editions = stored(db, [1])
     return editions
 
 
+def sealed_set(workspace: Path, sealed: bytes) -> Record | None:
+    """The envelope set edition 1 carries, built at sealing, as stored with it: None when edition 1 is sent under an
+    older protocol or carries no envelopes, because the builder failed or its envelopes could not be mapped."""
+    status = sealed_envelopes.status(_expanded(sealed)) or {}
+    if not status.get('built'):
+        return None
+    try:
+        found = sealed_envelopes.sealed(workspace)
+    except (KeyError, ValueError, OSError):
+        return None
+    made_by = found.pop('builder', None) if isinstance(found, dict) else None
+    if not isinstance(made_by, dict) or not isinstance(made_by.get('builder_sha256'), str):
+        return None
+    value = dict(found, edition={'number': 1, 'sha256': _sha(sealed)}, last_entry=None)
+    return {'number': 1, 'last_entry': None, 'builder': made_by, 'body': envelope_bytes(value)}
+
+
 def _next(workspace: Path, db: sqlite3.Connection, chosen: list[Record], head: str,
-          provenance: Record | None = None) -> Record:
+          provenance: Record | None = None, *, entries: list[Record] | None = None, store: Path | None = None,
+          found: Record | None = None) -> Record:
+    """Store the next edition. A correction edition of a protocol 1.4 run rebuilds its envelopes from the decisions in
+    `entries` and stores them with it; an edition carried for a rebuild carries the envelopes `found`."""
     check_installed()
     editions = first(workspace, db)
     sealed, latest = editions[0]['body'], editions[-1]
     listed = _expanded(latest['body'])['method_metadata']['contribution_edition']['corrections'] \
         if latest['number'] > 1 else []
     number = latest['number'] + 1
-    body, _ = build(latest['body'], sealed, chosen, number, head, listed, workspace, provenance)
+    try:
+        made_by = builder()
+    except Exception as error:
+        made_by = {'kind': 'software', 'name': 'canary', 'version': None, 'builder_sha256': None,
+                   'error': sealed_envelopes.failure(error)}
+    built: list[Record] = []
+
+    def envelopes(row: Record) -> Record:
+        from . import review_history
+        value = found if found is not None else sealed_envelopes.build(
+            workspace, entries, head, store=store, editions=[row],
+            retained=review_history.transaction_methods(db, Path(workspace), store))
+        built.append(value)
+        return value
+    every_claim = False
+    if entries is not None:
+        from . import review_history
+        applied = {entry['id'] for entry in chosen}
+        every_claim = any(i not in applied for i in review_history._envelope_subjects(entries, latest['last_entry']))
+    body, _ = build(latest['body'], sealed, chosen, number, head, listed, workspace, provenance,
+                    envelopes=envelopes if found is not None or entries is not None else None, made_by=made_by,
+                    every_claim=every_claim)
     db.execute(f'INSERT INTO {TABLE} VALUES (?, ?, ?, ?)', (number, head, _sha(body), body))
-    return {'number': number, 'last_entry': head, 'sha256': _sha(body), 'body': body}
+    status = sealed_envelopes.status(_expanded(body)) or {}
+    if built and found is None and status.get('built') and isinstance(made_by.get('builder_sha256'), str):
+        value = dict(built[0], edition={'number': number, 'sha256': _sha(body)}, last_entry=head)
+        keep_envelopes(db, number, head, made_by, envelope_bytes(value))
+    return {'number': number, 'last_entry': head, 'sha256': _sha(body), 'body': body, 'envelopes': status or None}
 
 
-def carry(workspace: Path, db: sqlite3.Connection, head: str, provenance: Record) -> Record:
-    """A new edition that sends what the latest one sends, made for the reason `provenance` names."""
-    return _next(workspace, db, [], head, provenance)
+class EnvelopesNotMapped(ValueError):
+    """Rebuilt envelopes that cannot be mapped onto the contribution, so no edition can carry them."""
+
+
+def sent_envelopes(body: bytes, found: Record, made_by: Record) -> Record | None:
+    """For an edition sent under protocol 1.4, what it says about its envelopes and whether it already carries the
+    envelopes `found`; None for an edition sent under an older protocol. Envelopes that cannot be mapped onto the
+    contribution are refused."""
+    document = _expanded(body)
+    status = sealed_envelopes.status(document)
+    if status is None:
+        return None
+    carried = sealed_envelopes.embed(document, found, made_by, 'rebuild')
+    built = carried['method_metadata']['claim_envelopes']
+    if not built['built']:
+        raise EnvelopesNotMapped(built['reason'])
+    same = status.get('built') is True and _sent_part(carried) == _sent_part(document)
+    return {'status': status, 'carried': same}
+
+
+def _sent_part(document: Record) -> list:
+    """What a 1.4 edition sends about its envelopes, leaving out when and by which code they were built."""
+    status = {key: value for key, value in document['method_metadata']['claim_envelopes'].items()
+              if key not in ('built_at', 'builder')}
+    return [document['claims'], document.get('studies'), document['result'].get('limitations'), status]
+
+
+def carry(workspace: Path, db: sqlite3.Connection, head: str, provenance: Record, found: Record | None = None) -> Record:
+    """A new edition that sends what the latest one sends, made for the reason `provenance` names; a protocol 1.4
+    edition carries the envelopes `found` in its bytes."""
+    return _next(workspace, db, [], head, provenance, found=found)
 
 
 def _downloads(rows: list[Record]) -> Iterator[Record]:
@@ -504,7 +651,8 @@ def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
 
 
 def summary(edition: Record) -> Record:
-    """An edition without its bytes."""
+    """An edition without its bytes. Under protocol 1.4 it also gives the edition record Resolvent checks, with the
+    canonical-JSON digest of the edition it replaces, and what it sends of the claim envelopes."""
     from . import bundle_connectors
     found = {k: edition[k] for k in ('number', 'last_entry', 'sha256')}
     if 'sealed_sha256' in edition:
@@ -513,11 +661,16 @@ def summary(edition: Record) -> Record:
     found.update(previous_sha256=None, corrections=[], envelopes_sha256=edition.get('envelopes_sha256'))
     if edition.get('envelopes_refused'):
         found['envelopes_refused'] = edition['envelopes_refused']
+    document = _expanded(edition['body'])
     if edition['number'] > 1:
-        metadata = _expanded(edition['body'])['method_metadata']['contribution_edition']
+        metadata = document['method_metadata']['contribution_edition']
         found.update(previous_sha256=metadata['previous_sha256'], corrections=metadata['corrections'])
         if 'provenance' in metadata:
             found['provenance'] = metadata['provenance']
+    found['protocol'] = document.get('schema_version')
+    if sealed_envelopes.protocol(document):
+        found['edition'] = document.get('edition')
+        found['envelopes'] = sealed_envelopes.status(document)
     return found
 
 
@@ -611,4 +764,5 @@ def annotate(answer: Record, workspace: Path, *, store: Path | None = None, rows
                                'synthesis_id': synthesis.get('id'), 'study_result_id': result,
                                'edition': latest['number']})
     answer['contribution_edition'] = {k: latest[k] for k in ('number', 'sha256', 'previous_sha256', 'last_entry')}
+    answer['contribution_edition'].update({k: latest[k] for k in ('protocol', 'edition') if k in latest})
     return answer
