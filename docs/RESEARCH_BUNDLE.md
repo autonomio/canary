@@ -269,8 +269,11 @@ remain subsequent slices. The primary README remains the final delivery step in
 
 Canary keeps the workspace location in the local run registry. New compact contributions omit that path.
 Before delivering a contribution, Canary checks the expanded records, including the embedded JSON files,
-for absolute local paths and local account details. The check also applies to claim rechecks, numbered editions and multipart
-downloads. A failed check stops delivery and preserves the sealed bytes. For older compact runs Canary removes
+for absolute local paths and local account details. In quoted source text and provider metadata, it still checks
+explicit machine path forms, prose path labels and structured path fields, while allowing ambiguous slash notation.
+This includes retained answer passages, excerpts in admitted source records and code examples within quotations.
+The check also applies to claim rechecks, numbered editions and multipart downloads. A failed check stops
+delivery and preserves the sealed bytes. For older compact runs Canary removes
 the workspace field from download copies and links each copy to the preceding download by its hash.
 The originals remain unchanged in storage and may contain the workspace path in the ZIP.
 
