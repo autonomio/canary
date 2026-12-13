@@ -46,7 +46,7 @@ wheels = [
 
 [[package]]
 name = "canary"
-version = "0.29.0"
+version = "0.30.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
