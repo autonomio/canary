@@ -13,7 +13,7 @@ NAME = 'resolvent.json'
 CHECKSUM = '.resolvent.sha256'
 INPUTS = 'evaluation-inputs.json'
 INPUTS_CHECKSUM = '.evaluation-inputs.sha256'
-KEPT = ('analysis-imports.json', 'analysis-imports')
+KEPT = ('analysis-imports.json', 'analysis-imports', 'claim-envelopes.json')
 RESEARCH_OUTPUTS = ('investigation.json', 'research-response.json', 'research-saved-investigation.json', 'research-receipt.json')
 LIMITATION = ('Only the research bundle, exact cited excerpts and source locators/hashes are retained. '
               'Full papers and complete extracted texts are temporary working data; '

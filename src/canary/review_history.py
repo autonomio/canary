@@ -429,13 +429,39 @@ def _stored_envelopes(db: sqlite3.Connection, entries: list[Record], latest: int
                               'latest_edition': latest})
 
 
-def served_envelopes(found: Record, contribution: bytes) -> Record:
-    """A stored envelope set as served, naming its own SHA-256 beside its edition's, and how it stands."""
+def _sealed_envelopes(root: Path, entries: list[Record]) -> Record | None:
+    """The envelope set edition 1 carries when no edition is stored yet, built when the run was sealed, served as a
+    stored set is; None for a run sealed before protocol 1.4 or one whose envelopes were not built at sealing."""
+    from . import contribution_editions
+    sealed = contribution_editions.sealed_bytes(root)
+    found = contribution_editions.sealed_set(root, sealed)
+    if found is None:
+        return None
+    built_by = found['builder']['builder_sha256']
+    current = contribution_editions.builder()['builder_sha256']
+    found = dict(found, sha256=contribution_editions._sha(found['body']),
+                 built={'builder_sha256': built_by, 'current_builder_sha256': current, 'older_builder': built_by != current,
+                        'decisions_since': _envelope_subjects(entries, None), 'latest_edition': 1})
+    return served_envelopes(found, sealed)
+
+
+def served_envelopes(found: Record, contribution: bytes, latest: Record | None = None) -> Record:
+    """A stored envelope set as served, naming its own SHA-256 beside its edition's, and how it stands, with what the
+    latest edition, `latest` or else the set's own, sends."""
     from .contribution_envelopes import preview
     value = json.loads(found['body'])
     value['edition'] = dict(value['edition'], envelopes_sha256=found['sha256'])
     value['built'] = dict(found['built'], export=preview(contribution, value))
+    value['sent'] = sent(latest or {'number': value['edition']['number'], 'body': contribution})
     return value
+
+
+def sent(edition: Record) -> Record | None:
+    """What a contribution edition sends about its claim envelopes, named by its number; None for an edition sent under
+    a protocol older than 1.4."""
+    from . import contribution_editions, sealed_envelopes
+    status = sealed_envelopes.status(contribution_editions._expanded(edition['body']))
+    return None if status is None else dict(status, edition=edition['number'])
 
 
 def envelope_snapshot(workspace: str | Path, *, store: Path | None = None,
@@ -453,7 +479,7 @@ def envelope_snapshot(workspace: str | Path, *, store: Path | None = None,
             path = directory / NAME
             if not path.exists():
                 return {'version': VERSION, 'bundle_id': bundle_id, 'base_sha256': checksum, 'last_entry': INITIAL,
-                        'entries': []}, [], seen, None
+                        'entries': []}, [], seen, _sealed_envelopes(root, [])
             _recover_binding(root, directory, bundle_id, checksum)
             with _connect(path, mode=_read_mode(path)) as db:
                 db.execute('BEGIN')
@@ -461,11 +487,13 @@ def envelope_snapshot(workspace: str | Path, *, store: Path | None = None,
                     edition = _edition(db, bundle_id, checksum, None)
                     editions = contribution_editions.stored(db, [-1])
                     current = _stored_envelopes(db, edition['entries'], editions[-1]['number'] if editions else 1)
+                    if current is None and not editions:
+                        return edition, editions, seen, _sealed_envelopes(root, edition['entries'])
                     if current:
                         source = editions[-1]
                         if source['number'] != current['number']:
                             source = contribution_editions.stored(db, [current['number']])[0]
-                        current = served_envelopes(current, source['body'])
+                        current = served_envelopes(current, source['body'], editions[-1])
                     return edition, editions, seen, current
                 finally:
                     db.rollback()
@@ -497,7 +525,21 @@ def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry:
         held = contribution_editions.envelope_set(db, latest['number'])
         check = contribution_editions.last_check(db, latest['number'])
         reasons = []
-        if held is None:
+        sent = contribution_editions.sent_envelopes(latest['body'], found, made_by)
+        if held is None and sent is not None:
+            changed = _envelope_subjects(entries, latest['last_entry'])
+            if sent['carried']:
+                reasons = []
+            else:
+                if not sent['status'].get('built'):
+                    reasons.append('envelopes not sent with this edition')
+                if (sent['status'].get('builder') or {}).get('builder_sha256') != made_by['builder_sha256']:
+                    reasons.append('envelope builder changed')
+                if changed:
+                    reasons.append('envelope decisions recorded')
+                if not reasons:
+                    reasons.append('envelopes changed')
+        elif held is None:
             changed = _envelope_subjects(entries, latest['last_entry'])
             if changed:
                 reasons.append('envelope decisions recorded')
@@ -521,7 +563,7 @@ def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry:
         target = latest
         if reasons:
             target = contribution_editions.carry(root, db, head, {'reasons': reasons, 'entry_ids': changed,
-                                                                  'recorded_by': made_by})
+                                                                  'recorded_by': made_by}, found)
         value = dict(found, edition={'number': target['number'], 'sha256': target['sha256']}, last_entry=head)
         body = contribution_editions.envelope_bytes(value)
         sha = contribution_editions.keep_envelopes(db, target['number'], head, made_by, body)
@@ -652,7 +694,7 @@ def _writing(workspace: str | Path, store: Path | None) -> Iterator[tuple[sqlite
                     if new:
                         _initialize(db, bundle_id, checksum)
                     yield db, bundle_id, checksum
-                    _contribution_edition(root, db, bundle_id, checksum)
+                    _contribution_edition(root, db, bundle_id, checksum, store)
                 if new:
                     target.replace(path)
             finally:
@@ -660,13 +702,14 @@ def _writing(workspace: str | Path, store: Path | None) -> Iterator[tuple[sqlite
                     target.unlink(missing_ok=True)
 
 
-def _contribution_edition(root: Path, db: sqlite3.Connection, bundle_id: str, checksum: str | None) -> None:
+def _contribution_edition(root: Path, db: sqlite3.Connection, bundle_id: str, checksum: str | None,
+                          store: Path | None = None) -> None:
     """Store the contribution edition the decisions just recorded make, refusing them all if it cannot be built."""
     from . import contribution_editions
     entries: list[Record] = []
     _verify_entries(db, bundle_id, entries=entries)
     if entries:
-        contribution_editions.record(root, db, entries, _header(db, bundle_id, checksum))
+        contribution_editions.record(root, db, entries, _header(db, bundle_id, checksum), store)
 
 
 class Batch:

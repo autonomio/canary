@@ -1968,14 +1968,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         row, workspace, store, finished = found_run
         try:
-            edition, _, seen, found = review_history.envelope_snapshot(workspace, store=store, before=finished)
+            edition, editions, seen, found = review_history.envelope_snapshot(workspace, store=store, before=finished)
             if seen is None:
                 self._send(409, {'error': 'Claim envelopes are built from a finished research bundle',
                                  'code': 'envelopes_unavailable'})
                 return
             if found is None:
-                self._send(409, {'error': 'No claim envelopes are stored for this run yet; rebuild them to store them',
-                                 'code': 'envelopes_not_built'})
+                latest = editions[-1] if editions else {'number': 1, 'body': contribution_editions.sealed_bytes(workspace)}
+                sent = review_history.sent(latest)
+                error = 'No claim envelopes are stored for this run yet; rebuild them to store them'
+                if sent and not sent['built']:
+                    error = (f"Contribution edition {latest['number']} was sent without claim envelopes. "
+                             f"{sent['reason'].rstrip('.')}. Rebuild them to send them with a new edition.")
+                self._send(409, {'error': error[:900], 'code': 'envelopes_not_built', 'sent': sent})
                 return
             if measured:
                 found = measurement.read(found, workspace, edition['entries'],
@@ -2020,6 +2025,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
         except contribution_editions.InstallMismatch as error:
             self._send(409, {'error': str(error), 'code': 'install_mismatch'})
+            return
+        except contribution_editions.EnvelopesNotMapped as error:
+            self._send(409, {'error': str(error)[:600], 'code': 'envelopes_not_mapped'})
             return
         except contribution_editions.EditionRefused:
             self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})

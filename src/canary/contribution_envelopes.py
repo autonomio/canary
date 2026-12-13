@@ -173,8 +173,11 @@ def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
 
 def preview(body: bytes, envelopes: dict) -> dict:
     """Show the 1.4 references separately from the IDs used to navigate Canary's evidence."""
+    from .sealed_envelopes import bare, protocol
     try:
         original = json.loads(body)
+        if protocol(original):
+            original = bare(original)
         prepared, reports, errors = _map(original, envelopes)
     except ValueError as error:
         return {'error': str(error)}

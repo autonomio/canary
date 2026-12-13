@@ -936,7 +936,7 @@ def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(t
         raise AssertionError('the envelopes were built again at read time')
     monkeypatch.setattr(claim_envelopes, 'read', built_again)
     assert client.get(route + '/claim-envelopes').json() == first
-    body = contribution_editions.envelope_bytes({k: v for k, v in first.items() if k not in ('key', 'built')} |
+    body = contribution_editions.envelope_bytes({k: v for k, v in first.items() if k not in ('key', 'built', 'sent')} |
                                                 {'edition': {k: first['edition'][k] for k in ('number', 'sha256')}})
     assert hashlib.sha256(body).hexdigest() == first['edition']['envelopes_sha256']
     db = sqlite3.connect(':memory:')
