@@ -5,7 +5,8 @@ import re
 
 import yaml
 
-_PATH_START = r"""(?:^|[\s"'\x60(\[{:<=\u201c\u2018\u00ab\u300c\u3010|,;\u2014\u2013])(?:\*{1,3}|_{1,3}|~~)?"""
+_PATH_EMPHASIS = r'(?:\*{1,3}|_{1,3}|~~)'
+_PATH_START = r"""(?:^|[\s"'\x60(\[{:<=\u201c\u2018\u00ab\u300c\u3010|,;\u2014\u2013])""" + _PATH_EMPHASIS + '?'
 _MACHINE_PATH_FORM = (
     r"""[A-Za-z]:[\\/]|\\\\[^\s\\/]+\\[^\s\\/]|file:/|"""
     r"""(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)(?:[\\/]|$)|"""
@@ -27,8 +28,10 @@ _SOURCE_TEXT = {
     ('decisions', 'supporting_abstract_text'),
 }
 _SOURCE_METADATA = {'paper_metadata', 'source_metadata'}
+_PATH_QUOTES = r"""["'\x60\u201c\u2018]*"""
 _LABELLED_PATH = re.compile(
-    r"""\b(?:file|path|folder|directory|workspace|cwd)["']?\s*[:=]\s*["'\x60\u201c\u2018]*/[^/\s]""",
+    r"""\b(?:file|path|folder|directory|workspace|cwd)["']?\s*[:=]\s*"""
+    + _PATH_QUOTES + rf'(?:{_PATH_EMPHASIS}{_PATH_QUOTES})?/[^/\s]',
     re.IGNORECASE)
 
 
