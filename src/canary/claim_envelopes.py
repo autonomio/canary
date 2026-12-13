@@ -104,6 +104,22 @@ def number(field: Any, values: Values, issues: list[Record], where: str) -> Any:
     return found if found is not None else unstated('unknown', 'Not recorded.')
 
 
+def _described(found: Any) -> str:
+    """A value as words for a note: text as written, a state with its note, or a typed time point as value, unit and
+    start."""
+    if isinstance(found, str):
+        return found
+    if not isinstance(found, dict):
+        return json.dumps(found, sort_keys=True)
+    if 'state' in found:
+        return f"{found['state']} ({found['note'].rstrip('.')})" if found.get('note') else found['state']
+    if 'value' in found and 'from' in found:
+        start = found['from'] if isinstance(found['from'], str) else found['from'].get('other') or _described(found['from'])
+        return ' '.join(_described(part.get('decimal', part) if isinstance(part, dict) and 'decimal' in part else part)
+                        for part in (found['value'], found['unit'])) + f" from {str(start).replace('_', ' ')}"
+    return json.dumps(found, sort_keys=True)
+
+
 def _merge(found: list[Any], field: str) -> Any:
     """One value from several study results: their shared value, or the differing values named in a note."""
     known = [f for f in found if f is not None]
@@ -112,8 +128,7 @@ def _merge(found: list[Any], field: str) -> Any:
     distinct = list(dict.fromkeys(json.dumps(f, sort_keys=True) for f in known))
     if len(distinct) == 1:
         return known[0]
-    texts = [f if isinstance(f, str) else f"{f['state']} ({f['note'].rstrip('.')})" if f.get('note') else f['state']
-             for f in known]
+    texts = [_described(f) for f in known]
     return unstated('unknown', f'The study results record different values for {field}: ' + '; '.join(
         dict.fromkeys(texts)) + '.')
 

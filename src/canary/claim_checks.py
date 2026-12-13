@@ -57,6 +57,21 @@ def _written(statement, number, after=''):
 UNITS = {'day': r'\s*-?\s*days?', 'week': r'\s*-?\s*weeks?', 'month': r'\s*-?\s*months?', 'year': r'\s*-?\s*years?'}
 
 
+def _unit(unit):
+    """The pattern of `unit` written after a number: a time unit singular or plural, or any other unit as recorded."""
+    word = str(unit or '').strip()
+    if not word:
+        return None
+    return UNITS.get(word.lower().rstrip('s')) or rf'\s*{re.escape(word.rstrip("s"))}s?(?![A-Za-z])'
+
+
+def _near(statement, share, total):
+    """Whether the statement writes `share` as a percentage and `total` within one clause of it."""
+    share, total = re.escape(share), re.escape(total)
+    return re.search(rf'(?<![0-9.,]){share}\s*%[^.;]{{0,60}}?(?<![0-9.,]){total}(?![0-9]|[.,][0-9])|'
+                     rf'(?<![0-9.,]){total}(?![0-9]|[.,][0-9])[^.;]{{0,60}}?(?<![0-9.,]){share}\s*%', statement) is not None
+
+
 def numbers_written(statement, result, *, alone):
     """The numbers of `result` that `statement` writes in a form that ties them to it: a group's events over its total,
     or its proportion as a percentage together with its total; and, for a claim that links no result at all, the
@@ -69,17 +84,17 @@ def numbers_written(statement, result, *, alone):
         events, total, share = _text(group.get('events')), _text(group.get('denominator')), _text(group.get('value'))
         if events and total and re.search(rf'(?<![0-9.,]){re.escape(events)}\s*(?:/|of|out of)\s*{re.escape(total)}(?![0-9])', statement):
             found.append(f'{events}/{total}')
-        elif share and total and _written(statement, share, r'\s*%') and _written(statement, total):
+        elif share and total and _near(statement, share, total):
             found.append(f'{share}% of {total}')
     if alone:
         timing = recorded.get('timing') if isinstance(recorded.get('timing'), dict) else {}
         rows = [(timing.get('value'), timing.get('unit'))]
         for quantity in recorded.get('quantities') or []:
             if isinstance(quantity, dict):
-                unit = str(quantity.get('unit') or '').strip().lower().rstrip('s')
-                rows += [(quantity.get(part), unit) for part in ('value', 'low', 'high')]
+                rows += [(quantity.get(part), quantity.get('unit')) for part in ('value', 'low', 'high')]
         for field, unit in rows:
-            number, pattern = _text(field), UNITS.get(str(unit or '').lower().rstrip('s'))
-            if number and pattern and _written(statement, number, pattern) and f'{number} {unit}s' not in found:
-                found.append(f'{number} {unit}s')
+            number, pattern = _text(field), _unit(unit)
+            written = f'{number} {str(unit).strip()}' if number and pattern else None
+            if written and _written(statement, number, pattern) and written not in found:
+                found.append(written)
     return found

@@ -224,13 +224,17 @@ def recorded_groups(*rows):
              'denominator': bound(n)} for g, role, v, e, n in rows]
 
 
-def from_fields(statement=STATEMENT, *, rows=None, kind='binary', quantities=(), timing=None, units='%', **changes):
+def from_fields(statement=STATEMENT, *, rows=None, kind='binary', quantities=(), timing=None, units='%', older=False,
+                **changes):
     found = result(estimate=dict(bound('1.31'), origin='calculated'), outcome_kind=kind, quantities=list(quantities),
                    groups=rows or recorded_groups(('G1', 'intervention', '77.1', '27', '35'),
                                                   ('G2', 'comparator', '58.8', '20', '34')),
                    qualitative=bound('Authors report p = 0.16.'), time_point=bound('4–6 weeks after treatment'),
                    timing=timing, **changes)
     found['fields'].update(intervention=bound('Synbiotic'), comparator=bound('Control'), units=bound(units))
+    if older:
+        for name in ('outcome_kind', 'timing', 'quantities'):
+            found['outcome_result'].pop(name)
     described = study(groups=[{'id': 'G1', 'description': bound('Arm A')}, {'id': 'G2', 'description': bound('Arm B')}])
     described['characteristics']['population'] = bound('Children aged 6–16 years')
     rows_built, _ = built({'claims': [claim(text=statement, assertion=ASSERTION)], 'study_results': [found],
@@ -346,8 +350,11 @@ def test_a_typed_time_point_keeps_its_words_out_of_the_scope_durations():
     assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
     assert [q['kind'] for q in row['envelope']['scope']['observed']['quantities']] == ['duration', 'age']
     untyped = from_fields(quantities=[quantity('duration', 'days', '14', subject='inulin')])
-    assert {'kind': 'text_disagrees_with_field', 'where': 'quantities', 'quantity': 'duration', 'text': ['4', '6']} \
-        in untyped['issues']
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in untyped['issues'])
+    older = from_fields(older=True)
+    assert [(q['kind'], older['origins'][f'/scope/observed/quantities/{i}/low']) for i, q in
+            enumerate(older['envelope']['scope']['observed']['quantities'])] == [('duration', envelope_text.TEXT),
+                                                                                  ('age', envelope_text.TEXT)]
 
 
 def test_recorded_quantities_of_different_subjects_or_populations_are_each_kept():
@@ -369,3 +376,54 @@ def test_a_written_count_that_disagrees_with_recorded_events_is_listed_in_any_un
     assert '27' not in str(row['envelope']['assertion']['value'])
     bad = from_fields(quantities=[quantity('sample_size', 'participants', '40.5')])
     assert [i['quantity_kind'] for i in bad['issues'] if i['kind'] == 'quantity_not_decimal'] == ['sample_size']
+
+
+def test_results_with_different_typed_time_points_still_build_an_envelope_naming_both():
+    six = {'value': bound('6'), 'unit': 'week', 'from': 'end_of_treatment', 'from_other': None}
+    twelve = dict(six, value=bound('12'), **{'from': 'randomization'})
+    rows, _ = built({'claims': [claim(text='Eradication rose.', study_result_ids=['R1', 'R2'])],
+                     'study_results': [result(timing=six), result('R2', timing=twelve), ],
+                     'studies': [study()]})
+    found = rows[0]['envelope']['outcome']['time_point']
+    assert found['state'] == 'unknown'
+    assert '6 week from end of treatment' in found['note'] and '12 week from randomization' in found['note']
+    mixed, _ = built({'claims': [claim(text='Eradication rose.', study_result_ids=['R1', 'R2'])],
+                      'study_results': [result(timing=six), result('R2')], 'studies': [study()]})
+    assert mixed[0]['envelope'] is not None and '6 weeks' in mixed[0]['envelope']['outcome']['time_point']['note']
+
+
+def test_recorded_events_that_are_not_a_plain_number_keep_the_reader_out():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27 (77%)', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields(rows=rows)
+    first = row['envelope']['assertion']['value']['groups'][0]
+    assert 'events' not in first and first['total']['decimal'] == '35'
+    assert not any('/groups/0/' in path and origin == envelope_text.TEXT for path, origin in row['origins'].items())
+    assert {'kind': 'value_not_decimal', 'where': 'events', 'study_result_id': 'R1', 'group_id': 'G1',
+            'text': '27 (77%)'} in row['issues']
+
+
+def test_a_malformed_reversed_or_unstated_quantity_is_listed_without_losing_the_envelope():
+    recorded = [dict(quantity('sample_size', 'participants', '69'), analysis_population=['itt']),
+                dict(quantity('dose', 'mg', '900'), subject=5, statistic={'x': 1}),
+                quantity('age', 'years', low='16', high='6'),
+                dict(quantity('duration', 'days'), value={'state': 'measured_not_reported', 'basis': 'Not given.',
+                                                          'paragraph_ids': []}),
+                quantity('sample_size', 'participants', low='60', high='70')]
+    row = from_fields(quantities=recorded)
+    observed = row['envelope']['scope']['observed']['quantities']
+    assert observed[:3] == [{'kind': 'sample_size', 'value': {'decimal': '69'}, 'unit': 'participants'},
+                            {'kind': 'dose', 'value': {'decimal': '900'}, 'unit': 'mg'},
+                            {'kind': 'duration', 'value': {'state': 'unreported', 'note': 'Measured but not reported by the study.'},
+                             'unit': 'days'}]
+    assert [(i['kind'], i['quantity']) for i in row['issues'] if i['kind'] in ('quantity_range_reversed', 'quantity_not_decimal')] \
+        == [('quantity_range_reversed', 3), ('quantity_not_decimal', 5)]
+
+
+def test_an_asserted_statistic_matches_only_a_quantity_with_the_same_or_no_statistic():
+    observed = [{'kind': 'age', 'statistic': 'median', 'value': {'decimal': '50'}, 'unit': 'years'}]
+    found, _ = envelope_text.asserted_quantities('mean age 50 years', observed, [])
+    assert found[0]['statistic'] == 'mean' and found[0]['value'] == {'state': 'unknown', 'note': envelope_text.UNCHECKED}
+    for held in ('mean', None):
+        same = [{k: v for k, v in dict(observed[0], statistic=held).items() if v is not None}]
+        matched, _ = envelope_text.asserted_quantities('mean age 50 years', same, [])
+        assert matched[0]['value']['decimal'] == '50'

@@ -172,3 +172,54 @@ def test_the_audit_corrects_a_claim_that_states_an_unlinked_results_numbers():
     assert 'without linking that result needs correction_needed with issue type unlinked_study_result' in prompt
     assert 'unlinked_study_result' in coverage_protocol.audit_schema()['properties']['claim_checks']['items'][
         'properties']['issue_types']['items']['enum']
+
+
+def test_a_claim_that_writes_an_unlinked_results_dose_or_sample_size_is_flagged():
+    from canary.claim_checks import numbers_written
+    quantities = [{'kind': 'dose', 'value': value('900', 'p'), 'unit': 'mg'},
+                  {'kind': 'sample_size', 'value': value('69', 'p'), 'unit': 'participants'}]
+    result = {'outcome_result': {'groups': [], 'quantities': quantities}}
+    assert numbers_written('Inulin 900 mg in 69 participants.', result, alone=True) == ['900 mg', '69 participants']
+    assert numbers_written('Inulin 900 mg in 69 participants.', result, alone=False) == []
+    groups = {'outcome_result': {'groups': [{'value': value('58.8', 'p'), 'denominator': value('34', 'p')}]}}
+    assert numbers_written('Control was 58.8% of 34 children.', groups, alone=False) == ['58.8% of 34']
+    assert numbers_written('Control was 58.8%. Another trial enrolled 34 children.', groups, alone=False) == []
+
+
+def test_the_study_table_shows_the_new_fields_and_their_corrections(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    bound = lambda text: {'value': text, 'paragraph_ids': [], 'origin': 'reported'}
+    mark = lambda old: {'entry_id': 'e1', 'old': old, 'reason': 'Table 2.', 'decided_by': {'kind': 'person'}}
+    graph = {'study_results': [{'id': 'R1', 'study_id': 'S1', 'outcome_result': {
+        'outcome_kind': 'binary', 'time_point': bound('6 weeks'), 'effect_measure': bound('Risk ratio'), 'estimate': None,
+        'timing': {'value': bound('6'), 'unit': 'week', 'from': 'end_of_treatment', 'from_other': None,
+                   'corrected_fields': {'from': mark('randomization')}},
+        'groups': [{'group_id': 'G1', 'role': 'unstated', 'events': bound('27'), 'value': bound('77.1'),
+                    'standard_deviation': None, 'denominator': bound('35')}],
+        'quantities': [{'kind': 'sample_size', 'subject': None, 'statistic': None, 'value': bound('69'), 'low': None,
+                        'high': None, 'unit': 'participants', 'analysis_population': 'per_protocol',
+                        'corrected_fields': {'analysis_population': mark('intention_to_treat')}}]}}],
+        'binding_issues': [{'section': 'studies', 'study_result_id': 'R1', 'kind': 'events_exceed_total',
+                            'group_id': 'G1', 'events': '36', 'total': '35'}]}
+    run_dashboard(tmp_path, graph, r'''
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/Result R1 records 36 events in group G1, more than its total of 35\./);
+assert.match(html,/<dt>Outcome kind<\/dt><dd><p>Binary: events in each group<\/p>/);
+assert.match(html,/<dt>G1 role<\/dt><dd><p>Not stated by the study<\/p>/);
+assert.match(html,/<dt>G1 events<\/dt>[\s\S]*?<dt>G1 proportion<\/dt>[\s\S]*?<dt>G1 total<\/dt>/);
+assert.match(html,/<dt>Counted from<\/dt><dd><p>the end of treatment<\/p><p class="hint"><span class="badge">Corrected<\/span> was randomization/);
+assert.match(html,/<dt>Sample size, per protocol \(participants\)<\/dt>/);
+assert.match(html,/<dt>Sample size, per protocol as recorded<\/dt><dd><p class="hint"><span class="badge">Corrected<\/span> was intention_to_treat/);
+''')
+
+
+def test_prisma_reads_a_recorded_continuous_kind_over_its_events_key():
+    from canary import prisma_records
+    measured = {'state': 'measured_not_reported', 'basis': 'Not given.', 'passage_ids': []}
+    groups = [{'group_id': g, 'events': None, 'value': {'text': m, 'passage_ids': ['p']}, 'standard_deviation': measured,
+               'denominator': {'text': n, 'passage_ids': ['p']}} for g, m, n in (('G1', '12.4', '40'), ('G2', '10.2', '38'))]
+    view = {'answer': {'study_results': [{'id': 'R1', 'study_id': 'S1', 'outcome': {'name': 'Score'}, 'fields': {},
+                                          'outcome_result': {'outcome_kind': 'continuous', 'groups': groups,
+                                                             'effect_measure': {'text': 'Change from baseline', 'passage_ids': []}}}]}}
+    _, [passage] = prisma_records.studies_and_results(view)['19:1']
+    assert 'G1 mean 12.4' in passage['text'] and 'proportion' not in passage['text'] and 'events' not in passage['text']

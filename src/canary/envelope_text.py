@@ -223,9 +223,13 @@ def group_comparison(statement: str, result: Record, study: Record | None,
                     group[name] = found
         else:
             events = _recorded(row.get('events'))
+            if events is None and _text(row.get('events')) is not None:
+                issues.append({'kind': 'value_not_decimal', 'where': 'events', 'study_result_id': result.get('id'),
+                               'group_id': row.get('group_id'), 'text': _text(row.get('events'))})
             count, pair = _events(statement, value, size) if value is not None and size is not None and unit == '%' \
                 else (None, [])
-            held = row.get('events') if isinstance(row.get('events'), dict) and row['events'].get('state') else None
+            held = row.get('events') if isinstance(row.get('events'), dict) and row['events'].get('state') else \
+                {'state': 'not_a_plain_decimal'} if events is None and _text(row.get('events')) is not None else None
             if count is None and (events is not None or held is not None) and size is not None:
                 other = {m.group(1) for m in re.finditer(rf'(?<![0-9.,{DASH}^])([0-9]+)\s*(?:/|of|out of)\s*'
                                                           rf'{re.escape(size)}(?![0-9]|[.,][0-9])', statement)} - {events}
@@ -379,6 +383,17 @@ TIME_WORDS = {'day': 'days', 'days': 'days', 'week': 'weeks', 'weeks': 'weeks', 
 POPULATIONS = {'intention_to_treat': 'intention_to_treat', 'per_protocol': 'per_protocol'}
 
 
+STATE_WORDS = {'measured_not_reported': ('unreported', 'Measured but not reported by the study.'),
+               'unclear': ('unknown', 'Unclear in the study.'), 'not_measured': ('not_applicable', 'Not measured by the study.')}
+
+
+def _state(field: Any) -> Record | None:
+    """A recorded field state as a 1.4 unstated value, or None when the field holds no state."""
+    if isinstance(field, dict) and field.get('state') in STATE_WORDS:
+        return _unstated(*STATE_WORDS[field['state']])
+    return None
+
+
 def _unit_key(unit: Any) -> str | None:
     text = unit.strip() if isinstance(unit, str) else None
     return TIME_WORDS.get(text.lower(), text) if text else None
@@ -390,22 +405,25 @@ def _signature(row: Record) -> tuple:
     return row['kind'], parts, _unit_key(row['unit'])
 
 
-def result_texts(results: list[Record], studies: dict[str, Record]) -> list[str]:
-    """The text a study result records its scope in: its intervention, comparator, setup and conditions, its time
-    point when the result records no typed timing to hold it, and its study's population and groups."""
+def result_texts(results: list[Record], studies: dict[str, Record]) -> list[tuple[Any, str]]:
+    """The text each study result records its scope in, with the result's ID: its intervention, comparator, setup and
+    conditions, its time point when the result predates recorded time points and quantities, and its study's population
+    and groups."""
     found = []
     for result in results:
+        texts = []
         fields = result.get('fields') or {}
         for name in ('intervention', 'comparator', 'setup', 'conditions', 'sample_size'):
-            found.append(_text(fields.get(name)))
+            texts.append(_text(fields.get(name)))
         recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
-        if not isinstance(recorded.get('timing'), dict):
-            found.append(_text(recorded.get('time_point')))
+        if 'timing' not in recorded and 'quantities' not in recorded:
+            texts.append(_text(recorded.get('time_point')))
         study = studies.get(result.get('study_id')) or {}
         characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
-        found.extend(_text(characteristics.get(k)) for k in ('population', 'setting'))
-        found.extend(_text(g.get('description')) for g in study.get('groups') or [] if isinstance(g, dict))
-    return [t for t in found if t]
+        texts.extend(_text(characteristics.get(k)) for k in ('population', 'setting'))
+        texts.extend(_text(g.get('description')) for g in study.get('groups') or [] if isinstance(g, dict))
+        found.extend((result.get('id'), t) for t in texts if t)
+    return found
 
 
 def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Record]:
@@ -419,22 +437,30 @@ def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Rec
                 continue
             row: Record = {'kind': quantity['kind']}
             for name in ('subject', 'statistic'):
-                if _text(quantity.get(name)):
+                if isinstance(quantity.get(name), str) and quantity[name].strip():
                     row[name] = quantity[name].strip()
-            parts = {k: quantity.get(k) for k in ('value', 'low', 'high') if _text(quantity.get(k)) is not None}
-            numbers = {k: _recorded(v) for k, v in parts.items()}
-            shape = set(parts) in ({'value'}, {'low', 'high'})
-            whole = quantity['kind'] != 'sample_size' or re.fullmatch(r'(0|[1-9][0-9]*)', numbers.get('value') or '')
-            if not shape or None in numbers.values() or not whole:
-                issues.append({'kind': 'quantity_not_decimal', 'study_result_id': result.get('id'), 'quantity': index + 1,
-                               'quantity_kind': quantity['kind'], 'texts': {k: _text(v) for k, v in parts.items()}})
+            parts = {k: quantity.get(k) for k in ('value', 'low', 'high')
+                     if _text(quantity.get(k)) is not None or _state(quantity.get(k)) is not None}
+            numbers = {k: _recorded(v) if _state(v) is None else None for k, v in parts.items()}
+            states = {k: _state(v) for k, v in parts.items() if _state(v) is not None}
+            shape = set(parts) == {'value'} if quantity['kind'] == 'sample_size' else set(parts) in ({'value'}, {'low', 'high'})
+            whole = quantity['kind'] != 'sample_size' or 'value' in states or \
+                re.fullmatch(r'(0|[1-9][0-9]*)', numbers.get('value') or '')
+            place = {'study_result_id': result.get('id'), 'quantity': index + 1, 'quantity_kind': quantity['kind']}
+            if not shape or any(numbers[k] is None for k in parts if k not in states) or not whole:
+                issues.append({'kind': 'quantity_not_decimal', **place, 'texts': {k: _text(v) for k, v in parts.items()}})
                 continue
-            row.update({k: {'decimal': v} for k, v in numbers.items()})
+            if 'low' in numbers and 'low' not in states and 'high' not in states \
+                    and Fraction(numbers['low']) > Fraction(numbers['high']):
+                issues.append({'kind': 'quantity_range_reversed', **place})
+                continue
+            row.update({k: states.get(k, {'decimal': v}) for k, v in numbers.items()})
             unit = _text(quantity.get('unit'))
             row['unit'] = TIME_WORDS.get(unit.lower(), unit) if unit and quantity['kind'] in ('duration', 'age') else \
                 unit or _unstated('unknown', 'No unit was recorded.')
             if quantity['kind'] == 'sample_size':
-                population = quantity.get('analysis_population')
+                population = quantity.get('analysis_population') if isinstance(quantity.get('analysis_population'), str) \
+                    else None
                 if population in POPULATIONS:
                     row['analysis_population'] = POPULATIONS[population]
                 elif population in ('as_treated', 'other'):
@@ -458,13 +484,13 @@ def observed_quantities(results: list[Record], studies: dict[str, Record],
     kinds = {row['kind'] for row in found}
     held = {_signature(row) for row in found}
     read = []
-    for text in result_texts(results, studies):
+    for result_id, text in result_texts(results, studies):
         for row in quantities(text, spans=False):
             if _signature(row) in held:
                 continue
             if row['kind'] in kinds:
-                issues.append({'kind': 'text_disagrees_with_field', 'where': 'quantities', 'quantity': row['kind'],
-                               'text': [row[k]['decimal'] for k in ('value', 'low', 'high') if k in row]})
+                issues.append({'kind': 'text_disagrees_with_field', 'where': 'quantities', 'study_result_id': result_id,
+                               'quantity': row['kind'], 'text': [row[k]['decimal'] for k in ('value', 'low', 'high') if k in row]})
                 continue
             held.add(_signature(row))
             read.append(len(found))
@@ -476,10 +502,10 @@ def asserted_quantities(statement: str, observed: list[Record], issues: list[Rec
                         read: list[int] = ()) -> tuple[list[Record], list[int]]:
     """The doses, durations and ages the statement writes, each kept only when a study result holds the same, and the
     positions of those matched to a quantity the text reader supplied; any other has its numbers unstated."""
-    held = {_signature(row): index for index, row in enumerate(observed)}
     found, from_text = [], []
     for row in quantities(statement, spans=True):
-        matched = held.get(_signature(row))
+        matched = next((index for index, held in enumerate(observed) if _signature(held) == _signature(row)
+                        and (row.get('statistic') is None or held.get('statistic') in (None, row['statistic']))), None)
         if matched is None:
             issues.append({'kind': 'quantity_not_in_result', 'quantity': row['kind'],
                            'decimals': [row[k]['decimal'] for k in ('value', 'low', 'high') if k in row]})
