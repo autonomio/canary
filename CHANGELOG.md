@@ -9,6 +9,9 @@
 - Add `sent` to `GET /api/runs/{key}/claim-envelopes`, the rebuild response and the dashboard: what the latest edition sends, when its envelopes were built and by which builder, and each claim sent without one. A sealed 1.4 run serves its sealed envelopes before any edition is stored.
 - Make a 1.4 edition only when its bytes change. A rebuild after a reworded decision reason, or by a new builder that sends the same envelopes, records a check through the latest decision in `built.checked_through` instead.
 - Serve each claim's envelope decision from the review history with its current reason, who decided and when, in the API and under **Person's decision** in the dashboard, noting that the stored set holds the wording as of its edition.
+- Send every envelope that can be mapped: one that cannot is listed with its reason in `not_sent` or `unmapped`, and the others still go.
+- Hold the bundle lock while sealing builds the envelopes, and keep an edition 1 a decision stored first.
+- Add `protocol`, `edition` and `envelopes` to each listed contribution edition, and refuse an import whose 1.4 editions do not follow one another.
 - Keep a retained run's `claim-envelopes.json` in its archive, so an imported copy reads its sealed envelopes and can be corrected.
 - Add 409 `envelopes_not_mapped` to the rebuild: envelopes that cannot be mapped onto the contribution make no edition.
 

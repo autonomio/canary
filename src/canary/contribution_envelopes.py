@@ -103,6 +103,41 @@ def prepare(contribution: dict, envelopes: dict) -> tuple[dict, dict]:
     return prepared, reports
 
 
+def prepare_each(contribution: dict, envelopes: dict) -> tuple[dict, dict, dict[str, str]]:
+    """Join an edition claim by claim: a claim whose envelope cannot be mapped goes without it, so one bad claim never
+    drops the others. Returns the joined edition, the worth reports and the reason for each envelope left out, by the
+    Canary claim ID. Raises ValueError when no envelope can be mapped or the remaining ones still cannot."""
+    prepared, reports, errors = _map(contribution, envelopes)
+    if not errors:
+        return prepared, reports, {}
+    rows = envelopes['claims']
+    failed: dict[str, str] = {}
+    for claim_id in dict.fromkeys(row['claim_id'] for row in rows if row['envelope'] is not None):
+        _, _, own = _map(contribution, dict(envelopes, claims=[row for row in rows if row['claim_id'] == claim_id]))
+        if own:
+            failed[claim_id] = ' '.join(own)
+    kept = [dict(row, envelope=None) if row['claim_id'] in failed else row for row in rows]
+    if not failed or not any(row['envelope'] is not None for row in kept):
+        raise ValueError(' '.join(errors))
+    named: set[str] = set()
+    for row in kept:
+        if row['envelope'] is not None:
+            named |= set(row['envelope'].get('design', {}).get('study_ids', []))
+            named |= {a['study_id'] for a in row['envelope'].get('assessments', []) if 'study_id' in a}
+    records = {s.get('id'): s for s in envelopes['studies'] if isinstance(s, dict)}
+    pending = list(named)
+    while pending:
+        for link in (records.get(pending.pop()) or {}).get('sharing') or []:
+            if isinstance(link, dict) and link.get('study_id') not in named:
+                named.add(link.get('study_id'))
+                pending.append(link.get('study_id'))
+    studies = [s for s in envelopes['studies'] if isinstance(s, dict) and s.get('id') in named]
+    prepared, reports, errors = _map(contribution, dict(envelopes, claims=kept, studies=studies))
+    if errors:
+        raise ValueError(' '.join(errors))
+    return prepared, reports, failed
+
+
 def _map(contribution: dict, envelopes: dict) -> tuple[dict, dict, list[str]]:
     errors = []
     names = contribution['method_metadata']['id_map']

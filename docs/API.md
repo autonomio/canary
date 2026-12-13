@@ -428,6 +428,15 @@ sends the missing envelopes as a later edition. The claim envelope response adds
 edition with its number, or null when that edition is sent under an older protocol; the dashboard shows it beside the
 envelopes.
 
+An envelope that cannot be mapped onto the contribution goes without it and the others are sent: a claim the
+contribution has is listed in `method_metadata.claim_envelopes.not_sent`, a Canary claim it lacks in `unmapped`, each
+with the reason, and the limitations say so. Only when no envelope can be mapped is the edition sent without any.
+Sealing holds the bundle lock while the envelopes are built, and a run whose edition 1 a decision stored first keeps
+that edition. The contribution editions list gives each edition's `protocol`, and under 1.4 its `edition` record and
+`envelopes` status. An import whose 1.4 editions do not each name their own number and the canonical-JSON digest of
+the edition before them is refused. When the builder's fingerprint cannot be read, a correction still makes its
+edition; its envelopes travel in the bytes and are not stored as a set.
+
 ## Measurement
 
 A measurement is a person's check of the numbers in a finished run's claims against the source papers, scored beside

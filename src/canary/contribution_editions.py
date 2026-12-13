@@ -33,6 +33,24 @@ def sealed_bytes(workspace: Path) -> bytes:
     return export_parts.file_bytes(bundle_connectors.compact(bundle_connectors.resolvent(workspace)))
 
 
+def unlinked(editions: list[Record]) -> list[str]:
+    """Why the protocol 1.4 editions among `editions`, all of a run's editions oldest first, do not follow one another:
+    each must give its own number and the canonical-JSON digest of the edition before it, and edition 1 none."""
+    problems = []
+    for index, row in enumerate(editions):
+        try:
+            document = json.loads(row['body'])
+        except (TypeError, ValueError):
+            problems.append(f"Contribution edition {row['number']} cannot be read")
+            continue
+        if not sealed_envelopes.protocol(document):
+            continue
+        expected = None if index == 0 else sealed_envelopes.digest(json.loads(editions[index - 1]['body']))
+        if document.get('edition') != {'number': row['number'], 'replaces_sha256': expected}:
+            problems.append(f"Contribution edition {row['number']} does not name its number and the edition it follows")
+    return problems
+
+
 def _sha(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
@@ -493,7 +511,11 @@ def _next(workspace: Path, db: sqlite3.Connection, chosen: list[Record], head: s
     listed = _expanded(latest['body'])['method_metadata']['contribution_edition']['corrections'] \
         if latest['number'] > 1 else []
     number = latest['number'] + 1
-    made_by = builder()
+    try:
+        made_by = builder()
+    except OSError as error:
+        made_by = {'kind': 'software', 'name': 'canary', 'version': None, 'builder_sha256': None,
+                   'error': sealed_envelopes.failure(error)}
     built: list[Record] = []
 
     def envelopes(row: Record) -> Record:
@@ -513,7 +535,7 @@ def _next(workspace: Path, db: sqlite3.Connection, chosen: list[Record], head: s
                     every_claim=every_claim)
     db.execute(f'INSERT INTO {TABLE} VALUES (?, ?, ?, ?)', (number, head, _sha(body), body))
     status = sealed_envelopes.status(_expanded(body)) or {}
-    if built and found is None and status.get('built'):
+    if built and found is None and status.get('built') and isinstance(made_by.get('builder_sha256'), str):
         value = dict(built[0], edition={'number': number, 'sha256': _sha(body)}, last_entry=head)
         keep_envelopes(db, number, head, made_by, envelope_bytes(value))
     return {'number': number, 'last_entry': head, 'sha256': _sha(body), 'body': body, 'envelopes': status or None}
@@ -611,7 +633,8 @@ def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
 
 
 def summary(edition: Record) -> Record:
-    """An edition without its bytes."""
+    """An edition without its bytes. Under protocol 1.4 it also gives the edition record Resolvent checks, with the
+    canonical-JSON digest of the edition it replaces, and what it sends of the claim envelopes."""
     from . import bundle_connectors
     found = {k: edition[k] for k in ('number', 'last_entry', 'sha256')}
     if 'sealed_sha256' in edition:
@@ -625,6 +648,11 @@ def summary(edition: Record) -> Record:
         found.update(previous_sha256=metadata['previous_sha256'], corrections=metadata['corrections'])
         if 'provenance' in metadata:
             found['provenance'] = metadata['provenance']
+    document = _expanded(edition['body'])
+    found['protocol'] = document.get('schema_version')
+    if sealed_envelopes.protocol(document):
+        found['edition'] = document.get('edition')
+        found['envelopes'] = sealed_envelopes.status(document)
     return found
 
 
@@ -718,4 +746,5 @@ def annotate(answer: Record, workspace: Path, *, store: Path | None = None, rows
                                'synthesis_id': synthesis.get('id'), 'study_result_id': result,
                                'edition': latest['number']})
     answer['contribution_edition'] = {k: latest[k] for k in ('number', 'sha256', 'previous_sha256', 'last_entry')}
+    answer['contribution_edition'].update({k: latest[k] for k in ('protocol', 'edition') if k in latest})
     return answer

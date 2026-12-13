@@ -430,7 +430,7 @@ def test_a_mapping_failure_naming_a_local_path_is_sent_as_its_type(tmp_path, mon
 
     def unmapped(*args, **kwargs):
         raise KeyError(f'{workspace}/study.json')
-    monkeypatch.setattr(contribution_envelopes, 'prepare', unmapped)
+    monkeypatch.setattr(contribution_envelopes, 'prepare_each', unmapped)
     correct(workspace)
     status = latest_sent(workspace)['method_metadata']['claim_envelopes']
     assert status['built'] is False and str(workspace) not in json.dumps(status)
@@ -446,3 +446,115 @@ def test_a_check_by_new_code_names_the_code_that_built_the_stored_set(tmp_path, 
     *_, served = review_history.envelope_snapshot(workspace)
     assert served['built']['builder_sha256'] == 'e' * 64 and served['built']['older_builder'] is False
     assert served['built']['set_builder_sha256'] == before['builder_sha256']
+
+
+def test_one_envelope_that_cannot_be_mapped_leaves_the_others_sent(tmp_path):
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    finish(workspace)
+    sealed_envelopes.attach(workspace)
+    path = workspace / sealed_envelopes.NAME
+    found = json.loads(path.read_text())
+    found['claims'].append(dict(found['claims'][0], claim_id='C-UNKNOWN'))
+    path.write_text(json.dumps(found))
+    research_bundle.seal(workspace)
+    sent = bundle_connectors.resolvent(workspace)
+    status = sent['method_metadata']['claim_envelopes']
+    assert status['built'] is True and status['with_envelope'] == 1 and 'not_sent' not in status
+    assert [row['canary_claim_id'] for row in status['unmapped']] == ['C-UNKNOWN']
+    assert 'C-UNKNOWN' in status['unmapped'][0]['reason']
+    assert sealed_envelopes.NOT_MAPPED in sent['result']['limitations']
+    assert sealed_envelopes.NOT_MAPPED not in sealed_envelopes.bare(sent)['result']['limitations']
+
+
+def test_sealing_holds_the_bundle_lock_while_the_envelopes_are_built(tmp_path, monkeypatch):
+    import fcntl
+    import os
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    finish(workspace)
+    original = claim_envelopes.read
+    held = []
+
+    def probe(*args, **kwargs):
+        fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.append(False)
+        except BlockingIOError:
+            held.append(True)
+        finally:
+            os.close(fd)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(claim_envelopes, 'read', probe)
+    sealed_envelopes.attach(workspace)
+    assert held == [True]
+
+
+def test_a_run_whose_edition_1_was_stored_before_attaching_keeps_it(tmp_path):
+    from canary import review_history
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    finish(workspace)
+    correct(workspace)
+    first = stored(workspace)[0]['body']
+    sealed_envelopes.attach(workspace)
+    assert not (workspace / sealed_envelopes.NAME).exists()
+    assert contribution_editions_sealed(workspace) == first
+    assert review_history.contribution_rows(workspace)[0]['body'] == first
+
+
+def contribution_editions_sealed(workspace):
+    from canary import contribution_editions
+    return contribution_editions.sealed_bytes(workspace)
+
+
+def test_the_editions_list_gives_each_1_4_editions_record_and_envelopes(tmp_path):
+    from canary import contribution_editions, review_history
+    workspace = sealed_run(tmp_path / 'run')
+    correct(workspace)
+    one, two = (contribution_editions.summary(row) for row in review_history.contribution_rows(workspace))
+    assert one['protocol'] == two['protocol'] == '1.4'
+    assert one['edition'] == {'number': 1, 'replaces_sha256': None}
+    assert two['edition']['replaces_sha256'] == sealed_envelopes.digest(
+        json.loads(review_history.contribution_rows(workspace)[0]['body']))
+    assert two['envelopes']['built_at'] == 'correction'
+
+
+def test_a_fingerprint_that_cannot_be_read_does_not_refuse_a_decision(tmp_path, monkeypatch):
+    from canary import contribution_editions
+    workspace = sealed_run(tmp_path / 'run')
+
+    def unreadable():
+        raise PermissionError('package file unreadable')
+    monkeypatch.setattr(contribution_editions, 'builder', unreadable)
+    correct(workspace)
+    assert latest_sent(workspace)['edition']['number'] == 2
+
+
+def test_an_import_whose_1_4_editions_do_not_follow_one_another_is_refused(tmp_path):
+    import sqlite3
+
+    import pytest
+
+    from canary import contribution_editions, review_history
+    workspace, store = sealed_run(tmp_path / 'run'), tmp_path / 'service'
+    correct(workspace)
+    rows = review_history.contribution_rows(workspace)
+    assert contribution_editions.unlinked(rows) == []
+    for field, value in (('number', 3), ('replaces_sha256', 'f' * 64)):
+        document = json.loads(rows[1]['body'])
+        document['edition'][field] = value
+        assert contribution_editions.unlinked([rows[0], dict(rows[1], body=json.dumps(document).encode())])
+    document = json.loads(rows[0]['body'])
+    document['edition']['replaces_sha256'] = 'f' * 64
+    assert contribution_editions.unlinked([dict(rows[0], body=json.dumps(document).encode())])
+    document = json.loads(rows[1]['body'])
+    document['edition']['replaces_sha256'] = 'f' * 64
+    body = json.dumps(document).encode()
+    with sqlite3.connect(workspace / review_history.NAME) as db:
+        db.execute(f'UPDATE {contribution_editions.TABLE} SET body = ?, sha256 = ? WHERE number = 2',
+                   (body, contribution_editions._sha(body)))
+        db.execute('DELETE FROM envelope_sets WHERE number = 2')
+    with pytest.raises(review_history.ReviewStorageError, match='edition 2 does not name'):
+        review_history.import_history(workspace, store)

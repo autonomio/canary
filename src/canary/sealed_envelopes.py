@@ -17,6 +17,8 @@ RESOLVENT_REVISION = '2a43775b0f15a422c87ed86a6f32cdc79d2ed845'
 NOT_BUILT = ('Canary could not build claim envelopes for this contribution edition, so the claims listed in '
              'method_metadata.claim_envelopes.not_sent go without them, each with the reason. Rebuilding the envelopes '
              'adds them as a later edition.')
+NOT_MAPPED = ('Canary could not map the envelopes of the claims listed in method_metadata.claim_envelopes.not_sent '
+              'and unmapped onto this contribution, so they go without them, each with the reason.')
 
 
 def digest(value: Any) -> str:
@@ -54,22 +56,38 @@ def failure(error: BaseException) -> str:
     """How a builder failure is sent: its type and message, or its type alone when the message names a local path or
     account, which a contribution must not carry. The whole message goes to the service log."""
     from . import contribution_privacy
-    text = f'{type(error).__name__}: {str(error)[:600]}'
+    return sendable(f'{type(error).__name__}: {str(error)[:600]}', type(error).__name__)
+
+
+def sendable(text: str, kind: str) -> str:
+    """`text` as a contribution may carry it: unchanged, or `kind` alone when it names a local path or account, with
+    the whole text in the service log."""
+    from . import contribution_privacy
     try:
         contribution_privacy.check({'reason': text})
     except ValueError:
-        logging.getLogger(__name__).warning('Claim envelope builder failed: %s', text)
-        return f'{type(error).__name__} (its message names a local path or account and is kept in the service log)'
+        logging.getLogger(__name__).warning('Claim envelope text kept out of the contribution: %s', text)
+        return f'{kind} (its message names a local path or account and is kept in the service log)'
     return text
 
 
 def attach(workspace: Path) -> None:
     """Write the envelope set beside a run sealed as finished and seal the run again, so the bundle's inventory pins
-    the set's bytes and marks edition 1 as a protocol 1.4 contribution."""
+    the set's bytes and marks edition 1 as a protocol 1.4 contribution. The bundle lock is held throughout, so no
+    decision can store edition 1 from the bytes sealed before the set."""
+    from . import review_history
+    workspace = Path(workspace).resolve()
+    with review_history.locked(workspace):
+        _attach(workspace)
+
+
+def _attach(workspace: Path) -> None:
+    """Build, write and seal the envelope set of a finished run while its bundle lock is held."""
     from . import compact_bundle, contribution_editions
     from . import research_bundle as bundle_store
-    workspace = Path(workspace).resolve()
     if compact_bundle.exists(workspace) or bundle_store.read(workspace)['state'] != 'finished':
+        return
+    if _has_editions(workspace):
         return
     found = build(workspace)
     try:
@@ -81,7 +99,26 @@ def attach(workspace: Path) -> None:
     temporary = workspace / (NAME + '.tmp')
     temporary.write_text(json.dumps(found, ensure_ascii=False, sort_keys=True) + '\n', encoding='utf-8')
     os.replace(temporary, workspace / NAME)
-    bundle_store.seal(workspace)
+    bundle_store._seal(workspace, 'finished')
+
+
+def _has_editions(workspace: Path) -> bool:
+    """Whether a decision already stored edition 1 in the run's own decision file, which then stays as stored. An
+    unreadable file counts as stored, so edition 1 is never sealed twice."""
+    import sqlite3
+
+    from . import contribution_editions, review_history
+    path = workspace / review_history.NAME
+    if not path.is_file():
+        return False
+    try:
+        db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+        try:
+            return bool(contribution_editions.stored(db, [1]))
+        finally:
+            db.close()
+    except (sqlite3.Error, ValueError):
+        return True
 
 
 def contribution(result: Record, sealed: Record) -> Record:
@@ -104,7 +141,8 @@ def bare(document: Record) -> Record:
         if claim['id'] in graded:
             claim['uncertainty'] = graded[claim['id']]
     document.pop('studies', None)
-    document['result']['limitations'] = [line for line in document['result']['limitations'] if line != NOT_BUILT]
+    document['result']['limitations'] = [line for line in document['result']['limitations']
+                                         if line not in (NOT_BUILT, NOT_MAPPED)]
     return document
 
 
@@ -117,12 +155,13 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
     document = bare(document)
     ungraded = {claim['id']: claim['uncertainty'] for claim in document['claims']}
     reason = (found.get('failure') or {}).get('error')
+    failed: dict[str, str] = {}
     if reason is not None:
         reason = 'The envelope builder failed: ' + reason
     else:
         from . import contribution_envelopes
         try:
-            document, _ = contribution_envelopes.prepare(document, found)
+            document, _, failed = contribution_envelopes.prepare_each(document, found)
         except (ValueError, KeyError, TypeError) as error:
             reason = 'The envelopes could not be mapped onto this contribution: ' + failure(error)
     graded = {}
@@ -155,6 +194,19 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
               'claims': len(claims), 'with_envelope': sum('envelope' in claim for claim in claims)}
     if graded:
         status['graded'] = graded
+    if reason is None and failed:
+        local = document['method_metadata']['id_map']['claims']
+        texts = {key: 'The envelope could not be mapped onto this contribution: '
+                 + sendable(text[:600], 'A mapping error') for key, text in failed.items()}
+        status['not_sent'] = [{'claim_id': local[key], 'reason': text} for key, text in texts.items()
+                              if local.get(key) in {claim['id'] for claim in claims}]
+        status['unmapped'] = [{'canary_claim_id': key, 'reason': text} for key, text in texts.items()
+                              if local.get(key) not in {claim['id'] for claim in claims}]
+        if not status['unmapped']:
+            status.pop('unmapped')
+        if not status['not_sent']:
+            status.pop('not_sent')
+        document['result']['limitations'] = [*document['result']['limitations'], NOT_MAPPED]
     if reason is not None:
         status['reason'] = reason
         status['not_sent'] = [{'claim_id': claim['id'], 'reason': reason} for claim in claims if 'envelope' not in claim]
@@ -253,8 +305,10 @@ def sealed(workspace: Path) -> Record | None:
     workspace = Path(workspace).resolve()
     if compact_bundle.exists(workspace):
         expanded = compact_bundle.read(workspace, expanded=True)
-        inventory = json.loads(next(a['content'] for a in expanded['result']['artifacts']
-                                    if a['name'] == 'canary-bundle.json'))['artifacts']
+        kept = next((a['content'] for a in expanded['result']['artifacts'] if a['name'] == 'canary-bundle.json'), None)
+        if kept is None:
+            return None
+        inventory = json.loads(kept)['artifacts']
     else:
         inventory = bundle_store.read(workspace)['artifacts']
     record = next((a for a in inventory if a['path'] == NAME), None)

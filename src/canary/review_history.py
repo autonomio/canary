@@ -206,6 +206,9 @@ def _merge_editions(stored: sqlite3.Connection, incoming: sqlite3.Connection) ->
         raise ReviewStorageError(str(error)) from error
     if any(mine['sha256'] != other['sha256'] for mine, other in zip(ours, theirs)):
         raise ReviewConflict('The imported and saved contribution editions differ')
+    problems = contribution_editions.unlinked(theirs)
+    if problems:
+        raise ReviewStorageError('; '.join(problems))
     if len(theirs) > len(ours):
         stored.execute(f'CREATE TABLE IF NOT EXISTS {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, '
                        'last_entry TEXT, sha256 TEXT NOT NULL, body BLOB NOT NULL)')
@@ -258,8 +261,11 @@ def _import_history(root: Path, target: Path, bundle_id: str, checksum: str | No
             from . import contribution_editions
             try:
                 contribution_editions.check_sets(incoming)
+                problems = contribution_editions.unlinked(contribution_editions.stored(incoming))
             except contribution_editions.EditionRefused as error:
                 raise ReviewStorageError(str(error)) from error
+            if problems:
+                raise ReviewStorageError('; '.join(problems))
         path.replace(target / NAME)
 
 
@@ -841,11 +847,14 @@ def has_methods(workspace: Path) -> bool:
 def transaction_methods(db: sqlite3.Connection, workspace: Path, store: Path | None) -> Callable[[str], Record | None]:
     """A reader of a retained bundle's saved appendix through the open transaction `db`, for a caller that already holds
     the bundle's decisions: the service's copy, else the bundle's own when the service's has none yet. It takes no lock
-    and opens no second connection to the file being written."""
+    and opens no second connection to the file being written. The bundle's own file must name the same bundle and base
+    as the transaction's."""
     def read(bundle_id: str) -> Record | None:
         result = _methods(db, bundle_id)
         if result is None and store is not None and has_methods(workspace):
+            base = db.execute('SELECT base_sha256 FROM history').fetchone()
             with _connect(workspace / NAME, mode=_read_mode(workspace / NAME)) as source:
+                _header(source, bundle_id, base[0] if base else None)
                 result = _methods(source, bundle_id)
         return result
     return read
