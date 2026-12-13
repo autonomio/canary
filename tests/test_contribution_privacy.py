@@ -219,6 +219,9 @@ def test_source_prose_keeps_account_check(monkeypatch):
 @pytest.mark.parametrize('document', [
     {'sources': [{'excerpt': 'The caption uses /metric/raw. Open /home/operator/private.'}]},
     {'sources': [{'excerpt': 'The caption uses /metric/raw. File: /custom-root/receipt.'}]},
+    {'sources': [{'excerpt': 'File: **/custom-root/receipt**.'}]},
+    {'sources': [{'excerpt': 'Path: "_/custom-root/receipt_".'}]},
+    {'paper_metadata': {'raw_type': 'Directory: ~~"/custom-root/receipt"~~.'}},
     {'study_results': [{'fields': {'units': {'verbatims': [{'text': 'Open file:///private/report.'}]}}}]},
     {'context_passages': [{'text': r'Open C:\work\report.txt.'}]},
     {'paper_metadata': {'attributes': {'locations': [{'raw_type': '~/private/report'}]}}},
