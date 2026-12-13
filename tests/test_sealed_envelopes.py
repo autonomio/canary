@@ -415,3 +415,34 @@ def test_a_builder_change_that_alters_nothing_sent_makes_no_edition(tmp_path, mo
     assert made['rebuild'] == {'outcome': 'unchanged', 'reasons': []}
     assert [row['number'] for row in stored(workspace)] == [1]
     assert made['built']['older_builder'] is False
+
+
+def test_a_failed_rebuild_marks_a_claim_when_any_row_sharing_an_id_changes_or_another_part_differs():
+    prior = graph(study_results=[*graph()['study_results'], {'id': 'R2', 'study_id': 'S2', 'fields': {'value': '1'}}])
+    changed = [*graph()['study_results'], {'id': 'R2', 'study_id': 'S2', 'fields': {'value': '9'}}]
+    assert sealed_envelopes.affected(prior, graph(study_results=changed)) == {'C2', 'C3'}
+    assert sealed_envelopes.affected(graph(), dict(graph(), references=[{'id': 'W1'}])) is None
+
+
+def test_a_mapping_failure_naming_a_local_path_is_sent_as_its_type(tmp_path, monkeypatch):
+    from canary import contribution_editions, contribution_envelopes
+    workspace = sealed_run(tmp_path / 'run')
+
+    def unmapped(*args, **kwargs):
+        raise KeyError(f'{workspace}/study.json')
+    monkeypatch.setattr(contribution_envelopes, 'prepare', unmapped)
+    correct(workspace)
+    status = latest_sent(workspace)['method_metadata']['claim_envelopes']
+    assert status['built'] is False and str(workspace) not in json.dumps(status)
+    assert contribution_editions.body(workspace, 2)
+
+
+def test_a_check_by_new_code_names_the_code_that_built_the_stored_set(tmp_path, monkeypatch):
+    from canary import contribution_editions, review_history
+    workspace = sealed_run(tmp_path / 'run')
+    before = contribution_editions.builder()
+    monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(before, builder_sha256='e' * 64))
+    rebuild(workspace)
+    *_, served = review_history.envelope_snapshot(workspace)
+    assert served['built']['builder_sha256'] == 'e' * 64 and served['built']['older_builder'] is False
+    assert served['built']['set_builder_sha256'] == before['builder_sha256']

@@ -323,7 +323,11 @@ set make no edition and record a check of the edition number, the fingerprint, C
 clears `older_builder`. Under protocol 1.4 the edition's bytes are what is sent, so a rebuild that leaves them unchanged
 also makes no edition, whatever changed in the set: a decision whose reason alone was reworded, or a new builder that
 sends the same envelopes. The check records the last decision it covers in `built.checked_through`, and
-`built.decisions_since` lists only later ones. Each claim's `decision` is read from the review history, with its
+`built.decisions_since` lists only later ones. `built.set_builder_sha256` names the code that built the stored set; when it differs from
+`builder_sha256`, the dashboard says the edition sends the same envelopes and that the set's issues, anchors and
+passages are as that code found them. When the builder fails at a correction, any difference outside the claims,
+study results, studies and syntheses leaves every claim without an envelope, and rows sharing an ID are compared
+together. Each claim's `decision` is read from the review history, with its
 current `reason`, who decided and when; the stored set keeps the wording as of its edition, and when it names other
 entries than the history now does the claim also gives them as `stored_decision`. `decision_text` says so and names
 the edition the stored set belongs to, and the dashboard shows the decision under **Person's decision** with that

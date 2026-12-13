@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,8 @@ def protocol(document: Record) -> bool:
 
 
 def build(workspace: Path, entries: list[Record] | None = None, last_entry: str | None = None, *,
-          store: Path | None = None, editions: list[Record] | None = None, retained=None) -> Record:
+          store: Path | None = None, editions: list[Record] | None = None,
+          retained: Callable[[str], Record | None] | None = None) -> Record:
     """A run's envelope set built from its finished bundle, the decisions in `entries` and the edition rows in
     `editions`, or the failure that stopped it. A failure is returned, never raised: neither sealing nor recording a
     decision may depend on the envelope builder. Inside a decision transaction, `retained` reads a retained bundle's
@@ -122,7 +124,7 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
         try:
             document, _ = contribution_envelopes.prepare(document, found)
         except (ValueError, KeyError, TypeError) as error:
-            reason = 'The envelopes could not be mapped onto this contribution: ' + str(error)[:600]
+            reason = 'The envelopes could not be mapped onto this contribution: ' + failure(error)
     graded = {}
     if reason is None:
         graded = {claim['id']: ungraded[claim['id']] for claim in document['claims']
@@ -165,25 +167,35 @@ def affected(prior: Record, research: Record) -> set[str] | None:
     """The Canary IDs of the claims whose envelope may read a record that differs between the research payloads `prior`
     and `research`: the claim itself, its study results, those of the syntheses that name it, their studies and every
     study linked to those by a shared overlap, followed in both payloads. None when a difference can reach every claim:
-    the protocol outcomes, or the shared outcome names and follow-up times read across all results."""
+    the protocol outcomes, the shared outcome names and follow-up times read across all results, or any other part of
+    the payload. Rows sharing an ID are compared together, so a change to any of them marks that ID."""
     from .claim_envelopes import _shared_outcomes
+    followed = ('claims', 'study_results', 'studies', 'syntheses')
 
     def rows(graph: Record, name: str) -> list[Record]:
+        """The dictionary rows of list `name` in `graph`."""
         found = graph.get(name)
         return [row for row in found if isinstance(row, dict)] if isinstance(found, list) else []
 
     def ids(values: Any) -> set[str]:
+        """The string IDs in `values` when it is a list."""
         return {value for value in values if isinstance(value, str)} if isinstance(values, list) else set()
+
+    def grouped(graph: Record, name: str) -> dict[Any, list[str]]:
+        """The rows of list `name` by ID, each as canonical JSON, in order."""
+        found: dict[Any, list[str]] = {}
+        for row in rows(graph, name):
+            found.setdefault(row.get('id'), []).append(json.dumps(row, sort_keys=True, default=str))
+        return found
     try:
-        if prior.get('protocol_outcomes') != research.get('protocol_outcomes'):
+        if any(prior.get(key) != research.get(key) for key in prior.keys() | research.keys() if key not in followed):
             return None
         if (_shared_outcomes(rows(prior, 'protocol_outcomes'), rows(prior, 'study_results'))
                 != _shared_outcomes(rows(research, 'protocol_outcomes'), rows(research, 'study_results'))):
             return None
         changed = {}
         for name in ('claims', 'study_results', 'studies', 'syntheses'):
-            old = {row.get('id'): row for row in rows(prior, name)}
-            new = {row.get('id'): row for row in rows(research, name)}
+            old, new = grouped(prior, name), grouped(research, name)
             changed[name] = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
         results = [row for graph in (prior, research) for row in rows(graph, 'study_results')]
         study_of: dict[str, set[str]] = {}

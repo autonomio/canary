@@ -425,6 +425,7 @@ def _stored_envelopes(db: sqlite3.Connection, entries: list[Record], latest: int
     built_by, since = _built(db, found)
     current = contribution_editions.builder()['builder_sha256']
     return dict(found, built={'builder_sha256': built_by, 'current_builder_sha256': current,
+                              'set_builder_sha256': found['builder']['builder_sha256'],
                               'older_builder': built_by != current, 'decisions_since': _envelope_subjects(entries, since),
                               'checked_through': since, 'latest_edition': latest})
 
@@ -440,7 +441,8 @@ def _sealed_envelopes(root: Path, entries: list[Record]) -> Record | None:
     built_by = found['builder']['builder_sha256']
     current = contribution_editions.builder()['builder_sha256']
     found = dict(found, sha256=contribution_editions._sha(found['body']),
-                 built={'builder_sha256': built_by, 'current_builder_sha256': current, 'older_builder': built_by != current,
+                 built={'builder_sha256': built_by, 'current_builder_sha256': current, 'set_builder_sha256': built_by,
+                        'older_builder': built_by != current,
                         'decisions_since': _envelope_subjects(entries, None), 'checked_through': None,
                         'latest_edition': 1})
     return served_envelopes(found, sealed, entries=entries)
@@ -581,7 +583,9 @@ def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry:
                        if k not in ('edition', 'last_entry'))
             if same or (sent is not None and sent['carried']):
                 contribution_editions.checked(db, latest['number'], head, made_by)
-                return dict(served_envelopes(dict(held, built=dict(fresh, latest_edition=latest['number'])), latest['body'],
+                return dict(served_envelopes(dict(held, built=dict(fresh, latest_edition=latest['number'],
+                                                                   set_builder_sha256=held['builder']['builder_sha256'])),
+                                             latest['body'],
                                              entries=entries),
                             rebuild={'outcome': 'unchanged', 'reasons': []})
             if built_by != made_by['builder_sha256']:
@@ -597,7 +601,8 @@ def keep_envelopes(workspace: str | Path, found: Record, *, expected_last_entry:
         value = dict(found, edition={'number': target['number'], 'sha256': target['sha256']}, last_entry=head)
         body = contribution_editions.envelope_bytes(value)
         sha = contribution_editions.keep_envelopes(db, target['number'], head, made_by, body)
-        return dict(served_envelopes({'body': body, 'sha256': sha, 'built': dict(fresh, latest_edition=target['number'])},
+        return dict(served_envelopes({'body': body, 'sha256': sha, 'built': dict(fresh, latest_edition=target['number'],
+                                                                                  set_builder_sha256=made_by['builder_sha256'])},
                                      target['body'], entries=entries),
                     rebuild={'outcome': 'new_edition' if reasons else 'stored', 'reasons': reasons})
 
