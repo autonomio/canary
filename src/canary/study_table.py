@@ -25,6 +25,7 @@ ANALYSIS_POPULATIONS = ('intention_to_treat', 'per_protocol', 'as_treated', 'oth
 STATED_POPULATIONS = tuple(p for p in ANALYSIS_POPULATIONS if p != 'not_reported')
 STATE_WORDS = {'not_measured': 'not measured', 'measured_not_reported': 'measured but not reported', 'unclear': 'unclear'}
 PRECISION_PARTS = ('level', 'low', 'high', 'number', 'text')
+QUANTITY_PARTS = ('value', 'low', 'high')
 
 
 def _rows(value):
@@ -291,8 +292,16 @@ def _values(result):
         yield 'precision', precision
     for group in _rows(recorded.get('groups')):
         yield 'group ' + str(group.get('group_id')) + ' value', group.get('value')
+        if 'events' in group:
+            yield 'group ' + str(group.get('group_id')) + ' events', group.get('events')
         yield 'group ' + str(group.get('group_id')) + ' standard deviation', group.get('standard_deviation')
         yield 'group ' + str(group.get('group_id')) + ' denominator', group.get('denominator')
+    timing = recorded.get('timing')
+    if isinstance(timing, dict):
+        yield 'timing value', timing.get('value')
+    for index, quantity in enumerate(_rows(recorded.get('quantities'))):
+        for part in QUANTITY_PARTS:
+            yield f'quantity {index + 1} {quantity.get("kind")} {part}', quantity.get(part)
 
 
 def _result_fields(result):
@@ -310,6 +319,34 @@ def _result_fields(result):
             yield name, value
         for item in _rows(calculation.get('inputs')):
             yield name + ' input ' + str(item.get('name')), item
+
+
+def number_of(field):
+    """A value's text as an exact number, reading thousands separators, or None when it is no plain number."""
+    from fractions import Fraction
+    text = field.get('text') if isinstance(field, dict) and not field_state(field) else None
+    if not isinstance(text, str) or not re.fullmatch(r'-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?', text.strip()):
+        return None
+    return Fraction(text.strip().replace(',', ''))
+
+
+def _count_issues(owner, recorded):
+    """A group's events and total, a range's ends and a sample size that cannot be as recorded."""
+    for group in _rows(recorded.get('groups')):
+        events, total = number_of(group.get('events')), number_of(group.get('denominator'))
+        place = {**owner, 'group_id': group.get('group_id')}
+        if events is not None and (events < 0 or events.denominator != 1):
+            yield {'kind': 'events_not_a_count', **place, 'events': group['events'].get('text')}
+        if events is not None and total is not None and events > total:
+            yield {'kind': 'events_exceed_total', **place, 'events': group['events'].get('text'),
+                   'total': group['denominator'].get('text')}
+    for index, quantity in enumerate(_rows(recorded.get('quantities'))):
+        place = {**owner, 'quantity': index + 1, 'quantity_kind': quantity.get('kind')}
+        low, high, value = (number_of(quantity.get(part)) for part in ('low', 'high', 'value'))
+        if low is not None and high is not None and low > high:
+            yield {'kind': 'quantity_range_reversed', **place}
+        if quantity.get('kind') == 'sample_size' and value is not None and (value < 0 or value.denominator != 1):
+            yield {'kind': 'sample_size_not_a_count', **place, 'value': quantity['value'].get('text')}
 
 
 def calculation_check(value):
@@ -438,6 +475,7 @@ def result_issues(results, studies, *, versions, passages):
                                     'undeclared_result_reference'))
         if isinstance(recorded, dict):
             found.extend(_availability_issues(owner, result, recorded, passages))
+            found.extend(_count_issues(owner, recorded))
         precision = recorded.get('precision') if isinstance(recorded, dict) else None
         if typed_precision(precision) and precision.get('kind') == 'other' and not _part_text(precision.get('text')):
             found.append({'kind': 'other_precision_without_text', **owner})
@@ -523,8 +561,14 @@ def export_result(result, owners=None, references=None):
                                    if isinstance(availability, dict) else None,
                                    groups=[dict(g, value=bound(g.get('value')), denominator=bound(g.get('denominator')),
                                                 **({'standard_deviation': bound(g.get('standard_deviation'))}
-                                                   if 'standard_deviation' in g else {}))
+                                                   if 'standard_deviation' in g else {}),
+                                                **({'events': bound(g.get('events'))} if 'events' in g else {}))
                                            for g in _rows(recorded.get('groups'))],
+                                   **({'timing': dict(recorded['timing'], value=bound(recorded['timing'].get('value')))
+                                       if isinstance(recorded.get('timing'), dict) else None} if 'timing' in recorded else {}),
+                                   **({'quantities': [dict(q, **{part: bound(q.get(part)) for part in QUANTITY_PARTS})
+                                                      for q in _rows(recorded.get('quantities'))]}
+                                      if 'quantities' in recorded else {}),
                                    larger_value_favours=dict(favours, paragraph_ids=list(favours.get('passage_ids', [])))
                                    if isinstance(favours, dict) else None)}
 

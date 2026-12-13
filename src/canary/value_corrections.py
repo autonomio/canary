@@ -14,10 +14,14 @@ _INDEX = r'[0-9]+'
 _VALUES = {
     'result': [r'outcome_result/(qualitative|time_point|effect_measure|estimate)',
                r'outcome_result/precision(/(level|low|high|number|text))?',
-               rf'outcome_result/groups/{_INDEX}/(value|standard_deviation|denominator)', r'fields/[^/]+'],
+               rf'outcome_result/groups/{_INDEX}/(value|events|standard_deviation|denominator)',
+               r'outcome_result/timing/value', rf'outcome_result/quantities/{_INDEX}/(value|low|high)', r'fields/[^/]+'],
     'study': [r'characteristics/[^/]+', rf'groups/{_INDEX}/(description|sample_size)', rf'planned_variables/{_INDEX}/value']}
 _COUNTS = {'study': [r'subject_count', rf'shared_with/{_INDEX}/outcomes/{_INDEX}/(shared|size|other_size)']}
 _REGISTRATIONS = {'study': [rf'registrations/{_INDEX}/(registry|registry_name|number)']}
+_LABELS = {'result': [r'outcome_result/outcome_kind', rf'outcome_result/groups/{_INDEX}/role',
+                      r'outcome_result/timing/(unit|from|from_other)',
+                      rf'outcome_result/quantities/{_INDEX}/(kind|subject|statistic|unit|analysis_population)']}
 _SKIPPED = ('document_versions', 'calculation_check', 'number_fits', 'identifiers')
 _POINTERS = ('claims', 'study_results', 'withheld_claims', 'withheld_evidence', 'withheld_study_results', 'claim_revisions',
              'independent_audit', 'verification', 'history_manifest', 'audit_basis')
@@ -91,7 +95,7 @@ def _session(node):
 
 
 def _kind(record: str, path: str) -> str | None:
-    for kind, table in (('value', _VALUES), ('count', _COUNTS), ('registration', _REGISTRATIONS)):
+    for kind, table in (('value', _VALUES), ('count', _COUNTS), ('registration', _REGISTRATIONS), ('label', _LABELS)):
         if any(re.fullmatch(pattern, path) for pattern in table.get(record, [])):
             return kind
     if record == 'study' and re.fullmatch(rf'shared_with/{_INDEX}/shares', path):
@@ -101,6 +105,17 @@ def _kind(record: str, path: str) -> str | None:
     if record == 'result' and path == 'outcome_result/precision/kind':
         return 'precision_kind'
     return None
+
+
+def _label_schema(path: str) -> dict:
+    """The shape the extraction gives a classifying field of a result, such as a group's role or a quantity's unit."""
+    from .coverage_protocol import investigation_schema
+    node = investigation_schema()['properties']['study_results']['items']['properties']['outcome_result']['anyOf'][0]
+    for part in path.split('/')[1:]:
+        if 'anyOf' in node:
+            node = node['anyOf'][0]
+        node = node['items'] if node.get('type') == 'array' else node['properties'][part] if not part.isdigit() else node
+    return node
 
 
 def _field_schema(record: str, kind: str, path: str) -> dict:
@@ -116,6 +131,8 @@ def _field_schema(record: str, kind: str, path: str) -> dict:
         return enum(*ANALYSIS_POPULATIONS)
     if kind == 'precision_kind':
         return enum(*PRECISION_KINDS)
+    if kind == 'label':
+        return _label_schema(path)
     if kind == 'registration':
         return {'registry': enum(*REGISTRIES), 'registry_name': {'type': ['string', 'null']},
                 'number': {'type': 'string', 'pattern': r'\S'}}[path.rsplit('/', 1)[1]]
@@ -314,6 +331,8 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
         raise ValueError('The corrected value cites passages the run does not hold: ' + ', '.join(missing))
     if kind in ('population', 'shares') and not decision.get('evidence'):
         raise ValueError('A correction to shared studies must cite a passage the run holds')
+    if kind == 'label' and not decision.get('evidence'):
+        raise ValueError('A correction to how a result is classified must cite a passage the run holds')
     unheld = [str(pid) for pid in decision.get('evidence') or [] if not isinstance(pid, str) or pid not in known]
     if unheld:
         raise ValueError('A value correction\'s evidence names passages the run holds; it does not hold: ' + ', '.join(unheld))

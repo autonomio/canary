@@ -410,7 +410,8 @@ def test_calculated_values_are_re_run_and_mismatches_listed():
                                 protocol_agreement={'time_point': 'same', 'effect_measure': 'same', 'explanation': ''},
                                 precision=precision('standard_error', number={'text': '0.1', 'passage_ids': ['R1-p1'],
                                                                              'origin': 'reported', 'calculation': None}),
-                                larger_value_favours=None, estimate_basis='not_reported')))
+                                larger_value_favours=None, estimate_basis='not_reported', outcome_kind=None,
+                                timing=None, quantities=[])))
         assert result_kinds([record]) == kinds_found
 
 
@@ -606,7 +607,7 @@ def test_each_group_records_its_standard_deviation_and_a_calculated_one_is_re_ru
     from canary import coverage_protocol
     group = coverage_protocol.investigation_schema()['properties']['study_results']['items']['properties']['outcome_result'][
         'anyOf'][0]['properties']['groups']['items']
-    assert group['required'] == ['group_id', 'value', 'standard_deviation', 'denominator']
+    assert group['required'] == ['group_id', 'role', 'value', 'events', 'standard_deviation', 'denominator']
     prompt = coverage_protocol.research_prompt('Q', 'tools')
     assert "each group's value, standard deviation and denominator" in prompt
     assert 'within_participants for paired, crossover or repeated measurements on the same participants' in prompt
