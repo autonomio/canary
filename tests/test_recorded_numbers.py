@@ -100,6 +100,11 @@ def test_a_quantity_range_runs_low_to_high_and_a_sample_size_is_a_whole_number()
     assert issues(reversed_range) == [('quantity_range_reversed', 1)]
     fractional = recorded(quantities=[quantity('sample_size', value=value('40.5', 'R1-p1'), unit='participants')])
     assert issues(fractional) == [('sample_size_not_a_count', 1)]
+    ranged = recorded(quantities=[quantity('sample_size', low=value('60', 'R1-p1'), high=value('70', 'R1-p1'))])
+    assert issues(ranged) == [('sample_size_range', 1)]
+    timing = {'value': value('6', 'R1-p1'), 'unit': 'week', 'from': 'other', 'from_other': None}
+    assert issues(recorded(timing=timing)) == [('timing_start_unnamed', None)]
+    assert issues(recorded(timing=dict(timing, from_other='first dose'))) == []
 
 
 def test_the_new_values_cite_their_passages_like_every_other_value():
@@ -267,3 +272,24 @@ def test_prisma_reads_groups_without_a_recorded_kind_or_events_as_values():
                                                              'effect_measure': {'text': 'Median difference', 'passage_ids': []}}}]}}
     status, [passage] = prisma_records.studies_and_results(view)['19:1']
     assert 'G1 value 3.2, n 40' in passage['text'] and status == 'complete'
+
+
+def test_a_correction_adds_only_a_field_the_protocol_now_records():
+    from test_value_corrections import HELD, correction, payload
+    unchanged = [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]
+    for subject in ('value:study:S1/characteristics/bogus_name', 'value:result:SR1/fields/bogus_name'):
+        with pytest.raises(ValueError, match='does not exist'):
+            value_corrections.apply(payload(), correction(subject, {'text': 'x', 'passage_ids': ['R1-p2']}, unchanged), HELD)
+    corrected, _ = value_corrections.apply(
+        payload(), correction('value:result:SR1/outcome_result/outcome_kind', 'binary', unchanged), HELD)
+    assert corrected['study_results'][0]['outcome_result']['outcome_kind'] == 'binary'
+
+
+def test_a_malformed_population_does_not_break_the_result_view(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    quantity = {'kind': 'sample_size', 'subject': None, 'statistic': None, 'value': {'value': '69', 'paragraph_ids': []},
+                'low': None, 'high': None, 'unit': 'participants', 'analysis_population': ['itt']}
+    graph = {'study_results': [{'id': 'R1', 'study_id': 'S1', 'outcome_result': {'groups': [], 'quantities': [quantity]}}]}
+    run_dashboard(tmp_path, graph, r"""
+assert.match(outcomeResultHtml(graph,graph.study_results[0]),/<dt>Sample size \(participants\)<\/dt>/);
+""")

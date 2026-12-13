@@ -176,6 +176,9 @@ def _calculations(node: Any) -> list[dict]:
     return own + [found for value in node.values() for found in _calculations(value)]
 
 
+ADDABLE = rf'outcome_result/(outcome_kind|timing|quantities|groups/{_INDEX}/(role|events))'
+
+
 def _locate(record: dict, path: list[str], *, adding: bool = False) -> tuple[Any, str | int]:
     """The container holding the field at `path` and its key; with `adding`, a field its record predates, such as a
     group's events in a result saved before groups recorded them, is located where it would be."""
@@ -358,7 +361,7 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
             raise ValueError(f"The corrected calculation does not reproduce its value; Canary computes {check['computed']}")
     corrected = deepcopy(payload)
     row = next(r for r in corrected[collection] if isinstance(r, dict) and r.get('id') == identifier)
-    parent, key = _locate(row, path, adding=True)
+    parent, key = _locate(row, path, adding=bool(re.fullmatch(ADDABLE, joined)) and record == 'result')
     old = deepcopy(parent.get(key)) if isinstance(parent, dict) else deepcopy(parent[key])
     if _session(old) == new:
         raise ValueError('The corrected value is the value already sent')

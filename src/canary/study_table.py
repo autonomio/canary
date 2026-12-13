@@ -331,7 +331,7 @@ def number_of(field):
 
 
 def _count_issues(owner, recorded):
-    """A group's events and total, a range's ends and a sample size that cannot be as recorded."""
+    """A group's events and total, a range's ends, a sample size and a time point's start that cannot be as recorded."""
     for group in _rows(recorded.get('groups')):
         events, total = number_of(group.get('events')), number_of(group.get('denominator'))
         place = {**owner, 'group_id': group.get('group_id')}
@@ -347,6 +347,12 @@ def _count_issues(owner, recorded):
             yield {'kind': 'quantity_range_reversed', **place}
         if quantity.get('kind') == 'sample_size' and value is not None and (value < 0 or value.denominator != 1):
             yield {'kind': 'sample_size_not_a_count', **place, 'value': quantity['value'].get('text')}
+        if quantity.get('kind') == 'sample_size' and (quantity.get('low') is not None or quantity.get('high') is not None):
+            yield {'kind': 'sample_size_range', **place}
+    timing = recorded.get('timing')
+    if isinstance(timing, dict) and timing.get('from') == 'other' and not (
+            isinstance(timing.get('from_other'), str) and timing['from_other'].strip()):
+        yield {'kind': 'timing_start_unnamed', **owner}
 
 
 def calculation_check(value):

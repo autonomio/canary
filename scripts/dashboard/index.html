@@ -4918,6 +4918,8 @@
       events_exceed_total:()=>`Result ${i.study_result_id} records ${i.events} events in group ${i.group_id}, more than its total of ${i.total}.`,
       events_not_a_count:()=>`Result ${i.study_result_id} records ${i.events} events in group ${i.group_id}, which is not a whole count.`,
       quantity_range_reversed:()=>`Result ${i.study_result_id} records its ${String(i.quantity_kind || 'quantity').replaceAll('_',' ')} range ${i.quantity} with its low end above its high end.`,
+      sample_size_range:()=>`Result ${i.study_result_id} records sample size ${i.quantity} as a range; a sample size is one whole number.`,
+      timing_start_unnamed:()=>`Result ${i.study_result_id} counts its time point from another start without naming it.`,
       sample_size_not_a_count:()=>`Result ${i.study_result_id} records sample size ${i.value}, which is not a whole number.`,
       undeclared_result_reference:()=>`Result ${i.study_result_id} ${i.field} cites ${i.reference_id}, which is not among the result's references.`,
       confidence_level_missing:()=>`Result ${i.study_result_id} records a confidence interval without its level or a state saying the level is not reported.`,
@@ -5875,7 +5877,7 @@ ${measureSetupHtml(m)}</details>`;
     const timing=x?.timing ? `${value(x.timing.value,`Time point value${x.timing.unit ? ` (${x.timing.unit}s)` : ''}`,x.timing.corrected_fields?.value)}<dt>Counted from</dt><dd><p>${esc(x.timing.from==='other' ? (x.timing.from_other || 'another start, not named') : starts[x.timing.from] || x.timing.from)}</p>${['unit','from','from_other'].map(k=>correctedHtml(x.timing.corrected_fields?.[k])).join('')}${correctedHtml(x.timing.corrected)}</dd>` : '';
     const quantityNames={dose:'Dose',duration:'Duration',age:'Age',sample_size:'Sample size'};
     const quantities=(x?.quantities || []).map((q,n)=>{
-      const label=[quantityNames[q.kind] || q.kind, q.statistic, q.subject ? `of ${q.subject}` : '', ''].filter(Boolean).join(' ')+(q.analysis_population ? `, ${q.analysis_population.replaceAll('_',' ')}` : '');
+      const label=[quantityNames[q.kind] || q.kind, q.statistic, q.subject ? `of ${q.subject}` : '', ''].filter(Boolean).join(' ')+(typeof q.analysis_population==='string' ? `, ${q.analysis_population.replaceAll('_',' ')}` : '');
       const unit=q.unit ? ` (${q.unit})` : '';
       const marks=['kind','subject','statistic','unit','analysis_population'].map(k=>correctedHtml(q.corrected_fields?.[k])).join('');
       return `${q.value || q.corrected_fields?.value ? value(q.value,label+unit,q.corrected_fields?.value) : `${value(q.low,`${label} from${unit}`,q.corrected_fields?.low)}${value(q.high,`${label} to${unit}`,q.corrected_fields?.high)}`}${marks ? `<dt>${esc(label)} as recorded</dt><dd>${marks}</dd>` : ''}`;

@@ -487,3 +487,66 @@ def test_malformed_recorded_events_are_listed_and_keep_the_reader_out():
     assert 'events' not in row['envelope']['assertion']['value']['groups'][0]
     assert any(i['kind'] == 'value_not_decimal' and i['group_id'] == 'G1' for i in row['issues'])
     assert envelope_text.TEXT not in {o for p, o in row['origins'].items() if '/groups/' in p}
+
+
+def test_malformed_kinds_and_group_ids_never_cost_the_envelope():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    rows[1]['group_id'] = ['G2']
+    row = from_fields(rows=rows, quantities=[dict(quantity('dose', 'mg', '900'), kind=['dose']),
+                                             quantity('duration', 'days', '14')])
+    assert row['envelope'] is not None
+    assert [q['kind'] for q in row['envelope']['scope']['observed']['quantities']][:1] == ['duration']
+
+
+def test_a_baseline_count_or_mean_beside_the_result_raises_no_disagreement():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields('Eradication rose from 10/35 at baseline to 27/35 versus 20/34.', rows=rows)
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    row = from_fields('Eradication rose from 10/35 at baseline to 28/35 versus 20/34.', rows=rows)
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    means = [{'group_id': g, 'role': r, 'value': bound(m), 'events': None, 'standard_deviation': bound(s),
+              'denominator': bound('40')} for g, r, m, s in (('G1', 'intervention', '12.4', '3.1'),
+                                                             ('G2', 'comparator', '10.2', '2.9'))]
+    row = from_fields('Scores fell from 15.0 (SD 3.1) at baseline to 12.4 (SD 3.1) versus 10.2 (SD 2.9).', rows=means,
+                      kind='continuous', units='points')
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+
+
+def test_an_asserted_quantity_takes_a_subject_only_the_statement_names():
+    observed = [{'kind': 'duration', 'subject': 'amoxicillin', 'value': {'decimal': '14'}, 'unit': 'days'},
+                {'kind': 'duration', 'subject': 'inulin', 'value': {'decimal': '14'}, 'unit': 'days'},
+                {'kind': 'age', 'statistic': 'mean', 'value': {'decimal': '9'}, 'unit': 'years'}]
+    named, _ = envelope_text.asserted_quantities('Inulin for 14 days.', observed, [])
+    assert named[0]['subject'] == 'inulin' and 'statistic' not in named[0]
+    bare, _ = envelope_text.asserted_quantities('Treatment for 14 days.', observed, [])
+    assert 'subject' not in bare[0] and bare[0]['value']['decimal'] == '14'
+
+
+def test_counts_with_thousands_separators_are_placed_and_compared():
+    rows = recorded_groups(('G1', 'intervention', '82.8', '1027', '1240'), ('G2', 'comparator', '80.0', '992', '1240'))
+    row = from_fields('Events were 1,027 of 1,240 versus 992 of 1,240.', rows=rows, units='participants')
+    first = row['envelope']['assertion']['value']['groups'][0]
+    assert (first['events']['span']['text'], first['total']['span']['text']) == ('1,027', '1,240')
+    wrong = from_fields('Events were 1,028 of 1,240 versus 992 of 1,240.', rows=rows, units='participants')
+    assert [(i['group_id'], i['text']) for i in wrong['issues'] if i['kind'] == 'text_disagrees_with_field'] == [
+        ('G1', '1,028')]
+
+
+def test_events_a_binary_result_records_as_null_are_not_filled_from_the_statement():
+    rows = recorded_groups(('G1', 'intervention', '77.1', None, '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields(rows=rows)
+    assert 'events' not in row['envelope']['assertion']['value']['groups'][0]
+    assert {'kind': 'text_disagrees_with_field', 'where': 'events', 'study_result_id': 'R1', 'group_id': 'G1',
+            'field': 'not_applicable', 'text': '27'} in row['issues']
+    older = from_fields(rows=rows, older=True)
+    assert older['envelope']['assertion']['value']['groups'][0]['events']['decimal'] == '27'
+
+
+def test_sample_size_populations_map_to_1_4():
+    sizes = [quantity('sample_size', 'participants', n, population=p) for n, p in
+             (('10', 'not_applicable'), ('11', 'other'), ('12', 'as_treated'), ('13', None))]
+    observed = from_fields(quantities=sizes)['envelope']['scope']['observed']['quantities']
+    assert [q.get('analysis_population') for q in observed if q['kind'] == 'sample_size'] == [
+        {'state': 'not_applicable', 'note': 'The subjects are not trial participants.'},
+        {'state': 'unknown', 'note': 'Another population the study names; the record does not give its name.'},
+        {'other': 'as treated'}, None]
