@@ -5410,6 +5410,14 @@
     const fields=Object.values(i.fields || {}).map(note=>`<li>${esc(note)}</li>`).join('');
     return `<li>${esc(said)}${where ? ` <span class="hint">${where}</span>` : ''}${fields ? `<ul>${fields}</ul>` : ''}</li>`;
   }
+  function envelopeDecisionHtml(row, text) {
+    const d=row.decision, s=row.stored_decision;
+    if (!d && !s) return '';
+    const by=d?.decided_by && typeof d.decided_by==='object' ? (d.decided_by.name || d.decided_by.id || '') : (d?.decided_by || '');
+    const now=d ? `${d.reason ? esc(d.reason) : '<span class="muted">No reason recorded</span>'}<span class="hint"> · <code>${esc(String(d.entry_id).slice(0,12))}</code>${by ? ` · ${esc(by)}` : ''}${d.recorded_at ? ` · ${dateText(d.recorded_at, true)}` : ''}</span>` : '<span class="muted">No standing decision</span>';
+    const held=s ? `<p class="hint" data-qa="envelope-stored-decision">The stored envelope set holds the decision as of contribution edition ${esc(text?.stored_as_of_edition ?? '')}: entry <code>${esc(String(s.entry_id || '').slice(0,12))}</code>.</p>` : '';
+    return `<dt>Person’s decision</dt><dd data-qa="envelope-decision">${now}<p class="hint">Read from the review history.</p>${held}</dd>`;
+  }
   function claimEnvelopeHtml(id, occurrence) {
     const found=S.envelopes[S.selected];
     if (!found || found.error) return '';
@@ -5433,7 +5441,7 @@
     const design=Array.isArray(e.design?.study_ids) ? e.design.study_ids.map(k=>`<code>${esc(k)}</code>`).join(' ') : envelopeUnstated(e.design);
     const assessments=(e.assessments || []).map(x=>`<li>${esc(String(x.kind).replaceAll('_',' '))}${x.study_id ? ` · <code>${esc(x.study_id)}</code>` : ''}: ${typeof x.judgement==='string' ? esc(x.judgement) : envelopeUnstated(x.judgement)}</li>`).join('');
     const notes=(row.scope_notes || []).map(n=>`<p class="hint">${esc(n)}</p>`).join('');
-    return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · ${facts.map(esc).join(' · ')}</summary><p class="hint">Values tied to the claim’s words</p><p>${envelopeStatement(row.statement, e)}</p><dl><dt>Relation</dt><dd>${typeof as.relation==='string' ? esc(as.relation) : envelopeUnstated(as.relation)}${who('assertion')}</dd><dt>Value</dt><dd>${envelopeValue(as.value)}</dd><dt>Uncertainty</dt><dd>${envelopeUncertainty(as.uncertainty)}</dd><dt>Test</dt><dd>${envelopeTest(as.test)}</dd><dt>Scope the claim asserts</dt><dd>${envelopeScope(e.scope?.asserted)}${who('asserted_scope')}</dd><dt>Scope the studies observed</dt><dd>${envelopeScope(e.scope?.observed)}${notes}</dd><dt>Outcome</dt><dd>${e.outcome ? envelopeText(e.outcome.name) : '<span class="muted">Not recorded</span>'}</dd>${grade}${refs ? `<dt>Contribution IDs</dt><dd>${refs}</dd>` : ''}<dt>Studies</dt><dd>${design || '<span class="muted">None</span>'}</dd>${assessments ? `<dt>Assessments</dt><dd><ul>${assessments}</ul></dd>` : ''}</dl>${issuesHtml}</details>`;
+    return `<details class="claim-envelope" data-detail="envelope-${esc(id)}"><summary>Claim envelope · ${facts.map(esc).join(' · ')}</summary><p class="hint">Values tied to the claim’s words</p><p>${envelopeStatement(row.statement, e)}</p><dl><dt>Relation</dt><dd>${typeof as.relation==='string' ? esc(as.relation) : envelopeUnstated(as.relation)}${who('assertion')}</dd><dt>Value</dt><dd>${envelopeValue(as.value)}</dd><dt>Uncertainty</dt><dd>${envelopeUncertainty(as.uncertainty)}</dd><dt>Test</dt><dd>${envelopeTest(as.test)}</dd><dt>Scope the claim asserts</dt><dd>${envelopeScope(e.scope?.asserted)}${who('asserted_scope')}</dd><dt>Scope the studies observed</dt><dd>${envelopeScope(e.scope?.observed)}${notes}</dd><dt>Outcome</dt><dd>${e.outcome ? envelopeText(e.outcome.name) : '<span class="muted">Not recorded</span>'}</dd>${grade}${refs ? `<dt>Contribution IDs</dt><dd>${refs}</dd>` : ''}<dt>Studies</dt><dd>${design || '<span class="muted">None</span>'}</dd>${assessments ? `<dt>Assessments</dt><dd><ul>${assessments}</ul></dd>` : ''}${envelopeDecisionHtml(row, found.decision_text)}</dl>${issuesHtml}</details>`;
   }
   function envelopesSentHtml(sent, latest, rebuild) {
     if (sent===undefined) return '';

@@ -7,6 +7,9 @@
 - Rebuild the envelopes when a correction makes an edition of a 1.4 run, and store them with it. When the builder changed since the previous edition, its `provenance` names both reasons and both fingerprints.
 - Keep sealing and decisions independent of the envelope builder. A builder failure sends the edition without envelopes for the claims affected, keeps the previous envelopes of claims a correction did not touch, and lists each claim with the reason in `method_metadata.claim_envelopes.not_sent`. A rebuild sends them as a later edition.
 - Add `sent` to `GET /api/runs/{key}/claim-envelopes`, the rebuild response and the dashboard: what the latest edition sends, when its envelopes were built and by which builder, and each claim sent without one. A sealed 1.4 run serves its sealed envelopes before any edition is stored.
+- Make a 1.4 edition only when its bytes change. A rebuild after a reworded decision reason, or by a new builder that sends the same envelopes, records a check through the latest decision in `built.checked_through` instead.
+- Serve each claim's envelope decision from the review history with its current reason, who decided and when, in the API and under **Person's decision** in the dashboard, noting that the stored set holds the wording as of its edition.
+- Keep a retained run's `claim-envelopes.json` in its archive, so an imported copy reads its sealed envelopes and can be corrected.
 - Add 409 `envelopes_not_mapped` to the rebuild: envelopes that cannot be mapped onto the contribution make no edition.
 
 ## v0.28.0 on 12th of December, 2026

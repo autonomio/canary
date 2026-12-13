@@ -320,7 +320,14 @@ Rebuild button. `POST
 stored set go to a new contribution edition sending the same contribution, recorded as software with Canary's version
 and the fingerprint and the reasons (`envelope builder changed` when the code changed); envelopes equal to the stored
 set make no edition and record a check of the edition number, the fingerprint, Canary's version and the time, which
-clears `older_builder`. The response adds `rebuild`, whose `outcome` is `new_edition`,
+clears `older_builder`. Under protocol 1.4 the edition's bytes are what is sent, so a rebuild that leaves them unchanged
+also makes no edition, whatever changed in the set: a decision whose reason alone was reworded, or a new builder that
+sends the same envelopes. The check records the last decision it covers in `built.checked_through`, and
+`built.decisions_since` lists only later ones. Each claim's `decision` is read from the review history, with its
+current `reason`, who decided and when; the stored set keeps the wording as of its edition, and when it names other
+entries than the history now does the claim also gives them as `stored_decision`. `decision_text` says so and names
+the edition the stored set belongs to, and the dashboard shows the decision under **Person's decision** with that
+note. The response adds `rebuild`, whose `outcome` is `new_edition`,
 `stored` or `unchanged`, with its `reasons`. A stored or imported envelope set is refused unless it names the edition it is filed under and its builder, and
 an import keeps the other side's rebuild checks. The contribution editions list gives each edition's envelope set
 SHA-256 only after the same check; a set that fails it is listed with `envelopes_sha256` null and the reason in

@@ -545,14 +545,22 @@ def schemas():
             'claims':arr(obj({'claim_id':S,'statement':nullable(S),'envelope':{'anyOf':[O,{'type':'null'}],
                                  'description':'The claim envelope in Resolvent contribution protocol 1.4, or null'},
                               'reason':nullable(S),'issues':arr(O),'passages':O,'anchors':O,'recorded_by':O,
-                              'scope_notes':arr(S),'synthesis_id':S,'decision':O},
+                              'scope_notes':arr(S),'synthesis_id':S,
+                              'decision':dict(obj({'entry_id':S,'entry_ids':arr(S),'decided_by':{},'reason':nullable(S),
+                                                   'recorded_at':nullable(S)},['entry_id','entry_ids','decided_by'],closed=False),
+                                              description='The standing person decision on this claim, read from the '
+                                                          'review history, so its reason has its current wording'),
+                              'stored_decision':dict(O,description='The decision the stored set names when it names other '
+                                                                   'entries than the review history now does')},
                              ['claim_id','statement','envelope','reason','issues','passages'],closed=False)),
             'studies':arr(O),'studies_not_sent':arr(O),'unattached':arr(O),
             'counts':obj({'claims':I,'with_envelope':I,'with_issues':I,'values':I,'values_without_span':I}),
             'built':obj({'builder_sha256':S,'current_builder_sha256':S,'older_builder':B,'decisions_since':arr(S),
-                         'latest_edition':I,'export':obj({'claims':O,'error':S},[])},
+                         'checked_through':nullable(S),'latest_edition':I,'export':obj({'claims':O,'error':S},[])},
                         ['builder_sha256','current_builder_sha256','older_builder','decisions_since','latest_edition']),
             'rebuild':obj({'outcome':{'enum':['new_edition','stored','unchanged']},'reasons':arr(S)},['outcome','reasons']),
+            'decision_text':obj({'source':fixed('review history'),'stored_as_of_edition':I,'note':S},
+                                ['source','stored_as_of_edition','note']),
             'sent':{'anyOf':[obj({'edition':I,'protocol':fixed('1.4'),'built_at':{'enum':['sealing','correction','rebuild']},'built':B,
                                   'builder':obj({'version':nullable(S),'builder_sha256':nullable(S)}),
                                   'claims':I,'with_envelope':I,'graded':obj({},closed=False),'reason':S,
@@ -795,7 +803,9 @@ def document():
        'when the builder changed or the envelopes differ, a new contribution edition takes them, recorded as software with '
        'the builder\'s version and SHA-256 and why; equal envelopes are only noted as checked. Under protocol 1.4 the '
        'envelopes travel in the edition\'s bytes, so an edition that does not already carry them is followed by one that '
-       'does; envelopes that cannot be mapped onto the contribution make no edition',
+       'does, and an edition is made only when its bytes would change: otherwise the rebuild is noted as checked '
+       'through the latest decision, given in built.checked_through; envelopes that cannot be mapped onto the '
+       'contribution make no edition',
        'ClaimEnvelopes',params=[key],body='EnvelopeRebuildRequest',mcp=True)
     for status, description in (('404', 'Unknown research bundle'),
                                 ('409', 'The research bundle has not finished, Canary\'s installed version differs from its '

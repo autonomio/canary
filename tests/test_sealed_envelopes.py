@@ -372,3 +372,46 @@ def test_a_correction_with_a_new_builder_lists_its_provenance_within_the_publish
     tool = mcp_server.tool_catalog(api_contract.document())['canary_contribution_editions']
     jsonschema.validate(listed, tool['tool'].outputSchema)
     assert listed['editions'][1]['provenance']['reasons'] == ['value corrections recorded', 'envelope builder changed']
+
+
+def rebuild(workspace):
+    from canary import review_history
+    edition, editions, _, _ = review_history.envelope_snapshot(workspace)
+    found = sealed_envelopes.build(workspace, edition['entries'], edition['last_entry'], editions=editions)
+    return review_history.keep_envelopes(workspace, found, expected_last_entry=edition['last_entry'],
+                                         expected_edition=editions[-1]['number'] if editions else 1)
+
+
+def test_a_reason_only_change_makes_no_edition_and_serves_the_current_wording(tmp_path):
+    from test_claim_envelopes import ASSERTION, envelope_decision
+
+    from canary import review_history
+    workspace = sealed_run(tmp_path / 'run')
+    first = review_history.append(workspace, envelope_decision({'assertion': ASSERTION}), request_id='r1',
+                                  expected_last_entry=review_history.edition(workspace)['last_entry'])
+    made = rebuild(workspace)
+    assert made['rebuild']['outcome'] == 'new_edition' and made['edition']['number'] == 2
+    assert made['claims'][0]['decision']['reason'] == 'The statement compares two arms.'
+    reworded = dict(envelope_decision({'assertion': ASSERTION}, status='modified'), reason='The two arms are compared.')
+    second = review_history.append(workspace, reworded, request_id='r2', expected_last_entry=first, replaces=first)
+    checked = rebuild(workspace)
+    assert checked['rebuild'] == {'outcome': 'unchanged', 'reasons': []}
+    assert [row['number'] for row in stored(workspace)] == [1, 2]
+    assert checked['built']['checked_through'] == second and checked['built']['decisions_since'] == []
+    *_, served = review_history.envelope_snapshot(workspace)
+    row = served['claims'][0]
+    assert row['decision']['reason'] == 'The two arms are compared.' and row['decision']['entry_id'] == second
+    assert row['stored_decision']['entry_id'] == first
+    assert served['decision_text']['stored_as_of_edition'] == 2
+    assert served['built']['checked_through'] == second and served['built']['decisions_since'] == []
+
+
+def test_a_builder_change_that_alters_nothing_sent_makes_no_edition(tmp_path, monkeypatch):
+    from canary import contribution_editions
+    workspace = sealed_run(tmp_path / 'run')
+    before = contribution_editions.builder()
+    monkeypatch.setattr(contribution_editions, 'builder', lambda: dict(before, builder_sha256='e' * 64))
+    made = rebuild(workspace)
+    assert made['rebuild'] == {'outcome': 'unchanged', 'reasons': []}
+    assert [row['number'] for row in stored(workspace)] == [1]
+    assert made['built']['older_builder'] is False

@@ -530,7 +530,10 @@ def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition
                                                             'decision': envelope_decision({'assertion': ASSERTION})})
     assert posted.status_code == 200, posted.json()
     behind = client.get(route + '/claim-envelopes').json()
-    assert behind['edition'] == first['edition'] and behind['claims'] == first['claims']
+    held = [{k: v for k, v in row.items() if k != 'decision'} for row in behind['claims']]
+    assert behind['edition'] == first['edition'] and held == first['claims']
+    assert behind['claims'][0]['decision']['entry_id'] == posted.json()['last_entry']
+    assert behind['claims'][0]['decision']['reason'] == 'The statement compares two arms.'
     assert behind['built']['decisions_since'] == [corrected, posted.json()['last_entry']]
     assert behind['built']['latest_edition'] == 2
     assert [e['number'] for e in client.get(route + '/contribution-editions').json()['editions']] == [1, 2]
@@ -936,7 +939,7 @@ def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(t
         raise AssertionError('the envelopes were built again at read time')
     monkeypatch.setattr(claim_envelopes, 'read', built_again)
     assert client.get(route + '/claim-envelopes').json() == first
-    body = contribution_editions.envelope_bytes({k: v for k, v in first.items() if k not in ('key', 'built', 'sent')} |
+    body = contribution_editions.envelope_bytes({k: v for k, v in first.items() if k not in ('key', 'built', 'sent', 'decision_text')} |
                                                 {'edition': {k: first['edition'][k] for k in ('number', 'sha256')}})
     assert hashlib.sha256(body).hexdigest() == first['edition']['envelopes_sha256']
     db = sqlite3.connect(':memory:')
