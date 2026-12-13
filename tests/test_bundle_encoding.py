@@ -1,9 +1,11 @@
 """Lossless delivered JSON, independent of model behavior or scientific judgment."""
 import base64
 import copy
+import hashlib
 import json
 import lzma
 import subprocess
+import tracemalloc
 
 import jsonschema
 import pytest
@@ -35,6 +37,24 @@ def contribution(tmp_path):
                                   {codec.LITERAL: {codec.REF: '/still/literal'}}, {codec.NUMBER: 'literal'},
                                   {codec.OBJECT: 'literal'}]}
     return result
+
+
+def test_extension_checksum_bounds_memory_for_large_unicode_artifacts():
+    content = json.dumps({'text': 'a' * (8 * 1024**2) + '\U0001d6fc', 'escaped': '"\\\n'},
+                         ensure_ascii=False)
+    value = {'view': {'z': [1.0, -0.0, None], 'a': {'b': '\t', 'a': '\u03b1'}},
+             'artifacts': ['', content, 'another artifact']}
+    expected = hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                        separators=(',', ':')).encode('utf-8')).hexdigest()
+    tracemalloc.start()
+    try:
+        actual = codec._digest(value)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert actual == expected
+    assert peak < 2 * len(content)
 
 
 def test_reference_roundtrip_keeps_every_value_and_native_contract(contribution):
