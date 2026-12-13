@@ -164,7 +164,10 @@ time.sleep(60)
             assert client.get('/api/runs/'+key+'/bundle/archive').status_code==200
             assert {p.name for p in workspace.iterdir()} == {
                 'resolvent.json', '.resolvent.sha256', 'review-decisions.sqlite3',
-                'evaluation-inputs.json', '.evaluation-inputs.sha256'}
+                'evaluation-inputs.json', '.evaluation-inputs.sha256', 'claim-envelopes.json'}
+            from canary import compact_bundle, sealed_envelopes
+            assert compact_bundle.read(workspace)['schema_version'] == '1.4'
+            assert sealed_envelopes.sealed(workspace)['edition'] == {'number': 1}
     finally:
         if key: processes.stop_tree(runs.get(key,server.RequestHandlerClass.supervisor.registry)['worker'])
         server.shutdown();server.server_close();thread.join(5)
