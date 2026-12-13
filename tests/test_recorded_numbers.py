@@ -135,3 +135,9 @@ def test_a_role_kind_or_quantity_label_can_be_corrected_with_evidence():
     value_corrections._shape('result', 'label', 'outcome_result/groups/0/role', 'comparator')
     with pytest.raises(ValueError):
         value_corrections._shape('result', 'label', 'outcome_result/groups/0/role', 'placebo')
+
+
+def test_the_protocol_requires_a_claim_to_link_every_result_whose_numbers_it_states():
+    for prompt in (coverage_protocol.research_prompt('Q', 'tools'), coverage_protocol.SCIENTIFIC_RULES):
+        assert 'A claim links every study result whose numbers it states' in prompt
+        assert 'including a discrepancy or misprint in them, links that result' in prompt
