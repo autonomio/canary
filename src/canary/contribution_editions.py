@@ -643,12 +643,12 @@ def summary(edition: Record) -> Record:
     found.update(previous_sha256=None, corrections=[], envelopes_sha256=edition.get('envelopes_sha256'))
     if edition.get('envelopes_refused'):
         found['envelopes_refused'] = edition['envelopes_refused']
+    document = _expanded(edition['body'])
     if edition['number'] > 1:
-        metadata = _expanded(edition['body'])['method_metadata']['contribution_edition']
+        metadata = document['method_metadata']['contribution_edition']
         found.update(previous_sha256=metadata['previous_sha256'], corrections=metadata['corrections'])
         if 'provenance' in metadata:
             found['provenance'] = metadata['provenance']
-    document = _expanded(edition['body'])
     found['protocol'] = document.get('schema_version')
     if sealed_envelopes.protocol(document):
         found['edition'] = document.get('edition')

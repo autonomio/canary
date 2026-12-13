@@ -117,7 +117,9 @@ def _has_editions(workspace: Path) -> bool:
             return bool(contribution_editions.stored(db, [1]))
         finally:
             db.close()
-    except (sqlite3.Error, ValueError):
+    except (sqlite3.Error, ValueError) as error:
+        logging.getLogger(__name__).warning('Claim envelopes not sealed: the decision file of %s cannot be read: %s',
+                                            workspace.name, error)
         return True
 
 

@@ -558,3 +558,29 @@ def test_an_import_whose_1_4_editions_do_not_follow_one_another_is_refused(tmp_p
         db.execute('DELETE FROM envelope_sets WHERE number = 2')
     with pytest.raises(review_history.ReviewStorageError, match='edition 2 does not name'):
         review_history.import_history(workspace, store)
+
+
+def test_a_merged_import_whose_new_1_4_edition_does_not_follow_is_refused(tmp_path):
+    import sqlite3
+
+    import pytest
+
+    from canary import contribution_editions, review_history
+    workspace, store = sealed_run(tmp_path / 'run'), tmp_path / 'service'
+    correct(workspace)
+    review_history.import_history(workspace, store)
+    last = review_history.edition(workspace)['last_entry']
+    from test_contribution_editions import correction, revised
+    review_history.append(workspace, correction('Corrected again', revised('Revised twice.')), request_id='r2',
+                          expected_last_entry=last)
+    rows = review_history.contribution_rows(workspace)
+    document = json.loads(rows[2]['body'])
+    document['edition']['replaces_sha256'] = 'f' * 64
+    body = json.dumps(document).encode()
+    with sqlite3.connect(workspace / review_history.NAME) as db:
+        db.execute(f'UPDATE {contribution_editions.TABLE} SET body = ?, sha256 = ? WHERE number = 3',
+                   (body, contribution_editions._sha(body)))
+        db.execute('DELETE FROM envelope_sets WHERE number = 3')
+    with pytest.raises(review_history.ReviewStorageError, match='edition 3 does not name'):
+        review_history.import_history(workspace, store)
+    assert len(review_history.contribution_rows(workspace, store=store)) == 2
