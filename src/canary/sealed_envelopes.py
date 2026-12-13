@@ -55,7 +55,6 @@ def build(workspace: Path, entries: list[Record] | None = None, last_entry: str 
 def failure(error: BaseException) -> str:
     """How a builder failure is sent: its type and message, or its type alone when the message names a local path or
     account, which a contribution must not carry. The whole message goes to the service log."""
-    from . import contribution_privacy
     return sendable(f'{type(error).__name__}: {str(error)[:600]}', type(error).__name__)
 
 
