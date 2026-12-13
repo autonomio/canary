@@ -348,3 +348,24 @@ def test_a_typed_time_point_keeps_its_words_out_of_the_scope_durations():
     untyped = from_fields(quantities=[quantity('duration', 'days', '14', subject='inulin')])
     assert {'kind': 'text_disagrees_with_field', 'where': 'quantities', 'quantity': 'duration', 'text': ['4', '6']} \
         in untyped['issues']
+
+
+def test_recorded_quantities_of_different_subjects_or_populations_are_each_kept():
+    recorded = [quantity('duration', 'days', '14', subject='amoxicillin'), quantity('duration', 'days', '14', subject='inulin'),
+                quantity('sample_size', 'participants', '69', population='intention_to_treat'),
+                quantity('sample_size', 'participants', '69', population='per_protocol'),
+                quantity('duration', 'days', '14', subject='inulin')]
+    observed = from_fields(quantities=recorded)['envelope']['scope']['observed']['quantities']
+    assert [(q['kind'], q.get('subject'), q.get('analysis_population')) for q in observed if q['kind'] != 'age'] == [
+        ('duration', 'amoxicillin', None), ('duration', 'inulin', None), ('sample_size', None, 'intention_to_treat'),
+        ('sample_size', None, 'per_protocol')]
+
+
+def test_a_written_count_that_disagrees_with_recorded_events_is_listed_in_any_unit():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '26', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields(rows=rows, units='participants')
+    assert {'kind': 'text_disagrees_with_field', 'where': 'events', 'study_result_id': 'R1', 'group_id': 'G1',
+            'field': '26', 'text': '27'} in row['issues']
+    assert '27' not in str(row['envelope']['assertion']['value'])
+    bad = from_fields(quantities=[quantity('sample_size', 'participants', '40.5')])
+    assert [i['quantity_kind'] for i in bad['issues'] if i['kind'] == 'quantity_not_decimal'] == ['sample_size']

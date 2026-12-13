@@ -6,6 +6,7 @@ number, such as one saved before the protocol recorded them, and for a p-value, 
 reads the number from the claim's words and keeps it only when the study result checks it. A number the reader finds
 that disagrees with a recorded field is listed as an issue and never preferred."""
 from decimal import Decimal, localcontext
+import json
 import math
 import re
 from fractions import Fraction
@@ -225,6 +226,10 @@ def group_comparison(statement: str, result: Record, study: Record | None,
             count, pair = _events(statement, value, size) if value is not None and size is not None and unit == '%' \
                 else (None, [])
             held = row.get('events') if isinstance(row.get('events'), dict) and row['events'].get('state') else None
+            if count is None and (events is not None or held is not None) and size is not None:
+                other = {m.group(1) for m in re.finditer(rf'(?<![0-9.,{DASH}^])([0-9]+)\s*(?:/|of|out of)\s*'
+                                                          rf'{re.escape(size)}(?![0-9]|[.,][0-9])', statement)} - {events}
+                count = next(iter(other)) if len(other) == 1 else None
             if (events is not None or held is not None) and count is not None and count != events:
                 issues.append({'kind': 'text_disagrees_with_field', 'where': 'events', 'study_result_id': result.get('id'),
                                'group_id': row.get('group_id'), 'field': events or held['state'], 'text': count})
@@ -422,7 +427,7 @@ def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Rec
             whole = quantity['kind'] != 'sample_size' or re.fullmatch(r'(0|[1-9][0-9]*)', numbers.get('value') or '')
             if not shape or None in numbers.values() or not whole:
                 issues.append({'kind': 'quantity_not_decimal', 'study_result_id': result.get('id'), 'quantity': index + 1,
-                               'texts': {k: _text(v) for k, v in parts.items()}})
+                               'quantity_kind': quantity['kind'], 'texts': {k: _text(v) for k, v in parts.items()}})
                 continue
             row.update({k: {'decimal': v} for k, v in numbers.items()})
             unit = _text(quantity.get('unit'))
@@ -436,8 +441,9 @@ def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Rec
                     row['analysis_population'] = {'other': population.replace('_', ' ')}
                 elif population == 'not_reported':
                     row['analysis_population'] = _unstated('unreported', 'The study does not name the analysis population.')
-            if _signature(row) not in seen:
-                seen.add(_signature(row))
+            key = (_signature(row), row.get('subject'), row.get('statistic'), json.dumps(row.get('analysis_population')))
+            if key not in seen:
+                seen.add(key)
                 found.append(row)
     return found
 
