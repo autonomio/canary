@@ -167,7 +167,7 @@ def _resolvent_projection(bundle, payload, check_passage):
                 if metadata:
                     source_metadata[sid] = metadata
                     locator.update(metadata)
-                sources.append({'id': sid, 'kind': 'web' if reference.get('adapter') in ('clinicaltrials', 'osf') else 'publication',
+                sources.append({'id': sid, 'kind': 'web' if reference.get('adapter') in ('clinicaltrials', 'legaldatahunter', 'osf') else 'publication',
                     'title': reference.get('title') or reference['id'],
                     'uri': reference.get('record_url') or reference.get('url') or reference.get('doi'),
                     'date': (reference['source_metadata'].get('record_date') if isinstance(reference.get('source_metadata'), dict) else None)
@@ -247,7 +247,8 @@ def _resolvent_projection(bundle, payload, check_passage):
                     'for a matched existing claim, use recorded reassessment. A recommendation is not an applied change.'
                     + (' Source kinds and provider metadata are retained in source locators and method_metadata.source_metadata. '
                        'Distinguish posted clinical results from registry plans; OSF study plans do not establish findings; '
-                       'patent disclosures are not independent empirical validation. Related reports may share the same trial or patent family.'
+                       'patent disclosures are not independent empirical validation; legal texts state what a law provides or a court decided, '
+                       'not empirical results. Related reports may share the same trial or patent family.'
                        if source_metadata else ''),
             'no_claims_reason': None if claims else 'No finalized claims were present in the retained research payload.',
             'suggested_follow_up': list(dict.fromkeys(q['question'] for q in payload.get('next_questions', []) if q.get('question')))},

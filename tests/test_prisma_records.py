@@ -792,3 +792,14 @@ def test_19_1_gives_a_binary_result_s_events_and_proportion_when_it_records_even
     assert '/answer/study_results/0/outcome_result/groups/0/events' in passage['evidence']
     groups[1]['events'] = reported('20')
     assert prisma_records.studies_and_results(view)['19:1'][0] == 'complete'
+
+
+def test_a_legal_search_with_a_date_filter_does_not_claim_no_date_restriction():
+    dated = json.dumps({'q': 'notified body liability', 'namespace': 'case_law', 'date_start': '2015-01-01'})
+    row = dict(search('legaldatahunter', '2026-12-14T08:00:00+00:00', 'q5'), search=dated)
+    _, found = answered({}, {'searches': [search('openalex', '2026-12-14T07:00:00+00:00'), row]})
+    assert found['6:3']['passages'][0]['text'] == ('Legal Data Hunter: 1 search, last on 2026-12-14. '
+                                                   'Some searches limit documents by date; the dates are in the recorded queries.')
+    row['search'] = json.dumps({'q': 'notified body liability', 'namespace': 'case_law'})
+    _, found = answered({}, {'searches': [row]})
+    assert found['6:3']['passages'][0]['text'].endswith('No date restriction is recorded.')

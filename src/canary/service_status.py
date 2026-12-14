@@ -24,6 +24,7 @@ class SourceReadStatus(TypedDict):
 class SourceConfiguration(TypedDict):
     local_text: bool
     epo: bool
+    legaldatahunter: bool
 
 
 class ServiceStatus(TypedDict):
@@ -39,12 +40,16 @@ class ServiceStatus(TypedDict):
 
 
 def service_status(root: Path, dashboard_enabled: bool, *, execution=None) -> ServiceStatus:
-    from .source_adapters import epo_configured
+    from .source_adapters import epo_configured, legaldatahunter_configured
 
     try:
         epo = epo_configured(root)
     except (OSError, ValueError):
         epo = False
+    try:
+        legaldatahunter = legaldatahunter_configured(root)
+    except (OSError, ValueError):
+        legaldatahunter = False
     executable = shutil.which('codex')
     version = None
     if executable:
@@ -64,5 +69,5 @@ def service_status(root: Path, dashboard_enabled: bool, *, execution=None) -> Se
                                'skip_superseded_copies': True},
             'source_reads': {'simple_queries': 'api_process', 'complex_patterns': 'isolated_worker'},
             'source_configuration': {'local_text': any(os.environ.get('CANARY_LOCAL_TEXT_ROOTS', '').split(os.pathsep)),
-                                     'epo': epo},
+                                     'epo': epo, 'legaldatahunter': legaldatahunter},
             'readiness_note': 'Runtime availability only. See /api/auth/status for login; model access and source availability are checked during research.'}

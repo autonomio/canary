@@ -219,10 +219,10 @@ and `eligibility.exclusion` for protocol consumers. For the legacy mixed
 criterion reported in #201, the published view moves the known instruction
 into that array. The original plan and sealed artifacts preserve the recorded text.
 
-Optional `clinicaltrials`, `epo` and `osf` sources are additive to the default
+Optional `clinicaltrials`, `epo`, `legaldatahunter` and `osf` sources are additive to the default
 OpenAlex corpus. Their requested-source status and typed reference metadata survive
 payload binding, dashboard projection and compact Resolvent export. Registry plans,
-posted results and patent disclosures retain their distinct meanings and do not
+posted results, patent disclosures and legal texts retain their distinct meanings and do not
 inflate paper counts. See [the optional-source contract](OPTIONAL_SOURCES.md).
 
 ## Findings

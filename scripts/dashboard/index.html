@@ -1161,6 +1161,7 @@
             <legend>Additional sources (optional)</legend>
             <label class="launch-choice"><input type="checkbox" data-add-source value="clinicaltrials" /><span>ClinicalTrials.gov<small>Trial plans and posted results</small></span></label>
             <label class="launch-choice"><input type="checkbox" data-add-source value="epo" aria-describedby="epo-status" /><span>EPO OPS<small id="epo-status">Patent disclosures. Requires service credentials.</small></span></label>
+            <label class="launch-choice"><input type="checkbox" data-add-source value="legaldatahunter" aria-describedby="legaldatahunter-status" /><span>Legal Data Hunter<small id="legaldatahunter-status">Court decisions, legislation and doctrine. Requires a service API key.</small></span></label>
             <label class="launch-choice"><input type="checkbox" data-add-source value="osf" /><span>OSF Registrations<small>Registered study plans</small></span></label>
             <p class="hint">Canary counts these records separately from reviewed papers.</p>
           </fieldset>
@@ -3703,7 +3704,7 @@
           spec.registration = typeof v.registration === "string" ? JSON.parse(v.registration) : v.registration;
         }
         const additional = v.additional_sources || [];
-        if(!Array.isArray(additional) || additional.some(n=>!["clinicaltrials","epo","osf"].includes(n)) || new Set(additional).size!==additional.length)
+        if(!Array.isArray(additional) || additional.some(n=>!["clinicaltrials","epo","legaldatahunter","osf"].includes(n)) || new Set(additional).size!==additional.length)
           throw new Error("Choose supported additional sources once each.");
         if(additional.length && (v.corpus === "local_text" || override || v.mode === "cycle"))
           throw new Error("Additional public sources support the question research flow.");
@@ -3883,7 +3884,7 @@
         } else document.getElementById("f-q").focus();
         saveDraft();
       }
-      const sourceNames = { clinicaltrials: "ClinicalTrials.gov", epo: "EPO OPS", osf: "OSF Registrations" };
+      const sourceNames = { clinicaltrials: "ClinicalTrials.gov", epo: "EPO OPS", legaldatahunter: "Legal Data Hunter", osf: "OSF Registrations" };
       function launchFacts(rows) {
         return `<dl class="launch-facts">${rows.map(([label, value]) =>
           `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`;
@@ -3910,6 +3911,13 @@
         epo.disabled = configuration.epo === false && !epo.checked;
         document.getElementById("epo-status").textContent = configuration.epo
           ? "Patent disclosures. Credentials configured." : "Patent disclosures. Service credentials are missing.";
+        const legal = document.querySelector('[data-add-source="legaldatahunter"]');
+        if (legal) {
+          legal.disabled = configuration.legaldatahunter === false && !legal.checked;
+          document.getElementById("legaldatahunter-status").textContent = configuration.legaldatahunter
+            ? "Court decisions, legislation and doctrine. API key configured."
+            : "Court decisions, legislation and doctrine. The service API key is missing.";
+        }
         library.disabled = configuration.local_text === false && document.getElementById("f-corpus").value !== "local_text";
         const status = document.getElementById("local-text-status");
         status.hidden = configuration.local_text !== false;
@@ -3925,6 +3933,8 @@
           return "The service has no configured local text library. Choose public literature or configure an allowed directory.";
         if (retrieval?.additional_sources?.includes("epo") && S.sourceConfiguration?.epo === false)
           return "EPO OPS credentials are missing. Remove EPO OPS or configure its service credentials.";
+        if (retrieval?.additional_sources?.includes("legaldatahunter") && S.sourceConfiguration?.legaldatahunter === false)
+          return "The Legal Data Hunter API key is missing. Remove Legal Data Hunter or configure its service API key.";
         return "";
       }
       function showLaunchStep(step) {
