@@ -442,21 +442,22 @@ def _analysis_population(entry: Record) -> str | Record:
 
 
 def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dict[str, Record], dict[str, set[str]]]:
-    """Match the protocol's spelling and use a time only if every recorded follow-up agrees."""
+    """Match the protocol's spelling and use a time only if every recorded follow-up agrees. A result's time point is
+    its typed time point when it records one, as its envelope outcome takes it, else its words."""
     defined = {key: o for o in _rows(protocol) if (key := _outcome_key(o))}
     names: dict[str, str] = {}
-    times: dict[str, set[str]] = {}
+    times: dict[str, dict[str, Any]] = {}
     incomplete: set[str] = set()
     by_study: dict[str, set[str]] = {}
 
-    def remember(name: str | None, time: str | None, study: str | None = None) -> None:
+    def remember(name: str | None, time: Any, study: str | None = None) -> None:
         if name:
             key = study_table._outcome_name(name)
             names.setdefault(key, name)
             if isinstance(study, str):
                 by_study.setdefault(study, set()).add(key)
             if time:
-                times.setdefault(key, set()).add(time)
+                times.setdefault(key, {})[json.dumps(time, sort_keys=True)] = time
             elif study is not None:
                 incomplete.add(key)
 
@@ -469,13 +470,15 @@ def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dic
         planned = defined.get(key, {}) if (key := _outcome_key(link)) else {}
         recorded = result.get('outcome_result')
         point = recorded.get('time_point') if isinstance(recorded, dict) else None
+        typed = typed_time_point(recorded.get('timing'), Values(False), None, result.get('id')) \
+            if isinstance(recorded, dict) else None
         remember(_text(planned.get('name')) or _text(link.get('name')),
-                 _text(point.get('value')) if isinstance(point, dict) else None, result.get('study_id'))
+                 typed or (_text(point.get('value')) if isinstance(point, dict) else None), result.get('study_id'))
     outcomes: dict[str, Record] = {}
     for label, name in names.items():
-        points = times.get(label, set())
+        points = list(times.get(label, {}).values())
         agreed = label not in incomplete and len(points) == 1
-        outcomes[label] = {'name': name, 'time_point': next(iter(points)) if agreed else
+        outcomes[label] = {'name': name, 'time_point': points[0] if agreed else
                            unstated('unknown', 'No single time point for the shared outcome.')}
     return outcomes, by_study
 

@@ -681,3 +681,32 @@ def test_a_result_text_naming_the_recorded_quantity_beside_another_drug_or_phase
         found['fields']['intervention'] = bound(text)
         rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [found], 'studies': [study()]})
         assert not any(i['kind'] == 'text_disagrees_with_field' for i in rows[0]['issues']), text
+
+
+def test_unreadable_or_impossible_group_numbers_are_listed_and_not_sent():
+    rows = recorded_groups(('G1', 'intervention', '177.1', '27', 'about thirty-five'), ('G2', 'comparator', '58.8', '20', '-34'))
+    found = from_fields(rows=rows)
+    listed = {(i['kind'], i.get('where'), i['group_id']) for i in found['issues'] if 'group_id' in i}
+    assert {('value_not_decimal', 'denominator', 'G1'), ('value_not_decimal', 'denominator', 'G2'),
+            ('proportion_out_of_range', None, 'G1')} <= listed
+    assert found['envelope'] is not None
+    assert all('proportion' not in g and 'total' not in g for g in found['envelope']['assertion']['value']['groups'])
+
+
+def test_a_proportion_its_own_counts_cannot_give_is_listed():
+    rows = recorded_groups(('G1', 'intervention', '87.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    found = from_fields(rows=rows)
+    assert [(i['group_id'], i['proportion']) for i in found['issues'] if i['kind'] == 'proportion_disagrees_with_counts'] == [
+        ('G1', '87.1')]
+    assert not any(i['kind'] == 'proportion_disagrees_with_counts' for i in from_fields()['issues'])
+
+
+def test_a_dose_recorded_with_a_power_of_ten_is_sent_and_anchors_the_statement():
+    found = from_fields('Synbiotic 5 × 10^9 CFU daily raised eradication (RR 1.31).',
+                        quantities=[quantity('dose', 'CFU', '5 × 10^9')])
+    observed = [q for q in found['envelope']['scope']['observed']['quantities'] if q['kind'] == 'dose']
+    assert [q['value']['decimal'] for q in observed] == ['5000000000']
+    assert not any(i['kind'] in ('quantity_not_decimal', 'quantity_not_in_result') for i in found['issues'])
+    [asserted] = found['envelope']['scope']['asserted']['quantities']
+    assert asserted['value']['decimal'] == '5000000000' and asserted['value']['span']['text'] == '5 × 10^9'
+    assert found['origins']['/scope/asserted/quantities/0/value'] == 'result_field'

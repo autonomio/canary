@@ -11,6 +11,8 @@
 - Fix a claim linking study results with different time points losing its envelope: the time point is unknown, with each result's named.
 - Add `unlinked_result_numbers`, with its `study_result_id` and `numbers`, to `ClaimReviewCheck` in the API contract.
 - Send a negative recorded mean, such as a mean change, in the envelope with its sign.
+- Read a recorded dose, duration, age or sample size written with a power of ten, such as 5 × 10^9 CFU. List a group's value, total or standard deviation that is no plain decimal, a percentage above 100 and a proportion its own events and total cannot give.
+- Fix shared participant counts no longer matching a claim whose results record a typed time point: the shared outcome takes its time point as the claim's outcome does.
 - Declare each envelope number's `origins` in `ClaimEnvelopes`. List a recorded number longer than 1.4 allows, a malformed quantity row and a malformed typed time point instead of losing the envelope or sending part of it.
 
 ## v0.29.0 on 13th of December, 2026

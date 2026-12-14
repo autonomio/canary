@@ -368,7 +368,7 @@ def test_the_findings_place_an_added_field_on_an_older_result_with_its_mark(tmp_
 
 def test_malformed_quantity_rows_time_point_parts_and_numbers_are_study_issues():
     timing = {'value': value('six', 'R1-p1'), 'unit': ['week'], 'from': {'x': 1}, 'from_other': 5}
-    found = recorded(timing=timing, quantities=[5, {'kind': ['dose']}, {'kind': 'sample_size', 'value': value('1e3', 'R1-p1'),
+    found = recorded(timing=timing, quantities=[5, {'kind': ['dose']}, {'kind': 'sample_size', 'value': value('about 1000', 'R1-p1'),
                                                                         'low': None, 'high': None}])
     assert issues(found) == [('quantity_malformed', 1), ('quantity_malformed', 2),
                              ('timing_malformed', None), ('value_not_a_number', 'outcome_result/quantities/3/value'),
@@ -402,3 +402,63 @@ assert.match(envelopeIssue({kind:'quantity_malformed',study_result_id:'R1',quant
                                    'low': None, 'high': None, 'unit': 'mg', 'analysis_population': None}])
     assert 'result_field' in set(row['origins'].values()) <= {'result_field', 'text_checked'}
     jsonschema.validate(row['origins'], schema)
+
+
+def test_unreadable_group_numbers_of_a_typed_result_are_study_issues():
+    group = dict(recorded()['groups'][0], value=value('79.4%ish', 'R1-p1'), denominator=value('thirty-four', 'R1-p1'))
+    assert issues(recorded(groups=[group])) == [('value_not_a_number', 'outcome_result/groups/G1/denominator'),
+                                                ('value_not_a_number', 'outcome_result/groups/G1/value')]
+    older = recorded(groups=[group])
+    older.pop('outcome_kind')
+    assert issues(older) == []
+    dose = {'kind': 'dose', 'subject': None, 'statistic': None, 'value': value('5 × 10^9', 'R1-p1'), 'low': None,
+            'high': None, 'unit': 'CFU', 'analysis_population': None}
+    assert issues(recorded(quantities=[dose])) == []
+
+
+def test_the_unlinked_check_reads_a_percentage_record_as_a_percentage():
+    from canary.claim_checks import numbers_written
+    group = {'group_id': 'G1', 'value': value('0.5', 'p'), 'events': None, 'denominator': value('200', 'p')}
+    percent = {'fields': {'units': {'value': '%', 'paragraph_ids': ['p']}}, 'outcome_result': {'groups': [group]}}
+    unsaid = {'fields': {}, 'outcome_result': {'groups': [group]}}
+    assert numbers_written('Half, 50% of 200, responded.', percent, alone=False) == []
+    assert numbers_written('Half, 50% of 200, responded.', unsaid, alone=False) == ['50% of 200']
+    assert numbers_written('Few, 0.5% of 200, responded.', percent, alone=False) == ['0.5% of 200']
+
+
+def test_unreadable_and_inconsistent_group_numbers_are_worded(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r"""
+assert.match(envelopeIssue({kind:'value_not_decimal',where:'denominator',study_result_id:'R1',group_id:'G1',text:'thirty'}),/Recorded denominator of group G1 is “thirty”, which is not a plain decimal/);
+assert.match(envelopeIssue({kind:'value_not_decimal',where:'R1/outcome_result/timing/value',text:'six'}),/Recorded value is “six”/);
+assert.match(envelopeIssue({kind:'proportion_out_of_range',group_id:'G1',proportion:'177.1'}),/percentage 177.1 of group G1 is above 100/);
+assert.match(envelopeIssue({kind:'proportion_disagrees_with_counts',group_id:'G1',events:'27',total:'35',proportion:'87.1'}),/records 27 of 35, which does not give its recorded 87.1%/);
+""")
+
+
+def test_shared_counts_match_a_claim_whose_results_record_a_typed_time_point():
+    import json
+
+    from test_claim_envelopes import bound, built, claim, result, study
+    from test_contribution_envelopes import edition, prepare
+    timing = {'value': bound('6', 'W1-p1'), 'unit': 'week', 'from': 'end_of_treatment', 'from_other': None}
+    link = {'study_id': 'S2', 'shares': 'participants', 'status': 'confirmed',
+            'outcomes': [{'outcome': 'H. pylori eradication', 'shared': 10, 'size': 40, 'other_size': 40,
+                          'analysis_population': 'intention_to_treat', 'basis': 'b', 'passage_ids': []}]}
+    worth = []
+    for extra in ({}, {'timing': timing}):
+        graph = {'claims': [claim(study_result_ids=['R1', 'R2'])],
+                 'study_results': [result(**extra), result('R2', 'S2', **extra)],
+                 'studies': [study(shared_with=[link]),
+                             study('S2', reports=[{'kind': 'primary', 'identifiers': {'doi': '10.1000/b'}}])]}
+        rows, studies = built(graph)
+        [shared] = [o for s in studies for each in s.get('sharing', []) for o in each['outcomes']]
+        assert shared['outcome']['time_point'] == rows[0]['envelope']['outcome']['time_point']
+        document = edition()
+        document['method_metadata']['id_map']['evidence']['E1'] = 'e1'
+        document['sources'][0]['locator'] = json.dumps({'reference_id': 'W1'})
+        _, reports = prepare(document, {'claims': rows, 'studies': studies})
+        [pair] = reports['c1']['pairs']
+        assert pair['shared'] == 10 and not pair['unknown']
+        worth.append(reports['c1']['decimal'])
+    assert worth == ['1.6000', '1.6000']

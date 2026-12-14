@@ -303,6 +303,18 @@ def _disagreements(statement: str, result: Record, row: Record, recorded: dict[s
             [('events',), ('total', 'proportion'), ('implied',)])
 
 
+def _unreadable(result: Record, row: Record, read: dict[str, str | None], issues: list[Record], *, signed: bool) -> None:
+    """List each recorded group number that holds text but no plain decimal 1.4 can send: words, a sign where none
+    belongs, or more digits than 1.4 allows; and a binary group's percentage above a hundred, which is not sent."""
+    where = {'study_result_id': result.get('id'), 'group_id': row.get('group_id')}
+    for name, found in read.items():
+        text = _text(row.get(name))
+        if found is None and text is not None and _state(row.get(name)) is None and (name != 'standard_deviation' or signed):
+            issues.append({'kind': 'value_not_decimal', 'where': name, **where, 'text': text})
+    if not signed and read['value'] is not None and Fraction(read['value']) > 100:
+        issues.append({'kind': 'proportion_out_of_range', **where, 'proportion': read['value']})
+
+
 def group_comparison(statement: str, result: Record, study: Record | None,
                      issues: list[Record]) -> tuple[Record | None, list[str]]:
     """The groups' results the statement states, each number taken from the study result's recorded group and kept
@@ -325,8 +337,12 @@ def group_comparison(statement: str, result: Record, study: Record | None,
         group: Record = {'role': _role(row, named.get(group_id), issues, result)}
         value = _recorded(row.get('value'), signed=kind == 'continuous')
         size = _recorded(row.get('denominator'))
+        sd = _recorded(row.get('standard_deviation')) if kind == 'continuous' else None
+        _unreadable(result, row, {'value': value, 'denominator': size, 'standard_deviation': sd}, issues,
+                    signed=kind == 'continuous')
+        if kind != 'continuous' and value is not None and Fraction(value) > 100:
+            value = None
         if kind == 'continuous':
-            sd = _recorded(row.get('standard_deviation'))
             _disagreements(statement, result, row, {'mean': value, 'sd': sd, 'size': size}, issues,
                            [{'mean': _recorded(s.get('value')), 'sd': _recorded(s.get('standard_deviation')),
                              'size': _recorded(s.get('denominator'))} for s in rows if s is not row])
@@ -350,6 +366,11 @@ def group_comparison(statement: str, result: Record, study: Record | None,
                                'where': 'events',
                                **where, 'events': events, 'total': size})
                 held, events = {'state': events}, None
+            if events is not None and size is not None and value is not None and unit == '%' and Fraction(size) \
+                    and not any(_half_up(Fraction(events) * 100 / Fraction(size), places) == share
+                                for share, places in _percentages(value, unit)):
+                issues.append({'kind': 'proportion_disagrees_with_counts', **where, 'events': events, 'total': size,
+                               'proportion': value})
             count, pair = _events(statement, value, size) if value is not None and size is not None and unit == '%' \
                 and held is None and events is None else (None, [])
             if held is not None or events is not None or value is not None and size is not None:
@@ -551,6 +572,18 @@ def result_texts(results: list[Record], studies: dict[str, Record]) -> list[tupl
     return found
 
 
+def _recorded_amount(field: Any) -> str | None:
+    """A recorded dose, duration, age or sample size as 1.4 decimal text: a plain decimal, or one written with a power
+    of ten, such as 5 × 10^9 colony-forming units, when its exact value has a decimal form 1.4 allows."""
+    found = _recorded(field)
+    if found is not None:
+        return found
+    text = _text(field)
+    value = power_value(text) if text is not None else None
+    exact = exact_decimal(value) if value is not None and value >= 0 else None
+    return exact if exact is not None and len(exact) <= DECIMAL_LENGTH else None
+
+
 def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Record]:
     """The doses, durations, ages and sample sizes the study results record, as 1.4 quantities, each once. A row whose
     numbers are not plain decimals, whose sample size is not a whole number, or that is no quantity row the protocol
@@ -568,7 +601,7 @@ def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Rec
                     row[name] = quantity[name].strip()
             parts = {k: quantity.get(k) for k in ('value', 'low', 'high')
                      if _text(quantity.get(k)) is not None or _state(quantity.get(k)) is not None}
-            numbers = {k: _recorded(v) if _state(v) is None else None for k, v in parts.items()}
+            numbers = {k: _recorded_amount(v) if _state(v) is None else None for k, v in parts.items()}
             states = {k: _state(v) for k, v in parts.items() if _state(v) is not None}
             shape = set(parts) == {'value'} if quantity['kind'] == 'sample_size' else set(parts) in ({'value'}, {'low', 'high'})
             whole = quantity['kind'] != 'sample_size' or 'value' in states or \

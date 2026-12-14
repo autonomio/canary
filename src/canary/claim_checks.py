@@ -74,11 +74,11 @@ def _near(statement, share, total):
                      rf'(?<![0-9.,]){total}(?![0-9]|[.,][0-9])[^.;]{{0,60}}?(?<![0-9.,]){share}\s*%', statement) is not None
 
 
-def _percentages(share):
-    """The ways a recorded proportion can be written as a percentage: as recorded, and, for a fraction of one, a
-    hundred times it."""
+def _percentages(share, unit=None):
+    """The ways a recorded proportion can be written as a percentage: as recorded, and, for a fraction of one whose
+    `unit` is not %, a hundred times it."""
     forms = [share]
-    if re.fullmatch(r'[01]\.[0-9]+', share) and Decimal(share) <= 1:
+    if unit != '%' and re.fullmatch(r'[01]\.[0-9]+', share) and Decimal(share) <= 1:
         forms.append(format((Decimal(share) * 100).normalize(), 'f'))
     return forms
 
@@ -89,13 +89,16 @@ def numbers_written(statement, result, *, alone):
     result's time point or a dose, duration, age or sample size with its unit."""
     recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
     found = []
+    units = (result.get('fields') or {}).get('units') if isinstance(result.get('fields'), dict) else None
+    unit = units.get('value', units.get('text')) if isinstance(units, dict) else None
+    unit = unit.strip() if isinstance(unit, str) else None
     for group in recorded.get('groups') if isinstance(recorded.get('groups'), list) else []:
         if not isinstance(group, dict):
             continue
         events, total, share = _text(group.get('events')), _text(group.get('denominator')), _text(group.get('value'))
         if events and total and re.search(rf'(?<![0-9.,]){re.escape(events)}\s*(?:/|of|out of)\s*{re.escape(total)}(?![0-9]|[.,][0-9])', statement):
             found.append(f'{events}/{total}')
-        elif share and total and (form := next((f for f in _percentages(share) if _near(statement, f, total)), None)):
+        elif share and total and (form := next((f for f in _percentages(share, unit) if _near(statement, f, total)), None)):
             found.append(f'{form}% of {total}')
     if alone:
         timing = recorded.get('timing') if isinstance(recorded.get('timing'), dict) else {}
