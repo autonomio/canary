@@ -13,7 +13,8 @@ import httpx
 import jsonschema
 import pytest
 
-from canary import api_contract, cli, command_client, compact_bundle, dashboard, mcp_server, review_history, runs
+from canary import (api_contract, cli, command_client, compact_bundle, dashboard, discussion_draft, mcp_server,
+                    measurement_scoring, review_history, runs)
 from canary.research_bundle import file_hash
 from test_compact_bundle import prepared
 from test_review_history import decision
@@ -23,10 +24,12 @@ from test_review_history import decision
 def review_client(tmp_path):
     registry = tmp_path / 'registry.json'
     root = tmp_path / 'service'
+    scoring = discussion_draft.Drafts(root, None, 'measurement-scoring', measurement_scoring.score,
+                                      measurement_scoring.PROMPT_REFERENCE, measurement_scoring.FIELDS)
 
     def dispatch(request):
         handler = object.__new__(dashboard.Handler)
-        handler.supervisor = SimpleNamespace(registry=registry, root=root, export_cache=None)
+        handler.supervisor = SimpleNamespace(registry=registry, root=root, export_cache=None, scoring=scoring)
         handler.server = SimpleNamespace(server_port=8789)
         handler.path = request.url.raw_path.decode()
         handler.headers = request.headers

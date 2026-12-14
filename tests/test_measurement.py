@@ -447,8 +447,8 @@ def test_the_cli_refuses_a_contradicting_score_and_replaces_the_earlier_one():
             sent.append(json)
             return {'last_entry': 'h8'}
         return found
-    args = Namespace(key='k', setup=None, seed=None, score='C1/1.04/1', value='right', number_role='right', scope='fine',
-                     invented=False, evidence=None, reason=None, by='A. Reviewer', role='scorer')
+    args = Namespace(key='k', setup=None, seed=None, builder_model=None, run_scorer=False, score='C1/1.04/1',
+                     value='right', number_role='right', scope='fine', invented=False, evidence=None, reason=None, by='A. Reviewer', role='scorer')
     measurement_cli.run(args, request)
     assert sent[0]['replaces'] == 'e2' and sent[0]['expected_last_entry'] == 'h7'
     with pytest.raises(ValueError, match='envelope value'):
@@ -484,7 +484,8 @@ def test_the_cli_records_a_setup_only_for_the_edition_with_envelopes_and_replace
             sent.append(json)
             return {'last_entry': 'h4'}
         return found
-    args = Namespace(key='k', setup=str(values), seed=3, score=None, by='A. Reviewer', role='scorer')
+    args = Namespace(key='k', setup=str(values), seed=3, score=None, by='A. Reviewer', role='scorer',
+                     builder_model=None, run_scorer=False)
     measurement_cli.run(args, request)
     assert sent[0]['replaces'] == 'e1' and sent[0]['decision']['measurement']['edition_number'] == 2
     found['built'] = {'latest_edition': 3}
