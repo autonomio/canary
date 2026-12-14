@@ -595,3 +595,48 @@ def test_malformed_groups_or_quantities_containers_keep_the_envelope():
         rows, _ = built({'claims': [claim(text='Inulin 900 mg for 14 days helped.')],
                          'study_results': [result(**broken)], 'studies': [study()]})
         assert rows[0]['envelope'] is not None, broken
+
+
+def test_an_older_result_without_events_still_lists_a_written_percentage_that_disagrees():
+    rows = recorded_groups(('G1', 'intervention', '77.1', None, '35'), ('G2', 'comparator', '58.8', None, '34'))
+    for row in rows:
+        row.pop('events')
+    found = from_fields('Eradication was 27/35 (75.0%) versus 20/34 (58.8%).', rows=rows, older=True)
+    assert [(i['group_id'], i['where'], i['field'], i['text']) for i in found['issues']
+            if i['kind'] == 'text_disagrees_with_field'] == [('G1', 'proportion', '77.1', '75.0')]
+
+
+def test_a_result_text_quantity_of_another_form_statistic_or_unit_scale_does_not_disagree():
+    ages = from_fields(quantities=[quantity('age', 'years', '9.1', statistic='mean')])
+    assert not any(i['kind'] == 'text_disagrees_with_field' and i['where'] == 'quantities' for i in ages['issues'])
+    weeks = from_fields(quantities=[quantity('duration', 'weeks', '2')], intervention=None)
+    found = result(quantities=[quantity('duration', 'weeks', '2')])
+    found['fields']['intervention'] = bound('Inulin for 14 days')
+    rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [found], 'studies': [study()]})
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in rows[0]['issues'])
+    found['fields']['intervention'] = bound('Inulin for 21 days')
+    rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [found], 'studies': [study()]})
+    assert {'kind': 'text_disagrees_with_field', 'where': 'quantities', 'study_result_id': 'R1', 'quantity': 'duration',
+            'text': ['21']} in rows[0]['issues']
+    assert weeks['envelope'] is not None
+
+
+def test_whole_counts_written_with_a_zero_fraction_are_counts():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27.0', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    found = from_fields(rows=rows)
+    assert not any(i['kind'] == 'events_not_a_count' for i in found['issues'])
+    assert found['envelope']['assertion']['value']['groups'][0]['events']['decimal'] == '27'
+    sized = from_fields(quantities=[quantity('sample_size', 'participants', '40.0')])
+    assert not any(i['kind'] == 'quantity_not_decimal' for i in sized['issues'])
+    [size] = [q for q in sized['envelope']['scope']['observed']['quantities'] if q['kind'] == 'sample_size']
+    assert size['value']['decimal'] == '40'
+
+
+def test_a_negative_recorded_mean_reaches_the_envelope_and_a_blank_unit_is_unstated():
+    rows = [{'group_id': g, 'role': role, 'value': bound(v), 'events': None, 'standard_deviation': bound('1.1'),
+             'denominator': bound('30')} for g, role, v in (('G1', 'intervention', '-1.2'), ('G2', 'comparator', '0.4'))]
+    found = from_fields('Scores changed by -1.2 versus 0.4.', rows=rows, kind='continuous', units='points',
+                        quantities=[quantity('dose', '  ', '900')])
+    assert [g['mean']['decimal'] for g in found['envelope']['assertion']['value']['groups']] == ['-1.2', '0.4']
+    [dose] = [q for q in found['envelope']['scope']['observed']['quantities'] if q['kind'] == 'dose']
+    assert dose['unit'] == {'state': 'unknown', 'note': 'No unit was recorded.'}

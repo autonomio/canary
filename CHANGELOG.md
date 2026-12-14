@@ -9,6 +9,8 @@
 - Show the new fields, issues and number origins in the study table and the claim envelope.
 - Score a binary result's recorded events in the extraction evaluation, and give them with the proportion in PRISMA item 19, which follows the recorded outcome kind.
 - Fix a claim linking study results with different time points losing its envelope: the time point is unknown, with each result's named.
+- Add `unlinked_result_numbers`, with its `study_result_id` and `numbers`, to `ClaimReviewCheck` in the API contract.
+- Send a negative recorded mean, such as a mean change, in the envelope with its sign.
 
 ## v0.29.0 on 13th of December, 2026
 

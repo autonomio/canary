@@ -259,8 +259,26 @@ def test_prisma_reads_a_recorded_continuous_kind_over_its_events_key():
 
 
 def test_unlinked_number_checks_survive_malformed_groups_and_quantities():
-    from canary.claim_checks import numbers_written
+    from canary.claim_checks import check, numbers_written
     assert numbers_written('Seven of 34.', {'outcome_result': {'groups': 5, 'quantities': 5}}, alone=True) == []
+    groups = [{'group_id': 'G2', 'value': value('58.8', 'p'), 'events': value('20', 'p'), 'denominator': value('34', 'p')}]
+    payload = {'claims': [{'id': 'C1', 'kind': 'source_record', 'study_result_ids': [], 'text': 'Control was 20/34.'}],
+               'study_results': [{'id': 'R-BROKEN', 'outcome_result': {'groups': 5, 'quantities': 5}},
+                                 {'id': 'R-GOOD', 'outcome_result': {'groups': groups}}]}
+    assert [(r['study_result_id'], r['numbers']) for r in check(payload) if r['kind'] == 'unlinked_result_numbers'] == [
+        ('R-GOOD', ['20/34'])]
+
+
+def test_an_unlinked_result_check_validates_against_the_api_contract_and_reads_a_fractional_proportion():
+    from canary import api_contract
+    from canary.claim_checks import check
+    groups = [{'group_id': 'G1', 'value': value('0.771', 'p'), 'events': None, 'denominator': value('35', 'p')}]
+    payload = {'claims': [{'id': 'C1', 'kind': 'source_record', 'study_result_ids': [],
+                           'text': 'Eradication was 77.1% of 35 patients.'}],
+               'study_results': [{'id': 'R1', 'outcome_result': {'groups': groups}}]}
+    [record] = [r for r in check(payload) if r['kind'] == 'unlinked_result_numbers']
+    assert record['numbers'] == ['77.1% of 35']
+    jsonschema.validate(record, api_contract.schemas()['ClaimReviewCheck'])
 
 
 def test_prisma_reads_groups_without_a_recorded_kind_or_events_as_values():
@@ -306,3 +324,40 @@ def test_envelope_issues_name_a_role_from_a_description_and_a_reversed_range(tmp
 assert.match(envelopeIssue({kind:'text_disagrees_with_field',where:'role',group_id:'G1',field:'comparator',text:'intervention'}),/The study’s description of group G1 matches its intervention text where the result records it as comparator; the recorded role is kept/);
 assert.match(envelopeIssue({kind:'quantity_range_reversed',quantity_kind:'age',quantity:3}),/Recorded age range 3 runs high to low, so it is not sent/);
 """)
+
+
+def test_a_time_point_or_events_corrected_to_nothing_keeps_its_correction_mark(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    mark = {'text': '6', 'passage_ids': ['p'], 'correction_id': 'X1'}
+    group = {'group_id': 'G1', 'role': 'intervention', 'events': None, 'value': None, 'standard_deviation': None,
+             'denominator': None, 'corrected_fields': {'events': mark}}
+    outcome = {'outcome_kind': 'continuous', 'groups': [group], 'timing': None, 'quantities': [],
+               'corrected_fields': {'timing': {'previous': {'value': mark, 'unit': 'week', 'from': 'randomization'}}}}
+    graph = {'study_results': [{'id': 'R1', 'study_id': 'S1', 'outcome_result': outcome}]}
+    run_dashboard(tmp_path, graph, r"""
+const html=outcomeResultHtml(graph,graph.study_results[0]);
+assert.match(html,/<dt>Typed time point<\/dt><dd><span class="muted">None recorded<\/span>/);
+assert.match(html,/G1 events/);
+assert.ok((html.match(/Corrected/g) || []).length >= 2, html);
+""")
+
+
+def test_the_findings_place_an_added_field_on_an_older_result_with_its_mark(tmp_path, monkeypatch):
+    from canary import contribution_editions
+    def change(field, new):
+        return {'record': 'result', 'id': 'R1', 'field': field, 'old': None, 'new': new, 'entry_id': 'E1',
+                'reason': 'Read from Table 2.', 'decided_by': 'reviewer', 'claims': []}
+    changes = [change('outcome_result/outcome_kind', 'binary'),
+               change('outcome_result/groups/0/events', {'text': '27', 'passage_ids': ['p']}),
+               change('outcome_result/timing', {'value': {'text': '6', 'passage_ids': ['p']}, 'unit': 'week',
+                                                'from': 'randomization', 'from_other': None}),
+               change('fields/bogus_name', {'text': 'x', 'passage_ids': ['p']})]
+    monkeypatch.setattr(contribution_editions, 'summary', lambda row: {'corrections': changes, 'number': 2, 'sha256': 'a', 'previous_sha256': 'b', 'last_entry': 'E1'})
+    answer = {'study_results': [{'id': 'R1', 'fields': {}, 'outcome_result': {
+        'groups': [{'group_id': 'G1', 'value': {'value': '77.1', 'paragraph_ids': ['p']}}]}}], 'claims': [], 'syntheses': []}
+    shown = contribution_editions.annotate(answer, tmp_path, rows=[{'number': 2}])
+    recorded = shown['study_results'][0]['outcome_result']
+    assert recorded['outcome_kind'] == 'binary' and recorded['corrected_fields']['outcome_kind']['entry_id'] == 'E1'
+    assert recorded['groups'][0]['events']['corrected']['entry_id'] == 'E1'
+    assert recorded['timing']['corrected']['entry_id'] == 'E1'
+    assert 'bogus_name' not in shown['study_results'][0]['fields']

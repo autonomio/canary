@@ -379,8 +379,13 @@ def schemas():
                     "record, source or count reads. session_version is where the session's file is kept with the working "
                     'sources (rounds/NNN/{kind}-{path}); null when it removed the file or left a link. Absent when none.')},
             ['round','kind'],closed=False),
-        'ClaimReviewCheck':obj({'kind':{'enum':['missing_study_result','context_wording','possible_duplicate']},
-            'claim_ids':arr(S),'blocking':B,'message':S}, ['kind','claim_ids','blocking','message']),
+        'ClaimReviewCheck':obj({'kind':{'enum':['missing_study_result','context_wording','possible_duplicate',
+                                               'unlinked_result_numbers']},
+            'claim_ids':arr(S),'blocking':B,'message':S,
+            'study_result_id':dict(S,description='unlinked_result_numbers only: the study result whose numbers the '
+                                   'statement writes without linking it.'),
+            'numbers':dict(arr(S),description='unlinked_result_numbers only: those numbers as the result records them.')},
+            ['kind','claim_ids','blocking','message']),
         'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'reviewer_reason':S,
             'issue_types':audit_issue_types,
             'statement_sha256':S,'claim_snapshot_sha256':S,'validation_issues':arr(S),

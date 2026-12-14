@@ -1,5 +1,6 @@
 """Cheap claim checks: structural failures and explicitly nonsemantic review cues."""
 from collections import defaultdict
+from decimal import Decimal
 import re
 
 from .research_spec import digest
@@ -72,6 +73,15 @@ def _near(statement, share, total):
                      rf'(?<![0-9.,]){total}(?![0-9]|[.,][0-9])[^.;]{{0,60}}?(?<![0-9.,]){share}\s*%', statement) is not None
 
 
+def _percentages(share):
+    """The ways a recorded proportion can be written as a percentage: as recorded, and, for a fraction of one, a
+    hundred times it."""
+    forms = [share]
+    if re.fullmatch(r'[01]\.[0-9]+', share) and Decimal(share) <= 1:
+        forms.append(format((Decimal(share) * 100).normalize(), 'f'))
+    return forms
+
+
 def numbers_written(statement, result, *, alone):
     """The numbers of `result` that `statement` writes in a form that ties them to it: a group's events over its total,
     or its proportion as a percentage together with its total; and, for a claim that links no result at all, the
@@ -84,8 +94,8 @@ def numbers_written(statement, result, *, alone):
         events, total, share = _text(group.get('events')), _text(group.get('denominator')), _text(group.get('value'))
         if events and total and re.search(rf'(?<![0-9.,]){re.escape(events)}\s*(?:/|of|out of)\s*{re.escape(total)}(?![0-9])', statement):
             found.append(f'{events}/{total}')
-        elif share and total and _near(statement, share, total):
-            found.append(f'{share}% of {total}')
+        elif share and total and (form := next((f for f in _percentages(share) if _near(statement, f, total)), None)):
+            found.append(f'{form}% of {total}')
     if alone:
         timing = recorded.get('timing') if isinstance(recorded.get('timing'), dict) else {}
         rows = [(timing.get('value'), timing.get('unit'))]

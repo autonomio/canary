@@ -111,8 +111,16 @@ def places(statement: str, value: str, after: str = '') -> list[re.Match]:
 
 
 def _stated(statement: str, value: str | None, after: str = '') -> Record | None:
-    """The number `value` where the statement writes it, outside the doses, durations and ages it writes: with its span
-    when written once, without when written more than once, or None when not written."""
+    """The number `value` where the statement writes it, outside the doses, durations and ages it writes, a negative
+    one with its minus sign: with its span when written once, without when written more than once, or None when not
+    written."""
+    if value is not None and value.startswith('-') and decimal(value[1:]) is not None:
+        signed = [m for m in re.finditer(rf'(?<![0-9.,])(?<![0-9]\s)([-\u2212]{re.escape(value[1:])}){after}(?![0-9]|[.,][0-9])',
+                                         statement)]
+        if len(signed) == 1:
+            start, end = signed[0].start(1), signed[0].end(1)
+            return {'decimal': value, 'span': {'start': start, 'end': end, 'text': statement[start:end]}}
+        return {'decimal': value} if signed else None
     if value is None or decimal(value) is None:
         return None
     taken = [(n['span']['start'], n['span']['end']) for row in quantities(statement, spans=True)
@@ -171,10 +179,17 @@ def _events(statement: str, proportion: str, total: str) -> tuple[str | None, li
     return count, found
 
 
-def _recorded(field: Any) -> str | None:
-    """A recorded number's exact decimal text, or None when the field holds no plain decimal."""
+def _recorded(field: Any, *, signed: bool = False) -> str | None:
+    """A recorded number's exact decimal text, or None when the field holds no plain decimal; a `signed` one, such
+    as a mean change, may be negative."""
     found = _text(field)
-    return decimal(found) if found is not None else None
+    if found is None:
+        return None
+    found = found.strip()
+    if signed and found[:1] in ('-', '\u2212'):
+        magnitude = decimal(found[1:])
+        return '-' + magnitude if magnitude is not None and _fraction(magnitude) != 0 else magnitude
+    return decimal(found)
 
 
 def _kind(recorded: Record, rows: list[Record], unit: str | None) -> str | None:
@@ -291,7 +306,8 @@ def group_comparison(statement: str, result: Record, study: Record | None,
     for index, row in enumerate(rows):
         group_id = row.get('group_id') if isinstance(row.get('group_id'), str) else None
         group: Record = {'role': _role(row, named.get(group_id), issues, result)}
-        value, size = _recorded(row.get('value')), _recorded(row.get('denominator'))
+        value = _recorded(row.get('value'), signed=kind == 'continuous')
+        size = _recorded(row.get('denominator'))
         if kind == 'continuous':
             sd = _recorded(row.get('standard_deviation'))
             _disagreements(statement, result, row, {'mean': value, 'sd': sd, 'size': size}, issues,
@@ -311,13 +327,15 @@ def group_comparison(statement: str, result: Record, study: Record | None,
             elif raw is not None and held is None and events is None:
                 issues.append({'kind': 'value_not_decimal', 'where': 'events', **where, 'text': _text(raw) or repr(raw)})
                 held = {'state': 'not_a_plain_decimal'}
-            elif events is not None and ('.' in events or size is not None and Fraction(events) > Fraction(size)):
-                issues.append({'kind': 'events_not_a_count' if '.' in events else 'events_exceed_total', 'where': 'events',
+            elif events is not None and (Fraction(events).denominator != 1 or size is not None
+                                         and Fraction(events) > Fraction(size)):
+                issues.append({'kind': 'events_not_a_count' if Fraction(events).denominator != 1 else 'events_exceed_total',
+                               'where': 'events',
                                **where, 'events': events, 'total': size})
                 held, events = {'state': events}, None
             count, pair = _events(statement, value, size) if value is not None and size is not None and unit == '%' \
                 and held is None and events is None else (None, [])
-            if held is not None or events is not None:
+            if held is not None or events is not None or value is not None and size is not None:
                 _disagreements(statement, result, row, {'events': events, 'total': size, 'proportion': value}, issues,
                                [{'events': _recorded(s.get('events')), 'total': _recorded(s.get('denominator')),
                                  'proportion': _recorded(s.get('value'))} for s in rows if s is not row], held=held)
@@ -482,10 +500,16 @@ def _unit_key(unit: Any) -> str | None:
     return TIME_WORDS.get(text.lower(), text) if text else None
 
 
+DAYS = {'days': 1, 'weeks': 7}
+
+
 def _signature(row: Record) -> tuple:
-    parts = tuple(_fraction(row[k]['decimal']) if isinstance(row.get(k), dict) and 'decimal' in row[k] else None
+    """A quantity's kind, numbers and unit, with days and weeks counted in days, so 2 weeks is 14 days."""
+    unit = _unit_key(row['unit'])
+    scale = DAYS.get(unit, 1) if row['kind'] in ('duration', 'age') else 1
+    parts = tuple(_fraction(row[k]['decimal']) * scale if isinstance(row.get(k), dict) and 'decimal' in row[k] else None
                   for k in ('value', 'low', 'high'))
-    return row['kind'], parts, _unit_key(row['unit'])
+    return row['kind'], parts, 'days' if scale != 1 or unit == 'days' and row['kind'] in ('duration', 'age') else unit
 
 
 def result_texts(results: list[Record], studies: dict[str, Record]) -> list[tuple[Any, str]]:
@@ -528,7 +552,9 @@ def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Rec
             states = {k: _state(v) for k, v in parts.items() if _state(v) is not None}
             shape = set(parts) == {'value'} if quantity['kind'] == 'sample_size' else set(parts) in ({'value'}, {'low', 'high'})
             whole = quantity['kind'] != 'sample_size' or 'value' in states or \
-                re.fullmatch(r'(0|[1-9][0-9]*)', numbers.get('value') or '')
+                numbers.get('value') is not None and Fraction(numbers['value']).denominator == 1
+            if quantity['kind'] == 'sample_size' and whole and 'value' not in states:
+                numbers['value'] = str(Fraction(numbers['value']).numerator)
             place = {'study_result_id': result.get('id'), 'quantity': index + 1, 'quantity_kind': quantity['kind']}
             if not shape or any(numbers[k] is None for k in parts if k not in states) or not whole:
                 issues.append({'kind': 'quantity_not_decimal', **place, 'texts': {k: _text(v) for k, v in parts.items()}})
@@ -538,7 +564,7 @@ def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Rec
                 issues.append({'kind': 'quantity_range_reversed', **place})
                 continue
             row.update({k: states.get(k, {'decimal': v}) for k, v in numbers.items()})
-            unit = _text(quantity.get('unit'))
+            unit = quantity['unit'].strip() or None if isinstance(quantity.get('unit'), str) else None
             row['unit'] = TIME_WORDS.get(unit.lower(), unit) if unit and quantity['kind'] in ('duration', 'age') else \
                 unit or _unstated('unknown', 'No unit was recorded.')
             if quantity['kind'] == 'sample_size':
@@ -571,25 +597,40 @@ def observed_quantities(results: list[Record], studies: dict[str, Record],
     issues = [] if issues is None else issues
     found = recorded_quantities(results, issues)
     kinds: dict[Any, set] = {}
+    comparable: dict[Any, list[Record]] = {}
     for result in results:
         recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
         rows = recorded.get('quantities') if isinstance(recorded.get('quantities'), list) else []
-        kinds.setdefault(result.get('id') if isinstance(result.get('id'), str) else None, set()).update(
-            q['kind'] for q in rows if isinstance(q, dict) and isinstance(q.get('kind'), str))
+        key = result.get('id') if isinstance(result.get('id'), str) else None
+        kinds.setdefault(key, set()).update(q['kind'] for q in rows if isinstance(q, dict) and isinstance(q.get('kind'), str))
+        comparable.setdefault(key, []).extend(recorded_quantities([result], []))
     held = {_signature(row) for row in found}
     read = []
     for result_id, text in result_texts(results, studies):
+        key = result_id if isinstance(result_id, str) else None
         for row in quantities(text, spans=False):
             if _signature(row) in held:
                 continue
-            if row['kind'] in kinds.get(result_id if isinstance(result_id, str) else None, set()):
-                issues.append({'kind': 'text_disagrees_with_field', 'where': 'quantities', 'study_result_id': result_id,
-                               'quantity': row['kind'], 'text': [row[k]['decimal'] for k in ('value', 'low', 'high') if k in row]})
+            if row['kind'] in kinds.get(key, set()):
+                if any(_comparable(row, mine) for mine in comparable.get(key, [])):
+                    issues.append({'kind': 'text_disagrees_with_field', 'where': 'quantities', 'study_result_id': result_id,
+                                   'quantity': row['kind'],
+                                   'text': [row[k]['decimal'] for k in ('value', 'low', 'high') if k in row]})
                 continue
             held.add(_signature(row))
             read.append(len(found))
             found.append(row)
     return found, read
+
+
+def _comparable(written: Record, recorded: Record) -> bool:
+    """Whether a quantity the result text gives measures the same thing as one the result records: the same kind and
+    form, a value or a range, the same statistic where both name one, and a unit in common, days and weeks counted
+    together. Only such a pair can disagree."""
+    mine, theirs = _signature(written), _signature(recorded)
+    same_form = [part is None for part in mine[1]] == [part is None for part in theirs[1]]
+    statistics = written.get('statistic'), recorded.get('statistic')
+    return mine[0] == theirs[0] and mine[2] == theirs[2] and same_form and (None in statistics or len(set(statistics)) == 1)
 
 
 def asserted_quantities(statement: str, observed: list[Record], issues: list[Record],
