@@ -551,7 +551,7 @@ STATE_WORDS = {'measured_not_reported': ('unreported', 'Measured but not reporte
 
 def _state(field: Any) -> Record | None:
     """A recorded field state as a 1.4 unstated value, or None when the field holds no state."""
-    if isinstance(field, dict) and field.get('state') in STATE_WORDS:
+    if isinstance(field, dict) and isinstance(field.get('state'), str) and field['state'] in STATE_WORDS:
         return _unstated(*STATE_WORDS[field['state']])
     return None
 

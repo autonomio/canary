@@ -785,3 +785,11 @@ def test_a_fraction_of_one_proportion_is_placed_as_its_percentage():
     both = from_fields('Remission was 15/30 (50%) versus 6/30 (20%); adverse events 0.5% overall.', rows=rows,
                        units='events')
     assert [g.get('proportion', {}).get('decimal') for g in both['envelope']['assertion']['value']['groups']] == [None, '20']
+
+
+def test_a_state_that_is_not_text_keeps_the_envelope():
+    found = from_fields(quantities=[quantity('dose', 'mg', '900'), {'kind': 'age', 'subject': None, 'statistic': None,
+                                                                   'value': {'state': ['x']}, 'low': None, 'high': None,
+                                                                   'unit': 'years', 'analysis_population': None}])
+    assert found['envelope'] is not None
+    assert [q['kind'] for q in found['envelope']['scope']['observed']['quantities']][:1] == ['dose']
