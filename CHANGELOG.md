@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.31.0 on 15th of December, 2026
+
+- Name a scorer in the measurement setup, with its model, version, reasoning effort, prompt SHA-256, the run's research model and the model that wrote the envelope builder; refuse a scorer that is either of those two models.
+- Add `POST /api/runs/{key}/measurement/scoring` and `GET /api/runs/{key}/measurement/scoring/{scoring_id}`, with the MCP tools `canary_measurement_scoring_start` and `canary_measurement_scoring`, to have `gpt-6.3-astra` score every number from the row form a person fills in, without the Values verdict, recording each score as a software proposal naming the scorer model, its version and its prompt's SHA-256.
+- Count only the named scorer's proposals under such a setup, and list a software proposal from any other model, version or prompt in `unreadable_decisions`.
+- Send to a person every number the scorer marks wrong and a seeded tenth, at least five, of those it marks right, and every number it marks right once a sampled one turns out wrong; keep the result `incomplete` until they are reviewed.
+- Add `review` to the measurement result, with how many numbers the scorer scored, how many a person reviewed and which scores the person changed, and give each row the scorer's score, why it is reviewed, whether a person reviewed it and whether the person changed it.
+- Add `offered_scorer` and `scoring` to `Measurement`, and `--builder-model` and `--run-scorer` to `canary measurement`.
+- Show the scorer, its review and each number's scorer score in the dashboard, offer the scorer in the setup form, and accept a scorer's score in one click.
+
 ## v0.30.0 on 14th of December, 2026
 
 - Record each group's role, its events for a binary outcome, the outcome kind, the time point typed with its value, unit and start, and each dose, duration, age and sample size of a study result, with passages and per-field states. Runs started on the previous schema keep reading.

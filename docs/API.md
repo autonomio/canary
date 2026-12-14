@@ -521,11 +521,49 @@ cannot be read are listed in `unreadable_decisions`. Decisions on one subject th
 and text, are listed in `unreadable_passages` by file and line. `built` repeats the envelopes' record of how they
 were built.
 
+### The scorer
+
+A setup can name a scorer in its `scorer` object: the model, its version and reasoning effort, the SHA-256 of its
+prompt, the model that researched the run and the model that wrote the envelope builder. The scorer must be neither of
+those two, compared without case or surrounding spaces; a setup naming either is refused. The measurement response's
+`offered_scorer` gives the scorer Canary runs, `gpt-6.3-astra` at effort `high`, with its prompt, the prompt's SHA-256
+and the run's research model, read from the run, or null when the run records none. A setup whose `research_model` is
+not the run's counts no scorer proposal, and `result.review.problem` says why.
+
+Under such a setup every row is scored, so `sample` holds every row and each agreeing row counts once.
+`POST /api/runs/{key}/measurement/scoring` with `{}` starts a scoring session and returns its receipt with status 202;
+`GET /api/runs/{key}/measurement/scoring/{scoring_id}` reads it; the MCP tools are `canary_measurement_scoring_start`
+and `canary_measurement_scoring`. The scorer reads, for each row it has not scored, the form a person fills in without
+the Values verdict: the statement with the number marked between ⟦ and ⟧, the anchoring envelope value or null, the
+observed and asserted scope, and the source passages. It scores up to 40 rows per session, and each session's scores
+are recorded before the next begins, each as a `measurement:ROW` decision with status `proposed`, its reason, the
+row's passages as evidence and `proposed_by` naming the scorer: `name` is the model, `model_version` its version and
+`prompt_reference` `sha256:` and the prompt's SHA-256. A score the reply gives in the wrong shape, for a row not
+offered, twice, with role and scope `no_envelope_value` when the row has an envelope value or only one of them when it
+has none, or without a reason is listed in the receipt's `left_out`, and the session is asked once to correct them.
+Starting a session while one runs for the run answers 409 `scoring_running`; a setup without a scorer, or a scorer
+whose prompt this service does not run, answers 409 `scoring_unavailable`. Only the named scorer's proposals count; a
+software proposal from any other model, version or prompt is listed in `unreadable_decisions`.
+
+`result.review` says which rows a person reviews. Once the scorer has scored every row, the rows it marks right, with
+value and role right, scope fine and nothing invented, are sampled with the setup's seed: a tenth, rounded up, and at
+least five, or all of them when there are fewer. A person reviews every row it marks wrong and every sampled row. When
+a person scores any sampled row wrong, every row the scorer marked right goes to review and `escalated` is true. A
+person's accepted or changed score replaces the scorer's. The review gives its `state`, `waiting_for_scorer`,
+`reviewing` or `complete`; how many rows the scorer scored, `scored_by_scorer`, and those it has not, `waiting`; the
+rows it marked wrong, `flagged`; how many it marked right; the rows `sampled` and those of them found wrong; how many
+rows are to review and how many a person reviewed; the rows still `unreviewed`; reviews beyond the plan; and the rows
+whose score a person `changed`. The outcome stays `incomplete` until the review is complete. Each row carries the
+scorer's score in `scorer_score` with its entry, proposer and reason, why it is reviewed in `review` (`flagged`,
+`sampled`, `escalated` or null), whether a person `reviewed` it, and whether the person `changed` the scorer's score.
+
 `canary measurement KEY --setup FILE --seed N` records the setup from a file holding `claim_ids` and `verdicts`, with
-the edition read from the run. `canary measurement KEY --score ROW --value right --number-role right --scope fine`
+the edition read from the run; `--builder-model NAME` adds the scorer Canary offers, naming the model that wrote the
+envelope builder. `canary measurement KEY --run-scorer` starts a scoring session and prints its receipt. `canary measurement KEY --score ROW --value right --number-role right --scope fine`
 records a score, with `--invented`, `--evidence` and `--reason`; both take `--by NAME --role ROLE`. Without either it
-prints the measurement. The dashboard shows it under the run's answer: the setup form, the result and its checks, and a
-form for each sampled number with its passages.
+prints the measurement. The dashboard shows it under the run's answer: the setup form, which offers the scorer, the
+result and its checks, the scorer and its review with a button that has it score the numbers it has not, and a form for
+each number to review with its passages, the scorer's score and reason, and a button that accepts it.
 
 ## Risk-of-bias assessments
 
