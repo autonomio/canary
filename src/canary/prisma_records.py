@@ -6,7 +6,7 @@ from . import effect_sizes
 from .methods import UNEVALUATED
 from .methods_automation import EARLIER_RESEARCH_LABELS, ROLES
 from .review_history import subject_id
-from .source_adapters import LABELS, NAMES
+from .source_adapters import LABELS, NAMES, ldh_date_restricted
 from .study_table import PRECISION_PARTS, STATE_WORDS, describe_precision, field_state, typed_precision
 
 SOURCES = {'openalex': 'OpenAlex', 'local_text': 'Local text library', **LABELS}
@@ -73,7 +73,10 @@ def searches(view: dict, appendix: dict | None) -> dict[str, Answer]:
         for source in registers:
             dates = sorted(row['last_search'][:10] for _, row in by_source[source] if _text(row.get('last_search')))
             when = f', last on {dates[-1]}' if dates else ', with no recorded date'
-            lines.append(f"{label(source)}: {_plural(len(by_source[source]), 'search')}{when}. No date restriction is recorded.")
+            dated_query = source == 'legaldatahunter' and any(ldh_date_restricted(row.get('search')) for _, row in by_source[source])
+            restriction = ('Some searches limit documents by date; the dates are in the recorded queries.' if dated_query
+                           else 'No date restriction is recorded.')
+            lines.append(f"{label(source)}: {_plural(len(by_source[source]), 'search')}{when}. {restriction}")
         answers['6:3'] = ('partial', [_passage('\n'.join(lines), *(f'/methods/searches/{index}' for source in registers
                                                                        for index, _ in by_source[source]))])
     leads = _dict(view.get('coverage')).get('citation_leads')

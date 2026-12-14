@@ -65,7 +65,7 @@ def schemas():
                         'access':fixed('open_full_text')}
     local_config = obj({'directory':dict(S,pattern='^/',maxLength=4096),
                         'metadata':dict(S,pattern='^/',maxLength=4096)}, ['directory'])
-    additional = dict(arr({'type':'string','enum':list(ADDITIONAL_SOURCES)}),uniqueItems=True,maxItems=3,default=[])
+    additional = dict(arr({'type':'string','enum':list(ADDITIONAL_SOURCES)}),uniqueItems=True,maxItems=len(ADDITIONAL_SOURCES),default=[])
     retrieval = {'oneOf': [obj(dict(retrieval_fields, corpus=fixed('fresh'), additional_sources=additional,
                                     selection=dict(S,enum=['coverage','citation_graph','screen_all'],default='coverage'))),
         obj(dict(retrieval_fields, corpus=fixed('local_text'), local_text=local_config,
