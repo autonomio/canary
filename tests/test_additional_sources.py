@@ -38,12 +38,23 @@ PATENT = b'''<world-patent-data><biblio-search total-result-count="1"><exchange-
 <invention-title lang="en">Synthetic patent disclosure</invention-title></bibliographic-data>
 <abstract lang="en"><p>Synthetic disclosure abstract.</p></abstract></exchange-document>
 </exchange-documents></biblio-search></world-patent-data>'''
+LEGAL_HIT = {'id': 'EU/CURIA::62015CJ0219', 'source': 'EU/CURIA', 'source_id': '62015CJ0219', 'score': 0.02,
+             'title': 'Case C-219/15', 'snippet': 'Synthetic judgment snippet on a notified body.',
+             'url': 'https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:62015CJ0219', 'country': 'EU',
+             'court': 'Court of Justice', 'court_tier': 1, 'date': '2017-02-16', 'ecli': None}
+LEGAL_DOC = {'source': 'EU/CURIA', 'source_id': '62015CJ0219', 'data_type': 'case_law',
+             'title': 'Case C-219/15, Synthetic applicant v Synthetic notified body',
+             'text': 'Synthetic judgment text on the obligations of a notified body. ' * 20,
+             'url': 'https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:62015CJ0219', 'date': '2017-02-16',
+             'country': 'EU', 'court': 'Court of Justice', 'court_tier': 1, 'licence_notice': None, 'meta': {}}
+LEGAL_SEARCH = json.dumps({'q': 'synthetic', 'namespace': 'case_law', 'country': ['EU']})
 
 
 def plan(*providers):
     return {'question': 'Synthetic optional source question?', 'concepts': [], 'outcomes': [], 'conditions': [],
             'coverage_aspects': [], 'eligibility': {},
-            'queries': [{'id': 'q' + str(i), 'source': p, 'search': 'synthetic' if p != 'epo' else 'ta=synthetic'}
+            'queries': [{'id': 'q' + str(i), 'source': p,
+                         'search': {'epo': 'ta=synthetic', 'legaldatahunter': LEGAL_SEARCH}.get(p, 'synthetic')}
                         for i, p in enumerate(('openalex', *providers))]}
 
 
@@ -59,6 +70,16 @@ def mock_provider(request):
     if host == 'api.osf.io':
         return httpx.Response(200, json={'data': {'id': 'a' * 24, 'attributes': {'schema': {'q1': 'Synthetic analysis question?'}}}}
                               if '/schemas/' in path else REGISTRATION)
+    if host == 'legaldatahunter.com':
+        assert request.headers['Authorization'] == 'Bearer synthetic-ldh-key'
+        if request.method == 'POST' and path == '/v1/search':
+            body = json.loads(request.content)
+            assert body['top_k'] == adapters.LDH_PAGE and body['namespace'] in adapters.LDH_NAMESPACES
+            return httpx.Response(200, headers={'x-ratelimit-remaining-minute': '599', 'set-cookie': 'private-cookie=1'},
+                json={'query': body['q'], 'hits': [LEGAL_HIT], 'total_hits': 1, 'alpha': 0.7,
+                      'namespace': body['namespace'], 'elapsed_ms': 1})
+        assert path == '/v1/documents/EU/CURIA' and request.url.params['source_id'] == '62015CJ0219'
+        return httpx.Response(200, json=LEGAL_DOC)
     assert host == 'ops.epo.org'
     if path.endswith('/accesstoken'):
         assert request.headers['Authorization'].startswith('Basic ')
@@ -74,6 +95,7 @@ def mock_provider(request):
 def workspace(tmp_path, monkeypatch):
     monkeypatch.setenv('EPO_OPS_KEY', 'synthetic-ops-key')
     monkeypatch.setenv('EPO_OPS_SECRET', 'synthetic-ops-secret')
+    monkeypatch.setenv('LEGAL_DATA_HUNTER_API_KEY', 'synthetic-ldh-key')
     adapters._TOKENS.clear()
     workspace = tmp_path / 'run'; workspace.mkdir()
     packet = research_spec.compile_mapping({'question': plan()['question'],
@@ -115,7 +137,7 @@ def test_federated_discovery_acquisition_and_hash_bound_records(workspace):
     assert {r['source']: r['status'] for r in progress['additional_sources']} == dict.fromkeys(adapters.NAMES, 'complete')
     with CandidateIndex(workspace) as index:
         works = list(index.records())
-    assert len(works) == 3 and {w['source_kind'] for w in works} == set(adapters.KINDS.values())
+    assert len(works) == len(adapters.NAMES) and {w['source_kind'] for w in works} == set(adapters.KINDS.values())
     assert all(engine.SOURCE_ID.fullmatch(w['id']) for w in works)
     receipts = engine.acquire(workspace, [w['id'] for w in works], root=workspace.parent,
                               transport=httpx.MockTransport(mock_provider))
@@ -129,7 +151,17 @@ def test_federated_discovery_acquisition_and_hash_bound_records(workspace):
         passages = engine.source(workspace, reference['id'], limit=100)
         assert passages and all(text[p['start']:p['end']] == p['text'] for p in passages)
     all_metadata = '\n'.join(p.read_text() for p in workspace.rglob('*.json'))
-    assert 'synthetic-ops-secret' not in all_metadata and 'synthetic-token' not in all_metadata
+    assert all(secret not in all_metadata for secret in ('synthetic-ops-secret', 'synthetic-token', 'synthetic-ldh-key'))
+    legal = next(r for r in engine.catalog(workspace) if r['adapter'] == 'legaldatahunter')
+    assert legal['record_url'] == LEGAL_HIT['url'] and legal['source_kind'] == 'legal_document'
+    assert legal['source_metadata']['document_class'] == 'case_law' and legal['source_metadata']['court'] == 'Court of Justice'
+    text = (workspace / legal['text_file']).read_text()
+    assert text.startswith('Legal Data Hunter — legal_document\n' + LEGAL_HIT['url'])
+    assert 'court: Court of Justice\n' in text and text.endswith(LEGAL_DOC['text'])
+    requests = [json.loads(line) for line in (workspace / 'additional-source-requests.jsonl').read_text().splitlines()]
+    sent = next(r for r in requests if r['source'] == 'legaldatahunter')
+    assert sent['submitted'] == 'https://legaldatahunter.com/v1/search' and sent['request_body']['top_k'] == 100
+    assert sent['rate_headers'] == {'x-ratelimit-remaining-minute': '599'}
     statuses = engine.read(workspace / 'additional-sources.json')
     assert all(r['retrieved'] == 1 for r in statuses)
 
@@ -274,7 +306,7 @@ def test_payload_and_resolvent_preserve_source_semantics_and_do_not_count_plans_
     payload = engine.bind_payload(workspace)
     assert payload['mechanical_audit']['pass']
     assert payload['accounting']['substantively_reviewed_publications'] == 0
-    assert payload['accounting']['additional_documents_reviewed'] == 3
+    assert payload['accounting']['additional_documents_reviewed'] == len(adapters.NAMES)
     assert payload['accounting']['minimum_met'] is False
     engine.write(workspace / 'reviewed-papers.json', [dict(r, eligibility='uncertain') for r in reviews])
     uncertain = engine.bind_payload(workspace)['accounting']
@@ -283,7 +315,7 @@ def test_payload_and_resolvent_preserve_source_semantics_and_do_not_count_plans_
     engine.bind_payload(workspace)
     engine.write(workspace / 'run.json', dict(engine.read(workspace / 'run.json'), status='complete'))
     view = coverage_export.export_bundle(workspace)
-    assert view['coverage']['reviewed_papers'] == 0 and view['coverage']['additional_documents_reviewed'] == 3
+    assert view['coverage']['reviewed_papers'] == 0 and view['coverage']['additional_documents_reviewed'] == len(adapters.NAMES)
     assert all('openalex.org/S' not in r['paper']['url'] for r in view['answer']['references'])
     assert {r['paper']['extra']['source_kind'] for r in view['answer']['references']} == set(adapters.KINDS.values())
     research_bundle.seal(workspace)
@@ -291,7 +323,9 @@ def test_payload_and_resolvent_preserve_source_semantics_and_do_not_count_plans_
     schema = json.loads((Path(__file__).parent / 'fixtures/resolvent-submission.schema.json').read_text())
     jsonschema.Draft202012Validator(schema).validate(handoff)
     assert {s['kind'] for s in handoff['sources']} == {'publication', 'web'}
-    assert len(handoff['method_metadata']['source_metadata']) == 3
+    assert len(handoff['method_metadata']['source_metadata']) == len(adapters.NAMES)
+    assert next(s['kind'] for s in handoff['sources'] if json.loads(s['locator'])['adapter'] == 'legaldatahunter') == 'web'
+    assert 'legal texts state what a law provides' in handoff['handoff']['summary']
     assert 'OSF study plans do not establish findings' in handoff['handoff']['summary']
     for source in handoff['sources']:
         locator = json.loads(source['locator'])
@@ -329,8 +363,8 @@ for(const view of graph) {
   for(const render of [bundleHtml,queryNetHtml]) {
     const html=render(view);
     assert.match(html,/Additional sources/);
-    for(const source of ['clinicaltrials','epo','osf']) assert.ok(html.includes(source+' · not_searched'));
-    assert.equal((html.match(/0 candidates · 0 records retrieved/g) || []).length,3);
+    for(const source of ['clinicaltrials','epo','legaldatahunter','osf']) assert.ok(html.includes(source+' · not_searched'));
+    assert.equal((html.match(/0 candidates · 0 records retrieved/g) || []).length,4);
     assert.doesNotMatch(html,/· complete/);
   }
 }
@@ -433,3 +467,85 @@ def test_a_failed_registry_request_keeps_the_request_as_submitted(workspace):
     assert receipts['clinicaltrials']['submitted'].startswith('https://clinicaltrials.gov/api/v2/studies?query.term=')
     assert receipts['osf']['error'].startswith('ValueError')
     assert 'cardSearchFilter%5BresourceType%5D=Registration' in receipts['osf']['submitted']
+
+
+@pytest.mark.parametrize('search', ('plain words', '[]', json.dumps({'q': 'synthetic'}),
+    json.dumps({'q': 'synthetic', 'namespace': 'case_law', 'top_k': 5}),
+    json.dumps({'q': 'synthetic', 'namespace': 'case_law', 'date_start': '2017'}),
+    json.dumps({'q': 'synthetic', 'namespace': 'case_law', 'alpha': True}),
+    json.dumps({'q': ' ', 'namespace': 'legislation'}),
+    json.dumps({'q': 'synthetic', 'namespace': 'case_law', 'country': 'EU'}),
+    json.dumps({'q': 'synthetic', 'namespace': 'case_law', 'court_tier': 4})))
+def test_a_malformed_legal_query_is_recorded_as_failed_without_a_request(workspace, search):
+    with pytest.raises(ValueError, match='Legal Data Hunter'):
+        adapters.ldh_query(search)
+    draft = plan(*adapters.NAMES)
+    next(q for q in draft['queries'] if q['source'] == 'legaldatahunter')['search'] = search
+    engine.write(workspace / 'draft.json', draft)
+    def handler(request):
+        assert request.url.host != 'legaldatahunter.com', 'A malformed query must not reach the provider'
+        return mock_provider(request)
+    progress = discover(workspace, handler)
+    status = next(s for s in progress['additional_sources'] if s['source'] == 'legaldatahunter')
+    assert status['status'] == 'failed' and 'Legal Data Hunter' in status['failures'][0]
+
+
+def test_a_valid_legal_query_keeps_its_filters_and_canary_sets_the_page_size():
+    query = adapters.ldh_query(json.dumps({'q': 'synthetic', 'namespace': 'doctrine', 'country': ['FR'], 'alpha': 0,
+                                           'date_start': '2015-01-01', 'court_tier': 1}))
+    assert query == {'q': 'synthetic', 'namespace': 'doctrine', 'country': ['FR'], 'alpha': 0,
+                     'date_start': '2015-01-01', 'court_tier': 1, 'top_k': 100}
+
+
+def test_a_full_legal_page_is_a_ranking_cap_and_is_not_requested_again(workspace):
+    calls = []
+    def handler(request):
+        if request.url.host == 'legaldatahunter.com' and request.url.path == '/v1/search':
+            calls.append(request)
+            hits = [dict(LEGAL_HIT, id=f'EU/CURIA::6201{n:04}', source_id=f'6201{n:04}') for n in range(100)]
+            return httpx.Response(200, json={'query': 'synthetic', 'hits': hits, 'total_hits': 100, 'alpha': 0.7,
+                                             'namespace': 'case_law', 'elapsed_ms': 1})
+        return mock_provider(request)
+    progress = discover(workspace, handler)
+    state = next(s for s in progress['queries'].values() if s.get('source') == 'legaldatahunter')
+    assert not state['complete'] and state['truncated'] and state['cursor'] is None
+    assert '100-document ranking cap' in state['failure'] and state.get('matched') is None
+    status = next(s for s in progress['additional_sources'] if s['source'] == 'legaldatahunter')
+    assert (status['status'], status['candidates']) == ('incomplete', 100)
+    discover(workspace, handler)
+    assert len(calls) == 1
+
+
+def test_legal_data_hunter_without_its_key_is_rejected_before_allocating_a_run(tmp_path, monkeypatch):
+    from canary.service_status import service_status
+    monkeypatch.delenv('LEGAL_DATA_HUNTER_API_KEY', raising=False)
+    packet = research_spec.compile_mapping({'question': 'Q?', 'retrieval': {'additional_sources': ['legaldatahunter']}})
+    supervisor = dashboard.Supervisor(root=tmp_path, registry=tmp_path / 'registry.json')
+    monkeypatch.setattr(supervisor, 'start', lambda *args, **kwargs: pytest.fail('Worker allocated without a Legal Data Hunter key'))
+    with pytest.raises(ValueError, match='LEGAL_DATA_HUNTER_API_KEY'):
+        supervisor.start_compiled(packet)
+    assert service_status(tmp_path, False)['source_configuration']['legaldatahunter'] is False
+    (tmp_path / '.env').write_text('LEGAL_DATA_HUNTER_API_KEY=synthetic-ldh-key\n')
+    assert service_status(tmp_path, False)['source_configuration']['legaldatahunter'] is True
+
+
+def test_legal_documents_keep_their_identity_address_and_text(tmp_path, monkeypatch):
+    monkeypatch.setenv('LEGAL_DATA_HUNTER_API_KEY', 'synthetic-ldh-key')
+    unit = dict(LEGAL_HIT, id='EU/EUR-Lex::32017R0745#art=2', source='EU/EUR-Lex', source_id='32017R0745#art=2', url=None)
+    work = adapters.ldh_record(unit, 'legislation')
+    address = httpx.URL(work['record_url'])
+    assert (address.host, address.path, address.params['source_id']) == (
+        'legaldatahunter.com', '/v1/documents/EU/EUR-Lex', '32017R0745#art=2')
+    assert work['source_metadata']['official_url'] is None
+    for document, message in ((dict(LEGAL_DOC, source='EU/EUR-Lex', source_id='other'), 'identity differs'),
+                              (dict(LEGAL_DOC, source='EU/EUR-Lex', source_id='32017R0745#art=2', text=' '), 'no document text')):
+        with httpx.Client(transport=httpx.MockTransport(lambda request, d=document: httpx.Response(200, json=d))) as http:
+            with pytest.raises(ValueError, match=message):
+                adapters.Client(http, tmp_path).fetch(json.loads(json.dumps(work)))
+    opaque = adapters.ldh_record(dict(LEGAL_HIT, id='ldh:v2:' + 'a' * 64, source_id='ECLI:DE:BGH:2020:270220UVIIZR151.18.0'), 'case_law')
+    assert opaque['source_metadata']['native_id'] == 'EU/CURIA::ECLI:DE:BGH:2020:270220UVIIZR151.18.0'
+    assert opaque['source_metadata']['search_hit_id'] == 'ldh:v2:' + 'a' * 64
+    for hit in (dict(LEGAL_HIT, source='EU'), dict(LEGAL_HIT, source_id=''), dict(LEGAL_HIT, source_id='a\nb'),
+                dict(LEGAL_HIT, source='EU/CURIA:x')):
+        with pytest.raises(ValueError, match='Legal Data Hunter'):
+            adapters.ldh_record(hit, 'case_law')

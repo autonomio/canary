@@ -72,8 +72,8 @@ deadline. The toolbar, `canary sources search`, and MCP use the same route.
 
 ## Additional public sources
 
-Set `retrieval.additional_sources` to any combination of `clinicaltrials`, `epo`
-and `osf` in the existing `spec` declaration. Omission preserves OpenAlex-only
+Set `retrieval.additional_sources` to any combination of `clinicaltrials`, `epo`,
+`legaldatahunter` and `osf` in the existing `spec` declaration. Omission preserves OpenAlex-only
 behavior. CLI `--add-source` flags and dashboard checkboxes submit this same field;
 MCP receives it through the shared OpenAPI declaration. Source status and limitations
 are exposed as `research.coverage.additional_sources` (`AdditionalSourceStatus`).

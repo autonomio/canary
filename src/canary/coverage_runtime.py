@@ -31,6 +31,7 @@ import httpx
 from jsonschema import Draft202012Validator
 
 from .methods_search import paper_address, request_address
+from .source_adapters import NAMES as ADDITIONAL_SOURCES
 from .api_client import endpoint
 from .codex_auth import AuthError
 from .codex_execution import DEFAULT_CORRECTION_SECONDS, ContinuationError, verification_cli_options
@@ -142,7 +143,7 @@ def validate_plan(plan, *, require_protocol=False):
         if not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", identifier) or identifier in ids:
             raise ValueError("Query IDs must be unique filename-safe strings")
         source = branch.get('source', 'openalex')
-        if source not in ('openalex', 'clinicaltrials', 'epo', 'osf'):
+        if source not in ('openalex', *ADDITIONAL_SOURCES):
             raise ValueError('Unsupported query source')
         if not isinstance(search, str) or not search.strip() or (source, search) in terms:
             raise ValueError("Queries must have distinct nonempty search strings")
@@ -651,7 +652,7 @@ def _fetch_public(work, transport):
 
 def _extract(raw, kind, work):
     from .coverage_sources import _pdf_text, _xml_text, article_text
-    if work.get('adapter') in ('clinicaltrials', 'epo', 'osf'):
+    if work.get('adapter') in ADDITIONAL_SOURCES:
         from .source_adapters import extract
         return extract(raw, kind, work)
     if kind == "application/pdf":
@@ -724,7 +725,7 @@ def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extra
             try:
                 from .source_adapters import validate_record
                 validate_record(work)
-                if work.get('adapter') in ('clinicaltrials', 'epo', 'osf'):
+                if work.get('adapter') in ADDITIONAL_SOURCES:
                     result, timeout_seen = _fetch_record(work, transport, Path(root) if root else data_root())
                 else:
                     result, timeout_seen = fetch(work, transport)
@@ -765,7 +766,7 @@ def acquire(workspace, ids, *, workers=12, retry_failed=False, fetch=None, extra
                         reference.update(adapter='local_text', local_source=work['local_text'],
                             openalex_id=work.get('openalex_id'), imported_at=reference.pop('fresh_download_at'),
                             full_text_status='preview_suspected' if preview else 'local_text_requires_source_verification')
-                    if work.get('adapter') in ('clinicaltrials', 'epo', 'osf'):
+                    if work.get('adapter') in ADDITIONAL_SOURCES:
                         reference.update({k: work[k] for k in ('adapter', 'source_kind', 'source_metadata', 'record_url')})
                         reference['full_text_status'] = 'record_requires_source_verification'
                     receipt.update(status="source_retrieved", reference=reference, url=url, bytes=len(raw))

@@ -778,3 +778,14 @@ def test_a_state_recorded_for_an_estimate_a_precision_part_or_a_group_value_is_s
     assert answer['evidence'] == [f'{place}/estimate', *(f'{place}/precision/{p}' for p in ('level', 'low', 'high'))]
     _, [groups] = found['19:1']
     assert 'G1 value 4, n not measured' in groups['text'] and f'{place}/groups/0/denominator' in groups['evidence']
+
+
+def test_a_legal_search_with_a_date_filter_does_not_claim_no_date_restriction():
+    dated = json.dumps({'q': 'notified body liability', 'namespace': 'case_law', 'date_start': '2015-01-01'})
+    row = dict(search('legaldatahunter', '2026-12-14T08:00:00+00:00', 'q5'), search=dated)
+    _, found = answered({}, {'searches': [search('openalex', '2026-12-14T07:00:00+00:00'), row]})
+    assert found['6:3']['passages'][0]['text'] == ('Legal Data Hunter: 1 search, last on 2026-12-14. '
+                                                   'Some searches limit documents by date; the dates are in the recorded queries.')
+    row['search'] = json.dumps({'q': 'notified body liability', 'namespace': 'case_law'})
+    _, found = answered({}, {'searches': [row]})
+    assert found['6:3']['passages'][0]['text'].endswith('No date restriction is recorded.')

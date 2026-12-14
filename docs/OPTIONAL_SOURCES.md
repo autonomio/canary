@@ -6,6 +6,7 @@ existing paper discovery, acquisition, research and independent-audit path.
 ```sh
 canary ask "Your question" --add-source clinicaltrials --add-source osf
 canary ask "Your question" --add-source epo
+canary ask "Your question" --add-source legaldatahunter
 ```
 
 Repeat `--add-source` to combine providers. CLI, dashboard and MCP are clients of
@@ -15,14 +16,14 @@ the same API. JSON and YAML declarations use the same compiler:
 version: 1
 question: Your question
 retrieval:
-  additional_sources: [clinicaltrials, epo, osf]
+  additional_sources: [clinicaltrials, epo, legaldatahunter, osf]
 ```
 
-`additional_sources` accepts only these three names, without duplicates. Omission
+`additional_sources` accepts only these four names, without duplicates. Omission
 or an empty list preserves the existing resolved default settings and digest.
 Additional public sources cannot be combined with `corpus: local_text`. Compilation
-performs no network or credential checks. The service rejects an EPO-enabled run
-before allocating its worker when its credentials are missing.
+performs no network or credential checks. The service rejects an EPO- or Legal Data
+Hunter-enabled run before allocating its worker when its credentials are missing.
 
 ## Provider scope
 
@@ -30,18 +31,21 @@ before allocating its worker when its credentials are missing.
 | --- | --- | --- | --- |
 | `clinicaltrials` | ClinicalTrials.gov v2 `query.term`; cursor pagination | Complete public JSON record, including posted results when available | Registry coverage only; aggregate, not participant-level data. Missing posted results do not imply a null finding. |
 | `epo` | OPS bibliographic CQL; paged ranges | Available description/claims XML in a response snapshot | Requires OPS credentials. Free up to 4 GB/week. No description/claims search; 2,000 hits per query, requiring query partitioning. Full-text availability varies by authority. |
+| `legaldatahunter` | Legal Data Hunter `POST /v1/search`: a JSON query with `q`, one `namespace` (`case_law`, `legislation` or `doctrine`) and optional country, source, court, court tier, jurisdiction, language, date and `alpha` filters; one ranked page of up to 100 documents | Complete document JSON from `GET /v1/documents/{country}/{source}?source_id=`, including article-level units of legislation | Requires an API key. Hybrid semantic and keyword ranking has no exhaustive result set: a full page of 100 is recorded as a cap, and its match count is unknown. Coverage varies by jurisdiction, source and date. Legal texts are not empirical findings. |
 | `osf` | OSF Trove metadata search restricted to public Registrations | Registration responses and available registration-form schema in a response snapshot | Study plans, not completed findings. Linked files, datasets and articles are not automatically read. Registration dates, revisions and withdrawals need inspection. |
 
-Configure `EPO_OPS_KEY` and `EPO_OPS_SECRET` in the API service environment or its
-data-directory `.env`. These credentials are not declaration fields and are never
+Configure `EPO_OPS_KEY` and `EPO_OPS_SECRET`, and `LEGAL_DATA_HUNTER_API_KEY`, in the API
+service environment or its data-directory `.env`. These credentials are not declaration fields and are never
 included in requests from research clients, source receipts or exported payloads.
-OPS account approval and app registration are operator prerequisites. There is no
+OPS account approval and app registration, and a Legal Data Hunter developer key,
+are operator prerequisites. There is no
 paid-provider or scraped-site fallback. An unavailable OPS section is recorded; a
 patent with neither readable description nor claims contributes no body evidence.
 
 Provider references: [ClinicalTrials.gov API](https://clinicaltrials.gov/data-api/api),
 [OPS](https://www.epo.org/en/searching-for-patents/data/web-services/ops),
 [OSF Trove API](https://share.osf.io/trove/docs/openapi.html),
+[Legal Data Hunter API](https://legaldatahunter.com/llms.txt),
 [OSF project transition and continuing public read access](https://help.osf.io/article/744-osf-projects-api-impact).
 
 ## Research, provenance and receiving semantics
@@ -73,7 +77,12 @@ unknown; no bibliographic URL is invented for these records.
 
 Registry JSON is deterministically formatted for reading. OSF and OPS snapshots
 retain the exact UTF-8 provider responses plus each response's URL and hash;
-canonical text has a separate hash. Immutable passage offsets address that exact
+canonical text has a separate hash. Legal Data Hunter documents are saved as the exact
+document response; their citable text is the recorded metadata lines (title, source,
+court or authority, dates, identifiers, licence notice) followed by the document text
+exactly as supplied. A record's URL is the official publisher's address when Legal Data
+Hunter supplies one, and otherwise the Legal Data Hunter document address it was read
+from. The API key is sent only as a request header and is never recorded. Immutable passage offsets address that exact
 canonical text. A snapshot hash identifies the saved response envelope, not an
 invented hash of the patent publication. Successful retrieval does not certify
 scientific interpretation or completeness of externally linked materials.
@@ -83,8 +92,8 @@ paper target. Research and independent-audit instructions distinguish protocol
 intentions, posted trial results, OSF plans and patent disclosures, and require
 study/family relationships to be considered rather than assuming independence.
 
-Resolvent native records keep its existing `web` kind for registry records and
-`publication` for patent disclosures. Exact provider type/identity/version metadata
+Resolvent native records keep its existing `web` kind for registry records and legal
+documents, and `publication` for patent disclosures. Exact provider type/identity/version metadata
 is preserved inside each source locator and `method_metadata.source_metadata`;
 requested-source coverage remains in `method_metadata.additional_sources`. Handoff
 instructions explicitly preserve the plan/result/disclosure distinction. Candidate

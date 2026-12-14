@@ -18,6 +18,7 @@ from .revise import revise_from_journal
 from .journal import Journal, emit
 from .lifecycle import Lifecycle
 from .muse_client import MuseClient, RequestBlocked
+from .source_adapters import NAMES as ADDITIONAL_SOURCES
 from .spec import Cancelled, InvalidSpec, RunBudget, RunSpec
 
 
@@ -254,7 +255,7 @@ def argument_parser():
                            help='screen every retrieved, deduplicated record; the paper target does not end screening')
     ask.add_argument('--protocol-author', help='name the human author of the review protocol')
     ask.add_argument('--study-brief', help='optional study design and scope')
-    ask.add_argument('--add-source', action='append', choices=['clinicaltrials', 'epo', 'osf'], default=[],
+    ask.add_argument('--add-source', action='append', choices=list(ADDITIONAL_SOURCES), default=[],
                      help='add a public source alongside OpenAlex; repeat for multiple sources')
     r = sub.add_parser("review", help="run a cited literature review")
     r.add_argument("question", help="research question in plain words")
