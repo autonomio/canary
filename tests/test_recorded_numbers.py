@@ -489,3 +489,85 @@ def test_malformed_labels_and_bare_numbers_are_study_issues_and_quantities_read_
                 'high': None, 'unit': 'participants', 'analysis_population': None}
     assert issues(recorded(quantities=[size('5 × 10^-1')])) == [('sample_size_not_a_count', 1)]
     assert issues(recorded(quantities=[size('5 × 10^99')])) == [('value_not_a_number', 'outcome_result/quantities/1/value')]
+
+
+def test_a_change_to_any_new_label_is_a_new_study_edition_and_an_older_result_keeps_its_details():
+    import copy
+
+    from canary import study_editions
+    def bound_(text):
+        return {'text': text, 'passage_ids': ['P1'], 'origin': 'reported', 'calculation': None}
+    found = {'id': 'R1', 'study_id': 'S1', 'reference_ids': [], 'fields': {}, 'outcome_result': {
+        'outcome_kind': 'binary',
+        'groups': [{'group_id': 'G1', 'role': 'intervention', 'value': bound_('77'), 'events': bound_('27'),
+                    'standard_deviation': None, 'denominator': bound_('35')}],
+        'timing': {'value': bound_('12'), 'unit': 'week', 'from': 'randomization', 'from_other': None},
+        'quantities': [{'kind': 'dose', 'subject': 'inulin', 'statistic': None, 'value': bound_('900'), 'low': None,
+                        'high': None, 'unit': 'mg', 'analysis_population': None}]}}
+    graph = {'study_results': [found], 'studies': []}
+    base = study_editions.digest(study_editions.contents(graph, {}))
+    changes = [('groups', 0, 'role', 'comparator'), (None, None, 'outcome_kind', 'continuous'),
+               ('timing', None, 'unit', 'month'), ('timing', None, 'from', 'end_of_treatment'),
+               ('timing', None, 'from_other', 'first dose'), ('quantities', 0, 'unit', 'g'),
+               ('quantities', 0, 'subject', 'placebo'), ('quantities', 0, 'statistic', 'mean')]
+    for part, index, name, new in changes:
+        changed = copy.deepcopy(graph)
+        target = changed['study_results'][0]['outcome_result']
+        target = target if part is None else target[part] if index is None else target[part][index]
+        target[name] = new
+        assert study_editions.digest(study_editions.contents(changed, {})) != base, name
+    older = copy.deepcopy(graph)
+    recorded = older['study_results'][0]['outcome_result']
+    for name in ('outcome_kind', 'timing', 'quantities'):
+        recorded.pop(name)
+    for group in recorded['groups']:
+        group.pop('role')
+        group.pop('events')
+    details = study_editions._details(older['study_results'][0], {}, {})
+    assert not any(key.startswith(('outcome kind', 'timing', 'quantity')) or key.endswith(' role') for key in details)
+
+
+def test_a_shared_time_point_is_each_results_own_and_all_must_agree():
+    from canary.claim_envelopes import _shared_outcomes
+    def bound_(text):
+        return {'value': text, 'paragraph_ids': ['p']}
+    def result_(identifier, words=None, weeks=None):
+        recorded = {'time_point': bound_(words) if words else None}
+        if weeks:
+            recorded['timing'] = {'value': bound_(weeks), 'unit': 'week', 'from': 'randomization', 'from_other': None}
+        return {'id': identifier, 'study_id': 'S' + identifier, 'outcome': {'name': 'Eradication'}, 'outcome_result': recorded}
+    typed = {'value': {'decimal': '12'}, 'unit': 'week', 'from': 'randomization'}
+    unknown = {'state': 'unknown', 'note': 'No single time point for the shared outcome.'}
+    planned = [{'name': 'Eradication', 'time_point': '12 weeks'}]
+    def shared(protocol, *results):
+        return _shared_outcomes(protocol, list(results))[0]['eradication']['time_point']
+    assert shared(planned, result_('1', '12 weeks', '12'), result_('2', '12 weeks', '12')) == typed
+    assert shared([], result_('1', None, '12'), result_('2', None, '12')) == typed
+    assert shared(planned, result_('1', '12 weeks'), result_('2', '12 weeks')) == '12 weeks'
+    assert shared(planned, result_('1', '12 weeks', '12'), result_('2', '12 weeks')) == unknown
+    assert shared([], result_('1', None, '26'), result_('2', '12 weeks')) == unknown
+    assert shared([*planned, {'name': 'Eradication', 'time_point': '6 weeks'}], result_('1', '12 weeks', '12')) == unknown
+    assert shared(planned, result_('1', None)) == unknown
+    assert shared(planned) == '12 weeks'
+
+
+def test_a_power_of_ten_beyond_any_measure_is_a_study_issue():
+    dose = {'kind': 'dose', 'subject': None, 'statistic': None, 'value': value('1e1000000', 'R1-p1'), 'low': None,
+            'high': None, 'unit': 'CFU', 'analysis_population': None}
+    assert issues(recorded(quantities=[dose])) == [('value_not_a_number', 'outcome_result/quantities/1/value')]
+
+
+def test_the_unlinked_check_finds_a_total_written_after_the_count():
+    from canary.claim_checks import numbers_written
+    group = {'group_id': 'G1', 'value': value('77.1', 'p'), 'denominator': value('35', 'p')}
+    found = {'fields': {}, 'outcome_result': {'groups': [group]}}
+    assert numbers_written('Eradication was 77.1% (27/35) with the synbiotic.', found, alone=False) == ['77.1% of 35']
+    assert numbers_written('Of 35 patients, 77.1% cleared it.', found, alone=False) == ['77.1% of 35']
+    assert numbers_written('Eradication was 77.1%. Thirty-five were lost; 35 more joined.', found, alone=False) == []
+
+
+def test_a_decimal_point_does_not_end_the_clause_the_unlinked_check_reads():
+    from canary.claim_checks import numbers_written
+    group = {'group_id': 'G1', 'value': value('77.1', 'p'), 'denominator': value('35', 'p')}
+    found = {'fields': {}, 'outcome_result': {'groups': [group]}}
+    assert numbers_written('Of 35 patients (RR 1.31), 77.1% cleared it.', found, alone=False) == ['77.1% of 35']

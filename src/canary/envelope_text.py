@@ -68,14 +68,19 @@ POWER_OF_TEN = (r'(?:\s*[x×·*]\s*10\s*(?:\^\s*([+\-−]?\d+)|([⁺⁻]?[⁰¹�
 POWER = re.compile(rf'([+\-−–]?)({MANTISSA}){POWER_OF_TEN}')
 
 
+EXPONENT_LIMIT = 1000
+
+
 def power_value(text: str) -> Fraction | None:
     """The exact signed value of a number written with a power of ten, as in 5 × 10^9, 1,000 x 10^6, 5×10⁹, 5e9 or
-    −1.5 × 10^-3, or None."""
+    −1.5 × 10^-3, or None, also for an exponent beyond a thousand, which no measured value has."""
     found = POWER.fullmatch(text.strip())
     if found is None:
         return None
-    exponent = found.group(3) or (found.group(4) or '').translate(SUPERSCRIPT) or found.group(5)
-    value = Fraction(found.group(2).replace(',', '')) * Fraction(10) ** int(exponent.replace('−', '-'))
+    exponent = int((found.group(3) or (found.group(4) or '').translate(SUPERSCRIPT) or found.group(5)).replace('−', '-'))
+    if abs(exponent) > EXPONENT_LIMIT:
+        return None
+    value = Fraction(found.group(2).replace(',', '')) * Fraction(10) ** exponent
     return -value if found.group(1) in ('-', '−', '–') else value
 
 
@@ -224,8 +229,8 @@ def _role(row: Record, matched: str | None, issues: list[Record], result: Record
 PAIR = re.compile(rf'(?<![0-9.,{DASH}^])((?:\d{{1,3}}(?:,\d{{3}})+|\d+))\s*(?:/|of|out of)\s*((?:\d{{1,3}}(?:,\d{{3}})+|\d+))'
                   rf'(?![0-9]|[.,][0-9])'
                   rf'(?:\s*\(\s*({NUMBER})\s*%)?')
-SPREAD = re.compile(rf'(?<![0-9.,{DASH}^])({NUMBER})\s*(?:\(\s*SD\s*[=:]?\s*|±\s*)({NUMBER})'
-                    rf'(?:\s*[,;]?\s*n\s*=\s*([0-9]+))?')
+SPREAD = re.compile(rf'(?:(?<![0-9.,^])(?<![0-9]\s)([-\u2212])|(?<![0-9.,{DASH}^]))({NUMBER})'
+                    rf'\s*(?:\(\s*SD\s*[=:]?\s*|±\s*)({NUMBER})(?:\s*[,;]?\s*n\s*=\s*([0-9]+))?')
 
 
 def _same(written: str | None, recorded: str | None) -> bool:
@@ -296,7 +301,8 @@ def _disagreements(statement: str, result: Record, row: Record, recorded: dict[s
                     continue
                 issues.append({'kind': 'text_disagrees_with_field', 'where': name, **where, 'field': field, 'text': text})
     if 'mean' in recorded:
-        compare([{'mean': m.group(1), 'sd': m.group(2), 'size': m.group(3)} for m in SPREAD.finditer(statement)],
+        compare([{'mean': ('-' if m.group(1) else '') + m.group(2), 'sd': m.group(3), 'size': m.group(4)}
+                 for m in SPREAD.finditer(statement)],
                 [('mean',), ('sd', 'size')])
         return
     compare([{'events': m.group(1), 'total': m.group(2), 'proportion': m.group(3)} for m in PAIR.finditer(statement)],

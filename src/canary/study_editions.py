@@ -59,7 +59,24 @@ def _details(result, owners, references):
                                 **{part: details.pop('precision ' + part) for part in PRECISION_PARTS}}
     fields = result.get('fields') if isinstance(result.get('fields'), dict) else {}
     details.update({name: _value(field, owners, references) for name, field in fields.items() if name != 'units'})
+    details.update(_labels(recorded))
     return details
+
+
+def _labels(recorded):
+    """The words #420 records beside a result's numbers, each only when the result records it, so a result saved
+    before them keeps its details: the outcome kind, each group's role, the typed time point's unit and start, and each
+    quantity's unit, subject, statistic and analysis population."""
+    labels = {'outcome kind': recorded['outcome_kind']} if 'outcome_kind' in recorded else {}
+    labels.update({f"group {g.get('group_id')} role": g.get('role') for g in _rows(recorded.get('groups')) if 'role' in g})
+    timing = recorded.get('timing')
+    if isinstance(timing, dict):
+        labels.update({f'timing {name}': timing.get(name) for name in ('unit', 'from', 'from_other')})
+    for index, quantity in enumerate(_rows(recorded.get('quantities'))):
+        labels.update({f"quantity {index + 1} {quantity.get('kind')} {name.replace('_', ' ')}": quantity.get(name)
+                       for name in ('unit', 'subject', 'statistic', 'analysis_population')})
+    return {key: value if isinstance(value, (str, type(None))) else json.dumps(value, sort_keys=True)
+            for key, value in labels.items()}
 
 
 def _study(study, owners, references):

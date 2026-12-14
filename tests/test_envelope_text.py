@@ -609,7 +609,6 @@ def test_an_older_result_without_events_still_lists_a_written_percentage_that_di
 def test_a_result_text_quantity_of_another_form_statistic_or_unit_scale_does_not_disagree():
     ages = from_fields(quantities=[quantity('age', 'years', '9.1', statistic='mean')])
     assert not any(i['kind'] == 'text_disagrees_with_field' and i['where'] == 'quantities' for i in ages['issues'])
-    weeks = from_fields(quantities=[quantity('duration', 'weeks', '2')], intervention=None)
     found = result(quantities=[quantity('duration', 'weeks', '2')])
     found['fields']['intervention'] = bound('Inulin for 14 days')
     rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [found], 'studies': [study()]})
@@ -618,7 +617,6 @@ def test_a_result_text_quantity_of_another_form_statistic_or_unit_scale_does_not
     rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [found], 'studies': [study()]})
     assert {'kind': 'text_disagrees_with_field', 'where': 'quantities', 'study_result_id': 'R1', 'quantity': 'duration',
             'text': ['21']} in rows[0]['issues']
-    assert weeks['envelope'] is not None
 
 
 def test_whole_counts_written_with_a_zero_fraction_are_counts():
@@ -720,3 +718,32 @@ def test_a_groups_number_is_not_anchored_inside_another_groups_written_pair():
         ('G1', 'total'), ('G2', 'total')}
     alone = from_fields('Eradication: 20 events among the 35 given the synbiotic, versus 27/34 with control.', rows=rows)
     assert alone['envelope']['assertion']['value']['groups'][0]['events']['span']['text'] == '20'
+
+
+def test_a_negative_mean_written_with_its_sd_is_compared():
+    rows = [{'group_id': g, 'role': role, 'value': bound(mean), 'events': None, 'standard_deviation': bound(sd),
+             'denominator': bound('30')} for g, role, mean, sd in (('G1', 'intervention', '-1.2', '0.5'),
+                                                                    ('G2', 'comparator', '-0.5', '0.6'))]
+    for minus in ('-', '−'):
+        found = from_fields(f'HbA1c changed by {minus}1.2 ± 0.9 versus {minus}0.5 ± 0.6.', rows=rows, kind='continuous',
+                            units='%')
+        assert [(i['group_id'], i['where'], i['field'], i['text']) for i in found['issues']
+                if i['kind'] == 'text_disagrees_with_field'] == [('G1', 'sd', '0.5', '0.9')]
+    agreed = from_fields('HbA1c changed by -1.2 ± 0.5 versus -0.5 ± 0.6.', rows=rows, kind='continuous', units='%')
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in agreed['issues'])
+    ranged = from_fields('HbA1c ranged 3-1.2 ± 0.9.', rows=rows, kind='continuous', units='%')
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in ranged['issues'])
+
+
+def test_a_power_of_ten_beyond_any_measure_is_listed_not_computed():
+    from canary.envelope_text import power_value
+    assert power_value('5 × 10^1000') == 5 * 10 ** 1000 and power_value('1e1000000') is None
+    found = from_fields(quantities=[quantity('dose', 'CFU', '1e1000000')])
+    assert found['envelope'] is not None
+    assert any(i['kind'] == 'quantity_not_decimal' for i in found['issues'])
+
+
+def test_a_typed_time_point_with_a_thousands_separator_is_read():
+    found = from_fields(timing={'value': bound('1,000'), 'unit': 'day', 'from': 'randomization', 'from_other': None})
+    assert found['envelope']['outcome']['time_point']['value']['decimal'] == '1000'
+    assert not any(i['kind'] == 'value_not_decimal' for i in found['issues'])

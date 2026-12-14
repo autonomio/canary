@@ -83,13 +83,19 @@ def _pair(statement, events, total):
 
 
 def _near(statement, share, total, unit):
-    """The percentage the statement writes for proportion `share`, rounded as written, with `total` within one clause of
-    it, or None."""
-    for pattern, places in ((SHARE + r'[^.;]{0,60}?' + COUNT, (1, 2)), (COUNT + r'[^.;]{0,60}?' + SHARE, (2, 1))):
-        for m in re.finditer(pattern, statement):
-            written, count = m.group(places[0]), m.group(places[1])
-            if _count(count, total) and envelope_text._same_share(written, share, unit):
-                return written
+    """The percentage the statement writes for proportion `share`, rounded as written, with `total` within one clause and
+    sixty characters of it, before or after, or None."""
+    for written in re.finditer(SHARE, statement):
+        if not envelope_text._same_share(written.group(1), share, unit):
+            continue
+        start, end = written.start(), written.end()
+        stops = [m.start() for m in re.finditer(r';|\.(?![0-9])', statement)]
+        clause_start = max([s + 1 for s in stops if s < start] + [start - 60, 0])
+        clause_end = min([s for s in stops if s >= end] + [end + 60, len(statement)])
+        around = [m for m in re.finditer(COUNT, statement) if clause_start <= m.start() and m.end() <= clause_end
+                  and not (start <= m.start() < end)]
+        if any(_count(m.group(1), total) for m in around):
+            return written.group(1)
     return None
 
 

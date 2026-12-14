@@ -217,7 +217,10 @@ def typed_time_point(timing: Any, values: Values, issues: list[Record] | None, r
         if issues is not None:
             issues.append({'kind': 'timing_malformed', 'study_result_id': result_id, 'fields': malformed})
         return None
-    found = number(timing['value'], values, issues if issues is not None else [], f'{result_id}/outcome_result/timing/value')
+    written = timing['value'].get('value')
+    field = dict(timing['value'], value=written.replace(',', '')) if isinstance(written, str) and \
+        re.fullmatch(r'\s*\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*', written) else timing['value']
+    found = number(field, values, issues if issues is not None else [], f'{result_id}/outcome_result/timing/value')
     if 'state' in found:
         return None
     unit = timing.get('unit')
@@ -442,54 +445,58 @@ def _analysis_population(entry: Record) -> str | Record:
 
 
 def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dict[str, Record], dict[str, set[str]]]:
-    """Match the protocol's spelling and use a time only if every recorded follow-up agrees: the protocol's and the
-    results' time points in words, and the typed time points the results record. When every result for the outcome
-    records one typed time point, the shared outcome takes it, as each claim's outcome does; otherwise its words."""
+    """Match the protocol's spelling and use a time only if every recorded follow-up agrees. Each result's time point is
+    the one its claims' outcome takes, its typed time point when it records one and else its words, and these must
+    agree; the protocol's time point and the results' words must agree too, so a result in words beside one typed, or
+    a protocol naming another time, leaves the shared time point unknown."""
     defined = {key: o for o in _rows(protocol) if (key := _outcome_key(o))}
     names: dict[str, str] = {}
-    times: dict[str, set[str]] = {}
-    typed: dict[str, dict[str, Any]] = {}
-    untyped: set[str] = set()
+    words: dict[str, set[str]] = {}
+    points: dict[str, dict[str, Any]] = {}
     incomplete: set[str] = set()
     by_study: dict[str, set[str]] = {}
 
-    def remember(name: str | None, time: str | None, study: str | None = None, point: Any = None) -> str | None:
+    def label(name: str | None, study: Any = None) -> str | None:
         if not name:
             return None
         key = study_table._outcome_name(name)
         names.setdefault(key, name)
         if isinstance(study, str):
             by_study.setdefault(study, set()).add(key)
-        if time:
-            times.setdefault(key, set()).add(time)
-        elif study is not None and point is None:
-            incomplete.add(key)
         return key
 
     for planned in _rows(protocol):
-        remember(_text(planned.get('name')), _text(planned.get('time_point')))
+        if (key := label(_text(planned.get('name')))) and (time := _text(planned.get('time_point'))):
+            words.setdefault(key, set()).add(time)
     for result in results:
         link = result.get('outcome')
         if not isinstance(link, dict):
             continue
         planned = defined.get(key, {}) if (key := _outcome_key(link)) else {}
-        recorded = result.get('outcome_result')
-        point = recorded.get('time_point') if isinstance(recorded, dict) else None
-        found = typed_time_point(recorded.get('timing'), Values(False), None, result.get('id')) \
-            if isinstance(recorded, dict) else None
-        label = remember(_text(planned.get('name')) or _text(link.get('name')),
-                         _text(point.get('value')) if isinstance(point, dict) else None, result.get('study_id'), found)
-        if label is not None and found is not None:
-            typed.setdefault(label, {})[json.dumps(found, sort_keys=True)] = found
-        elif label is not None:
-            untyped.add(label)
+        key = label(_text(planned.get('name')) or _text(link.get('name')), result.get('study_id'))
+        if key is None:
+            continue
+        recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        point = recorded.get('time_point')
+        written = _text(point.get('value')) if isinstance(point, dict) else None
+        typed = typed_time_point(recorded.get('timing'), Values(False), None, result.get('id'))
+        if written:
+            words.setdefault(key, set()).add(written)
+        found = typed or written
+        if found:
+            points.setdefault(key, {})[json.dumps(found, sort_keys=True)] = found
+        else:
+            incomplete.add(key)
     outcomes: dict[str, Record] = {}
-    for label, name in names.items():
-        words, points = times.get(label, set()), list(typed.get(label, {}).values())
-        agreed = label not in incomplete and len(words) <= 1 and len(points) <= 1 and bool(words or points)
-        time = points[0] if points and label not in untyped else next(iter(words), None)
-        outcomes[label] = {'name': name, 'time_point': time if agreed and time is not None else
-                           unstated('unknown', 'No single time point for the shared outcome.')}
+    for key, name in names.items():
+        said, found = words.get(key, set()), list(points.get(key, {}).values())
+        if key not in incomplete and len(said) <= 1 and len(found) == 1:
+            time = found[0]
+        elif key not in points and key not in incomplete and len(said) == 1:
+            time = next(iter(said))
+        else:
+            time = unstated('unknown', 'No single time point for the shared outcome.')
+        outcomes[key] = {'name': name, 'time_point': time}
     return outcomes, by_study
 
 
