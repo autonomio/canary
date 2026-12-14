@@ -571,3 +571,18 @@ def test_a_decimal_point_does_not_end_the_clause_the_unlinked_check_reads():
     group = {'group_id': 'G1', 'value': value('77.1', 'p'), 'denominator': value('35', 'p')}
     found = {'fields': {}, 'outcome_result': {'groups': [group]}}
     assert numbers_written('Of 35 patients (RR 1.31), 77.1% cleared it.', found, alone=False) == ['77.1% of 35']
+
+
+def test_a_fractional_group_total_is_listed_and_not_sent(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    from test_envelope_text import from_fields, recorded_groups
+    group = dict(recorded()['groups'][0], denominator=value('35.5', 'R1-p1'))
+    assert issues(recorded(groups=[group])) == [('total_not_a_count', 'G1')]
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '35.5'), ('G2', 'comparator', '58.8', '20', '34'))
+    found = from_fields(rows=rows)
+    assert {'kind': 'total_not_a_count', 'study_result_id': 'R1', 'group_id': 'G1', 'total': '35.5'} in found['issues']
+    assert 'total' not in found['envelope']['assertion']['value']['groups'][0]
+    run_dashboard(tmp_path, {}, r"""
+assert.match(envelopeIssue({kind:'total_not_a_count',group_id:'G1',total:'35.5'}),/Recorded total 35.5 of group G1 is not a whole count/);
+assert.match(studyIssueText({kind:'total_not_a_count',study_result_id:'R1',group_id:'G1',total:'35.5'}),/records group G1’s total as 35.5/);
+""")

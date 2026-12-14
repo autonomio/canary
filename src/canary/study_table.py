@@ -339,6 +339,8 @@ def _count_issues(owner, recorded):
     for group in _rows(recorded.get('groups')):
         events, total = number_of(group.get('events')), number_of(group.get('denominator'))
         place = {**owner, 'group_id': group.get('group_id')}
+        if 'outcome_kind' in recorded and total is not None and (total < 0 or total.denominator != 1):
+            yield {'kind': 'total_not_a_count', **place, 'total': group['denominator'].get('text')}
         if events is not None and (events < 0 or events.denominator != 1):
             yield {'kind': 'events_not_a_count', **place, 'events': group['events'].get('text')}
         if events is not None and total is not None and events > total:

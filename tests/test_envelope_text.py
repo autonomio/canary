@@ -315,9 +315,7 @@ def test_scope_quantities_come_from_the_recorded_rows_with_ranges_sizes_and_popu
         {'kind': 'sample_size', 'value': {'decimal': '69'}, 'unit': 'participants',
          'analysis_population': 'intention_to_treat'}]
     asserted = row['envelope']['scope']['asserted']['quantities']
-    assert [(q['kind'], q.get('subject')) for q in asserted] == [('age', None), ('dose', 'inulin'), ('duration', 'inulin'),
-                                                                 ('duration', None)]
-    assert asserted[3]['low'] == {'state': 'unknown', 'note': envelope_text.UNCHECKED}
+    assert [(q['kind'], q.get('subject')) for q in asserted] == [('age', None), ('dose', 'inulin'), ('duration', 'inulin')]
     assert {v for p, v in row['origins'].items() if p.startswith('/scope/')} == {envelope_text.FIELD}
 
 
@@ -747,3 +745,43 @@ def test_a_typed_time_point_with_a_thousands_separator_is_read():
     found = from_fields(timing={'value': bound('1,000'), 'unit': 'day', 'from': 'randomization', 'from_other': None})
     assert found['envelope']['outcome']['time_point']['value']['decimal'] == '1000'
     assert not any(i['kind'] == 'value_not_decimal' for i in found['issues'])
+
+
+def test_a_statements_time_point_is_the_results_time_point_and_no_asserted_duration():
+    timing = {'value': bound('12'), 'unit': 'week', 'from': 'randomization', 'from_other': None}
+    for statement, changes in (('at 12 weeks', {'timing': timing}),
+                               ('4–6 weeks after treatment', {'quantities': [quantity('dose', 'mg', '900')]})):
+        found = from_fields(f'Eradication was 27/35 versus 20/34 {statement}.', **changes)
+        assert not any(q['kind'] == 'duration' for q in found['envelope']['scope'].get('asserted', {}).get('quantities', []))
+        assert not any(i['kind'] == 'quantity_not_in_result' for i in found['issues']), statement
+    other = from_fields('Eradication was 27/35 versus 20/34 at 26 weeks.', timing=timing)
+    assert {'kind': 'quantity_not_in_result', 'quantity': 'duration', 'decimals': ['26']} in other['issues']
+    dosed = from_fields('Inulin for 12 weeks raised eradication.', timing=timing,
+                        quantities=[quantity('duration', 'weeks', '12', subject='inulin')])
+    [duration] = dosed['envelope']['scope']['asserted']['quantities']
+    assert duration['value']['decimal'] == '12'
+
+
+def test_a_grouped_size_is_read_whole_and_placed():
+    rows = [{'group_id': g, 'role': role, 'value': bound(mean), 'events': None, 'standard_deviation': bound(sd),
+             'denominator': bound(size)} for g, role, mean, sd, size in (('G1', 'intervention', '12.4', '3.1', '1240'),
+                                                                          ('G2', 'comparator', '10.2', '2.9', '1236'))]
+    found = from_fields('Scores were 12.4 (SD 3.1, n = 1,240) versus 10.2 (SD 2.9, n = 1,236).', rows=rows,
+                        kind='continuous', units='points')
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in found['issues'])
+    groups = found['envelope']['assertion']['value']['groups']
+    assert [(g['size']['decimal'], g['size']['span']['text']) for g in groups] == [('1240', '1,240'), ('1236', '1,236')]
+    fractional = from_fields('Scores were 12.4 (SD 3.1, n = 40.5) versus 10.2 (SD 2.9, n = 1,236).', rows=rows,
+                             kind='continuous', units='points')
+    assert [(i['group_id'], i['text']) for i in fractional['issues'] if i['kind'] == 'text_disagrees_with_field'] == [
+        ('G1', '40.5')]
+
+
+def test_a_fraction_of_one_proportion_is_placed_as_its_percentage():
+    rows = recorded_groups(('G1', 'intervention', '0.5', '15', '30'), ('G2', 'comparator', '0.2', '6', '30'))
+    found = from_fields('Remission was 15/30 (50%) versus 6/30 (20%).', rows=rows, units='events')
+    groups = found['envelope']['assertion']['value']['groups']
+    assert [(g['proportion']['decimal'], g['proportion']['span']['text']) for g in groups] == [('50', '50'), ('20', '20')]
+    both = from_fields('Remission was 15/30 (50%) versus 6/30 (20%); adverse events 0.5% overall.', rows=rows,
+                       units='events')
+    assert [g.get('proportion', {}).get('decimal') for g in both['envelope']['assertion']['value']['groups']] == [None, '20']

@@ -115,8 +115,13 @@ def _number(statement: str, start: int, end: int) -> Record:
 
 
 def places(statement: str, value: str, after: str = '') -> list[re.Match]:
-    """Each place the statement writes `value` as a whole number, followed by `after`."""
-    return list(re.finditer(rf'(?<![0-9.,{DASH}^])({re.escape(value)}){after}(?![0-9]|[.,][0-9])', statement))
+    """Each place the statement writes `value` as a whole number, followed by `after`, with or without thousands
+    separators."""
+    whole, dot, fraction = value.partition('.')
+    forms = [re.escape(value)]
+    if whole.isdigit() and len(whole) > 3:
+        forms.append(re.escape(f'{int(whole):,}' + dot + fraction))
+    return list(re.finditer(rf'(?<![0-9.,{DASH}^])({"|".join(forms)}){after}(?![0-9]|[.,][0-9])', statement))
 
 
 def _stated(statement: str, value: str | None, after: str = '') -> Record | None:
@@ -230,7 +235,7 @@ PAIR = re.compile(rf'(?<![0-9.,{DASH}^])((?:\d{{1,3}}(?:,\d{{3}})+|\d+))\s*(?:/|
                   rf'(?![0-9]|[.,][0-9])'
                   rf'(?:\s*\(\s*({NUMBER})\s*%)?')
 SPREAD = re.compile(rf'(?:(?<![0-9.,^])(?<![0-9]\s)([-\u2212])|(?<![0-9.,{DASH}^]))({NUMBER})'
-                    rf'\s*(?:\(\s*SD\s*[=:]?\s*|±\s*)({NUMBER})(?:\s*[,;]?\s*n\s*=\s*([0-9]+))?')
+                    rf'\s*(?:\(\s*SD\s*[=:]?\s*|±\s*)({NUMBER})(?:\s*[,;]?\s*n\s*=\s*({NUMBER}))?')
 
 
 def _same(written: str | None, recorded: str | None) -> bool:
@@ -348,6 +353,10 @@ def group_comparison(statement: str, result: Record, study: Record | None,
                     signed=kind == 'continuous')
         if kind != 'continuous' and value is not None and Fraction(value) > 100:
             value = None
+        if size is not None and Fraction(size).denominator != 1:
+            issues.append({'kind': 'total_not_a_count', 'study_result_id': result.get('id'), 'group_id': group_id,
+                           'total': size})
+            size = None
         if kind == 'continuous':
             _disagreements(statement, result, row, {'mean': value, 'sd': sd, 'size': size}, issues,
                            [{'mean': _recorded(s.get('value')), 'sd': _recorded(s.get('standard_deviation')),
@@ -413,9 +422,11 @@ def group_comparison(statement: str, result: Record, study: Record | None,
                 found = _stated(statement, size)
                 if found is not None:
                     group['total'] = found
-            share = _stated(statement, value, r'\s*%') if unit == '%' or kind == 'binary' else None
-            if share is not None:
-                group['proportion'] = share
+            if unit == '%' or kind == 'binary':
+                readings = [value] + [exact_decimal(scaled) for scaled, _ in _percentages(value, unit)[1:]]
+                placed = [found for text in readings if text and (found := _stated(statement, text, r'\s*%'))]
+                if len(placed) == 1:
+                    group['proportion'] = placed[0]
         stated = stated or len(group) > 1
         groups.append(group)
     if not stated:
@@ -703,12 +714,36 @@ def _comparable(written: Record, recorded: Record) -> bool:
     return mine[0] == theirs[0] and mine[2] == theirs[2] and same_form and (None in statistics or len(set(statistics)) == 1)
 
 
+TIME_PLURALS = {'day': 'days', 'week': 'weeks', 'month': 'months', 'year': 'years'}
+
+
+def time_points(results: list[Record]) -> set[tuple]:
+    """The time points the study results record, typed or in words, as durations' signatures, so a statement's "at 12
+    weeks" can be read as the time point it names."""
+    found = set()
+    for result in results:
+        recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        timing = recorded.get('timing') if isinstance(recorded.get('timing'), dict) else {}
+        value, unit = _recorded(timing.get('value')), timing.get('unit')
+        if value is not None and isinstance(unit, str) and unit in TIME_PLURALS:
+            found.add(_signature({'kind': 'duration', 'value': {'decimal': value}, 'unit': TIME_PLURALS[unit]}))
+        words = _text(recorded.get('time_point'))
+        if words:
+            found.update(_signature(row) for row in quantities(words, spans=False) if row['kind'] == 'duration')
+    return found
+
+
 def asserted_quantities(statement: str, observed: list[Record], issues: list[Record],
-                        read: list[int] = ()) -> tuple[list[Record], list[int]]:
+                        read: list[int] = (), times: set[tuple] = frozenset()) -> tuple[list[Record], list[int]]:
     """The doses, durations and ages the statement writes, each kept only when a study result holds the same, and the
-    positions of those matched to a quantity the text reader supplied; any other has its numbers unstated."""
+    positions of those matched to a quantity the text reader supplied; any other has its numbers unstated. A duration
+    that is a linked result's time point, as in "at 12 weeks", is that time point, which the outcome carries, and is
+    left out unless a result also records it as a duration."""
     found, from_text = [], []
     for row in quantities(statement, spans=True):
+        if row['kind'] == 'duration' and _signature(row) in times and \
+                not any(_signature(held) == _signature(row) for held in observed):
+            continue
         candidates = [index for index, held in enumerate(observed) if _signature(held) == _signature(row)
                       and (row.get('statistic') is None or held.get('statistic') in (None, row['statistic']))]
         named = [index for index in candidates if observed[index].get('subject')

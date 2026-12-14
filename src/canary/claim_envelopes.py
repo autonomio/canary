@@ -1065,7 +1065,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         if observed_quantities and 'observed' in envelope.get('scope', {}):
             envelope['scope']['observed']['quantities'] = observed_quantities
             read.extend(f'/scope/observed/quantities/{i}' for i in observed_read)
-        stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues, observed_read)
+        stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues, observed_read,
+                                                                           envelope_text.time_points(own))
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
