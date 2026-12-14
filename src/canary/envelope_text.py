@@ -15,6 +15,7 @@ from typing import Any
 Record = dict[str, Any]
 FIELD = 'result_field'
 TEXT = 'text_checked'
+CLAIM = 'claim_field'
 NUMBER = r'(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
 DASH = re.escape('-\u2013\u2212')
 UNCHECKED = 'Read from the statement, but the study result does not hold it, so it is not sent.'
@@ -780,6 +781,192 @@ def time_points(results: list[Record]) -> set[tuple]:
         if words:
             found.update(_signature(row) for row in quantities(words, spans=False) if row['kind'] == 'duration')
     return found
+
+
+QUANTITY_KINDS = ('dose', 'duration', 'age', 'sample_size')
+CLAIM_UNITS = ('day', 'week', 'month', 'year')
+CLAIM_ORIGINS = ('randomization', 'start_of_treatment', 'end_of_treatment', 'other', 'not_reported')
+
+
+def _words(statement: str, words: Any) -> int | None:
+    """Where the statement writes `words`, the text a claim records a number by, or None when it does not."""
+    if not isinstance(words, str) or not words.strip():
+        return None
+    at = statement.find(words)
+    return at if at >= 0 else None
+
+
+def _span_in(statement: str, start: int, end: int, written: str) -> Record | None:
+    found = [m for m in re.finditer(rf'(?<![0-9.,]){re.escape(written.strip())}(?![0-9]|[.,][0-9])', statement[start:end])]
+    if len(found) != 1:
+        return None
+    first, last = start + found[0].start(), start + found[0].end()
+    return {'start': first, 'end': last, 'text': statement[first:last]}
+
+
+def _interval(row: Record) -> tuple[Fraction, Fraction] | None:
+    unit = _unit_key(row.get('unit'))
+    scale = DAYS.get(unit, 1) if row['kind'] in ('duration', 'age') else 1
+    ends = [row.get(k) for k in (('value', 'value') if 'value' in row else ('low', 'high'))]
+    if not all(isinstance(e, dict) and 'decimal' in e for e in ends):
+        return None
+    return Fraction(ends[0]['decimal']) * scale, Fraction(ends[1]['decimal']) * scale
+
+
+def _scope_relation(row: Record, observed: list[Record]) -> tuple[str, Record | None]:
+    """How a quantity the claim asserts stands to those its study results observed: held when one observed holds it or
+    a wider range of the same kind does, strengthened when it reaches beyond one it overlaps or, for a duration, runs
+    longer than any observed, else missing."""
+    mine = _interval(row)
+    unit = _signature(row)[2]
+    same = [h for h in observed if h['kind'] == row['kind'] and _signature(h)[2] == unit and _interval(h) is not None
+            and (row.get('statistic') is None or h.get('statistic') in (None, row['statistic']))]
+    if row.get('subject'):
+        named = [h for h in same if isinstance(h.get('subject'), str) and h['subject'].casefold() == row['subject'].casefold()]
+        same = named or [h for h in same if not h.get('subject')]
+    if mine is None or not same:
+        return 'missing', None
+    low, high = mine
+    for held in same:
+        seen_low, seen_high = _interval(held)
+        if seen_low <= low and high <= seen_high:
+            return 'held', held
+    for held in same:
+        seen_low, seen_high = _interval(held)
+        if low <= seen_high and seen_low <= high or row['kind'] == 'duration' and low > seen_high:
+            return 'strengthened', held
+    return 'missing', None
+
+
+def _decimals(row: Record) -> list[str]:
+    return [row[k]['decimal'] for k in ('value', 'low', 'high') if isinstance(row.get(k), dict) and 'decimal' in row[k]]
+
+
+def claimed_quantities(statement: str, recorded: list[Any], observed: list[Record],
+                       issues: list[Record]) -> list[Record]:
+    """The doses, durations, ages and sample sizes the claim records it asserts, as 1.4 quantities, each tied to its
+    words in the statement. One whose numbers are no plain decimals, whose range runs high to low, whose unit is
+    missing or whose words the statement does not write is listed and left out. One that reaches beyond what the
+    linked results observed, such as a wider age range or a longer duration, is listed as strengthened scope; one no
+    result observes is listed as not in the result. Each is sent as the claim records it."""
+    found = []
+    for index, quantity in enumerate(recorded):
+        place: Record = {'quantity': index + 1}
+        if not isinstance(quantity, dict) or quantity.get('kind') not in QUANTITY_KINDS:
+            issues.append({'kind': 'asserted_quantity_malformed', **place, 'fields': ['kind']})
+            continue
+        kind = quantity['kind']
+        place['quantity_kind'] = kind
+        parts = {k: quantity.get(k) for k in ('value', 'low', 'high') if quantity.get(k) is not None}
+        numbers = {k: _recorded_amount({'value': v}) if isinstance(v, str) else None for k, v in parts.items()}
+        bad = [k for k, v in numbers.items() if v is None]
+        if set(parts) not in (({'value'},) if kind == 'sample_size' else ({'value'}, {'low', 'high'})):
+            bad.append('value')
+        elif kind == 'sample_size' and not bad and Fraction(numbers['value']).denominator != 1:
+            bad.append('value')
+        elif 'low' in numbers and not bad and Fraction(numbers['low']) > Fraction(numbers['high']):
+            bad.append('low')
+        unit = quantity.get('unit')
+        if not isinstance(unit, str) or not unit.strip():
+            bad.append('unit')
+        bad.extend(name for name in ('subject', 'statistic') if quantity.get(name) is not None
+                   and not isinstance(quantity[name], str))
+        population = quantity.get('analysis_population')
+        if population is not None and (kind != 'sample_size' or not isinstance(population, str)
+                                       or population not in (*POPULATIONS, 'as_treated', 'other', 'not_reported',
+                                                             'not_applicable')):
+            bad.append('analysis_population')
+        at = _words(statement, quantity.get('words'))
+        if at is None:
+            bad.append('words')
+        if bad:
+            issues.append({'kind': 'asserted_quantity_malformed', **place, 'fields': list(dict.fromkeys(bad))})
+            continue
+        row: Record = {'kind': kind}
+        for name in ('subject', 'statistic'):
+            if isinstance(quantity.get(name), str) and quantity[name].strip():
+                row[name] = quantity[name].strip()
+        end = at + len(quantity['words'])
+        for name, number in numbers.items():
+            row[name] = {'decimal': number}
+            span = _span_in(statement, at, end, parts[name])
+            if span is not None:
+                row[name]['span'] = span
+        word = unit.strip()
+        row['unit'] = TIME_WORDS.get(word.lower(), word) if kind in ('duration', 'age') else word
+        if kind == 'sample_size' and population is not None:
+            row['analysis_population'] = POPULATIONS.get(population) or (
+                {'other': 'as treated'} if population == 'as_treated' else
+                _unstated('unreported', 'The claim does not name the analysis population.') if population == 'not_reported'
+                else _unstated('not_applicable', 'The subjects are not trial participants.') if population == 'not_applicable'
+                else _unstated('unknown', 'Another population; the claim does not give its name.'))
+        relation, held = _scope_relation(row, observed)
+        if relation == 'strengthened':
+            issues.append({'kind': 'scope_strengthened', **place, 'subject': row.get('subject'),
+                           'asserted': _decimals(row), 'observed': _decimals(held), 'unit': row['unit']})
+        elif relation == 'missing':
+            issues.append({'kind': 'asserted_quantity_not_observed', **place, 'subject': row.get('subject'),
+                           'asserted': _decimals(row), 'unit': row['unit']})
+        found.append(row)
+    return found
+
+
+def unrecorded_quantities(statement: str, claimed: list[Record], times: set[tuple], issues: list[Record]) -> None:
+    """List each dose, duration or age the text reader finds in a statement whose claim records its quantities, when
+    no recorded quantity holds it and it is no time point; it is never sent."""
+    held = {_signature(row) for row in claimed}
+    for row in quantities(statement, spans=True):
+        signature = _signature(row)
+        if signature in held or row['kind'] == 'duration' and signature in times:
+            continue
+        issues.append({'kind': 'text_disagrees_with_field', 'where': 'asserted_quantities', 'quantity': row['kind'],
+                       'text': _decimals(row), 'field': 'no recorded quantity'})
+
+
+def claimed_time_point(statement: str, recorded: Any, results: list[Record], issues: list[Record]) -> set[tuple]:
+    """The time point the claim records it asserts, as a duration's signature, so the statement's words for it are
+    not read as a duration. One the statement does not write, or in a shape the protocol does not record, is listed;
+    one no linked result records as its typed time point, from the same start where both give one, is listed as not
+    in the result."""
+    if recorded is None:
+        return set()
+    bad = []
+    if not isinstance(recorded, dict):
+        issues.append({'kind': 'asserted_time_point_malformed', 'fields': ['time_point']})
+        return set()
+    value = recorded.get('value')
+    amount = _recorded_amount({'value': value}) if isinstance(value, str) else None
+    if value is not None and amount is None:
+        bad.append('value')
+    unit = recorded.get('unit')
+    if unit is not None and (not isinstance(unit, str) or unit not in CLAIM_UNITS):
+        bad.append('unit')
+    start = recorded.get('from')
+    if not isinstance(start, str) or start not in CLAIM_ORIGINS:
+        bad.append('from')
+    if recorded.get('from_other') is not None and not isinstance(recorded['from_other'], str):
+        bad.append('from_other')
+    if _words(statement, recorded.get('words')) is None:
+        bad.append('words')
+    if bad:
+        issues.append({'kind': 'asserted_time_point_malformed', 'fields': bad})
+        return set()
+    if amount is None or unit is None:
+        return set()
+    signature = _signature({'kind': 'duration', 'value': {'decimal': amount}, 'unit': TIME_PLURALS[unit]})
+    typed = []
+    for result in results:
+        outcome = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        timing = outcome.get('timing') if isinstance(outcome.get('timing'), dict) else {}
+        number, its_unit = _recorded(timing.get('value')), timing.get('unit')
+        if number is not None and isinstance(its_unit, str) and its_unit in TIME_PLURALS:
+            typed.append((_signature({'kind': 'duration', 'value': {'decimal': number}, 'unit': TIME_PLURALS[its_unit]}),
+                          timing.get('from')))
+    unstarted = ('not_reported', None)
+    if typed and not any(seen == signature and (start in unstarted or origin in unstarted or origin == start)
+                         for seen, origin in typed):
+        issues.append({'kind': 'time_point_not_in_result', 'value': amount, 'unit': unit, 'from': start})
+    return {signature}
 
 
 def asserted_quantities(statement: str, observed: list[Record], issues: list[Record],

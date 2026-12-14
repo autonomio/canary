@@ -616,3 +616,16 @@ def test_a_proportion_its_counts_cannot_give_is_a_study_issue_and_a_correction_w
     run_dashboard(tmp_path, {}, r"""
 assert.match(studyIssueText({kind:'proportion_disagrees_with_counts',study_result_id:'R1',group_id:'G1',events:'20',total:'34',proportion:'79.4'}),/records 20 of 34 in group G1, which does not give its recorded proportion of 79.4/);
 """)
+
+
+def test_the_dashboard_words_the_claims_recorded_quantities_and_their_issues(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r"""
+assert.match(envelopeIssue({kind:'scope_strengthened',quantity:1,quantity_kind:'age',subject:null,asserted:['3','18'],observed:['6','16'],unit:'years'}),/asserts age 3 to 18 years, beyond the 6 to 16 its study results observed; the scope is strengthened/);
+assert.match(envelopeIssue({kind:'asserted_quantity_not_observed',quantity:3,quantity_kind:'dose',subject:'inulin',asserted:['1200'],unit:'mg'}),/asserts dose of inulin 1200 mg, which no linked study result observes/);
+assert.match(envelopeIssue({kind:'asserted_quantity_malformed',quantity:2,quantity_kind:'age',fields:['words']}),/recorded quantity 2 words cannot be read or are not in the statement, so it is not sent/);
+assert.match(envelopeIssue({kind:'asserted_time_point_malformed',fields:['unit']}),/recorded time point unit cannot be read/);
+assert.match(envelopeIssue({kind:'time_point_not_in_result',value:'12',unit:'week',from:'randomization'}),/outcome at 12 week from randomization, which no linked study result records/);
+assert.match(envelopeIssue({kind:'text_disagrees_with_field',where:'asserted_quantities',quantity:'dose',text:['900'],field:'no recorded quantity'}),/writes dose 900, which none of the claim’s recorded quantities holds/);
+assert.match(envelopeIssue({kind:'asserted_quantity_malformed',quantity:null,fields:'x'}),/recorded quantities are not a list, so the statement’s text is read instead/);
+""")

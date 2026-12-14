@@ -551,10 +551,12 @@ def schemas():
                                  'description':'The claim envelope in Resolvent contribution protocol 1.4, or null'},
                               'reason':nullable(S),'issues':arr(O),'passages':O,'anchors':O,'recorded_by':O,
                               'scope_notes':arr(S),'synthesis_id':S,
-                              'origins':dict(obj({},closed=False),additionalProperties={'enum':['result_field','text_checked']},
+                              'origins':dict(obj({},closed=False),additionalProperties={'enum':['result_field','claim_field','text_checked']},
                                              description='For each envelope number, by its JSON path, where it came from: '
-                                                         'result_field, a study result field recorded for it, or '
-                                                         'text_checked, the result text read and checked against the result'),
+                                                         'result_field, a study result field recorded for it; '
+                                                         'claim_field, a quantity the claim records it asserts; or '
+                                                         'text_checked, the statement or result text read and checked '
+                                                         'against the result'),
                               'decision':dict(obj({'entry_id':S,'entry_ids':arr(S),'decided_by':{},'reason':nullable(S),
                                                    'recorded_at':nullable(S)},['entry_id','entry_ids','decided_by'],closed=False),
                                               description='The standing person decision on this claim, read from the '
@@ -611,8 +613,8 @@ def schemas():
                                'context':S,'values':{'enum':['pass','fail','not_covered',None]}},
                               ['id','claim_id','number','reason','context','values'])),
             'result':obj({'outcome':{'enum':['pass','fail','incomplete','edition_changed']},'checks':O,'numbers':I,
-                          'anchored':I,'anchored_by_origin':obj({'result_field':I,'text_checked':I},
-                                                                ['result_field','text_checked']),'values_covered':I,'envelope_errors':O,'values_errors':O,'margin':S,
+                          'anchored':I,'anchored_by_origin':obj({'result_field':I,'claim_field':I,'text_checked':I},
+                                                                ['result_field','claim_field','text_checked']),'values_covered':I,'envelope_errors':O,'values_errors':O,'margin':S,
                           'agreeing_weight':S,'unscored':arr(S),'confirmed_envelope_errors':arr(S),'invented':arr(S),
                           'strengthened':arr(S),
                           'scored_by':obj({'by':{'enum':['person','software','mixed','nobody']},

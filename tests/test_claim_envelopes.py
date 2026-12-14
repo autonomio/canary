@@ -7,7 +7,8 @@ from canary import coverage_protocol as protocol
 pytest_plugins = ['test_review_decisions_api']
 
 SCOPE = {'population': 'Children with H. pylori infection', 'interventions': ['Synbiotic with triple therapy'],
-         'comparators': ['Triple therapy alone'], 'setting': None, 'conditions': None, 'time': None}
+         'comparators': ['Triple therapy alone'], 'setting': None, 'conditions': None, 'time': None,
+         'quantities': [], 'time_point': None}
 ASSERTION = {'relation': 'comparative', 'value_type': 'quantitative', 'direction': None, 'present': None}
 
 
@@ -345,7 +346,7 @@ def test_a_replaced_or_rejected_envelope_decision_no_longer_stands():
 
 def test_a_claim_with_no_study_result_keeps_its_asserted_scope():
     rows, _ = built({'claims': [claim(study_result_ids=[], asserted_scope=SCOPE)]})
-    assert rows[0]['envelope']['scope'] == {'asserted': {k: v for k, v in SCOPE.items() if v is not None}}
+    assert rows[0]['envelope']['scope'] == {'asserted': {k: v for k, v in SCOPE.items() if v not in (None, [])}}
 
 
 def anchored(text, **recorded):

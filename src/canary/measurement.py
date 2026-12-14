@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .claim_envelopes import _in_notation, _stated_parts
-from .envelope_text import FIELD, TEXT
+from .envelope_text import CLAIM, FIELD, TEXT
 
 Record = dict[str, Any]
 Export = Record | Callable[[], Record] | None
@@ -372,7 +372,7 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
               'no_scope_strengthened': not strengthened, 'anchors_cover_values': anchored >= covered}
     outcome = ('edition_changed' if not current else 'incomplete' if unscored else
                'pass' if all(checks.values()) else 'fail')
-    origins = {origin: sum(1 for r in rows if (r['anchor'] or {}).get('origin') == origin) for origin in (FIELD, TEXT)}
+    origins = {origin: sum(1 for r in rows if (r['anchor'] or {}).get('origin') == origin) for origin in (FIELD, CLAIM, TEXT)}
     return {'outcome': outcome, 'checks': checks, 'numbers': total, 'anchored': anchored, 'anchored_by_origin': origins,
             'values_covered': covered,
             'envelope_errors': _rate(envelope_errors, total), 'values_errors': _rate(values_errors, total),

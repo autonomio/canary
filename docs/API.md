@@ -343,7 +343,17 @@ value correction. A proposed assessment changes the envelope's note on it, so it
 proposal, and the rejection of one, change none.
 
 The research model records each claim's asserted scope and assertion with the claim, from protocol 0.25.0 on; runs
-before that send them as unknown. A person records or corrects them with a review decision whose subject ID is
+before that send them as unknown. From 0.30.0 the asserted scope also records each dose, duration, age and sample size
+the statement writes, as a value or range with its unit and its words in the statement, and the outcome time point it
+writes, typed, with its start. The builder sends those quantities first, each with origin `claim_field`, and reads the
+statement's text only for a claim that records none; a quantity the text reader finds that no recorded one holds is
+listed as `text_disagrees_with_field`. A recorded quantity that reaches beyond what the linked results observed, such
+as a wider age range or a longer duration, is listed as `scope_strengthened`, and one no result observes as
+`asserted_quantity_not_observed`; both are sent as the claim records them. A time point no linked result records as
+its typed time point is listed as `time_point_not_in_result`; 1.4 has no place for an asserted typed time point, so the
+scope's `time` stays the claim's words. A malformed quantity or time point, or one whose words the statement does not
+write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. A person's
+`envelope:CLAIM` decision may leave the quantities and time point out, and the model's stand. A person records or corrects them with a review decision whose subject ID is
 `envelope:CLAIM` and which carries an `envelope` object holding `asserted_scope`, `assertion` or both. A decision stands
 until an accepted or modified entry replaces it, directly or through proposals to replace it, or a rejection replaces it
 directly; rejecting a proposal leaves the decision it would have replaced standing. Each standing decision replaces the
@@ -493,7 +503,8 @@ or "Wang 2024's", or after a word the first author of one of the run's reference
 as in "Shafaghi 2016 in Iranian patients": every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
 after a month name, as in "May 2016", is a date. The result's `anchored_by_origin` counts the anchors that come from a study result
-field, `result_field`, and from the text reader, `text_checked`.
+field, `result_field`, from a quantity the claim records it asserts, `claim_field`, and from the text reader,
+`text_checked`.
 
 The `result` counts an envelope error for an anchored row whose value or role is wrong, whose scope is strengthened or
 whose number is invented, and a Values error for a row Values passes whose value is wrong or invented. A disagreeing row

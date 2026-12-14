@@ -19,6 +19,10 @@
 - Give doses the statement writes alike, as "amoxicillin 500 mg plus clarithromycin 500 mg", the subjects in the order it names them, and none when the statement writes one number for several.
 - Read a comma only as a thousands separator, so a recorded decimal comma such as 1,5 mg is listed as not a plain decimal instead of read as 15.
 - Compare a percentage written before its count, as 75% (27/35), with the recorded proportion; a difference written before both groups' counts, as 18.3% (27/35 vs 20/34), is not read as a share.
+- Record in each claim's `asserted_scope` the doses, durations, ages and sample sizes its statement writes, each a value or range with its unit and its words in the statement, and the outcome `time_point` it writes, typed with its start.
+- Send a claim's recorded quantities first in the asserted scope, with origin `claim_field`; read the statement's text only for a claim that records none, and list a quantity the text gives that no recorded one holds.
+- List a recorded asserted quantity that reaches beyond what the linked results observed, such as a wider age range or a longer duration, as `scope_strengthened`, one no result observes as `asserted_quantity_not_observed`, and a time point no linked result records as `time_point_not_in_result`.
+- Count anchors from claim fields in the measurement's `anchored_by_origin`.
 - Make a change to a group's role, the outcome kind, the typed time point's unit or start, or a quantity's unit, subject, statistic or population a new study table edition, so corrections to them reach the change history.
 - Declare each envelope number's `origins` in `ClaimEnvelopes`. List a recorded number longer than 1.4 allows, a malformed quantity row and a malformed typed time point instead of losing the envelope or sending part of it.
 

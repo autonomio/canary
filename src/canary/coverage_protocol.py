@@ -263,7 +263,7 @@ INVESTIGATION_SCHEMAS = {
     "33eb0fac094579d72b0f083f0eb6f40d87fd79992a7262f6b8281b4d8307f4ca": "0.24.0 with typed precision, ranges, exact synthesis statistics, field states, registrations and shared counts (#368)",
     "e87ca839e1a212dd653d23f274d16780bd56e1881760a97c83cfca264da34d5e": "0.25.0 with each claim's asserted scope and assertion (#368)",
     "17f2c22e4e30ea5f0e0fd7eb99a82817f94ac5ab04120ad2edba6bebabfb50a7": "0.26.0 with the analysis population of each shared count (#416)",
-    "83c47f4113a660f42ec18f54ab816223b56701851e31df9c01ad2adfa5d30780": "0.30.0 with each group's role and events, the outcome kind, the typed time point and scope quantities (#420)",
+    "aa8a57abc1dc9b7deaf2b0bdde1a01df3ea7eb32aff07603f6bf2c9073c6b9c8": "0.30.0 with each group's role and events, the outcome kind, the typed time point, scope quantities and each claim's asserted quantities and time point (#420)",
 }
 
 
@@ -428,9 +428,33 @@ SCOPE_TEXTS = ("population", "setting", "time")
 SCOPE_LISTS = ("interventions", "comparators", "conditions")
 
 
+def _asserted_quantities_schema() -> dict:
+    """Each dose, duration, age and sample size the claim's statement asserts: a value or a range as written, with its
+    unit and its words in the statement."""
+    from .study_table import ANALYSIS_POPULATIONS
+    nullable = {"anyOf": [S, {"type": "null"}]}
+    return {"anyOf": [arr(obj({"kind": enum(*QUANTITY_KINDS), "subject": nullable, "statistic": nullable,
+                               "value": nullable, "low": nullable, "high": nullable, "unit": nullable,
+                               "analysis_population": {"anyOf": [enum(*ANALYSIS_POPULATIONS), {"type": "null"}]},
+                               "words": S})),
+                      {"type": "null"}]}
+
+
+def _asserted_time_point_schema() -> dict:
+    """The outcome time point the claim's statement asserts, typed, with its words in the statement."""
+    nullable = {"anyOf": [S, {"type": "null"}]}
+    return {"anyOf": [obj({"value": nullable, "unit": {"anyOf": [enum(*TIME_UNITS), {"type": "null"}]},
+                           "from": enum(*TIME_ORIGINS), "from_other": nullable, "words": S}),
+                      {"type": "null"}]}
+
+
+ASSERTED_NUMBERS = ("quantities", "time_point")
+
+
 def _asserted_scope_schema() -> dict:
     text, texts = {"anyOf": [S, {"type": "null"}]}, {"anyOf": [SS, {"type": "null"}]}
-    return {"anyOf": [obj({**{name: text for name in SCOPE_TEXTS}, **{name: texts for name in SCOPE_LISTS}}),
+    return {"anyOf": [obj({**{name: text for name in SCOPE_TEXTS}, **{name: texts for name in SCOPE_LISTS},
+                           "quantities": _asserted_quantities_schema(), "time_point": _asserted_time_point_schema()}),
                       {"type": "null"}]}
 
 
@@ -550,7 +574,7 @@ Name what was studied, what was done, the comparator, the endpoint with timing a
 Identify the study by author/year or design/setting in the sentence. Never use unresolved references such as "that study", "the same cohort", "the reviewed evidence" or "this corpus".
 A conclusion about the literature states its own question and actual inspection scope. Never invent a source condition: unreported remains unknown.
 Write empirical reported_finding statements from their linked typed study_results; every reported_finding needs at least one study result. A claim links every study result whose numbers it states: a group's events, total, proportion, mean or size, a dose, duration, age or sample size, or a time point. A claim that states a result's numbers, including a discrepancy or misprint in them, links that result.
-Give each claim its asserted_scope: the population, interventions, comparators, setting, conditions and time the statement says it applies to, in the statement's own terms, each null when the statement does not name it. It records what the claim asserts, which may be narrower or wider than where the evidence was gathered; never widen it beyond the statement.
+Give each claim its asserted_scope: the population, interventions, comparators, setting, conditions and time the statement says it applies to, in the statement's own terms, each null when the statement does not name it. It records what the claim asserts, which may be narrower or wider than where the evidence was gathered; never widen it beyond the statement. In the same asserted_scope, record each dose, duration, age and sample size the statement writes as a quantity: its kind, the value or, for a range, low and high (the others null) exactly as the statement writes the number, its unit, its subject (such as the drug a dose is of) and statistic (such as mean) when the statement gives them, for a sample size its analysis_population when the statement names one, and words, the statement's exact text giving it. Record the outcome time point the statement writes as time_point: its value, its unit (day, week, month or year), the start it is counted from (randomization, start_of_treatment, end_of_treatment, other with from_other naming it, or not_reported) and words, the statement's exact text giving it. Give quantities [] and time_point null when the statement writes none; never record a number the statement does not write.
 Give each claim its assertion: the relation the statement asserts (causal, associative, descriptive, comparative, predictive or existential) and the type of its value (quantitative, interval, distributional, directional, boolean or qualitative); direction (increase, decrease or no_change) for a directional value and present (true or false) for a boolean one, else null. Use null for anything the statement does not settle. Use assertion null and asserted_scope null only for a claim that asserts no finding.
 Use source_record for attributed registry plans, patent disclosures or other documentary facts that are not empirical results; do not manufacture study results.
 Keep recommendations distinct with kind recommendation and identify their evidential basis and limits.

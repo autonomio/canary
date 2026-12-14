@@ -44,11 +44,13 @@ def definition(name: str) -> Record:
 
 def schema() -> Record:
     """What a person records for a claim under envelope:CLAIM: its asserted scope, its assertion, or both, each
-    replacing what the research model recorded."""
-    from .coverage_protocol import _asserted_scope_schema, _assertion_schema
+    replacing what the research model recorded. A person's asserted scope may leave out its quantities and time point,
+    which then stay as the model recorded them."""
+    from .coverage_protocol import ASSERTED_NUMBERS, _asserted_scope_schema, _assertion_schema
+    scope = dict(_asserted_scope_schema()['anyOf'][0])
+    scope['required'] = [name for name in scope['required'] if name not in ASSERTED_NUMBERS]
     return {'type': 'object', 'minProperties': 1, 'additionalProperties': False,
-            'properties': {'asserted_scope': _asserted_scope_schema()['anyOf'][0],
-                           'assertion': _assertion_schema()['anyOf'][0]}}
+            'properties': {'asserted_scope': scope, 'assertion': _assertion_schema()['anyOf'][0]}}
 
 
 def validate(decision: Record) -> None:
@@ -176,6 +178,24 @@ def observed_scope(results: list[Record], studies: dict[str, Record], values: Va
         if isinstance(scope[name], str):
             scope[name] = [scope[name]]
     return {k: v for k, v in scope.items() if v is not None}, notes
+
+
+def asserted_numbers(claim: Record, person: Record, disputed: Record) -> Record:
+    """The quantities and time point a claim records it asserts: a person's where every standing decision on the
+    claim gives the same, else the research model's; a field people record differently is left unrecorded."""
+    from .coverage_protocol import ASSERTED_NUMBERS
+    model = claim.get('asserted_scope') if isinstance(claim.get('asserted_scope'), dict) else {}
+    found = {name: model.get(name) for name in ASSERTED_NUMBERS}
+    scopes = [value for _, value in disputed.get('asserted_scope') or []]
+    if not scopes and isinstance(person.get('asserted_scope'), dict):
+        scopes = [person['asserted_scope']]
+    for name in ASSERTED_NUMBERS:
+        given = [json.dumps(s.get(name), sort_keys=True) for s in scopes if isinstance(s, dict) and name in s]
+        if given and len(set(given)) == 1 and len(given) == len(scopes):
+            found[name] = json.loads(given[0])
+        elif given:
+            found[name] = None
+    return found
 
 
 def asserted_scope(recorded: Any) -> Record | None:
@@ -790,15 +810,20 @@ def check_span(statement: str, found: Record) -> bool:
             and (power_value(span['text']) is not None or not _in_notation(statement, span['start'], span['end'])))
 
 
-def origins(envelope: Record, read: list[str]) -> Record:
+def _under(path: str, places: list[str]) -> bool:
+    return any(path == place or path.startswith(place + '/') for place in places)
+
+
+def origins(envelope: Record, read: list[str], claimed: list[str] = ()) -> Record:
     """Where each number of an envelope came from: text_checked for one the text reader supplied, at or under a path in
-    `read`, and result_field for every other, taken from a study result's recorded field."""
+    `read`; claim_field for one the claim records it asserts, at or under a path in `claimed`; and result_field for
+    every other, taken from a study result's recorded field."""
     found = {}
     for path, _ in (*_numbers((envelope.get('scope') or {}).get('observed') or {}, '/scope/observed'),
                     *_numbers((envelope.get('scope') or {}).get('asserted') or {}, '/scope/asserted'),
                     *_numbers(envelope.get('outcome') or {}, '/outcome'),
                     *_numbers(envelope.get('assertion') or {}, '/assertion')):
-        found[path] = envelope_text.TEXT if any(path == place or path.startswith(place + '/') for place in read) \
+        found[path] = envelope_text.TEXT if _under(path, read) else envelope_text.CLAIM if _under(path, claimed) \
             else envelope_text.FIELD
     return found
 
@@ -1065,14 +1090,24 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         if observed_quantities and 'observed' in envelope.get('scope', {}):
             envelope['scope']['observed']['quantities'] = observed_quantities
             read.extend(f'/scope/observed/quantities/{i}' for i in observed_read)
-        stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues, observed_read,
-                                                                           envelope_text.time_points(own))
+        numbers = asserted_numbers(claim, person, disputed)
+        times = envelope_text.time_points(own) | envelope_text.claimed_time_point(text, numbers.get('time_point'), own, issues)
+        claimed = []
+        if isinstance(numbers.get('quantities'), list):
+            stated_quantities = envelope_text.claimed_quantities(text, numbers['quantities'], observed_quantities, issues)
+            envelope_text.unrecorded_quantities(text, stated_quantities, times, issues)
+            claimed = [f'/scope/asserted/quantities/{i}' for i in range(len(stated_quantities))]
+        else:
+            if numbers.get('quantities') is not None:
+                issues.append({'kind': 'asserted_quantity_malformed', 'quantity': None, 'fields': ['quantities']})
+            stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues,
+                                                                               observed_read, times)
+            read.extend(f'/scope/asserted/quantities/{i}' for i in stated_read)
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
-            read.extend(f'/scope/asserted/quantities/{i}' for i in stated_read)
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
-        row['origins'] = origins(envelope, read)
+        row['origins'] = origins(envelope, read, claimed)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
         cited.update(study_ids)
         if study_ids:

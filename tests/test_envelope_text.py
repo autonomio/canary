@@ -1,3 +1,4 @@
+import jsonschema
 from test_claim_envelopes import ASSERTION, bound, built, claim, result, study
 
 from canary import claim_envelopes as envelopes
@@ -842,3 +843,134 @@ def test_a_difference_before_both_groups_counts_is_no_share_and_rates_and_rounde
     assert envelope_text._same_share('77.1', '0.8') and not envelope_text._same_share('78', '77.14', '%')
     rows = recorded_groups(('G1', 'intervention', '0.8', '27', '35'), ('G2', 'comparator', '0.6', '20', '34'))
     assert not any(i['kind'] == 'proportion_disagrees_with_counts' for i in from_fields(rows=rows, units='')['issues'])
+
+
+def claimed(statement, recorded=(), time_point=None, quantities_observed=(), timing=None, older=False, **changes):
+    from test_claim_envelopes import SCOPE
+    found = result(estimate=dict(bound('1.31'), origin='calculated'), outcome_kind='binary',
+                   quantities=list(quantities_observed),
+                   groups=recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34')),
+                   time_point=bound('6 weeks after randomization'), timing=timing)
+    found['fields'].update(intervention=bound('Synbiotic'), comparator=bound('Control'), units=bound('%'))
+    scope = dict(SCOPE, quantities=None if recorded is None else list(recorded), time_point=time_point)
+    if older:
+        scope = {k: v for k, v in scope.items() if k not in ('quantities', 'time_point')}
+    rows, _ = built({'claims': [claim(text=statement, assertion=ASSERTION, asserted_scope=scope, **changes)],
+                     'study_results': [found], 'studies': [study()]})
+    return rows[0]
+
+
+def asked(kind, words, unit, value=None, low=None, high=None, subject=None, statistic=None, population=None):
+    return {'kind': kind, 'subject': subject, 'statistic': statistic, 'value': value, 'low': low, 'high': high,
+            'unit': unit, 'analysis_population': population, 'words': words}
+
+
+SIX_WEEKS = {'value': bound('6'), 'unit': 'week', 'from': 'randomization', 'from_other': None}
+
+
+def test_a_claims_recorded_quantities_are_sent_first_with_their_words_and_marked_as_the_claims():
+    statement = 'In children aged 6–16 years, 900 mg inulin daily for 14 days raised eradication at 6 weeks.'
+    recorded = [asked('age', 'aged 6–16 years', 'years', low='6', high='16'),
+                asked('dose', '900 mg inulin', 'mg', value='900', subject='inulin'),
+                asked('duration', 'for 14 days', 'days', value='14', subject='inulin')]
+    observed = [quantity('age', 'years', low='6', high='16'), quantity('dose', 'mg', '900', subject='inulin'),
+                quantity('duration', 'days', '14', subject='inulin')]
+    point = {'value': '6', 'unit': 'week', 'from': 'not_reported', 'from_other': None, 'words': 'at 6 weeks'}
+    row = claimed(statement, recorded, point, observed, SIX_WEEKS)
+    asserted = row['envelope']['scope']['asserted']['quantities']
+    assert [(q['kind'], q.get('subject'), q.get('value', q.get('low'))['decimal']) for q in asserted] == [
+        ('age', None, '6'), ('dose', 'inulin', '900'), ('duration', 'inulin', '14')]
+    assert asserted[1]['value']['span'] == {'start': statement.index('900'), 'end': statement.index('900') + 3, 'text': '900'}
+    assert {v for p, v in row['origins'].items() if p.startswith('/scope/asserted/')} == {envelope_text.CLAIM}
+    assert not [i for i in row['issues'] if i['kind'] in ('scope_strengthened', 'asserted_quantity_not_observed',
+                                                           'text_disagrees_with_field', 'time_point_not_in_result',
+                                                           'asserted_quantity_malformed', 'quantity_not_in_result')]
+
+
+def test_a_wider_range_or_longer_duration_is_strengthened_scope_and_an_unobserved_one_is_listed():
+    statement = 'In children aged 3–18 years, inulin for 28 days at 1200 mg raised eradication.'
+    recorded = [asked('age', 'aged 3–18 years', 'years', low='3', high='18'),
+                asked('duration', 'for 28 days', 'days', value='28', subject='inulin'),
+                asked('dose', '1200 mg', 'mg', value='1200', subject='inulin')]
+    observed = [quantity('age', 'years', low='6', high='16'), quantity('duration', 'weeks', '2', subject='inulin'),
+                quantity('dose', 'mg', '900', subject='inulin')]
+    row = claimed(statement, recorded, quantities_observed=observed)
+    found = [(i['kind'], i['quantity_kind'], i.get('observed')) for i in row['issues']
+             if i['kind'] in ('scope_strengthened', 'asserted_quantity_not_observed')]
+    assert found == [('scope_strengthened', 'age', ['6', '16']), ('scope_strengthened', 'duration', ['2']),
+                     ('asserted_quantity_not_observed', 'dose', None)]
+    assert [q.get('value', q.get('low'))['decimal'] for q in row['envelope']['scope']['asserted']['quantities']] == [
+        '3', '28', '1200']
+    narrower = claimed('In children aged 8–12 years inulin raised eradication.',
+                       [asked('age', 'aged 8–12 years', 'years', low='8', high='12')],
+                       quantities_observed=[quantity('age', 'years', low='6', high='16')])
+    assert not any(i['kind'] == 'scope_strengthened' for i in narrower['issues'])
+
+
+def test_a_malformed_claim_quantity_is_listed_and_the_others_kept_and_unrecorded_text_numbers_are_issues():
+    statement = 'Inulin 900 mg for 14 days in 120 children raised eradication.'
+    recorded = [asked('dose', '900 mg', 'mg', value='nine hundred'), asked('duration', 'for 14 days', 'days', value='14'),
+                asked('age', 'aged 6 years', 'years', value='6'), asked('sample_size', '120 children', 'participants',
+                                                                       low='100', high='120'), 'x']
+    row = claimed(statement, recorded, quantities_observed=[quantity('duration', 'days', '14')])
+    malformed = [(i['quantity'], i['fields']) for i in row['issues'] if i['kind'] == 'asserted_quantity_malformed']
+    assert malformed == [(1, ['value']), (3, ['words']), (4, ['value']), (5, ['kind'])]
+    assert [q['kind'] for q in row['envelope']['scope']['asserted']['quantities']] == ['duration']
+    unrecorded = [(i['quantity'], i['text']) for i in row['issues']
+                  if i['kind'] == 'text_disagrees_with_field' and i['where'] == 'asserted_quantities']
+    assert unrecorded == [('dose', ['900'])]
+
+
+def test_the_text_reader_is_the_fallback_only_for_a_claim_that_records_no_quantities():
+    statement = 'Inulin 900 mg for 14 days raised eradication.'
+    observed = [quantity('dose', 'mg', '900', subject='inulin'), quantity('duration', 'days', '14', subject='inulin')]
+    for older in (True, False):
+        row = claimed(statement, quantities_observed=observed, older=older) if older else \
+            claimed(statement, None, quantities_observed=observed)
+        assert [q['kind'] for q in row['envelope']['scope']['asserted']['quantities']] == ['dose', 'duration'], older
+        assert {v for p, v in row['origins'].items() if p.startswith('/scope/asserted/')} == {envelope_text.FIELD}
+    none = claimed(statement, [], quantities_observed=observed)
+    assert 'quantities' not in none['envelope']['scope']['asserted']
+    assert [i['quantity'] for i in none['issues'] if i['kind'] == 'text_disagrees_with_field'] == ['dose', 'duration']
+
+
+def test_a_claims_time_point_is_checked_against_the_results_and_is_no_duration():
+    point = {'value': '12', 'unit': 'week', 'from': 'randomization', 'from_other': None, 'words': 'at 12 weeks'}
+    row = claimed('Eradication was higher at 12 weeks.', [], point, timing=SIX_WEEKS)
+    assert [i for i in row['issues'] if i['kind'] == 'time_point_not_in_result'] == [
+        {'kind': 'time_point_not_in_result', 'value': '12', 'unit': 'week', 'from': 'randomization'}]
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    same = claimed('Eradication was higher at 6 weeks.', [], dict(point, value='6', words='at 6 weeks'), timing=SIX_WEEKS)
+    assert not any(i['kind'] in ('time_point_not_in_result', 'text_disagrees_with_field') for i in same['issues'])
+    other_start = claimed('Eradication was higher 6 weeks after treatment.', [],
+                          dict(point, value='6', words='6 weeks after treatment', **{'from': 'end_of_treatment'}),
+                          timing=SIX_WEEKS)
+    assert any(i['kind'] == 'time_point_not_in_result' for i in other_start['issues'])
+    wrong = claimed('Eradication was higher at 6 weeks.', [], dict(point, unit='fortnight', words='at six weeks'))
+    assert [i['fields'] for i in wrong['issues'] if i['kind'] == 'asserted_time_point_malformed'] == [['unit', 'words']]
+
+
+def test_a_persons_scope_without_quantities_keeps_the_models_and_differing_people_leave_them_unrecorded():
+    model = {'asserted_scope': {'quantities': [asked('dose', '900 mg', 'mg', value='900')], 'time_point': None}}
+    assert envelopes.asserted_numbers(model, {'asserted_scope': {'population': 'x'}}, {})['quantities'] == \
+        model['asserted_scope']['quantities']
+    mine = [asked('dose', '450 mg', 'mg', value='450')]
+    assert envelopes.asserted_numbers(model, {'asserted_scope': {'quantities': mine}}, {})['quantities'] == mine
+    disputed = {'asserted_scope': [('e1', {'quantities': mine}), ('e2', {'quantities': []})]}
+    assert envelopes.asserted_numbers(model, {}, disputed)['quantities'] is None
+    assert jsonschema.Draft202012Validator(envelopes.schema()).is_valid({'asserted_scope': {
+        k: None for k in ('population', 'setting', 'time', 'interventions', 'comparators', 'conditions')}})
+
+
+def test_claim_quantities_that_are_not_a_list_are_listed_and_the_text_reader_used():
+    from test_claim_envelopes import SCOPE
+    found = result(quantities=[quantity('dose', 'mg', '900')], outcome_kind='binary', timing=None,
+                   groups=recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34')))
+    rows, _ = built({'claims': [claim(text='Inulin 900 mg raised eradication.', assertion=ASSERTION,
+                                      asserted_scope=dict(SCOPE, quantities={'kind': 'dose'}, time_point='6 weeks'))],
+                     'study_results': [found], 'studies': [study()]})
+    row = rows[0]
+    assert {'kind': 'asserted_quantity_malformed', 'quantity': None, 'fields': ['quantities']} in row['issues']
+    assert {'kind': 'asserted_time_point_malformed', 'fields': ['time_point']} in row['issues']
+    assert [q['decimal'] if 'decimal' in q else q['value']['decimal'] for q in
+            row['envelope']['scope']['asserted']['quantities']] == ['900']
