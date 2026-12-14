@@ -331,7 +331,8 @@ def number_of(field):
 
 
 def _count_issues(owner, recorded):
-    """A group's events and total, a range's ends, a sample size and a time point's start that cannot be as recorded."""
+    """A group's events and total, a range's ends, a sample size and a time point's start that cannot be as recorded, and
+    a quantity row, typed time point part or new number in a shape the protocol does not record."""
     for group in _rows(recorded.get('groups')):
         events, total = number_of(group.get('events')), number_of(group.get('denominator'))
         place = {**owner, 'group_id': group.get('group_id')}
@@ -352,7 +353,26 @@ def _count_issues(owner, recorded):
     for name, shape in (('timing', dict), ('quantities', list)):
         if recorded.get(name) is not None and not isinstance(recorded[name], shape):
             yield {'kind': 'result_field_malformed', **owner, 'field': f'outcome_result/{name}'}
+    from .coverage_protocol import QUANTITY_KINDS, TIME_ORIGINS, TIME_UNITS
+    rows = recorded.get('quantities') if isinstance(recorded.get('quantities'), list) else []
+    for index, quantity in enumerate(rows):
+        if not isinstance(quantity, dict) or quantity.get('kind') not in QUANTITY_KINDS:
+            yield {'kind': 'quantity_malformed', **owner, 'quantity': index + 1}
+    numbers = [(f'groups/{g.get("group_id")}/events', g.get('events')) for g in _rows(recorded.get('groups'))]
+    numbers += [(f'quantities/{index + 1}/{part}', q.get(part)) for index, q in enumerate(rows) if isinstance(q, dict)
+                for part in ('value', 'low', 'high')]
     timing = recorded.get('timing')
+    if isinstance(timing, dict):
+        numbers.append(('timing/value', timing.get('value')))
+        malformed = [name for name, allowed in (('unit', TIME_UNITS), ('from', TIME_ORIGINS))
+                     if timing.get(name) is not None and timing.get(name) not in allowed]
+        malformed += ['from_other'] if timing.get('from_other') is not None and not isinstance(timing['from_other'], str) else []
+        if malformed:
+            yield {'kind': 'timing_malformed', **owner, 'fields': malformed}
+    for field, found in numbers:
+        if isinstance(found, dict) and not field_state(found) and number_of(found) is None:
+            yield {'kind': 'value_not_a_number', **owner, 'field': f'outcome_result/{field}',
+                   'text': found.get('text') if isinstance(found.get('text'), str) else repr(found.get('text'))}
     if isinstance(timing, dict) and timing.get('from') == 'other' and not (
             isinstance(timing.get('from_other'), str) and timing['from_other'].strip()):
         yield {'kind': 'timing_start_unnamed', **owner}

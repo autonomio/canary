@@ -551,6 +551,10 @@ def schemas():
                                  'description':'The claim envelope in Resolvent contribution protocol 1.4, or null'},
                               'reason':nullable(S),'issues':arr(O),'passages':O,'anchors':O,'recorded_by':O,
                               'scope_notes':arr(S),'synthesis_id':S,
+                              'origins':dict(obj({},closed=False),additionalProperties={'enum':['result_field','text_checked']},
+                                             description='For each envelope number, by its JSON path, where it came from: '
+                                                         'result_field, a study result field recorded for it, or '
+                                                         'text_checked, the result text read and checked against the result'),
                               'decision':dict(obj({'entry_id':S,'entry_ids':arr(S),'decided_by':{},'reason':nullable(S),
                                                    'recorded_at':nullable(S)},['entry_id','entry_ids','decided_by'],closed=False),
                                               description='The standing person decision on this claim, read from the '

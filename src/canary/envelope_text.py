@@ -50,12 +50,16 @@ def _fraction(text: Any) -> Fraction | None:
         return None
 
 
+DECIMAL_LENGTH = 40
+
+
 def decimal(text: str) -> str | None:
-    """A number as written, as 1.4 decimal text, or None when it has no such form."""
+    """A number as written, as 1.4 decimal text, or None when it has no such form or is longer than 1.4 allows, sign
+    included."""
     found = text.replace(',', '')
     if found.startswith('.'):
         found = '0' + found
-    return found if re.fullmatch(r'(0|[1-9][0-9]*)(\.[0-9]+)?', found) else None
+    return found if re.fullmatch(r'(0|[1-9][0-9]*)(\.[0-9]+)?', found) and len(found) <= DECIMAL_LENGTH else None
 
 
 SUPERSCRIPT = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻', '0123456789+-')
@@ -188,7 +192,9 @@ def _recorded(field: Any, *, signed: bool = False) -> str | None:
     found = found.strip()
     if signed and found[:1] in ('-', '\u2212'):
         magnitude = decimal(found[1:])
-        return '-' + magnitude if magnitude is not None and _fraction(magnitude) != 0 else magnitude
+        if magnitude is None or _fraction(magnitude) == 0:
+            return magnitude
+        return '-' + magnitude if len(magnitude) < DECIMAL_LENGTH else None
     return decimal(found)
 
 
@@ -226,18 +232,30 @@ def _same(written: str | None, recorded: str | None) -> bool:
     return written is not None and recorded is not None and _fraction(written.replace(',', '')) == _fraction(recorded)
 
 
-def _same_share(written: str | None, recorded: str | None) -> bool:
-    """Whether a written percentage is the recorded proportion, as a percentage or a fraction of one, rounded half up
-    to the places the statement writes."""
-    share, value = _fraction((written or '').replace(',', '')), _fraction(recorded)
-    if share is None or value is None or value < 0:
+def _percentages(recorded: str | None, unit: str | None) -> list[tuple[Fraction, int]]:
+    """A recorded proportion as percentages with the decimal places it is exact to: as recorded when its unit is a
+    percentage, and also as a fraction of one times a hundred when its unit does not say and it is at most one."""
+    value = _fraction(recorded)
+    if value is None or value < 0:
+        return []
+    places = len(str(recorded).partition('.')[2])
+    found = [(value, places)]
+    if unit != '%' and value <= 1:
+        found.append((value * 100, max(places - 2, 0)))
+    return found
+
+
+def _same_share(written: str | None, recorded: str | None, unit: str | None = None) -> bool:
+    """Whether a written percentage is the recorded proportion, rounded half up to the places the statement writes."""
+    share = _fraction((written or '').replace(',', ''))
+    if share is None:
         return False
     places_after = len(written.split('.')[1]) if '.' in written else 0
-    return any(_half_up(scaled, places_after) == share for scaled in (value, value * 100))
+    return any(_half_up(value, places_after) == share for value, _ in _percentages(recorded, unit))
 
 
 def _disagreements(statement: str, result: Record, row: Record, recorded: dict[str, str | None], issues: list[Record],
-                   siblings: list[dict[str, str | None]], *, held: Record | None = None) -> None:
+                   siblings: list[dict[str, str | None]], *, held: Record | None = None, unit: str | None = None) -> None:
     """List each number the statement writes for this group that differs from its recorded field. A written group is
     this group's when numbers that name one group match it and no other group: its count, its total with its
     percentage, or a count over its total that gives its recorded proportion, for a binary group; its mean, or its SD
@@ -245,7 +263,7 @@ def _disagreements(statement: str, result: Record, row: Record, recorded: dict[s
     names no group, so another outcome's counts or a baseline figure over the same total are never compared. When
     several written groups are this group's, the one that matches it exactly is compared, or none."""
     where = {'study_result_id': result.get('id'), 'group_id': row.get('group_id')}
-    same = {'proportion': _same_share}
+    same = {'proportion': lambda text, record: _same_share(text, record, unit)}
 
     def matches(name: str, text: str | None, record: dict[str, str | None]) -> bool:
         return same.get(name, _same)(text, record.get(name))
@@ -253,11 +271,10 @@ def _disagreements(statement: str, result: Record, row: Record, recorded: dict[s
     def implied(written: dict[str, str | None], record: dict[str, str | None]) -> bool:
         count = _fraction((written.get('events') or '').replace(',', ''))
         total = _fraction((written.get('total') or '').replace(',', ''))
-        share = _fraction(record.get('proportion'))
-        if count is None or not total or share is None or not _same(written['total'], record.get('total')):
+        if count is None or not total or not _same(written['total'], record.get('total')):
             return False
-        places = len(str(record['proportion']).partition('.')[2])
-        return share in (_half_up(count * 100 / total, places), _half_up(count / total, places))
+        return any(_half_up(count * 100 / total, places) == value
+                   for value, places in _percentages(record.get('proportion'), unit))
 
     def names(written: dict[str, str | None], record: dict[str, str | None], keys: list[tuple[str, ...]]) -> bool:
         return any(implied(written, record) if key == ('implied',) else
@@ -338,7 +355,8 @@ def group_comparison(statement: str, result: Record, study: Record | None,
             if held is not None or events is not None or value is not None and size is not None:
                 _disagreements(statement, result, row, {'events': events, 'total': size, 'proportion': value}, issues,
                                [{'events': _recorded(s.get('events')), 'total': _recorded(s.get('denominator')),
-                                 'proportion': _recorded(s.get('value'))} for s in rows if s is not row], held=held)
+                                 'proportion': _recorded(s.get('value'))} for s in rows if s is not row], held=held,
+                               unit=unit)
             if held is not None:
                 found = _stated(statement, size)
                 if found is not None:
@@ -535,12 +553,14 @@ def result_texts(results: list[Record], studies: dict[str, Record]) -> list[tupl
 
 def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Record]:
     """The doses, durations, ages and sample sizes the study results record, as 1.4 quantities, each once. A row whose
-    numbers are not plain decimals, or whose sample size is not a whole number, is listed and left out."""
+    numbers are not plain decimals, whose sample size is not a whole number, or that is no quantity row the protocol
+    records, is listed and left out."""
     seen, found = set(), []
     for result in results:
         recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
         for index, quantity in enumerate(_list(recorded.get('quantities'))):
             if not isinstance(quantity, dict) or quantity.get('kind') not in ('dose', 'duration', 'age', 'sample_size'):
+                issues.append({'kind': 'quantity_malformed', 'study_result_id': result.get('id'), 'quantity': index + 1})
                 continue
             row: Record = {'kind': quantity['kind']}
             for name in ('subject', 'statistic'):
@@ -608,11 +628,13 @@ def observed_quantities(results: list[Record], studies: dict[str, Record],
     read = []
     for result_id, text in result_texts(results, studies):
         key = result_id if isinstance(result_id, str) else None
-        for row in quantities(text, spans=False):
+        written = quantities(text, spans=False)
+        given = {row['kind'] for row in written if any(_signature(row) == _signature(mine) for mine in comparable.get(key, []))}
+        for row in written:
             if _signature(row) in held:
                 continue
             if row['kind'] in kinds.get(key, set()):
-                if any(_comparable(row, mine) for mine in comparable.get(key, [])):
+                if row['kind'] not in given and any(_comparable(row, mine) for mine in comparable.get(key, [])):
                     issues.append({'kind': 'text_disagrees_with_field', 'where': 'quantities', 'study_result_id': result_id,
                                    'quantity': row['kind'],
                                    'text': [row[k]['decimal'] for k in ('value', 'low', 'high') if k in row]})
@@ -625,11 +647,15 @@ def observed_quantities(results: list[Record], studies: dict[str, Record],
 
 def _comparable(written: Record, recorded: Record) -> bool:
     """Whether a quantity the result text gives measures the same thing as one the result records: the same kind and
-    form, a value or a range, the same statistic where both name one, and a unit in common, days and weeks counted
-    together. Only such a pair can disagree."""
+    form, a value or a range, the same statistic and subject where both name one, and a unit in common, days and weeks
+    counted together. Only such a pair can disagree, and only when the same text gives no quantity of that kind as
+    recorded: a text that gives the recorded one beside others describes a second drug or phase."""
     mine, theirs = _signature(written), _signature(recorded)
     same_form = [part is None for part in mine[1]] == [part is None for part in theirs[1]]
     statistics = written.get('statistic'), recorded.get('statistic')
+    subjects = [str(row['subject']).casefold() for row in (written, recorded) if row.get('subject')]
+    if len(set(subjects)) > 1:
+        return False
     return mine[0] == theirs[0] and mine[2] == theirs[2] and same_form and (None in statistics or len(set(statistics)) == 1)
 
 

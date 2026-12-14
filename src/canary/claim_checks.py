@@ -59,11 +59,12 @@ UNITS = {'day': r'\s*-?\s*days?', 'week': r'\s*-?\s*weeks?', 'month': r'\s*-?\s*
 
 
 def _unit(unit):
-    """The pattern of `unit` written after a number: a time unit singular or plural, or any other unit as recorded."""
-    word = str(unit or '').strip()
+    """The pattern of `unit` written after a number: a time unit singular or plural, or any other unit as recorded, not
+    the start of a rate such as mg/kg; None for a unit that is not text."""
+    word = unit.strip() if isinstance(unit, str) else ''
     if not word:
         return None
-    return UNITS.get(word.lower().rstrip('s')) or rf'\s*{re.escape(word.rstrip("s"))}s?(?![A-Za-z])'
+    return (UNITS.get(word.lower().rstrip('s')) or rf'\s*{re.escape(word.rstrip("s"))}s?(?![A-Za-z])') + r'(?!\s*/)'
 
 
 def _near(statement, share, total):
@@ -92,7 +93,7 @@ def numbers_written(statement, result, *, alone):
         if not isinstance(group, dict):
             continue
         events, total, share = _text(group.get('events')), _text(group.get('denominator')), _text(group.get('value'))
-        if events and total and re.search(rf'(?<![0-9.,]){re.escape(events)}\s*(?:/|of|out of)\s*{re.escape(total)}(?![0-9])', statement):
+        if events and total and re.search(rf'(?<![0-9.,]){re.escape(events)}\s*(?:/|of|out of)\s*{re.escape(total)}(?![0-9]|[.,][0-9])', statement):
             found.append(f'{events}/{total}')
         elif share and total and (form := next((f for f in _percentages(share) if _near(statement, f, total)), None)):
             found.append(f'{form}% of {total}')

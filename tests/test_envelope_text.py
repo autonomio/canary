@@ -640,3 +640,44 @@ def test_a_negative_recorded_mean_reaches_the_envelope_and_a_blank_unit_is_unsta
     assert [g['mean']['decimal'] for g in found['envelope']['assertion']['value']['groups']] == ['-1.2', '0.4']
     [dose] = [q for q in found['envelope']['scope']['observed']['quantities'] if q['kind'] == 'dose']
     assert dose['unit'] == {'state': 'unknown', 'note': 'No unit was recorded.'}
+
+
+def test_a_whole_percentage_record_ties_only_counts_that_give_it():
+    rows = recorded_groups(('G1', 'intervention', '1', '1', '100'), ('G2', 'comparator', '3', '3', '100'))
+    found = from_fields('Bleeding occurred in 1% of each arm; 70/100 reported nausea.', rows=rows)
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in found['issues'])
+    from fractions import Fraction
+
+    from canary.envelope_text import _percentages, _same_share
+    assert _percentages('1', '%') == [(Fraction(1), 0)]
+    assert _percentages('0.771', None) == [(Fraction('0.771'), 3), (Fraction('77.1'), 1)]
+    assert _same_share('100', '1', 'proportion') and not _same_share('100', '1', '%')
+    assert _same_share('77', '0.771', None) and not _same_share('70', '1', '%')
+
+
+def test_an_overlong_recorded_number_is_listed_and_keeps_the_envelope():
+    long = '1' * 46
+    rows = recorded_groups(('G1', 'intervention', '77.1', long, '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    found = from_fields(rows=rows, quantities=[quantity('dose', 'mg', long)],
+                        timing={'value': bound(long), 'unit': 'week', 'from': 'randomization', 'from_other': None})
+    assert found['envelope'] is not None
+    kinds = {i['kind'] for i in found['issues']}
+    assert {'value_not_decimal', 'quantity_not_decimal'} <= kinds
+    assert found['envelope']['assertion']['value']['groups'][1]['events']['decimal'] == '20'
+
+
+def test_a_malformed_typed_time_point_is_listed_and_left_to_its_words():
+    timing = {'value': bound('6'), 'unit': ['week'], 'from': {'x': 1}, 'from_other': 5}
+    found = from_fields(timing=timing, quantities=[5, {'kind': ['dose']}])
+    assert {'kind': 'timing_malformed', 'study_result_id': 'R1', 'fields': ['unit', 'from', 'from_other']} in found['issues']
+    assert [i['quantity'] for i in found['issues'] if i['kind'] == 'quantity_malformed'] == [1, 2]
+    assert found['envelope'] is not None
+
+
+def test_a_result_text_naming_the_recorded_quantity_beside_another_drug_or_phase_does_not_disagree():
+    for text in ('Inulin 900 mg daily with amoxicillin 1000 mg', 'Inulin 900 mg for 14 days, then 7 days of triple therapy'):
+        found = result(quantities=[quantity('dose', 'mg', '900', subject='inulin'),
+                                   quantity('duration', 'days', '14', subject='inulin')])
+        found['fields']['intervention'] = bound(text)
+        rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [found], 'studies': [study()]})
+        assert not any(i['kind'] == 'text_disagrees_with_field' for i in rows[0]['issues']), text

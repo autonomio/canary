@@ -8,8 +8,9 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
 from . import envelope_text, study_table
-from .envelope_text import POWER, digits_of, power_value
-from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS
+from .envelope_text import DECIMAL_LENGTH, POWER, digits_of, power_value
+from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS, TIME_UNITS
+from .coverage_protocol import TIME_ORIGINS as PROTOCOL_ORIGINS
 
 if TYPE_CHECKING:
     from jsonschema import Draft202012Validator
@@ -97,7 +98,7 @@ def number(field: Any, values: Values, issues: list[Record], where: str) -> Any:
     """A bound value as a 1.4 number of exact decimal text, or its unstated state."""
     found = values.text(field)
     if isinstance(found, str):
-        if DECIMAL.fullmatch(found):
+        if DECIMAL.fullmatch(found) and len(found) <= DECIMAL_LENGTH:
             return {'decimal': found}
         issues.append({'kind': 'value_not_decimal', 'where': where, 'text': found})
         return unstated('unknown', f'Recorded as "{found}", which is not a plain decimal.')
@@ -203,8 +204,18 @@ TIME_ORIGINS = ('randomization', 'start_of_treatment', 'end_of_treatment')
 
 
 def typed_time_point(timing: Any, values: Values, issues: list[Record] | None, result_id: Any) -> Record | None:
-    """A result's recorded time point as a 1.4 typed time point, or None when the result records it in words only."""
+    """A result's recorded time point as a 1.4 typed time point, or None when the result records it in words only. A
+    unit, start or named start in a shape the protocol does not record is listed, and the time point is left to its
+    words."""
     if not isinstance(timing, dict) or not isinstance(timing.get('value'), dict):
+        return None
+    malformed = [name for name, allowed in (('unit', TIME_UNITS), ('from', PROTOCOL_ORIGINS))
+                 if timing.get(name) is not None and timing.get(name) not in allowed]
+    if timing.get('from_other') is not None and not isinstance(timing.get('from_other'), str):
+        malformed.append('from_other')
+    if malformed:
+        if issues is not None:
+            issues.append({'kind': 'timing_malformed', 'study_result_id': result_id, 'fields': malformed})
         return None
     found = number(timing['value'], values, issues if issues is not None else [], f'{result_id}/outcome_result/timing/value')
     if 'state' in found:

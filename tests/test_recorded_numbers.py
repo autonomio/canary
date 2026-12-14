@@ -86,7 +86,7 @@ def test_events_cannot_exceed_their_total_and_must_be_a_count():
     part = recorded(groups=[dict(recorded()['groups'][0], events=value('2.5', 'R1-p1'))])
     assert issues(part) == [('events_not_a_count', 'G1')]
     words = recorded(groups=[dict(recorded()['groups'][0], events=value('about thirty', 'R1-p1'))])
-    assert issues(words) == []
+    assert issues(words) == [('value_not_a_number', 'outcome_result/groups/G1/events')]
 
 
 def test_a_quantity_range_runs_low_to_high_and_a_sample_size_is_a_whole_number():
@@ -328,17 +328,20 @@ assert.match(envelopeIssue({kind:'quantity_range_reversed',quantity_kind:'age',q
 
 def test_a_time_point_or_events_corrected_to_nothing_keeps_its_correction_mark(tmp_path):
     from test_coverage_evidence_ui import run_dashboard
-    mark = {'text': '6', 'passage_ids': ['p'], 'correction_id': 'X1'}
+    def mark(old):
+        return {'entry_id': 'E1', 'old': old, 'reason': 'Not in Table 2.', 'decided_by': 'reviewer'}
     group = {'group_id': 'G1', 'role': 'intervention', 'events': None, 'value': None, 'standard_deviation': None,
-             'denominator': None, 'corrected_fields': {'events': mark}}
+             'denominator': None, 'corrected_fields': {'events': mark({'value': '27', 'paragraph_ids': ['p']})}}
+    timing = {'value': {'value': '6', 'paragraph_ids': ['p']}, 'unit': 'week', 'from': 'randomization', 'from_other': None}
     outcome = {'outcome_kind': 'continuous', 'groups': [group], 'timing': None, 'quantities': [],
-               'corrected_fields': {'timing': {'previous': {'value': mark, 'unit': 'week', 'from': 'randomization'}}}}
+               'corrected_fields': {'timing': mark(timing)}}
     graph = {'study_results': [{'id': 'R1', 'study_id': 'S1', 'outcome_result': outcome}]}
     run_dashboard(tmp_path, graph, r"""
 const html=outcomeResultHtml(graph,graph.study_results[0]);
 assert.match(html,/<dt>Typed time point<\/dt><dd><span class="muted">None recorded<\/span>/);
 assert.match(html,/G1 events/);
-assert.ok((html.match(/Corrected/g) || []).length >= 2, html);
+assert.match(html,/was 27/);
+assert.match(html,/was 6 weeks from randomization/);
 """)
 
 
@@ -361,3 +364,41 @@ def test_the_findings_place_an_added_field_on_an_older_result_with_its_mark(tmp_
     assert recorded['groups'][0]['events']['corrected']['entry_id'] == 'E1'
     assert recorded['timing']['corrected']['entry_id'] == 'E1'
     assert 'bogus_name' not in shown['study_results'][0]['fields']
+
+
+def test_malformed_quantity_rows_time_point_parts_and_numbers_are_study_issues():
+    timing = {'value': value('six', 'R1-p1'), 'unit': ['week'], 'from': {'x': 1}, 'from_other': 5}
+    found = recorded(timing=timing, quantities=[5, {'kind': ['dose']}, {'kind': 'sample_size', 'value': value('1e3', 'R1-p1'),
+                                                                        'low': None, 'high': None}])
+    assert issues(found) == [('quantity_malformed', 1), ('quantity_malformed', 2),
+                             ('timing_malformed', None), ('value_not_a_number', 'outcome_result/quantities/3/value'),
+                             ('value_not_a_number', 'outcome_result/timing/value')]
+
+
+def test_the_unlinked_check_reads_whole_counts_and_units_only():
+    from canary.claim_checks import numbers_written
+    group = {'group_id': 'G1', 'value': value('77.1', 'p'), 'events': value('27', 'p'), 'denominator': value('35', 'p')}
+    result_ = {'outcome_result': {'groups': [group], 'quantities': [
+        {'kind': 'dose', 'value': value('5', 'p'), 'unit': 'mg'}, {'kind': 'dose', 'value': value('9', 'p'), 'unit': ['mg']}]}}
+    for statement in ('Events were 27 of 35,000.', 'Events were 27/35.5 kg.', 'Dosed at 5 mg/kg.', 'Dosed at 9 mg.'):
+        assert numbers_written(statement, result_, alone=True) == [], statement
+    assert numbers_written('Events were 27 of 35; dosed at 5 mg daily.', result_, alone=True) == ['27/35', '5 mg']
+
+
+def test_the_new_malformed_issues_are_worded_and_envelope_origins_meet_the_contract(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    from test_envelope_text import from_fields
+
+    from canary import api_contract
+    run_dashboard(tmp_path, {}, r"""
+assert.match(studyIssueText({kind:'timing_malformed',study_result_id:'R1',fields:['unit','from_other']}),/records the time point’s unit, from other in a shape Canary cannot read; the time point in words stands/);
+assert.match(studyIssueText({kind:'quantity_malformed',study_result_id:'R1',quantity:2}),/records quantity 2 in a shape/);
+assert.match(studyIssueText({kind:'value_not_a_number',study_result_id:'R1',field:'outcome_result/timing/value',text:'six'}),/as "six", which is not a plain number/);
+assert.match(envelopeIssue({kind:'timing_malformed',study_result_id:'R1',fields:['unit']}),/records its unit in a shape Canary cannot read, so its time point in words is sent/);
+assert.match(envelopeIssue({kind:'quantity_malformed',study_result_id:'R1',quantity:1}),/Recorded quantity 1 of R1/);
+""")
+    schema = api_contract.schemas()['ClaimEnvelopes']['properties']['claims']['items']['properties']['origins']
+    row = from_fields(quantities=[{'kind': 'dose', 'subject': None, 'statistic': None, 'value': {'text': '900', 'passage_ids': ['p']},
+                                   'low': None, 'high': None, 'unit': 'mg', 'analysis_population': None}])
+    assert 'result_field' in set(row['origins'].values()) <= {'result_field', 'text_checked'}
+    jsonschema.validate(row['origins'], schema)
