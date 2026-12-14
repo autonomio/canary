@@ -1,3 +1,4 @@
+import jsonschema
 from test_claim_envelopes import ASSERTION, bound, built, claim, result, study
 
 from canary import claim_envelopes as envelopes
@@ -217,3 +218,800 @@ def test_a_p_value_written_with_a_power_of_ten_is_read_whole():
     issues = []
     found = envelope_text.test('Effect held (p = 2.3e-5).', {'outcome_result': {'qualitative': 'p = 2.3'}}, issues)
     assert 'state' in found and issues[0]['kind'] == 'test_not_in_result'
+
+
+def recorded_groups(*rows):
+    return [{'group_id': g, 'role': role, 'value': bound(v), 'events': bound(e) if e else None, 'standard_deviation': None,
+             'denominator': bound(n)} for g, role, v, e, n in rows]
+
+
+def from_fields(statement=STATEMENT, *, rows=None, kind='binary', quantities=(), timing=None, units='%', older=False,
+                **changes):
+    found = result(estimate=dict(bound('1.31'), origin='calculated'), outcome_kind=kind, quantities=list(quantities),
+                   groups=rows or recorded_groups(('G1', 'intervention', '77.1', '27', '35'),
+                                                  ('G2', 'comparator', '58.8', '20', '34')),
+                   qualitative=bound('Authors report p = 0.16.'), time_point=bound('4–6 weeks after treatment'),
+                   timing=timing, **changes)
+    found['fields'].update(intervention=bound('Synbiotic'), comparator=bound('Control'), units=bound(units))
+    if older:
+        for name in ('outcome_kind', 'timing', 'quantities'):
+            found['outcome_result'].pop(name)
+    described = study(groups=[{'id': 'G1', 'description': bound('Arm A')}, {'id': 'G2', 'description': bound('Arm B')}])
+    described['characteristics']['population'] = bound('Children aged 6–16 years')
+    rows_built, _ = built({'claims': [claim(text=statement, assertion=ASSERTION)], 'study_results': [found],
+                           'studies': [described]})
+    return rows_built[0]
+
+
+def quantity(kind, unit, value=None, low=None, high=None, **extra):
+    return {'kind': kind, 'subject': extra.get('subject'), 'statistic': extra.get('statistic'),
+            'value': bound(value) if value else None, 'low': bound(low) if low else None,
+            'high': bound(high) if high else None, 'unit': unit, 'analysis_population': extra.get('population')}
+
+
+def test_a_binary_comparison_takes_its_roles_events_and_totals_from_the_recorded_groups():
+    row = from_fields()
+    value = row['envelope']['assertion']['value']
+    assert value['outcome_kind'] == 'binary'
+    assert [(g['role'], g['events']['decimal'], g['total']['decimal']) for g in value['groups']] == [
+        ('intervention', '27', '35'), ('comparator', '20', '34')]
+    assert all(g['events']['span']['text'] == g['events']['decimal'] for g in value['groups'])
+    assert {path: origin for path, origin in row['origins'].items() if '/groups/' in path} == {
+        f'/assertion/value/groups/{i}/{name}': envelope_text.FIELD for i in (0, 1) for name in ('events', 'total')}
+
+
+def test_a_continuous_comparison_takes_its_means_sds_and_sizes_from_the_recorded_groups():
+    rows = [{'group_id': g, 'role': role, 'value': bound(m), 'events': None, 'standard_deviation': bound(s),
+             'denominator': bound(n)} for g, role, m, s, n in (('G1', 'intervention', '12.4', '3.1', '40'),
+                                                               ('G2', 'comparator', '10.2', '2.9', '38'))]
+    row = from_fields('Scores were 12.4 (SD 3.1, n = 40) versus 10.2 (SD 2.9, n = 38).', rows=rows, kind='continuous',
+                      units='points')
+    value = row['envelope']['assertion']['value']
+    assert value['outcome_kind'] == 'continuous'
+    assert [(g['mean']['decimal'], g['sd']['decimal'], g['size']['decimal']) for g in value['groups']] == [
+        ('12.4', '3.1', '40'), ('10.2', '2.9', '38')]
+    assert {v for p, v in row['origins'].items() if '/groups/' in p} == {envelope_text.FIELD}
+
+
+def test_an_unstated_or_unmatched_role_stays_unstated():
+    rows = recorded_groups(('G1', 'unstated', '77.1', '27', '35'), ('G2', None, '58.8', '20', '34'))
+    first, second = from_fields(rows=rows)['envelope']['assertion']['value']['groups']
+    assert first['role'] == {'state': 'unreported', 'note': envelope_text.ROLE_UNREPORTED}
+    assert second['role'] == {'state': 'unknown', 'note': envelope_text.NO_ROLE}
+
+
+def test_an_unreported_event_count_is_not_filled_from_the_statement_and_the_disagreement_is_listed():
+    rows = recorded_groups(('G1', 'intervention', '77.1', None, '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    rows[0]['events'] = {'state': 'measured_not_reported', 'basis': 'Only percentages given.', 'paragraph_ids': []}
+    row = from_fields(rows=rows)
+    first = row['envelope']['assertion']['value']['groups'][0]
+    assert 'events' not in first and first['total']['decimal'] == '35'
+    assert {'kind': 'text_disagrees_with_field', 'where': 'events', 'study_result_id': 'R1', 'group_id': 'G1',
+            'field': 'measured_not_reported', 'text': '27'} in row['issues']
+
+
+def test_a_statement_number_that_disagrees_with_a_recorded_field_is_listed_and_never_preferred():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '26', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields(rows=rows)
+    first = row['envelope']['assertion']['value']['groups'][0]
+    assert 'events' not in first or first['events']['decimal'] != '27'
+    assert '27' not in str(row['envelope']['assertion']['value'])
+    assert {'kind': 'text_disagrees_with_field', 'where': 'events', 'study_result_id': 'R1', 'group_id': 'G1',
+            'field': '26', 'text': '27'} in row['issues']
+    described = from_fields(rows=recorded_groups(('G1', 'comparator', '77.1', '27', '35'),
+                                                 ('G2', 'intervention', '58.8', '20', '34')))
+    assert described['envelope']['assertion']['value']['groups'][0]['role'] == 'comparator'
+
+
+def test_scope_quantities_come_from_the_recorded_rows_with_ranges_sizes_and_populations():
+    recorded = [quantity('duration', 'days', '14', subject='inulin'), quantity('dose', 'mg', '900', subject='inulin'),
+                quantity('age', 'years', low='6', high='16'),
+                quantity('sample_size', 'participants', '69', population='intention_to_treat')]
+    row = from_fields(quantities=recorded)
+    observed = row['envelope']['scope']['observed']['quantities']
+    assert observed[:4] == [
+        {'kind': 'duration', 'subject': 'inulin', 'value': {'decimal': '14'}, 'unit': 'days'},
+        {'kind': 'dose', 'subject': 'inulin', 'value': {'decimal': '900'}, 'unit': 'mg'},
+        {'kind': 'age', 'low': {'decimal': '6'}, 'high': {'decimal': '16'}, 'unit': 'years'},
+        {'kind': 'sample_size', 'value': {'decimal': '69'}, 'unit': 'participants',
+         'analysis_population': 'intention_to_treat'}]
+    asserted = row['envelope']['scope']['asserted']['quantities']
+    assert [(q['kind'], q.get('subject')) for q in asserted] == [('age', None), ('dose', 'inulin'), ('duration', 'inulin')]
+    assert {v for p, v in row['origins'].items() if p.startswith('/scope/')} == {envelope_text.FIELD}
+
+
+def test_the_text_reader_adds_only_a_kind_no_result_records_and_lists_one_that_disagrees():
+    row = from_fields(quantities=[quantity('duration', 'days', '7', subject='amoxicillin')])
+    observed = row['envelope']['scope']['observed']['quantities']
+    assert [q['kind'] for q in observed] == ['duration', 'age']
+    assert row['origins']['/scope/observed/quantities/0/value'] == envelope_text.FIELD
+    assert row['origins']['/scope/observed/quantities/1/low'] == envelope_text.TEXT
+    assert any(i['kind'] == 'quantity_not_in_result' and i['quantity'] == 'duration' for i in row['issues'])
+    bad = from_fields(quantities=[quantity('sample_size', 'participants', '40.5'), quantity('dose', 'mg', 'about 900')])
+    assert [i['quantity'] for i in bad['issues'] if i['kind'] == 'quantity_not_decimal'] == [1, 2]
+
+
+def test_the_time_point_is_typed_from_the_recorded_timing_and_kept_in_words_without_it():
+    timing = {'value': bound('6'), 'unit': 'week', 'from': 'end_of_treatment', 'from_other': None}
+    row = from_fields(timing=timing)
+    assert row['envelope']['outcome']['time_point'] == {'value': {'decimal': '6'}, 'unit': 'week', 'from': 'end_of_treatment'}
+    assert row['origins']['/outcome/time_point/value'] == envelope_text.FIELD
+    other = from_fields(timing=dict(timing, **{'from': 'other', 'from_other': 'first dose'}))
+    assert other['envelope']['outcome']['time_point']['from'] == {'other': 'first dose'}
+    assert from_fields()['envelope']['outcome']['time_point'] == '4–6 weeks after treatment'
+    ranged = from_fields(timing=dict(timing, value=bound('4–6')))
+    assert ranged['envelope']['outcome']['time_point'] == '4–6 weeks after treatment'
+
+
+def test_a_typed_time_point_keeps_its_words_out_of_the_scope_durations():
+    timing = {'value': bound('6'), 'unit': 'week', 'from': 'end_of_treatment', 'from_other': None}
+    row = from_fields(timing=timing, quantities=[quantity('duration', 'days', '14', subject='inulin')])
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    assert [q['kind'] for q in row['envelope']['scope']['observed']['quantities']] == ['duration', 'age']
+    untyped = from_fields(quantities=[quantity('duration', 'days', '14', subject='inulin')])
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in untyped['issues'])
+    older = from_fields(older=True)
+    assert [(q['kind'], older['origins'][f'/scope/observed/quantities/{i}/low']) for i, q in
+            enumerate(older['envelope']['scope']['observed']['quantities'])] == [('duration', envelope_text.TEXT),
+                                                                                  ('age', envelope_text.TEXT)]
+
+
+def test_recorded_quantities_of_different_subjects_or_populations_are_each_kept():
+    recorded = [quantity('duration', 'days', '14', subject='amoxicillin'), quantity('duration', 'days', '14', subject='inulin'),
+                quantity('sample_size', 'participants', '69', population='intention_to_treat'),
+                quantity('sample_size', 'participants', '69', population='per_protocol'),
+                quantity('duration', 'days', '14', subject='inulin')]
+    observed = from_fields(quantities=recorded)['envelope']['scope']['observed']['quantities']
+    assert [(q['kind'], q.get('subject'), q.get('analysis_population')) for q in observed if q['kind'] != 'age'] == [
+        ('duration', 'amoxicillin', None), ('duration', 'inulin', None), ('sample_size', None, 'intention_to_treat'),
+        ('sample_size', None, 'per_protocol')]
+
+
+def test_a_written_count_that_disagrees_with_recorded_events_is_listed_in_any_unit():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '26', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields(rows=rows, units='participants')
+    assert {'kind': 'text_disagrees_with_field', 'where': 'events', 'study_result_id': 'R1', 'group_id': 'G1',
+            'field': '26', 'text': '27'} in row['issues']
+    assert '27' not in str(row['envelope']['assertion']['value'])
+    bad = from_fields(quantities=[quantity('sample_size', 'participants', '40.5')])
+    assert [i['quantity_kind'] for i in bad['issues'] if i['kind'] == 'quantity_not_decimal'] == ['sample_size']
+
+
+def test_results_with_different_typed_time_points_still_build_an_envelope_naming_both():
+    six = {'value': bound('6'), 'unit': 'week', 'from': 'end_of_treatment', 'from_other': None}
+    twelve = dict(six, value=bound('12'), **{'from': 'randomization'})
+    rows, _ = built({'claims': [claim(text='Eradication rose.', study_result_ids=['R1', 'R2'])],
+                     'study_results': [result(timing=six), result('R2', timing=twelve), ],
+                     'studies': [study()]})
+    found = rows[0]['envelope']['outcome']['time_point']
+    assert found['state'] == 'unknown'
+    assert '6 week from end of treatment' in found['note'] and '12 week from randomization' in found['note']
+    mixed, _ = built({'claims': [claim(text='Eradication rose.', study_result_ids=['R1', 'R2'])],
+                      'study_results': [result(timing=six), result('R2')], 'studies': [study()]})
+    assert mixed[0]['envelope'] is not None and '6 weeks' in mixed[0]['envelope']['outcome']['time_point']['note']
+
+
+def test_recorded_events_that_are_not_a_plain_number_keep_the_reader_out():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27 (77%)', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields(rows=rows)
+    first = row['envelope']['assertion']['value']['groups'][0]
+    assert 'events' not in first and first['total']['decimal'] == '35'
+    assert not any('/groups/0/' in path and origin == envelope_text.TEXT for path, origin in row['origins'].items())
+    assert {'kind': 'value_not_decimal', 'where': 'events', 'study_result_id': 'R1', 'group_id': 'G1',
+            'text': '27 (77%)'} in row['issues']
+
+
+def test_a_malformed_reversed_or_unstated_quantity_is_listed_without_losing_the_envelope():
+    recorded = [dict(quantity('sample_size', 'participants', '69'), analysis_population=['itt']),
+                dict(quantity('dose', 'mg', '900'), subject=5, statistic={'x': 1}),
+                quantity('age', 'years', low='16', high='6'),
+                dict(quantity('duration', 'days'), value={'state': 'measured_not_reported', 'basis': 'Not given.',
+                                                          'paragraph_ids': []}),
+                quantity('sample_size', 'participants', low='60', high='70')]
+    row = from_fields(quantities=recorded)
+    observed = row['envelope']['scope']['observed']['quantities']
+    assert observed[:3] == [{'kind': 'sample_size', 'value': {'decimal': '69'}, 'unit': 'participants'},
+                            {'kind': 'dose', 'value': {'decimal': '900'}, 'unit': 'mg'},
+                            {'kind': 'duration', 'value': {'state': 'unreported', 'note': 'Measured but not reported by the study.'},
+                             'unit': 'days'}]
+    assert [(i['kind'], i['quantity']) for i in row['issues'] if i['kind'] in ('quantity_range_reversed', 'quantity_not_decimal')] \
+        == [('quantity_range_reversed', 3), ('quantity_not_decimal', 5)]
+
+
+def test_an_asserted_statistic_matches_only_a_quantity_with_the_same_or_no_statistic():
+    observed = [{'kind': 'age', 'statistic': 'median', 'value': {'decimal': '50'}, 'unit': 'years'}]
+    found, _ = envelope_text.asserted_quantities('mean age 50 years', observed, [])
+    assert found[0]['statistic'] == 'mean' and found[0]['value'] == {'state': 'unknown', 'note': envelope_text.UNCHECKED}
+    for held in ('mean', None):
+        same = [{k: v for k, v in dict(observed[0], statistic=held).items() if v is not None}]
+        matched, _ = envelope_text.asserted_quantities('mean age 50 years', same, [])
+        assert matched[0]['value']['decimal'] == '50'
+
+
+def test_each_result_falls_back_to_its_own_text_for_a_kind_it_records_none_of():
+    first = result(quantities=[quantity('dose', 'mg', '900')])
+    second = result('R2', study='S2', quantities=[])
+    second['fields']['intervention'] = bound('Inulin 500 mg daily')
+    rows, _ = built({'claims': [claim(text='Inulin helped.', study_result_ids=['R1', 'R2'])],
+                     'study_results': [first, second], 'studies': [study(), study('S2')]})
+    row = rows[0]
+    doses = [q['value']['decimal'] for q in row['envelope']['scope']['observed']['quantities'] if q['kind'] == 'dose']
+    assert doses == ['900', '500']
+    assert row['origins']['/scope/observed/quantities/1/value'] == envelope_text.TEXT
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+
+
+def test_impossible_recorded_events_are_listed_and_not_sent():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27.5', '35'), ('G2', 'comparator', '58.8', '40', '34'))
+    row = from_fields('Eradication was 27.5/35 versus 40/34.', rows=rows)
+    groups = row['envelope']['assertion']['value']['groups']
+    assert all('events' not in g for g in groups)
+    kinds = {(i['kind'], i['group_id']) for i in row['issues'] if i['kind'] in ('events_not_a_count', 'events_exceed_total')}
+    assert kinds == {('events_not_a_count', 'G1'), ('events_exceed_total', 'G2')}
+
+
+def test_a_written_total_proportion_mean_sd_or_size_that_differs_from_the_record_is_listed():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '36'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields('Eradication was 27/35 (75.0%) versus 20/34 (58.8%).', rows=rows)
+    assert {(i['where'], i['field'], i['text']) for i in row['issues'] if i['kind'] == 'text_disagrees_with_field'} == {
+        ('total', '36', '35'), ('proportion', '77.1', '75.0')}
+    row = from_fields('Eradication was 27/36 (77.3%) versus 20/34 (58.8%).', rows=rows)
+    assert {(i['where'], i['field'], i['text']) for i in row['issues'] if i['kind'] == 'text_disagrees_with_field'} == {
+        ('proportion', '77.1', '77.3')}
+    means = [{'group_id': g, 'role': r, 'value': bound(m), 'events': None, 'standard_deviation': bound(s),
+              'denominator': bound(n)} for g, r, m, s, n in (('G1', 'intervention', '12.4', '3.1', '40'),
+                                                             ('G2', 'comparator', '10.2', '2.9', '38'))]
+    row = from_fields('Scores were 12.9 (SD 3.1, n = 40) versus 10.2 (SD 2.7, n = 39).', rows=means, kind='continuous',
+                      units='points')
+    assert {(i['group_id'], i['where'], i['text']) for i in row['issues'] if i['kind'] == 'text_disagrees_with_field'} == {
+        ('G1', 'mean', '12.9'), ('G2', 'sd', '2.7'), ('G2', 'size', '39')}
+
+
+def test_a_shared_total_or_sd_alone_ties_no_written_group():
+    rows = recorded_groups(('G1', 'intervention', '74.3', '26', '35'), ('G2', 'comparator', '57.1', '20', '35'))
+    row = from_fields('Eradication was 27/35 versus 21/35.', rows=rows)
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    row = from_fields('Eradication was 27/35 (74.3%) versus 20/35.', rows=rows)
+    assert [(i['group_id'], i['where'], i['text']) for i in row['issues'] if i['kind'] == 'text_disagrees_with_field'] == [
+        ('G1', 'events', '27')]
+    means = [{'group_id': g, 'role': r, 'value': bound(m), 'events': None, 'standard_deviation': bound('3.1'),
+              'denominator': bound('40')} for g, r, m in (('G1', 'intervention', '12.4'), ('G2', 'comparator', '10.2'))]
+    row = from_fields('Scores were 12.4 (SD 3.1) versus 10.2 (SD 3.1).', rows=means, kind='continuous', units='points')
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+
+
+def test_malformed_recorded_events_are_listed_and_keep_the_reader_out():
+    rows = recorded_groups(('G1', 'intervention', '77.1', None, '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    rows[0]['events'] = ['27']
+    row = from_fields(rows=rows)
+    assert 'events' not in row['envelope']['assertion']['value']['groups'][0]
+    assert any(i['kind'] == 'value_not_decimal' and i['group_id'] == 'G1' for i in row['issues'])
+    assert envelope_text.TEXT not in {o for p, o in row['origins'].items() if '/groups/' in p}
+
+
+def test_malformed_kinds_and_group_ids_never_cost_the_envelope():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    rows[1]['group_id'] = ['G2']
+    row = from_fields(rows=rows, quantities=[dict(quantity('dose', 'mg', '900'), kind=['dose']),
+                                             quantity('duration', 'days', '14')])
+    assert row['envelope'] is not None
+    assert [q['kind'] for q in row['envelope']['scope']['observed']['quantities']][:1] == ['duration']
+
+
+def test_a_baseline_count_or_mean_beside_the_result_raises_no_disagreement():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields('Eradication rose from 10/35 at baseline to 27/35 versus 20/34.', rows=rows)
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    row = from_fields('Eradication rose from 10/35 at baseline to 28/35 versus 20/34.', rows=rows)
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    means = [{'group_id': g, 'role': r, 'value': bound(m), 'events': None, 'standard_deviation': bound(s),
+              'denominator': bound('40')} for g, r, m, s in (('G1', 'intervention', '12.4', '3.1'),
+                                                             ('G2', 'comparator', '10.2', '2.9'))]
+    row = from_fields('Scores fell from 15.0 (SD 3.1) at baseline to 12.4 (SD 3.1) versus 10.2 (SD 2.9).', rows=means,
+                      kind='continuous', units='points')
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+
+
+def test_an_asserted_quantity_takes_a_subject_only_the_statement_names():
+    observed = [{'kind': 'duration', 'subject': 'amoxicillin', 'value': {'decimal': '14'}, 'unit': 'days'},
+                {'kind': 'duration', 'subject': 'inulin', 'value': {'decimal': '14'}, 'unit': 'days'},
+                {'kind': 'age', 'statistic': 'mean', 'value': {'decimal': '9'}, 'unit': 'years'}]
+    named, _ = envelope_text.asserted_quantities('Inulin for 14 days.', observed, [])
+    assert named[0]['subject'] == 'inulin' and 'statistic' not in named[0]
+    bare, _ = envelope_text.asserted_quantities('Treatment for 14 days.', observed, [])
+    assert 'subject' not in bare[0] and bare[0]['value']['decimal'] == '14'
+
+
+def test_counts_with_thousands_separators_are_placed_and_compared():
+    rows = recorded_groups(('G1', 'intervention', '82.8', '1027', '1240'), ('G2', 'comparator', '80.0', '992', '1240'))
+    row = from_fields('Events were 1,027 of 1,240 versus 992 of 1,240.', rows=rows, units='participants')
+    first = row['envelope']['assertion']['value']['groups'][0]
+    assert (first['events']['span']['text'], first['total']['span']['text']) == ('1,027', '1,240')
+    wrong = from_fields('Events were 1,028 of 1,240 (82.8%) versus 992 of 1,240.', rows=rows, units='participants')
+    assert [(i['group_id'], i['text']) for i in wrong['issues'] if i['kind'] == 'text_disagrees_with_field'] == [
+        ('G1', '1,028')]
+
+
+def test_events_a_binary_result_records_as_null_are_not_filled_from_the_statement():
+    rows = recorded_groups(('G1', 'intervention', '77.1', None, '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    row = from_fields(rows=rows)
+    assert 'events' not in row['envelope']['assertion']['value']['groups'][0]
+    assert {'kind': 'text_disagrees_with_field', 'where': 'events', 'study_result_id': 'R1', 'group_id': 'G1',
+            'field': 'not_applicable', 'text': '27'} in row['issues']
+    older = from_fields(rows=rows, older=True)
+    assert older['envelope']['assertion']['value']['groups'][0]['events']['decimal'] == '27'
+
+
+def test_sample_size_populations_map_to_1_4():
+    sizes = [quantity('sample_size', 'participants', n, population=p) for n, p in
+             (('10', 'not_applicable'), ('11', 'other'), ('12', 'as_treated'), ('13', None))]
+    observed = from_fields(quantities=sizes)['envelope']['scope']['observed']['quantities']
+    assert [q.get('analysis_population') for q in observed if q['kind'] == 'sample_size'] == [
+        {'state': 'not_applicable', 'note': 'The subjects are not trial participants.'},
+        {'state': 'unknown', 'note': 'Another population the study names; the record does not give its name.'},
+        {'other': 'as treated'}, None]
+
+
+def test_another_outcomes_counts_over_the_same_totals_are_never_compared():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    for text in ('Eradication was 77.1% versus 58.8%; adverse events occurred in 5/35 versus 3/34.',
+                 'Eradication was 77.1% versus 58.8%, with 2 of 35 versus 1 of 34 lost to follow-up.',
+                 'Eradication rose from 10/35 at baseline.'):
+        assert not any(i['kind'] == 'text_disagrees_with_field' for i in from_fields(text, rows=rows)['issues']), text
+
+
+def test_a_rounded_percentage_or_a_proportion_recorded_as_a_fraction_agrees():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    assert not any(i['kind'] == 'text_disagrees_with_field'
+                   for i in from_fields('Eradication was 27/35 (77%) vs 20/34 (59%).', rows=rows)['issues'])
+    fractions = recorded_groups(('G1', 'intervention', '0.771', '27', '35'), ('G2', 'comparator', '0.588', '20', '34'))
+    assert not any(i['kind'] == 'text_disagrees_with_field'
+                   for i in from_fields('Eradication was 27/35 (77.1%) vs 20/34 (58.8%).', rows=fractions,
+                                        units='proportion')['issues'])
+
+
+def test_a_result_text_quantity_and_a_group_description_that_disagree_with_the_record_are_listed():
+    first = result(quantities=[quantity('dose', 'mg', '900')])
+    first['fields']['intervention'] = bound('Inulin 500 mg daily')
+    rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [first], 'studies': [study()]})
+    assert {'kind': 'text_disagrees_with_field', 'where': 'quantities', 'study_result_id': 'R1', 'quantity': 'dose',
+            'text': ['500']} in rows[0]['issues']
+    assert [q['value']['decimal'] for q in rows[0]['envelope']['scope']['observed']['quantities']] == ['900']
+    groups = recorded_groups(('G1', 'comparator', '77.1', '27', '35'), ('G2', 'intervention', '58.8', '20', '34'))
+    found = result(estimate=dict(bound('1.31'), origin='calculated'), outcome_kind='binary', quantities=[], timing=None,
+                   groups=groups)
+    found['fields'].update(intervention=bound(SYNBIOTIC), comparator=bound(CONTROL), units=bound('%'))
+    described = study(groups=[{'id': 'G1', 'description': bound(SYNBIOTIC)}, {'id': 'G2', 'description': bound(CONTROL)}])
+    rows, _ = built({'claims': [claim(text=STATEMENT, assertion=ASSERTION)], 'study_results': [found],
+                     'studies': [described]})
+    assert {'kind': 'text_disagrees_with_field', 'where': 'role', 'study_result_id': 'R1', 'group_id': 'G1',
+            'field': 'comparator', 'text': 'intervention'} in rows[0]['issues']
+    assert rows[0]['envelope']['assertion']['value']['groups'][0]['role'] == 'comparator'
+
+
+def test_malformed_groups_or_quantities_containers_keep_the_envelope():
+    for broken in ({'quantities': 5}, {'quantities': True}, {'groups': 7}):
+        rows, _ = built({'claims': [claim(text='Inulin 900 mg for 14 days helped.')],
+                         'study_results': [result(**broken)], 'studies': [study()]})
+        assert rows[0]['envelope'] is not None, broken
+
+
+def test_an_older_result_without_events_still_lists_a_written_percentage_that_disagrees():
+    rows = recorded_groups(('G1', 'intervention', '77.1', None, '35'), ('G2', 'comparator', '58.8', None, '34'))
+    for row in rows:
+        row.pop('events')
+    found = from_fields('Eradication was 27/35 (75.0%) versus 20/34 (58.8%).', rows=rows, older=True)
+    assert [(i['group_id'], i['where'], i['field'], i['text']) for i in found['issues']
+            if i['kind'] == 'text_disagrees_with_field'] == [('G1', 'proportion', '77.1', '75.0')]
+
+
+def test_a_result_text_quantity_of_another_form_statistic_or_unit_scale_does_not_disagree():
+    ages = from_fields(quantities=[quantity('age', 'years', '9.1', statistic='mean')])
+    assert not any(i['kind'] == 'text_disagrees_with_field' and i['where'] == 'quantities' for i in ages['issues'])
+    found = result(quantities=[quantity('duration', 'weeks', '2')])
+    found['fields']['intervention'] = bound('Inulin for 14 days')
+    rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [found], 'studies': [study()]})
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in rows[0]['issues'])
+    found['fields']['intervention'] = bound('Inulin for 21 days')
+    rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [found], 'studies': [study()]})
+    assert {'kind': 'text_disagrees_with_field', 'where': 'quantities', 'study_result_id': 'R1', 'quantity': 'duration',
+            'text': ['21']} in rows[0]['issues']
+
+
+def test_whole_counts_written_with_a_zero_fraction_are_counts():
+    rows = recorded_groups(('G1', 'intervention', '77.1', '27.0', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    found = from_fields(rows=rows)
+    assert not any(i['kind'] == 'events_not_a_count' for i in found['issues'])
+    assert found['envelope']['assertion']['value']['groups'][0]['events']['decimal'] == '27'
+    sized = from_fields(quantities=[quantity('sample_size', 'participants', '40.0')])
+    assert not any(i['kind'] == 'quantity_not_decimal' for i in sized['issues'])
+    [size] = [q for q in sized['envelope']['scope']['observed']['quantities'] if q['kind'] == 'sample_size']
+    assert size['value']['decimal'] == '40'
+
+
+def test_a_negative_recorded_mean_reaches_the_envelope_and_a_blank_unit_is_unstated():
+    rows = [{'group_id': g, 'role': role, 'value': bound(v), 'events': None, 'standard_deviation': bound('1.1'),
+             'denominator': bound('30')} for g, role, v in (('G1', 'intervention', '-1.2'), ('G2', 'comparator', '0.4'))]
+    found = from_fields('Scores changed by -1.2 versus 0.4.', rows=rows, kind='continuous', units='points',
+                        quantities=[quantity('dose', '  ', '900')])
+    assert [g['mean']['decimal'] for g in found['envelope']['assertion']['value']['groups']] == ['-1.2', '0.4']
+    [dose] = [q for q in found['envelope']['scope']['observed']['quantities'] if q['kind'] == 'dose']
+    assert dose['unit'] == {'state': 'unknown', 'note': 'No unit was recorded.'}
+
+
+def test_a_whole_percentage_record_ties_only_counts_that_give_it():
+    rows = recorded_groups(('G1', 'intervention', '1', '1', '100'), ('G2', 'comparator', '3', '3', '100'))
+    found = from_fields('Bleeding occurred in 1% of each arm; 70/100 reported nausea.', rows=rows)
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in found['issues'])
+    from fractions import Fraction
+
+    from canary.envelope_text import _percentages, _same_share
+    assert _percentages('1', '%') == [(Fraction(1), 0)]
+    assert _percentages('0.771', None) == [(Fraction('0.771'), 3), (Fraction('77.1'), 1)]
+    assert _same_share('100', '1', 'proportion') and not _same_share('100', '1', '%')
+    assert _same_share('77', '0.771', None) and not _same_share('70', '1', '%')
+
+
+def test_an_overlong_recorded_number_is_listed_and_keeps_the_envelope():
+    long = '1' * 46
+    rows = recorded_groups(('G1', 'intervention', '77.1', long, '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    found = from_fields(rows=rows, quantities=[quantity('dose', 'mg', long)],
+                        timing={'value': bound(long), 'unit': 'week', 'from': 'randomization', 'from_other': None})
+    assert found['envelope'] is not None
+    kinds = {i['kind'] for i in found['issues']}
+    assert {'value_not_decimal', 'quantity_not_decimal'} <= kinds
+    assert found['envelope']['assertion']['value']['groups'][1]['events']['decimal'] == '20'
+
+
+def test_a_malformed_typed_time_point_is_listed_and_left_to_its_words():
+    timing = {'value': bound('6'), 'unit': ['week'], 'from': {'x': 1}, 'from_other': 5}
+    found = from_fields(timing=timing, quantities=[5, {'kind': ['dose']}])
+    assert {'kind': 'timing_malformed', 'study_result_id': 'R1', 'fields': ['unit', 'from', 'from_other']} in found['issues']
+    assert [i['quantity'] for i in found['issues'] if i['kind'] == 'quantity_malformed'] == [1, 2]
+    assert found['envelope'] is not None
+
+
+def test_a_result_text_naming_the_recorded_quantity_beside_another_drug_or_phase_does_not_disagree():
+    for text in ('Inulin 900 mg daily with amoxicillin 1000 mg', 'Inulin 900 mg for 14 days, then 7 days of triple therapy'):
+        found = result(quantities=[quantity('dose', 'mg', '900', subject='inulin'),
+                                   quantity('duration', 'days', '14', subject='inulin')])
+        found['fields']['intervention'] = bound(text)
+        rows, _ = built({'claims': [claim(text='Inulin helped.')], 'study_results': [found], 'studies': [study()]})
+        assert not any(i['kind'] == 'text_disagrees_with_field' for i in rows[0]['issues']), text
+
+
+def test_unreadable_or_impossible_group_numbers_are_listed_and_not_sent():
+    rows = recorded_groups(('G1', 'intervention', '177.1', '27', 'about thirty-five'), ('G2', 'comparator', '58.8', '20', '-34'))
+    found = from_fields(rows=rows)
+    listed = {(i['kind'], i.get('where'), i['group_id']) for i in found['issues'] if 'group_id' in i}
+    assert {('value_not_decimal', 'denominator', 'G1'), ('value_not_decimal', 'denominator', 'G2'),
+            ('proportion_out_of_range', None, 'G1')} <= listed
+    assert found['envelope'] is not None
+    assert all('proportion' not in g and 'total' not in g for g in found['envelope']['assertion']['value']['groups'])
+
+
+def test_a_proportion_its_own_counts_cannot_give_is_listed():
+    rows = recorded_groups(('G1', 'intervention', '87.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+    found = from_fields(rows=rows)
+    assert [(i['group_id'], i['proportion']) for i in found['issues'] if i['kind'] == 'proportion_disagrees_with_counts'] == [
+        ('G1', '87.1')]
+    assert not any(i['kind'] == 'proportion_disagrees_with_counts' for i in from_fields()['issues'])
+
+
+def test_a_dose_recorded_with_a_power_of_ten_is_sent_and_anchors_the_statement():
+    found = from_fields('Synbiotic 5 × 10^9 CFU daily raised eradication (RR 1.31).',
+                        quantities=[quantity('dose', 'CFU', '5 × 10^9')])
+    observed = [q for q in found['envelope']['scope']['observed']['quantities'] if q['kind'] == 'dose']
+    assert [q['value']['decimal'] for q in observed] == ['5000000000']
+    assert not any(i['kind'] in ('quantity_not_decimal', 'quantity_not_in_result') for i in found['issues'])
+    [asserted] = found['envelope']['scope']['asserted']['quantities']
+    assert asserted['value']['decimal'] == '5000000000' and asserted['value']['span']['text'] == '5 × 10^9'
+    assert found['origins']['/scope/asserted/quantities/0/value'] == 'result_field'
+
+
+def test_a_groups_number_is_not_anchored_inside_another_groups_written_pair():
+    rows = recorded_groups(('G1', 'intervention', '57.1', '20', '35'), ('G2', 'comparator', '79.4', '27', '34'))
+    found = from_fields('Eradication was 27/35 with the synbiotic versus 20/34 with control.', rows=rows)
+    assert found['envelope']['assertion']['value'].get('type') != 'group_comparison'
+    assert {(i['group_id'], i['where']) for i in found['issues'] if i['kind'] == 'text_disagrees_with_field'} == {
+        ('G1', 'total'), ('G2', 'total')}
+    alone = from_fields('Eradication: 20 events among the 35 given the synbiotic, versus 27/34 with control.', rows=rows)
+    assert alone['envelope']['assertion']['value']['groups'][0]['events']['span']['text'] == '20'
+
+
+def test_a_negative_mean_written_with_its_sd_is_compared():
+    rows = [{'group_id': g, 'role': role, 'value': bound(mean), 'events': None, 'standard_deviation': bound(sd),
+             'denominator': bound('30')} for g, role, mean, sd in (('G1', 'intervention', '-1.2', '0.5'),
+                                                                    ('G2', 'comparator', '-0.5', '0.6'))]
+    for minus in ('-', '−'):
+        found = from_fields(f'HbA1c changed by {minus}1.2 ± 0.9 versus {minus}0.5 ± 0.6.', rows=rows, kind='continuous',
+                            units='%')
+        assert [(i['group_id'], i['where'], i['field'], i['text']) for i in found['issues']
+                if i['kind'] == 'text_disagrees_with_field'] == [('G1', 'sd', '0.5', '0.9')]
+    agreed = from_fields('HbA1c changed by -1.2 ± 0.5 versus -0.5 ± 0.6.', rows=rows, kind='continuous', units='%')
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in agreed['issues'])
+    ranged = from_fields('HbA1c ranged 3-1.2 ± 0.9.', rows=rows, kind='continuous', units='%')
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in ranged['issues'])
+
+
+def test_a_power_of_ten_beyond_any_measure_is_listed_not_computed():
+    from canary.envelope_text import power_value
+    assert power_value('5 × 10^1000') == 5 * 10 ** 1000 and power_value('1e1000000') is None
+    found = from_fields(quantities=[quantity('dose', 'CFU', '1e1000000')])
+    assert found['envelope'] is not None
+    assert any(i['kind'] == 'quantity_not_decimal' for i in found['issues'])
+
+
+def test_a_typed_time_point_with_a_thousands_separator_is_read():
+    found = from_fields(timing={'value': bound('1,000'), 'unit': 'day', 'from': 'randomization', 'from_other': None})
+    assert found['envelope']['outcome']['time_point']['value']['decimal'] == '1000'
+    assert not any(i['kind'] == 'value_not_decimal' for i in found['issues'])
+
+
+def test_a_statements_time_point_is_the_results_time_point_and_no_asserted_duration():
+    timing = {'value': bound('12'), 'unit': 'week', 'from': 'randomization', 'from_other': None}
+    for statement, changes in (('at 12 weeks', {'timing': timing}),
+                               ('4–6 weeks after treatment', {'quantities': [quantity('dose', 'mg', '900')]})):
+        found = from_fields(f'Eradication was 27/35 versus 20/34 {statement}.', **changes)
+        assert not any(q['kind'] == 'duration' for q in found['envelope']['scope'].get('asserted', {}).get('quantities', []))
+        assert not any(i['kind'] == 'quantity_not_in_result' for i in found['issues']), statement
+    other = from_fields('Eradication was 27/35 versus 20/34 at 26 weeks.', timing=timing)
+    assert {'kind': 'quantity_not_in_result', 'quantity': 'duration', 'decimals': ['26']} in other['issues']
+    dosed = from_fields('Inulin for 12 weeks raised eradication.', timing=timing,
+                        quantities=[quantity('duration', 'weeks', '12', subject='inulin')])
+    [duration] = dosed['envelope']['scope']['asserted']['quantities']
+    assert duration['value']['decimal'] == '12'
+
+
+def test_a_grouped_size_is_read_whole_and_placed():
+    rows = [{'group_id': g, 'role': role, 'value': bound(mean), 'events': None, 'standard_deviation': bound(sd),
+             'denominator': bound(size)} for g, role, mean, sd, size in (('G1', 'intervention', '12.4', '3.1', '1240'),
+                                                                          ('G2', 'comparator', '10.2', '2.9', '1236'))]
+    found = from_fields('Scores were 12.4 (SD 3.1, n = 1,240) versus 10.2 (SD 2.9, n = 1,236).', rows=rows,
+                        kind='continuous', units='points')
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in found['issues'])
+    groups = found['envelope']['assertion']['value']['groups']
+    assert [(g['size']['decimal'], g['size']['span']['text']) for g in groups] == [('1240', '1,240'), ('1236', '1,236')]
+    fractional = from_fields('Scores were 12.4 (SD 3.1, n = 40.5) versus 10.2 (SD 2.9, n = 1,236).', rows=rows,
+                             kind='continuous', units='points')
+    assert [(i['group_id'], i['text']) for i in fractional['issues'] if i['kind'] == 'text_disagrees_with_field'] == [
+        ('G1', '40.5')]
+
+
+def test_a_fraction_of_one_proportion_is_placed_as_its_percentage():
+    rows = recorded_groups(('G1', 'intervention', '0.5', '15', '30'), ('G2', 'comparator', '0.2', '6', '30'))
+    found = from_fields('Remission was 15/30 (50%) versus 6/30 (20%).', rows=rows, units='events')
+    groups = found['envelope']['assertion']['value']['groups']
+    assert [(g['proportion']['decimal'], g['proportion']['span']['text']) for g in groups] == [('50', '50'), ('20', '20')]
+    both = from_fields('Remission was 15/30 (50%) versus 6/30 (20%); adverse events 0.5% overall.', rows=rows,
+                       units='events')
+    assert [g.get('proportion', {}).get('decimal') for g in both['envelope']['assertion']['value']['groups']] == [None, '20']
+
+
+def test_a_state_that_is_not_text_keeps_the_envelope():
+    found = from_fields(quantities=[quantity('dose', 'mg', '900'), {'kind': 'age', 'subject': None, 'statistic': None,
+                                                                   'value': {'state': ['x']}, 'low': None, 'high': None,
+                                                                   'unit': 'years', 'analysis_population': None}])
+    assert found['envelope'] is not None
+    assert [q['kind'] for q in found['envelope']['scope']['observed']['quantities']][:1] == ['dose']
+
+
+def test_alike_doses_take_their_own_subjects_and_an_unpaired_one_takes_none():
+    recorded = [quantity('dose', 'mg', '500', subject='amoxicillin'), quantity('dose', 'mg', '500', subject='clarithromycin')]
+    for statement in ('Amoxicillin 500 mg plus clarithromycin 500 mg raised eradication.',
+                      '500 mg amoxicillin plus 500 mg clarithromycin raised eradication.'):
+        found = from_fields(statement, quantities=recorded)
+        assert [q.get('subject') for q in found['envelope']['scope']['asserted']['quantities']] == [
+            'amoxicillin', 'clarithromycin'], statement
+    each = from_fields('Amoxicillin plus clarithromycin, 500 mg each, raised eradication.', quantities=recorded)
+    [dose] = each['envelope']['scope']['asserted']['quantities']
+    assert 'subject' not in dose and dose['value']['decimal'] == '500'
+
+
+def test_a_decimal_comma_is_no_plain_decimal():
+    assert envelope_text.decimal('1,5') is None and envelope_text.decimal('12,5') is None
+    assert envelope_text.decimal('1,500') == '1500' and envelope_text._fraction('1,5') is None
+    found = from_fields(quantities=[quantity('dose', 'mg', '1,5')])
+    assert not any(q['kind'] == 'dose' for q in found['envelope']['scope']['observed']['quantities'])
+    assert any(i['kind'] == 'quantity_not_decimal' for i in found['issues'])
+
+
+def test_a_percentage_written_before_its_count_is_compared():
+    found = from_fields('Eradication was 75% (27/35) versus 58.8% (20/34) at 4–6 weeks after treatment.')
+    assert [(i['group_id'], i['where'], i['text']) for i in found['issues'] if i['kind'] == 'text_disagrees_with_field'] == [
+        ('G1', 'proportion', '75')]
+
+
+def test_a_binary_proportion_is_checked_against_its_counts_whatever_its_unit():
+    for unit, share in (('proportion', '87.1'), ('', '0.871'), ('%', '87.1')):
+        rows = recorded_groups(('G1', 'intervention', share, '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+        found = from_fields(rows=rows, units=unit)
+        assert [i['group_id'] for i in found['issues'] if i['kind'] == 'proportion_disagrees_with_counts'] == ['G1'], unit
+
+
+def test_a_difference_before_both_groups_counts_is_no_share_and_rates_and_rounded_fractions_agree():
+    for statement in ('Eradication rose by 18.3% (27/35 vs 20/34).',
+                      'Eradication improved by 18% (27/35 versus 20/34; p = 0.16).'):
+        assert not any(i['kind'] == 'text_disagrees_with_field' for i in from_fields(statement)['issues']), statement
+    assert not envelope_text.proportion_disagrees('27', '350', '3.2', 'per 100 person-years')
+    assert not envelope_text.proportion_disagrees('4', '1000', '4', 'per 1000')
+    assert not envelope_text.proportion_disagrees('27', '35', '27', 'participants')
+    assert not envelope_text.proportion_disagrees('27', '35', '0.8', None)
+    assert not envelope_text.proportion_disagrees('17', '35', '0.5', '')
+    assert envelope_text.proportion_disagrees('27', '35', '0.9', None)
+    assert envelope_text.proportion_disagrees('27', '35', '87.1', 'percent')
+    assert envelope_text._same_share('77.1', '0.8') and not envelope_text._same_share('78', '77.14', '%')
+    rows = recorded_groups(('G1', 'intervention', '0.8', '27', '35'), ('G2', 'comparator', '0.6', '20', '34'))
+    assert not any(i['kind'] == 'proportion_disagrees_with_counts' for i in from_fields(rows=rows, units='')['issues'])
+
+
+def claimed(statement, recorded=(), time_point=None, quantities_observed=(), timing=None, older=False, **changes):
+    from test_claim_envelopes import SCOPE
+    found = result(estimate=dict(bound('1.31'), origin='calculated'), outcome_kind='binary',
+                   quantities=list(quantities_observed),
+                   groups=recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34')),
+                   time_point=bound('6 weeks after randomization'), timing=timing)
+    found['fields'].update(intervention=bound('Synbiotic'), comparator=bound('Control'), units=bound('%'))
+    scope = dict(SCOPE, quantities=None if recorded is None else list(recorded), time_point=time_point)
+    if older:
+        scope = {k: v for k, v in scope.items() if k not in ('quantities', 'time_point')}
+    rows, _ = built({'claims': [claim(text=statement, assertion=ASSERTION, asserted_scope=scope, **changes)],
+                     'study_results': [found], 'studies': [study()]})
+    return rows[0]
+
+
+def asked(kind, words, unit, value=None, low=None, high=None, subject=None, statistic=None, population=None):
+    return {'kind': kind, 'subject': subject, 'statistic': statistic, 'value': value, 'low': low, 'high': high,
+            'unit': unit, 'analysis_population': population, 'words': words}
+
+
+SIX_WEEKS = {'value': bound('6'), 'unit': 'week', 'from': 'randomization', 'from_other': None}
+
+
+def test_a_claims_recorded_quantities_are_sent_first_with_their_words_and_marked_as_the_claims():
+    statement = 'In children aged 6–16 years, 900 mg inulin daily for 14 days raised eradication at 6 weeks.'
+    recorded = [asked('age', 'aged 6–16 years', 'years', low='6', high='16'),
+                asked('dose', '900 mg inulin', 'mg', value='900', subject='inulin'),
+                asked('duration', 'for 14 days', 'days', value='14', subject='inulin')]
+    observed = [quantity('age', 'years', low='6', high='16'), quantity('dose', 'mg', '900', subject='inulin'),
+                quantity('duration', 'days', '14', subject='inulin')]
+    point = {'value': '6', 'unit': 'week', 'from': 'not_reported', 'from_other': None, 'words': 'at 6 weeks'}
+    row = claimed(statement, recorded, point, observed, SIX_WEEKS)
+    asserted = row['envelope']['scope']['asserted']['quantities']
+    assert [(q['kind'], q.get('subject'), q.get('value', q.get('low'))['decimal']) for q in asserted] == [
+        ('age', None, '6'), ('dose', 'inulin', '900'), ('duration', 'inulin', '14')]
+    assert asserted[1]['value']['span'] == {'start': statement.index('900'), 'end': statement.index('900') + 3, 'text': '900'}
+    assert {v for p, v in row['origins'].items() if p.startswith('/scope/asserted/')} == {envelope_text.CLAIM}
+    assert not [i for i in row['issues'] if i['kind'] in ('scope_strengthened', 'asserted_quantity_not_observed',
+                                                           'text_disagrees_with_field', 'time_point_not_in_result',
+                                                           'asserted_quantity_malformed', 'quantity_not_in_result')]
+
+
+def test_a_wider_range_or_longer_duration_is_strengthened_scope_and_an_unobserved_one_is_listed():
+    statement = 'In children aged 3–18 years, inulin for 28 days at 1200 mg raised eradication.'
+    recorded = [asked('age', 'aged 3–18 years', 'years', low='3', high='18'),
+                asked('duration', 'for 28 days', 'days', value='28', subject='inulin'),
+                asked('dose', '1200 mg', 'mg', value='1200', subject='inulin')]
+    observed = [quantity('age', 'years', low='6', high='16'), quantity('duration', 'weeks', '2', subject='inulin'),
+                quantity('dose', 'mg', '900', subject='inulin')]
+    row = claimed(statement, recorded, quantities_observed=observed)
+    found = [(i['kind'], i['quantity_kind'], i.get('observed')) for i in row['issues']
+             if i['kind'] in ('scope_strengthened', 'asserted_quantity_not_observed')]
+    assert found == [('scope_strengthened', 'age', ['6', '16']), ('scope_strengthened', 'duration', ['2']),
+                     ('asserted_quantity_not_observed', 'dose', None)]
+    assert [q.get('value', q.get('low'))['decimal'] for q in row['envelope']['scope']['asserted']['quantities']] == [
+        '3', '28', '1200']
+    narrower = claimed('In children aged 8–12 years inulin raised eradication.',
+                       [asked('age', 'aged 8–12 years', 'years', low='8', high='12')],
+                       quantities_observed=[quantity('age', 'years', low='6', high='16')])
+    assert not any(i['kind'] == 'scope_strengthened' for i in narrower['issues'])
+
+
+def test_a_malformed_claim_quantity_is_listed_and_the_others_kept_and_unrecorded_text_numbers_are_issues():
+    statement = 'Inulin 900 mg for 14 days in 120 children raised eradication.'
+    recorded = [asked('dose', '900 mg', 'mg', value='nine hundred'), asked('duration', 'for 14 days', 'days', value='14'),
+                asked('age', 'aged 6 years', 'years', value='6'), asked('sample_size', '120 children', 'participants',
+                                                                       low='100', high='120'), 'x']
+    row = claimed(statement, recorded, quantities_observed=[quantity('duration', 'days', '14')])
+    malformed = [(i['quantity'], i['fields']) for i in row['issues'] if i['kind'] == 'asserted_quantity_malformed']
+    assert malformed == [(1, ['value']), (3, ['words']), (4, ['value']), (5, ['kind'])]
+    assert [q['kind'] for q in row['envelope']['scope']['asserted']['quantities']] == ['duration']
+    unrecorded = [(i['quantity'], i['text']) for i in row['issues']
+                  if i['kind'] == 'text_disagrees_with_field' and i['where'] == 'asserted_quantities']
+    assert unrecorded == [('dose', ['900'])]
+
+
+def test_the_text_reader_is_the_fallback_only_for_a_claim_that_records_no_quantities():
+    statement = 'Inulin 900 mg for 14 days raised eradication.'
+    observed = [quantity('dose', 'mg', '900', subject='inulin'), quantity('duration', 'days', '14', subject='inulin')]
+    for older in (True, False):
+        row = claimed(statement, quantities_observed=observed, older=older) if older else \
+            claimed(statement, None, quantities_observed=observed)
+        assert [q['kind'] for q in row['envelope']['scope']['asserted']['quantities']] == ['dose', 'duration'], older
+        assert {v for p, v in row['origins'].items() if p.startswith('/scope/asserted/')} == {envelope_text.FIELD}
+    none = claimed(statement, [], quantities_observed=observed)
+    assert 'quantities' not in none['envelope']['scope']['asserted']
+    assert [i['quantity'] for i in none['issues'] if i['kind'] == 'text_disagrees_with_field'] == ['dose', 'duration']
+
+
+def test_a_claims_time_point_is_checked_against_the_results_and_is_no_duration():
+    point = {'value': '12', 'unit': 'week', 'from': 'randomization', 'from_other': None, 'words': 'at 12 weeks'}
+    row = claimed('Eradication was higher at 12 weeks.', [], point, timing=SIX_WEEKS)
+    assert [i for i in row['issues'] if i['kind'] == 'time_point_not_in_result'] == [
+        {'kind': 'time_point_not_in_result', 'value': '12', 'unit': 'week', 'from': 'randomization'}]
+    assert not any(i['kind'] == 'text_disagrees_with_field' for i in row['issues'])
+    same = claimed('Eradication was higher at 6 weeks.', [], dict(point, value='6', words='at 6 weeks'), timing=SIX_WEEKS)
+    assert not any(i['kind'] in ('time_point_not_in_result', 'text_disagrees_with_field') for i in same['issues'])
+    other_start = claimed('Eradication was higher 6 weeks after treatment.', [],
+                          dict(point, value='6', words='6 weeks after treatment', **{'from': 'end_of_treatment'}),
+                          timing=SIX_WEEKS)
+    assert any(i['kind'] == 'time_point_not_in_result' for i in other_start['issues'])
+    wrong = claimed('Eradication was higher at 6 weeks.', [], dict(point, unit='fortnight', words='at six weeks'))
+    assert [i['fields'] for i in wrong['issues'] if i['kind'] == 'asserted_time_point_malformed'] == [['unit', 'words']]
+
+
+def test_a_persons_scope_without_quantities_keeps_the_models_and_differing_people_leave_them_unrecorded():
+    model = {'asserted_scope': {'quantities': [asked('dose', '900 mg', 'mg', value='900')], 'time_point': None}}
+    assert envelopes.asserted_numbers(model, {'asserted_scope': {'population': 'x'}}, {})['quantities'] == \
+        model['asserted_scope']['quantities']
+    mine = [asked('dose', '450 mg', 'mg', value='450')]
+    assert envelopes.asserted_numbers(model, {'asserted_scope': {'quantities': mine}}, {})['quantities'] == mine
+    disputed = {'asserted_scope': [('e1', {'quantities': mine}), ('e2', {'quantities': []})]}
+    assert envelopes.asserted_numbers(model, {}, disputed)['quantities'] is None
+    assert jsonschema.Draft202012Validator(envelopes.schema()).is_valid({'asserted_scope': {
+        k: None for k in ('population', 'setting', 'time', 'interventions', 'comparators', 'conditions')}})
+
+
+def test_claim_quantities_that_are_not_a_list_are_listed_and_the_text_reader_used():
+    from test_claim_envelopes import SCOPE
+    found = result(quantities=[quantity('dose', 'mg', '900')], outcome_kind='binary', timing=None,
+                   groups=recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34')))
+    rows, _ = built({'claims': [claim(text='Inulin 900 mg raised eradication.', assertion=ASSERTION,
+                                      asserted_scope=dict(SCOPE, quantities={'kind': 'dose'}, time_point='6 weeks'))],
+                     'study_results': [found], 'studies': [study()]})
+    row = rows[0]
+    assert {'kind': 'asserted_quantity_malformed', 'quantity': None, 'fields': ['quantities']} in row['issues']
+    assert {'kind': 'asserted_time_point_malformed', 'fields': ['time_point']} in row['issues']
+    assert [q['decimal'] if 'decimal' in q else q['value']['decimal'] for q in
+            row['envelope']['scope']['asserted']['quantities']] == ['900']
+
+
+def test_rates_totals_converted_units_and_repeated_words_raise_no_false_issue():
+    quiet = ('text_disagrees_with_field', 'asserted_quantity_not_observed', 'scope_strengthened', 'time_point_not_in_result',
+             'quantity_not_in_result', 'asserted_quantity_malformed')
+    rate = claimed('Inulin 900 mg/day raised eradication.',
+                   [asked('dose', '900 mg/day', 'mg/day', value='900', subject='inulin')],
+                   quantities_observed=[quantity('dose', 'mg/day', '900', subject='inulin')])
+    assert not [i for i in rate['issues'] if i['kind'] in quiet]
+    fallback = claimed('Inulin 900 mg/day raised eradication.', None,
+                       quantities_observed=[quantity('dose', 'mg/day', '900', subject='inulin')])
+    [dose] = fallback['envelope']['scope']['asserted']['quantities']
+    assert dose['unit'] == 'mg/day' and not [i for i in fallback['issues'] if i['kind'] in quiet]
+    totals = claimed('In 69 children, eradication was 27/35 versus 20/34.',
+                     [asked('sample_size', 'In 69 children', 'children', value='69')])
+    assert not [i for i in totals['issues'] if i['kind'] in quiet]
+    converted = claimed('Inulin 0.9 g for 3 months raised eradication at 1 year.',
+                        [asked('dose', '0.9 g', 'g', value='0.9'), asked('duration', 'for 3 months', 'months', value='3')],
+                        {'value': '1', 'unit': 'year', 'from': 'not_reported', 'from_other': None, 'words': 'at 1 year'},
+                        quantities_observed=[quantity('dose', 'mg', '900'), quantity('duration', 'months', '3')],
+                        timing={'value': bound('12'), 'unit': 'month', 'from': 'randomization', 'from_other': None})
+    assert not [i for i in converted['issues'] if i['kind'] in quiet]
+    twice = 'Inulin 900 mg or 900 mg maltodextrin raised eradication.'
+    repeated = claimed(twice, [asked('dose', '900 mg', 'mg', value='900', subject='inulin'),
+                               asked('dose', '900 mg', 'mg', value='900', subject='maltodextrin')],
+                       quantities_observed=[quantity('dose', 'mg', '900', subject='inulin'),
+                                            quantity('dose', 'mg', '900', subject='maltodextrin')])
+    spans = [q['value']['span']['start'] for q in repeated['envelope']['scope']['asserted']['quantities']]
+    assert spans == [twice.index('900'), twice.rindex('900')]
+
+
+def test_pooled_sizes_count_across_results():
+    rows = [result(quantities=[quantity('sample_size', 'participants', '120')]),
+            dict(result(quantities=[quantity('sample_size', 'participants', '120')]), id='R2')]
+    assert {'kind': 'sample_size', 'value': {'decimal': '240'}, 'unit': 'participants'} in envelope_text.sample_totals(rows)
+
+
+def test_a_person_who_leaves_quantities_out_agrees_with_one_who_records_the_models():
+    model = {'asserted_scope': {'quantities': [asked('dose', '900 mg', 'mg', value='900')], 'time_point': None}}
+    disputed = {'asserted_scope': [('e1', {'population': 'x'}), ('e2', {'quantities': model['asserted_scope']['quantities']})]}
+    assert envelopes.asserted_numbers(model, {}, disputed)['quantities'] == model['asserted_scope']['quantities']

@@ -8,8 +8,9 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
 from . import envelope_text, study_table
-from .envelope_text import POWER, digits_of, power_value
-from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS
+from .envelope_text import DECIMAL_LENGTH, POWER, digits_of, power_value
+from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS, TIME_UNITS
+from .coverage_protocol import TIME_ORIGINS as PROTOCOL_ORIGINS
 
 if TYPE_CHECKING:
     from jsonschema import Draft202012Validator
@@ -43,11 +44,13 @@ def definition(name: str) -> Record:
 
 def schema() -> Record:
     """What a person records for a claim under envelope:CLAIM: its asserted scope, its assertion, or both, each
-    replacing what the research model recorded."""
-    from .coverage_protocol import _asserted_scope_schema, _assertion_schema
+    replacing what the research model recorded. A person's asserted scope may leave out its quantities and time point,
+    which then stay as the model recorded them."""
+    from .coverage_protocol import ASSERTED_NUMBERS, _asserted_scope_schema, _assertion_schema
+    scope = dict(_asserted_scope_schema()['anyOf'][0])
+    scope['required'] = [name for name in scope['required'] if name not in ASSERTED_NUMBERS]
     return {'type': 'object', 'minProperties': 1, 'additionalProperties': False,
-            'properties': {'asserted_scope': _asserted_scope_schema()['anyOf'][0],
-                           'assertion': _assertion_schema()['anyOf'][0]}}
+            'properties': {'asserted_scope': scope, 'assertion': _assertion_schema()['anyOf'][0]}}
 
 
 def validate(decision: Record) -> None:
@@ -97,11 +100,27 @@ def number(field: Any, values: Values, issues: list[Record], where: str) -> Any:
     """A bound value as a 1.4 number of exact decimal text, or its unstated state."""
     found = values.text(field)
     if isinstance(found, str):
-        if DECIMAL.fullmatch(found):
+        if DECIMAL.fullmatch(found) and len(found) <= DECIMAL_LENGTH:
             return {'decimal': found}
         issues.append({'kind': 'value_not_decimal', 'where': where, 'text': found})
         return unstated('unknown', f'Recorded as "{found}", which is not a plain decimal.')
     return found if found is not None else unstated('unknown', 'Not recorded.')
+
+
+def _described(found: Any) -> str:
+    """A value as words for a note: text as written, a state with its note, or a typed time point as value, unit and
+    start."""
+    if isinstance(found, str):
+        return found
+    if not isinstance(found, dict):
+        return json.dumps(found, sort_keys=True)
+    if 'state' in found:
+        return f"{found['state']} ({found['note'].rstrip('.')})" if found.get('note') else found['state']
+    if 'value' in found and 'from' in found:
+        start = found['from'] if isinstance(found['from'], str) else found['from'].get('other') or _described(found['from'])
+        return ' '.join(_described(part.get('decimal', part) if isinstance(part, dict) and 'decimal' in part else part)
+                        for part in (found['value'], found['unit'])) + f" from {str(start).replace('_', ' ')}"
+    return json.dumps(found, sort_keys=True)
 
 
 def _merge(found: list[Any], field: str) -> Any:
@@ -112,8 +131,7 @@ def _merge(found: list[Any], field: str) -> Any:
     distinct = list(dict.fromkeys(json.dumps(f, sort_keys=True) for f in known))
     if len(distinct) == 1:
         return known[0]
-    texts = [f if isinstance(f, str) else f"{f['state']} ({f['note'].rstrip('.')})" if f.get('note') else f['state']
-             for f in known]
+    texts = [_described(f) for f in known]
     return unstated('unknown', f'The study results record different values for {field}: ' + '; '.join(
         dict.fromkeys(texts)) + '.')
 
@@ -162,6 +180,26 @@ def observed_scope(results: list[Record], studies: dict[str, Record], values: Va
     return {k: v for k, v in scope.items() if v is not None}, notes
 
 
+def asserted_numbers(claim: Record, person: Record, disputed: Record) -> Record:
+    """The quantities and time point a claim records it asserts: a person's where every standing decision on the
+    claim gives the same, a decision that leaves one out counting as the research model's; a field people record
+    differently is left unrecorded."""
+    from .coverage_protocol import ASSERTED_NUMBERS
+    model = claim.get('asserted_scope') if isinstance(claim.get('asserted_scope'), dict) else {}
+    found = {name: model.get(name) for name in ASSERTED_NUMBERS}
+    scopes = [value for _, value in disputed.get('asserted_scope') or []]
+    if not scopes and isinstance(person.get('asserted_scope'), dict):
+        scopes = [person['asserted_scope']]
+    for name in ASSERTED_NUMBERS:
+        given = [json.dumps(s.get(name) if name in s else found[name], sort_keys=True) for s in scopes
+                 if isinstance(s, dict)]
+        if given and len(set(given)) > 1:
+            found[name] = None
+        elif given:
+            found[name] = json.loads(given[0])
+    return found
+
+
 def asserted_scope(recorded: Any) -> Record | None:
     """The scope a claim asserts, as recorded; a field the statement does not name is left out."""
     if not isinstance(recorded, dict):
@@ -182,6 +220,39 @@ def _outcome_key(link: Record) -> tuple[str, str | None] | None:
     if isinstance(identifier, str) and identifier and (version is None or isinstance(version, str)):
         return identifier, version
     return None
+
+
+TIME_ORIGINS = ('randomization', 'start_of_treatment', 'end_of_treatment')
+
+
+def typed_time_point(timing: Any, values: Values, issues: list[Record] | None, result_id: Any) -> Record | None:
+    """A result's recorded time point as a 1.4 typed time point, or None when the result records it in words only. A
+    unit, start or named start in a shape the protocol does not record is listed, and the time point is left to its
+    words."""
+    if not isinstance(timing, dict) or not isinstance(timing.get('value'), dict):
+        return None
+    malformed = [name for name, allowed in (('unit', TIME_UNITS), ('from', PROTOCOL_ORIGINS))
+                 if timing.get(name) is not None and timing.get(name) not in allowed]
+    if timing.get('from_other') is not None and not isinstance(timing.get('from_other'), str):
+        malformed.append('from_other')
+    if malformed:
+        if issues is not None:
+            issues.append({'kind': 'timing_malformed', 'study_result_id': result_id, 'fields': malformed})
+        return None
+    written = timing['value'].get('value')
+    field = dict(timing['value'], value=written.replace(',', '')) if isinstance(written, str) and \
+        re.fullmatch(r'\s*\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*', written) else timing['value']
+    found = number(field, values, issues if issues is not None else [], f'{result_id}/outcome_result/timing/value')
+    if 'state' in found:
+        return None
+    unit = timing.get('unit')
+    start = timing.get('from')
+    other = _text(timing.get('from_other'))
+    return {'value': found,
+            'unit': unit if unit in ('day', 'week', 'month', 'year') else unstated('unknown', 'No unit was recorded.'),
+            'from': start if start in TIME_ORIGINS else {'other': other} if start == 'other' and other
+            else unstated('unreported', 'The study does not say what the time point is counted from.')
+            if start == 'not_reported' else unstated('unknown', 'The start the time point is counted from is not recorded.')}
 
 
 def outcome(results: list[Record], protocol: list[Record], synthesis: Record | None, values: Values,
@@ -207,7 +278,9 @@ def outcome(results: list[Record], protocol: list[Record], synthesis: Record | N
                 and issues is not None:
             issues.append({'kind': 'unit_differs_from_protocol', 'study_result_id': result.get('id'),
                            'reported': reported, 'protocol': protocol_unit})
-        times.append(values.text(recorded.get('time_point')) if 'time_point' in recorded else _text(planned.get('time_point')))
+        typed = typed_time_point(recorded.get('timing'), values, issues, result.get('id'))
+        times.append(typed if typed is not None else values.text(recorded.get('time_point')) if 'time_point' in recorded
+                     else _text(planned.get('time_point')))
     if synthesis is not None:
         names = [_text(synthesis.get('outcome'))] if _text(synthesis.get('outcome')) else names
         metrics = [_text(synthesis.get('effect_measure'))] if _text(synthesis.get('effect_measure')) else metrics
@@ -394,41 +467,58 @@ def _analysis_population(entry: Record) -> str | Record:
 
 
 def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dict[str, Record], dict[str, set[str]]]:
-    """Match the protocol's spelling and use a time only if every recorded follow-up agrees."""
+    """Match the protocol's spelling and use a time only if every recorded follow-up agrees. Each result's time point is
+    the one its claims' outcome takes, its typed time point when it records one and else its words, and these must
+    agree; the protocol's time point and the results' words must agree too, so a result in words beside one typed, or
+    a protocol naming another time, leaves the shared time point unknown."""
     defined = {key: o for o in _rows(protocol) if (key := _outcome_key(o))}
     names: dict[str, str] = {}
-    times: dict[str, set[str]] = {}
+    words: dict[str, set[str]] = {}
+    points: dict[str, dict[str, Any]] = {}
     incomplete: set[str] = set()
     by_study: dict[str, set[str]] = {}
 
-    def remember(name: str | None, time: str | None, study: str | None = None) -> None:
-        if name:
-            key = study_table._outcome_name(name)
-            names.setdefault(key, name)
-            if isinstance(study, str):
-                by_study.setdefault(study, set()).add(key)
-            if time:
-                times.setdefault(key, set()).add(time)
-            elif study is not None:
-                incomplete.add(key)
+    def label(name: str | None, study: Any = None) -> str | None:
+        if not name:
+            return None
+        key = study_table._outcome_name(name)
+        names.setdefault(key, name)
+        if isinstance(study, str):
+            by_study.setdefault(study, set()).add(key)
+        return key
 
     for planned in _rows(protocol):
-        remember(_text(planned.get('name')), _text(planned.get('time_point')))
+        if (key := label(_text(planned.get('name')))) and (time := _text(planned.get('time_point'))):
+            words.setdefault(key, set()).add(time)
     for result in results:
         link = result.get('outcome')
         if not isinstance(link, dict):
             continue
         planned = defined.get(key, {}) if (key := _outcome_key(link)) else {}
-        recorded = result.get('outcome_result')
-        point = recorded.get('time_point') if isinstance(recorded, dict) else None
-        remember(_text(planned.get('name')) or _text(link.get('name')),
-                 _text(point.get('value')) if isinstance(point, dict) else None, result.get('study_id'))
+        key = label(_text(planned.get('name')) or _text(link.get('name')), result.get('study_id'))
+        if key is None:
+            continue
+        recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        point = recorded.get('time_point')
+        written = _text(point.get('value')) if isinstance(point, dict) else None
+        typed = typed_time_point(recorded.get('timing'), Values(False), None, result.get('id'))
+        if written:
+            words.setdefault(key, set()).add(written)
+        found = typed or written
+        if found:
+            points.setdefault(key, {})[json.dumps(found, sort_keys=True)] = found
+        else:
+            incomplete.add(key)
     outcomes: dict[str, Record] = {}
-    for label, name in names.items():
-        points = times.get(label, set())
-        agreed = label not in incomplete and len(points) == 1
-        outcomes[label] = {'name': name, 'time_point': next(iter(points)) if agreed else
-                           unstated('unknown', 'No single time point for the shared outcome.')}
+    for key, name in names.items():
+        said, found = words.get(key, set()), list(points.get(key, {}).values())
+        if key not in incomplete and len(said) <= 1 and len(found) == 1:
+            time = found[0]
+        elif key not in points and key not in incomplete and len(said) == 1:
+            time = next(iter(said))
+        else:
+            time = unstated('unknown', 'No single time point for the shared outcome.')
+        outcomes[key] = {'name': name, 'time_point': time}
     return outcomes, by_study
 
 
@@ -722,6 +812,24 @@ def check_span(statement: str, found: Record) -> bool:
             and (power_value(span['text']) is not None or not _in_notation(statement, span['start'], span['end'])))
 
 
+def _under(path: str, places: list[str]) -> bool:
+    return any(path == place or path.startswith(place + '/') for place in places)
+
+
+def origins(envelope: Record, read: list[str], claimed: list[str] = ()) -> Record:
+    """Where each number of an envelope came from: text_checked for one the text reader supplied, at or under a path in
+    `read`; claim_field for one the claim records it asserts, at or under a path in `claimed`; and result_field for
+    every other, taken from a study result's recorded field."""
+    found = {}
+    for path, _ in (*_numbers((envelope.get('scope') or {}).get('observed') or {}, '/scope/observed'),
+                    *_numbers((envelope.get('scope') or {}).get('asserted') or {}, '/scope/asserted'),
+                    *_numbers(envelope.get('outcome') or {}, '/outcome'),
+                    *_numbers(envelope.get('assertion') or {}, '/assertion')):
+        found[path] = envelope_text.TEXT if _under(path, read) else envelope_text.CLAIM if _under(path, claimed) \
+            else envelope_text.FIELD
+    return found
+
+
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     """Tie each value in the assertion and the asserted scope to its words in the claim: the span the text reader
     found it at, else the one place the claim writes its exact decimal text. A value written nowhere, or in more than
@@ -970,33 +1078,39 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         single = mine[0] if len(mine) == 1 else None
         read = []
         if single is not None and not _states_a_number(assertion.get('value')):
-            compared = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')), issues)
+            compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')), issues)
             if compared is not None:
                 assertion['value'] = compared
-                read.append('/assertion/value')
+                read.extend('/assertion/value' + path for path in from_text)
         tested = envelope_text.test(text, single, issues)
         if tested is not None:
             assertion['test'] = tested
             if 'state' not in tested:
                 read.append('/assertion/test')
         envelope['assertion'] = assertion
-        observed_quantities = envelope_text.observed_quantities(own, studies)
+        observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues)
         if observed_quantities and 'observed' in envelope.get('scope', {}):
             envelope['scope']['observed']['quantities'] = observed_quantities
-            read.append('/scope/observed/quantities')
-        stated_quantities = envelope_text.asserted_quantities(text, observed_quantities, issues)
+            read.extend(f'/scope/observed/quantities/{i}' for i in observed_read)
+        numbers = asserted_numbers(claim, person, disputed)
+        times = envelope_text.time_points(own) | envelope_text.claimed_time_point(text, numbers.get('time_point'), own, issues)
+        claimed = []
+        if isinstance(numbers.get('quantities'), list):
+            stated_quantities = envelope_text.claimed_quantities(text, numbers['quantities'], observed_quantities, issues,
+                                                                 envelope_text.sample_totals(own))
+            envelope_text.unrecorded_quantities(text, stated_quantities, times, issues)
+            claimed = [f'/scope/asserted/quantities/{i}' for i in range(len(stated_quantities))]
+        else:
+            if numbers.get('quantities') is not None:
+                issues.append({'kind': 'asserted_quantity_malformed', 'quantity': None, 'fields': ['quantities']})
+            stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues,
+                                                                               observed_read, times)
+            read.extend(f'/scope/asserted/quantities/{i}' for i in stated_read)
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
-            read.append('/scope/asserted/quantities')
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
-        row['origins'] = {path: envelope_text.TEXT if any(path.startswith(place + '/') for place in read)
-                          else envelope_text.FIELD
-                          for part in ('observed', 'asserted')
-                          for path, _ in _numbers((envelope.get('scope') or {}).get(part) or {}, '/scope/' + part)}
-        row['origins'].update({path: envelope_text.TEXT if any(path.startswith(place + '/') for place in read)
-                               else envelope_text.FIELD
-                               for path, _ in _numbers(envelope['assertion'], '/assertion')})
+        row['origins'] = origins(envelope, read, claimed)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
         cited.update(study_ids)
         if study_ids:

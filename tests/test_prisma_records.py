@@ -780,6 +780,20 @@ def test_a_state_recorded_for_an_estimate_a_precision_part_or_a_group_value_is_s
     assert 'G1 value 4, n not measured' in groups['text'] and f'{place}/groups/0/denominator' in groups['evidence']
 
 
+def test_19_1_gives_a_binary_result_s_events_and_proportion_when_it_records_events():
+    found = result('R1', 'S1', 'RR 1')
+    groups = [{'group_id': g, 'events': reported(e), 'value': reported(v), 'denominator': reported(n), 'standard_deviation': None}
+              for g, e, v, n in (('G1', '27', '77.1', '35'), ('G2', None, '58.8', '34'))]
+    view = {'answer': {'study_results': [dict(found, outcome_result=dict(found['outcome_result'], effect_measure=reported('Risk ratio'),
+                                                                          groups=groups))]}}
+    status, [passage] = prisma_records.studies_and_results(view)['19:1']
+    assert passage['text'].splitlines()[0] == 'R1 · S1 · Recall: G1 events 27, proportion 77.1, n 35; G2 proportion 58.8, n 34, events not recorded.'
+    assert status == 'missing'
+    assert '/answer/study_results/0/outcome_result/groups/0/events' in passage['evidence']
+    groups[1]['events'] = reported('20')
+    assert prisma_records.studies_and_results(view)['19:1'][0] == 'complete'
+
+
 def test_a_legal_search_with_a_date_filter_does_not_claim_no_date_restriction():
     dated = json.dumps({'q': 'notified body liability', 'namespace': 'case_law', 'date_start': '2015-01-01'})
     row = dict(search('legaldatahunter', '2026-12-14T08:00:00+00:00', 'q5'), search=dated)

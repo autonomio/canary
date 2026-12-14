@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.30.0 on 14th of December, 2026
+
+- Record each group's role, its events for a binary outcome, the outcome kind, the time point typed with its value, unit and start, and each dose, duration, age and sample size of a study result, with passages and per-field states. Runs started on the previous schema keep reading.
+- Check recorded counts: events above their total, a fractional or negative count, a reversed range and a fractional sample size are study issues. Correct each new value, and each role, kind, unit and start with a cited passage; a correction can add a field a result saved earlier lacks, or set the typed time point or the quantities whole.
+- Build envelope numbers from the recorded fields first. The text reader supplies only what a result does not record, each number's origin says which, and a number the statement writes that disagrees with a recorded field is listed as `text_disagrees_with_field` and never preferred. Recorded events above their total or not a whole count are listed and not sent. A role the study does not state stays unstated.
+- Require a claim to link every study result whose numbers it states, and flag a claim that writes an unlinked result's numbers in the mechanical claim checks and the audit, under the new issue type `unlinked_study_result`.
+- Show the new fields, issues and number origins in the study table and the claim envelope.
+- Score a binary result's recorded events in the extraction evaluation, and give them with the proportion in PRISMA item 19, which follows the recorded outcome kind.
+- Fix a claim linking study results with different time points losing its envelope: the time point is unknown, with each result's named.
+- Add `unlinked_result_numbers`, with its `study_result_id` and `numbers`, to `ClaimReviewCheck` in the API contract.
+- Send a negative recorded mean, such as a mean change, in the envelope with its sign.
+- Read a recorded dose, duration, age or sample size written with a power of ten, such as 5 × 10^9 CFU. List a group's value, total or standard deviation that is no plain decimal, a percentage above 100 and a proportion its own events and total cannot give.
+- Fix shared participant counts no longer matching a claim whose results record a typed time point: each result's time point is the one its claims' outcome takes, typed when recorded, and these must agree, as must the words of the protocol and the results.
+- Read a duration the statement writes that is a linked result's time point, typed or in words, as that time point instead of an asserted duration missing from the result.
+- List a binary group's proportion that its own events and total do not give, rounded half up to the places it is recorded to, as `proportion_disagrees_with_counts` in the study table and on the envelope, when the result's unit is a share or none; a rate or a count is not compared, and a correction that leaves the two apart is kept and shows the warning.
+- Compare a recorded fraction of one written to fewer places, such as 0.8, with a percentage at its own precision.
+- Give doses the statement writes alike, as "amoxicillin 500 mg plus clarithromycin 500 mg", the subjects in the order it names them, and none when the statement writes one number for several.
+- Read a comma only as a thousands separator, so a recorded decimal comma such as 1,5 mg is listed as not a plain decimal instead of read as 15.
+- Compare a percentage written before its count, as 75% (27/35), with the recorded proportion; a difference written before both groups' counts, as 18.3% (27/35 vs 20/34), is not read as a share.
+- Record in each claim's `asserted_scope` the doses, durations, ages and sample sizes its statement writes, each a value or range with its unit and its words in the statement, and the outcome `time_point` it writes, typed with its start.
+- Send a claim's recorded quantities first in the asserted scope, with origin `claim_field`; read the statement's text only for a claim that records none, and list a quantity the text gives that no recorded one holds.
+- List a recorded asserted quantity that reaches beyond what the linked results observed, such as a wider age range or a longer duration, as `scope_strengthened`, one no result observes as `asserted_quantity_not_observed`, and a time point no linked result records as `time_point_not_in_result`.
+- Count anchors from claim fields in the measurement's `anchored_by_origin`.
+- Compare quantities in the unit each is counted in: days and weeks in days, months and years in months, a mass in mg with any rate kept, as in 900 mg/day, and people in participants; a claim's sample size is also held by its result's group totals or the results' sizes added.
+- Make a change to a group's role, the outcome kind, the typed time point's unit or start, or a quantity's unit, subject, statistic or population a new study table edition, so corrections to them reach the change history.
+- Declare each envelope number's `origins` in `ClaimEnvelopes`. List a recorded number longer than 1.4 allows, a malformed quantity row and a malformed typed time point instead of losing the envelope or sending part of it.
+
 ## v0.29.0 on 13th of December, 2026
 
 - Send claim envelopes under Resolvent contribution protocol 1.4. A run sealed from now on builds its envelopes at sealing and sends them in edition 1, with every field a 1.0 export sends. A run sealed earlier keeps its 1.0 edition 1 byte for byte until Resolvent admits 1.4 editions of such runs (autonomio/resolvent#100).

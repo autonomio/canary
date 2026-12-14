@@ -281,3 +281,14 @@ def test_a_group_left_without_a_standard_deviation_is_missing_and_a_result_that_
     assert extraction._predating('standard_deviation', 'reason', {('standard_deviation', 'SR1'), ('standard_deviation', 'SR4')}, True) == (
         '2 matched results were recorded before group standard deviations, so theirs are not compared.')
     assert extraction._predating('standard_deviation', 'reason', {('standard_deviation', 'SR1')}, False) == 'reason'
+
+
+def test_a_binary_result_that_records_events_is_scored_on_them_not_on_its_proportion(frozen):
+    folder, roots = frozen
+    recorded = result('SR1', 'pmc1', 'Mortality', [('Drug A', '10.0', '50'), ('placebo', '8.0', '50')])
+    for group, events in zip(recorded['groups'], ('5', None)):
+        group['events'] = events
+    fields = extraction.score(folder, roots, [recorded])['fields']
+    assert (fields['events']['agree'], fields['events']['wrong'], fields['events']['reference_empty']) == (1, 0, 0)
+    assert extraction.score(folder, roots, [result('SR1', 'pmc1', 'Mortality', [('Drug A', '10.0', '50'), ('placebo', '8.0', '50')])]
+                            )['fields']['events']['wrong'] == 1

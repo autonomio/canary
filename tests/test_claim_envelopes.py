@@ -7,7 +7,8 @@ from canary import coverage_protocol as protocol
 pytest_plugins = ['test_review_decisions_api']
 
 SCOPE = {'population': 'Children with H. pylori infection', 'interventions': ['Synbiotic with triple therapy'],
-         'comparators': ['Triple therapy alone'], 'setting': None, 'conditions': None, 'time': None}
+         'comparators': ['Triple therapy alone'], 'setting': None, 'conditions': None, 'time': None,
+         'quantities': [], 'time_point': None}
 ASSERTION = {'relation': 'comparative', 'value_type': 'quantitative', 'direction': None, 'present': None}
 
 
@@ -345,7 +346,7 @@ def test_a_replaced_or_rejected_envelope_decision_no_longer_stands():
 
 def test_a_claim_with_no_study_result_keeps_its_asserted_scope():
     rows, _ = built({'claims': [claim(study_result_ids=[], asserted_scope=SCOPE)]})
-    assert rows[0]['envelope']['scope'] == {'asserted': {k: v for k, v in SCOPE.items() if v is not None}}
+    assert rows[0]['envelope']['scope'] == {'asserted': {k: v for k, v in SCOPE.items() if v not in (None, [])}}
 
 
 def anchored(text, **recorded):
@@ -576,7 +577,7 @@ const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2'), gone=claimEnvelo
 assert.match(one,/c1 · e1 · s1/);
 assert.match(one,/1 study · worth 1.0000 after overlap/);
 assert.match(one,/Uncertainty rises from low to medium/);
-assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim · 1 read from text and checked against the result<\/summary>/);
+assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim · 3 from recorded result fields · 1 read from text and checked against the result<\/summary>/);
 assert.match(one,/Time: 6 weeks<br>Quantities: duration · 6 <span class="muted">\(not tied to the claim’s words\)<\/span> weeks/);
 assert.match(one,/\(RR <mark>1\.22<\/mark>, 95% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
 assert.match(one,/<dt>Scope the claim asserts<\/dt><dd>Population: Children with H\. pylori infection/);

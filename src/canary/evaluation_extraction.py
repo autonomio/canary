@@ -87,8 +87,9 @@ def run_results(bundle: str | Path) -> list[dict]:
                                   'value': _text(g.get('value')), 'denominator': _text(g.get('denominator')),
                                   **({'standard_deviation': _text(g.get('standard_deviation'))}
                                      if 'standard_deviation' in g else {}),
+                                  **({'events': _text(g.get('events'))} if 'events' in g else {}),
                                   'passage_ids': sorted({*_passages(g.get('value')), *_passages(g.get('denominator')),
-                                                         *_passages(g.get('standard_deviation'))})}
+                                                         *_passages(g.get('standard_deviation')), *_passages(g.get('events'))})}
                                  for g in _rows(recorded.get('groups'))]})
     return found
 
@@ -260,11 +261,12 @@ def score(folder: str | Path, roots: dict[str, str | Path], results: list[dict],
             entry['examples'].append({'outcome': outcome, **example})
 
     for row, result, *groups, how in matched:
-        records = {slot for g in result['groups'] for slot in ('value', 'standard_deviation', 'denominator') if slot in g}
+        records = {slot for g in result['groups'] for slot in ('value', 'events', 'standard_deviation', 'denominator') if slot in g}
         owner = {'reference_id': row['id'], 'paper': row['paper'], 'reference_outcome': row['outcome'], 'study_result_id': result['id'],
                  'matched_by': how}
         for arm, group in zip(ARMS, groups):
             for name, slot in FIELDS.get(row['type'], {}).items():
+                slot = 'events' if name == 'events' and 'events' in records else slot
                 if slot not in records:
                     predating.add((name, result['id']))
                     continue

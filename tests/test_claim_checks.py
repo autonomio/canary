@@ -69,5 +69,5 @@ def test_api_and_dashboard_expose_checks_with_claim_navigation(tmp_path):
 const html=claimReviewChecksHtml(graph);
 assert.match(html,/Correction required/);
 assert.match(html,/data-qa-claim="C1"/);
-assert.match(html,/review cues|Wording and duplicate cues/);
+assert.match(html,/Numbers from an unlinked study result, wording and duplicate cues require source review/);
 """)

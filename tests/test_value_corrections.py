@@ -255,8 +255,10 @@ def test_every_extracted_study_and_result_value_has_a_correction_path():
           'study_id', 'outcome', 'outcome_result')
     paths('result', 'fields/', result['fields']['properties'])
     paths('result', 'outcome_result/', outcome, 'availability', 'protocol_agreement', 'groups', 'estimate_basis',
-          'larger_value_favours')
+          'larger_value_favours', 'timing', 'quantities')
     paths('result', 'outcome_result/groups/0/', outcome['groups']['items']['properties'], 'group_id')
+    paths('result', 'outcome_result/timing/', outcome['timing']['anyOf'][0]['properties'])
+    paths('result', 'outcome_result/quantities/0/', outcome['quantities']['items']['properties'])
     paths('result', 'outcome_result/precision/', outcome['precision']['anyOf'][0]['properties'])
 
 
