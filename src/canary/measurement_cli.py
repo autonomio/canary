@@ -1,4 +1,5 @@
-"""Read the measurement, record its setup from a Values file, or record a person's score of one number, through the API."""
+"""Read the measurement, record its setup from a Values file, record a person's score of one number, or have the
+scorer the setup names score the numbers, through the API."""
 import hashlib
 import json
 import secrets
@@ -48,6 +49,13 @@ def run(args: Namespace, request: Request) -> dict:
                              f"{edition['number']}; rebuild them with canary bundle KEY --rebuild-envelopes first")
         body = {'edition_number': edition['number'], 'edition_sha256': edition['sha256'], 'seed': args.seed,
                 'claim_ids': values.get('claim_ids'), 'verdicts': values.get('verdicts')}
+        if args.builder_model:
+            offered = found['offered_scorer']
+            if not offered.get('research_model'):
+                raise ValueError('The run records no research model, so a scorer cannot be named for it')
+            body['scorer'] = {k: offered[k] for k in ('model', 'version', 'reasoning_effort', 'prompt_sha256',
+                                                      'research_model')}
+            body['scorer']['builder_model'] = args.builder_model
         digest = hashlib.sha256(raw).hexdigest()
         return _post(request, root, _decision(
             'measurement:setup', f"Measure edition {edition['number']} with seed {args.seed}",
@@ -72,4 +80,6 @@ def run(args: Namespace, request: Request) -> dict:
             'measurement:' + args.score, f'value {args.value}, role {args.number_role}, scope {args.scope}'
             + (', invented' if args.invented else ''), args.reason or 'Scored against the source passages.',
             evidence, _person(args), body), row.get('score_entry'), found.get('last_entry'))
+    if args.run_scorer:
+        return request('POST', root + '/measurement/scoring', json={})
     return found

@@ -185,7 +185,11 @@ def argument_parser():
     task = measure.add_mutually_exclusive_group()
     task.add_argument("--setup", metavar="FILE", help="record the Values verdicts from a JSON file, with --seed")
     task.add_argument("--score", metavar="ROW", help="score one number, named CLAIM/NUMBER/OCCURRENCE")
+    task.add_argument("--run-scorer", action="store_true",
+                      help="have the scorer the setup names score every number it has not scored")
     measure.add_argument("--seed", type=int, help="the seed the sample of agreeing rows is drawn with")
+    measure.add_argument("--builder-model", help="with --setup, name the scorer Canary offers, giving the model that "
+                                                 "wrote the envelope builder, which the scorer must not be")
     measure.add_argument("--value", choices=["right", "wrong"], help="whether the number matches the source")
     measure.add_argument("--number-role", choices=["right", "wrong", "no_envelope_value"],
                          help="whether the envelope gives the number its right role")
