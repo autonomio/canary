@@ -5551,7 +5551,8 @@
     return `<p class="measure-scored">Scored: value ${esc(s.value)}${esc(role)}${esc(scope)}${s.invented ? ' · <strong>invented</strong>' : ''}</p>`;
   }
   const MEASURE_REVIEW={flagged:'Marked wrong by the scorer · a person reviews it', sampled:'Marked right · sampled for a person to review',
-    escalated:'Marked right · reviewed because a sampled number turned out wrong'};
+    escalated:'Marked right · reviewed because a number marked right turned out wrong',
+    rejected:'Its score was rejected without a new one · a person scores it'};
   const MEASURE_REVIEW_STATE={waiting_for_scorer:'waiting for the scorer', reviewing:'a person is reviewing', complete:'review complete'};
   function measureScoreWords(s) {
     const role=s.role==='no_envelope_value' ? '' : `, role ${s.role}`, scope=s.scope==='no_envelope_value' ? '' : `, scope ${s.scope}`;
@@ -5570,7 +5571,7 @@
     const v=m.result.review, s=m.scorer;
     if (!s || !v) return '';
     const pending=(m.scoring || []).find(x=>x.status==='pending'), seen=S.scoringReceipt?.[S.selected];
-    const right=v.escalated ? `<strong>every one goes to a person</strong>: ${esc(v.sampled_wrong.length)} of the ${esc(v.sampled.length)} sampled turned out wrong`
+    const right=v.escalated ? `<strong>every one goes to a person</strong>: ${esc(v.found_wrong.length)} of those a person reviewed turned out wrong`
       : v.sampled.length ? `${esc(v.sampled.length)} drawn with seed ${esc(m.seed)} for a person to review` : 'a tenth, at least five, is drawn once the scorer has scored every number';
     const action=pending ? `<p class="hint" role="status" data-qa="scoring-running">The scorer is scoring ${esc(pending.rows)} numbers; ${esc(pending.scored)} recorded so far.</p>`
       : v.waiting.length && !v.problem ? `<p><button type="button" class="btn primary small" data-run-scorer>Have the scorer score ${esc(v.waiting.length)} number${v.waiting.length===1 ? '' : 's'}</button></p>` : '';
@@ -5578,7 +5579,7 @@
     return `<section class="measure-review" data-qa="measure-review"><h4>Scorer and review · ${esc(MEASURE_REVIEW_STATE[v.state])}</h4>
       <dl class="measure-result"><dt>Scorer</dt><dd><code>${esc(s.model)}</code> version <code>${esc(s.version)}</code>, effort ${esc(s.reasoning_effort)} · prompt <code title="${esc(s.prompt_sha256)}">${esc(s.prompt_sha256.slice(0,12))}</code> · neither the research model <code>${esc(s.research_model)}</code> nor the builder's <code>${esc(s.builder_model)}</code></dd>
       <dt>Scored by the scorer</dt><dd>${esc(v.scored_by_scorer)} of ${esc(v.rows)} numbers, each without the Values verdict</dd>
-      <dt>Marked wrong</dt><dd>${esc(v.flagged.length)}, each reviewed by a person</dd>
+      <dt>Marked wrong</dt><dd>${esc(v.flagged.length)}, each reviewed by a person</dd>${v.rejected.length ? `<dt>Rejected</dt><dd>${esc(v.rejected.length)} scores rejected without a new score, each for a person to score</dd>` : ''}
       <dt>Marked right</dt><dd>${esc(v.marked_right)} · ${right}</dd>
       <dt>Reviewed by a person</dt><dd>${esc(v.reviewed)} of the ${esc(v.to_review)} to review${v.reviewed_beyond_plan ? ` · ${esc(v.reviewed_beyond_plan)} more beyond them` : ''}</dd>
       <dt>Changed by the person</dt><dd>${esc(v.changed.length)} of ${esc(v.reviewed + v.reviewed_beyond_plan)} reviewed${v.changed.length ? `: ${v.changed.map(i=>`<code>${esc(i)}</code>`).join(' ')}` : ''}</dd></dl>

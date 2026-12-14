@@ -11,7 +11,8 @@ from typing import Any
 
 import jsonschema
 
-from . import coverage_protocol as protocol, coverage_runtime as engine, measurement, research_bundle, review_history
+from . import (contribution_editions, coverage_protocol as protocol, coverage_runtime as engine, measurement,
+               research_bundle, review_history)
 
 MODEL = 'gpt-6.3-astra'
 EFFORT = 'high'
@@ -44,6 +45,7 @@ Persist {protocol.verification_output('audit', None).as_posix()} as specified in
 """
 PROMPT_SHA256 = hashlib.sha256(PROMPT.encode()).hexdigest()
 PROMPT_REFERENCE = 'sha256:' + PROMPT_SHA256
+READ_ERRORS = (review_history.ReviewStorageError, contribution_editions.EditionRefused, OSError)
 FIELDS = {'edition': None, 'rows': 0, 'scored': 0, 'entries': [], 'left_out': [], 'note': None, 'sessions': []}
 
 
@@ -125,7 +127,11 @@ def score(read: Callable[[], tuple[Path, Path | None, dict]], execution: Any, di
           save: Callable[..., None]) -> None:
     """Score, in sessions of at most CHUNK rows, every number the scorer has not scored, recording each session's
     scores before the next starts. read() returns (workspace, store, measurement)."""
-    workspace, store, found = read()
+    try:
+        workspace, store, found = read()
+    except READ_ERRORS as error:
+        save(status='failed', error=f'The measurement could not be read ({type(error).__name__}).')
+        return
     refused = unscorable(found)
     if refused:
         save(status='failed', error=refused)
@@ -159,7 +165,13 @@ def score(read: Callable[[], tuple[Path, Path | None, dict]], execution: Any, di
                          if key in native})
         kept, left = sort(response, offered_rows)
         left_out += left
-        _, _, latest = read()
+        try:
+            _, _, latest = read()
+        except READ_ERRORS as error:
+            save(status='failed', entries=entries, left_out=left_out, scored=len(entries), sessions=sessions,
+                 error=f'The measurement could not be read ({type(error).__name__}); the scores recorded before it '
+                       'stand. Score again to continue.')
+            return
         if (latest.get('scored_edition') or {}).get('sha256') != edition or latest.get('scorer') != scorer:
             save(status='failed', entries=entries, left_out=left_out, scored=len(entries), sessions=sessions,
                  error='The measurement setup changed while the scorer worked; the scores recorded before it stand.')
@@ -167,14 +179,25 @@ def score(read: Callable[[], tuple[Path, Path | None, dict]], execution: Any, di
         rows = {r['id']: r for r in latest['rows']}
         fresh = [s for s in kept if s['row'] in rows and rows[s['row']].get('scorer_score') is None]
         left_out += [f"The scorer had already scored {s['row']} when this session finished." for s in kept if s not in fresh]
+        recorded: list[str] = []
         try:
             with review_history.batch(workspace, request_id='measurement-scoring-' + directory.name + f'-{start}',
                                       expected_last_entry=latest['last_entry'], store=store) as batch:
-                entries += [batch.record(decision(s, rows[s['row']], edition, scorer)) for s in fresh]
-        except review_history.ReviewConflict:
+                for s in fresh:
+                    try:
+                        with batch.together():
+                            recorded.append(batch.record(decision(s, rows[s['row']], edition, scorer)))
+                    except ValueError as error:
+                        left_out.append(f"The score of {s['row']} could not be recorded: {str(error)[:200]}")
+        except (review_history.ReviewConflict, *READ_ERRORS) as error:
+            reason = ('A newer edition was recorded while these scores were being saved'
+                      if isinstance(error, review_history.ReviewConflict)
+                      else f'These scores could not be saved ({type(error).__name__})')
             save(status='failed', entries=entries, left_out=left_out, scored=len(entries), sessions=sessions,
-                 error='A newer edition was recorded while these scores were being saved; the scores recorded before '
-                       'it stand. Score again to continue.')
+                 error=reason + '; the scores recorded before them stand. Score again to continue.')
             return
+        entries += recorded
         save(entries=entries, left_out=left_out, scored=len(entries), sessions=sessions)
-    save(status='complete', note=None if entries else 'Nothing was scored.')
+    remaining = len(open_rows) - len(entries)
+    save(status='complete', note=(f'{remaining} of the {len(open_rows)} numbers remain unscored; the reasons are '
+                                  'listed. Score again to continue.') if remaining else None)

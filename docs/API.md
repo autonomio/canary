@@ -541,6 +541,8 @@ row's passages as evidence and `proposed_by` naming the scorer: `name` is the mo
 `prompt_reference` `sha256:` and the prompt's SHA-256. A score the reply gives in the wrong shape, for a row not
 offered, twice, with role and scope `no_envelope_value` when the row has an envelope value or only one of them when it
 has none, or without a reason is listed in the receipt's `left_out`, and the session is asked once to correct them.
+Each score is recorded on its own, so one that cannot be recorded is listed in `left_out` and the rest are kept; a
+session that ends with numbers unscored says how many in its `note`.
 Starting a session while one runs for the run answers 409 `scoring_running`; a setup without a scorer, or a scorer
 whose prompt this service does not run, answers 409 `scoring_unavailable`. Only the named scorer's proposals count; a
 software proposal from any other model, version or prompt is listed in `unreadable_decisions`.
@@ -548,14 +550,17 @@ software proposal from any other model, version or prompt is listed in `unreadab
 `result.review` says which rows a person reviews. Once the scorer has scored every row, the rows it marks right, with
 value and role right, scope fine and nothing invented, are sampled with the setup's seed: a tenth, rounded up, and at
 least five, or all of them when there are fewer. A person reviews every row it marks wrong and every sampled row. When
-a person scores any sampled row wrong, every row the scorer marked right goes to review and `escalated` is true. A
+a person scores any row the scorer marked right wrong, sampled or not, every row it marked right goes to review,
+`escalated` is true and `found_wrong` names those rows. A row whose scorer score a person rejected without scoring it
+is listed in `rejected` and goes to review. The scorer's score of a row is its first proposal from the named scorer,
+so a later proposal cannot change the sample. A
 person's accepted or changed score replaces the scorer's. The review gives its `state`, `waiting_for_scorer`,
 `reviewing` or `complete`; how many rows the scorer scored, `scored_by_scorer`, and those it has not, `waiting`; the
-rows it marked wrong, `flagged`; how many it marked right; the rows `sampled` and those of them found wrong; how many
-rows are to review and how many a person reviewed; the rows still `unreviewed`; reviews beyond the plan; and the rows
+rows it marked wrong, `flagged`; how many it marked right; the rows `sampled`; those it marked right that a person
+found wrong, `found_wrong`; those whose score a person rejected, `rejected`; how many rows are to review and how many a person reviewed; the rows still `unreviewed`; reviews beyond the plan; and the rows
 whose score a person `changed`. The outcome stays `incomplete` until the review is complete. Each row carries the
 scorer's score in `scorer_score` with its entry, proposer and reason, why it is reviewed in `review` (`flagged`,
-`sampled`, `escalated` or null), whether a person `reviewed` it, and whether the person `changed` the scorer's score.
+`sampled`, `escalated`, `rejected` or null), whether a person `reviewed` it, and whether the person `changed` the scorer's score.
 
 `canary measurement KEY --setup FILE --seed N` records the setup from a file holding `claim_ids` and `verdicts`, with
 the edition read from the run; `--builder-model NAME` adds the scorer Canary offers, naming the model that wrote the

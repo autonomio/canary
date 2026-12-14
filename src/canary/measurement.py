@@ -124,9 +124,11 @@ def marks_wrong(score: Record) -> bool:
     return score['value'] == 'wrong' or score['role'] == 'wrong' or score['scope'] == 'strengthened' or score['invented']
 
 
-def review_plan(ids: list[str], proposed: dict[str, Record], decided: dict[str, Record], seed: int) -> Record:
-    """The rows a person reviews: every row the scorer marks wrong and a seeded tenth, at least five, of those it marks
-    right, drawn once it has scored every row; every row it marks right once a person finds any of those wrong."""
+def review_plan(ids: list[str], proposed: dict[str, Record], decided: dict[str, Record], seed: int,
+                rejected: frozenset[str] = frozenset()) -> Record:
+    """The rows a person reviews: every row the scorer marks wrong, every row whose score a person rejected without
+    scoring it, and a seeded tenth, at least five, of those it marks right, drawn once it has scored every row; every
+    row it marks right once a person finds any row it marks right wrong."""
     waiting = [i for i in ids if i not in proposed]
     flagged = sorted(i for i in ids if i in proposed and marks_wrong(proposed[i]))
     right = sorted(i for i in ids if i in proposed and not marks_wrong(proposed[i]))
@@ -134,15 +136,17 @@ def review_plan(ids: list[str], proposed: dict[str, Record], decided: dict[str, 
     if not waiting and right:
         size = min(len(right), max(REVIEW_MINIMUM, math.ceil(len(right) * SAMPLE)))
         sampled = sorted(random.Random(seed).sample(right, size))
-    found_wrong = sorted(i for i in sampled if i in decided and marks_wrong(decided[i]))
+    found_wrong = sorted(i for i in right if i in decided and marks_wrong(decided[i]))
     escalated = bool(found_wrong)
-    to_review = flagged + (right if escalated else sampled)
+    returned = sorted(i for i in ids if i in rejected and i not in decided)
+    to_review = list(dict.fromkeys(flagged + (right if escalated else sampled) + returned))
     unreviewed = [i for i in to_review if i not in decided]
     changed = sorted(i for i in ids if i in decided and i in proposed
                      and any(decided[i][k] != proposed[i][k] for k in SCORED))
     state = 'waiting_for_scorer' if waiting else 'reviewing' if unreviewed else 'complete'
     return {'state': state, 'rows': len(ids), 'scored_by_scorer': len(ids) - len(waiting), 'waiting': waiting,
-            'flagged': flagged, 'marked_right': len(right), 'sampled': sampled, 'sampled_wrong': found_wrong,
+            'flagged': flagged, 'marked_right': len(right), 'sampled': sampled, 'found_wrong': found_wrong,
+            'rejected': returned,
             'escalated': escalated, 'to_review': len(to_review), 'reviewed': len(to_review) - len(unreviewed),
             'unreviewed': unreviewed, 'reviewed_beyond_plan': sum(1 for i in decided if i in proposed and i not in to_review),
             'changed': changed}
@@ -504,7 +508,7 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
             own = [r for r in history if r['decision']['status'] == 'proposed'
                    and by_scorer(r['decision'].get('proposed_by'), scorer)]
             if own and scorer_problem is None:
-                proposals[subject.removeprefix('measurement:')] = own[-1]
+                proposals[subject.removeprefix('measurement:')] = own[0]
             for r in history:
                 proposer = r['decision'].get('proposed_by') or {}
                 if (r['decision']['status'] == 'proposed' and proposer.get('kind') == 'software'
@@ -530,11 +534,13 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
     review = None
     if scorer:
         decided = {i: scored[i] for i, row in held.items() if row['decision']['status'] != 'proposed'}
+        rejected = frozenset(i for i in proposals if i not in held)
         review = dict(review_plan(sorted(anchored), {i: r['decision']['measurement'] for i, r in proposals.items()},
-                                  decided, setup['seed']), scorer=scorer, problem=scorer_problem)
+                                  decided, setup['seed'], rejected), scorer=scorer, problem=scorer_problem)
         reviewing = {**{i: 'flagged' for i in review['flagged']}, **{i: 'sampled' for i in review['sampled']},
                      **({i: 'escalated' for i in anchored if i in proposals and i not in review['flagged']
-                         and i not in review['sampled']} if review['escalated'] else {})}
+                         and i not in review['sampled']} if review['escalated'] else {}),
+                     **{i: 'rejected' for i in review['rejected']}}
     for row in joined['rows']:
         row['sampled'] = row['id'] in drawn
         row['score'] = scored.get(row['id'])

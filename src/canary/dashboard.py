@@ -2020,7 +2020,15 @@ class Handler(BaseHTTPRequestHandler):
         if found_run is None:
             return
         row, workspace, store, finished = found_run
-        status, found = self._envelope_state(row, workspace, store, finished, True)
+        from . import contribution_editions
+        try:
+            status, found = self._envelope_state(row, workspace, store, finished, True)
+        except contribution_editions.EditionRefused:
+            self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
+            return
+        except (review_history.ReviewStorageError, OSError):
+            self._send(500, {'error': 'Could not read the recorded review history', 'code': 'review_storage_error'})
+            return
         refused = found.get('error') if status != 200 else measurement_scoring.unscorable(found)
         if refused:
             self._send(409, {'error': refused, 'code': 'scoring_unavailable'})

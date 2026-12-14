@@ -95,7 +95,7 @@ def test_one_sampled_row_found_wrong_sends_every_row_marked_right_to_a_person():
     clean = measurement.review_plan(ids, proposed, agreed, 3)
     assert clean['state'] == 'complete' and not clean['escalated'] and clean['changed'] == ['R000', 'R001']
     found = measurement.review_plan(ids, proposed, dict(agreed, **{sampled[0]: score(invented=True)}), 3)
-    assert found['escalated'] and found['sampled_wrong'] == [sampled[0]] and found['to_review'] == 60
+    assert found['escalated'] and found['found_wrong'] == [sampled[0]] and found['to_review'] == 60
     assert found['state'] == 'reviewing' and len(found['unreviewed']) == 60 - 2 - len(sampled)
 
 
@@ -211,6 +211,21 @@ def test_the_api_and_cli_name_the_scorer_run_it_and_record_its_scores_as_proposa
         return reply, {'model': model, 'reasoning_effort': effort}
     monkeypatch.setattr(coverage_runtime, 'scientific_session', session)
     monkeypatch.setattr(measurement_scoring, 'CHUNK', 2)
+    real_decision = measurement_scoring.decision
+    broken = started['rows'][0]['id']
+
+    def unrecordable(score, row, edition, scorer):
+        found = real_decision(score, row, edition, scorer)
+        return dict(found, evidence=[' ']) if row['id'] == broken else found
+    monkeypatch.setattr(measurement_scoring, 'decision', unrecordable)
+    first = client.post(route + '/measurement/scoring', json={}).json()
+    partial = wait(client, f"{route}/measurement/scoring/{first['id']}")
+    assert partial['status'] == 'complete' and partial['scored'] == len(started['rows']) - 1
+    assert partial['note'].startswith('1 of the 5 numbers remain unscored')
+    assert any(reason.startswith(f'The score of {broken} could not be recorded') for reason in partial['left_out'])
+    assert client.get(route + '/measurement').json()['result']['review']['waiting'] == [broken]
+    monkeypatch.setattr(measurement_scoring, 'decision', real_decision)
+    seen.clear()
     assert cli.main(['measurement', key, '--run-scorer', '--port', '8789']) == 0
     receipt = json.loads(capsys.readouterr().out)
     jsonschema.validate(receipt, tools['canary_measurement_scoring']['tool'].outputSchema)
@@ -218,8 +233,8 @@ def test_the_api_and_cli_name_the_scorer_run_it_and_record_its_scores_as_proposa
     done = wait(client, f"{route}/measurement/scoring/{receipt['id']}")
     rows = len(started['rows'])
     assert rows == 5
-    assert done['status'] == 'complete' and done['scored'] == rows and len(done['entries']) == rows
-    assert len(done['sessions']) == len(seen) == -(-rows // 2) and {s[:3] for s in seen} == {
+    assert done['status'] == 'complete' and done['scored'] == 1 and len(done['entries']) == 1 and done['note'] is None
+    assert len(done['sessions']) == len(seen) == 1 and {s[:3] for s in seen} == {
         ('gpt-6.3-astra', 'high', measurement_scoring.PROMPT)}
     assert all('values' not in json.dumps(r) for _, _, _, offered in seen for r in offered)
     scored = client.get(route + '/measurement').json()
@@ -227,7 +242,7 @@ def test_the_api_and_cli_name_the_scorer_run_it_and_record_its_scores_as_proposa
     assert all(r['scored_by'] == BY_SCORER and r['scorer_score'] for r in scored['rows'])
     review = scored['result']['review']
     assert review['scored_by_scorer'] == rows and review['state'] == 'reviewing'
-    assert len(review['flagged']) == len(seen) and scored['result']['scored_by']['models'] == ['gpt-6.3-astra']
+    assert len(review['flagged']) == 3 and scored['result']['scored_by']['models'] == ['gpt-6.3-astra']
     again = client.post(route + '/measurement/scoring', json={}).json()
     assert wait(client, f"{route}/measurement/scoring/{again['id']}")['note'] == 'The scorer has scored every number.'
     assert client.post(route + '/measurement/scoring', json={'rows': 1}).status_code == 400
@@ -276,3 +291,28 @@ assert.match(html,/Research model <code>gpt-6\.1-sol<\/code>/);
 assert.match(html,/<pre class="measure-prompt">Score numbers written in the claims/);
 assert.match(html,/id="ms-builder" name="builder"/);
 ''')
+
+
+def test_a_right_mark_found_wrong_outside_the_sample_or_under_a_new_seed_still_sends_every_right_row():
+    ids = [f'R{i:03d}' for i in range(60)]
+    proposed = {i: score() for i in ids}
+    outside = next(i for i in ids if i not in measurement.review_plan(ids, proposed, {}, 3)['sampled'])
+    for seed in (3, 4, 5):
+        found = measurement.review_plan(ids, proposed, {outside: score(value='wrong')}, seed)
+        assert found['escalated'] and found['found_wrong'] == [outside] and found['to_review'] == 60
+
+
+def test_a_rejected_scorer_score_goes_back_to_a_person_and_the_first_proposal_pins_the_sample(workspace):
+    envelopes = {'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}
+    scores = {i: anchored_score(i) for i in ROWS}
+    rejection = {'id': 'r1', 'replaces': 'p5', 'decision': dict(decision('measurement:C1/95/1', anchored_score('C1/95/1')),
+                                                               status='rejected')}
+    found = measurement.read(envelopes, workspace, history(scores, extra=[rejection]), research_model='gpt-6.1-sol')
+    review = found['result']['review']
+    assert review['rejected'] == ['C1/95/1'] and 'C1/95/1' in review['unreviewed']
+    assert {r['id']: r['review'] for r in found['rows']}['C1/95/1'] == 'rejected'
+    later = {'id': 'late', 'replaces': None, 'decision': proposal('measurement:C1/1.34/1',
+                                                                  anchored_score('C1/1.34/1', value='wrong'))}
+    pinned = measurement.read(envelopes, workspace, history(scores, extra=[later]), research_model='gpt-6.1-sol')
+    assert pinned['result']['review']['flagged'] == []
+    assert {r['id']: r['scorer_score']['entry_id'] for r in pinned['rows']}['C1/1.34/1'] == 'p1'
