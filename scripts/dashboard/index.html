@@ -1014,6 +1014,34 @@
       .measure-scored {
         font-weight: 600;
       }
+      .measure-review,
+      .measure-proposal,
+      .measure-scorer-setup {
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 10px 12px;
+        margin: 10px 0;
+      }
+      .measure-review h4 {
+        margin: 0 0 6px;
+      }
+      .measure-proposal {
+        background: var(--line);
+      }
+      .measure-proposal p {
+        margin: 4px 0;
+      }
+      .measure-scorer-setup legend {
+        color: var(--muted);
+        font-size: 11px;
+        padding: 0 4px;
+      }
+      .measure-prompt {
+        white-space: pre-wrap;
+        font-size: 11px;
+        max-height: 240px;
+        overflow: auto;
+      }
       .envelope-stale,
       .measure-accept {
         border: 1px dashed var(--border);
@@ -5522,6 +5550,48 @@
     const role=s.role==='no_envelope_value' ? '' : ` · role ${s.role}`, scope=s.scope==='no_envelope_value' ? '' : ` · scope ${s.scope}`;
     return `<p class="measure-scored">Scored: value ${esc(s.value)}${esc(role)}${esc(scope)}${s.invented ? ' · <strong>invented</strong>' : ''}</p>`;
   }
+  const MEASURE_REVIEW={flagged:'Marked wrong by the scorer · a person reviews it', sampled:'Marked right · sampled for a person to review',
+    escalated:'Marked right · reviewed because a sampled number turned out wrong'};
+  const MEASURE_REVIEW_STATE={waiting_for_scorer:'waiting for the scorer', reviewing:'a person is reviewing', complete:'review complete'};
+  function measureScoreWords(s) {
+    const role=s.role==='no_envelope_value' ? '' : `, role ${s.role}`, scope=s.scope==='no_envelope_value' ? '' : `, scope ${s.scope}`;
+    return `value ${esc(s.value)}${esc(role)}${esc(scope)}${s.invented ? ', <strong>invented</strong>' : ''}`;
+  }
+  function measureProposalHtml(r) {
+    const own=r.scorer_score;
+    if (!own) return r.review===undefined ? '' : '<p class="hint" data-qa="scorer-not-yet">The scorer has not scored this number yet.</p>';
+    const state=r.changed ? ' <span class="badge attention">Changed by a person</span>' : r.reviewed ? ' <span class="badge ready">Reviewed by a person</span>' : '';
+    const label=MEASURE_REVIEW[r.review] || 'Marked right · not sampled for review';
+    return `<div class="measure-proposal" data-qa="scorer-score"><p><span class="badge${r.review==='flagged' ? ' attention' : ''}">${esc(label)}</span>${state}</p>
+      <p>The scorer <code>${esc(own.proposed_by.name)}</code> scored ${measureScoreWords(own.measurement)}. <span class="hint">${esc(own.reason)}</span></p>
+      ${r.reviewed ? '' : `<button type="button" class="btn small" data-accept-scorer="${esc(r.id)}">Accept the scorer's score</button>`}</div>`;
+  }
+  function measureReviewHtml(m) {
+    const v=m.result.review, s=m.scorer;
+    if (!s || !v) return '';
+    const pending=(m.scoring || []).find(x=>x.status==='pending'), seen=S.scoringReceipt?.[S.selected];
+    const right=v.escalated ? `<strong>every one goes to a person</strong>: ${esc(v.sampled_wrong.length)} of the ${esc(v.sampled.length)} sampled turned out wrong`
+      : v.sampled.length ? `${esc(v.sampled.length)} drawn with seed ${esc(m.seed)} for a person to review` : 'a tenth, at least five, is drawn once the scorer has scored every number';
+    const action=pending ? `<p class="hint" role="status" data-qa="scoring-running">The scorer is scoring ${esc(pending.rows)} numbers; ${esc(pending.scored)} recorded so far.</p>`
+      : v.waiting.length && !v.problem ? `<p><button type="button" class="btn primary small" data-run-scorer>Have the scorer score ${esc(v.waiting.length)} number${v.waiting.length===1 ? '' : 's'}</button></p>` : '';
+    const failed=seen && seen.status!=='pending' && seen.status!=='complete' ? `<p class="hint" role="alert">The last scoring session ${esc(seen.status)}: ${esc(seen.error || '')}</p>` : '';
+    return `<section class="measure-review" data-qa="measure-review"><h4>Scorer and review · ${esc(MEASURE_REVIEW_STATE[v.state])}</h4>
+      <dl class="measure-result"><dt>Scorer</dt><dd><code>${esc(s.model)}</code> version <code>${esc(s.version)}</code>, effort ${esc(s.reasoning_effort)} · prompt <code title="${esc(s.prompt_sha256)}">${esc(s.prompt_sha256.slice(0,12))}</code> · neither the research model <code>${esc(s.research_model)}</code> nor the builder's <code>${esc(s.builder_model)}</code></dd>
+      <dt>Scored by the scorer</dt><dd>${esc(v.scored_by_scorer)} of ${esc(v.rows)} numbers, each without the Values verdict</dd>
+      <dt>Marked wrong</dt><dd>${esc(v.flagged.length)}, each reviewed by a person</dd>
+      <dt>Marked right</dt><dd>${esc(v.marked_right)} · ${right}</dd>
+      <dt>Reviewed by a person</dt><dd>${esc(v.reviewed)} of the ${esc(v.to_review)} to review${v.reviewed_beyond_plan ? ` · ${esc(v.reviewed_beyond_plan)} more beyond them` : ''}</dd>
+      <dt>Changed by the person</dt><dd>${esc(v.changed.length)} of ${esc(v.reviewed + v.reviewed_beyond_plan)} reviewed${v.changed.length ? `: ${v.changed.map(i=>`<code>${esc(i)}</code>`).join(' ')}` : ''}</dd></dl>
+      ${v.problem ? `<p class="study-callout" role="alert">${esc(v.problem)}</p>` : ''}${action}${failed}</section>`;
+  }
+  function measureScorerSetupHtml(m) {
+    const o=m.offered_scorer;
+    if (!o) return '';
+    return `<fieldset class="measure-scorer-setup"><legend>Scorer</legend><label><input type="checkbox" name="name-scorer" checked> Have <code>${esc(o.model)}</code> (effort ${esc(o.reasoning_effort)}) score every number without the Values verdict; a person reviews every number it marks wrong and a seeded tenth, at least five, of the rest</label>
+      <p class="hint">Research model ${o.research_model ? `<code>${esc(o.research_model)}</code>` : 'not recorded, so no scorer can be named'} · prompt <code title="${esc(o.prompt_sha256)}">${esc(o.prompt_sha256.slice(0,12))}</code></p>
+      <details><summary>The scorer's prompt</summary><pre class="measure-prompt">${esc(o.prompt)}</pre></details>
+      <div class="field"><label for="ms-builder">Model that wrote the envelope builder</label><input id="ms-builder" name="builder" placeholder="The scorer must be another model"></div></fieldset>`;
+  }
   function measureScorer(who) {
     if (!who) return '';
     return who.kind==='software' ? `<p class="hint measure-scorer">Scored by software: <code>${esc(who.name)}</code>, a proposal no person has decided</p>` : `<p class="hint measure-scorer">Scored by ${esc(who.name)}${who.role ? `, ${esc(who.role)}` : ''}</p>`;
@@ -5555,16 +5625,16 @@
       <fieldset class="measure-choice"><legend>Source</legend><label><input type="checkbox" name="invented"${s?.invented ? ' checked' : ''}> Not in the source at all</label></fieldset></div>
       <div class="discussion-person"><div class="field"><label for="mp-name-${esc(r.id)}">Your name</label><input id="mp-name-${esc(r.id)}" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="mp-role-${esc(r.id)}">Your role</label><input id="mp-role-${esc(r.id)}" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
       <p class="hint measure-status" role="status"></p><button type="submit" class="btn primary small">${s ? 'Change score' : 'Save score'}</button></form>`;
-    return `<article class="measure-row${s ? ' scored' : ''}" data-measure-row="${esc(r.id)}"><header><code>${esc(r.claim_id)}</code> · number <strong>${esc(r.number.text)}</strong>${r.number.occurrence>1 ? ` (occurrence ${esc(r.number.occurrence)})` : ''} <span class="badge${r.disagree ? ' attention' : ''}">${r.disagree ? 'Envelope and Values disagree' : 'Agreeing, sampled'}</span> ${measureVerdict(r.values)}</header>
+    return `<article class="measure-row${s ? ' scored' : ''}" data-measure-row="${esc(r.id)}"><header><code>${esc(r.claim_id)}</code> · number <strong>${esc(r.number.text)}</strong>${r.number.occurrence>1 ? ` (occurrence ${esc(r.number.occurrence)})` : ''} ${r.review===undefined ? `<span class="badge${r.disagree ? ' attention' : ''}">${r.disagree ? 'Envelope and Values disagree' : 'Agreeing, sampled'}</span> ` : ''}${measureVerdict(r.values)}</header>
       <p class="measure-statement">${measureStatement(r)}</p><p><span class="hint">Envelope:</span> ${measureRole(r.anchor)}</p>${scope}
       ${passages.length ? `<ul class="measure-passages">${shown}</ul>${rest ? `<details><summary>${passages.length-2} more passages</summary><ul class="measure-passages">${rest}</ul></details>` : ''}` : '<p class="hint">No source passage was recorded for this claim.</p>'}
-      ${measureScoreText(s)}${measureScorer(r.scored_by)}${form}</article>`;
+      ${measureProposalHtml(r)}${measureScoreText(s)}${measureScorer(r.scored_by)}${form}</article>`;
   }
   function measureSetupHtml(m) {
     const person=discussionPerson(), x=m.edition || {}, latest=m.built?.latest_edition;
     if (latest!=null && x.number!=null && latest>x.number) return `<p class="hint" data-qa="measure-rebuild-first">The run is at edition ${esc(latest)}, but its envelopes are stored with edition ${esc(x.number)}. Rebuild the envelopes before recording a setup.</p>`;
     return `<form class="measure-setup"${m.setup_entry ? ` data-replaces="${esc(m.setup_entry)}"` : ''}><div class="field"><label for="ms-file">Values verdicts (JSON)</label><input id="ms-file" name="file" type="file" accept="application/json,.json" required></div><div class="field"><label for="ms-seed">Seed</label><input id="ms-seed" name="seed" type="number" min="0" step="1" required></div>
-        <div class="discussion-person"><div class="field"><label for="ms-name">Your name</label><input id="ms-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="ms-role">Your role</label><input id="ms-role" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
+        ${measureScorerSetupHtml(m)}<div class="discussion-person"><div class="field"><label for="ms-name">Your name</label><input id="ms-name" name="name" autocomplete="name" value="${esc(person.name)}"></div><div class="field"><label for="ms-role">Your role</label><input id="ms-role" name="role" placeholder="scorer" value="${esc(person.role)}"></div></div>
         <p class="hint measure-status" role="status"></p><button type="submit" class="btn primary small">Record setup</button></form>`;
   }
   function measurementHtml() {
@@ -5577,7 +5647,9 @@
 ${measureSetupHtml(m)}</details>`;
     }
     const r=m.result, rows=m.rows || [], sampled=rows.filter(x=>x.sampled), done=sampled.filter(x=>x.score).length;
-    const filter=S.measureFilter || 'open', pick=filter==='open' ? sampled.filter(x=>!x.score) : filter==='scored' ? sampled.filter(x=>x.score) : rows;
+    const v=m.scorer ? r.review : null, open=v ? rows.filter(x=>v.unreviewed.includes(x.id)) : sampled.filter(x=>!x.score);
+    const closed=v ? rows.filter(x=>x.reviewed) : sampled.filter(x=>x.score);
+    const filter=S.measureFilter || 'open', pick=filter==='open' ? open : filter==='scored' ? closed : rows;
     const checks=Object.entries(r.checks).map(([k,ok])=>`<li class="${ok ? 'ok' : 'failed'}">${ok ? '✓' : '✗'} ${esc(MEASURE_CHECKS[k] || k)}</li>`).join('');
     const listed=(ids,label)=>ids.length ? `<dt>${esc(label)}</dt><dd>${ids.map(i=>`<code>${esc(i)}</code>`).join(' ')}</dd>` : '';
     const unmatched=(m.unmatched_verdicts || []).map(v=>`<li><code>${esc(v.claim_id)}</code> · ${esc(v.number)} (occurrence ${esc(v.occurrence)}): ${esc(v.reason)}</li>`).join('');
@@ -5586,18 +5658,18 @@ ${measureSetupHtml(m)}</details>`;
       .concat((m.unreadable_passages || []).map(u=>`<li>Passage file <code>${esc(u.file)}</code>, line ${esc(u.line)}</li>`)).join('');
     const conflicts=(m.standing_conflicts || []).length ? `<div class="study-callout" role="alert" data-qa="measure-conflicts"><p>Decisions that stand side by side; the latest counts until one replaces the others</p><ul>${m.standing_conflicts.map(c=>`<li>${esc(c.subject_id)}: ${c.entry_ids.map(i=>`<code>${esc(i.slice(0,12))}</code>`).join(', ')}</li>`).join('')}</ul></div>` : '';
     const tab=(k,label,n)=>`<button type="button" class="btn small" data-measure-filter="${k}" aria-pressed="${filter===k}">${esc(label)} (${n})</button>`;
-    const x=m.scored_edition;
-    return `<details class="coverage" data-detail="measurement" open><summary>Measurement · <span class="badge${r.outcome==='pass' ? ' ready' : r.outcome==='fail' ? ' attention' : ''}">${esc(MEASURE_OUTCOMES[r.outcome] || r.outcome)}</span>${r.scored_by && r.scored_by.software ? ` · <span class="badge attention" data-qa="scored-by-software">${r.scored_by.by==='software' ? 'Scored by software' : 'Partly scored by software'}</span>` : ''} · ${done} of ${sampled.length} sampled numbers scored</summary>
+    const x=m.scored_edition, progress=v ? `${v.reviewed} of ${v.to_review} numbers to review reviewed · ${v.scored_by_scorer} of ${v.rows} scored by the scorer` : `${done} of ${sampled.length} sampled numbers scored`;
+    return `<details class="coverage" data-detail="measurement" open><summary>Measurement · <span class="badge${r.outcome==='pass' ? ' ready' : r.outcome==='fail' ? ' attention' : ''}">${esc(MEASURE_OUTCOMES[r.outcome] || r.outcome)}</span>${r.scored_by && r.scored_by.software ? ` · <span class="badge attention" data-qa="scored-by-software">${r.scored_by.by==='software' ? 'Scored by software' : 'Partly scored by software'}</span>` : ''} · ${esc(progress)}</summary>
       <dl class="measure-result"><dt>Edition scored</dt><dd>edition ${esc(x.number)} · <code>${esc(x.sha256.slice(0,12))}</code>${r.outcome==='edition_changed' ? ` · the run is now at edition ${esc(m.built?.latest_edition ?? m.edition.number)}; record a new setup to measure it` : ''}</dd>
       <dt>Numbers</dt><dd>${esc(r.numbers)} in the claims · ${esc(r.anchored)} anchored by envelopes · ${esc(r.values_covered)} covered by Values</dd>
       <dt>Envelope errors</dt><dd>${esc(measureCount(r.envelope_errors.count))} estimated (${esc(r.envelope_errors.percent)}% of the numbers)</dd><dt>Values errors</dt><dd>${esc(measureCount(r.values_errors.count))} estimated (${esc(r.values_errors.percent)}%)</dd><dt>Margin</dt><dd>${esc(measureCount(r.margin))} numbers (1% of ${esc(r.numbers)})</dd>
-      <dt>Sample</dt><dd>every disagreement and a tenth of the agreeing numbers, each counting ${esc(measureCount(r.agreeing_weight))} · seed ${esc(m.seed)}</dd>${measureScoredBy(r.scored_by)}
+      <dt>Sample</dt><dd>${v ? 'every number, scored by the scorer; a person reviews the numbers the review below names' : `every disagreement and a tenth of the agreeing numbers, each counting ${esc(measureCount(r.agreeing_weight))} · seed ${esc(m.seed)}`}</dd>${measureScoredBy(r.scored_by)}
       ${listed(r.confirmed_envelope_errors,'Envelope errors to fix')}${listed(r.invented,'Invented')}${listed(r.strengthened,'Scope strengthened')}</dl>
-      <ul class="measure-checks">${checks}</ul>${measureProposedHtml(m)}${r.outcome==='edition_changed' ? `<h4 class="measure-new-setup">Record a new setup</h4>${measureSetupHtml(m)}` : ''}${conflicts}
+      <ul class="measure-checks">${checks}</ul>${measureReviewHtml(m)}${measureProposedHtml(m)}${r.outcome==='edition_changed' ? `<h4 class="measure-new-setup">Record a new setup</h4>${measureSetupHtml(m)}` : ''}${conflicts}
       ${unmatched ? `<details><summary>${(m.unmatched_verdicts || []).length} Values verdicts name no number</summary><ul>${unmatched}</ul></details>` : ''}${sharing ? `<details><summary>Claims sharing an ID, not scored</summary><ul>${sharing}</ul></details>` : ''}${unreadable ? `<div class="study-callout" role="alert" data-qa="measure-unreadable"><p>Records that could not be read</p><ul>${unreadable}</ul></div>` : ''}
       <p><a class="text-action" href="/api/runs/${encodeURIComponent(S.selected)}/measurement" download="measurement.json">Download the measurement</a></p>
-      <div class="measure-tabs" role="group" aria-label="Show">${tab('open','To score',sampled.length-done)}${tab('scored','Scored',done)}${tab('all','All numbers',rows.length)}</div>
-      <div class="measure-rows">${pick.length ? pick.map(row=>measureRowHtml(row,x.sha256)).join('') : `<p class="hint">${filter==='open' ? 'Every sampled number is scored.' : 'Nothing here yet.'}</p>`}</div></details>`;
+      <div class="measure-tabs" role="group" aria-label="Show">${tab('open',v ? 'To review' : 'To score',open.length)}${tab('scored',v ? 'Reviewed' : 'Scored',closed.length)}${tab('all','All numbers',rows.length)}</div>
+      <div class="measure-rows">${pick.length ? pick.map(row=>measureRowHtml(row,x.sha256)).join('') : `<p class="hint">${filter==='open' ? (v ? (v.state==='waiting_for_scorer' ? 'Nothing to review until the scorer has scored every number.' : 'Every number to review is reviewed.') : 'Every sampled number is scored.') : 'Nothing here yet.'}</p>`}</div></details>`;
   }
   async function measurePost(key, decision, replaces) {
     const root=`/api/runs/${encodeURIComponent(key)}/review-decisions`;
@@ -5635,7 +5707,60 @@ ${measureSetupHtml(m)}</details>`;
     renderDetail();
     restoreMeasureDrafts(drafts);
   }
+  async function watchScoring(key, receipt) {
+    S.scoringReceipt={...(S.scoringReceipt || {}), [key]:receipt};
+    while (S.scoringReceipt[key]?.status==='pending') {
+      await new Promise(resolve=>setTimeout(resolve, 3000));
+      try { S.scoringReceipt[key]=await api(`/api/runs/${encodeURIComponent(key)}/measurement/scoring/${receipt.id}`); }
+      catch (error) { toast(error.message); break; }
+      await measureReload(key, null);
+    }
+    const done=S.scoringReceipt[key];
+    if (done?.status==='complete') toast(`The scorer recorded ${done.scored} score${done.scored===1 ? '' : 's'}.`);
+    else if (done) toast(`Scoring ${done.status}: ${done.error || ''}`);
+    await measureReload(key, null);
+  }
   function setUpMeasurement() {
+    document.addEventListener('click', async event => {
+      const button=event.target.closest('[data-run-scorer]');
+      if (!button) return;
+      const key=S.selected;
+      button.disabled=true;
+      button.textContent='Starting the scorer…';
+      try {
+        const receipt=await api(`/api/runs/${encodeURIComponent(key)}/measurement/scoring`, jsonPost({}));
+        await measureReload(key, null);
+        watchScoring(key, receipt);
+      } catch (error) {
+        toast(error.message);
+        button.disabled=false;
+        button.textContent='Have the scorer score the numbers';
+      }
+    });
+    document.addEventListener('click', async event => {
+      const button=event.target.closest('[data-accept-scorer]');
+      if (!button) return;
+      const key=S.selected, row=(S.measurement[key].rows || []).find(r=>r.id===button.dataset.acceptScorer);
+      const form=button.closest('.measure-row')?.querySelector('form.measure-form'), status=form?.querySelector('.measure-status');
+      if (!row?.scorer_score || !form) return;
+      const person=measurePerson(form, status);
+      if (!person) return;
+      const own=row.scorer_score, s=own.measurement;
+      const decision={subject:'measurement:'+row.id, subject_id:'measurement:'+row.id,
+        judgement:`value ${s.value}, role ${s.role}, scope ${s.scope}${s.invented ? ', invented' : ''}`, status:'accepted', reason:own.reason,
+        evidence:(row.passages || []).map(p=>p.id).concat(row.passages?.length ? [] : ['The source papers']),
+        proposed_by:own.proposed_by, decided_by:person, checked_by:null, measurement:{...s}};
+      button.disabled=true;
+      status.textContent='Saving…';
+      try {
+        await measurePost(key, decision, row.score_entry);
+        toast("Scorer's score accepted.");
+        await measureReload(key, row.id);
+      } catch (error) {
+        status.textContent=error.message;
+        button.disabled=false;
+      }
+    });
     document.addEventListener('click', event => {
       const button=event.target.closest('[data-measure-filter]');
       if (!button) return;
@@ -5684,6 +5809,15 @@ ${measureSetupHtml(m)}</details>`;
         decision={subject:'measurement:setup', subject_id:'measurement:setup', judgement:`Measure edition ${m.edition.number} with seed ${form.elements.seed.value}`,
           status:'accepted', reason:`Values verdicts from ${file.name}`, evidence:[file.name], proposed_by:null, decided_by:person, checked_by:null,
           measurement:{edition_number:m.edition.number, edition_sha256:m.edition.sha256, seed:Number(form.elements.seed.value), claim_ids:values.claim_ids, verdicts:values.verdicts}};
+        const o=m.offered_scorer;
+        if (o && form.elements['name-scorer']?.checked) {
+          const builder=form.elements.builder.value.trim();
+          if (!o.research_model) { status.textContent='The run records no research model, so no scorer can be named.'; return; }
+          if (!builder) { status.textContent='Name the model that wrote the envelope builder; the scorer must be another model.'; form.elements.builder.focus(); return; }
+          if ([o.research_model, builder].some(name=>name.trim().toLowerCase()===o.model.toLowerCase())) { status.textContent=`${o.model} is the research model or wrote the envelope builder, so it cannot score.`; return; }
+          decision.measurement.scorer={model:o.model, version:o.version, reasoning_effort:o.reasoning_effort, prompt_sha256:o.prompt_sha256, research_model:o.research_model, builder_model:builder};
+          decision.judgement+=` scored by ${o.model}`;
+        }
       } else {
         const pick=name=>form.querySelector(`[name="score-${name}"]`) ? (form.querySelector(`[name="score-${name}"]:checked`)?.value ?? null) : 'no_envelope_value';
         const value=pick('value'), role=pick('role'), scope=pick('scope');
