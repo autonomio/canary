@@ -974,3 +974,44 @@ def test_claim_quantities_that_are_not_a_list_are_listed_and_the_text_reader_use
     assert {'kind': 'asserted_time_point_malformed', 'fields': ['time_point']} in row['issues']
     assert [q['decimal'] if 'decimal' in q else q['value']['decimal'] for q in
             row['envelope']['scope']['asserted']['quantities']] == ['900']
+
+
+def test_rates_totals_converted_units_and_repeated_words_raise_no_false_issue():
+    quiet = ('text_disagrees_with_field', 'asserted_quantity_not_observed', 'scope_strengthened', 'time_point_not_in_result',
+             'quantity_not_in_result', 'asserted_quantity_malformed')
+    rate = claimed('Inulin 900 mg/day raised eradication.',
+                   [asked('dose', '900 mg/day', 'mg/day', value='900', subject='inulin')],
+                   quantities_observed=[quantity('dose', 'mg/day', '900', subject='inulin')])
+    assert not [i for i in rate['issues'] if i['kind'] in quiet]
+    fallback = claimed('Inulin 900 mg/day raised eradication.', None,
+                       quantities_observed=[quantity('dose', 'mg/day', '900', subject='inulin')])
+    [dose] = fallback['envelope']['scope']['asserted']['quantities']
+    assert dose['unit'] == 'mg/day' and not [i for i in fallback['issues'] if i['kind'] in quiet]
+    totals = claimed('In 69 children, eradication was 27/35 versus 20/34.',
+                     [asked('sample_size', 'In 69 children', 'children', value='69')])
+    assert not [i for i in totals['issues'] if i['kind'] in quiet]
+    converted = claimed('Inulin 0.9 g for 3 months raised eradication at 1 year.',
+                        [asked('dose', '0.9 g', 'g', value='0.9'), asked('duration', 'for 3 months', 'months', value='3')],
+                        {'value': '1', 'unit': 'year', 'from': 'not_reported', 'from_other': None, 'words': 'at 1 year'},
+                        quantities_observed=[quantity('dose', 'mg', '900'), quantity('duration', 'months', '3')],
+                        timing={'value': bound('12'), 'unit': 'month', 'from': 'randomization', 'from_other': None})
+    assert not [i for i in converted['issues'] if i['kind'] in quiet]
+    twice = 'Inulin 900 mg or 900 mg maltodextrin raised eradication.'
+    repeated = claimed(twice, [asked('dose', '900 mg', 'mg', value='900', subject='inulin'),
+                               asked('dose', '900 mg', 'mg', value='900', subject='maltodextrin')],
+                       quantities_observed=[quantity('dose', 'mg', '900', subject='inulin'),
+                                            quantity('dose', 'mg', '900', subject='maltodextrin')])
+    spans = [q['value']['span']['start'] for q in repeated['envelope']['scope']['asserted']['quantities']]
+    assert spans == [twice.index('900'), twice.rindex('900')]
+
+
+def test_pooled_sizes_count_across_results():
+    rows = [result(quantities=[quantity('sample_size', 'participants', '120')]),
+            dict(result(quantities=[quantity('sample_size', 'participants', '120')]), id='R2')]
+    assert {'kind': 'sample_size', 'value': {'decimal': '240'}, 'unit': 'participants'} in envelope_text.sample_totals(rows)
+
+
+def test_a_person_who_leaves_quantities_out_agrees_with_one_who_records_the_models():
+    model = {'asserted_scope': {'quantities': [asked('dose', '900 mg', 'mg', value='900')], 'time_point': None}}
+    disputed = {'asserted_scope': [('e1', {'population': 'x'}), ('e2', {'quantities': model['asserted_scope']['quantities']})]}
+    assert envelopes.asserted_numbers(model, {}, disputed)['quantities'] == model['asserted_scope']['quantities']

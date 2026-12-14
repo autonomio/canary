@@ -287,7 +287,7 @@ def test_dropped_numbers_are_listed_with_their_reason_and_anchors_are_counted_by
         {'role': 'intervention', 'events': {'decimal': '18', 'span': {'start': 17, 'end': 19, 'text': '18'}}}]}},
         'scope': {'asserted': {'quantities': [{'kind': 'duration', 'unit': 'weeks', 'value': {
             'decimal': '6', 'span': {'start': 44, 'end': 45, 'text': '6'}}}]}}}
-    origins = {'/assertion/value/groups/0/events': 'text_checked', '/scope/asserted/quantities/0/value': 'result_field'}
+    origins = {'/assertion/value/groups/0/events': 'text_checked', '/scope/asserted/quantities/0/value': 'claim_field'}
     joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': envelope, 'origins': origins}]},
                               tmp_path, None)
     assert joined['dropped'] == [{'id': 'C1/2024/1', 'claim_id': 'C1', 'number': measurement.numbers(statement)[0],
@@ -296,7 +296,7 @@ def test_dropped_numbers_are_listed_with_their_reason_and_anchors_are_counted_by
     assert anchors['C1/18/1']['origin'] == 'text_checked' and anchors['C1/6/1']['path'] == '/scope/asserted/quantities/0/value'
     setup = {'edition_sha256': 'a' * 64}
     found = measurement.result(joined['rows'], {}, measurement.sample(joined['rows'], 1), setup, {'sha256': 'a' * 64})
-    assert found['anchored'] == 2 and found['anchored_by_origin'] == {'result_field': 1, 'claim_field': 0, 'text_checked': 1}
+    assert found['anchored'] == 2 and found['anchored_by_origin'] == {'result_field': 0, 'claim_field': 1, 'text_checked': 1}
 
 
 def test_a_setup_proposed_by_software_waits_for_a_person_to_accept_it(workspace):

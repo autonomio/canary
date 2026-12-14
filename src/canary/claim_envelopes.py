@@ -182,7 +182,8 @@ def observed_scope(results: list[Record], studies: dict[str, Record], values: Va
 
 def asserted_numbers(claim: Record, person: Record, disputed: Record) -> Record:
     """The quantities and time point a claim records it asserts: a person's where every standing decision on the
-    claim gives the same, else the research model's; a field people record differently is left unrecorded."""
+    claim gives the same, a decision that leaves one out counting as the research model's; a field people record
+    differently is left unrecorded."""
     from .coverage_protocol import ASSERTED_NUMBERS
     model = claim.get('asserted_scope') if isinstance(claim.get('asserted_scope'), dict) else {}
     found = {name: model.get(name) for name in ASSERTED_NUMBERS}
@@ -190,11 +191,12 @@ def asserted_numbers(claim: Record, person: Record, disputed: Record) -> Record:
     if not scopes and isinstance(person.get('asserted_scope'), dict):
         scopes = [person['asserted_scope']]
     for name in ASSERTED_NUMBERS:
-        given = [json.dumps(s.get(name), sort_keys=True) for s in scopes if isinstance(s, dict) and name in s]
-        if given and len(set(given)) == 1 and len(given) == len(scopes):
-            found[name] = json.loads(given[0])
-        elif given:
+        given = [json.dumps(s.get(name) if name in s else found[name], sort_keys=True) for s in scopes
+                 if isinstance(s, dict)]
+        if given and len(set(given)) > 1:
             found[name] = None
+        elif given:
+            found[name] = json.loads(given[0])
     return found
 
 
@@ -1094,7 +1096,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         times = envelope_text.time_points(own) | envelope_text.claimed_time_point(text, numbers.get('time_point'), own, issues)
         claimed = []
         if isinstance(numbers.get('quantities'), list):
-            stated_quantities = envelope_text.claimed_quantities(text, numbers['quantities'], observed_quantities, issues)
+            stated_quantities = envelope_text.claimed_quantities(text, numbers['quantities'], observed_quantities, issues,
+                                                                 envelope_text.sample_totals(own))
             envelope_text.unrecorded_quantities(text, stated_quantities, times, issues)
             claimed = [f'/scope/asserted/quantities/{i}' for i in range(len(stated_quantities))]
         else:

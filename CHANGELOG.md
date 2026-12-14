@@ -23,6 +23,7 @@
 - Send a claim's recorded quantities first in the asserted scope, with origin `claim_field`; read the statement's text only for a claim that records none, and list a quantity the text gives that no recorded one holds.
 - List a recorded asserted quantity that reaches beyond what the linked results observed, such as a wider age range or a longer duration, as `scope_strengthened`, one no result observes as `asserted_quantity_not_observed`, and a time point no linked result records as `time_point_not_in_result`.
 - Count anchors from claim fields in the measurement's `anchored_by_origin`.
+- Compare quantities in the unit each is counted in: days and weeks in days, months and years in months, a mass in mg with any rate kept, as in 900 mg/day, and people in participants; a claim's sample size is also held by its result's group totals or the results' sizes added.
 - Make a change to a group's role, the outcome kind, the typed time point's unit or start, or a quantity's unit, subject, statistic or population a new study table edition, so corrections to them reach the change history.
 - Declare each envelope number's `origins` in `ClaimEnvelopes`. List a recorded number longer than 1.4 allows, a malformed quantity row and a malformed typed time point instead of losing the envelope or sending part of it.
 
