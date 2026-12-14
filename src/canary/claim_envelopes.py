@@ -442,24 +442,29 @@ def _analysis_population(entry: Record) -> str | Record:
 
 
 def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dict[str, Record], dict[str, set[str]]]:
-    """Match the protocol's spelling and use a time only if every recorded follow-up agrees. A result's time point is
-    its typed time point when it records one, as its envelope outcome takes it, else its words."""
+    """Match the protocol's spelling and use a time only if every recorded follow-up agrees: the protocol's and the
+    results' time points in words, and the typed time points the results record. When every result for the outcome
+    records one typed time point, the shared outcome takes it, as each claim's outcome does; otherwise its words."""
     defined = {key: o for o in _rows(protocol) if (key := _outcome_key(o))}
     names: dict[str, str] = {}
-    times: dict[str, dict[str, Any]] = {}
+    times: dict[str, set[str]] = {}
+    typed: dict[str, dict[str, Any]] = {}
+    untyped: set[str] = set()
     incomplete: set[str] = set()
     by_study: dict[str, set[str]] = {}
 
-    def remember(name: str | None, time: Any, study: str | None = None) -> None:
-        if name:
-            key = study_table._outcome_name(name)
-            names.setdefault(key, name)
-            if isinstance(study, str):
-                by_study.setdefault(study, set()).add(key)
-            if time:
-                times.setdefault(key, {})[json.dumps(time, sort_keys=True)] = time
-            elif study is not None:
-                incomplete.add(key)
+    def remember(name: str | None, time: str | None, study: str | None = None, point: Any = None) -> str | None:
+        if not name:
+            return None
+        key = study_table._outcome_name(name)
+        names.setdefault(key, name)
+        if isinstance(study, str):
+            by_study.setdefault(study, set()).add(key)
+        if time:
+            times.setdefault(key, set()).add(time)
+        elif study is not None and point is None:
+            incomplete.add(key)
+        return key
 
     for planned in _rows(protocol):
         remember(_text(planned.get('name')), _text(planned.get('time_point')))
@@ -470,15 +475,20 @@ def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dic
         planned = defined.get(key, {}) if (key := _outcome_key(link)) else {}
         recorded = result.get('outcome_result')
         point = recorded.get('time_point') if isinstance(recorded, dict) else None
-        typed = typed_time_point(recorded.get('timing'), Values(False), None, result.get('id')) \
+        found = typed_time_point(recorded.get('timing'), Values(False), None, result.get('id')) \
             if isinstance(recorded, dict) else None
-        remember(_text(planned.get('name')) or _text(link.get('name')),
-                 typed or (_text(point.get('value')) if isinstance(point, dict) else None), result.get('study_id'))
+        label = remember(_text(planned.get('name')) or _text(link.get('name')),
+                         _text(point.get('value')) if isinstance(point, dict) else None, result.get('study_id'), found)
+        if label is not None and found is not None:
+            typed.setdefault(label, {})[json.dumps(found, sort_keys=True)] = found
+        elif label is not None:
+            untyped.add(label)
     outcomes: dict[str, Record] = {}
     for label, name in names.items():
-        points = list(times.get(label, {}).values())
-        agreed = label not in incomplete and len(points) == 1
-        outcomes[label] = {'name': name, 'time_point': points[0] if agreed else
+        words, points = times.get(label, set()), list(typed.get(label, {}).values())
+        agreed = label not in incomplete and len(words) <= 1 and len(points) <= 1 and bool(words or points)
+        time = points[0] if points and label not in untyped else next(iter(words), None)
+        outcomes[label] = {'name': name, 'time_point': time if agreed and time is not None else
                            unstated('unknown', 'No single time point for the shared outcome.')}
     return outcomes, by_study
 

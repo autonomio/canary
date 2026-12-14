@@ -388,8 +388,13 @@ def group_comparison(statement: str, result: Record, study: Record | None,
                     group['events'] = _number(statement, written[0].start(1), written[0].end(1))
                     group['total'] = _number(statement, written[0].start(2), written[0].end(2))
                 else:
+                    others = {'events': (1, 2, size), 'total': (2, 1, events)}
                     for name, found in (('events', _stated(statement, events)), ('total', _stated(statement, size))):
-                        if found is not None:
+                        span = (found or {}).get('span')
+                        mine, partner, recorded_partner = others[name]
+                        if found is not None and not (span and recorded_partner is not None and any(
+                                m.start(mine) == span['start'] and not _same(m.group(partner), recorded_partner)
+                                for m in PAIR.finditer(statement))):
                             group[name] = found
             elif len(pair) == 1:
                 group['events'] = _number(statement, pair[0].start(1), pair[0].end(1))

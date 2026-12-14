@@ -710,3 +710,13 @@ def test_a_dose_recorded_with_a_power_of_ten_is_sent_and_anchors_the_statement()
     [asserted] = found['envelope']['scope']['asserted']['quantities']
     assert asserted['value']['decimal'] == '5000000000' and asserted['value']['span']['text'] == '5 × 10^9'
     assert found['origins']['/scope/asserted/quantities/0/value'] == 'result_field'
+
+
+def test_a_groups_number_is_not_anchored_inside_another_groups_written_pair():
+    rows = recorded_groups(('G1', 'intervention', '57.1', '20', '35'), ('G2', 'comparator', '79.4', '27', '34'))
+    found = from_fields('Eradication was 27/35 with the synbiotic versus 20/34 with control.', rows=rows)
+    assert found['envelope']['assertion']['value'].get('type') != 'group_comparison'
+    assert {(i['group_id'], i['where']) for i in found['issues'] if i['kind'] == 'text_disagrees_with_field'} == {
+        ('G1', 'total'), ('G2', 'total')}
+    alone = from_fields('Eradication: 20 events among the 35 given the synbiotic, versus 27/34 with control.', rows=rows)
+    assert alone['envelope']['assertion']['value']['groups'][0]['events']['span']['text'] == '20'

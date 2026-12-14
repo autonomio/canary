@@ -1,8 +1,8 @@
 """Cheap claim checks: structural failures and explicitly nonsemantic review cues."""
 from collections import defaultdict
-from decimal import Decimal
 import re
 
+from . import envelope_text
 from .research_spec import digest
 
 CONTEXT = re.compile(r'\b(?:that same|that study|the same cohort|the reviewed evidence|this corpus)\b', re.I)
@@ -67,20 +67,30 @@ def _unit(unit):
     return (UNITS.get(word.lower().rstrip('s')) or rf'\s*{re.escape(word.rstrip("s"))}s?(?![A-Za-z])') + r'(?!\s*/)'
 
 
-def _near(statement, share, total):
-    """Whether the statement writes `share` as a percentage and `total` within one clause of it."""
-    share, total = re.escape(share), re.escape(total)
-    return re.search(rf'(?<![0-9.,]){share}\s*%[^.;]{{0,60}}?(?<![0-9.,]){total}(?![0-9]|[.,][0-9])|'
-                     rf'(?<![0-9.,]){total}(?![0-9]|[.,][0-9])[^.;]{{0,60}}?(?<![0-9.,]){share}\s*%', statement) is not None
+COUNT = r'(?<![0-9.,])(\d{1,3}(?:,\d{3})+|\d+)(?![0-9]|[.,][0-9])'
+SHARE = r'(?<![0-9.,])(\d+(?:\.\d+)?)\s*%'
 
 
-def _percentages(share, unit=None):
-    """The ways a recorded proportion can be written as a percentage: as recorded, and, for a fraction of one whose
-    `unit` is not %, a hundred times it."""
-    forms = [share]
-    if unit != '%' and re.fullmatch(r'[01]\.[0-9]+', share) and Decimal(share) <= 1:
-        forms.append(format((Decimal(share) * 100).normalize(), 'f'))
-    return forms
+def _count(text, number):
+    """Whether written count `text`, thousands separators read, is `number`."""
+    return envelope_text._fraction(text.replace(',', '')) == envelope_text._fraction(number)
+
+
+def _pair(statement, events, total):
+    """Whether the statement writes `events` over `total`, as 27/35, 27 of 35 or 27 out of 35."""
+    return any(_count(m.group(1), events) and _count(m.group(2), total)
+               for m in re.finditer(COUNT + r'\s*(?:/|of|out of)\s*' + COUNT, statement))
+
+
+def _near(statement, share, total, unit):
+    """The percentage the statement writes for proportion `share`, rounded as written, with `total` within one clause of
+    it, or None."""
+    for pattern, places in ((SHARE + r'[^.;]{0,60}?' + COUNT, (1, 2)), (COUNT + r'[^.;]{0,60}?' + SHARE, (2, 1))):
+        for m in re.finditer(pattern, statement):
+            written, count = m.group(places[0]), m.group(places[1])
+            if _count(count, total) and envelope_text._same_share(written, share, unit):
+                return written
+    return None
 
 
 def numbers_written(statement, result, *, alone):
@@ -96,9 +106,9 @@ def numbers_written(statement, result, *, alone):
         if not isinstance(group, dict):
             continue
         events, total, share = _text(group.get('events')), _text(group.get('denominator')), _text(group.get('value'))
-        if events and total and re.search(rf'(?<![0-9.,]){re.escape(events)}\s*(?:/|of|out of)\s*{re.escape(total)}(?![0-9]|[.,][0-9])', statement):
+        if events and total and _pair(statement, events, total):
             found.append(f'{events}/{total}')
-        elif share and total and (form := next((f for f in _percentages(share, unit) if _near(statement, f, total)), None)):
+        elif share and total and (form := _near(statement, share, total, unit)):
             found.append(f'{form}% of {total}')
     if alone:
         timing = recorded.get('timing') if isinstance(recorded.get('timing'), dict) else {}

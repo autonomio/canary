@@ -333,6 +333,9 @@ def number_of(field):
 def _count_issues(owner, recorded):
     """A group's events and total, a range's ends, a sample size and a time point's start that cannot be as recorded, and
     a quantity row, typed time point part or new number in a shape the protocol does not record."""
+    from fractions import Fraction
+
+    from .envelope_text import _recorded_amount
     for group in _rows(recorded.get('groups')):
         events, total = number_of(group.get('events')), number_of(group.get('denominator'))
         place = {**owner, 'group_id': group.get('group_id')}
@@ -343,7 +346,9 @@ def _count_issues(owner, recorded):
                    'total': group['denominator'].get('text')}
     for index, quantity in enumerate(_rows(recorded.get('quantities'))):
         place = {**owner, 'quantity': index + 1, 'quantity_kind': quantity.get('kind')}
-        low, high, value = (number_of(quantity.get(part)) for part in ('low', 'high', 'value'))
+        low, high, value = (Fraction(amount) if isinstance(quantity.get(part), dict) and (
+            amount := _recorded_amount({'value': quantity[part].get('text')})) is not None else None
+                            for part in ('low', 'high', 'value'))
         if low is not None and high is not None and low > high:
             yield {'kind': 'quantity_range_reversed', **place}
         if quantity.get('kind') == 'sample_size' and value is not None and (value < 0 or value.denominator != 1):
@@ -353,8 +358,22 @@ def _count_issues(owner, recorded):
     for name, shape in (('timing', dict), ('quantities', list)):
         if recorded.get(name) is not None and not isinstance(recorded[name], shape):
             yield {'kind': 'result_field_malformed', **owner, 'field': f'outcome_result/{name}'}
-    from .coverage_protocol import QUANTITY_KINDS, TIME_ORIGINS, TIME_UNITS
-    from .envelope_text import power_value
+    from .coverage_protocol import (
+        GROUP_ROLES,
+        OUTCOME_KINDS,
+        QUANTITY_KINDS,
+        TIME_ORIGINS,
+        TIME_UNITS,
+    )
+    labels = [('outcome_kind', recorded.get('outcome_kind'), OUTCOME_KINDS)]
+    labels += [(f'groups/{g.get("group_id")}/role', g.get('role'), GROUP_ROLES) for g in _rows(recorded.get('groups'))]
+    labels += [(f'quantities/{index + 1}/{name}', q.get(name), None) for index, q in enumerate(_rows(recorded.get('quantities')))
+               for name in ('unit', 'subject', 'statistic')]
+    labels += [(f'quantities/{index + 1}/analysis_population', q.get('analysis_population'), ANALYSIS_POPULATIONS)
+               for index, q in enumerate(_rows(recorded.get('quantities')))]
+    for field, found, allowed in labels:
+        if found is not None and (not isinstance(found, str) if allowed is None else found not in allowed):
+            yield {'kind': 'result_field_malformed', **owner, 'field': f'outcome_result/{field}'}
     rows = recorded.get('quantities') if isinstance(recorded.get('quantities'), list) else []
     for index, quantity in enumerate(rows):
         if not isinstance(quantity, dict) or quantity.get('kind') not in QUANTITY_KINDS:
@@ -374,8 +393,11 @@ def _count_issues(owner, recorded):
         if malformed:
             yield {'kind': 'timing_malformed', **owner, 'fields': malformed}
     for field, found in numbers:
-        if isinstance(found, dict) and not field_state(found) and number_of(found) is None and not (
-                field.startswith('quantities/') and isinstance(found.get('text'), str) and power_value(found['text']) is not None):
+        if found is not None and not isinstance(found, dict):
+            yield {'kind': 'result_field_malformed', **owner, 'field': f'outcome_result/{field}'}
+        elif isinstance(found, dict) and not field_state(found) and (
+                _recorded_amount({'value': found.get('text')}) is None if field.startswith('quantities/')
+                else number_of(found) is None):
             yield {'kind': 'value_not_a_number', **owner, 'field': f'outcome_result/{field}',
                    'text': found.get('text') if isinstance(found.get('text'), str) else repr(found.get('text'))}
     if isinstance(timing, dict) and timing.get('from') == 'other' and not (

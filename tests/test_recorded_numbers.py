@@ -446,8 +446,9 @@ def test_shared_counts_match_a_claim_whose_results_record_a_typed_time_point():
             'outcomes': [{'outcome': 'H. pylori eradication', 'shared': 10, 'size': 40, 'other_size': 40,
                           'analysis_population': 'intention_to_treat', 'basis': 'b', 'passage_ids': []}]}
     worth = []
-    for extra in ({}, {'timing': timing}):
-        graph = {'claims': [claim(study_result_ids=['R1', 'R2'])],
+    planned = [{'id': 'O1', 'protocol_version': 'v1', 'name': 'H. pylori eradication', 'unit': None, 'time_point': '6 weeks'}]
+    for extra, protocol in (({}, None), ({'timing': timing}, None), ({'timing': timing}, planned), ({}, planned)):
+        graph = {'claims': [claim(study_result_ids=['R1', 'R2'])], **({'protocol_outcomes': protocol} if protocol else {}),
                  'study_results': [result(**extra), result('R2', 'S2', **extra)],
                  'studies': [study(shared_with=[link]),
                              study('S2', reports=[{'kind': 'primary', 'identifiers': {'doi': '10.1000/b'}}])]}
@@ -461,4 +462,30 @@ def test_shared_counts_match_a_claim_whose_results_record_a_typed_time_point():
         [pair] = reports['c1']['pairs']
         assert pair['shared'] == 10 and not pair['unknown']
         worth.append(reports['c1']['decimal'])
-    assert worth == ['1.6000', '1.6000']
+    assert worth == ['1.6000'] * 4
+
+
+def test_the_unlinked_check_reads_separators_and_rounding_as_the_envelope_does():
+    from canary.claim_checks import numbers_written
+    group = {'group_id': 'G1', 'value': value('77.14', 'p'), 'events': value('771', 'p'), 'denominator': value('1000', 'p')}
+    found = {'fields': {}, 'outcome_result': {'groups': [group]}}
+    assert numbers_written('Of these, 771/1,000 improved.', found, alone=False) == ['771/1000']
+    assert numbers_written('Improvement reached 77.1% of 1000 patients.', found, alone=False) == ['77.1% of 1000']
+    assert numbers_written('Improvement reached 77.3% of 1000 patients.', found, alone=False) == []
+
+
+def test_malformed_labels_and_bare_numbers_are_study_issues_and_quantities_read_as_the_envelope_does():
+    group = dict(recorded()['groups'][0], role='treatment', events=7)
+    quantity = {'kind': 'dose', 'subject': ['inulin'], 'statistic': None, 'value': 5, 'low': None, 'high': None,
+                'unit': 'mg', 'analysis_population': ['itt']}
+    found = recorded(outcome_kind='ordinal', groups=[group], quantities=[quantity],
+                     timing={'value': 6, 'unit': 'week', 'from': 'randomization', 'from_other': None})
+    assert issues(found) == [('result_field_malformed', f'outcome_result/{field}') for field in (
+        'groups/G1/events', 'groups/G1/role', 'outcome_kind', 'quantities/1/analysis_population',
+        'quantities/1/subject', 'quantities/1/value', 'timing/value')]
+
+    def size(text):
+        return {'kind': 'sample_size', 'subject': None, 'statistic': None, 'value': value(text, 'R1-p1'), 'low': None,
+                'high': None, 'unit': 'participants', 'analysis_population': None}
+    assert issues(recorded(quantities=[size('5 × 10^-1')])) == [('sample_size_not_a_count', 1)]
+    assert issues(recorded(quantities=[size('5 × 10^99')])) == [('value_not_a_number', 'outcome_result/quantities/1/value')]
