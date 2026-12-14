@@ -330,13 +330,21 @@ def number_of(field):
     return Fraction(text.strip().replace(',', ''))
 
 
-def _count_issues(owner, recorded):
-    """A group's events and total, a range's ends, a sample size and a time point's start that cannot be as recorded, and
-    a quantity row, typed time point part or new number in a shape the protocol does not record."""
+def _count_issues(owner, recorded, unit=None):
+    """A group's events and total, a range's ends, a sample size and a time point's start that cannot be as recorded, a
+    binary group's proportion its own events and total cannot give, and a quantity row, typed time point part or new
+    number in a shape the protocol does not record."""
     from fractions import Fraction
 
-    from .envelope_text import _recorded_amount
+    from .envelope_text import _recorded_amount, decimal, proportion_disagrees
+    binary = recorded.get('outcome_kind') == 'binary' or unit == '%'
     for group in _rows(recorded.get('groups')):
+        texts = [group.get(name).get('text') if isinstance(group.get(name), dict) and not field_state(group.get(name))
+                 and isinstance(group[name].get('text'), str) else None for name in ('events', 'denominator', 'value')]
+        events_text, total_text, share_text = (decimal(text.strip()) if text else None for text in texts)
+        if binary and proportion_disagrees(events_text, total_text, share_text, unit):
+            yield {'kind': 'proportion_disagrees_with_counts', **owner, 'group_id': group.get('group_id'),
+                   'events': texts[0], 'total': texts[1], 'proportion': texts[2]}
         events, total = number_of(group.get('events')), number_of(group.get('denominator'))
         place = {**owner, 'group_id': group.get('group_id')}
         if 'outcome_kind' in recorded and total is not None and (total < 0 or total.denominator != 1):
@@ -533,7 +541,9 @@ def result_issues(results, studies, *, versions, passages):
                                     'undeclared_result_reference'))
         if isinstance(recorded, dict):
             found.extend(_availability_issues(owner, result, recorded, passages))
-            found.extend(_count_issues(owner, recorded))
+            units = (result.get('fields') or {}).get('units') if isinstance(result.get('fields'), dict) else None
+            unit = units.get('text') if isinstance(units, dict) and isinstance(units.get('text'), str) else None
+            found.extend(_count_issues(owner, recorded, unit))
         precision = recorded.get('precision') if isinstance(recorded, dict) else None
         if typed_precision(precision) and precision.get('kind') == 'other' and not _part_text(precision.get('text')):
             found.append({'kind': 'other_precision_without_text', **owner})

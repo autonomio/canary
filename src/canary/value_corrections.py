@@ -236,6 +236,9 @@ def held_passages(payload: dict, workspace=None) -> dict[str, dict]:
     return found
 
 
+WARNINGS = ('proportion_disagrees_with_counts',)
+
+
 def _issues(payload: dict, record: str, identifier: str, held: dict[str, dict]) -> set[str]:
     from .study_table import STATED_POPULATIONS, issues, result_issues
     studies = _session(payload.get('studies', []))
@@ -249,6 +252,8 @@ def _issues(payload: dict, record: str, identifier: str, held: dict[str, dict]) 
                  if i.get('study_id') == identifier or identifier in i.get('study_ids', [])]
     keys = set()
     for issue in found:
+        if issue['kind'] in WARNINGS:
+            continue
         if issue['kind'] == 'shared_population_unstated':
             pair = {k: v for k, v in issue.items() if k != 'analysis_populations'}
             for side, populations in issue['analysis_populations'].items():

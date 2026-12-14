@@ -4915,6 +4915,7 @@
       outcome_departs_from_protocol:()=>`Result ${i.study_result_id} ${i.field.replace('_',' ')} differs from the protocol (${i.protocol_value}): ${sentence(i.recorded_value) || 'not recorded'}.${i.explanation ? ` ${i.explanation}` : ''}`,
       outcome_definition_mismatch:()=>`Result ${i.study_result_id} ${i.field.replace('_',' ')} is ${sentence(i.recorded_value) || 'not recorded'}; the protocol defines ${i.protocol_value}.`,
       unknown_result_group:()=>`Result ${i.study_result_id} names group ${i.group_id}, which its study does not record.`,
+      proportion_disagrees_with_counts:()=>`Result ${i.study_result_id} records ${i.events} of ${i.total} in group ${i.group_id}, which does not give its recorded proportion of ${i.proportion}.`,
       events_exceed_total:()=>`Result ${i.study_result_id} records ${i.events} events in group ${i.group_id}, more than its total of ${i.total}.`,
       events_not_a_count:()=>`Result ${i.study_result_id} records ${i.events} events in group ${i.group_id}, which is not a whole count.`,
       quantity_range_reversed:()=>`Result ${i.study_result_id} records its ${String(i.quantity_kind || 'quantity').replaceAll('_',' ')} range ${i.quantity} with its low end above its high end.`,

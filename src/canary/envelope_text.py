@@ -44,8 +44,11 @@ def _text(field: Any) -> str | None:
 
 
 def _fraction(text: Any) -> Fraction | None:
+    written = str(text).strip()
+    if ',' in written and not re.fullmatch(r'[-\u2212]?\d{1,3}(?:,\d{3})+(?:\.\d+)?', written):
+        return None
     try:
-        return Fraction(str(text).replace(',', ''))
+        return Fraction(written.replace(',', '').replace('\u2212', '-'))
     except (ValueError, ZeroDivisionError, TypeError):
         return None
 
@@ -55,7 +58,9 @@ DECIMAL_LENGTH = 40
 
 def decimal(text: str) -> str | None:
     """A number as written, as 1.4 decimal text, or None when it has no such form or is longer than 1.4 allows, sign
-    included."""
+    included. A comma is read only as a thousands separator, so a decimal comma such as 1,5 has no such form."""
+    if ',' in text and not re.fullmatch(r'\d{1,3}(?:,\d{3})+(?:\.\d+)?', text):
+        return None
     found = text.replace(',', '')
     if found.startswith('.'):
         found = '0' + found
@@ -234,6 +239,15 @@ def _role(row: Record, matched: str | None, issues: list[Record], result: Record
 PAIR = re.compile(rf'(?<![0-9.,{DASH}^])((?:\d{{1,3}}(?:,\d{{3}})+|\d+))\s*(?:/|of|out of)\s*((?:\d{{1,3}}(?:,\d{{3}})+|\d+))'
                   rf'(?![0-9]|[.,][0-9])'
                   rf'(?:\s*\(\s*({NUMBER})\s*%)?')
+LEADING = re.compile(rf'(?<![0-9.,{DASH}^])({NUMBER})\s*%\s*\(\s*$')
+
+
+def _leading(statement: str, start: int) -> str | None:
+    """The percentage written just before a count in parentheses, as in 77.1% (27/35), or None."""
+    found = LEADING.search(statement[:start])
+    return found.group(1) if found else None
+
+
 SPREAD = re.compile(rf'(?:(?<![0-9.,^])(?<![0-9]\s)([-\u2212])|(?<![0-9.,{DASH}^]))({NUMBER})'
                     rf'\s*(?:\(\s*SD\s*[=:]?\s*|±\s*)({NUMBER})(?:\s*[,;]?\s*n\s*=\s*({NUMBER}))?')
 
@@ -253,6 +267,18 @@ def _percentages(recorded: str | None, unit: str | None) -> list[tuple[Fraction,
     if unit != '%' and value <= 1:
         found.append((value * 100, max(places - 2, 0)))
     return found
+
+
+def proportion_disagrees(events: str | None, total: str | None, proportion: str | None, unit: str | None) -> bool:
+    """Whether a binary group's recorded proportion is one its own events over its total cannot give, at the places it
+    is recorded to, read as a percentage or, when its unit does not say, as a fraction of one. Counts that cannot be
+    counts are listed on their own, so they are not compared."""
+    readings = _percentages(proportion, unit)
+    counts, size = _fraction(events), _fraction(total)
+    if not readings or counts is None or not size or counts.denominator != 1 or size.denominator != 1 \
+            or not 0 <= counts <= size:
+        return False
+    return not any(_half_up(counts * 100 / size, places) == share for share, places in readings)
 
 
 def _same_share(written: str | None, recorded: str | None, unit: str | None = None) -> bool:
@@ -310,7 +336,8 @@ def _disagreements(statement: str, result: Record, row: Record, recorded: dict[s
                  for m in SPREAD.finditer(statement)],
                 [('mean',), ('sd', 'size')])
         return
-    compare([{'events': m.group(1), 'total': m.group(2), 'proportion': m.group(3)} for m in PAIR.finditer(statement)],
+    compare([{'events': m.group(1), 'total': m.group(2), 'proportion': m.group(3) or _leading(statement, m.start())}
+             for m in PAIR.finditer(statement)],
             [('events',), ('total', 'proportion'), ('implied',)])
 
 
@@ -381,9 +408,8 @@ def group_comparison(statement: str, result: Record, study: Record | None,
                                'where': 'events',
                                **where, 'events': events, 'total': size})
                 held, events = {'state': events}, None
-            if events is not None and size is not None and value is not None and unit == '%' and Fraction(size) \
-                    and not any(_half_up(Fraction(events) * 100 / Fraction(size), places) == share
-                                for share, places in _percentages(value, unit)):
+            if (unit == '%' or recorded.get('outcome_kind') == 'binary') and \
+                    proportion_disagrees(events, size, value, unit):
                 issues.append({'kind': 'proportion_disagrees_with_counts', **where, 'events': events, 'total': size,
                                'proportion': value})
             count, pair = _events(statement, value, size) if value is not None and size is not None and unit == '%' \
@@ -738,16 +764,31 @@ def asserted_quantities(statement: str, observed: list[Record], issues: list[Rec
     """The doses, durations and ages the statement writes, each kept only when a study result holds the same, and the
     positions of those matched to a quantity the text reader supplied; any other has its numbers unstated. A duration
     that is a linked result's time point, as in "at 12 weeks", is that time point, which the outcome carries, and is
-    left out unless a result also records it as a duration."""
+    left out unless a result also records it as a duration. Quantities the statement writes alike, such as two 500 mg
+    doses, take the subjects the statement names in the order it names them; when their numbers differ, no subject is
+    given."""
     found, from_text = [], []
-    for row in quantities(statement, spans=True):
+    written = quantities(statement, spans=True)
+    lowered = statement.casefold()
+
+    def mentions(index: int) -> list[int]:
+        subject = observed[index].get('subject')
+        if not isinstance(subject, str) or not subject.strip():
+            return []
+        return [m.start() for m in re.finditer(re.escape(subject.casefold()), lowered)]
+
+    for row in written:
         if row['kind'] == 'duration' and _signature(row) in times and \
                 not any(_signature(held) == _signature(row) for held in observed):
             continue
         candidates = [index for index, held in enumerate(observed) if _signature(held) == _signature(row)
                       and (row.get('statistic') is None or held.get('statistic') in (None, row['statistic']))]
-        named = [index for index in candidates if observed[index].get('subject')
-                 and observed[index]['subject'].casefold() in statement.casefold()]
+        named = sorted((index for index in candidates if mentions(index)), key=lambda index: mentions(index)[0])
+        alike = [other for other in written if _signature(other) == _signature(row)]
+        if len(named) > 1 and len(alike) == len(named):
+            named = [named[alike.index(row)]]
+        elif len(named) > 1:
+            named = []
         matched = (named or candidates or [None])[0]
         if matched is None:
             issues.append({'kind': 'quantity_not_in_result', 'quantity': row['kind'],

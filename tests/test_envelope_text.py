@@ -793,3 +793,36 @@ def test_a_state_that_is_not_text_keeps_the_envelope():
                                                                    'unit': 'years', 'analysis_population': None}])
     assert found['envelope'] is not None
     assert [q['kind'] for q in found['envelope']['scope']['observed']['quantities']][:1] == ['dose']
+
+
+def test_alike_doses_take_their_own_subjects_and_an_unpaired_one_takes_none():
+    recorded = [quantity('dose', 'mg', '500', subject='amoxicillin'), quantity('dose', 'mg', '500', subject='clarithromycin')]
+    for statement in ('Amoxicillin 500 mg plus clarithromycin 500 mg raised eradication.',
+                      '500 mg amoxicillin plus 500 mg clarithromycin raised eradication.'):
+        found = from_fields(statement, quantities=recorded)
+        assert [q.get('subject') for q in found['envelope']['scope']['asserted']['quantities']] == [
+            'amoxicillin', 'clarithromycin'], statement
+    each = from_fields('Amoxicillin plus clarithromycin, 500 mg each, raised eradication.', quantities=recorded)
+    [dose] = each['envelope']['scope']['asserted']['quantities']
+    assert 'subject' not in dose and dose['value']['decimal'] == '500'
+
+
+def test_a_decimal_comma_is_no_plain_decimal():
+    assert envelope_text.decimal('1,5') is None and envelope_text.decimal('12,5') is None
+    assert envelope_text.decimal('1,500') == '1500' and envelope_text._fraction('1,5') is None
+    found = from_fields(quantities=[quantity('dose', 'mg', '1,5')])
+    assert not any(q['kind'] == 'dose' for q in found['envelope']['scope']['observed']['quantities'])
+    assert any(i['kind'] == 'quantity_not_decimal' for i in found['issues'])
+
+
+def test_a_percentage_written_before_its_count_is_compared():
+    found = from_fields('Eradication was 75% (27/35) versus 58.8% (20/34) at 4–6 weeks after treatment.')
+    assert [(i['group_id'], i['where'], i['text']) for i in found['issues'] if i['kind'] == 'text_disagrees_with_field'] == [
+        ('G1', 'proportion', '75')]
+
+
+def test_a_binary_proportion_is_checked_against_its_counts_whatever_its_unit():
+    for unit, share in (('participants', '87.1'), ('', '0.871'), ('%', '87.1')):
+        rows = recorded_groups(('G1', 'intervention', share, '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
+        found = from_fields(rows=rows, units=unit)
+        assert [i['group_id'] for i in found['issues'] if i['kind'] == 'proportion_disagrees_with_counts'] == ['G1'], unit
