@@ -243,7 +243,8 @@ LEADING = re.compile(rf'(?<![0-9.,{DASH}^])({NUMBER})\s*%\s*\(\s*$')
 
 
 def _leading(statement: str, start: int) -> str | None:
-    """The percentage written just before a count in parentheses, as in 77.1% (27/35), or None."""
+    """The percentage written just before a count in parentheses, as in 77.1% (27/35), or None; the caller takes it
+    only when the parentheses close after the count, so a difference such as 18.3% (27/35 vs 20/34) is not a share."""
     found = LEADING.search(statement[:start])
     return found.group(1) if found else None
 
@@ -258,21 +259,40 @@ def _same(written: str | None, recorded: str | None) -> bool:
 
 def _percentages(recorded: str | None, unit: str | None) -> list[tuple[Fraction, int]]:
     """A recorded proportion as percentages with the decimal places it is exact to: as recorded when its unit is a
-    percentage, and also as a fraction of one times a hundred when its unit does not say and it is at most one."""
+    percentage, and also as a fraction of one times a hundred when its unit does not say and it is at most one, whose
+    places may be negative, as 0.8 is exact to tens of percent."""
     value = _fraction(recorded)
     if value is None or value < 0:
         return []
     places = len(str(recorded).partition('.')[2])
     found = [(value, places)]
-    if unit != '%' and value <= 1:
-        found.append((value * 100, max(places - 2, 0)))
+    if _unit_word(unit) not in PERCENT_UNITS and value <= 1:
+        found.append((value * 100, places - 2))
     return found
+
+
+PERCENT_UNITS = ('%', 'percent', 'percentage')
+SHARE_UNITS = (*PERCENT_UNITS, '', 'proportion', 'fraction', 'risk')
+
+
+def _unit_word(unit: str | None) -> str:
+    return unit.strip().casefold() if isinstance(unit, str) else ''
+
+
+def _agree(written: Fraction, written_places: int, recorded: Fraction, recorded_places: int) -> bool:
+    """Whether two shares agree once the more exact is rounded half up to the places of the other."""
+    if written_places >= recorded_places:
+        return _half_up(written, recorded_places) == recorded
+    return _half_up(recorded, written_places) == written
 
 
 def proportion_disagrees(events: str | None, total: str | None, proportion: str | None, unit: str | None) -> bool:
     """Whether a binary group's recorded proportion is one its own events over its total cannot give, at the places it
-    is recorded to, read as a percentage or, when its unit does not say, as a fraction of one. Counts that cannot be
-    counts are listed on their own, so they are not compared."""
+    is recorded to, read as a percentage or, when its unit does not say, as a fraction of one. Only a result whose unit
+    is a share, or none, is compared, so a rate per person-years or a count is not. Counts that cannot be counts are
+    listed on their own, so they are not compared."""
+    if _unit_word(unit) not in SHARE_UNITS:
+        return False
     readings = _percentages(proportion, unit)
     counts, size = _fraction(events), _fraction(total)
     if not readings or counts is None or not size or counts.denominator != 1 or size.denominator != 1 \
@@ -282,12 +302,13 @@ def proportion_disagrees(events: str | None, total: str | None, proportion: str 
 
 
 def _same_share(written: str | None, recorded: str | None, unit: str | None = None) -> bool:
-    """Whether a written percentage is the recorded proportion, rounded half up to the places the statement writes."""
+    """Whether a written percentage is the recorded proportion, the more exact of the two rounded half up to the places
+    of the other."""
     share = _fraction((written or '').replace(',', ''))
     if share is None:
         return False
     places_after = len(written.split('.')[1]) if '.' in written else 0
-    return any(_half_up(value, places_after) == share for value, _ in _percentages(recorded, unit))
+    return any(_agree(share, places_after, value, places) for value, places in _percentages(recorded, unit))
 
 
 def _disagreements(statement: str, result: Record, row: Record, recorded: dict[str, str | None], issues: list[Record],
@@ -336,7 +357,9 @@ def _disagreements(statement: str, result: Record, row: Record, recorded: dict[s
                  for m in SPREAD.finditer(statement)],
                 [('mean',), ('sd', 'size')])
         return
-    compare([{'events': m.group(1), 'total': m.group(2), 'proportion': m.group(3) or _leading(statement, m.start())}
+    compare([{'events': m.group(1), 'total': m.group(2),
+              'proportion': m.group(3) or (_leading(statement, m.start()) if re.match(r'\s*\)', statement[m.end():])
+                                           else None)}
              for m in PAIR.finditer(statement)],
             [('events',), ('total', 'proportion'), ('implied',)])
 

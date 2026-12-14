@@ -822,7 +822,23 @@ def test_a_percentage_written_before_its_count_is_compared():
 
 
 def test_a_binary_proportion_is_checked_against_its_counts_whatever_its_unit():
-    for unit, share in (('participants', '87.1'), ('', '0.871'), ('%', '87.1')):
+    for unit, share in (('proportion', '87.1'), ('', '0.871'), ('%', '87.1')):
         rows = recorded_groups(('G1', 'intervention', share, '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
         found = from_fields(rows=rows, units=unit)
         assert [i['group_id'] for i in found['issues'] if i['kind'] == 'proportion_disagrees_with_counts'] == ['G1'], unit
+
+
+def test_a_difference_before_both_groups_counts_is_no_share_and_rates_and_rounded_fractions_agree():
+    for statement in ('Eradication rose by 18.3% (27/35 vs 20/34).',
+                      'Eradication improved by 18% (27/35 versus 20/34; p = 0.16).'):
+        assert not any(i['kind'] == 'text_disagrees_with_field' for i in from_fields(statement)['issues']), statement
+    assert not envelope_text.proportion_disagrees('27', '350', '3.2', 'per 100 person-years')
+    assert not envelope_text.proportion_disagrees('4', '1000', '4', 'per 1000')
+    assert not envelope_text.proportion_disagrees('27', '35', '27', 'participants')
+    assert not envelope_text.proportion_disagrees('27', '35', '0.8', None)
+    assert not envelope_text.proportion_disagrees('17', '35', '0.5', '')
+    assert envelope_text.proportion_disagrees('27', '35', '0.9', None)
+    assert envelope_text.proportion_disagrees('27', '35', '87.1', 'percent')
+    assert envelope_text._same_share('77.1', '0.8') and not envelope_text._same_share('78', '77.14', '%')
+    rows = recorded_groups(('G1', 'intervention', '0.8', '27', '35'), ('G2', 'comparator', '0.6', '20', '34'))
+    assert not any(i['kind'] == 'proportion_disagrees_with_counts' for i in from_fields(rows=rows, units='')['issues'])

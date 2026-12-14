@@ -591,12 +591,18 @@ assert.match(studyIssueText({kind:'total_not_a_count',study_result_id:'R1',group
 def test_a_proportion_its_counts_cannot_give_is_a_study_issue_and_a_correction_warning(tmp_path):
     from test_coverage_evidence_ui import run_dashboard
     from test_value_corrections import HELD, correction, payload
-    assert issues(recorded()) == []
+    def shares(outcome, unit='%'):
+        found = study_table.result_issues([result(outcome_result=outcome, fields={'units': value(unit, 'R1-p1')})],
+                                          [study()], versions=VERSIONS, passages=PASSAGES)
+        return [(i['kind'], i.get('group_id')) for i in found if i['kind'] == 'proportion_disagrees_with_counts']
+    assert shares(recorded()) == []
     wrong = dict(recorded()['groups'][0], value=value('87.1', 'R1-p1'))
-    assert issues(recorded(groups=[wrong])) == [('proportion_disagrees_with_counts', 'G1')]
-    fraction = dict(recorded()['groups'][0], value=value('0.794', 'R1-p1'))
-    assert issues(recorded(groups=[fraction])) == []
-    assert issues(recorded(outcome_kind=None, groups=[wrong])) == []
+    assert shares(recorded(groups=[wrong])) == [('proportion_disagrees_with_counts', 'G1')]
+    assert shares(recorded(groups=[wrong]), 'per 100 person-years') == []
+    assert shares(recorded(groups=[wrong]), 'N') == []
+    fraction = dict(recorded()['groups'][0], value=value('0.8', 'R1-p1'))
+    assert shares(recorded(groups=[fraction]), 'proportion') == []
+    assert shares(recorded(outcome_kind=None, groups=[wrong]), 'participants') == []
     unchanged = [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]
     sent = payload()
     sent['study_results'][0]['outcome_result'].update(outcome_kind='binary', timing=None, quantities=[])
