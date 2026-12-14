@@ -860,9 +860,8 @@ def claimed_quantities(statement: str, recorded: list[Any], observed: list[Recor
         parts = {k: quantity.get(k) for k in ('value', 'low', 'high') if quantity.get(k) is not None}
         numbers = {k: _recorded_amount({'value': v}) if isinstance(v, str) else None for k, v in parts.items()}
         bad = [k for k, v in numbers.items() if v is None]
-        if set(parts) not in (({'value'},) if kind == 'sample_size' else ({'value'}, {'low', 'high'})):
-            bad.append('value')
-        elif kind == 'sample_size' and not bad and Fraction(numbers['value']).denominator != 1:
+        if set(parts) not in (({'value'},) if kind == 'sample_size' else ({'value'}, {'low', 'high'})) or \
+                kind == 'sample_size' and not bad and Fraction(numbers['value']).denominator != 1:
             bad.append('value')
         elif 'low' in numbers and not bad and Fraction(numbers['low']) > Fraction(numbers['high']):
             bad.append('low')
