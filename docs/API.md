@@ -349,10 +349,16 @@ writes, typed, with its start. The builder sends those quantities first, each wi
 statement's text only for a claim that records none; a quantity the text reader finds that no recorded one holds is
 listed as `text_disagrees_with_field`. A recorded quantity that reaches beyond what the linked results observed, such
 as a wider age range or a longer duration, is listed as `scope_strengthened`, and one no result observes as
-`asserted_quantity_not_observed`; both are sent as the claim records them. A time point no linked result records as
-its typed time point is listed as `time_point_not_in_result`; 1.4 has no place for an asserted typed time point, so the
-scope's `time` stays the claim's words. A malformed quantity or time point, or one whose words the statement does not
-write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. A person's
+`asserted_quantity_not_observed`; both are sent as the claim records them. A quantity matches one observed by kind,
+unit and value; how its subject is worded does not decide. A sample size the statement writes as a group's total in
+the group comparison matches only that group's recorded total, by role, or the results' whole total, so it cannot
+pass on the other arm's. A time point no linked result records as
+its typed time point is listed as `time_point_not_in_result`. Otherwise the claim's recorded time point is the
+outcome's `time_point`, with origin `claim_field` and its value's span in the statement, in place of one taken from
+the results, which can differ across the studies of a synthesis; the scope's `time` stays the claim's words. A malformed quantity or time point, or one whose words the statement does not
+write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. Each number an envelope sends is exact decimal text: a value read from a source keeps the text it was recorded with, a
+calculated value drops trailing zeros its arithmetic left, as in 3 for 3.0000000000, and a value recorded as a JSON
+number is the shortest decimal that reads back as it, with no exponent. A person's
 `envelope:CLAIM` decision may leave the quantities and time point out, and the model's stand. A person records or corrects them with a review decision whose subject ID is
 `envelope:CLAIM` and which carries an `envelope` object holding `asserted_scope`, `assertion` or both. A decision stands
 until an accepted or modified entry replaces it, directly or through proposals to replace it, or a rejection replaces it
@@ -499,11 +505,11 @@ every other decision kind counts a software proposal only once a person accepts 
 
 Some numbers are not rows: publication years, isotope labels, strain or product codes and table or figure labels are
 listed in `dropped` with the reason. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
-or "Wang 2024's", or after a word the first author of one of the run's references published that year is cited by,
+or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", or after a word the first author of one of the run's references published that year is cited by,
 as in "Shafaghi 2016 in Iranian patients": every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
 after a month name, as in "May 2016", is a date. The result's `anchored_by_origin` counts the anchors that come from a study result
-field, `result_field`, from a quantity the claim records it asserts, `claim_field`, and from the text reader,
+field, `result_field`, from a quantity or time point the claim records it asserts, `claim_field`, and from the text reader,
 `text_checked`.
 
 The `result` counts an envelope error for an anchored row whose value or role is wrong, whose scope is strengthened or
