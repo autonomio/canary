@@ -534,7 +534,7 @@ every other decision kind counts a software proposal only once a person accepts 
 
 Some numbers are not rows: publication years, isotope labels, strain or product codes and table or figure labels are
 listed in `dropped` with the reason. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
-or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", or after a word the first author of one of the run's references published that year is cited by,
+or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references published that year is cited by,
 as in "Shafaghi 2016 in Iranian patients": every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
 after a month name, as in "May 2016", is a date. The result's `anchored_by_origin` counts the anchors that come from a study result

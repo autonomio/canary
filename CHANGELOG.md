@@ -9,7 +9,7 @@
 - Match asserted quantities by kind, unit and value, not by how their subject is worded, and a group's size only to its own arm's total or the whole.
 - Send the claim's recorded time point as the outcome's, with origin `claim_field` and its span in the statement.
 - Send every number as the exact decimal text recorded, never formatted from a float.
-- Read a year in its own brackets after a citation, as "Marchetti et al.'s (2016)" or "Marchetti (2016)", as a publication year in the measurement.
+- Read a year in its own brackets after a citation, as "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it, as (2016a), or among several years, as (2016, 2018), as a publication year in the measurement.
 - Show the estimate a claim states, and why one is left out, in the claim envelope.
 
 ## v0.31.0 on 15th of December, 2026
