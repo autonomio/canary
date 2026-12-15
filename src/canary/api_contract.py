@@ -601,8 +601,12 @@ def schemas():
                             'scope':{'anyOf':[O,{'type':'null'}]},'passages':arr(O),
                             'values':{'enum':['pass','fail','not_covered',None]},'disagree':B,'sampled':B,
                             'score':{'anyOf':[O,{'type':'null'}]},'scored_by':{'anyOf':[O,{'type':'null'}]},
-                            'score_entry':nullable(S)},
+                            'score_entry':nullable(S),'scorer_score':{'anyOf':[obj({'entry_id':S,'measurement':O,'proposed_by':O,
+                                                                                     'reason':S}),{'type':'null'}]},
+                            'review':{'enum':['flagged','sampled','escalated','rejected',None]},'reviewed':B,'rejected':B,'changed':B},
                            ['id','claim_id','number','anchor','passages','values','disagree','sampled','score'],closed=False)),
+            'scorer':{'anyOf':[ref('MeasurementScorer'),{'type':'null'}]},'offered_scorer':ref('MeasurementOfferedScorer'),
+            'scoring':arr(ref('MeasurementScoring')),
             'unmatched_verdicts':arr(O),'claims_sharing_id':arr(O),'sample':arr(S),'last_entry':S,
             'standing_conflicts':arr(obj({'subject_id':S,'entry_ids':arr(S)},['subject_id','entry_ids'])),
             'built':{'anyOf':[O,{'type':'null'}]},
@@ -621,8 +625,25 @@ def schemas():
                                            'label':{'enum':['scored by a person','scored by software',
                                                             'partly scored by software','not scored']},
                                            'person':I,'software':I,'models':arr(S)},
-                                          ['by','label','person','software','models'])},closed=False)},
+                                          ['by','label','person','software','models']),
+                          'review':{'anyOf':[ref('MeasurementReview'),{'type':'null'}]}},closed=False)},
             ['key','state','edition']),
+        'MeasurementScorer':obj({'model':S,'version':S,'reasoning_effort':S,'prompt_sha256':S,'research_model':S,
+                                 'builder_model':S}),
+        'MeasurementOfferedScorer':obj({'model':S,'version':S,'reasoning_effort':S,'prompt_sha256':S,'prompt':S,
+                                        'research_model':nullable(S)}),
+        'MeasurementReview':obj({'state':{'enum':['waiting_for_scorer','reviewing','complete']},'rows':I,
+                                 'scored_by_scorer':I,'waiting':arr(S),'flagged':arr(S),'marked_right':I,'sampled':arr(S),
+                                 'found_wrong':arr(S),'rejected':arr(S),'escalated':B,'to_review':I,'reviewed':I,'unreviewed':arr(S),
+                                 'reviewed_beyond_plan':I,'changed':arr(S),'scorer':ref('MeasurementScorer'),
+                                 'problem':nullable(S)}),
+        'MeasurementScoringRequest':obj({}),
+        'MeasurementScoring':obj({'id':S,'key':S,'status':{'enum':['pending','complete','failed','interrupted']},
+                                  'created_at':S,'updated_at':S,'edition':nullable(S),'rows':I,'scored':I,'entries':arr(S),
+                                  'left_out':arr(S),'note':nullable(S),'error':nullable(S),'model':S,'reasoning_effort':S,
+                                  'prompt_reference':S,'sessions':arr(O)},
+                                 ['id','key','status','created_at','edition','rows','scored','entries','left_out','note','error',
+                                  'model','reasoning_effort','prompt_reference']),
         'ContributionEditions':obj({'editions':arr(obj({
             'number':I,'last_entry':nullable(S),'sha256':S,'previous_sha256':nullable(S),'sealed_sha256':S,'bytes':I,'within_limit':B,
             'corrections':arr(obj({'entry_id':S,'recorded_at':nullable(S),'record':{'enum':['result','study']},'id':S,
@@ -855,6 +876,14 @@ def document():
                                 ('500', 'The recorded review history or a stored contribution edition could not be read')):
         result['paths']['/api/runs/{key}/measurement']['get']['responses'][status] = {
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
+    op('measurement_scoring_start','post','/api/runs/{key}/measurement/scoring',
+       'Have the scorer the measurement setup names score every number it has not scored, from the row form a person '
+       'fills in without the Values verdict; each score is recorded as a software proposal naming the scorer model, its '
+       'version and the SHA-256 of its prompt','MeasurementScoring',body='MeasurementScoringRequest',params=[key],
+       status=202,mcp=True)
+    op('measurement_scoring','get','/api/runs/{key}/measurement/scoring/{scoring_id}',
+       'Read a scoring session: its status, how many numbers it was given and scored, and the proposals it recorded',
+       'MeasurementScoring',params=[key,('scoring_id','path',S,True)],mcp=True)
     op('contribution_editions','get','/api/runs/{key}/contribution-editions',
        'List the contribution editions: edition 1 is the sealed export; each later one is the complete export with the '
        'decided value corrections applied, listing them, its number and the SHA-256 of the edition before it',
