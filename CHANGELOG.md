@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.32.0 on 15th of December, 2026
+
+- Send contribution editions under Resolvent contribution protocol 1.5, pinned to Resolvent `caf1f0b` (core 1.20.0). Edition 1 of a newly sealed run is 1.5, and a later edition of a 1.4 run is sent under 1.5 so a rebuilt envelope may carry a stated estimate; a rebuild that changes only the protocol makes no edition.
+- Send in a group comparison the effect `estimate` a claim states: the study result's recorded estimate, measure and confidence interval, each kept where the statement writes it, the interval only when it writes both bounds, alone or as one range such as 0.23–0.71, and its level only when it writes that too.
+- Leave out and list an estimate Resolvent would refuse, and still send the groups: a ratio whose value or interval low is not above 0 (`estimate_not_above_zero`), an interval running high to low (`estimate_interval_reversed`) and a level outside 0 to 100 (`estimate_level_out_of_range`). List a calculated estimate its own calculation does not reproduce (`estimate_not_reproduced`), one with no recorded measure (`estimate_measure_not_recorded`), one the result does not record (`estimate_not_in_result`) and an interval with one bound written (`estimate_interval_partly_stated`).
+- Read a p-value compared by `>`, `≤` or `≥` as well as `=` and `<`, with `<=` and `>=` read as `≤` and `≥`, sent only when the result's text holds the same comparison and value.
+- Match asserted quantities by kind, unit and value, not by how their subject is worded, and a group's size only to its own arm's total or the whole.
+- Send the claim's recorded time point as the outcome's, with origin `claim_field` and its span in the statement.
+- Send every number as the exact decimal text recorded, never formatted from a float.
+- Read a year in its own brackets after a citation, as "Marchetti et al.'s (2016)" or "Marchetti (2016)", as a publication year in the measurement.
+- Show the estimate a claim states, and why one is left out, in the claim envelope.
+
 ## v0.31.0 on 15th of December, 2026
 
 - Name a scorer in the measurement setup, with its model, version, reasoning effort, prompt SHA-256, the run's research model and the model that wrote the envelope builder; refuse a scorer that is either of those two models.
