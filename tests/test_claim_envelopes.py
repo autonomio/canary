@@ -1291,6 +1291,7 @@ def test_the_claims_recorded_time_point_is_the_outcomes_with_its_span_unless_its
 def test_the_dashboard_marks_the_claims_time_point_and_says_it_is_the_claims(tmp_path):
     import re
     import subprocess
+
     from canary import dashboard
     script = dashboard.UI_PATH.read_text()
     functions = []
@@ -1307,13 +1308,14 @@ assert.match(envelopeStatement('Vomiting in 2 days fell.', {outcome:{time_point:
 assert.match(envelopeTimePoint(point, 'claim_field'), /2 days from discharge .*as the claim records it/);
 assert.doesNotMatch(envelopeTimePoint(point, 'result_field'), /as the claim records it/);
 """)
-    result = subprocess.run(['node', str(probe)], capture_output=True, text=True)
+    result = subprocess.run(['node', str(probe)], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
 
 
 def test_the_dashboard_shows_the_estimate_a_claim_states_and_why_one_is_left_out(tmp_path):
     import re
     import subprocess
+
     from canary import dashboard
     script = dashboard.UI_PATH.read_text()
     functions = []
@@ -1331,9 +1333,9 @@ assert.match(shown, /Risk ratio 1.31 · confidence interval \\(95%\\) 0.94 to 1.
 assert.match(envelopeEstimate({measure:{other:'Rate ratio'},value:{decimal:'2'}}), /Rate ratio 2 .*not tied/);
 assert.match(envelopeEstimate({measure:'odds_ratio',value:at('2',0),interval:{level:{state:'unreported',note:'x'},low:at('1',0),high:at('3',0)}}), /level not stated/);
 """)
-    result = subprocess.run(['node', str(probe)], capture_output=True, text=True)
+    result = subprocess.run(['node', str(probe)], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
     for kind in ('estimate_not_in_result', 'estimate_not_reproduced', 'estimate_measure_not_recorded',
                  'estimate_not_above_zero', 'estimate_interval_reversed', 'estimate_level_out_of_range',
-                 'estimate_interval_partly_stated'):
+                 'estimate_interval_partly_stated', 'test_unreadable'):
         assert kind + ':`' in script
