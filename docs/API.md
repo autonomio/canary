@@ -552,9 +552,12 @@ value and role right, scope fine and nothing invented, are sampled with the setu
 least five, or all of them when there are fewer. A person reviews every row it marks wrong and every sampled row. When
 a person scores any row the scorer marked right wrong, sampled or not, every row it marked right goes to review,
 `escalated` is true and `found_wrong` names those rows. A row whose scorer score a person rejected without scoring it
-is listed in `rejected` and goes to review. The scorer's score of a row is its first proposal from the named scorer,
-so a later proposal cannot change the sample. A
-person's accepted or changed score replaces the scorer's. The review gives its `state`, `waiting_for_scorer`,
+is listed in `rejected` and goes to review. The scorer's score of a row is its first proposal from the named scorer
+that fits the row, and it is the score both the sample and the result use, so a later proposal cannot change either. A
+proposal that says the row has an envelope value when it has none, or none when it has one, is listed in
+`unreadable_decisions` and the scorer scores the row again. A person's accepted or changed score replaces the
+scorer's; it counts as a review only when it is recorded after the scorer's score, so a score a person recorded
+before the scorer ran still leaves the row to review. The review gives its `state`, `waiting_for_scorer`,
 `reviewing` or `complete`; how many rows the scorer scored, `scored_by_scorer`, and those it has not, `waiting`; the
 rows it marked wrong, `flagged`; how many it marked right; the rows `sampled`; those it marked right that a person
 found wrong, `found_wrong`; those whose score a person rejected, `rejected`; how many rows are to review and how many a person reviewed; the rows still `unreviewed`; reviews beyond the plan; and the rows
