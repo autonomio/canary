@@ -1,4 +1,5 @@
 import jsonschema
+import pytest
 from test_claim_envelopes import ASSERTION, bound, built, claim, result, study
 
 from canary import claim_envelopes as envelopes
@@ -79,6 +80,24 @@ def test_a_p_value_is_sent_only_when_the_result_records_the_same():
     assert {'kind': 'test_not_in_result', 'comparison': '=', 'decimal': '0.16'} in row['issues']
     row = compared(STATEMENT.replace('p = 0.16', 'p < 0.05'), qualitative='Significant, p<.05.')
     assert row['envelope']['assertion']['test']['comparison'] == '<'
+
+
+@pytest.mark.parametrize('written, held, comparison', [
+    ('p > 0.05', 'No difference, p>0.05.', '>'), ('p ≤ 0.001', 'Reported p ≤ 0.001.', '≤'),
+    ('p ≥ 0.2', 'p ≥ 0.2 for all arms.', '≥'), ('p <= 0.01', 'Significant, p ≤ 0.01.', '≤'),
+    ('P >= 0.5', 'Authors report p>=0.5.', '≥')])
+def test_a_p_value_may_be_compared_by_greater_than_or_either_bound(written, held, comparison):
+    statement = STATEMENT.replace('p = 0.16', written)
+    row = compared(statement, qualitative=held)
+    test = row['envelope']['assertion']['test']
+    assert test['comparison'] == comparison and test['value']['span']['text'] == written.split()[-1]
+    jsonschema.validate(row['envelope'], envelopes.definition('envelope'))
+
+
+def test_a_p_value_bound_the_other_way_in_the_result_is_not_sent():
+    row = compared(STATEMENT.replace('p = 0.16', 'p > 0.05'), qualitative='Significant, p < 0.05.')
+    assert row['envelope']['assertion']['test'] == {'state': 'unknown', 'note': envelope_text.UNCHECKED}
+    assert {'kind': 'test_not_in_result', 'comparison': '>', 'decimal': '0.05'} in row['issues']
 
 
 def test_each_dose_duration_and_age_the_statement_writes_is_kept_only_when_a_result_writes_it():

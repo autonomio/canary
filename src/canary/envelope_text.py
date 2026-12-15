@@ -498,7 +498,8 @@ def group_comparison(statement: str, result: Record, study: Record | None,
     return found, read
 
 
-TEST = re.compile(rf'\b[pP]\s*(=|<)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9])')
+TEST = re.compile(rf'\b[pP]\s*(<=|>=|=|<|>|≤|≥)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9])')
+COMPARISONS = {'<=': '≤', '>=': '≥'}
 
 
 def _test_value(written: str) -> Fraction | None:
@@ -515,14 +516,15 @@ def _test_number(statement: str, start: int, end: int) -> Record:
 
 
 def test(statement: str, result: Record | None, issues: list[Record]) -> Record | None:
-    """The statement's p-value, when the study result's recorded text holds the same comparison and value."""
+    """The statement's p-value with its comparison, =, <, >, ≤ or ≥, when the study result's recorded text holds the same
+    comparison and value; <= and >= are read as ≤ and ≥."""
     written = list(TEST.finditer(statement))
     if not written:
         return None
     if len(written) > 1:
         issues.append({'kind': 'several_tests_in_claim', 'count': len(written)})
         return _unstated('unknown', 'The statement reports more than one test.')
-    comparison = written[0].group(1)
+    comparison = COMPARISONS.get(written[0].group(1), written[0].group(1))
     number = _test_number(statement, written[0].start(2), written[0].end(2))
     if number['decimal'] is None:
         issues.append({'kind': 'test_unreadable', 'text': written[0].group(2)})
@@ -533,7 +535,8 @@ def test(statement: str, result: Record | None, issues: list[Record]) -> Record 
     recorded = (result or {}).get('outcome_result') if isinstance((result or {}).get('outcome_result'), dict) else {}
     held = ' '.join(t for t in (_text(recorded.get('qualitative')), _text(recorded.get('precision'))) if t)
     exact = Fraction(number['decimal'])
-    if not any(m.group(1) == comparison and _test_value(m.group(2)) == exact for m in TEST.finditer(held)):
+    if not any(COMPARISONS.get(m.group(1), m.group(1)) == comparison and _test_value(m.group(2)) == exact
+               for m in TEST.finditer(held)):
         issues.append({'kind': 'test_not_in_result', 'comparison': comparison, 'decimal': number['decimal']})
         return _unstated('unknown', UNCHECKED)
     return {'comparison': comparison, 'value': number}
