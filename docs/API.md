@@ -290,16 +290,17 @@ under protocol 1.0; a run sealed after it sends the mapped envelopes in its edit
 [Envelopes in the edition](#envelopes-in-the-edition) describes.
 
 Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/26810bf/scripts/worth.py).
-The copy in `study_worth.py` and the 1.4 definitions in `resolvent_envelope_1_4.json` come from that revision.
+The copy in `study_worth.py` comes from that revision, and the 1.5 definitions in `resolvent_envelope_1_5.json` from
+[caf1f0b](https://github.com/autonomio/resolvent/blob/caf1f0b/docs/schemas/submission.schema.json) (#107).
 Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
-A claim envelope is the record Resolvent's contribution protocol 1.4 keeps for one claim: the scope it asserts and the
+A claim envelope is the record Resolvent's contribution protocol 1.5, as 1.4 before it, keeps for one claim: the scope it asserts and the
 scope its studies observed, its outcome, its assertion (relation, value and uncertainty), the studies behind it, its
 provenance and the assessments decided for them. `GET /api/runs/{key}/claim-envelopes` lists every claim of a finished
 run with its envelope, or `envelope: null` and the `reason` it has none. The envelopes are built from the latest
 contribution edition, named in `edition` by its number and SHA-256, so a corrected value or a revised claim is the one
-enveloped and a withdrawn claim has no envelope. The 1.4 study records the envelopes name are in `studies`; a study
-record that does not meet the 1.4 schema, or cannot be built from what the study records, is listed in
+enveloped and a withdrawn claim has no envelope. The study records the envelopes name are in `studies`; a study
+record that does not meet the 1.5 schema, or cannot be built from what the study records, is listed in
 `studies_not_sent` with its errors, and no envelope names it: a
 claim citing it lists `study_record_not_sent` and sends no assessment of it. The MCP tool is
 `canary_claim_envelopes`, and `canary bundle KEY --envelopes` prints the same response. A run that has not finished
@@ -391,6 +392,23 @@ equals the decimal exactly, and a number written with a bare decimal point, such
 words for `0.03`. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
 same forms the assertion keeps a number for, so a number kept is a number anchored. An assertion keeps no number
 from words of the other sign.
+
+A group comparison also carries the effect `estimate` the claim states, under protocol 1.5: the study result's
+recorded estimate, its effect measure and its confidence interval, each kept where the statement writes it. The
+measure is one of 1.5's seven names, as `Risk ratio` or `RR` gives `risk_ratio`, or else `{"other": ...}` in the
+result's words. The interval is sent only when the statement writes both bounds, alone or as one range such as
+`0.23–0.71` or `−0.4 to 0.05`, and its level only when the statement writes it too, as in `98.6% CI`; otherwise the
+level is `unreported`. When the comparison carries the estimate, it replaces a `quantitative` value that is the same
+estimate, and the interval moves from the assertion's uncertainty into the estimate. A claim that states the estimate
+and no group number keeps it as its `quantitative` value. A calculated estimate that its own recorded calculation
+does not reproduce is not sent (`estimate_not_reproduced`); one the result records no measure for is not sent
+(`estimate_measure_not_recorded`); and an estimate the statement writes that the result does not record is listed as
+`estimate_not_in_result`. An estimate Resolvent would refuse is left out and listed, and the rest of the envelope is
+still sent: a risk, odds or hazard ratio or a ratio of means whose value or interval low is not above 0
+(`estimate_not_above_zero`), an interval running high to low (`estimate_interval_reversed`) and a level not above 0
+and at most 100 (`estimate_level_out_of_range`). Only one bound written is `estimate_interval_partly_stated`, and the
+estimate goes without its interval. A p-value may be compared by `=`, `<`, `>`, `≤` or `≥`; `<=` and `>=` read as `≤`
+and `≥`, and the result's text must hold the same comparison and value.
 A value the claim does not write, or writes in more than one place, keeps no span and is listed, and each span is
 checked against the statement before it is served. `counts.values_without_span` counts the values with no span.
 
@@ -406,19 +424,20 @@ send is listed in the claim's `issues`. The Resolvent export is unchanged; the e
 
 ## Envelopes in the edition
 
-A run sealed under Resolvent contribution protocol 1.4 sends its claim envelopes in the bytes of each contribution
+A run sealed under Resolvent contribution protocol 1.4 or 1.5 sends its claim envelopes in the bytes of each contribution
 edition. When a run is sealed, Canary builds its envelopes before any decision, writes them to `claim-envelopes.json`
-and seals the bundle again, so its inventory pins that file. Edition 1 is then the export with `schema_version` `1.4`,
+and seals the bundle again, so its inventory pins that file. Edition 1 is then the export with `schema_version` `1.5`,
 `edition` `{"number": 1, "replaces_sha256": null}`, every field a 1.0 export sends, and each claim's envelope and the
 study records they name mapped onto the contribution's own IDs. A run sealed before the switch keeps its 1.0 edition 1
 byte for byte; Resolvent admits a 1.4 edition of such a run only after
 [autonomio/resolvent#100](https://github.com/autonomio/resolvent/issues/100).
 
-Each later edition of a 1.4 run names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
+Each later edition of a 1.4 or 1.5 run is sent under 1.5, pinned to Resolvent `caf1f0b`, so a rebuilt envelope may
+carry an estimate; the editions of one run may move from 1.4 to 1.5. It names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
 SHA-256 of that edition's JSON with sorted keys, no whitespace and UTF-8. `method_metadata.contribution_edition`
 keeps naming it by the SHA-256 of its bytes in `previous_sha256`. A correction edition rebuilds the envelopes from
 the corrected edition and the decisions recorded through it, and stores the set with the edition. An explicit rebuild
-of a 1.4 run whose latest edition does not already carry the rebuilt envelopes makes a new edition carrying them, with
+of a 1.4 or 1.5 run whose latest edition does not already carry the rebuilt envelopes makes a new edition carrying them, with
 the reason `envelopes not sent with this edition` when that edition was sent without them. Envelopes that cannot be
 mapped onto the contribution make no edition, and the rebuild returns 409 `envelopes_not_mapped`.
 
@@ -454,12 +473,12 @@ sends the studies the sent envelopes name; any other entry of the set is listed 
 problem with the contribution itself that leaves no claim out, such as a source whose paper cannot be read, in
 `contribution_issues`. Only when no envelope can be mapped is the edition sent without any.
 Sealing a finished run and attaching its envelopes happen under one hold of the bundle lock, and a run whose edition 1
-a decision stored first keeps that edition, with the reason in the service log. The contribution editions list gives each edition's `protocol`, and under 1.4 its `edition` record and
-`envelopes` status. An import whose 1.4 editions do not each name their own number and the canonical-JSON digest of
-the edition before them, an edition that cannot be read, or one sent under an older protocol after a 1.4 edition is
-refused. A rebuild makes a 1.4 edition when anything it sends would change: the claims
-with their envelopes, the studies, the limitations or the envelope status other than when and by which code it was
-built. When the builder fails in any way, a correction still makes its
+a decision stored first keeps that edition, with the reason in the service log. The contribution editions list gives each edition's `protocol`, and under 1.4 or 1.5 its `edition` record and
+`envelopes` status. An import whose 1.4 or 1.5 editions do not each name their own number and the canonical-JSON digest of
+the edition before them, an edition that cannot be read, or one sent under an older protocol after a 1.4 or 1.5 edition is
+refused. A rebuild makes an edition when anything it sends would change: the claims
+with their envelopes, the studies, the limitations or the envelope status other than when, by which code and under which of 1.4 and 1.5 it
+was built. When the builder fails in any way, a correction still makes its
 edition; its envelopes travel in the bytes and are not stored as a set.
 
 ## Measurement
