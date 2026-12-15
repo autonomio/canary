@@ -35,17 +35,18 @@ VERDICTS = ('pass', 'fail', 'not_covered')
 SAMPLE = Fraction(1, 10)
 MARGIN = Fraction(1, 100)
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
-ETAL = re.compile(r"et al\.(?:['\u2019]s)?\s+$")
+ETAL = re.compile(r"et al\.(?:['\u2019]s)?(?:\s+|\s*[(\[]\s*)$")
 POSSESSIVE = re.compile(r"['\u2019]s\b")
 BRACKETED = re.compile(r"[(\[][^()\[\]]*\s+$")
 CLOSED = re.compile(r"\s*[)\]]")
+OPENED = re.compile(r"[(\[]\s*$")
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
              'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
              'Total', 'Under', 'Until', 'Up', 'With', 'Within', 'Since', 'Through', 'Throughout', 'Despite', 'Than',
              'Per', 'Across', 'Following', 'Versus')
 NAMES = [
     ('publication year', re.compile(r"(?:et al\.(?:['\u2019]s)?|(?<![\w\u00c0-\u024f])(?!(?:" + '|'.join(NOT_NAMES)
-                                    + r")\s)[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019-]+)\s+$"),
+                                    + r")\s)[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019-]+)(?:\s+|\s*[(\[]\s*)$"),
      re.compile(r'(19|20)[0-9]{2}$'), re.compile(r'\s*(%|(?:mg|g|kg|ml|mL|CFU|IU|days?|weeks?|months?|years?|patients|'
                                                  r'participants|children|people|adults|subjects|cases|individuals|women|'
                                                  r'men|infants|volunteers|samples|units|trials|studies)\b)')),
@@ -159,7 +160,10 @@ def cited_works(view: Record | None) -> frozenset[tuple[str, int]]:
 
 def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, int]]) -> bool:
     """Whether the year `written` is cited: after "et al.", with a possessive, inside brackets that close after it, or
-    after a word the first author of one of the run's references published that year is cited by."""
+    after a word the first author of one of the run's references published that year is cited by. Each of these may
+    put the year in its own brackets, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)"."""
+    if OPENED.search(before) and not CLOSED.match(after):
+        return False
     if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after)):
         return True
     name = NAME_BEFORE.search(before)
@@ -169,12 +173,12 @@ def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, in
 
 MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',
           'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec')
-NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*)\s+$")
+NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*?)(?:['\u2019]s)?(?:\s+|\s*[(\[]\s*)$")
 
 
 def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str, int]] = frozenset()) -> str | None:
     """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
-    from 1900 to 2099 after "et al.", after a capitalised name with a possessive, as in "Wang 2024's trial", after
+    from 1900 to 2099 after "et al.", alone in brackets or not, after a capitalised name with a possessive, as in "Wang 2024's trial", after
     a capitalised name inside brackets that close after the year, as in "(Wang 2024)", or after a word the first
     author of one of the run's references published that year is cited by (see `surnames`), as in "Shafaghi 2016 in
     Iranian patients"; never

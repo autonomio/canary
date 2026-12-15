@@ -576,3 +576,15 @@ def test_a_year_after_a_surname_with_an_apostrophe_is_a_publication_year(tmp_pat
     statement = "Patients' 2016 visits were counted."
     [year] = measurement.numbers(statement)
     assert measurement.name_number(statement, year['start'], year['end'], measurement.cited_works(view)) is None
+
+
+def test_a_year_in_its_own_brackets_after_a_citation_is_a_publication_year():
+    from canary.measurement import name_number, numbers
+    works = frozenset({('marchetti', 2016), ('golshekan', 2013)})
+    for statement in ("In Marchetti et al.’s (2016) Italian trial", 'As Smith et al. [2019] found',
+                      'reports by Marchetti (2016), Golshekan (2013) and others', "only Marchetti’s (2016) comparison"):
+        years = [n for n in numbers(statement) if len(n['text']) == 4]
+        assert [name_number(statement, n['start'], n['end'], works) for n in years] == ['publication year'] * len(years)
+    for statement in ('Marchetti (2015) found', 'Smith (2019 data) rose', 'In (2019) rose', 'Among (1999) adults',
+                      'Marchetti et al. (2016 children) rose'):
+        assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement
