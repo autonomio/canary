@@ -15,6 +15,7 @@ NAME = 'claim-envelopes.json'
 PROTOCOL = '1.5'
 EDITION_PROTOCOLS = ('1.4', '1.5')
 RESOLVENT_REVISION = 'caf1f0b2de8bc7493c73f816ec93e2b10b07026e'
+REVISIONS = {'1.4': '2a43775b0f15a422c87ed86a6f32cdc79d2ed845', '1.5': RESOLVENT_REVISION}
 NOT_BUILT = ('Canary could not build claim envelopes for this contribution edition, so the claims listed in '
              'method_metadata.claim_envelopes.not_sent go without them, each with the reason. Rebuilding the envelopes '
              'adds them as a later edition.')
@@ -136,13 +137,15 @@ def _has_editions(workspace: Path) -> bool:
 
 
 def contribution(result: Record, sealed: Record) -> Record:
-    """Edition 1 under protocol 1.5: the 1.0 contribution `result` with every field it sends, numbered as edition 1,
-    carrying the envelopes built at sealing."""
+    """Edition 1: the 1.0 contribution `result` with every field it sends, numbered as edition 1, carrying the
+    envelopes built at sealing, under the protocol they were sealed under, 1.5 or else 1.4, so the edition a run sent
+    before Canary moved to 1.5 keeps its bytes."""
+    protocol = '1.5' if sealed.get('protocol') == '1.5' else '1.4'
     document = copy.deepcopy(result)
-    document.update(schema_version=PROTOCOL, edition={'number': 1, 'replaces_sha256': None})
-    document['method_metadata'] = dict(document['method_metadata'], destination_contract_revision=RESOLVENT_REVISION)
+    document.update(schema_version=protocol, edition={'number': 1, 'replaces_sha256': None})
+    document['method_metadata'] = dict(document['method_metadata'], destination_contract_revision=REVISIONS[protocol])
     made_by = sealed.get('builder') if isinstance(sealed.get('builder'), dict) else {}
-    return embed(document, sealed, made_by, 'sealing')
+    return embed(document, sealed, made_by, 'sealing', protocol=protocol)
 
 
 def bare(document: Record) -> Record:
@@ -161,15 +164,16 @@ def bare(document: Record) -> Record:
 
 
 def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
-          kept: Record | None = None, touched: set[str] | None = None) -> Record:
+          kept: Record | None = None, touched: set[str] | None = None, protocol: str = PROTOCOL) -> Record:
     """`document`, a 1.4 or 1.5 edition, carrying the envelope set `found`, mapped onto the contribution's own IDs, and
-    sent under protocol 1.5 to the revision that defines it, since a rebuilt envelope may state an estimate 1.4 lacks.
+    sent under `protocol` to the revision that defines it: 1.5 for every edition after the first, since a rebuilt
+    envelope may state an estimate 1.4 lacks, and for edition 1 the protocol it was sealed under.
     When the set was not built or cannot be mapped, `kept`, the edition this one follows, gives its envelopes and
     studies to every claim outside `touched`; each claim left without one is listed with the reason."""
     previous = copy.deepcopy(document if kept is None else kept)
     document = bare(document)
-    document['schema_version'] = PROTOCOL
-    document['method_metadata'] = dict(document['method_metadata'], destination_contract_revision=RESOLVENT_REVISION)
+    document['schema_version'] = protocol
+    document['method_metadata'] = dict(document['method_metadata'], destination_contract_revision=REVISIONS[protocol])
     ungraded = {claim['id']: claim['uncertainty'] for claim in document['claims']}
     reason = (found.get('failure') or {}).get('error')
     failed: dict[str, str] = {}
@@ -209,7 +213,7 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
     if not document.get('studies'):
         document.pop('studies', None)
     claims = document['claims']
-    status = {'protocol': PROTOCOL, 'built_at': built_at, 'built': reason is None,
+    status = {'protocol': protocol, 'built_at': built_at, 'built': reason is None,
               'builder': {k: made_by.get(k) for k in ('version', 'builder_sha256')},
               'claims': len(claims), 'with_envelope': sum('envelope' in claim for claim in claims)}
     if graded:

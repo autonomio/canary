@@ -108,6 +108,28 @@ def test_a_correction_edition_replaces_its_predecessor_by_digest_and_carries_reb
     assert kept['edition'] == {'number': 2, 'sha256': second['sha256']}
 
 
+def test_a_run_sealed_under_1_4_keeps_edition_1_and_its_corrections_follow_under_1_5(tmp_path, monkeypatch):
+    from test_contribution_editions import correction, document, record, revised
+
+    from canary import contribution_editions, review_history
+    with monkeypatch.context() as patched:
+        patched.setattr(sealed_envelopes, 'PROTOCOL', '1.4')
+        workspace = sealed_run(tmp_path / 'run')
+    sealed = contribution_editions.sealed_bytes(workspace)
+    first = json.loads(sealed)
+    assert first['schema_version'] == '1.4' and first['method_metadata']['claim_envelopes']['protocol'] == '1.4'
+    assert first['method_metadata']['destination_contract_revision'] == sealed_envelopes.REVISIONS['1.4']
+    assert all('envelope' in claim for claim in first['claims'])
+    replaced = record(workspace, correction('Corrected value', revised()))
+    last = review_history.edition(workspace)['last_entry']
+    review_history.append(workspace, correction('Corrected again', revised('Revised twice.'), status='modified'),
+                          request_id='r2', expected_last_entry=last, replaces=replaced)
+    rows = stored(workspace)
+    assert [document(row['body'])['schema_version'] for row in rows] == ['1.4', '1.5', '1.5']
+    assert rows[0]['body'] == sealed and contribution_editions.unlinked(rows) == []
+    assert document(rows[1]['body'])['edition']['replaces_sha256'] == sealed_envelopes.digest(first)
+
+
 def test_a_correction_built_by_another_builder_names_both_reasons_and_both_fingerprints(tmp_path, monkeypatch):
     from test_contribution_editions import correction, document, record, revised
 
