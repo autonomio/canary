@@ -1094,11 +1094,21 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         single = mine[0] if len(mine) == 1 else None
         read = []
-        if single is not None and not _states_a_number(assertion.get('value')):
-            compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')), issues)
-            if compared is not None:
+        if single is not None:
+            numbered = _states_a_number(assertion.get('value'))
+            found_issues: list[Record] = []
+            compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')),
+                                                                 found_issues)
+            estimated = compared is not None and ('estimate' in compared or any(
+                i['kind'] in envelope_text.ESTIMATE_LEFT_OUT for i in found_issues))
+            if compared is not None and (not numbered or estimated):
+                issues.extend(found_issues)
                 assertion['value'] = compared
                 read.extend('/assertion/value' + path for path in from_text)
+                if numbered:
+                    assertion.pop('uncertainty', None)
+            elif not numbered:
+                issues.extend(found_issues)
         tested = envelope_text.test(text, single, issues)
         if tested is not None:
             assertion['test'] = tested

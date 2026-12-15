@@ -495,7 +495,103 @@ def group_comparison(statement: str, result: Record, study: Record | None,
     found = {'type': 'group_comparison', 'outcome_kind': kind, 'groups': groups}
     if any('proportion' in g for g in groups):
         found['proportion_scale'] = 'percent'
+    stated_estimate = estimate(statement, result, issues)
+    if stated_estimate is not None:
+        found['estimate'] = stated_estimate
     return found, read
+
+
+MEASURES = {'risk_ratio': (r'risk ratio|relative risk', 'RR'), 'odds_ratio': (r'odds ratio', 'OR'),
+            'hazard_ratio': (r'hazard ratio', 'HR'), 'risk_difference': (r'(?:absolute )?risk difference', 'RD'),
+            'standardized_mean_difference': (r'standardi[sz]ed mean difference', 'SMD'),
+            'mean_difference': (r'mean difference', 'MD'), 'ratio_of_means': (r'ratio of means', 'RoM')}
+RATIOS = ('risk_ratio', 'odds_ratio', 'hazard_ratio', 'ratio_of_means')
+ESTIMATE_LEFT_OUT = ('estimate_not_reproduced', 'estimate_measure_not_recorded', 'estimate_not_above_zero',
+                     'estimate_interval_reversed', 'estimate_level_out_of_range')
+MEASURE_WORDS = '|'.join(f'(?i:{words})|{short}' for words, short in MEASURES.values())
+WRITTEN_ESTIMATE = re.compile(rf'\b(?:{MEASURE_WORDS})\b[^0-9{DASH}.]{{0,20}}?((?:[{DASH}]\s?)?{NUMBER})(?![0-9])')
+NO_LEVEL = 'The claim states the interval without its confidence level.'
+
+
+def measure(recorded: Any) -> str | Record | None:
+    """The effect measure a result records, as a 1.5 measure name, or by its own words when it is none of the seven;
+    None when the result records none."""
+    words = _text(recorded)
+    if words is None or not words.strip():
+        return None
+    words = ' '.join(words.split())
+    for name, (long, short) in MEASURES.items():
+        if re.fullmatch(rf'(?i:{long})(?:\s*\({short}\))?|{short}', words):
+            return name
+    return {'other': words}
+
+
+def _written_estimates(statement: str) -> list[str]:
+    """Each estimate the statement writes after an effect measure's name, such as RR 1.31, as decimal text."""
+    found = []
+    for match in WRITTEN_ESTIMATE.finditer(statement):
+        written = re.sub(r'\s', '', match.group(1))
+        negative = written[:1] in DASH.replace('\\', '')
+        text = decimal(written.lstrip(DASH.replace('\\', '')))
+        if text is not None:
+            found.append(('-' + text) if negative and _fraction(text) != 0 else text)
+    return found
+
+
+def estimate(statement: str, result: Record, issues: list[Record]) -> Record | None:
+    """The effect estimate the statement states, taken from the study result's recorded estimate, measure and
+    confidence interval and kept where the statement writes them: the interval only when it writes both bounds, its
+    level only when it writes that too. A calculated estimate the result's own calculation does not reproduce is not
+    sent. An estimate Resolvent would refuse, a ratio at or below 0, an interval running high to low or a level
+    outside 0 to 100, is left out and listed, and the rest of the envelope is still sent."""
+    from .study_table import calculation_check
+    recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+    field = recorded.get('estimate')
+    value = _recorded(field, signed=True)
+    where = {'study_result_id': result.get('id')}
+    written = _written_estimates(statement)
+    placed = _stated(statement, value) if value is not None else None
+    if placed is None:
+        issues.extend({'kind': 'estimate_not_in_result', **where, 'decimal': text} for text in dict.fromkeys(written)
+                      if value is None or _fraction(text) != _fraction(value))
+        return None
+    if isinstance(field, dict) and field.get('origin') == 'calculated':
+        check = calculation_check({'origin': 'calculated', 'text': value, 'calculation': field.get('calculation')})
+        if check is not None and check['status'] == 'not_reproduced':
+            issues.append({'kind': 'estimate_not_reproduced', **where, 'decimal': value, 'computed': check['computed']})
+            return None
+    name = measure(recorded.get('effect_measure'))
+    if name is None:
+        issues.append({'kind': 'estimate_measure_not_recorded', **where, 'decimal': value})
+        return None
+    found: Record = {'measure': name, 'value': placed}
+    precision = recorded.get('precision') if isinstance(recorded.get('precision'), dict) else {}
+    if precision.get('kind') == 'confidence_interval':
+        low, high = _recorded(precision.get('low'), signed=True), _recorded(precision.get('high'), signed=True)
+        bounds = [_stated(statement, low) if low is not None else None, _stated(statement, high) if high is not None else None]
+        if all(bounds):
+            level = _recorded(precision.get('level'))
+            stated_level = _stated(statement, level, r'\s*%') if level is not None else None
+            found['interval'] = {'level': stated_level or _unstated('unreported', NO_LEVEL), 'low': bounds[0], 'high': bounds[1]}
+        elif any(bounds):
+            issues.append({'kind': 'estimate_interval_partly_stated', **where, 'low': low, 'high': high})
+    interval = found.get('interval', {})
+    checked = [('value', value), *((('interval low', interval['low']['decimal']),) if interval else ())]
+    if name in RATIOS:
+        for part, number in checked:
+            if Fraction(number) <= 0:
+                issues.append({'kind': 'estimate_not_above_zero', **where, 'measure': name, 'field': part,
+                               'decimal': number})
+                return None
+    if interval and Fraction(interval['low']['decimal']) > Fraction(interval['high']['decimal']):
+        issues.append({'kind': 'estimate_interval_reversed', **where, 'low': interval['low']['decimal'],
+                       'high': interval['high']['decimal']})
+        return None
+    level = interval.get('level', {}) if interval else {}
+    if 'decimal' in level and not 0 < Fraction(level['decimal']) <= 100:
+        issues.append({'kind': 'estimate_level_out_of_range', **where, 'level': level['decimal']})
+        return None
+    return found
 
 
 TEST = re.compile(rf'\b[pP]\s*(<=|>=|=|<|>|≤|≥)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9])')

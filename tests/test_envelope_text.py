@@ -16,10 +16,11 @@ def groups(*rows):
 
 
 def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=None, qualitative='Authors report p = 0.16.',
-             units='%', population='Children aged 6–16 years', time='4–6 weeks after treatment'):
+             units='%', population='Children aged 6–16 years', time='4–6 weeks after treatment', recorded=None):
     found = result(estimate=dict(bound('1.31'), origin='calculated'), groups=rows or groups(('G1', '77.1', '35'), ('G2', '58.8', '34')),
                    qualitative=bound(qualitative), time_point=bound(time),
                    precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('0.94'), 'high': bound('1.83')})
+    found['outcome_result'].update(recorded or {})
     found['fields'].update(intervention=bound(SYNBIOTIC), comparator=bound(CONTROL), units=bound(units))
     described = study(groups=[{'id': 'G1', 'description': bound(synbiotic)}, {'id': 'G2', 'description': bound(control)}])
     described['characteristics']['population'] = bound(population)
@@ -1066,3 +1067,111 @@ def test_an_asserted_quantity_matches_by_value_not_wording_and_a_group_size_only
     envelope_text.claimed_quantities(statement, [quantity('sample_size', '237', 'participants', 'children', 'all')],
                                      [], issues, total, swapped, roles)
     assert issues == []
+
+
+ESTIMATED = STATEMENT.replace('(p = 0.16)', '(RR 1.31, 95% CI 0.94 to 1.83)')
+
+
+def stated(statement, written, after=0):
+    start = statement.index(written, after)
+    return {'start': start, 'end': start + len(written), 'text': written}
+
+
+def test_the_estimate_the_claim_states_is_sent_from_the_result_with_its_interval_where_the_claim_writes_them():
+    row = compared(ESTIMATED)
+    value = row['envelope']['assertion']['value']
+    assert value['estimate'] == {
+        'measure': 'risk_ratio', 'value': {'decimal': '1.31', 'span': stated(ESTIMATED, '1.31')},
+        'interval': {'level': {'decimal': '95', 'span': stated(ESTIMATED, '95')},
+                     'low': {'decimal': '0.94', 'span': stated(ESTIMATED, '0.94')},
+                     'high': {'decimal': '1.83', 'span': stated(ESTIMATED, '1.83')}}}
+    assert value['groups'][0]['events'] == {'decimal': '27', 'span': stated(ESTIMATED, '27')}
+    assert {row['origins'][f'/assertion/value/estimate/{p}'] for p in
+            ('value', 'interval/level', 'interval/low', 'interval/high')} == {envelope_text.FIELD}
+    jsonschema.validate(row['envelope'], envelopes.definition('envelope'))
+    assert not [i for i in row['issues'] if i['kind'].startswith('estimate')]
+    assert 'uncertainty' not in row['envelope']['assertion']
+
+
+def test_a_claim_stating_only_the_estimate_keeps_it_as_its_value_with_its_interval():
+    statement = 'Eradication was more likely with inulin (RR 1.31, 95% CI 0.94 to 1.83).'
+    assertion = compared(statement)['envelope']['assertion']
+    assert assertion['value'] == {'type': 'quantitative', 'number': {'decimal': '1.31', 'span': stated(statement, '1.31')}}
+    assert assertion['uncertainty']['low'] == {'decimal': '0.94', 'span': stated(statement, '0.94')}
+
+
+def test_an_estimate_keeps_only_the_parts_the_claim_writes():
+    statement = STATEMENT.replace('(p = 0.16)', '(RR 1.31; 0.94 to 1.83)')
+    interval = compared(statement)['envelope']['assertion']['value']['estimate']['interval']
+    assert interval['level'] == {'state': 'unreported', 'note': envelope_text.NO_LEVEL}
+    assert compared(STATEMENT.replace('(p = 0.16)', '(RR 1.31)'))['envelope']['assertion']['value']['estimate'] == {
+        'measure': 'risk_ratio', 'value': {'decimal': '1.31', 'span': stated(STATEMENT.replace('(p = 0.16)', '(RR 1.31)'), '1.31')}}
+    row = compared(STATEMENT.replace('(p = 0.16)', '(RR 1.31, upper limit 1.83)'))
+    assert 'interval' not in row['envelope']['assertion']['value']['estimate']
+    assert {'kind': 'estimate_interval_partly_stated', 'study_result_id': 'R1', 'low': '0.94', 'high': '1.83'} in row['issues']
+    assert 'estimate' not in compared()['envelope']['assertion']['value']
+
+
+@pytest.mark.parametrize('recorded, written, field, number', [
+    ({'estimate': dict(bound('0'), origin='reported')}, '(RR 0, 95% CI 0.94 to 1.83)', 'value', '0'),
+    ({'precision': {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('-0.2'), 'high': bound('1.83')}},
+     '(RR 1.31, 95% CI −0.2 to 1.83)', 'interval low', '-0.2'),
+    ({'effect_measure': bound('Odds ratio'), 'precision': {'kind': 'confidence_interval', 'level': bound('95'),
+                                                           'low': bound('0'), 'high': bound('1.83')}},
+     '(OR 1.31, 95% CI 0 to 1.83)', 'interval low', '0')])
+def test_a_ratio_estimate_at_or_below_0_is_left_out_and_listed_and_the_rest_is_sent(recorded, written, field, number):
+    row = compared(STATEMENT.replace('(p = 0.16)', written), recorded=recorded)
+    value = row['envelope']['assertion']['value']
+    assert 'estimate' not in value and value['groups'][0]['events']['decimal'] == '27'
+    measure = 'odds_ratio' if 'Odds' in str(recorded) else 'risk_ratio'
+    assert {'kind': 'estimate_not_above_zero', 'study_result_id': 'R1', 'measure': measure, 'field': field,
+            'decimal': number} in row['issues']
+    jsonschema.validate(row['envelope'], envelopes.definition('envelope'))
+
+
+def test_a_difference_estimate_may_be_negative_and_keeps_its_sign():
+    statement = STATEMENT.replace('(p = 0.16)', '(risk difference −0.18, 95% CI −0.4 to 0.05)')
+    row = compared(statement, recorded={
+        'effect_measure': bound('Risk difference'), 'estimate': dict(bound('-0.18'), origin='reported'),
+        'precision': {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('-0.4'), 'high': bound('0.05')}})
+    found = row['envelope']['assertion']['value']['estimate']
+    assert found['measure'] == 'risk_difference'
+    assert found['value'] == {'decimal': '-0.18', 'span': stated(statement, '−0.18')}
+    assert found['interval']['low'] == {'decimal': '-0.4', 'span': stated(statement, '−0.4')}
+    jsonschema.validate(row['envelope'], envelopes.definition('envelope'))
+
+
+def test_an_estimate_the_result_cannot_check_is_not_sent_and_says_why():
+    row = compared(STATEMENT.replace('(p = 0.16)', '(RR 1.45)'))
+    assert 'estimate' not in row['envelope']['assertion']['value']
+    assert {'kind': 'estimate_not_in_result', 'study_result_id': 'R1', 'decimal': '1.45'} in row['issues']
+    calculation = {'formula': 'a / b', 'inputs': [{'name': 'a', 'value': '1'}, {'name': 'b', 'value': '2'}]}
+    row = compared(ESTIMATED, recorded={'estimate': dict(bound('1.31'), origin='calculated', calculation=calculation)})
+    assert 'estimate' not in row['envelope']['assertion']['value']
+    assert {'kind': 'estimate_not_reproduced', 'study_result_id': 'R1', 'decimal': '1.31', 'computed': 0.5} in row['issues']
+    calculation['inputs'][0]['value'] = '2.62'
+    row = compared(ESTIMATED, recorded={'estimate': dict(bound('1.31'), origin='calculated', calculation=calculation)})
+    assert row['envelope']['assertion']['value']['estimate']['value']['decimal'] == '1.31'
+    row = compared(ESTIMATED, recorded={'effect_measure': None})
+    assert 'estimate' not in row['envelope']['assertion']['value']
+    assert {'kind': 'estimate_measure_not_recorded', 'study_result_id': 'R1', 'decimal': '1.31'} in row['issues']
+
+
+def test_an_estimate_resolvent_would_refuse_for_its_interval_is_left_out():
+    reversed_ = compared(STATEMENT.replace('(p = 0.16)', '(RR 1.31, 95% CI 1.83 to 0.94)'), recorded={
+        'precision': {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('1.83'), 'high': bound('0.94')}})
+    assert 'estimate' not in reversed_['envelope']['assertion']['value']
+    assert {'kind': 'estimate_interval_reversed', 'study_result_id': 'R1', 'low': '1.83', 'high': '0.94'} in reversed_['issues']
+    level = compared(STATEMENT.replace('(p = 0.16)', '(RR 1.31, 195% CI 0.94 to 1.83)'), recorded={
+        'precision': {'kind': 'confidence_interval', 'level': bound('195'), 'low': bound('0.94'), 'high': bound('1.83')}})
+    assert 'estimate' not in level['envelope']['assertion']['value']
+    assert {'kind': 'estimate_level_out_of_range', 'study_result_id': 'R1', 'level': '195'} in level['issues']
+
+
+def test_a_recorded_measure_is_named_by_protocol_1_5_or_kept_in_its_own_words():
+    assert [envelope_text.measure(bound(w)) for w in ('Risk ratio', 'relative risk', 'RR', 'Odds ratio (OR)', 'HR',
+                                                     'Standardised mean difference', 'mean difference', 'Ratio of means')] \
+        == ['risk_ratio', 'risk_ratio', 'risk_ratio', 'odds_ratio', 'hazard_ratio', 'standardized_mean_difference',
+            'mean_difference', 'ratio_of_means']
+    assert envelope_text.measure(bound('Rate ratio')) == {'other': 'Rate ratio'}
+    assert envelope_text.measure(None) is None and envelope_text.measure(bound('  ')) is None
