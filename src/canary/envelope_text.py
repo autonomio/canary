@@ -508,11 +508,16 @@ MEASURES = {'risk_ratio': (r'risk ratio|relative risk', 'RR'), 'odds_ratio': (r'
             'standardized_mean_difference': (r'standardi[sz]ed mean difference', 'SMD'),
             'mean_difference': (r'mean difference', 'MD'), 'ratio_of_means': (r'ratio of means', 'RoM')}
 RATIOS = ('risk_ratio', 'odds_ratio', 'hazard_ratio', 'ratio_of_means')
-ESTIMATE_LEFT_OUT = ('estimate_not_reproduced', 'estimate_measure_not_recorded', 'estimate_not_above_zero',
-                     'estimate_interval_reversed', 'estimate_level_out_of_range')
-MEASURE_WORDS = '|'.join(f'(?i:{words})|{short}' for words, short in MEASURES.values())
-WRITTEN_ESTIMATE = re.compile(rf'\b(?:{MEASURE_WORDS})\b[^0-9{DASH}.]{{0,20}}?((?:[{DASH}]\s?)?{NUMBER})(?![0-9])')
+ESTIMATE_LEFT_OUT = ('estimate_not_reproduced', 'estimate_not_above_zero', 'estimate_interval_reversed',
+                     'estimate_level_out_of_range')
+MEASURE_WORDS = '|'.join(f'(?i:{words})\\b[^0-9{DASH}.]{{0,20}}?|{short}\\s*[:=,]?\\s*' for words, short in MEASURES.values())
+UNIT_AFTER = r'\s*(?:bpm|mmHg|mg|µg|μg|kg|g|ml|mL|l|L|cm|mm|kcal|years?|months?|weeks?|days?|hours?|h|min|'\
+             r'beats|breaths|points?|units?|IU|%)(?![A-Za-z])'
+WRITTEN_ESTIMATE = re.compile(rf'\b(?:{MEASURE_WORDS})((?:[{DASH}]\s?)?{NUMBER})(?![0-9]|[.,][0-9])(?!{UNIT_AFTER})')
 NO_LEVEL = 'The claim states the interval without its confidence level.'
+LEVEL = r'\s*%(?=\s*(?:CI\b|C\.I\.|confidence (?:interval|limit)))'
+NOT_A_MEASURE = re.compile(r'(?i)(?:not[ _](?:reported|applicable|stated|recorded)|unknown|unreported|none|n/?a)')
+FLATTENED_POWER = re.compile(r'\s*[×x·*]\s*10(?![0-9]*\s*[\^⁰¹²³⁴⁵⁶⁷⁸⁹⁻eE])[-\u2212\u2010\u2013]?[0-9]*|\^[-\u2212\u2010\u2013]?[0-9]*')
 
 
 def measure(recorded: Any) -> str | Record | None:
@@ -522,6 +527,8 @@ def measure(recorded: Any) -> str | Record | None:
     if words is None or not words.strip():
         return None
     words = ' '.join(words.split())
+    if NOT_A_MEASURE.fullmatch(words):
+        return None
     for name, (long, short) in MEASURES.items():
         if re.fullmatch(rf'(?i:{long})(?:\s*\({short}\))?|{short}', words):
             return name
@@ -537,6 +544,16 @@ def _written_estimates(statement: str) -> list[str]:
         text = decimal(written.lstrip(DASH.replace('\\', '')))
         if text is not None:
             found.append(('-' + text) if negative and _fraction(text) != 0 else text)
+    return found
+
+
+def _placed(statement: str, value: str | None, after: str = '') -> Record | None:
+    """The number `value` where the statement writes it, or, when it does not, where it writes the same number without
+    the trailing zeros its recorded text carries, as 0.41 for a recorded 0.4100."""
+    found = _stated(statement, value, after) if value is not None else None
+    if found is None and value is not None and '.' in value and value.endswith('0'):
+        trimmed = value.rstrip('0').rstrip('.')
+        found = _stated(statement, trimmed, after) if trimmed not in ('', '-') else None
     return found
 
 
@@ -565,7 +582,7 @@ def estimate(statement: str, result: Record, issues: list[Record]) -> Record | N
     value = _recorded(field, signed=True)
     where = {'study_result_id': result.get('id')}
     written = _written_estimates(statement)
-    placed = _stated(statement, value) if value is not None else None
+    placed = _placed(statement, value)
     if placed is None:
         issues.extend({'kind': 'estimate_not_in_result', **where, 'decimal': text} for text in dict.fromkeys(written)
                       if value is None or _fraction(text) != _fraction(value))
@@ -583,17 +600,18 @@ def estimate(statement: str, result: Record, issues: list[Record]) -> Record | N
     precision = recorded.get('precision') if isinstance(recorded.get('precision'), dict) else {}
     if precision.get('kind') == 'confidence_interval':
         low, high = _recorded(precision.get('low'), signed=True), _recorded(precision.get('high'), signed=True)
-        bounds = [_stated(statement, low) if low is not None else None, _stated(statement, high) if high is not None else None]
+        bounds = [_placed(statement, low), _placed(statement, high)]
         if low is not None and high is not None and not all(bounds):
-            bounds = _bounds(statement, low, high) or bounds
+            bounds = (_bounds(statement, low, high) or _bounds(statement, *(b.rstrip('0').rstrip('.') if '.' in b else b
+                                                                          for b in (low, high))) or bounds)
         if all(bounds):
             level = _recorded(precision.get('level'))
-            stated_level = _stated(statement, level, r'\s*%') if level is not None else None
+            stated_level = _placed(statement, level, LEVEL)
             found['interval'] = {'level': stated_level or _unstated('unreported', NO_LEVEL), 'low': bounds[0], 'high': bounds[1]}
         elif any(bounds):
             issues.append({'kind': 'estimate_interval_partly_stated', **where, 'low': low, 'high': high})
     interval = found.get('interval', {})
-    checked = [('value', value), *((('interval low', interval['low']['decimal']),) if interval else ())]
+    checked = [('value', placed['decimal']), *((('interval low', interval['low']['decimal']),) if interval else ())]
     if name in RATIOS:
         for part, number in checked:
             if Fraction(number) <= 0:
@@ -628,9 +646,17 @@ def _test_number(statement: str, start: int, end: int) -> Record:
     return {'decimal': exact, 'span': {'start': start, 'end': end, 'text': written}} if exact else {'decimal': None}
 
 
+def _flattened(text: str, match: re.Match) -> str | None:
+    """The whole number a p-value match starts when that number is a power of ten written without its caret, as
+    2 × 10-5, or as 10^-5, which the match alone would read as 2 or 10; None otherwise."""
+    tail = FLATTENED_POWER.match(text, match.end(2))
+    return text[match.start(2):tail.end()] if tail else None
+
+
 def test(statement: str, result: Record | None, issues: list[Record]) -> Record | None:
     """The statement's p-value with its comparison, =, <, >, ≤ or ≥, when the study result's recorded text holds the same
-    comparison and value; <= and >= are read as ≤ and ≥."""
+    comparison and value; <= and >= are read as ≤ and ≥. A p-value written as a power of ten without its caret, as
+    2 × 10-5, is listed as unreadable rather than read as its first number."""
     written = list(TEST.finditer(statement))
     if not written:
         return None
@@ -639,8 +665,11 @@ def test(statement: str, result: Record | None, issues: list[Record]) -> Record 
         return _unstated('unknown', 'The statement reports more than one test.')
     comparison = COMPARISONS.get(written[0].group(1), written[0].group(1))
     number = _test_number(statement, written[0].start(2), written[0].end(2))
+    flattened = _flattened(statement, written[0])
+    if flattened is not None:
+        number = {'decimal': None}
     if number['decimal'] is None:
-        issues.append({'kind': 'test_unreadable', 'text': written[0].group(2)})
+        issues.append({'kind': 'test_unreadable', 'text': flattened or written[0].group(2)})
         return _unstated('unknown', 'The statement writes a p-value that cannot be read as a decimal.')
     if result is None:
         issues.append({'kind': 'test_without_one_result', 'comparison': comparison, 'decimal': number['decimal']})
@@ -649,7 +678,7 @@ def test(statement: str, result: Record | None, issues: list[Record]) -> Record 
     held = ' '.join(t for t in (_text(recorded.get('qualitative')), _text(recorded.get('precision'))) if t)
     exact = Fraction(number['decimal'])
     if not any(COMPARISONS.get(m.group(1), m.group(1)) == comparison and _test_value(m.group(2)) == exact
-               for m in TEST.finditer(held)):
+               and _flattened(held, m) is None for m in TEST.finditer(held)):
         issues.append({'kind': 'test_not_in_result', 'comparison': comparison, 'decimal': number['decimal']})
         return _unstated('unknown', UNCHECKED)
     return {'comparison': comparison, 'value': number}

@@ -1075,6 +1075,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         claimed = merged['assertion'][0] if 'assertion' in merged else recorded_assertion({'assertion': recorded['assertion']})
         assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
         issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
+        from_result = None
         if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
         elif synthesis is not None:
@@ -1084,6 +1085,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             if pooled is not None:
                 assertion['uncertainty'] = pooled
         elif len(own) == 1:
+            from_result = own[0]
             kind = _value_type(claimed, own[0])
             assertion['value'] = result_value(kind, claimed, own[0], values, issues)
             spread = uncertainty((own[0].get('outcome_result') or {}).get('precision'), values, issues) \
@@ -1107,7 +1109,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             found_issues: list[Record] = []
             compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')),
                                                                  found_issues)
-            estimated = compared is not None and ('estimate' in compared or any(
+            estimated = compared is not None and from_result is single and ('estimate' in compared or any(
                 i['kind'] in envelope_text.ESTIMATE_LEFT_OUT for i in found_issues))
             if compared is not None and (not numbered or estimated):
                 issues.extend(found_issues)
@@ -1117,6 +1119,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                     assertion.pop('uncertainty', None)
             elif not numbered:
                 issues.extend(found_issues)
+            else:
+                issues.extend(i for i in found_issues if str(i.get('kind')).startswith('estimate_'))
         tested = envelope_text.test(text, single, issues)
         if tested is not None:
             assertion['test'] = tested
@@ -1194,7 +1198,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         place = occurrence(claim)
         try:
             out.append(one(claim, place))
-        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, ArithmeticError) as error:
             out.append({'claim_id': claim.get('id'), **place, 'statement': claim.get('text'), 'envelope': None,
                         'reason': 'Canary could not build an envelope from what this claim records.',
                         'issues': [{'kind': 'envelope_not_built', 'error': f'{type(error).__name__}: {str(error)[:200]}'}],

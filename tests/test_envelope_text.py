@@ -1,6 +1,6 @@
 import jsonschema
 import pytest
-from test_claim_envelopes import ASSERTION, bound, built, claim, result, study
+from test_claim_envelopes import ASSERTION, bound, built, claim, result, statistics, study, synthesis_graph
 
 from canary import claim_envelopes as envelopes
 from canary import envelope_text
@@ -16,7 +16,8 @@ def groups(*rows):
 
 
 def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=None, qualitative='Authors report p = 0.16.',
-             units='%', population='Children aged 6–16 years', time='4–6 weeks after treatment', recorded=None):
+             units='%', population='Children aged 6–16 years', time='4–6 weeks after treatment', recorded=None,
+             assertion=ASSERTION, graph=None):
     found = result(estimate=dict(bound('1.31'), origin='calculated'), groups=rows or groups(('G1', '77.1', '35'), ('G2', '58.8', '34')),
                    qualitative=bound(qualitative), time_point=bound(time),
                    precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('0.94'), 'high': bound('1.83')})
@@ -24,7 +25,8 @@ def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=
     found['fields'].update(intervention=bound(SYNBIOTIC), comparator=bound(CONTROL), units=bound(units))
     described = study(groups=[{'id': 'G1', 'description': bound(synbiotic)}, {'id': 'G2', 'description': bound(control)}])
     described['characteristics']['population'] = bound(population)
-    rows, _ = built({'claims': [claim(text=statement, assertion=ASSERTION)], 'study_results': [found], 'studies': [described]})
+    rows, _ = built({'claims': [claim(text=statement, assertion=assertion)], 'study_results': [found], 'studies': [described],
+                     **(graph or {})})
     return rows[0]
 
 
@@ -1220,3 +1222,69 @@ def test_an_interval_written_as_a_range_is_tied_to_both_bounds(written):
                         'high': {'decimal': '1.83', 'span': stated(statement, '1.83')}}
     assert not [i for i in row['issues'] if i['kind'].startswith('estimate')]
     jsonschema.validate(row['envelope'], envelopes.definition('envelope'))
+
+
+def test_a_value_a_person_or_a_synthesis_gives_is_never_replaced_by_the_groups_beside_an_estimate():
+    directional = {'type': 'directional', 'direction': 'increase'}
+    row = compared(ESTIMATED, assertion=dict(ASSERTION, value_type=directional))
+    assert row['envelope']['assertion']['value'] == directional
+    pooled = ESTIMATED + ' Pooled, eradication was 1.18 times as likely (95% CI 1.04 to 1.34).'
+    syntheses = synthesis_graph(effect_measure='Risk ratio', **statistics('reproduced'))['syntheses']
+    assertion = compared(pooled, graph={'syntheses': syntheses})['envelope']['assertion']
+    assert assertion['value']['type'] == 'quantitative' and assertion['value']['number']['decimal'] == '1.18'
+    assert assertion['uncertainty']['low']['decimal'] == '1.04'
+
+
+def test_a_result_with_no_effect_measure_keeps_its_number_and_lists_why_no_estimate_is_sent():
+    statement = 'Eradication was more likely with inulin (RR 1.31, 95% CI 0.94 to 1.83) in 27/35 versus 20/34.'
+    row = compared(statement, recorded={'effect_measure': None})
+    assertion = row['envelope']['assertion']
+    assert assertion['value'] == {'type': 'quantitative', 'number': {'decimal': '1.31', 'span': stated(statement, '1.31')}}
+    assert assertion['uncertainty']['high']['decimal'] == '1.83'
+    assert {'kind': 'estimate_measure_not_recorded', 'study_result_id': 'R1', 'decimal': '1.31'} in row['issues']
+    for words in ('Not reported', 'not_reported', 'unknown', 'N/A'):
+        assert envelope_text.measure(words) is None
+    assert envelope_text.measure('Rate ratio') == {'other': 'Rate ratio'}
+
+
+def test_an_estimate_recorded_with_trailing_zeros_is_tied_to_the_claim_s_shorter_text():
+    precision = {'kind': 'confidence_interval', 'level': bound('95.0'), 'low': bound('0.9400'), 'high': bound('1.8300')}
+    row = compared(ESTIMATED, recorded={'estimate': dict(bound('1.3100'), origin='calculated'), 'precision': precision})
+    found = row['envelope']['assertion']['value']['estimate']
+    assert found['value'] == {'decimal': '1.31', 'span': stated(ESTIMATED, '1.31')}
+    assert found['interval']['low'] == {'decimal': '0.94', 'span': stated(ESTIMATED, '0.94')}
+    assert found['interval']['level'] == {'decimal': '95', 'span': stated(ESTIMATED, '95')}
+    jsonschema.validate(row['envelope'], envelopes.definition('envelope'))
+    ranged = ESTIMATED.replace('0.94 to 1.83', '0.94–1.83')
+    assert compared(ranged, recorded={'precision': precision})['envelope']['assertion']['value']['estimate']['interval'][
+        'high'] == {'decimal': '1.83', 'span': stated(ranged, '1.83')}
+
+
+def test_a_percentage_is_the_interval_s_level_only_when_it_names_the_interval():
+    statement = 'In 95% of children, eradication was more likely (RR 1.31, 0.94 to 1.83) in 27/35 versus 20/34.'
+    interval = compared(statement)['envelope']['assertion']['value']['estimate']['interval']
+    assert interval['level'] == {'state': 'unreported', 'note': envelope_text.NO_LEVEL}
+    for written in ('95% CI', '95% confidence interval'):
+        statement = ESTIMATED.replace('95% CI', written)
+        level = compared(statement)['envelope']['assertion']['value']['estimate']['interval']['level']
+        assert level == {'decimal': '95', 'span': stated(statement, '95')}
+
+
+def test_only_a_number_after_an_effect_measure_s_name_is_read_as_a_written_estimate():
+    assert envelope_text._written_estimates('RR 1.31, odds ratio of 2.5, HR=0.8 and MD -1.2') == ['1.31', '2.5', '0.8', '-1.2']
+    assert envelope_text._written_estimates('HR 72 bpm in children OR adolescents aged 6, MD 1.2 points') == []
+
+
+def test_a_calculation_input_too_large_for_a_float_leaves_the_estimate_pending_and_the_envelope_built():
+    calculation = {'formula': 'a / b', 'inputs': [{'name': 'a', 'value': 10 ** 400}, {'name': 'b', 'value': '2'}]}
+    row = compared(ESTIMATED, recorded={'estimate': dict(bound('1.31'), origin='calculated', calculation=calculation)})
+    assert row['envelope'] is not None
+    assert row['envelope']['assertion']['value']['estimate']['value']['decimal'] == '1.31'
+
+
+@pytest.mark.parametrize('written', ['p = 2 × 10-5', 'p < 10^-5', 'p = 3.2 x 10\u22125'])
+def test_a_p_value_written_as_a_power_of_ten_without_its_caret_is_listed_and_never_read_as_its_first_number(written):
+    issues = []
+    found = envelope_text.test('Eradication rose (' + written + ').', None, issues)
+    assert found['state'] == 'unknown'
+    assert issues == [{'kind': 'test_unreadable', 'text': written.split(' ', 2)[2]}]
