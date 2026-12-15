@@ -496,45 +496,59 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
                           'researched this run; record a new setup.')
     joined = join(envelopes, Path(workspace), setup, export, view)
     drawn = sorted(r['id'] for r in joined['rows']) if scorer else sample(joined['rows'], setup['seed'])
-    held, proposals = {}, {}
+    anchored = {r['id']: r['anchor'] is not None for r in joined['rows']}
+    listed = set()
+
+    def fits(row_id: str, row: Record) -> bool:
+        body = row['decision']['measurement']
+        none = (body['role'] == 'no_envelope_value', body['scope'] == 'no_envelope_value')
+        if row_id not in anchored or not (any(none) if anchored[row_id] else not all(none)):
+            return True
+        if row['id'] not in listed:
+            listed.add(row['id'])
+            unreadable.append({'entry_id': row['id'], 'subject_id': 'measurement:' + row_id,
+                               'problem': 'The score says the row has an envelope value when it has none, or none '
+                                          'when it has one.'})
+        return False
+
+    held, proposals, decided_rows = {}, {}, {}
     for subject in dict.fromkeys(r['subject'] for r in rows_of if r['subject'] != SETUP):
+        row_id = subject.removeprefix('measurement:')
         history = [r for r in rows_of if r['subject'] == subject
                    and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']]
         conflicting(subject, history)
-        found = standing_in(history, scorer_problem is None)
-        if found is not None:
-            held[subject.removeprefix('measurement:')] = found
-        if scorer:
-            own = [r for r in history if r['decision']['status'] == 'proposed'
-                   and by_scorer(r['decision'].get('proposed_by'), scorer)]
-            if own and scorer_problem is None:
-                proposals[subject.removeprefix('measurement:')] = own[0]
-            for r in history:
-                proposer = r['decision'].get('proposed_by') or {}
-                if (r['decision']['status'] == 'proposed' and proposer.get('kind') == 'software'
-                        and not by_scorer(proposer, scorer)):
-                    unreadable.append({'entry_id': r['id'], 'subject_id': subject,
-                                       'problem': 'Proposed by software the setup does not name as its scorer, so it '
-                                                  'does not count.'})
-    anchored = {r['id']: r['anchor'] is not None for r in joined['rows']}
-    listed = set()
-    for found_in in (held, proposals):
-        for row_id, row in list(found_in.items()):
-            body = row['decision']['measurement']
-            none = (body['role'] == 'no_envelope_value', body['scope'] == 'no_envelope_value')
-            if row_id in anchored and (any(none) if anchored[row_id] else not all(none)):
-                if row['id'] not in listed:
-                    listed.add(row['id'])
-                    unreadable.append({'entry_id': row['id'], 'subject_id': 'measurement:' + row_id,
-                                       'problem': 'The score says the row has an envelope value when it has none, or '
-                                                  'none when it has one.'})
-                del found_in[row_id]
+        if not scorer:
+            found = standing_in(history, True)
+            if found is not None and fits(row_id, found):
+                held[row_id] = found
+            continue
+        for r in history:
+            proposer = r['decision'].get('proposed_by') or {}
+            if (r['decision']['status'] == 'proposed' and proposer.get('kind') == 'software'
+                    and not by_scorer(proposer, scorer)):
+                unreadable.append({'entry_id': r['id'], 'subject_id': subject,
+                                   'problem': 'Proposed by software the setup does not name as its scorer, so it '
+                                              'does not count.'})
+        pin = None
+        if scorer_problem is None:
+            pin = next((r for r in history if r['decision']['status'] == 'proposed'
+                        and by_scorer(r['decision'].get('proposed_by'), scorer) and fits(row_id, r)), None)
+        if pin is not None:
+            proposals[row_id] = pin
+        people = [r for r in _standing(history, entries) if fits(row_id, r)]
+        if people:
+            held[row_id] = people[-1]
+        elif pin is not None and pin['id'] not in replaced:
+            held[row_id] = pin
+        after = [r for r in people if pin is not None and history.index(r) > history.index(pin)]
+        if after:
+            decided_rows[row_id] = after[-1]
     scored = {row_id: row['decision']['measurement'] for row_id, row in held.items()}
     scorers = {row_id: row['decision']['decided_by'] or row['decision']['proposed_by'] for row_id, row in held.items()}
     review = None
     if scorer:
-        decided = {i: scored[i] for i, row in held.items() if row['decision']['status'] != 'proposed'}
-        rejected = frozenset(i for i in proposals if i not in held)
+        decided = {i: row['decision']['measurement'] for i, row in decided_rows.items()}
+        rejected = frozenset(i for i, pin in proposals.items() if pin['id'] in replaced and i not in decided_rows)
         review = dict(review_plan(sorted(anchored), {i: r['decision']['measurement'] for i, r in proposals.items()},
                                   decided, setup['seed'], rejected), scorer=scorer, problem=scorer_problem)
         reviewing = {**{i: 'flagged' for i in review['flagged']}, **{i: 'sampled' for i in review['sampled']},

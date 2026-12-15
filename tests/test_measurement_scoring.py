@@ -316,3 +316,42 @@ def test_a_rejected_scorer_score_goes_back_to_a_person_and_the_first_proposal_pi
     pinned = measurement.read(envelopes, workspace, history(scores, extra=[later]), research_model='gpt-6.1-sol')
     assert pinned['result']['review']['flagged'] == []
     assert {r['id']: r['scorer_score']['entry_id'] for r in pinned['rows']}['C1/1.34/1'] == 'p1'
+
+
+def test_a_person_score_recorded_before_the_scorer_proposal_is_not_a_review_of_it(workspace):
+    envelopes = {'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}
+    early = [{'id': f'e{n}', 'replaces': None, 'decision': decision('measurement:' + i, anchored_score(i))}
+             for n, i in enumerate(ROWS)]
+    entries = history({})[:1] + early + history({i: anchored_score(i, invented=True) for i in ROWS})[1:]
+    found = measurement.read(envelopes, workspace, entries, research_model='gpt-6.1-sol')
+    review = found['result']['review']
+    assert review['flagged'] == sorted(ROWS) and review['reviewed'] == 0 and review['state'] == 'reviewing'
+    assert found['result']['outcome'] == 'incomplete' and not any(r['reviewed'] for r in found['rows'])
+    after = [{'id': f'a{n}', 'replaces': f'p{n}', 'decision': decision('measurement:' + i, anchored_score(i))}
+             for n, i in enumerate(ROWS)]
+    settled = measurement.read(envelopes, workspace, entries + after, research_model='gpt-6.1-sol')
+    assert settled['result']['review']['state'] == 'complete' and settled['result']['review']['reviewed'] == 6
+
+
+def test_the_pinned_proposal_is_the_scorers_score_in_the_sample_and_the_result(workspace):
+    envelopes = {'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}
+    entries = history({i: anchored_score(i) for i in ROWS})
+    base = measurement.read(envelopes, workspace, entries, research_model='gpt-6.1-sol')
+    outside = next(i for i in ROWS if i not in base['result']['review']['sampled'])
+    late = {'id': 'late', 'replaces': None, 'decision': proposal('measurement:' + outside,
+                                                                 anchored_score(outside, invented=True))}
+    found = measurement.read(envelopes, workspace, entries + [late], research_model='gpt-6.1-sol')
+    assert found['result']['invented'] == [] and found['result']['outcome'] == base['result']['outcome']
+    assert {r['id']: r['score_entry'] for r in found['rows']}[outside] == f'p{ROWS.index(outside)}'
+    assert found['result']['review']['sampled'] == base['result']['review']['sampled']
+
+
+def test_a_proposal_that_does_not_fit_its_number_is_listed_and_the_next_one_is_pinned(workspace):
+    envelopes = {'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}
+    wrong_shape = {'id': 'bad', 'replaces': None, 'decision': proposal('measurement:C1/446/1', score())}
+    scores = {i: anchored_score(i) for i in ROWS}
+    entries = history({})[:1] + [wrong_shape] + history(scores)[1:]
+    found = measurement.read(envelopes, workspace, entries, research_model='gpt-6.1-sol')
+    assert 'C1/446/1' not in found['result']['review']['waiting'] and found['result']['review']['state'] != 'waiting_for_scorer'
+    assert {r['id']: r['scorer_score']['entry_id'] for r in found['rows']}['C1/446/1'] == f"p{ROWS.index('C1/446/1')}"
+    assert [u['entry_id'] for u in found['unreadable_decisions']] == ['bad']
