@@ -1286,3 +1286,26 @@ def test_the_claims_recorded_time_point_is_the_outcomes_with_its_span_unless_its
     assert any(i['kind'] == 'time_point_not_in_result' for i in rows[0]['issues'])
     rows, _ = built({'claims': [claim(text=text, asserted_scope=dict(SCOPE, time_point=dict(point, words='two days')))]})
     assert rows[0]['envelope']['outcome']['time_point'] == '6 weeks'
+
+
+def test_the_dashboard_marks_the_claims_time_point_and_says_it_is_the_claims(tmp_path):
+    import re
+    import subprocess
+    from canary import dashboard
+    script = dashboard.UI_PATH.read_text()
+    functions = []
+    for name in ('envelopeText', 'envelopeUnstated', 'envelopeStatement', 'envelopeTimePoint'):
+        match = re.search(r'(?:^|\n)\s*function ' + name + r'\([^\n]*', script)
+        end = re.search(r'\n\s*function ', script[match.end():])
+        functions.append(script[match.start():match.end() + end.start()])
+    probe = tmp_path / 'time-point.js'
+    probe.write_text('\n'.join(functions) + """
+const assert=require('node:assert/strict');
+const esc=String;
+const point={value:{decimal:'2',span:{start:12,end:13,text:'2'}},unit:'day',from:{other:'discharge'}};
+assert.match(envelopeStatement('Vomiting in 2 days fell.', {outcome:{time_point:point}}), /in <mark>2<\\/mark> days/);
+assert.match(envelopeTimePoint(point, 'claim_field'), /2 days from discharge .*as the claim records it/);
+assert.doesNotMatch(envelopeTimePoint(point, 'result_field'), /as the claim records it/);
+""")
+    result = subprocess.run(['node', str(probe)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
