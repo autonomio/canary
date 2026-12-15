@@ -289,13 +289,12 @@ The original IDs remain in the stored envelopes. A run sealed before the switch 
 under protocol 1.0; a run sealed after it sends the mapped envelopes in its edition bytes, as
 [Envelopes in the edition](#envelopes-in-the-edition) describes.
 
-Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/26810bf/scripts/worth.py).
-The copy in `study_worth.py` comes from that revision, except that two time points match when their values and
-units are equal and their starts are equal or either start is unstated, so a claim's own time point matches the
-shared counts the study results record. Resolvent adopted the same rule at
-[a01f077](https://github.com/autonomio/resolvent/commit/a01f077) (#109, core 1.21.0). The pinned receiver,
-`caf1f0b`, compares time points as written, so it can refuse a claim this rule grades low on its own time point. The 1.5 definitions in `resolvent_envelope_1_5.json` come from
-[caf1f0b](https://github.com/autonomio/resolvent/blob/caf1f0b/docs/schemas/submission.schema.json) (#107).
+Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/a01f077/scripts/worth.py).
+The copy in `study_worth.py` comes from the pinned receiver, `a01f077` (#109, core 1.21.0): two time points match when
+their values and units are equal and their starts are equal or either start is unstated, so a claim's own time point
+matches the shared counts the study results record. The 1.5 definitions in `resolvent_envelope_1_5.json` come from
+the same revision's [schema](https://github.com/autonomio/resolvent/blob/a01f077/docs/schemas/submission.schema.json),
+unchanged since `caf1f0b` (#107).
 Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
 A claim envelope is the record Resolvent's contribution protocol 1.5, as 1.4 before it, keeps for one claim: the scope it asserts and the
@@ -359,8 +358,9 @@ as a wider age range or a longer duration, is listed as `scope_strengthened`, an
 `asserted_quantity_not_observed`; both are sent as the claim records them. A quantity matches one observed by kind,
 unit and value; how its subject is worded does not decide. A sample size the statement writes as a group's total in
 the group comparison matches only that group's recorded total, by role, or the results' whole total, so it cannot
-pass on the other arm's. A time point no linked result records as
-its typed time point is listed as `time_point_not_in_result`. Otherwise the claim's recorded time point is the
+pass on the other arm's; a group that records no role takes the one its description gives, as in the group comparison.
+A time point no linked result records as its typed time point is listed as `time_point_not_in_result`; a start named
+as another, such as discharge, matches only a result counted from a start of the same name, ignoring case. Otherwise the claim's recorded time point is the
 outcome's `time_point`, with origin `claim_field` and its value's span in the statement, in place of one taken from
 the results, which can differ across the studies of a synthesis; the scope's `time` stays the claim's words. A malformed quantity or time point, or one whose words the statement does not
 write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. Each number an envelope sends is exact decimal text: a value read from a source keeps the text it was recorded with, a
@@ -421,6 +421,8 @@ and at most 100 (`estimate_level_out_of_range`). Only one bound written is `esti
 estimate goes without its interval. A p-value may be compared by `=`, `<`, `>`, `≤` or `≥`; `<=` and `>=` read as `≤`
 and `≥`, and the result's text must hold the same comparison and value. A p-value written as a power of ten without
 its caret, as `2 × 10-5`, or as a bare power of ten, as `10^-5`, is listed as `test_unreadable` and not sent.
+No recorded number is tied to the digits of a p-value, or of a confidence level other than the interval's own, so a
+ratio of 0.16 is not found in `p = 0.16`, nor a proportion of 95% in `95% CI`.
 A value the claim does not write, or writes in more than one place, keeps no span and is listed, and each span is
 checked against the statement before it is served. `counts.values_without_span` counts the values with no span.
 
@@ -446,7 +448,7 @@ study records they name mapped onto the contribution's own IDs. A run sealed bef
 byte for byte; Resolvent admits a 1.4 edition of such a run only after
 [autonomio/resolvent#100](https://github.com/autonomio/resolvent/issues/100).
 
-Each later edition of a 1.4 or 1.5 run is sent under 1.5, pinned to Resolvent `caf1f0b`, so a rebuilt envelope may
+Each later edition of a 1.4 or 1.5 run is sent under 1.5, pinned to Resolvent `a01f077`, so a rebuilt envelope may
 carry an estimate; the editions of one run may move from 1.4 to 1.5. It names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
 SHA-256 of that edition's JSON with sorted keys, no whitespace and UTF-8. `method_metadata.contribution_edition`
 keeps naming it by the SHA-256 of its bytes in `previous_sha256`. A correction edition rebuilds the envelopes from
