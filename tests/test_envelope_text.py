@@ -1015,3 +1015,35 @@ def test_a_person_who_leaves_quantities_out_agrees_with_one_who_records_the_mode
     model = {'asserted_scope': {'quantities': [asked('dose', '900 mg', 'mg', value='900')], 'time_point': None}}
     disputed = {'asserted_scope': [('e1', {'population': 'x'}), ('e2', {'quantities': model['asserted_scope']['quantities']})]}
     assert envelopes.asserted_numbers(model, {}, disputed)['quantities'] == model['asserted_scope']['quantities']
+
+
+def test_an_asserted_quantity_matches_by_value_not_wording_and_a_group_size_only_its_own_arm():
+    from canary import envelope_text
+    statement = 'Vomiting fell: 20/119 versus 49/118 children after a single dose over 4 hours.'
+    observed = [{'kind': 'dose', 'subject': 'initial assigned administration', 'value': {'decimal': '1'}, 'unit': 'dose'},
+                {'kind': 'duration', 'subject': 'interval for counting fluid', 'value': {'decimal': '4'}, 'unit': 'hour'}]
+    groups = [{'kind': 'sample_size', 'value': {'decimal': '119'}, 'unit': 'participants', 'role': 'intervention'},
+              {'kind': 'sample_size', 'value': {'decimal': '118'}, 'unit': 'participants', 'role': 'comparator'}]
+    roles = {(statement.index('119'), statement.index('119') + 3): 'intervention',
+             (statement.index('118'), statement.index('118') + 3): 'comparator'}
+
+    def quantity(kind, value, unit, words, subject):
+        return {'kind': kind, 'subject': subject, 'statistic': None, 'value': value, 'low': None, 'high': None,
+                'unit': unit, 'analysis_population': None, 'words': words}
+    recorded = [quantity('dose', '1', 'dose', 'a single dose', 'ondansetron'),
+                quantity('duration', '4', 'hour', '4 hours', 'observation period'),
+                quantity('sample_size', '119', 'participants', '20/119', 'ondansetron group'),
+                quantity('sample_size', '118', 'participants', '49/118', 'placebo group')]
+    issues = []
+    found = envelope_text.claimed_quantities(statement, recorded, observed, issues, [], groups, roles)
+    assert len(found) == 4 and issues == []
+    swapped = [dict(g, value={'decimal': {'119': '118', '118': '119'}[g['value']['decimal']]}) for g in groups]
+    issues = []
+    envelope_text.claimed_quantities(statement, recorded[2:], [], issues, [], swapped, roles)
+    assert [(i['kind'], i['asserted']) for i in issues] == [('asserted_quantity_not_observed', ['119']),
+                                                           ('asserted_quantity_not_observed', ['118'])]
+    issues = []
+    total = [{'kind': 'sample_size', 'value': {'decimal': '237'}, 'unit': 'participants'}]
+    envelope_text.claimed_quantities(statement, [quantity('sample_size', '237', 'participants', 'children', 'all')],
+                                     [], issues, total, swapped, roles)
+    assert issues == []

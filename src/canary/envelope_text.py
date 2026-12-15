@@ -857,16 +857,13 @@ def _interval(row: Record) -> tuple[Fraction, Fraction] | None:
 
 
 def _scope_relation(row: Record, observed: list[Record]) -> tuple[str, Record | None]:
-    """How a quantity the claim asserts stands to those its study results observed: held when one observed holds it or
-    a wider range of the same kind does, strengthened when it reaches beyond one it overlaps or, for a duration, runs
-    longer than any observed, else missing."""
+    """How a quantity the claim asserts stands to those its study results observed, by kind, unit and value and never
+    by how its subject is worded: held when one observed holds it or a wider range of the same kind does, strengthened
+    when it reaches beyond one it overlaps or, for a duration, runs longer than any observed, else missing."""
     mine = _interval(row)
     unit = _signature(row)[2]
     same = [h for h in observed if h['kind'] == row['kind'] and _signature(h)[2] == unit and _interval(h) is not None
             and (row.get('statistic') is None or h.get('statistic') in (None, row['statistic']))]
-    if row.get('subject'):
-        named = [h for h in same if isinstance(h.get('subject'), str) and h['subject'].casefold() == row['subject'].casefold()]
-        same = named or [h for h in same if not h.get('subject')]
     if mine is None or not same:
         return 'missing', None
     low, high = mine
@@ -905,13 +902,39 @@ def sample_totals(results: list[Record]) -> list[Record]:
             for n in dict.fromkeys(found) if n.denominator == 1]
 
 
+def group_totals(results: list[Record]) -> list[Record]:
+    """Each group total the linked results record, as a sample size with the group's role."""
+    found = []
+    for result in results:
+        recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        for group in _list(recorded.get('groups')):
+            total = _recorded(group.get('denominator')) if isinstance(group, dict) else None
+            if total is not None and Fraction(total).denominator == 1:
+                found.append({'kind': 'sample_size', 'value': {'decimal': total}, 'unit': 'participants',
+                              'role': group.get('role') if group.get('role') in ('intervention', 'comparator') else None})
+    return found
+
+
+def stated_roles(value: Any) -> dict[tuple[int, int], str]:
+    """Where the statement writes each group's total in a group comparison, with the group's role."""
+    found = {}
+    for group in _list(value.get('groups')) if isinstance(value, dict) else []:
+        span = (group.get('total') or {}).get('span') if isinstance(group, dict) and isinstance(group.get('total'), dict) else None
+        if isinstance(span, dict) and group.get('role') in ('intervention', 'comparator'):
+            found[(span['start'], span['end'])] = group['role']
+    return found
+
+
 def claimed_quantities(statement: str, recorded: list[Any], observed: list[Record],
-                       issues: list[Record], totals: list[Record] = ()) -> list[Record]:
+                       issues: list[Record], totals: list[Record] = (), groups: list[Record] = (),
+                       roles: dict[tuple[int, int], str] | None = None) -> list[Record]:
     """The doses, durations, ages and sample sizes the claim records it asserts, as 1.4 quantities, each tied to its
     words in the statement. One whose numbers are no plain decimals, whose range runs high to low, whose unit is
     missing or whose words the statement does not write is listed and left out. One that reaches beyond what the
     linked results observed, such as a wider age range or a longer duration, is listed as strengthened scope; one no
-    result observes is listed as not in the result. Each is sent as the claim records it."""
+    result observes is listed as not in the result. Quantities match by kind, unit and value. A sample size the
+    statement writes as a group's total in the group comparison matches only that group's recorded total or the
+    results' whole total, so it cannot pass on the other arm's. Each is sent as the claim records it."""
     found, seen = [], {}
     for index, quantity in enumerate(recorded):
         place: Record = {'quantity': index + 1}
@@ -965,7 +988,13 @@ def claimed_quantities(statement: str, recorded: list[Any], observed: list[Recor
                 _unstated('unreported', 'The claim does not name the analysis population.') if population == 'not_reported'
                 else _unstated('not_applicable', 'The subjects are not trial participants.') if population == 'not_applicable'
                 else _unstated('unknown', 'Another population; the claim does not give its name.'))
-        relation, held = _scope_relation(row, [*observed, *totals] if kind == 'sample_size' else observed)
+        span = (row.get('value') or {}).get('span') if kind == 'sample_size' else None
+        role = (roles or {}).get((span['start'], span['end'])) if span else None
+        if role is not None:
+            row_pool = [*(g for g in groups if g['role'] == role), *totals]
+        else:
+            row_pool = [*observed, *groups, *totals] if kind == 'sample_size' else observed
+        relation, held = _scope_relation(row, row_pool)
         if relation == 'strengthened':
             issues.append({'kind': 'scope_strengthened', **place, 'subject': row.get('subject'),
                            'asserted': _decimals(row), 'observed': _decimals(held), 'unit': row['unit']})
