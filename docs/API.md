@@ -396,21 +396,25 @@ same forms the assertion keeps a number for, so a number kept is a number anchor
 from words of the other sign.
 
 A group comparison also carries the effect `estimate` the claim states, under protocol 1.5: the study result's
-recorded estimate, its effect measure and its confidence interval, each kept where the statement writes it. The
-measure is one of 1.5's seven names, as `Risk ratio` or `RR` gives `risk_ratio`, or else `{"other": ...}` in the
-result's words. The interval is sent only when the statement writes both bounds, alone or as one range such as
-`0.23–0.71` or `−0.4 to 0.05`, and its level only when the statement writes it too, as in `98.6% CI`; otherwise the
-level is `unreported`. When the comparison carries the estimate, it replaces a `quantitative` value that is the same
-estimate, and the interval moves from the assertion's uncertainty into the estimate. A claim that states the estimate
+recorded estimate, its effect measure and its confidence interval, each kept where the statement writes it, by value,
+so a calculated `1.3100` is tied to the claim's `1.31`. The measure is one of 1.5's seven names, as `Risk ratio` or
+`RR` gives `risk_ratio`, or else `{"other": ...}` in the result's words; words that say it is not reported, unknown or
+not applicable are no measure. The interval is sent only when the statement writes both bounds, alone or as one range such as
+`0.23–0.71` or `−0.4 to 0.05`, and its level only when the statement writes it as the interval's, as in `98.6% CI` or `95% confidence interval`;
+otherwise the level is `unreported`. When the comparison carries the estimate, or leaves out one Resolvent would
+refuse or one its calculation does not reproduce, it replaces a `quantitative` value read from that one study result,
+and the interval moves from the assertion's uncertainty into the estimate. A value a person records, or a synthesis's
+pooled value, is never replaced; the estimate's issues are still listed. A claim that states the estimate
 and no group number keeps it as its `quantitative` value. A calculated estimate that its own recorded calculation
 does not reproduce is not sent (`estimate_not_reproduced`); one the result records no measure for is not sent
-(`estimate_measure_not_recorded`); and an estimate the statement writes that the result does not record is listed as
+(`estimate_measure_not_recorded`), and the claim keeps the result's number and interval; and an estimate the statement writes that the result does not record is listed as
 `estimate_not_in_result`. An estimate Resolvent would refuse is left out and listed, and the rest of the envelope is
 still sent: a risk, odds or hazard ratio or a ratio of means whose value or interval low is not above 0
 (`estimate_not_above_zero`), an interval running high to low (`estimate_interval_reversed`) and a level not above 0
 and at most 100 (`estimate_level_out_of_range`). Only one bound written is `estimate_interval_partly_stated`, and the
 estimate goes without its interval. A p-value may be compared by `=`, `<`, `>`, `≤` or `≥`; `<=` and `>=` read as `≤`
-and `≥`, and the result's text must hold the same comparison and value.
+and `≥`, and the result's text must hold the same comparison and value. A p-value written as a power of ten without
+its caret, as `2 × 10-5`, or as `10^-5`, is listed as `test_unreadable` and not sent.
 A value the claim does not write, or writes in more than one place, keeps no span and is listed, and each span is
 checked against the statement before it is served. `counts.values_without_span` counts the values with no span.
 
