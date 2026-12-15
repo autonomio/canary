@@ -310,7 +310,8 @@ def test_a_rejected_scorer_score_goes_back_to_a_person_and_the_first_proposal_pi
     found = measurement.read(envelopes, workspace, history(scores, extra=[rejection]), research_model='gpt-6.1-sol')
     review = found['result']['review']
     assert review['rejected'] == ['C1/95/1'] and 'C1/95/1' in review['unreviewed']
-    assert {r['id']: r['review'] for r in found['rows']}['C1/95/1'] == 'rejected'
+    row = {r['id']: r for r in found['rows']}['C1/95/1']
+    assert row['rejected'] and row['review'] in ('sampled', 'rejected')
     later = {'id': 'late', 'replaces': None, 'decision': proposal('measurement:C1/1.34/1',
                                                                   anchored_score('C1/1.34/1', value='wrong'))}
     pinned = measurement.read(envelopes, workspace, history(scores, extra=[later]), research_model='gpt-6.1-sol')
@@ -355,3 +356,21 @@ def test_a_proposal_that_does_not_fit_its_number_is_listed_and_the_next_one_is_p
     assert 'C1/446/1' not in found['result']['review']['waiting'] and found['result']['review']['state'] != 'waiting_for_scorer'
     assert {r['id']: r['scorer_score']['entry_id'] for r in found['rows']}['C1/446/1'] == f"p{ROWS.index('C1/446/1')}"
     assert [u['entry_id'] for u in found['unreadable_decisions']] == ['bad']
+
+
+def test_only_a_rejection_or_a_person_score_retires_the_scorer_score_and_a_rejected_flag_stays_flagged(workspace):
+    envelopes = {'claims': [claim()], 'edition': {'number': 1, 'sha256': SHA}}
+    scores = {i: anchored_score(i, value='wrong') if i == 'C1/1.04/1' else anchored_score(i) for i in ROWS}
+    stray = {'kind': 'software', 'name': 'other-model', 'model_version': 'x', 'prompt_reference': 'sha256:' + '0' * 64}
+    followers = [{'id': 'odd', 'replaces': 'p1', 'decision': proposal('measurement:C1/1.34/1', anchored_score('C1/1.34/1'),
+                                                                      stray)},
+                 {'id': 'junk', 'replaces': 'p2', 'decision': {'status': 'proposed', 'subject_id': 'measurement:C1/446/1'}}]
+    found = measurement.read(envelopes, workspace, history(scores, extra=followers), research_model='gpt-6.1-sol')
+    rows = {r['id']: r for r in found['rows']}
+    assert rows['C1/1.34/1']['score_entry'] == 'p1' and rows['C1/446/1']['score_entry'] == 'p2'
+    assert found['result']['review']['rejected'] == [] and found['result']['unscored'] == []
+    rejection = {'id': 'no', 'replaces': 'p0', 'decision': dict(decision('measurement:C1/1.04/1', anchored_score('C1/1.04/1')),
+                                                               status='rejected')}
+    turned = measurement.read(envelopes, workspace, history(scores, extra=[rejection]), research_model='gpt-6.1-sol')
+    row = {r['id']: r for r in turned['rows']}['C1/1.04/1']
+    assert row['review'] == 'flagged' and row['rejected'] and turned['result']['review']['rejected'] == ['C1/1.04/1']

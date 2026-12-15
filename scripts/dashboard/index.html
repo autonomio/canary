@@ -5562,8 +5562,9 @@
     const own=r.scorer_score;
     if (!own) return r.review===undefined ? '' : '<p class="hint" data-qa="scorer-not-yet">The scorer has not scored this number yet.</p>';
     const state=r.changed ? ' <span class="badge attention">Changed by a person</span>' : r.reviewed ? ' <span class="badge ready">Reviewed by a person</span>' : '';
+    const turned=r.rejected && r.review!=='rejected' ? ' <span class="badge attention">Its score was rejected without a new one</span>' : '';
     const label=MEASURE_REVIEW[r.review] || 'Marked right · not sampled for review';
-    return `<div class="measure-proposal" data-qa="scorer-score"><p><span class="badge${r.review==='flagged' ? ' attention' : ''}">${esc(label)}</span>${state}</p>
+    return `<div class="measure-proposal" data-qa="scorer-score"><p><span class="badge${r.review==='flagged' ? ' attention' : ''}">${esc(label)}</span>${state}${turned}</p>
       <p>The scorer <code>${esc(own.proposed_by.name)}</code> scored ${measureScoreWords(own.measurement)}. <span class="hint">${esc(own.reason)}</span></p>
       ${r.reviewed ? '' : `<button type="button" class="btn small" data-accept-scorer="${esc(r.id)}">Accept the scorer's score</button>`}</div>`;
   }

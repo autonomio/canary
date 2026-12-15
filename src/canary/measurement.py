@@ -459,13 +459,13 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
     that names a scorer, every row is scored, software proposals count only from that scorer, and the review plan says
     which rows a person reviews; `research_model` is the model that researched the run, which the scorer must not be."""
     from .assessments import _subjects
-    from .claim_envelopes import _standing
+    from .claim_envelopes import _standing, retired, successors
     rows_of, unreadable = _subjects(entries, 'measurement:')
-    replaced = {e.get('replaces') for e in entries if isinstance(e, dict)}
+    successor = successors(entries)
 
     def standing_in(history: list[Record], software: bool) -> Record | None:
         found = _standing(history, entries) or [
-            r for r in history if software and r['decision']['status'] == 'proposed' and r['id'] not in replaced
+            r for r in history if software and r['decision']['status'] == 'proposed' and not retired(r, successor)
             and (r['decision'].get('proposed_by') or {}).get('kind') == 'software'
             and (scorer is None or by_scorer(r['decision']['proposed_by'], scorer))]
         return found[-1] if found else None
@@ -482,7 +482,7 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
     setup_row = standing_in([r for r in rows_of if r['subject'] == SETUP], False)
     edition = envelopes.get('edition') or {}
     open_setups = [r for r in rows_of if r['subject'] == SETUP and r['decision']['status'] == 'proposed'
-                   and r['id'] not in replaced]
+                   and not retired(r, successor)]
     proposed = {'entry_id': open_setups[-1]['id'], 'decision': open_setups[-1]['decision']} if open_setups else None
     if setup_row is None:
         return {'state': 'not_started', 'edition': edition, 'proposed_setup': proposed, 'unreadable_decisions': unreadable,
@@ -538,7 +538,7 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
         people = [r for r in _standing(history, entries) if fits(row_id, r)]
         if people:
             held[row_id] = people[-1]
-        elif pin is not None and pin['id'] not in replaced:
+        elif pin is not None and not retired(pin, successor):
             held[row_id] = pin
         after = [r for r in people if pin is not None and history.index(r) > history.index(pin)]
         if after:
@@ -548,13 +548,14 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
     review = None
     if scorer:
         decided = {i: row['decision']['measurement'] for i, row in decided_rows.items()}
-        rejected = frozenset(i for i, pin in proposals.items() if pin['id'] in replaced and i not in decided_rows)
+        rejected = frozenset(i for i, pin in proposals.items() if i not in decided_rows
+                             and (successor.get(pin['id']) or {}).get('decision', {}).get('status') == 'rejected')
         review = dict(review_plan(sorted(anchored), {i: r['decision']['measurement'] for i, r in proposals.items()},
                                   decided, setup['seed'], rejected), scorer=scorer, problem=scorer_problem)
-        reviewing = {**{i: 'flagged' for i in review['flagged']}, **{i: 'sampled' for i in review['sampled']},
+        reviewing = {**{i: 'rejected' for i in review['rejected']},
                      **({i: 'escalated' for i in anchored if i in proposals and i not in review['flagged']
                          and i not in review['sampled']} if review['escalated'] else {}),
-                     **{i: 'rejected' for i in review['rejected']}}
+                     **{i: 'sampled' for i in review['sampled']}, **{i: 'flagged' for i in review['flagged']}}
     for row in joined['rows']:
         row['sampled'] = row['id'] in drawn
         row['score'] = scored.get(row['id'])
@@ -567,6 +568,7 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
                                                             'reason': own['decision']['reason']}
             row['review'] = reviewing.get(row['id'])
             row['reviewed'] = row['id'] in decided
+            row['rejected'] = row['id'] in review['rejected']
             row['changed'] = row['id'] in review['changed']
     return {'state': 'started', 'setup_entry': setup_row['id'], 'seed': setup['seed'], 'proposed_setup': proposed,
             'standing_conflicts': conflicts, 'built': envelopes.get('built'),

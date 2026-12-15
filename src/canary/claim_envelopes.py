@@ -853,26 +853,34 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     return counted
 
 
+def successors(everything: list[Record]) -> dict[str, Record]:
+    """The entry that replaces each entry, by the ID it replaces, among every recorded entry that carries a decision."""
+    return {row['replaces']: row for row in everything
+            if isinstance(row, dict) and row.get('replaces') and isinstance(row.get('decision'), dict)}
+
+
+def retired(row: Record, successor: dict[str, Record]) -> bool:
+    """Whether an accepted or modified entry replaces a decision, directly or through proposals to replace it, or a
+    rejection replaces it directly. An entry that replaces it with any other status leaves it standing."""
+    follower = successor.get(row['id'])
+    if follower is not None and follower['decision'].get('status') == 'rejected':
+        return True
+    while follower is not None:
+        status = follower['decision'].get('status')
+        if status in ('accepted', 'modified'):
+            return True
+        if status != 'proposed':
+            return False
+        follower = successor.get(follower['id'])
+    return False
+
+
 def _standing(history: list[Record], everything: list[Record]) -> list[Record]:
     """A subject's standing decisions. A decision stands until an accepted or modified entry replaces it, directly or
     through proposals to replace it, or a rejection replaces it directly. Rejecting a proposal retires only the proposal.
     The chain is followed through every recorded entry, including one that cannot be read as an envelope decision."""
-    successor = {row['replaces']: row for row in everything
-                 if isinstance(row, dict) and row.get('replaces') and isinstance(row.get('decision'), dict)}
-
-    def retired(row: Record) -> bool:
-        follower = successor.get(row['id'])
-        if follower is not None and follower['decision'].get('status') == 'rejected':
-            return True
-        while follower is not None:
-            status = follower['decision'].get('status')
-            if status in ('accepted', 'modified'):
-                return True
-            if status != 'proposed':
-                return False
-            follower = successor.get(follower['id'])
-        return False
-    return [row for row in history if row['decision']['status'] in ('accepted', 'modified') and not retired(row)]
+    successor = successors(everything)
+    return [row for row in history if row['decision']['status'] in ('accepted', 'modified') and not retired(row, successor)]
 
 
 def decided_envelopes(entries: list[Record]) -> dict[str, Record]:

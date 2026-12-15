@@ -603,7 +603,7 @@ def schemas():
                             'score':{'anyOf':[O,{'type':'null'}]},'scored_by':{'anyOf':[O,{'type':'null'}]},
                             'score_entry':nullable(S),'scorer_score':{'anyOf':[obj({'entry_id':S,'measurement':O,'proposed_by':O,
                                                                                      'reason':S}),{'type':'null'}]},
-                            'review':{'enum':['flagged','sampled','escalated','rejected',None]},'reviewed':B,'changed':B},
+                            'review':{'enum':['flagged','sampled','escalated','rejected',None]},'reviewed':B,'rejected':B,'changed':B},
                            ['id','claim_id','number','anchor','passages','values','disagree','sampled','score'],closed=False)),
             'scorer':{'anyOf':[ref('MeasurementScorer'),{'type':'null'}]},'offered_scorer':ref('MeasurementOfferedScorer'),
             'scoring':arr(ref('MeasurementScoring')),
