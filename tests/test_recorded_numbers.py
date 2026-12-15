@@ -584,6 +584,7 @@ def test_a_fractional_group_total_is_listed_and_not_sent(tmp_path):
     assert 'total' not in found['envelope']['assertion']['value']['groups'][0]
     run_dashboard(tmp_path, {}, r"""
 assert.match(envelopeIssue({kind:'total_not_a_count',group_id:'G1',total:'35.5'}),/Recorded total 35.5 of group G1 is not a whole count/);
+assert.match(envelopeIssue({kind:'no_single_observed_sample_size',quantity:1}),/Each sample size stays with its study result/);
 assert.match(studyIssueText({kind:'total_not_a_count',study_result_id:'R1',group_id:'G1',total:'35.5'}),/records group G1’s total as 35.5/);
 """)
 

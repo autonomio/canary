@@ -12,6 +12,8 @@ import re
 from fractions import Fraction
 from typing import Any
 
+from .study_worth import field_key
+
 Record = dict[str, Any]
 FIELD = 'result_field'
 TEXT = 'text_checked'
@@ -743,6 +745,31 @@ def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Rec
                 seen.add(key)
                 found.append(row)
     return found
+
+
+def observed_scope_quantities(rows: list[Record], issues: list[Record]) -> dict[int, Record]:
+    """Project result quantities into one scope, keyed by their original positions for number origins."""
+    scope = dict(enumerate(rows))
+    sample_sizes: dict[tuple, list[int]] = {}
+    for index, row in scope.items():
+        if row['kind'] == 'sample_size':
+            # Resolvent keys counts by subject, unit and population, ignoring notes on unstated fields.
+            key = row.get('subject'), field_key(row['unit']), field_key(row.get('analysis_population'))
+            sample_sizes.setdefault(key, []).append(index)
+
+    for first, *others in sample_sizes.values():
+        if not others:
+            continue
+        row = dict(rows[first])
+        if any(field_key(rows[i]['value']) != field_key(row['value']) for i in others):
+            row['value'] = {'state': 'unknown'}
+            issues.append({'kind': 'no_single_observed_sample_size', 'quantity': first + 1})
+        if any(rows[i].get('statistic') != row.get('statistic') for i in others):
+            row.pop('statistic', None)
+        scope[first] = row
+        for index in others:
+            del scope[index]
+    return scope
 
 
 def observed_quantities(results: list[Record], studies: dict[str, Record],
