@@ -144,12 +144,13 @@ def places(statement: str, value: str, after: str = '') -> list[re.Match]:
 
 
 def _stated(statement: str, value: str | None, after: str = '') -> Record | None:
-    """The number `value` where the statement writes it, outside the doses, durations and ages it writes, a negative
-    one with its minus sign: with its span when written once, without when written more than once, or None when not
-    written."""
+    """The number `value` where the statement writes it, outside the doses, durations and ages it writes, its p-values
+    and, unless `after` asks for one, its confidence levels, a negative one with its minus sign: with its span when
+    written once, without when written more than once, or None when not written."""
+    held = _held(statement, after)
     if value is not None and value.startswith('-') and decimal(value[1:]) is not None:
         signed = [m for m in re.finditer(rf'(?<![0-9.,])(?<![0-9]\s)([-\u2212]{re.escape(value[1:])}){after}(?![0-9]|[.,][0-9])',
-                                         statement)]
+                                         statement) if not any(start <= m.start(1) and m.end(1) <= end for start, end in held)]
         if len(signed) == 1:
             start, end = signed[0].start(1), signed[0].end(1)
             return {'decimal': value, 'span': {'start': start, 'end': end, 'text': statement[start:end]}}
@@ -157,7 +158,7 @@ def _stated(statement: str, value: str | None, after: str = '') -> Record | None
     if value is None or decimal(value) is None:
         return None
     taken = [(n['span']['start'], n['span']['end']) for row in quantities(statement, spans=True)
-             for n in (row.get('value'), row.get('low'), row.get('high')) if isinstance(n, dict) and 'span' in n]
+             for n in (row.get('value'), row.get('low'), row.get('high')) if isinstance(n, dict) and 'span' in n] + held
     found = [m for m in places(statement, value, after)
              if not any(start <= m.start(1) and m.end(1) <= end for start, end in taken)]
     if not found:
@@ -165,6 +166,15 @@ def _stated(statement: str, value: str | None, after: str = '') -> Record | None
     if len(found) == 1:
         return _number(statement, found[0].start(1), found[0].end(1))
     return {'decimal': decimal(value)}
+
+
+def _held(statement: str, after: str) -> list[tuple[int, int]]:
+    """Where the statement writes a p-value's number and, unless `after` is the confidence level's own pattern, a
+    confidence level's number: digits another recorded number must not be tied to."""
+    held = [(m.start(2), m.end(2)) for m in TEST.finditer(statement)]
+    if after != LEVEL:
+        held += [(m.start(1), m.end(1)) for m in re.finditer(rf'(?<![0-9.,])(\d+(?:\.\d+)?){LEVEL}', statement)]
+    return held
 
 
 def roles(result: Record, study: Record | None) -> dict[str, str | None]:
@@ -1080,16 +1090,20 @@ def sample_totals(results: list[Record]) -> list[Record]:
             for n in dict.fromkeys(found) if n.denominator == 1]
 
 
-def group_totals(results: list[Record]) -> list[Record]:
-    """Each group total the linked results record, as a sample size with the group's role."""
+def group_totals(results: list[Record], studies: dict[str, Record] | None = None) -> list[Record]:
+    """Each group total the linked results record, as a sample size with the group's role as the group comparison
+    resolves it: the recorded role, or for a group that records none, the role its description matches."""
     found = []
     for result in results:
         recorded = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+        named = roles(result, (studies or {}).get(result.get('study_id')))
         for group in _list(recorded.get('groups')):
             total = _recorded(group.get('denominator')) if isinstance(group, dict) else None
             if total is not None and Fraction(total).denominator == 1:
-                found.append({'kind': 'sample_size', 'value': {'decimal': total}, 'unit': 'participants',
-                              'role': group.get('role') if group.get('role') in ('intervention', 'comparator') else None})
+                role = group.get('role')
+                if role not in ('intervention', 'comparator'):
+                    role = None if role == 'unstated' else named.get(group.get('group_id'))
+                found.append({'kind': 'sample_size', 'value': {'decimal': total}, 'unit': 'participants', 'role': role})
     return found
 
 
@@ -1231,12 +1245,22 @@ def claimed_time_point(statement: str, recorded: Any, results: list[Record], iss
         number, its_unit = _recorded(timing.get('value')), timing.get('unit')
         if number is not None and isinstance(its_unit, str) and its_unit in TIME_PLURALS:
             typed.append((_signature({'kind': 'duration', 'value': {'decimal': number}, 'unit': TIME_PLURALS[its_unit]}),
-                          timing.get('from')))
+                          _counted_from(timing.get('from'), timing.get('from_other'))))
     unstarted = ('not_reported', None)
-    if typed and not any(seen == signature and (start in unstarted or origin in unstarted or origin == start)
+    claimed = _counted_from(start, recorded.get('from_other'))
+    if typed and not any(seen == signature and (claimed in unstarted or origin in unstarted or origin == claimed)
                          for seen, origin in typed):
-        issues.append({'kind': 'time_point_not_in_result', 'value': amount, 'unit': unit, 'from': start})
+        named = {'from_other': recorded['from_other'].strip()} if start == 'other' and claimed is not None else {}
+        issues.append({'kind': 'time_point_not_in_result', 'value': amount, 'unit': unit, 'from': start, **named})
     return {signature}
+
+
+def _counted_from(start: Any, other: Any) -> Any:
+    """A time point's start as compared: the named start, another start by its name, ignoring case and surrounding
+    space, or None for another start that is not named, which is compared as unstated."""
+    if start != 'other':
+        return start
+    return ('other', other.strip().casefold()) if isinstance(other, str) and other.strip() else None
 
 
 def asserted_time_point(statement: str, recorded: Any) -> Record | None:

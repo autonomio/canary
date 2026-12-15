@@ -885,6 +885,9 @@ assert.equal(envelopeIssue({kind:'synthesis_uses_corrected_value',synthesis_id:'
   '<li>A study result the synthesis used was corrected in edition 2, so no pooled value is sent <span class="hint">Y1 · R1</span></li>');
 assert.equal(envelopeIssue({kind:'unit_differs_from_protocol',study_result_id:'R1',reported:'mg',protocol:'g'}),
   '<li>The result reports mg; the protocol plans g <span class="hint">R1</span></li>');
+assert.match(envelopeIssue({kind:'time_point_not_in_result',value:'2',unit:'day',from:'other',from_other:'discharge'}),
+  /The claim asserts the outcome at 2 day from discharge, which no linked study result records as its time point/);
+assert.match(envelopeIssue({kind:'time_point_not_in_result',value:'12',unit:'week',from:'end_of_treatment'}), /12 week from end of treatment,/);
 S.selected='k'; S.envelopes.k={claims:[{claim_id:'C1',statement:'x',reason:null,issues:[],passages:{},recorded_by:{asserted_scope:'people disagree',assertion:'person'},
   envelope:{scope:{asserted:{population:{state:'unknown',note:'People recorded different values for population: e1: Children; e5: Teenagers.'}}},assertion:{relation:'causal'}}}]};
 const html=claimEnvelopeHtml('C1');
@@ -1273,17 +1276,23 @@ def test_the_claims_recorded_time_point_is_the_outcomes_with_its_span_unless_its
     text = 'Eradication was 1.22 times as likely with the synbiotic during the 2 days after discharge.'
     point = {'value': '2', 'unit': 'day', 'from': 'other', 'from_other': 'discharge', 'words': 'the 2 days after discharge'}
     stated = claim(text=text, asserted_scope=dict(SCOPE, time_point=point))
-    timing = {'value': dict(bound('2', 'W1-p1'), origin='reported'), 'unit': 'day', 'from': 'other', 'from_other': 'leaving'}
+    timing = {'value': dict(bound('2', 'W1-p1'), origin='reported'), 'unit': 'day', 'from': 'other', 'from_other': ' Discharge'}
     rows, _ = built({'claims': [stated], 'study_results': [result(timing=timing)]})
     found = rows[0]['envelope']['outcome']['time_point']
     at = text.index('2 days')
     assert found == {'value': {'decimal': '2', 'span': {'start': at, 'end': at + 1, 'text': '2'}}, 'unit': 'day',
                      'from': {'other': 'discharge'}}
     assert rows[0]['origins']['/outcome/time_point/value'] == 'claim_field'
-    other = dict(timing, value=dict(bound('7', 'W1-p1'), origin='reported'))
-    rows, _ = built({'claims': [stated], 'study_results': [result(timing=other)]})
-    assert 'span' not in rows[0]['envelope']['outcome']['time_point']['value']
-    assert any(i['kind'] == 'time_point_not_in_result' for i in rows[0]['issues'])
+    for other in (dict(timing, value=dict(bound('7', 'W1-p1'), origin='reported')),
+                  dict(timing, from_other='enrollment')):
+        rows, _ = built({'claims': [stated], 'study_results': [result(timing=other)]})
+        assert 'span' not in rows[0]['envelope']['outcome']['time_point']['value']
+        assert [i for i in rows[0]['issues'] if i['kind'] == 'time_point_not_in_result'] == [
+            {'kind': 'time_point_not_in_result', 'value': '2', 'unit': 'day', 'from': 'other', 'from_other': 'discharge'}]
+    unnamed = dict(timing, from_other=None)
+    rows, _ = built({'claims': [stated], 'study_results': [result(timing=unnamed)]})
+    assert rows[0]['envelope']['outcome']['time_point']['from'] == {'other': 'discharge'}
+    assert not any(i['kind'] == 'time_point_not_in_result' for i in rows[0]['issues'])
     rows, _ = built({'claims': [claim(text=text, asserted_scope=dict(SCOPE, time_point=dict(point, words='two days')))]})
     assert rows[0]['envelope']['outcome']['time_point'] == '6 weeks'
 

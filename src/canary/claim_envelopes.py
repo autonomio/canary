@@ -1142,7 +1142,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         if isinstance(numbers.get('quantities'), list):
             stated_quantities = envelope_text.claimed_quantities(
                 text, numbers['quantities'], observed_quantities, issues, envelope_text.sample_totals(own),
-                envelope_text.group_totals(own), envelope_text.stated_roles(assertion.get('value')))
+                envelope_text.group_totals(own, studies), envelope_text.stated_roles(assertion.get('value')))
             envelope_text.unrecorded_quantities(text, stated_quantities, times, issues)
             claimed = [f'/scope/asserted/quantities/{i}' for i in range(len(stated_quantities))]
         else:

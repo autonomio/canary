@@ -1,6 +1,6 @@
 import jsonschema
 import pytest
-from test_claim_envelopes import ASSERTION, bound, built, claim, result, statistics, study, synthesis_graph
+from test_claim_envelopes import ASSERTION, SCOPE, bound, built, claim, result, statistics, study, synthesis_graph
 
 from canary import claim_envelopes as envelopes
 from canary import envelope_text
@@ -17,7 +17,7 @@ def groups(*rows):
 
 def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=None, qualitative='Authors report p = 0.16.',
              units='%', population='Children aged 6–16 years', time='4–6 weeks after treatment', recorded=None,
-             assertion=ASSERTION, graph=None):
+             assertion=ASSERTION, graph=None, scope=None):
     found = result(estimate=dict(bound('1.31'), origin='calculated'), groups=rows or groups(('G1', '77.1', '35'), ('G2', '58.8', '34')),
                    qualitative=bound(qualitative), time_point=bound(time),
                    precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('0.94'), 'high': bound('1.83')})
@@ -25,7 +25,9 @@ def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=
     found['fields'].update(intervention=bound(SYNBIOTIC), comparator=bound(CONTROL), units=bound(units))
     described = study(groups=[{'id': 'G1', 'description': bound(synbiotic)}, {'id': 'G2', 'description': bound(control)}])
     described['characteristics']['population'] = bound(population)
-    rows, _ = built({'claims': [claim(text=statement, assertion=assertion)], 'study_results': [found], 'studies': [described],
+    scoped = {'asserted_scope': scope} if scope is not None else {}
+    rows, _ = built({'claims': [claim(text=statement, assertion=assertion, **scoped)], 'study_results': [found],
+                     'studies': [described],
                      **(graph or {})})
     return rows[0]
 
@@ -1297,3 +1299,35 @@ def test_a_p_value_written_as_a_power_of_ten_without_its_caret_is_listed_and_nev
     found = envelope_text.test('Eradication rose (' + written + ').', None, issues)
     assert found['state'] == 'unknown'
     assert issues == [{'kind': 'test_unreadable', 'text': written.split(' ', 2)[2]}]
+
+
+def test_a_group_size_matches_its_arm_by_the_role_its_description_gives_as_by_a_recorded_role():
+    size = {'kind': 'sample_size', 'subject': 'synbiotic group', 'statistic': None, 'value': '35', 'low': None,
+            'high': None, 'unit': 'participants', 'analysis_population': None, 'words': '27/35'}
+    inferred = compared(scope=dict(SCOPE, quantities=[size]))
+    recorded = compared(scope=dict(SCOPE, quantities=[size]), rows=[dict(row, role=role) for row, role in zip(
+        groups(('G1', '77.1', '35'), ('G2', '58.8', '34')), ('intervention', 'comparator'))])
+    for row in (inferred, recorded):
+        assert [q['value'] for q in row['envelope']['scope']['asserted']['quantities']] == [
+            {'decimal': '35', 'span': span(STATEMENT, '35')}]
+        assert not any(i['kind'] == 'asserted_quantity_not_observed' for i in row['issues'])
+
+
+def test_a_recorded_number_is_never_tied_to_the_digits_of_a_p_value():
+    statement = 'Eradication was more likely with the synbiotic (p = 0.16).'
+    row = compared(statement, recorded={'estimate': dict(bound('0.1600'), origin='reported'),
+                                        'effect_measure': bound('Risk ratio'), 'precision': None})
+    assertion = row['envelope']['assertion']
+    assert 'type' not in assertion['value']
+    assert assertion['test'] == {'comparison': '=', 'value': {'decimal': '0.16', 'span': stated(statement, '0.16')}}
+    means = compared('Scores were 0.16 versus 0.41 points (p = 0.16).', units='points',
+                     recorded={'outcome_kind': 'continuous'}, rows=groups(('G1', '0.16', '35'), ('G2', '0.41', '34')))
+    first = means['envelope']['assertion']['value']['groups'][0]['mean']
+    assert first['span'] == stated('Scores were 0.16 versus 0.41 points (p = 0.16).', '0.16')
+
+
+def test_a_group_proportion_is_never_tied_to_the_digits_of_a_confidence_level():
+    statement = STATEMENT.replace('27/35 versus 20/34 children', 'children').replace('(p = 0.16)', '(RR 1.31, 95% CI 0.94 to 1.83)')
+    row = compared(statement, rows=groups(('G1', '95', '35'), ('G2', '58.8', '34')))
+    assert row['envelope']['assertion']['value'] == {'type': 'quantitative',
+                                                     'number': {'decimal': '1.31', 'span': stated(statement, '1.31')}}
