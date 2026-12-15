@@ -1228,6 +1228,14 @@ def test_a_value_a_person_or_a_synthesis_gives_is_never_replaced_by_the_groups_b
     directional = {'type': 'directional', 'direction': 'increase'}
     row = compared(ESTIMATED, assertion=dict(ASSERTION, value_type=directional))
     assert row['envelope']['assertion']['value'] == directional
+    reversed_ = compared(STATEMENT.replace('(p = 0.16)', '(RR 1.31, 95% CI 1.83 to 0.94)'),
+                         assertion=dict(ASSERTION, value_type=directional), recorded={
+                             'precision': {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('1.83'),
+                                           'high': bound('0.94')}})
+    assert reversed_['envelope']['assertion']['value'] == directional
+    assert not any(i['kind'] == 'estimate_interval_reversed' for i in reversed_['issues'])
+    other = compared(STATEMENT.replace('(p = 0.16)', '(RR 1.45)'), assertion=dict(ASSERTION, value_type=directional))
+    assert {'kind': 'estimate_not_in_result', 'study_result_id': 'R1', 'decimal': '1.45'} in other['issues']
     pooled = ESTIMATED + ' Pooled, eradication was 1.18 times as likely (95% CI 1.04 to 1.34).'
     syntheses = synthesis_graph(effect_measure='Risk ratio', **statistics('reproduced'))['syntheses']
     assertion = compared(pooled, graph={'syntheses': syntheses})['envelope']['assertion']
@@ -1272,7 +1280,8 @@ def test_a_percentage_is_the_interval_s_level_only_when_it_names_the_interval():
 
 def test_only_a_number_after_an_effect_measure_s_name_is_read_as_a_written_estimate():
     assert envelope_text._written_estimates('RR 1.31, odds ratio of 2.5, HR=0.8 and MD -1.2') == ['1.31', '2.5', '0.8', '-1.2']
-    assert envelope_text._written_estimates('HR 72 bpm in children OR adolescents aged 6, MD 1.2 points') == []
+    assert envelope_text._written_estimates('HR 72 bpm in children OR adolescents aged 6, RR 2 mg') == []
+    assert envelope_text._written_estimates('MD 4 bpm, RD -12% and SMD 0.3 points') == ['4', '-12', '0.3']
 
 
 def test_a_calculation_input_too_large_for_a_float_leaves_the_estimate_pending_and_the_envelope_built():

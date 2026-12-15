@@ -510,10 +510,18 @@ MEASURES = {'risk_ratio': (r'risk ratio|relative risk', 'RR'), 'odds_ratio': (r'
 RATIOS = ('risk_ratio', 'odds_ratio', 'hazard_ratio', 'ratio_of_means')
 ESTIMATE_LEFT_OUT = ('estimate_not_reproduced', 'estimate_not_above_zero', 'estimate_interval_reversed',
                      'estimate_level_out_of_range')
-MEASURE_WORDS = '|'.join(f'(?i:{words})\\b[^0-9{DASH}.]{{0,20}}?|{short}\\s*[:=,]?\\s*' for words, short in MEASURES.values())
+ESTIMATE_NOT_SENT = ('estimate_not_in_result', 'estimate_not_reproduced', 'estimate_measure_not_recorded')
 UNIT_AFTER = r'\s*(?:bpm|mmHg|mg|µg|μg|kg|g|ml|mL|l|L|cm|mm|kcal|years?|months?|weeks?|days?|hours?|h|min|'\
              r'beats|breaths|points?|units?|IU|%)(?![A-Za-z])'
-WRITTEN_ESTIMATE = re.compile(rf'\b(?:{MEASURE_WORDS})((?:[{DASH}]\s?)?{NUMBER})(?![0-9]|[.,][0-9])(?!{UNIT_AFTER})')
+
+
+def _written(names: list[str], after: str) -> re.Pattern:
+    words = '|'.join(rf'(?i:{MEASURES[n][0]})\b[^0-9{DASH}.]{{0,20}}?|{MEASURES[n][1]}\s*[:=,]?\s*' for n in names)
+    return re.compile(rf'\b(?:{words})((?:[{DASH}]\s?)?{NUMBER})(?![0-9]|[.,][0-9]){after}')
+
+
+WRITTEN_ESTIMATES = (_written(list(RATIOS), rf'(?!{UNIT_AFTER})'),
+                     _written([n for n in MEASURES if n not in RATIOS], ''))
 NO_LEVEL = 'The claim states the interval without its confidence level.'
 LEVEL = r'\s*%(?=\s*(?:CI\b|C\.I\.|confidence (?:interval|limit)))'
 NOT_A_MEASURE = re.compile(r'(?i)(?:not[ _](?:reported|applicable|stated|recorded)|unknown|unreported|none|n/?a)')
@@ -538,7 +546,7 @@ def measure(recorded: Any) -> str | Record | None:
 def _written_estimates(statement: str) -> list[str]:
     """Each estimate the statement writes after an effect measure's name, such as RR 1.31, as decimal text."""
     found = []
-    for match in WRITTEN_ESTIMATE.finditer(statement):
+    for match in sorted((m for pattern in WRITTEN_ESTIMATES for m in pattern.finditer(statement)), key=re.Match.start):
         written = re.sub(r'\s', '', match.group(1))
         negative = written[:1] in DASH.replace('\\', '')
         text = decimal(written.lstrip(DASH.replace('\\', '')))
