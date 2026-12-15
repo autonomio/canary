@@ -14,7 +14,7 @@ Record = dict[str, Any]
 NAME = 'claim-envelopes.json'
 PROTOCOL = '1.5'
 EDITION_PROTOCOLS = ('1.4', '1.5')
-RESOLVENT_REVISION = 'caf1f0b2de8bc7493c73f816ec93e2b10b07026e'
+RESOLVENT_REVISION = 'a01f077a03b6e1a4d0a6e32c477fb2a68088fa25'
 REVISIONS = {'1.4': '2a43775b0f15a422c87ed86a6f32cdc79d2ed845', '1.5': RESOLVENT_REVISION}
 NOT_BUILT = ('Canary could not build claim envelopes for this contribution edition, so the claims listed in '
              'method_metadata.claim_envelopes.not_sent go without them, each with the reason. Rebuilding the envelopes '
