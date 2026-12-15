@@ -290,7 +290,10 @@ under protocol 1.0; a run sealed after it sends the mapped envelopes in its edit
 [Envelopes in the edition](#envelopes-in-the-edition) describes.
 
 Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/26810bf/scripts/worth.py).
-The copy in `study_worth.py` comes from that revision, and the 1.5 definitions in `resolvent_envelope_1_5.json` from
+The copy in `study_worth.py` comes from that revision, except that two time points match when their values and
+units are equal and their starts are equal or either start is unstated, as Resolvent is asked to do in
+[#108](https://github.com/autonomio/resolvent/issues/108), so a claim's own time point matches the shared counts
+the study results record. The 1.5 definitions in `resolvent_envelope_1_5.json` from
 [caf1f0b](https://github.com/autonomio/resolvent/blob/caf1f0b/docs/schemas/submission.schema.json) (#107).
 Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 

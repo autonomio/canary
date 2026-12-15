@@ -8,6 +8,7 @@
 - Read a p-value compared by `>`, `≤` or `≥` as well as `=` and `<`, with `<=` and `>=` read as `≤` and `≥`, sent only when the result's text holds the same comparison and value; list one written as a power of ten without its caret, as `2 × 10-5`, as `test_unreadable`.
 - Match asserted quantities by kind, unit and value, not by how their subject is worded, and a group's size only to its own arm's total or the whole.
 - Send the claim's recorded time point as the outcome's, with origin `claim_field` and its span in the statement.
+- Match a claim's time point to a study's shared counts when the value and unit are equal and the starts are equal or either is unstated, so the claim's own time point does not turn a known overlap into complete overlap; two different stated starts still do not match (Resolvent #108 asks for the same rule).
 - Send every number as the exact decimal text recorded, never formatted from a float.
 - Read a year in its own brackets after a citation, as "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it, as (2016a), or among several years, as (2016, 2018), as a publication year in the measurement.
 - Show the estimate a claim states, and why one is left out, in the claim envelope.
