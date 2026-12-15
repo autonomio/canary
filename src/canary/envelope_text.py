@@ -538,6 +538,19 @@ def _written_estimates(statement: str) -> list[str]:
     return found
 
 
+def _bounds(statement: str, low: str, high: str) -> list[Record] | None:
+    """The interval's bounds where the statement writes them as one range, as in 0.23–0.71 or −0.4 to 0.05, each
+    with its span; None unless it writes that range exactly once."""
+    def form(value: str) -> str:
+        return rf'[-\u2212]{re.escape(value[1:])}' if value.startswith('-') else re.escape(value)
+    found = list(re.finditer(rf'(?<![0-9.,])({form(low)})\s*(?:[{DASH}]|to)\s*({form(high)})(?![0-9]|[.,][0-9])',
+                             statement))
+    if len(found) != 1:
+        return None
+    return [{'decimal': value, 'span': {'start': found[0].start(group), 'end': found[0].end(group),
+                                        'text': found[0].group(group)}} for group, value in ((1, low), (2, high))]
+
+
 def estimate(statement: str, result: Record, issues: list[Record]) -> Record | None:
     """The effect estimate the statement states, taken from the study result's recorded estimate, measure and
     confidence interval and kept where the statement writes them: the interval only when it writes both bounds, its
@@ -569,6 +582,8 @@ def estimate(statement: str, result: Record, issues: list[Record]) -> Record | N
     if precision.get('kind') == 'confidence_interval':
         low, high = _recorded(precision.get('low'), signed=True), _recorded(precision.get('high'), signed=True)
         bounds = [_stated(statement, low) if low is not None else None, _stated(statement, high) if high is not None else None]
+        if low is not None and high is not None and not all(bounds):
+            bounds = _bounds(statement, low, high) or bounds
         if all(bounds):
             level = _recorded(precision.get('level'))
             stated_level = _stated(statement, level, r'\s*%') if level is not None else None

@@ -1175,3 +1175,16 @@ def test_a_recorded_measure_is_named_by_protocol_1_5_or_kept_in_its_own_words():
             'mean_difference', 'ratio_of_means']
     assert envelope_text.measure(bound('Rate ratio')) == {'other': 'Rate ratio'}
     assert envelope_text.measure(None) is None and envelope_text.measure(bound('  ')) is None
+
+
+@pytest.mark.parametrize('written', ['(RR 1.31, 98.6% CI 0.94–1.83)', '(RR 1.31, 98.6% CI 0.94-1.83)'])
+def test_an_interval_written_as_a_range_is_tied_to_both_bounds(written):
+    statement = STATEMENT.replace('(p = 0.16)', written)
+    row = compared(statement, recorded={
+        'precision': {'kind': 'confidence_interval', 'level': bound('98.6'), 'low': bound('0.94'), 'high': bound('1.83')}})
+    interval = row['envelope']['assertion']['value']['estimate']['interval']
+    assert interval == {'level': {'decimal': '98.6', 'span': stated(statement, '98.6')},
+                        'low': {'decimal': '0.94', 'span': stated(statement, '0.94')},
+                        'high': {'decimal': '1.83', 'span': stated(statement, '1.83')}}
+    assert not [i for i in row['issues'] if i['kind'].startswith('estimate')]
+    jsonschema.validate(row['envelope'], envelopes.definition('envelope'))
