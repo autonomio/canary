@@ -563,7 +563,10 @@ rows it marked wrong, `flagged`; how many it marked right; the rows `sampled`; t
 found wrong, `found_wrong`; those whose score a person rejected, `rejected`; how many rows are to review and how many a person reviewed; the rows still `unreviewed`; reviews beyond the plan; and the rows
 whose score a person `changed`. The outcome stays `incomplete` until the review is complete. Each row carries the
 scorer's score in `scorer_score` with its entry, proposer and reason, why it is reviewed in `review` (`flagged`,
-`sampled`, `escalated`, `rejected` or null), whether a person `reviewed` it, and whether the person `changed` the scorer's score.
+`sampled`, `escalated`, `rejected` or null; the first that applies, in that order), whether a person `reviewed` it,
+whether a person `rejected` the scorer's score without scoring it, and whether the person `changed` the scorer's score.
+Only a rejection of the scorer's score, or a person's accepted or changed score, retires it; an entry that replaces it
+with any other status leaves it standing.
 
 `canary measurement KEY --setup FILE --seed N` records the setup from a file holding `claim_ids` and `verdicts`, with
 the edition read from the run; `--builder-model NAME` adds the scorer Canary offers, naming the model that wrote the
