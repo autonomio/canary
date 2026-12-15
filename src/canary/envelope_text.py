@@ -656,7 +656,7 @@ def _test_number(statement: str, start: int, end: int) -> Record:
 
 def _flattened(text: str, match: re.Match) -> str | None:
     """The whole number a p-value match starts when that number is a power of ten written without its caret, as
-    2 × 10-5, or as 10^-5, which the match alone would read as 2 or 10; None otherwise."""
+    2 × 10-5, or as a bare power of ten, as 10^-5, which the match alone would read as 2 or 10; None otherwise."""
     tail = FLATTENED_POWER.match(text, match.end(2))
     return text[match.start(2):tail.end()] if tail else None
 
@@ -664,7 +664,7 @@ def _flattened(text: str, match: re.Match) -> str | None:
 def test(statement: str, result: Record | None, issues: list[Record]) -> Record | None:
     """The statement's p-value with its comparison, =, <, >, ≤ or ≥, when the study result's recorded text holds the same
     comparison and value; <= and >= are read as ≤ and ≥. A p-value written as a power of ten without its caret, as
-    2 × 10-5, is listed as unreadable rather than read as its first number."""
+    2 × 10-5, or as a bare power of ten, as 10^-5, is listed as unreadable rather than read as its first number."""
     written = list(TEST.finditer(statement))
     if not written:
         return None

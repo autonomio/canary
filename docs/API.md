@@ -294,7 +294,7 @@ The copy in `study_worth.py` comes from that revision, except that two time poin
 units are equal and their starts are equal or either start is unstated, so a claim's own time point matches the
 shared counts the study results record. Resolvent adopted the same rule at
 [a01f077](https://github.com/autonomio/resolvent/commit/a01f077) (#109, core 1.21.0). The pinned receiver,
-`caf1f0b`, compares time points as written, so it can refuse a claim this rule grades low on its own time point. The 1.5 definitions in `resolvent_envelope_1_5.json` from
+`caf1f0b`, compares time points as written, so it can refuse a claim this rule grades low on its own time point. The 1.5 definitions in `resolvent_envelope_1_5.json` come from
 [caf1f0b](https://github.com/autonomio/resolvent/blob/caf1f0b/docs/schemas/submission.schema.json) (#107).
 Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
@@ -420,7 +420,7 @@ still sent: a risk, odds or hazard ratio or a ratio of means whose value or inte
 and at most 100 (`estimate_level_out_of_range`). Only one bound written is `estimate_interval_partly_stated`, and the
 estimate goes without its interval. A p-value may be compared by `=`, `<`, `>`, `≤` or `≥`; `<=` and `>=` read as `≤`
 and `≥`, and the result's text must hold the same comparison and value. A p-value written as a power of ten without
-its caret, as `2 × 10-5`, or as `10^-5`, is listed as `test_unreadable` and not sent.
+its caret, as `2 × 10-5`, or as a bare power of ten, as `10^-5`, is listed as `test_unreadable` and not sent.
 A value the claim does not write, or writes in more than one place, keeps no span and is listed, and each span is
 checked against the statement before it is served. `counts.values_without_span` counts the values with no span.
 
