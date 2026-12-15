@@ -583,9 +583,10 @@ def test_a_year_in_its_own_brackets_after_a_citation_is_a_publication_year():
     from canary.measurement import name_number, numbers
     works = frozenset({('marchetti', 2016), ('golshekan', 2013)})
     for statement in ("In Marchetti et al.’s (2016) Italian trial", 'As Smith et al. [2019] found',
-                      'reports by Marchetti (2016), Golshekan (2013) and others', "only Marchetti’s (2016) comparison"):
+                      'reports by Marchetti (2016), Golshekan (2013) and others', "only Marchetti’s (2016) comparison",
+                      'Marchetti et al. (2016a) found', 'Marchetti (2016, 2018) found', 'Smith et al. (2016b; 2019) found'):
         years = [n for n in numbers(statement) if len(n['text']) == 4]
         assert [name_number(statement, n['start'], n['end'], works) for n in years] == ['publication year'] * len(years)
     for statement in ('Marchetti (2015) found', 'Smith (2019 data) rose', 'In (2019) rose', 'Among (1999) adults',
-                      'Marchetti et al. (2016 children) rose'):
+                      'Marchetti et al. (2016 children) rose', 'Marchetti (2016, 40 children) rose'):
         assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement

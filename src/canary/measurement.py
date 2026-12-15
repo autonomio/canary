@@ -45,7 +45,7 @@ SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
 ETAL = re.compile(r"et al\.(?:['\u2019]s)?(?:\s+|\s*[(\[]\s*)$")
 POSSESSIVE = re.compile(r"['\u2019]s\b")
 BRACKETED = re.compile(r"[(\[][^()\[\]]*\s+$")
-CLOSED = re.compile(r"\s*[)\]]")
+CLOSED = re.compile(r"[a-z]?(?:\s*[,;]\s*(?:19|20)[0-9]{2}[a-z]?)*\s*[)\]]")
 OPENED = re.compile(r"[(\[]\s*$")
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
              'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
@@ -53,7 +53,8 @@ NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approxima
              'Per', 'Across', 'Following', 'Versus')
 NAMES = [
     ('publication year', re.compile(r"(?:et al\.(?:['\u2019]s)?|(?<![\w\u00c0-\u024f])(?!(?:" + '|'.join(NOT_NAMES)
-                                    + r")\s)[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019-]+)(?:\s+|\s*[(\[]\s*)$"),
+                                    + r")\s)[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019-]+)"
+                                      r"(?:\s+|\s*[(\[]\s*(?:(?:19|20)[0-9]{2}[a-z]?\s*[,;]\s*)*)$"),
      re.compile(r'(19|20)[0-9]{2}$'), re.compile(r'\s*(%|(?:mg|g|kg|ml|mL|CFU|IU|days?|weeks?|months?|years?|patients|'
                                                  r'participants|children|people|adults|subjects|cases|individuals|women|'
                                                  r'men|infants|volunteers|samples|units|trials|studies)\b)')),
@@ -218,7 +219,8 @@ def cited_works(view: Record | None) -> frozenset[tuple[str, int]]:
 def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, int]]) -> bool:
     """Whether the year `written` is cited: after "et al.", with a possessive, inside brackets that close after it, or
     after a word the first author of one of the run's references published that year is cited by. Each of these may
-    put the year in its own brackets, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)"."""
+    put the year in its own brackets, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it,
+    as in (2016a), or followed by more years, as in (2016, 2018)."""
     if OPENED.search(before) and not CLOSED.match(after):
         return False
     if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after)):
