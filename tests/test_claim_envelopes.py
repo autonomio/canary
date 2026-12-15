@@ -442,7 +442,7 @@ def test_a_claim_is_still_sent_when_its_envelope_cannot_be_built_or_is_not_valid
     monkeypatch.setattr(envelopes, 'outcome', lambda *args: {'name': ''})
     rows, _ = built({})
     assert rows[0]['envelope'] is None and rows[0]['issues'][-1]['kind'] == 'envelope_not_valid'
-    assert rows[0]['reason'] == 'The envelope built for this claim does not meet the 1.4 schema, so none is sent.'
+    assert rows[0]['reason'] == 'The envelope built for this claim does not meet the 1.5 schema, so none is sent.'
 
 
 def test_a_withdrawn_claim_is_listed_with_no_envelope():
@@ -520,7 +520,7 @@ def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition
     assert first['built']['older_builder'] is False and first['built']['decisions_since'] == []
     assert {k: first['edition'][k] for k in ('number', 'sha256')} == {
         'number': 1, 'sha256': hashlib.sha256(contribution_editions.sealed_bytes(workspace)).hexdigest()}
-    assert [c['claim_id'] for c in first['claims']] == ['C1'] and first['protocol'] == '1.4'
+    assert [c['claim_id'] for c in first['claims']] == ['C1'] and first['protocol'] == '1.5'
     for row in first['claims']:
         assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope'])
     last = client.get(route + '/review-decisions').json()['last_entry']

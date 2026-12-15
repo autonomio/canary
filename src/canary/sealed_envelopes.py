@@ -1,4 +1,4 @@
-"""Claim envelopes carried in the bytes of each contribution edition under Resolvent contribution protocol 1.4: built
+"""Claim envelopes carried in the bytes of each contribution edition under Resolvent contribution protocol 1.5: built
 when a run is sealed for edition 1, again for each correction edition, and by an explicit rebuild."""
 import copy
 import hashlib
@@ -12,8 +12,9 @@ from typing import Any
 Record = dict[str, Any]
 
 NAME = 'claim-envelopes.json'
-PROTOCOL = '1.4'
-RESOLVENT_REVISION = '2a43775b0f15a422c87ed86a6f32cdc79d2ed845'
+PROTOCOL = '1.5'
+EDITION_PROTOCOLS = ('1.4', '1.5')
+RESOLVENT_REVISION = 'caf1f0b2de8bc7493c73f816ec93e2b10b07026e'
 NOT_BUILT = ('Canary could not build claim envelopes for this contribution edition, so the claims listed in '
              'method_metadata.claim_envelopes.not_sent go without them, each with the reason. Rebuilding the envelopes '
              'adds them as a later edition.')
@@ -28,8 +29,8 @@ def digest(value: Any) -> str:
 
 
 def protocol(document: Record) -> bool:
-    """Whether a contribution edition is sent under protocol 1.4."""
-    return document.get('schema_version') == PROTOCOL
+    """Whether a contribution edition is sent under a protocol that carries envelopes and editions, 1.4 or 1.5."""
+    return document.get('schema_version') in EDITION_PROTOCOLS
 
 
 def build(workspace: Path, entries: list[Record] | None = None, last_entry: str | None = None, *,
@@ -72,7 +73,7 @@ def sendable(text: str, kind: str) -> str:
 
 def attach(workspace: Path) -> None:
     """Write the envelope set beside a run sealed as finished and seal the run again, so the bundle's inventory pins
-    the set's bytes and marks edition 1 as a protocol 1.4 contribution. The bundle lock is held throughout, so no
+    the set's bytes and marks edition 1 as a protocol 1.5 contribution. The bundle lock is held throughout, so no
     decision can store edition 1 from the bytes sealed before the set."""
     from . import review_history
     workspace = Path(workspace).resolve()
@@ -135,7 +136,7 @@ def _has_editions(workspace: Path) -> bool:
 
 
 def contribution(result: Record, sealed: Record) -> Record:
-    """Edition 1 under protocol 1.4: the 1.0 contribution `result` with every field it sends, numbered as edition 1,
+    """Edition 1 under protocol 1.5: the 1.0 contribution `result` with every field it sends, numbered as edition 1,
     carrying the envelopes built at sealing."""
     document = copy.deepcopy(result)
     document.update(schema_version=PROTOCOL, edition={'number': 1, 'replaces_sha256': None})
@@ -145,7 +146,7 @@ def contribution(result: Record, sealed: Record) -> Record:
 
 
 def bare(document: Record) -> Record:
-    """A 1.4 edition without its envelopes and studies, each claim at the uncertainty it had before worth grading."""
+    """A 1.4 or 1.5 edition without its envelopes and studies, each claim at the uncertainty it had before worth grading."""
     document = copy.deepcopy(document)
     status = document['method_metadata'].pop('claim_envelopes', None) or {}
     graded = status.get('graded') or {}
@@ -161,11 +162,14 @@ def bare(document: Record) -> Record:
 
 def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
           kept: Record | None = None, touched: set[str] | None = None) -> Record:
-    """`document`, a 1.4 edition, carrying the envelope set `found`, mapped onto the contribution's own IDs. When the
-    set was not built or cannot be mapped, `kept`, the edition this one follows, gives its envelopes and studies to
-    every claim outside `touched`; each claim left without one is listed with the reason."""
+    """`document`, a 1.4 or 1.5 edition, carrying the envelope set `found`, mapped onto the contribution's own IDs, and
+    sent under protocol 1.5 to the revision that defines it, since a rebuilt envelope may state an estimate 1.4 lacks.
+    When the set was not built or cannot be mapped, `kept`, the edition this one follows, gives its envelopes and
+    studies to every claim outside `touched`; each claim left without one is listed with the reason."""
     previous = copy.deepcopy(document if kept is None else kept)
     document = bare(document)
+    document['schema_version'] = PROTOCOL
+    document['method_metadata'] = dict(document['method_metadata'], destination_contract_revision=RESOLVENT_REVISION)
     ungraded = {claim['id']: claim['uncertainty'] for claim in document['claims']}
     reason = (found.get('failure') or {}).get('error')
     failed: dict[str, str] = {}
@@ -313,7 +317,7 @@ def _named(envelope: Record) -> set[str]:
 
 
 def status(document: Record) -> Record | None:
-    """What a 1.4 edition says about the envelopes it carries, or None for an edition sent under an older protocol."""
+    """What a 1.4 or 1.5 edition says about the envelopes it carries, or None for an edition sent under an older protocol."""
     if not protocol(document):
         return None
     return document['method_metadata'].get('claim_envelopes')

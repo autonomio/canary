@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Resolvent contribution protocol 1.4: claim envelope and study record",
-  "description": "Copied from autonomio/resolvent docs/schemas/submission.schema.json at 26810bf (#97); only the envelope, the study record and the definitions they use.",
+  "title": "Resolvent contribution protocol 1.5: claim envelope and study record",
+  "description": "Copied from autonomio/resolvent docs/schemas/submission.schema.json at caf1f0b (#107); only the envelope, the study record and the definitions they use.",
   "$defs": {
     "assertion": {
       "type": "object",
@@ -248,6 +248,9 @@
               "items": {
                 "type": "object"
               }
+            },
+            "estimate": {
+              "$ref": "#/$defs/effect_estimate"
             }
           },
           "required": [
@@ -1463,7 +1466,10 @@
         "comparison": {
           "enum": [
             "=",
-            "<"
+            "<",
+            ">",
+            "≤",
+            "≥"
           ]
         },
         "value": {
@@ -1711,6 +1717,75 @@
         "value",
         "unit",
         "from"
+      ],
+      "additionalProperties": false
+    },
+    "effect_estimate": {
+      "description": "The effect estimate a claim states beside its groups, such as \"risk ratio 0.41 (98.6% CI 0.23–0.71)\": its measure, its value and, when the claim states it, its interval. Carried only when the claim's text states the estimate; absent, the claim states none.",
+      "type": "object",
+      "properties": {
+        "measure": {
+          "anyOf": [
+            {
+              "enum": [
+                "risk_ratio",
+                "odds_ratio",
+                "hazard_ratio",
+                "risk_difference",
+                "mean_difference",
+                "standardized_mean_difference",
+                "ratio_of_means"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "other": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "other"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/number"
+        },
+        "interval": {
+          "type": "object",
+          "properties": {
+            "level": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/number"
+                },
+                {
+                  "$ref": "#/$defs/unstated"
+                }
+              ]
+            },
+            "low": {
+              "$ref": "#/$defs/number"
+            },
+            "high": {
+              "$ref": "#/$defs/number"
+            }
+          },
+          "required": [
+            "level",
+            "low",
+            "high"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "measure",
+        "value"
       ],
       "additionalProperties": false
     }
