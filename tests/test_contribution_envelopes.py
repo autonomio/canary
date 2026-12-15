@@ -67,6 +67,32 @@ def test_low_requires_the_exact_worth_floor(shared, size, grade):
     assert doc['claims'][0]['uncertainty'] == 'low'
 
 
+@pytest.mark.parametrize('claimed', [None, {'value': {'decimal': '6'}, 'unit': 'week', 'from': 'randomization'},
+                                     {'value': {'decimal': '6'}, 'unit': 'week', 'from': {'state': 'unreported', 'note': 'x'}}])
+def test_the_claims_own_time_point_matches_shared_counts_at_the_same_value_and_unit(claimed):
+    rows = overlap(10)
+    if claimed is not None:
+        rows['claims'][0]['envelope']['outcome'] = {'name': 'Eradication', 'time_point': claimed}
+    mapped, _ = prepare(edition(), rows)
+    assert mapped['claims'][0]['uncertainty'] == 'low'
+
+
+def test_time_points_with_different_values_units_or_stated_starts_do_not_match():
+    from canary.study_worth import same_time_point
+
+    def typed(value, unit, start):
+        return {'value': {'decimal': value}, 'unit': unit, 'from': start}
+    unstated = {'state': 'unreported', 'note': 'x'}
+    assert same_time_point(typed('6', 'week', 'randomization'), typed('6.0', 'week', unstated))
+    assert same_time_point('6 weeks', typed('6', 'week', 'end_of_treatment'))
+    assert same_time_point('4–6 weeks after treatment', '4–6 weeks after treatment')
+    assert not same_time_point(typed('6', 'week', 'randomization'), typed('6', 'week', 'end_of_treatment'))
+    assert not same_time_point(typed('6', 'week', 'randomization'), typed('12', 'week', 'randomization'))
+    assert not same_time_point(typed('6', 'week', unstated), typed('6', 'month', unstated))
+    assert not same_time_point('4–6 weeks after treatment', typed('6', 'week', unstated))
+    assert not same_time_point(typed('6', 'week', 'randomization'), unstated)
+
+
 def test_worth_uses_the_envelopes_studies_outcome_and_population():
     rows = overlap(40)
     counts = rows['studies'][0]['sharing'][0]['outcomes']

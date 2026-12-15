@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from itertools import combinations
@@ -10,6 +11,7 @@ from math import isqrt
 from typing import Any
 
 LOW_FLOOR = Fraction(9, 5)
+DURATION = re.compile(r'\s*([0-9]+(?:\.[0-9]+)?)\s*(day|week|month|year)s?\s*', re.IGNORECASE)
 UNKNOWN = (Fraction(1), 1)
 NONE = (Fraction(0), 1)
 
@@ -110,13 +112,37 @@ def stated_time_point(value: Any) -> bool:
         isinstance(part, dict) and 'state' in part for part in (value['value'], value['unit'], value['from']))
 
 
+def _value_unit_start(value: Any) -> tuple[Fraction, str, Any] | None:
+    """A time point's value, unit and start, the start None when unstated: a typed one with its value and unit stated,
+    or text that is only a value and a unit, as "6 weeks"; None for any other."""
+    if isinstance(value, str):
+        found = DURATION.fullmatch(value)
+        return (Fraction(found.group(1)), found.group(2).lower(), None) if found else None
+    if not isinstance(value, dict) or 'state' in value:
+        return None
+    number, unit, start = value.get('value'), value.get('unit'), value.get('from')
+    if not isinstance(number, dict) or 'decimal' not in number or not isinstance(unit, str):
+        return None
+    return Fraction(number['decimal']), unit, None if isinstance(start, dict) and 'state' in start else field_key(start)
+
+
+def same_time_point(one: Any, other: Any) -> bool:
+    """Whether two time points name the same time: equal as written, or with equal value and unit and either equal
+    starts or the start unstated on either side; two different stated starts do not match."""
+    if stated_time_point(one) and stated_time_point(other) and time_point(one) == time_point(other):
+        return True
+    first, second = _value_unit_start(one), _value_unit_start(other)
+    if first is None or second is None or first[:2] != second[:2]:
+        return False
+    return first[2] is None or second[2] is None or first[2] == second[2]
+
+
 def matches_outcome(entry: dict, outcome: dict) -> bool:
     """Check whether the shared counts describe the claim’s outcome."""
     identity = entry['outcome']
     measurement = identity.get('measurement')
     return (isinstance(identity['name'], str) and identity['name'] == outcome.get('name')
-            and stated_time_point(identity['time_point']) and stated_time_point(outcome.get('time_point'))
-            and time_point(identity['time_point']) == time_point(outcome.get('time_point'))
+            and same_time_point(identity['time_point'], outcome.get('time_point'))
             and (not isinstance(measurement, str) or measurement == outcome.get('measurement')))
 
 
