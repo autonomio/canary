@@ -345,7 +345,9 @@ proposal, and the rejection of one, change none.
 The research model records each claim's asserted scope and assertion with the claim, from protocol 0.25.0 on; runs
 before that send them as unknown. From 0.30.0 the asserted scope also records each dose, duration, age and sample size
 the statement writes, as a value or range with its unit and its words in the statement, and the outcome time point it
-writes, typed, with its start. The builder sends those quantities first, each with origin `claim_field`, and reads the
+writes, typed, with its start. When linked results give different counts for the same observed subject, unit and analysis
+population, the scope gives an unknown count and lists `no_single_observed_sample_size`. Each count stays with its
+study result. The builder sends asserted quantities first, each with origin `claim_field`, and reads the
 statement's text only for a claim that records none; a quantity the text reader finds that no recorded one holds is
 listed as `text_disagrees_with_field`. A recorded quantity that reaches beyond what the linked results observed, such
 as a wider age range or a longer duration, is listed as `scope_strengthened`, and one no result observes as

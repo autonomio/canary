@@ -1098,8 +1098,10 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         envelope['assertion'] = assertion
         observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues)
         if observed_quantities and 'observed' in envelope.get('scope', {}):
-            envelope['scope']['observed']['quantities'] = observed_quantities
-            read.extend(f'/scope/observed/quantities/{i}' for i in observed_read)
+            scope_quantities = envelope_text.observed_scope_quantities(observed_quantities, issues)
+            envelope['scope']['observed']['quantities'] = list(scope_quantities.values())
+            read.extend(f'/scope/observed/quantities/{i}' for i, original in enumerate(scope_quantities)
+                        if original in observed_read)
         numbers = asserted_numbers(claim, person, disputed)
         times = envelope_text.time_points(own) | envelope_text.claimed_time_point(text, numbers.get('time_point'), own, issues)
         claimed = []

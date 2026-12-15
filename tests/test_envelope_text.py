@@ -552,6 +552,38 @@ def test_sample_size_populations_map_to_1_4():
         {'other': 'as treated'}, None]
 
 
+def test_conflicting_result_counts_do_not_become_two_totals_in_observed_scope():
+    size = dict(subject='overall', population='not_applicable')
+    first = result(quantities=[quantity('sample_size', 'items', '12', **size)])
+    second = result('R2', 'S2', quantities=[quantity('sample_size', 'items', '18', **size),
+                                            quantity('sample_size', 'items', '10', subject='subgroup')])
+    first['fields']['setup'] = bound('mean age 6 years')
+    results = [first, second]
+    [row], _ = built({'claims': [claim(study_result_ids=['R1', 'R2'])], 'study_results': results})
+    observed = row['envelope']['scope']['observed']['quantities']
+
+    assert [(q.get('subject'), q['value']) for q in observed if q['kind'] == 'sample_size'] == [
+        ('overall', {'state': 'unknown'}), ('subgroup', {'decimal': '10'}),
+    ]
+    assert row['origins']['/scope/observed/quantities/2/value'] == envelope_text.TEXT
+    assert [r['outcome_result']['quantities'][0]['value'] for r in results] == [bound('12'), bound('18')]
+    assert {'kind': 'no_single_observed_sample_size', 'quantity': 1} in row['issues']
+
+
+def test_observed_scope_keeps_a_shared_count_and_distinguishes_analysis_populations():
+    first = {'kind': 'sample_size', 'unit': 'items', 'value': {'decimal': '12'},
+             'analysis_population': {'state': 'unknown', 'note': 'Unspecified.'}, 'statistic': 'total'}
+    same_count = dict(first, analysis_population={'state': 'unknown', 'note': 'No population recorded.'})
+    same_count.pop('statistic')
+    per_protocol = dict(first, analysis_population='per_protocol')
+    issues = []
+    observed = envelope_text.observed_scope_quantities([first, same_count, per_protocol], issues)
+
+    assert list(observed) == [0, 2]
+    assert observed[0]['value'] == {'decimal': '12'} and 'statistic' not in observed[0]
+    assert observed[2] == per_protocol and not issues
+
+
 def test_another_outcomes_counts_over_the_same_totals_are_never_compared():
     rows = recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34'))
     for text in ('Eradication was 77.1% versus 58.8%; adverse events occurred in 5/35 versus 3/34.',
