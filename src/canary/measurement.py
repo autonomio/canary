@@ -7,6 +7,11 @@ error count of each from those scores and says whether the envelopes pass. A row
 decision, or else by a software proposal no entry has replaced; the result names how many rows each scored, and which
 models, and says "scored by software" when software scored any. Only measurement rows count a software proposal; every
 other decision kind counts one only once a person accepts it.
+
+A setup that names a scorer, a model other than the research model and the model that wrote the envelope builder, has
+that scorer score every row, without the Values verdict, and counts only its proposals. A person then reviews every row
+it marks wrong and a seeded tenth, at least five, of the rows it marks right; once any of those turns out wrong, the
+person reviews every row it marks right. A person's score replaces the scorer's.
 """
 from __future__ import annotations
 
@@ -33,6 +38,8 @@ NUMBER = re.compile(r'(?<![0-9.,])(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-
 CITATION = re.compile(r'\[\s*[0-9]+(?:\s*[,–-]\s*[0-9]+)*\s*\]')
 VERDICTS = ('pass', 'fail', 'not_covered')
 SAMPLE = Fraction(1, 10)
+REVIEW_MINIMUM = 5
+SCORED = ('value', 'role', 'scope', 'invented')
 MARGIN = Fraction(1, 100)
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
 ETAL = re.compile(r"et al\.(?:['\u2019]s)?\s+$")
@@ -60,11 +67,16 @@ def schema() -> Record:
     verdict = {'type': 'object', 'additionalProperties': False, 'required': ['claim_id', 'number', 'occurrence', 'verdict'],
                'properties': {'claim_id': {'type': 'string', 'minLength': 1}, 'number': {'type': 'string', 'minLength': 1},
                               'occurrence': {'type': 'integer', 'minimum': 1}, 'verdict': {'enum': list(VERDICTS)}}}
+    named = {'type': 'string', 'pattern': r'\S'}
+    scorer = {'type': 'object', 'additionalProperties': False,
+              'required': ['model', 'version', 'reasoning_effort', 'prompt_sha256', 'research_model', 'builder_model'],
+              'properties': {'model': named, 'version': named, 'reasoning_effort': named, 'prompt_sha256': SHA256,
+                             'research_model': named, 'builder_model': named}}
     setup = {'type': 'object', 'additionalProperties': False,
              'required': ['edition_number', 'edition_sha256', 'seed', 'claim_ids', 'verdicts'],
              'properties': {'edition_number': {'type': 'integer', 'minimum': 1}, 'edition_sha256': SHA256,
                             'seed': {'type': 'integer', 'minimum': 0}, 'claim_ids': {'enum': ['canary', 'contribution']},
-                            'verdicts': {'type': 'array', 'items': verdict}}}
+                            'verdicts': {'type': 'array', 'items': verdict}, 'scorer': scorer}}
     score = {'type': 'object', 'additionalProperties': False,
              'required': ['edition_sha256', 'value', 'role', 'scope', 'invented'],
              'properties': {'edition_sha256': SHA256, 'value': {'enum': ['right', 'wrong']},
@@ -93,6 +105,51 @@ def validate(decision: Record) -> None:
         named = [(v['claim_id'], v['number'], v['occurrence']) for v in found['verdicts']]
         if len(named) != len(set(named)):
             raise ValueError('The Values file names one number more than once')
+        scorer = found.get('scorer')
+        if scorer and scorer['model'].strip().casefold() in {scorer['research_model'].strip().casefold(),
+                                                             scorer['builder_model'].strip().casefold()}:
+            raise ValueError('The scorer must be a model other than the research model and the model that wrote the '
+                             'envelope builder')
+
+
+def by_scorer(proposer: Record | None, scorer: Record) -> bool:
+    """Whether software that proposed a score is the scorer a setup names: its model, version and prompt."""
+    return (isinstance(proposer, dict) and proposer.get('kind') == 'software' and proposer.get('name') == scorer['model']
+            and proposer.get('model_version') == scorer['version']
+            and proposer.get('prompt_reference') == 'sha256:' + scorer['prompt_sha256'])
+
+
+def marks_wrong(score: Record) -> bool:
+    """Whether a score finds anything wrong with its number."""
+    return score['value'] == 'wrong' or score['role'] == 'wrong' or score['scope'] == 'strengthened' or score['invented']
+
+
+def review_plan(ids: list[str], proposed: dict[str, Record], decided: dict[str, Record], seed: int,
+                rejected: frozenset[str] = frozenset()) -> Record:
+    """The rows a person reviews: every row the scorer marks wrong, every row whose score a person rejected without
+    scoring it, and a seeded tenth, at least five, of those it marks right, drawn once it has scored every row; every
+    row it marks right once a person finds any row it marks right wrong."""
+    waiting = [i for i in ids if i not in proposed]
+    flagged = sorted(i for i in ids if i in proposed and marks_wrong(proposed[i]))
+    right = sorted(i for i in ids if i in proposed and not marks_wrong(proposed[i]))
+    sampled: list[str] = []
+    if not waiting and right:
+        size = min(len(right), max(REVIEW_MINIMUM, math.ceil(len(right) * SAMPLE)))
+        sampled = sorted(random.Random(seed).sample(right, size))
+    found_wrong = sorted(i for i in right if i in decided and marks_wrong(decided[i]))
+    escalated = bool(found_wrong)
+    returned = sorted(i for i in ids if i in rejected and i not in decided)
+    to_review = list(dict.fromkeys(flagged + (right if escalated else sampled) + returned))
+    unreviewed = [i for i in to_review if i not in decided]
+    changed = sorted(i for i in ids if i in decided and i in proposed
+                     and any(decided[i][k] != proposed[i][k] for k in SCORED))
+    state = 'waiting_for_scorer' if waiting else 'reviewing' if unreviewed else 'complete'
+    return {'state': state, 'rows': len(ids), 'scored_by_scorer': len(ids) - len(waiting), 'waiting': waiting,
+            'flagged': flagged, 'marked_right': len(right), 'sampled': sampled, 'found_wrong': found_wrong,
+            'rejected': returned,
+            'escalated': escalated, 'to_review': len(to_review), 'reviewed': len(to_review) - len(unreviewed),
+            'unreviewed': unreviewed, 'reviewed_beyond_plan': sum(1 for i in decided if i in proposed and i not in to_review),
+            'changed': changed}
 
 
 def numbers(statement: str) -> list[Record]:
@@ -252,6 +309,19 @@ def _passages(claim: Record, texts: dict[str, Record], anchor: Record | None) ->
     return rows
 
 
+def form(row: Record) -> Record:
+    """What the scorer reads for one row, the form a person fills in without the Values verdict: the statement with
+    the number marked, the envelope value that anchors it, the scope and the source passages."""
+    statement, number = row['statement'], row['number']
+    marked = statement[:number['start']] + '\u27e6' + statement[number['start']:number['end']] + '\u27e7' + statement[number['end']:]
+    anchor = row['anchor']
+    return {'row': row['id'], 'claim_id': row['claim_id'], 'statement': marked, 'number': number['text'],
+            'envelope_value': None if anchor is None else {k: anchor[k] for k in ('decimal', 'path', 'relation',
+                                                                                  'value_type', 'uncertainty_kind')},
+            'scope': row['scope'], 'passages': [{'id': p['id'], 'field': p['field'], 'page': p['page'], 'text': p['text']}
+                                                for p in row['passages'] if p['found']]}
+
+
 def contribution_ids(export: Record) -> dict[str, str]:
     """Canary's claim ID for each claim ID the Resolvent contribution uses."""
     mapped = ((export.get('method_metadata') or {}).get('id_map') or {}).get('claims') or {}
@@ -341,7 +411,8 @@ def _scorers(drawn: list[str], scorers: dict[str, Record]) -> Record:
 
 
 def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setup: Record, edition: Record,
-           scorers: dict[str, Record] | None = None, latest_edition: int | None = None) -> Record:
+           scorers: dict[str, Record] | None = None, latest_edition: int | None = None,
+           review: Record | None = None) -> Record:
     """The estimated error counts and whether the envelopes pass. The agreeing rows count by the share drawn of them."""
     agreeing = [r for r in rows if not r['disagree']]
     weight = Fraction(len(agreeing), sum(1 for r in agreeing if r['id'] in drawn)) if agreeing else Fraction(0)
@@ -370,7 +441,8 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
     current = edition.get('sha256') == setup['edition_sha256'] and (latest_edition is None or latest_edition <= setup['edition_number'])
     checks = {'errors_within_margin': envelope_errors <= values_errors + MARGIN * total, 'no_number_invented': not invented,
               'no_scope_strengthened': not strengthened, 'anchors_cover_values': anchored >= covered}
-    outcome = ('edition_changed' if not current else 'incomplete' if unscored else
+    waiting = review is not None and review['state'] != 'complete'
+    outcome = ('edition_changed' if not current else 'incomplete' if unscored or waiting else
                'pass' if all(checks.values()) else 'fail')
     origins = {origin: sum(1 for r in rows if (r['anchor'] or {}).get('origin') == origin) for origin in (FIELD, CLAIM, TEXT)}
     return {'outcome': outcome, 'checks': checks, 'numbers': total, 'anchored': anchored, 'anchored_by_origin': origins,
@@ -378,22 +450,27 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
             'envelope_errors': _rate(envelope_errors, total), 'values_errors': _rate(values_errors, total),
             'margin': str(MARGIN * total), 'agreeing_weight': str(weight), 'unscored': unscored,
             'confirmed_envelope_errors': confirmed, 'invented': invented, 'strengthened': strengthened,
-            'scored_by': _scorers(drawn, scorers or {})}
+            'scored_by': _scorers(drawn, scorers or {}), 'review': review}
 
 
 def read(envelopes: Record, workspace: Path, entries: list[Record], export: Export = None,
-         view: Record | None = None) -> Record:
-    """The measurement of a run: its setup, rows, sample, scores and result, or why it has not started."""
+         view: Record | None = None, research_model: str | None = None) -> Record:
+    """The measurement of a run: its setup, rows, sample, scores and result, or why it has not started. Under a setup
+    that names a scorer, every row is scored, software proposals count only from that scorer, and the review plan says
+    which rows a person reviews; `research_model` is the model that researched the run, which the scorer must not be."""
     from .assessments import _subjects
-    from .claim_envelopes import _standing
+    from .claim_envelopes import _standing, retired, successors
     rows_of, unreadable = _subjects(entries, 'measurement:')
-    replaced = {e.get('replaces') for e in entries if isinstance(e, dict)}
+    successor = successors(entries)
 
     def standing_in(history: list[Record], software: bool) -> Record | None:
         found = _standing(history, entries) or [
-            r for r in history if software and r['decision']['status'] == 'proposed' and r['id'] not in replaced
-            and (r['decision'].get('proposed_by') or {}).get('kind') == 'software']
+            r for r in history if software and r['decision']['status'] == 'proposed' and not retired(r, successor)
+            and (r['decision'].get('proposed_by') or {}).get('kind') == 'software'
+            and (scorer is None or by_scorer(r['decision']['proposed_by'], scorer))]
         return found[-1] if found else None
+
+    scorer: Record | None = None
 
     def conflicting(subject: str, history: list[Record]) -> None:
         several = _standing(history, entries)
@@ -405,43 +482,100 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
     setup_row = standing_in([r for r in rows_of if r['subject'] == SETUP], False)
     edition = envelopes.get('edition') or {}
     open_setups = [r for r in rows_of if r['subject'] == SETUP and r['decision']['status'] == 'proposed'
-                   and r['id'] not in replaced]
+                   and not retired(r, successor)]
     proposed = {'entry_id': open_setups[-1]['id'], 'decision': open_setups[-1]['decision']} if open_setups else None
     if setup_row is None:
         return {'state': 'not_started', 'edition': edition, 'proposed_setup': proposed, 'unreadable_decisions': unreadable,
                 'standing_conflicts': conflicts, 'built': envelopes.get('built'),
                 'reason': 'No measurement:setup decision records the Values verdicts, the seed and the edition.'}
     setup = setup_row['decision']['measurement']
+    scorer = setup.get('scorer')
+    scorer_problem = None
+    if scorer and research_model and scorer['research_model'].strip().casefold() != research_model.strip().casefold():
+        scorer_problem = (f"The setup names {scorer['research_model']} as the research model, but {research_model} "
+                          'researched this run; record a new setup.')
     joined = join(envelopes, Path(workspace), setup, export, view)
-    drawn = sample(joined['rows'], setup['seed'])
-    held = {}
+    drawn = sorted(r['id'] for r in joined['rows']) if scorer else sample(joined['rows'], setup['seed'])
+    anchored = {r['id']: r['anchor'] is not None for r in joined['rows']}
+    listed = set()
+
+    def fits(row_id: str, row: Record) -> bool:
+        body = row['decision']['measurement']
+        none = (body['role'] == 'no_envelope_value', body['scope'] == 'no_envelope_value')
+        if row_id not in anchored or not (any(none) if anchored[row_id] else not all(none)):
+            return True
+        if row['id'] not in listed:
+            listed.add(row['id'])
+            unreadable.append({'entry_id': row['id'], 'subject_id': 'measurement:' + row_id,
+                               'problem': 'The score says the row has an envelope value when it has none, or none '
+                                          'when it has one.'})
+        return False
+
+    held, proposals, decided_rows = {}, {}, {}
     for subject in dict.fromkeys(r['subject'] for r in rows_of if r['subject'] != SETUP):
+        row_id = subject.removeprefix('measurement:')
         history = [r for r in rows_of if r['subject'] == subject
                    and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']]
         conflicting(subject, history)
-        found = standing_in(history, True)
-        if found is not None:
-            held[subject.removeprefix('measurement:')] = found
-    anchored = {r['id']: r['anchor'] is not None for r in joined['rows']}
-    for row_id, row in list(held.items()):
-        body = row['decision']['measurement']
-        none = (body['role'] == 'no_envelope_value', body['scope'] == 'no_envelope_value')
-        if row_id in anchored and (any(none) if anchored[row_id] else not all(none)):
-            unreadable.append({'entry_id': row['id'], 'subject_id': 'measurement:' + row_id,
-                               'problem': 'The score says the row has an envelope value when it has none, or none when it has one.'})
-            del held[row_id]
+        if not scorer:
+            found = standing_in(history, True)
+            if found is not None and fits(row_id, found):
+                held[row_id] = found
+            continue
+        for r in history:
+            proposer = r['decision'].get('proposed_by') or {}
+            if (r['decision']['status'] == 'proposed' and proposer.get('kind') == 'software'
+                    and not by_scorer(proposer, scorer)):
+                unreadable.append({'entry_id': r['id'], 'subject_id': subject,
+                                   'problem': 'Proposed by software the setup does not name as its scorer, so it '
+                                              'does not count.'})
+        pin = None
+        if scorer_problem is None:
+            pin = next((r for r in history if r['decision']['status'] == 'proposed'
+                        and by_scorer(r['decision'].get('proposed_by'), scorer) and fits(row_id, r)), None)
+        if pin is not None:
+            proposals[row_id] = pin
+        people = [r for r in _standing(history, entries) if fits(row_id, r)]
+        if people:
+            held[row_id] = people[-1]
+        elif pin is not None and not retired(pin, successor):
+            held[row_id] = pin
+        after = [r for r in people if pin is not None and history.index(r) > history.index(pin)]
+        if after:
+            decided_rows[row_id] = after[-1]
     scored = {row_id: row['decision']['measurement'] for row_id, row in held.items()}
     scorers = {row_id: row['decision']['decided_by'] or row['decision']['proposed_by'] for row_id, row in held.items()}
+    review = None
+    if scorer:
+        decided = {i: row['decision']['measurement'] for i, row in decided_rows.items()}
+        rejected = frozenset(i for i, pin in proposals.items() if i not in decided_rows
+                             and (successor.get(pin['id']) or {}).get('decision', {}).get('status') == 'rejected')
+        review = dict(review_plan(sorted(anchored), {i: r['decision']['measurement'] for i, r in proposals.items()},
+                                  decided, setup['seed'], rejected), scorer=scorer, problem=scorer_problem)
+        reviewing = {**{i: 'rejected' for i in review['rejected']},
+                     **({i: 'escalated' for i in anchored if i in proposals and i not in review['flagged']
+                         and i not in review['sampled']} if review['escalated'] else {}),
+                     **{i: 'sampled' for i in review['sampled']}, **{i: 'flagged' for i in review['flagged']}}
     for row in joined['rows']:
         row['sampled'] = row['id'] in drawn
         row['score'] = scored.get(row['id'])
         row['scored_by'] = scorers.get(row['id'])
         row['score_entry'] = held[row['id']]['id'] if row['id'] in held else None
+        if scorer:
+            own = proposals.get(row['id'])
+            row['scorer_score'] = None if own is None else {'entry_id': own['id'], 'measurement': own['decision']['measurement'],
+                                                            'proposed_by': own['decision']['proposed_by'],
+                                                            'reason': own['decision']['reason']}
+            row['review'] = reviewing.get(row['id'])
+            row['reviewed'] = row['id'] in decided
+            row['rejected'] = row['id'] in review['rejected']
+            row['changed'] = row['id'] in review['changed']
     return {'state': 'started', 'setup_entry': setup_row['id'], 'seed': setup['seed'], 'proposed_setup': proposed,
             'standing_conflicts': conflicts, 'built': envelopes.get('built'),
             'scored_edition': {'number': setup['edition_number'], 'sha256': setup['edition_sha256']}, 'edition': edition,
             'rows': joined['rows'], 'unmatched_verdicts': joined['unmatched_verdicts'],
             'claims_sharing_id': joined['claims_sharing_id'], 'dropped': joined['dropped'], 'sample': drawn,
             'unreadable_decisions': unreadable, 'unreadable_passages': joined['unreadable_passages'],
+            'scorer': scorer,
             'result': result(joined['rows'], scored, drawn, setup, edition, scorers,
-                             (envelopes.get('built') or {}).get('latest_edition'))}
+                             (envelopes.get('built') or {}).get('latest_edition'), review)}

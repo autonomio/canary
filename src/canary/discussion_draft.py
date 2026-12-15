@@ -226,9 +226,9 @@ class Drafts:
             directory.mkdir(parents=True)
             if claim is not None:
                 self.claims[claim] = identifier
+        model, effort = fields.pop('model', protocol.AUDIT_MODEL), fields.pop('reasoning_effort', protocol.AUDIT_EFFORT)
         receipt = {'id': identifier, 'key': key, 'status': 'pending', 'created_at': engine.now(), **self.fields, **fields,
-                   'error': None, 'model': protocol.AUDIT_MODEL, 'reasoning_effort': protocol.AUDIT_EFFORT,
-                   'prompt_reference': self.prompt_reference}
+                   'error': None, 'model': model, 'reasoning_effort': effort, 'prompt_reference': self.prompt_reference}
 
         def save(**fields):
             receipt.update(fields, updated_at=engine.now())

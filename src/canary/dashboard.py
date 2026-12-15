@@ -121,6 +121,9 @@ class Supervisor:
         from . import assessment_drafts
         self.assessment_drafts = Drafts(self.root, self.execution, 'assessment-drafts', assessment_drafts.draft,
                                         assessment_drafts.PROMPT_REFERENCE, assessment_drafts.FIELDS)
+        from . import measurement_scoring
+        self.scoring = Drafts(self.root, self.execution, 'measurement-scoring', measurement_scoring.score,
+                              measurement_scoring.PROMPT_REFERENCE, measurement_scoring.FIELDS)
 
     def footprint(self, *, refresh=False):
         from . import footprint
@@ -540,7 +543,7 @@ class Supervisor:
 
     def _can_execute(self, key):
         if self.rechecks.running(key) or any(drafts.running(key) for drafts in (self.drafts, self.proposals,
-                                                                                 self.assessment_drafts)):
+                                                                                 self.assessment_drafts, self.scoring)):
             return True
         with self.lock:
             row = runs.get(key, self.registry)
@@ -1961,39 +1964,90 @@ class Handler(BaseHTTPRequestHandler):
             return view, methods.for_bundle(workspace, manifest, store, view)
         return row, workspace, store, finished
 
+    def _envelope_state(self, row: dict, workspace: Path, store: Path | None, finished: object,
+                        measured: bool) -> tuple[int, dict]:
+        """The run's stored claim envelopes, or with `measured` its measurement, as (status, body)."""
+        from . import contribution_editions, measurement, measurement_scoring
+        edition, editions, seen, found = review_history.envelope_snapshot(workspace, store=store, before=finished)
+        if seen is None:
+            return 409, {'error': 'Claim envelopes are built from a finished research bundle', 'code': 'envelopes_unavailable'}
+        if found is None:
+            latest = editions[-1] if editions else {'number': 1, 'body': contribution_editions.sealed_bytes(workspace)}
+            sent = review_history.sent(latest)
+            error = 'No claim envelopes are stored for this run yet; rebuild them to store them'
+            if sent and not sent['built']:
+                error = (f"Contribution edition {latest['number']} was sent without claim envelopes. "
+                         f"{sent['reason'].rstrip('.')}. Rebuild them to send them with a new edition.")
+            return 409, {'error': error[:900], 'code': 'envelopes_not_built', 'sent': sent}
+        if measured:
+            research_model = row.get('model') if isinstance(row.get('model'), str) and row['model'] not in ('', '?') else None
+            found = measurement.read(found, workspace, edition['entries'],
+                                     lambda: bundle_connectors.resolvent(workspace), seen[0], research_model)
+            found['last_entry'] = edition['last_entry']
+            found['offered_scorer'] = measurement_scoring.offered(research_model)
+            found['scoring'] = self.supervisor.scoring.pending(row['key'])
+        return 200, dict(key=row['key'], **found)
+
     def _claim_envelopes(self, path: str, measured: bool = False) -> None:
-        from . import contribution_editions, measurement
+        from . import contribution_editions
         found_run = self._envelope_run(path)
         if found_run is None:
             return
         row, workspace, store, finished = found_run
         try:
-            edition, editions, seen, found = review_history.envelope_snapshot(workspace, store=store, before=finished)
-            if seen is None:
-                self._send(409, {'error': 'Claim envelopes are built from a finished research bundle',
-                                 'code': 'envelopes_unavailable'})
-                return
-            if found is None:
-                latest = editions[-1] if editions else {'number': 1, 'body': contribution_editions.sealed_bytes(workspace)}
-                sent = review_history.sent(latest)
-                error = 'No claim envelopes are stored for this run yet; rebuild them to store them'
-                if sent and not sent['built']:
-                    error = (f"Contribution edition {latest['number']} was sent without claim envelopes. "
-                             f"{sent['reason'].rstrip('.')}. Rebuild them to send them with a new edition.")
-                self._send(409, {'error': error[:900], 'code': 'envelopes_not_built', 'sent': sent})
-                return
-            if measured:
-                found = measurement.read(found, workspace, edition['entries'],
-                                         lambda: bundle_connectors.resolvent(workspace),
-                                         seen[0])
-                found['last_entry'] = edition['last_entry']
+            status, body = self._envelope_state(row, workspace, store, finished, measured)
         except contribution_editions.EditionRefused:
             self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
             return
         except (review_history.ReviewStorageError, OSError):
             self._send(500, {'error': 'Could not read the recorded review history', 'code': 'review_storage_error'})
             return
-        self._send(200, dict(key=row['key'], **found), headers={'Cache-Control': 'no-store'})
+        self._send(status, body, headers={'Cache-Control': 'no-store'} if status == 200 else None)
+
+    def _measurement_scoring(self, path: str, body: dict | None) -> None:
+        from . import measurement_scoring
+        parts = path.split('/')
+        key = unquote(parts[3])
+        if body is None:
+            try:
+                self._send(200, self.supervisor.scoring.receipt(key, parts[6]), headers={'Cache-Control': 'no-store'})
+            except KeyError:
+                self._send(404, {'error': 'Unknown scoring session', 'code': 'unknown_scoring'})
+            return
+        if body:
+            raise ValueError('The scorer scores the measurement as it stands; expected an empty object')
+        found_run = self._envelope_run(path)
+        if found_run is None:
+            return
+        row, workspace, store, finished = found_run
+        from . import contribution_editions
+        try:
+            status, found = self._envelope_state(row, workspace, store, finished, True)
+        except contribution_editions.EditionRefused:
+            self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
+            return
+        except (review_history.ReviewStorageError, OSError):
+            self._send(500, {'error': 'Could not read the recorded review history', 'code': 'review_storage_error'})
+            return
+        refused = found.get('error') if status != 200 else measurement_scoring.unscorable(found)
+        if refused:
+            self._send(409, {'error': refused, 'code': 'scoring_unavailable'})
+            return
+
+        from .discussion_draft import Running
+
+        def read() -> tuple:
+            code, latest = self._envelope_state(row, workspace, store, finished, True)
+            if code != 200:
+                latest = {'state': 'unavailable', 'error': latest['error']}
+            return workspace, store, latest
+        scorer = found['scorer']
+        try:
+            self._send(202, self.supervisor.scoring.start(key, read, claim='measurement-scoring:' + key,
+                                                          model=scorer['model'], reasoning_effort=scorer['reasoning_effort']))
+        except Running as holder:
+            self._send(409, {'error': 'The scorer is already scoring this run', 'code': 'scoring_running',
+                             'scoring_id': holder.args[0]})
 
     def _rebuild_envelopes(self, path: str) -> None:
         from . import claim_envelopes, contribution_editions
@@ -2280,6 +2334,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._claim_envelopes(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/measurement", parsed.path):
                 self._claim_envelopes(parsed.path, measured=True)
+            elif re.fullmatch(r"/api/runs/[^/]+/measurement/scoring/[^/]+", parsed.path):
+                self._measurement_scoring(parsed.path, None)
             elif re.fullmatch(r"/api/runs/[^/]+/revisions/[0-9]+/(research|audit|correction)", parsed.path):
                 parts = parsed.path.split('/')
                 row = runs.get(unquote(parts[3]), self.supervisor.registry)
@@ -2443,6 +2499,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200 if body.get('command') == 'inspect' else 201, self.supervisor.start_action(body))
             elif re.fullmatch(r'/api/runs/[^/]+/claim-envelopes/rebuild', parsed.path):
                 self._rebuild_envelopes(parsed.path)
+            elif re.fullmatch(r'/api/runs/[^/]+/measurement/scoring', parsed.path):
+                self._measurement_scoring(parsed.path, body)
             elif re.fullmatch(r'/api/runs/[^/]+/assessment-drafts', parsed.path):
                 self._assessment_draft(parsed.path, body)
             elif re.fullmatch(r'/api/runs/[^/]+/discussion/drafts', parsed.path):
