@@ -404,7 +404,9 @@ not applicable are no measure. The interval is sent only when the statement writ
 otherwise the level is `unreported`. When the comparison carries the estimate, or leaves out one Resolvent would
 refuse or one its calculation does not reproduce, it replaces a `quantitative` value read from that one study result,
 and the interval moves from the assertion's uncertainty into the estimate. A value a person records, or a synthesis's
-pooled value, is never replaced; the estimate's issues are still listed. A claim that states the estimate
+pooled value, is never replaced; an estimate the result does not record, does not reproduce or gives no measure
+for is still listed. A number after a ratio's name and followed by a unit, as `HR 72 bpm`, is not read as an
+estimate the claim writes. A claim that states the estimate
 and no group number keeps it as its `quantitative` value. A calculated estimate that its own recorded calculation
 does not reproduce is not sent (`estimate_not_reproduced`); one the result records no measure for is not sent
 (`estimate_measure_not_recorded`), and the claim keeps the result's number and interval; and an estimate the statement writes that the result does not record is listed as
