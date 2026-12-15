@@ -1267,3 +1267,22 @@ def test_every_number_sent_is_the_decimal_text_recorded_and_never_float_formatte
     assert sent['/outcome/time_point/value'] == '3'
     assert sent['/assertion/value/number'] == '1.22'
     assert {q['value']['decimal'] for q in rows[0]['envelope']['scope']['observed']['quantities']} >= {'14', '0.00001'}
+
+
+def test_the_claims_recorded_time_point_is_the_outcomes_with_its_span_unless_its_result_records_another():
+    text = 'Eradication was 1.22 times as likely with the synbiotic during the 2 days after discharge.'
+    point = {'value': '2', 'unit': 'day', 'from': 'other', 'from_other': 'discharge', 'words': 'the 2 days after discharge'}
+    stated = claim(text=text, asserted_scope=dict(SCOPE, time_point=point))
+    timing = {'value': dict(bound('2', 'W1-p1'), origin='reported'), 'unit': 'day', 'from': 'other', 'from_other': 'leaving'}
+    rows, _ = built({'claims': [stated], 'study_results': [result(timing=timing)]})
+    found = rows[0]['envelope']['outcome']['time_point']
+    at = text.index('2 days')
+    assert found == {'value': {'decimal': '2', 'span': {'start': at, 'end': at + 1, 'text': '2'}}, 'unit': 'day',
+                     'from': {'other': 'discharge'}}
+    assert rows[0]['origins']['/outcome/time_point/value'] == 'claim_field'
+    other = dict(timing, value=dict(bound('7', 'W1-p1'), origin='reported'))
+    rows, _ = built({'claims': [stated], 'study_results': [result(timing=other)]})
+    assert 'span' not in rows[0]['envelope']['outcome']['time_point']['value']
+    assert any(i['kind'] == 'time_point_not_in_result' for i in rows[0]['issues'])
+    rows, _ = built({'claims': [claim(text=text, asserted_scope=dict(SCOPE, time_point=dict(point, words='two days')))]})
+    assert rows[0]['envelope']['outcome']['time_point'] == '6 weeks'

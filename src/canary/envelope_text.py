@@ -1032,6 +1032,27 @@ def claimed_time_point(statement: str, recorded: Any, results: list[Record], iss
     return {signature}
 
 
+def asserted_time_point(statement: str, recorded: Any) -> Record | None:
+    """The claim's recorded time point as a 1.4 typed time point, its value tied to where the claim's words for it write
+    it, or None when it is not recorded in a shape the protocol holds or the words do not write its value once."""
+    if not isinstance(recorded, dict) or not isinstance(recorded.get('value'), str):
+        return None
+    amount = _recorded_amount({'value': recorded['value']})
+    unit, start, other = recorded.get('unit'), recorded.get('from'), recorded.get('from_other')
+    at = _words(statement, recorded.get('words'))
+    if amount is None or unit not in CLAIM_UNITS or start not in CLAIM_ORIGINS or at is None:
+        return None
+    span = _span_in(statement, at, at + len(recorded['words']), recorded['value'])
+    if span is None:
+        return None
+    named = other.strip() if isinstance(other, str) and other.strip() else None
+    return {'value': {'decimal': amount, 'span': span}, 'unit': unit,
+            'from': start if start in ('randomization', 'start_of_treatment', 'end_of_treatment') else
+            {'other': named} if start == 'other' and named else
+            _unstated('unreported', 'The claim does not say what the time point is counted from.')
+            if start == 'not_reported' else _unstated('unknown', 'The claim does not name the start it counts from.')}
+
+
 def asserted_quantities(statement: str, observed: list[Record], issues: list[Record],
                         read: list[int] = (), times: set[tuple] = frozenset()) -> tuple[list[Record], list[int]]:
     """The doses, durations and ages the statement writes, each kept only when a study result holds the same, and the

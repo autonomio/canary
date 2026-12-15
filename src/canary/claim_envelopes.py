@@ -693,9 +693,13 @@ def _numbers(node: Any, path: str = '') -> Iterator[tuple[str, Record]]:
 
 
 def _stated_parts(envelope: Record) -> Iterator[tuple[str, Record]]:
-    """Each number of the parts an envelope says the statement states: its assertion and its asserted scope."""
+    """Each number of the parts an envelope says the statement states: its assertion, its asserted scope, and the
+    outcome's time point when it is the one the claim records, which carries its span in the statement."""
     yield from _numbers(envelope.get('assertion') or {}, '/assertion')
     yield from _numbers(((envelope.get('scope') or {}).get('asserted')) or {}, '/scope/asserted')
+    time = ((envelope.get('outcome') or {}).get('time_point'))
+    if isinstance(time, dict) and isinstance(time.get('value'), dict) and 'span' in time['value']:
+        yield '/outcome/time_point/value', time['value']
 
 
 def _places(text: str, value: str) -> list[re.Match]:
@@ -1106,8 +1110,11 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             envelope['scope']['observed']['quantities'] = observed_quantities
             read.extend(f'/scope/observed/quantities/{i}' for i in observed_read)
         numbers = asserted_numbers(claim, person, disputed)
+        listed = len(issues)
         times = envelope_text.time_points(own) | envelope_text.claimed_time_point(text, numbers.get('time_point'), own, issues)
         claimed = []
+        stated_time = None if any(i['kind'] in ('asserted_time_point_malformed', 'time_point_not_in_result')
+                                  for i in issues[listed:]) else envelope_text.asserted_time_point(text, numbers.get('time_point'))
         if isinstance(numbers.get('quantities'), list):
             stated_quantities = envelope_text.claimed_quantities(text, numbers['quantities'], observed_quantities, issues,
                                                                  envelope_text.sample_totals(own))
@@ -1122,6 +1129,9 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
+        if stated_time is not None and isinstance(envelope.get('outcome'), dict):
+            envelope['outcome']['time_point'] = stated_time
+            claimed.append('/outcome/time_point')
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
         row['origins'] = origins(envelope, read, claimed)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
