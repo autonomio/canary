@@ -1223,3 +1223,47 @@ def test_malformed_outcome_keys_leave_unrelated_claims_intact():
         broken['outcome'][field] = []
         assert built({'study_results': [result(), broken]}) == expected
         assert built({'protocol_outcomes': [planned, dict(planned, **{field: {}})]}) == expected
+
+
+def test_every_number_sent_is_the_decimal_text_recorded_and_never_float_formatted():
+    import re
+    calculated = {'value': '3.0000000000', 'paragraph_ids': ['W1-p1'], 'origin': 'calculated'}
+    precision = {'kind': 'confidence_interval', 'level': bound(95.0), 'low': bound('1.0'), 'high': bound(1.4900000000000002)}
+    recorded = result(precision=precision, estimate=dict(bound(1.22, 'W1-p1'), origin='reported'),
+                      timing={'value': calculated, 'unit': 'day', 'from': 'randomization', 'from_other': None},
+                      quantities=[{'kind': 'duration', 'subject': 'synbiotic', 'statistic': None, 'value': bound(14.0),
+                                   'low': None, 'high': None, 'unit': 'days', 'analysis_population': None},
+                                  {'kind': 'dose', 'subject': 'synbiotic', 'statistic': None, 'value': bound(1e-05),
+                                   'low': None, 'high': None, 'unit': 'g', 'analysis_population': None}])
+    rows, _ = built({'study_results': [recorded],
+                     'claims': [claim(text='Eradication was 1.22 times as likely with the synbiotic over 3 days.')]})
+    written = set()
+
+    def strings(found):
+        if isinstance(found, dict):
+            for item in found.values():
+                strings(item)
+        elif isinstance(found, list):
+            for item in found:
+                strings(item)
+        elif isinstance(found, str):
+            written.add(found)
+    strings(recorded)
+
+    def decimals(found, path=''):
+        if isinstance(found, dict):
+            if isinstance(found.get('decimal'), str):
+                yield path, found['decimal']
+            for key, item in found.items():
+                yield from decimals(item, f'{path}/{key}')
+        elif isinstance(found, list):
+            for index, item in enumerate(found):
+                yield from decimals(item, f'{path}/{index}')
+    sent = dict(decimals(rows[0]['envelope']))
+    assert sent, rows[0]['envelope']
+    for path, text in sent.items():
+        assert re.fullmatch(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?', text), (path, text)
+        assert text in written or not re.search(r'\.[0-9]*0$', text), (path, text)
+    assert sent['/outcome/time_point/value'] == '3'
+    assert sent['/assertion/value/number'] == '1.22'
+    assert {q['value']['decimal'] for q in rows[0]['envelope']['scope']['observed']['quantities']} >= {'14', '0.00001'}

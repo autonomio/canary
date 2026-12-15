@@ -77,6 +77,13 @@ def _text(value: Any) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
 
 
+def _recorded_text(value: Any) -> str | None:
+    """A recorded value as text: a string as written, or a number recorded as a JSON number as its plain decimal."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return envelope_text._text(value)
+    return _text(value)
+
+
 class Values:
     """How one run's fields without a value read: `null_applies` when the run records states, so null means the field
     does not apply; otherwise null means nothing was recorded and the field is left out."""
@@ -89,18 +96,24 @@ class Values:
         if isinstance(field, dict) and field.get('state') in STATES:
             state, note = STATES[field['state']]
             return unstated(state, note)
-        if isinstance(field, dict) and _text(field.get('value')):
-            return field['value'].strip()
+        found = _recorded_text(field.get('value')) if isinstance(field, dict) else None
+        if found:
+            return found
         if field is None and self.null_applies:
             return unstated('not_applicable', 'Recorded as not applying.')
         return None
 
 
 def number(field: Any, values: Values, issues: list[Record], where: str) -> Any:
-    """A bound value as a 1.4 number of exact decimal text, or its unstated state."""
+    """A bound value as a 1.4 number of exact decimal text, or its unstated state. A value read from a source keeps
+    the text it was recorded with; a calculated one has no written places, so its trailing zeros are dropped, as in 3
+    for 72 hours over 24 recorded as 3.0000000000."""
     found = values.text(field)
     if isinstance(found, str):
         if DECIMAL.fullmatch(found) and len(found) <= DECIMAL_LENGTH:
+            if isinstance(field, dict) and field.get('origin') == 'calculated' and '.' in found:
+                found = found.rstrip('0').rstrip('.')
+                found = '0' if found == '-0' else found
             return {'decimal': found}
         issues.append({'kind': 'value_not_decimal', 'where': where, 'text': found})
         return unstated('unknown', f'Recorded as "{found}", which is not a plain decimal.')

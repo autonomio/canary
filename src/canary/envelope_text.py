@@ -39,9 +39,20 @@ def _text(field: Any) -> str | None:
         field = field.get('value')
     if isinstance(field, bool):
         return None
-    if isinstance(field, (int, float)):
+    if isinstance(field, int):
         return str(field)
+    if isinstance(field, float):
+        return float_text(field)
     return field if isinstance(field, str) else None
+
+
+def float_text(value: float) -> str | None:
+    """A number recorded as a JSON float as plain decimal text: the shortest decimal that reads back as the same float,
+    with no exponent and no trailing zeros, as in 3 for 3.0 and 0.00001 for 1e-05; None when it is not finite."""
+    if not math.isfinite(value):
+        return None
+    text = format(Decimal(repr(value)), 'f')
+    return text.rstrip('0').rstrip('.') if '.' in text else text
 
 
 def _fraction(text: Any) -> Fraction | None:
