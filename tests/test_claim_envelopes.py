@@ -1309,3 +1309,31 @@ assert.doesNotMatch(envelopeTimePoint(point, 'result_field'), /as the claim reco
 """)
     result = subprocess.run(['node', str(probe)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_the_dashboard_shows_the_estimate_a_claim_states_and_why_one_is_left_out(tmp_path):
+    import re
+    import subprocess
+    from canary import dashboard
+    script = dashboard.UI_PATH.read_text()
+    functions = []
+    for name in ('envelopeText', 'envelopeUnstated', 'envelopeEstimate'):
+        match = re.search(r'(?:^|\n)\s*function ' + name + r'\([^\n]*', script)
+        end = re.search(r'\n\s*function ', script[match.end():])
+        functions.append(script[match.start():match.end() + end.start()])
+    probe = tmp_path / 'estimate.js'
+    probe.write_text('\n'.join(functions) + """
+const assert=require('node:assert/strict');
+const esc=String;
+const at=(d,s)=>({decimal:d,span:{start:s,end:s+d.length,text:d}});
+const shown=envelopeEstimate({measure:'risk_ratio',value:at('1.31',4),interval:{level:at('95',10),low:at('0.94',20),high:at('1.83',28)}});
+assert.match(shown, /Risk ratio 1.31 · confidence interval \\(95%\\) 0.94 to 1.83/);
+assert.match(envelopeEstimate({measure:{other:'Rate ratio'},value:{decimal:'2'}}), /Rate ratio 2 .*not tied/);
+assert.match(envelopeEstimate({measure:'odds_ratio',value:at('2',0),interval:{level:{state:'unreported',note:'x'},low:at('1',0),high:at('3',0)}}), /level not stated/);
+""")
+    result = subprocess.run(['node', str(probe)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    for kind in ('estimate_not_in_result', 'estimate_not_reproduced', 'estimate_measure_not_recorded',
+                 'estimate_not_above_zero', 'estimate_interval_reversed', 'estimate_level_out_of_range',
+                 'estimate_interval_partly_stated'):
+        assert kind + ':`' in script
