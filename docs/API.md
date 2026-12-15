@@ -429,6 +429,8 @@ send is listed in the claim's `issues`. The Resolvent export is unchanged; the e
 A run sealed under Resolvent contribution protocol 1.4 or 1.5 sends its claim envelopes in the bytes of each contribution
 edition. When a run is sealed, Canary builds its envelopes before any decision, writes them to `claim-envelopes.json`
 and seals the bundle again, so its inventory pins that file. Edition 1 is then the export with `schema_version` `1.5`,
+or `1.4`, pinned to Resolvent `2a43775`, when `claim-envelopes.json` was written under 1.4, so an edition 1 sent before
+the move to 1.5 keeps its bytes, with
 `edition` `{"number": 1, "replaces_sha256": null}`, every field a 1.0 export sends, and each claim's envelope and the
 study records they name mapped onto the contribution's own IDs. A run sealed before the switch keeps its 1.0 edition 1
 byte for byte; Resolvent admits a 1.4 edition of such a run only after
