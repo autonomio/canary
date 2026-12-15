@@ -442,7 +442,7 @@ def test_a_claim_is_still_sent_when_its_envelope_cannot_be_built_or_is_not_valid
     monkeypatch.setattr(envelopes, 'outcome', lambda *args: {'name': ''})
     rows, _ = built({})
     assert rows[0]['envelope'] is None and rows[0]['issues'][-1]['kind'] == 'envelope_not_valid'
-    assert rows[0]['reason'] == 'The envelope built for this claim does not meet the 1.4 schema, so none is sent.'
+    assert rows[0]['reason'] == 'The envelope built for this claim does not meet the 1.5 schema, so none is sent.'
 
 
 def test_a_withdrawn_claim_is_listed_with_no_envelope():
@@ -520,7 +520,7 @@ def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition
     assert first['built']['older_builder'] is False and first['built']['decisions_since'] == []
     assert {k: first['edition'][k] for k in ('number', 'sha256')} == {
         'number': 1, 'sha256': hashlib.sha256(contribution_editions.sealed_bytes(workspace)).hexdigest()}
-    assert [c['claim_id'] for c in first['claims']] == ['C1'] and first['protocol'] == '1.4'
+    assert [c['claim_id'] for c in first['claims']] == ['C1'] and first['protocol'] == '1.5'
     for row in first['claims']:
         assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope'])
     last = client.get(route + '/review-decisions').json()['last_entry']
@@ -885,6 +885,9 @@ assert.equal(envelopeIssue({kind:'synthesis_uses_corrected_value',synthesis_id:'
   '<li>A study result the synthesis used was corrected in edition 2, so no pooled value is sent <span class="hint">Y1 · R1</span></li>');
 assert.equal(envelopeIssue({kind:'unit_differs_from_protocol',study_result_id:'R1',reported:'mg',protocol:'g'}),
   '<li>The result reports mg; the protocol plans g <span class="hint">R1</span></li>');
+assert.match(envelopeIssue({kind:'time_point_not_in_result',value:'2',unit:'day',from:'other',from_other:'discharge'}),
+  /The claim asserts the outcome at 2 day from discharge, which no linked study result records as its time point/);
+assert.match(envelopeIssue({kind:'time_point_not_in_result',value:'12',unit:'week',from:'end_of_treatment'}), /12 week from end of treatment,/);
 S.selected='k'; S.envelopes.k={claims:[{claim_id:'C1',statement:'x',reason:null,issues:[],passages:{},recorded_by:{asserted_scope:'people disagree',assertion:'person'},
   envelope:{scope:{asserted:{population:{state:'unknown',note:'People recorded different values for population: e1: Children; e5: Teenagers.'}}},assertion:{relation:'causal'}}}]};
 const html=claimEnvelopeHtml('C1');
@@ -1223,3 +1226,125 @@ def test_malformed_outcome_keys_leave_unrelated_claims_intact():
         broken['outcome'][field] = []
         assert built({'study_results': [result(), broken]}) == expected
         assert built({'protocol_outcomes': [planned, dict(planned, **{field: {}})]}) == expected
+
+
+def test_every_number_sent_is_the_decimal_text_recorded_and_never_float_formatted():
+    import re
+    calculated = {'value': '3.0000000000', 'paragraph_ids': ['W1-p1'], 'origin': 'calculated'}
+    precision = {'kind': 'confidence_interval', 'level': bound(95.0), 'low': bound('1.0'), 'high': bound(1.4900000000000002)}
+    recorded = result(precision=precision, estimate=dict(bound(1.22, 'W1-p1'), origin='reported'),
+                      timing={'value': calculated, 'unit': 'day', 'from': 'randomization', 'from_other': None},
+                      quantities=[{'kind': 'duration', 'subject': 'synbiotic', 'statistic': None, 'value': bound(14.0),
+                                   'low': None, 'high': None, 'unit': 'days', 'analysis_population': None},
+                                  {'kind': 'dose', 'subject': 'synbiotic', 'statistic': None, 'value': bound(1e-05),
+                                   'low': None, 'high': None, 'unit': 'g', 'analysis_population': None}])
+    rows, _ = built({'study_results': [recorded],
+                     'claims': [claim(text='Eradication was 1.22 times as likely with the synbiotic over 3 days.')]})
+    written = set()
+
+    def strings(found):
+        if isinstance(found, dict):
+            for item in found.values():
+                strings(item)
+        elif isinstance(found, list):
+            for item in found:
+                strings(item)
+        elif isinstance(found, str):
+            written.add(found)
+    strings(recorded)
+
+    def decimals(found, path=''):
+        if isinstance(found, dict):
+            if isinstance(found.get('decimal'), str):
+                yield path, found['decimal']
+            for key, item in found.items():
+                yield from decimals(item, f'{path}/{key}')
+        elif isinstance(found, list):
+            for index, item in enumerate(found):
+                yield from decimals(item, f'{path}/{index}')
+    sent = dict(decimals(rows[0]['envelope']))
+    assert sent, rows[0]['envelope']
+    for path, text in sent.items():
+        assert re.fullmatch(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?', text), (path, text)
+        assert text in written or not re.search(r'\.[0-9]*0$', text), (path, text)
+    assert sent['/outcome/time_point/value'] == '3'
+    assert sent['/assertion/value/number'] == '1.22'
+    assert {q['value']['decimal'] for q in rows[0]['envelope']['scope']['observed']['quantities']} >= {'14', '0.00001'}
+
+
+def test_the_claims_recorded_time_point_is_the_outcomes_with_its_span_unless_its_result_records_another():
+    text = 'Eradication was 1.22 times as likely with the synbiotic during the 2 days after discharge.'
+    point = {'value': '2', 'unit': 'day', 'from': 'other', 'from_other': 'discharge', 'words': 'the 2 days after discharge'}
+    stated = claim(text=text, asserted_scope=dict(SCOPE, time_point=point))
+    timing = {'value': dict(bound('2', 'W1-p1'), origin='reported'), 'unit': 'day', 'from': 'other', 'from_other': ' Discharge'}
+    rows, _ = built({'claims': [stated], 'study_results': [result(timing=timing)]})
+    found = rows[0]['envelope']['outcome']['time_point']
+    at = text.index('2 days')
+    assert found == {'value': {'decimal': '2', 'span': {'start': at, 'end': at + 1, 'text': '2'}}, 'unit': 'day',
+                     'from': {'other': 'discharge'}}
+    assert rows[0]['origins']['/outcome/time_point/value'] == 'claim_field'
+    for other in (dict(timing, value=dict(bound('7', 'W1-p1'), origin='reported')),
+                  dict(timing, from_other='enrollment')):
+        rows, _ = built({'claims': [stated], 'study_results': [result(timing=other)]})
+        assert 'span' not in rows[0]['envelope']['outcome']['time_point']['value']
+        assert [i for i in rows[0]['issues'] if i['kind'] == 'time_point_not_in_result'] == [
+            {'kind': 'time_point_not_in_result', 'value': '2', 'unit': 'day', 'from': 'other', 'from_other': 'discharge'}]
+    unnamed = dict(timing, from_other=None)
+    rows, _ = built({'claims': [stated], 'study_results': [result(timing=unnamed)]})
+    assert rows[0]['envelope']['outcome']['time_point']['from'] == {'other': 'discharge'}
+    assert not any(i['kind'] == 'time_point_not_in_result' for i in rows[0]['issues'])
+    rows, _ = built({'claims': [claim(text=text, asserted_scope=dict(SCOPE, time_point=dict(point, words='two days')))]})
+    assert rows[0]['envelope']['outcome']['time_point'] == '6 weeks'
+
+
+def test_the_dashboard_marks_the_claims_time_point_and_says_it_is_the_claims(tmp_path):
+    import re
+    import subprocess
+
+    from canary import dashboard
+    script = dashboard.UI_PATH.read_text()
+    functions = []
+    for name in ('envelopeText', 'envelopeUnstated', 'envelopeStatement', 'envelopeTimePoint'):
+        match = re.search(r'(?:^|\n)\s*function ' + name + r'\([^\n]*', script)
+        end = re.search(r'\n\s*function ', script[match.end():])
+        functions.append(script[match.start():match.end() + end.start()])
+    probe = tmp_path / 'time-point.js'
+    probe.write_text('\n'.join(functions) + """
+const assert=require('node:assert/strict');
+const esc=String;
+const point={value:{decimal:'2',span:{start:12,end:13,text:'2'}},unit:'day',from:{other:'discharge'}};
+assert.match(envelopeStatement('Vomiting in 2 days fell.', {outcome:{time_point:point}}), /in <mark>2<\\/mark> days/);
+assert.match(envelopeTimePoint(point, 'claim_field'), /2 days from discharge .*as the claim records it/);
+assert.doesNotMatch(envelopeTimePoint(point, 'result_field'), /as the claim records it/);
+""")
+    result = subprocess.run(['node', str(probe)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_dashboard_shows_the_estimate_a_claim_states_and_why_one_is_left_out(tmp_path):
+    import re
+    import subprocess
+
+    from canary import dashboard
+    script = dashboard.UI_PATH.read_text()
+    functions = []
+    for name in ('envelopeText', 'envelopeUnstated', 'envelopeEstimate'):
+        match = re.search(r'(?:^|\n)\s*function ' + name + r'\([^\n]*', script)
+        end = re.search(r'\n\s*function ', script[match.end():])
+        functions.append(script[match.start():match.end() + end.start()])
+    probe = tmp_path / 'estimate.js'
+    probe.write_text('\n'.join(functions) + """
+const assert=require('node:assert/strict');
+const esc=String;
+const at=(d,s)=>({decimal:d,span:{start:s,end:s+d.length,text:d}});
+const shown=envelopeEstimate({measure:'risk_ratio',value:at('1.31',4),interval:{level:at('95',10),low:at('0.94',20),high:at('1.83',28)}});
+assert.match(shown, /Risk ratio 1.31 · confidence interval \\(95%\\) 0.94 to 1.83/);
+assert.match(envelopeEstimate({measure:{other:'Rate ratio'},value:{decimal:'2'}}), /Rate ratio 2 .*not tied/);
+assert.match(envelopeEstimate({measure:'odds_ratio',value:at('2',0),interval:{level:{state:'unreported',note:'x'},low:at('1',0),high:at('3',0)}}), /level not stated/);
+""")
+    result = subprocess.run(['node', str(probe)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    for kind in ('estimate_not_in_result', 'estimate_not_reproduced', 'estimate_measure_not_recorded',
+                 'estimate_not_above_zero', 'estimate_interval_reversed', 'estimate_level_out_of_range',
+                 'estimate_interval_partly_stated', 'test_unreadable'):
+        assert kind + ':`' in script

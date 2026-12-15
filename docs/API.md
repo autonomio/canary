@@ -289,17 +289,21 @@ The original IDs remain in the stored envelopes. A run sealed before the switch 
 under protocol 1.0; a run sealed after it sends the mapped envelopes in its edition bytes, as
 [Envelopes in the edition](#envelopes-in-the-edition) describes.
 
-Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/26810bf/scripts/worth.py).
-The copy in `study_worth.py` and the 1.4 definitions in `resolvent_envelope_1_4.json` come from that revision.
+Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/a01f077/scripts/worth.py).
+The copy in `study_worth.py` comes from the pinned receiver, `a01f077` (#109, core 1.21.0): two time points match when
+their values and units are equal and their starts are equal or either start is unstated, so a claim's own time point
+matches the shared counts the study results record. The 1.5 definitions in `resolvent_envelope_1_5.json` come from
+the same revision's [schema](https://github.com/autonomio/resolvent/blob/a01f077/docs/schemas/submission.schema.json),
+unchanged since `caf1f0b` (#107).
 Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
-A claim envelope is the record Resolvent's contribution protocol 1.4 keeps for one claim: the scope it asserts and the
+A claim envelope is the record Resolvent's contribution protocol 1.5, as 1.4 before it, keeps for one claim: the scope it asserts and the
 scope its studies observed, its outcome, its assertion (relation, value and uncertainty), the studies behind it, its
 provenance and the assessments decided for them. `GET /api/runs/{key}/claim-envelopes` lists every claim of a finished
 run with its envelope, or `envelope: null` and the `reason` it has none. The envelopes are built from the latest
 contribution edition, named in `edition` by its number and SHA-256, so a corrected value or a revised claim is the one
-enveloped and a withdrawn claim has no envelope. The 1.4 study records the envelopes name are in `studies`; a study
-record that does not meet the 1.4 schema, or cannot be built from what the study records, is listed in
+enveloped and a withdrawn claim has no envelope. The study records the envelopes name are in `studies`; a study
+record that does not meet the 1.5 schema, or cannot be built from what the study records, is listed in
 `studies_not_sent` with its errors, and no envelope names it: a
 claim citing it lists `study_record_not_sent` and sends no assessment of it. The MCP tool is
 `canary_claim_envelopes`, and `canary bundle KEY --envelopes` prints the same response. A run that has not finished
@@ -351,10 +355,17 @@ study result. The builder sends asserted quantities first, each with origin `cla
 statement's text only for a claim that records none; a quantity the text reader finds that no recorded one holds is
 listed as `text_disagrees_with_field`. A recorded quantity that reaches beyond what the linked results observed, such
 as a wider age range or a longer duration, is listed as `scope_strengthened`, and one no result observes as
-`asserted_quantity_not_observed`; both are sent as the claim records them. A time point no linked result records as
-its typed time point is listed as `time_point_not_in_result`; 1.4 has no place for an asserted typed time point, so the
-scope's `time` stays the claim's words. A malformed quantity or time point, or one whose words the statement does not
-write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. A person's
+`asserted_quantity_not_observed`; both are sent as the claim records them. A quantity matches one observed by kind,
+unit and value; how its subject is worded does not decide. A sample size the statement writes as a group's total in
+the group comparison matches only that group's recorded total, by role, or the results' whole total, so it cannot
+pass on the other arm's; a group that records no role takes the one its description gives, as in the group comparison.
+A time point no linked result records as its typed time point is listed as `time_point_not_in_result`; a start named
+as another, such as discharge, matches only a result counted from a start of the same name, ignoring case. Otherwise the claim's recorded time point is the
+outcome's `time_point`, with origin `claim_field` and its value's span in the statement, in place of one taken from
+the results, which can differ across the studies of a synthesis; the scope's `time` stays the claim's words. A malformed quantity or time point, or one whose words the statement does not
+write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. Each number an envelope sends is exact decimal text: a value read from a source keeps the text it was recorded with, a
+calculated value drops trailing zeros its arithmetic left, as in 3 for 3.0000000000, and a value recorded as a JSON
+number is the shortest decimal that reads back as it, with no exponent. A person's
 `envelope:CLAIM` decision may leave the quantities and time point out, and the model's stand. A person records or corrects them with a review decision whose subject ID is
 `envelope:CLAIM` and which carries an `envelope` object holding `asserted_scope`, `assertion` or both. A decision stands
 until an accepted or modified entry replaces it, directly or through proposals to replace it, or a rejection replaces it
@@ -387,6 +398,31 @@ equals the decimal exactly, and a number written with a bare decimal point, such
 words for `0.03`. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
 same forms the assertion keeps a number for, so a number kept is a number anchored. An assertion keeps no number
 from words of the other sign.
+
+A group comparison also carries the effect `estimate` the claim states, under protocol 1.5: the study result's
+recorded estimate, its effect measure and its confidence interval, each kept where the statement writes it, by value,
+so a calculated `1.3100` is tied to the claim's `1.31`. The measure is one of 1.5's seven names, as `Risk ratio` or
+`RR` gives `risk_ratio`, or else `{"other": ...}` in the result's words; words that say it is not reported, unknown or
+not applicable are no measure. The interval is sent only when the statement writes both bounds, alone or as one range such as
+`0.23–0.71` or `−0.4 to 0.05`, and its level only when the statement writes it as the interval's, as in `98.6% CI` or `95% confidence interval`;
+otherwise the level is `unreported`. When the comparison carries the estimate, or leaves out one Resolvent would
+refuse or one its calculation does not reproduce, it replaces a `quantitative` value read from that one study result,
+and the interval moves from the assertion's uncertainty into the estimate. A value a person records, or a synthesis's
+pooled value, is never replaced; an estimate the result does not record, does not reproduce or gives no measure
+for is still listed. A number after a ratio's name and followed by a unit, as `HR 72 bpm`, is not read as an
+estimate the claim writes. A claim that states the estimate
+and no group number keeps it as its `quantitative` value. A calculated estimate that its own recorded calculation
+does not reproduce is not sent (`estimate_not_reproduced`); one the result records no measure for is not sent
+(`estimate_measure_not_recorded`), and the claim keeps the result's number and interval; and an estimate the statement writes that the result does not record is listed as
+`estimate_not_in_result`. An estimate Resolvent would refuse is left out and listed, and the rest of the envelope is
+still sent: a risk, odds or hazard ratio or a ratio of means whose value or interval low is not above 0
+(`estimate_not_above_zero`), an interval running high to low (`estimate_interval_reversed`) and a level not above 0
+and at most 100 (`estimate_level_out_of_range`). Only one bound written is `estimate_interval_partly_stated`, and the
+estimate goes without its interval. A p-value may be compared by `=`, `<`, `>`, `≤` or `≥`; `<=` and `>=` read as `≤`
+and `≥`, and the result's text must hold the same comparison and value. A p-value written as a power of ten without
+its caret, as `2 × 10-5`, or as a bare power of ten, as `10^-5`, is listed as `test_unreadable` and not sent.
+No recorded number is tied to the digits of a p-value, or of a confidence level other than the interval's own, so a
+ratio of 0.16 is not found in `p = 0.16`, nor a proportion of 95% in `95% CI`.
 A value the claim does not write, or writes in more than one place, keeps no span and is listed, and each span is
 checked against the statement before it is served. `counts.values_without_span` counts the values with no span.
 
@@ -402,19 +438,22 @@ send is listed in the claim's `issues`. The Resolvent export is unchanged; the e
 
 ## Envelopes in the edition
 
-A run sealed under Resolvent contribution protocol 1.4 sends its claim envelopes in the bytes of each contribution
+A run sealed under Resolvent contribution protocol 1.4 or 1.5 sends its claim envelopes in the bytes of each contribution
 edition. When a run is sealed, Canary builds its envelopes before any decision, writes them to `claim-envelopes.json`
-and seals the bundle again, so its inventory pins that file. Edition 1 is then the export with `schema_version` `1.4`,
+and seals the bundle again, so its inventory pins that file. Edition 1 is then the export with `schema_version` `1.5`,
+or `1.4`, pinned to Resolvent `2a43775`, when `claim-envelopes.json` was written under 1.4, so an edition 1 sent before
+the move to 1.5 keeps its bytes, with
 `edition` `{"number": 1, "replaces_sha256": null}`, every field a 1.0 export sends, and each claim's envelope and the
 study records they name mapped onto the contribution's own IDs. A run sealed before the switch keeps its 1.0 edition 1
 byte for byte; Resolvent admits a 1.4 edition of such a run only after
 [autonomio/resolvent#100](https://github.com/autonomio/resolvent/issues/100).
 
-Each later edition of a 1.4 run names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
+Each later edition of a 1.4 or 1.5 run is sent under 1.5, pinned to Resolvent `a01f077`, so a rebuilt envelope may
+carry an estimate; the editions of one run may move from 1.4 to 1.5. It names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
 SHA-256 of that edition's JSON with sorted keys, no whitespace and UTF-8. `method_metadata.contribution_edition`
 keeps naming it by the SHA-256 of its bytes in `previous_sha256`. A correction edition rebuilds the envelopes from
 the corrected edition and the decisions recorded through it, and stores the set with the edition. An explicit rebuild
-of a 1.4 run whose latest edition does not already carry the rebuilt envelopes makes a new edition carrying them, with
+of a 1.4 or 1.5 run whose latest edition does not already carry the rebuilt envelopes makes a new edition carrying them, with
 the reason `envelopes not sent with this edition` when that edition was sent without them. Envelopes that cannot be
 mapped onto the contribution make no edition, and the rebuild returns 409 `envelopes_not_mapped`.
 
@@ -450,12 +489,12 @@ sends the studies the sent envelopes name; any other entry of the set is listed 
 problem with the contribution itself that leaves no claim out, such as a source whose paper cannot be read, in
 `contribution_issues`. Only when no envelope can be mapped is the edition sent without any.
 Sealing a finished run and attaching its envelopes happen under one hold of the bundle lock, and a run whose edition 1
-a decision stored first keeps that edition, with the reason in the service log. The contribution editions list gives each edition's `protocol`, and under 1.4 its `edition` record and
-`envelopes` status. An import whose 1.4 editions do not each name their own number and the canonical-JSON digest of
-the edition before them, an edition that cannot be read, or one sent under an older protocol after a 1.4 edition is
-refused. A rebuild makes a 1.4 edition when anything it sends would change: the claims
-with their envelopes, the studies, the limitations or the envelope status other than when and by which code it was
-built. When the builder fails in any way, a correction still makes its
+a decision stored first keeps that edition, with the reason in the service log. The contribution editions list gives each edition's `protocol`, and under 1.4 or 1.5 its `edition` record and
+`envelopes` status. An import whose 1.4 or 1.5 editions do not each name their own number and the canonical-JSON digest of
+the edition before them, an edition that cannot be read, or one sent under an older protocol after a 1.4 or 1.5 edition is
+refused. A rebuild makes an edition when anything it sends would change: the claims
+with their envelopes, the studies, the limitations or the envelope status other than when, by which code and under which of 1.4 and 1.5 it
+was built. When the builder fails in any way, a correction still makes its
 edition; its envelopes travel in the bytes and are not stored as a set.
 
 ## Measurement
@@ -501,11 +540,11 @@ every other decision kind counts a software proposal only once a person accepts 
 
 Some numbers are not rows: publication years, isotope labels, strain or product codes and table or figure labels are
 listed in `dropped` with the reason. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
-or "Wang 2024's", or after a word the first author of one of the run's references published that year is cited by,
+or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references published that year is cited by,
 as in "Shafaghi 2016 in Iranian patients": every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
 after a month name, as in "May 2016", is a date. The result's `anchored_by_origin` counts the anchors that come from a study result
-field, `result_field`, from a quantity the claim records it asserts, `claim_field`, and from the text reader,
+field, `result_field`, from a quantity or time point the claim records it asserts, `claim_field`, and from the text reader,
 `text_checked`.
 
 The `result` counts an envelope error for an anchored row whose value or role is wrong, whose scope is strengthened or

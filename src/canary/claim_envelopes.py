@@ -1,4 +1,4 @@
-"""Claim envelopes in Resolvent contribution protocol 1.4, built from what Canary recorded for each claim."""
+"""Claim envelopes in Resolvent contribution protocol 1.5, built from what Canary recorded for each claim."""
 from fractions import Fraction
 import json
 import re
@@ -26,8 +26,8 @@ SUBJECT_SCHEMA_PATTERN = r'^envelope:[^/\s]+$'
 
 @lru_cache(maxsize=1)
 def resolvent_schema() -> Record:
-    """The envelope and study record definitions of Resolvent contribution protocol 1.4."""
-    return json.loads(files('canary').joinpath('resolvent_envelope_1_4.json').read_text(encoding='utf-8'))
+    """The envelope and study record definitions of Resolvent contribution protocol 1.5."""
+    return json.loads(files('canary').joinpath('resolvent_envelope_1_5.json').read_text(encoding='utf-8'))
 
 
 @lru_cache(maxsize=4)
@@ -37,7 +37,7 @@ def _validator(name: str) -> 'Draft202012Validator':
 
 
 def definition(name: str) -> Record:
-    """One 1.4 definition, self-contained, for validating a single envelope or study record."""
+    """One 1.5 definition, self-contained, for validating a single envelope or study record."""
     found = resolvent_schema()
     return {'$schema': found['$schema'], '$defs': found['$defs'], '$ref': '#/$defs/' + name}
 
@@ -77,6 +77,13 @@ def _text(value: Any) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
 
 
+def _recorded_text(value: Any) -> str | None:
+    """A recorded value as text: a string as written, or a number recorded as a JSON number as its plain decimal."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return envelope_text._text(value)
+    return _text(value)
+
+
 class Values:
     """How one run's fields without a value read: `null_applies` when the run records states, so null means the field
     does not apply; otherwise null means nothing was recorded and the field is left out."""
@@ -89,18 +96,24 @@ class Values:
         if isinstance(field, dict) and field.get('state') in STATES:
             state, note = STATES[field['state']]
             return unstated(state, note)
-        if isinstance(field, dict) and _text(field.get('value')):
-            return field['value'].strip()
+        found = _recorded_text(field.get('value')) if isinstance(field, dict) else None
+        if found:
+            return found
         if field is None and self.null_applies:
             return unstated('not_applicable', 'Recorded as not applying.')
         return None
 
 
 def number(field: Any, values: Values, issues: list[Record], where: str) -> Any:
-    """A bound value as a 1.4 number of exact decimal text, or its unstated state."""
+    """A bound value as a 1.5 number of exact decimal text, or its unstated state. A value read from a source keeps
+    the text it was recorded with; a calculated one has no written places, so its trailing zeros are dropped, as in 3
+    for 72 hours over 24 recorded as 3.0000000000."""
     found = values.text(field)
     if isinstance(found, str):
         if DECIMAL.fullmatch(found) and len(found) <= DECIMAL_LENGTH:
+            if isinstance(field, dict) and field.get('origin') == 'calculated' and '.' in found:
+                found = found.rstrip('0').rstrip('.')
+                found = '0' if found == '-0' else found
             return {'decimal': found}
         issues.append({'kind': 'value_not_decimal', 'where': where, 'text': found})
         return unstated('unknown', f'Recorded as "{found}", which is not a plain decimal.')
@@ -226,7 +239,7 @@ TIME_ORIGINS = ('randomization', 'start_of_treatment', 'end_of_treatment')
 
 
 def typed_time_point(timing: Any, values: Values, issues: list[Record] | None, result_id: Any) -> Record | None:
-    """A result's recorded time point as a 1.4 typed time point, or None when the result records it in words only. A
+    """A result's recorded time point as a 1.5 typed time point, or None when the result records it in words only. A
     unit, start or named start in a shape the protocol does not record is listed, and the time point is left to its
     words."""
     if not isinstance(timing, dict) or not isinstance(timing.get('value'), dict):
@@ -293,7 +306,7 @@ def outcome(results: list[Record], protocol: list[Record], synthesis: Record | N
 
 
 def uncertainty(precision: Any, values: Values, issues: list[Record]) -> Any:
-    """A result's precision as 1.4 statistical uncertainty, typed as reported."""
+    """A result's precision as 1.5 statistical uncertainty, typed as reported."""
     if precision is None:
         return unstated('not_applicable', 'Recorded as not applying.') if values.null_applies else None
     if not isinstance(precision, dict):
@@ -417,13 +430,13 @@ def synthesis_value(kind: str | None, recorded: Record, synthesis: Record, issue
 
 
 def fits(name: str, key: str) -> bool:
-    """Whether a key matches the 1.4 pattern for its kind, such as doi_key."""
+    """Whether a key matches the 1.5 pattern for its kind, such as doi_key."""
     pattern = resolvent_schema()['$defs'][name]
     return isinstance(key, str) and len(key) <= pattern['maxLength'] and re.match(pattern['pattern'], key) is not None
 
 
 def registration_keys(study: Record) -> list[str]:
-    """A study's registrations as 1.4 keys, such as nct:NCT01234567; only numbers that fit their registry."""
+    """A study's registrations as 1.5 keys, such as nct:NCT01234567; only numbers that fit their registry."""
     from .study_table import registration_number_fits
     keys = []
     for entry in _rows(study.get('registrations')):
@@ -523,7 +536,7 @@ def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dic
 
 
 def study_record(study: Record, keys: dict[str, str], values: Values, outcomes_by_name: dict[str, Record]) -> Record:
-    """A study as a 1.4 study record: its key, every identifier it has, its design and what it shares."""
+    """A study as a 1.5 study record: its key, every identifier it has, its design and what it shares."""
     main = next((r for r in _rows(study.get('reports')) if r.get('kind') == 'primary'), None)
     reports = [dict(main=r is main, **_report_keys(r), source_ids=[r['reference_id']]) if _text(r.get('reference_id'))
                else dict(main=r is main, **_report_keys(r)) for r in _rows(study.get('reports')) if _report_keys(r)]
@@ -667,7 +680,7 @@ def passages(results: list[Record]) -> Record:
 
 
 def _numbers(node: Any, path: str = '') -> Iterator[tuple[str, Record]]:
-    """Each 1.4 number in part of an envelope, with its path."""
+    """Each 1.5 number in part of an envelope, with its path."""
     if isinstance(node, dict):
         if 'decimal' in node and isinstance(node.get('decimal'), str):
             yield path, node
@@ -680,9 +693,13 @@ def _numbers(node: Any, path: str = '') -> Iterator[tuple[str, Record]]:
 
 
 def _stated_parts(envelope: Record) -> Iterator[tuple[str, Record]]:
-    """Each number of the parts an envelope says the statement states: its assertion and its asserted scope."""
+    """Each number of the parts an envelope says the statement states: its assertion, its asserted scope, and the
+    outcome's time point when it is the one the claim records, which carries its span in the statement."""
     yield from _numbers(envelope.get('assertion') or {}, '/assertion')
     yield from _numbers(((envelope.get('scope') or {}).get('asserted')) or {}, '/scope/asserted')
+    time = ((envelope.get('outcome') or {}).get('time_point'))
+    if isinstance(time, dict) and isinstance(time.get('value'), dict) and 'span' in time['value']:
+        yield '/outcome/time_point/value', time['value']
 
 
 def _places(text: str, value: str) -> list[re.Match]:
@@ -954,8 +971,8 @@ def disputed_assertion(recorded: list[tuple[str, Any]]) -> tuple[Record, Record]
 
 def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, certainty: Record,
           decided: dict[str, Record]) -> tuple[list[Record], list[Record], list[Record]]:
-    """One record per claim: its 1.4 envelope or why it has none, the passages beside it and its issues; the 1.4 study
-    records the envelopes name; and any study record that does not meet the 1.4 schema, with why."""
+    """One record per claim: its 1.5 envelope or why it has none, the passages beside it and its issues; the 1.5 study
+    records the envelopes name; and any study record that does not meet the 1.5 schema, with why."""
     values = Values(null_applies)
     counted = {name: [r.get('id') for r in _rows(graph.get(name))] for name in ('study_results', 'studies')}
     shared_results = frozenset(i for i in counted['study_results'] if counted['study_results'].count(i) > 1)
@@ -1058,6 +1075,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         claimed = merged['assertion'][0] if 'assertion' in merged else recorded_assertion({'assertion': recorded['assertion']})
         assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
         issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
+        from_single = False
         if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
         elif synthesis is not None:
@@ -1067,6 +1085,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             if pooled is not None:
                 assertion['uncertainty'] = pooled
         elif len(own) == 1:
+            from_single = True
             kind = _value_type(claimed, own[0])
             assertion['value'] = result_value(kind, claimed, own[0], values, issues)
             spread = uncertainty((own[0].get('outcome_result') or {}).get('precision'), values, issues) \
@@ -1085,11 +1104,23 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         single = mine[0] if len(mine) == 1 else None
         read = []
-        if single is not None and not _states_a_number(assertion.get('value')):
-            compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')), issues)
-            if compared is not None:
+        if single is not None:
+            numbered = _states_a_number(assertion.get('value'))
+            found_issues: list[Record] = []
+            compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')),
+                                                                 found_issues)
+            estimated = compared is not None and from_single and ('estimate' in compared or any(
+                i['kind'] in envelope_text.ESTIMATE_LEFT_OUT for i in found_issues))
+            if compared is not None and (not numbered or estimated):
+                issues.extend(found_issues)
                 assertion['value'] = compared
                 read.extend('/assertion/value' + path for path in from_text)
+                if numbered:
+                    assertion.pop('uncertainty', None)
+            elif not numbered:
+                issues.extend(found_issues)
+            else:
+                issues.extend(i for i in found_issues if i.get('kind') in envelope_text.ESTIMATE_NOT_SENT)
         tested = envelope_text.test(text, single, issues)
         if tested is not None:
             assertion['test'] = tested
@@ -1103,11 +1134,15 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             read.extend(f'/scope/observed/quantities/{i}' for i, original in enumerate(scope_quantities)
                         if original in observed_read)
         numbers = asserted_numbers(claim, person, disputed)
+        listed = len(issues)
         times = envelope_text.time_points(own) | envelope_text.claimed_time_point(text, numbers.get('time_point'), own, issues)
         claimed = []
+        stated_time = None if any(i['kind'] in ('asserted_time_point_malformed', 'time_point_not_in_result')
+                                  for i in issues[listed:]) else envelope_text.asserted_time_point(text, numbers.get('time_point'))
         if isinstance(numbers.get('quantities'), list):
-            stated_quantities = envelope_text.claimed_quantities(text, numbers['quantities'], observed_quantities, issues,
-                                                                 envelope_text.sample_totals(own))
+            stated_quantities = envelope_text.claimed_quantities(
+                text, numbers['quantities'], observed_quantities, issues, envelope_text.sample_totals(own),
+                envelope_text.group_totals(own, studies), envelope_text.stated_roles(assertion.get('value')))
             envelope_text.unrecorded_quantities(text, stated_quantities, times, issues)
             claimed = [f'/scope/asserted/quantities/{i}' for i in range(len(stated_quantities))]
         else:
@@ -1119,6 +1154,9 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
+        if stated_time is not None and isinstance(envelope.get('outcome'), dict):
+            envelope['outcome']['time_point'] = stated_time
+            claimed.append('/outcome/time_point')
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
         row['origins'] = origins(envelope, read, claimed)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
@@ -1152,7 +1190,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         problems = [e.json_path + ': ' + e.message[:200] for e in _validator('envelope').iter_errors(envelope)]
         if problems:
             issues.append({'kind': 'envelope_not_valid', 'errors': problems[:5]})
-            envelope, reason = None, 'The envelope built for this claim does not meet the 1.4 schema, so none is sent.'
+            envelope, reason = None, 'The envelope built for this claim does not meet the 1.5 schema, so none is sent.'
         return dict(row, envelope=envelope, reason=reason, issues=issues, passages=passages(own),
                     **({'synthesis_id': synthesis.get('id')} if synthesis else {}))
 
@@ -1160,7 +1198,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         place = occurrence(claim)
         try:
             out.append(one(claim, place))
-        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, ArithmeticError) as error:
             out.append({'claim_id': claim.get('id'), **place, 'statement': claim.get('text'), 'envelope': None,
                         'reason': 'Canary could not build an envelope from what this claim records.',
                         'issues': [{'kind': 'envelope_not_built', 'error': f'{type(error).__name__}: {str(error)[:200]}'}],
@@ -1199,7 +1237,7 @@ def edition(answer: Record, workspace) -> Record:
 
 def read(view: Record, workspace, entries: list[Record], ledger: Record | None, last_entry: str | None, *,
          store=None, editions: list[Record] | None = None) -> Record:
-    """Every claim of a finished run with its 1.4 envelope or why it has none, built from the latest contribution
+    """Every claim of a finished run with its 1.5 envelope or why it has none, built from the latest contribution
     edition and the decided assessments, with the edition's number and SHA-256."""
     from . import assessments, certainty, missing_results
     from .contribution_editions import annotate
@@ -1214,7 +1252,8 @@ def read(view: Record, workspace, entries: list[Record], ledger: Record | None, 
     known = {c['claim_id'] for c in claims}
     unattached = [{'claim_id': claim, 'entry_id': found['entry_id']} for claim, found in decided_envelopes(entries).items()
                   if claim not in known]
-    return {'protocol': '1.4', 'edition': edition(answer, workspace), 'last_entry': last_entry, 'claims': claims,
+    from .sealed_envelopes import PROTOCOL
+    return {'protocol': PROTOCOL, 'edition': edition(answer, workspace), 'last_entry': last_entry, 'claims': claims,
             'studies': studies, 'studies_not_sent': unsent, 'unattached': unattached,
             'counts': {'claims': len(claims), 'with_envelope': sum(c['envelope'] is not None for c in claims),
                        'with_issues': sum(bool(c['issues']) for c in claims),

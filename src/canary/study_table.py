@@ -432,7 +432,7 @@ def calculation_check(value):
             inputs[item.get('name')] = float(item.get('value'))
             if not math.isfinite(inputs[item.get('name')]):
                 raise ValueError(item.get('value'))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return {'status': 'pending', 'computed': None,
                     'reason': f"Input {item.get('name')} is not a plain number: {item.get('value')}"}
     try:

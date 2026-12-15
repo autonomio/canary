@@ -543,12 +543,12 @@ def schemas():
         'ReviewEdition':obj({'version':I,'bundle_id':S,'base_sha256':nullable(S),'last_entry':S,
                              'entries':arr(ref('ReviewEntry'))}, ['version','bundle_id','base_sha256','last_entry','entries']),
         'ReviewReceipt':obj({'last_entry':S}, ['last_entry']),
-        'ClaimEnvelopes':obj({'key':S,'protocol':fixed('1.4'),
+        'ClaimEnvelopes':obj({'key':S,'protocol':{'enum':['1.4','1.5']},
             'edition':obj({'number':nullable(I),'sha256':nullable(S),'reason':S,'envelopes_sha256':S},
                           ['number','sha256','envelopes_sha256'],closed=False),
             'last_entry':nullable(S),
             'claims':arr(obj({'claim_id':S,'statement':nullable(S),'envelope':{'anyOf':[O,{'type':'null'}],
-                                 'description':'The claim envelope in Resolvent contribution protocol 1.4, or null'},
+                                 'description':'The claim envelope in Resolvent contribution protocol 1.5, or in 1.4 for a set built before it, or null'},
                               'reason':nullable(S),'issues':arr(O),'passages':O,'anchors':O,'recorded_by':O,
                               'scope_notes':arr(S),'synthesis_id':S,
                               'origins':dict(obj({},closed=False),additionalProperties={'enum':['result_field','claim_field','text_checked']},
@@ -577,7 +577,7 @@ def schemas():
             'rebuild':obj({'outcome':{'enum':['new_edition','stored','unchanged']},'reasons':arr(S)},['outcome','reasons']),
             'decision_text':obj({'source':fixed('review history'),'stored_as_of_edition':I,'note':S},
                                 ['source','stored_as_of_edition','note']),
-            'sent':{'anyOf':[obj({'edition':I,'protocol':fixed('1.4'),'built_at':{'enum':['sealing','correction','rebuild']},'built':B,
+            'sent':{'anyOf':[obj({'edition':I,'protocol':{'enum':['1.4','1.5']},'built_at':{'enum':['sealing','correction','rebuild']},'built':B,
                                   'builder':obj({'version':nullable(S),'builder_sha256':nullable(S)}),
                                   'claims':I,'with_envelope':I,'graded':obj({},closed=False),'reason':S,
                                   'not_sent':arr(obj({'claim_id':S,'reason':S},['claim_id','reason'])),
@@ -587,7 +587,7 @@ def schemas():
                                  ['edition','protocol','built_at','built','builder','claims','with_envelope']),
                              {'type':'null'}],
                     'description':'What the latest contribution edition sends under Resolvent contribution protocol '
-                                  '1.4: its number, whether its bytes carry the envelopes, when they were built, by which '
+                                  '1.4 or 1.5: its number, whether its bytes carry the envelopes, when they were built, by which '
                                   'builder, and each claim sent without one with the reason; null for an edition sent '
                                   'under an older protocol'}},
             ['key','protocol','edition','last_entry','claims','studies','studies_not_sent','unattached','counts','built',
@@ -834,19 +834,20 @@ def document():
         result['paths'][decisions][method]['responses'][status] = {
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     op('claim_envelopes','get','/api/runs/{key}/claim-envelopes',
-       'Read every claim of a finished run with its claim envelope in Resolvent contribution protocol 1.4, or why it has '
+       'Read every claim of a finished run with its claim envelope in Resolvent contribution protocol 1.5, or why it has '
        'none, as stored with the newest contribution edition that has them, named by its number and SHA-256, with each value tied to its '
-       'words in the claim where it can be, the passages beside it and the 1.4 study records the envelopes name. A read '
+       'words in the claim where it can be, the passages beside it and the study records the envelopes name. A read '
        'never builds envelopes or makes an edition; built says whether older code built them, so they may be out of date, which '
-       'decisions were recorded since and the latest edition, which may have none yet. A run sealed under protocol 1.4 '
+       'decisions were recorded since and the latest edition, which may have none yet. A set built before 1.5 says 1.4 in '
+       'protocol. A run sealed under protocol 1.4 or 1.5 '
        'serves the envelopes built when it was sealed until an edition is stored, and sent says what the edition\'s own '
        'bytes carry',
        'ClaimEnvelopes',params=[key],mcp=True)
     op('rebuild_claim_envelopes','post','/api/runs/{key}/claim-envelopes/rebuild',
        'Rebuild a finished run\'s claim envelopes with the current builder. The latest edition takes them if it has none; '
        'when the builder changed or the envelopes differ, a new contribution edition takes them, recorded as software with '
-       'the builder\'s version and SHA-256 and why; equal envelopes are only noted as checked. Under protocol 1.4 the '
-       'envelopes travel in the edition\'s bytes, so an edition that does not already carry them is followed by one that '
+       'the builder\'s version and SHA-256 and why; equal envelopes are only noted as checked. Under protocol 1.4 or 1.5 the '
+       'envelopes travel in the edition\'s bytes, and a new edition is sent under 1.5, so an edition that does not already carry them is followed by one that '
        'does, and an edition is made only when its bytes would change: otherwise the rebuild is noted as checked '
        'through the latest decision, given in built.checked_through; envelopes that cannot be mapped onto the '
        'contribution make no edition',
@@ -860,7 +861,7 @@ def document():
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     for status, description in (('404', 'Unknown research bundle'),
                                 ('409', 'The research bundle has not finished, or no envelopes are stored for it yet; '
-                                        'sent then says what the latest edition sends, and the error names why a 1.4 '
+                                        'sent then says what the latest edition sends, and the error names why a 1.4 or 1.5 '
                                         'edition was sent without envelopes'),
                                 ('500', 'The recorded review history or a stored contribution edition could not be read')):
         result['paths']['/api/runs/{key}/claim-envelopes']['get']['responses'][status] = {

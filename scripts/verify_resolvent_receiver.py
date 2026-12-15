@@ -75,8 +75,8 @@ def verify_archive(manifest, content, handoff):
 
 
 def receiver_pin(handoff):
-    """The Resolvent revision a receiver must run to admit `handoff`: the 1.4 contract for a protocol 1.4 edition,
-    which an older receiver refuses, and the earlier pin for a 1.0 export."""
+    """The Resolvent revision a receiver must run to admit `handoff`: the 1.5 contract, which admits protocol 1.4 and
+    1.5 editions an older receiver refuses, and the earlier pin for a 1.0 export."""
     if sealed_envelopes.protocol(handoff):
         return sealed_envelopes.RESOLVENT_REVISION
     return bundle_connectors.RESOLVENT_REVISION

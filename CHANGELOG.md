@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.32.0 on 15th of December, 2026
+
+- Send contribution editions under Resolvent contribution protocol 1.5, pinned to Resolvent `a01f077` (core 1.21.0). Edition 1 of a newly sealed run is 1.5, edition 1 of a run sealed under 1.4 stays 1.4 byte for byte, and a later edition of a 1.4 run is sent under 1.5 so a rebuilt envelope may carry a stated estimate; a rebuild that changes only the protocol makes no edition.
+- Send in a group comparison the effect `estimate` a claim states: the study result's recorded estimate, measure and confidence interval, each kept where the statement writes it, by value, the interval only when it writes both bounds, alone or as one range such as 0.23–0.71, and its level only when it writes it as the interval's, as `95% CI`; never replace a value a person records or a synthesis's pooled value.
+- Leave out and list an estimate Resolvent would refuse, and still send the groups: a ratio whose value or interval low is not above 0 (`estimate_not_above_zero`), an interval running high to low (`estimate_interval_reversed`) and a level outside 0 to 100 (`estimate_level_out_of_range`). List a calculated estimate its own calculation does not reproduce (`estimate_not_reproduced`), one with no recorded measure (`estimate_measure_not_recorded`), keeping the result's number, one the result does not record (`estimate_not_in_result`) and an interval with one bound written (`estimate_interval_partly_stated`).
+- Read a p-value compared by `>`, `≤` or `≥` as well as `=` and `<`, with `<=` and `>=` read as `≤` and `≥`, sent only when the result's text holds the same comparison and value; list one written as a power of ten without its caret, as `2 × 10-5`, or as a bare power of ten, as `10^-5`, as `test_unreadable`.
+- Match asserted quantities by kind, unit and value, not by how their subject is worded, and a group's size only to its own arm's total or the whole.
+- Send the claim's recorded time point as the outcome's, with origin `claim_field` and its span in the statement; a start named as another, such as discharge, matches only a result counted from a start of the same name.
+- Match a group's size to its arm by the role its description gives when the result records none, as the group comparison does.
+- Tie no recorded number to the digits of a p-value, or of a confidence level other than the interval's own.
+- Match a claim's time point to a study's shared counts when the value and unit are equal and the starts are equal or either is unstated, so the claim's own time point does not turn a known overlap into complete overlap; two different stated starts still do not match. The pinned receiver `a01f077` applies the same rule.
+- Send every number as the exact decimal text recorded, never formatted from a float.
+- Read a year in its own brackets after a citation, as "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it, as (2016a), or among several years, as (2016, 2018), as a publication year in the measurement.
+- Show the estimate a claim states, and why one is left out, in the claim envelope.
+
 ## v0.31.0 on 15th of December, 2026
 
 - Name a scorer in the measurement setup, with its model, version, reasoning effort, prompt SHA-256, the run's research model and the model that wrote the envelope builder; refuse a scorer that is either of those two models.
