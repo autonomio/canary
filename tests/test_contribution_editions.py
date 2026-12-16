@@ -593,50 +593,46 @@ def test_correcting_the_population_rebuilds_the_edition_and_marks_the_study(tmp_
     assert shown['studies'][0]['shared_with'][0]['corrected_fields']['shares']['old'] == 'participants'
 
 
-def test_dashboard_corrects_shared_counts_with_their_claims_and_citing_summary(tmp_path):
+def test_dashboard_corrects_what_studies_share_and_their_counts_through_the_value_form(tmp_path):
     from test_coverage_evidence_ui import run_dashboard
-    from test_value_corrections import shared_studies
+    from test_value_corrections import HELD, shared_studies
+
+    from canary import value_corrections
 
     data = shared_studies()
     data['executive_summary'] = [{'text': 'One.', 'claim_ids': ['C2']}, {'text': 'Two.', 'claim_ids': ['C1']}]
-    run_dashboard(tmp_path, data, r"""
-const held=sharedCorrection(graph,{dataset:{study:'S1',link:'0',index:'0'}});
-assert.match(studyTableHtml(graph),/data-correct-shared/);
-const html=sharedFormHtml(held);
-assert.match(html,/Analysis population/);
+    prefix = 'value:study:S1/shared_with/0/'
+    forms = {name: value_corrections.field_form(data, prefix + name, HELD) for name in
+             ('shares', 'outcomes/0/analysis_population', 'outcomes/0/shared', 'outcomes/0/size', 'outcomes/0/other_size')}
+    out = tmp_path / 'decisions.json'
+    run_dashboard(tmp_path, {'data': data, 'forms': forms, 'out': str(out)}, r"""
+const {data,forms,out}=graph;
+const table=studyTableHtml(data);
+assert.doesNotMatch(table,/data-correct-shared/);
+for (const name of Object.keys(forms)) assert.match(table,new RegExp(`data-correct-value="value:study:S1/shared_with/0/${name}"`));
+const population=forms['outcomes/0/analysis_population'], html=valueFormHtml(population,'Strength analysis population');
 assert.match(html,/value="per_protocol"/);
-assert.match(html,/Summary entry 2/);
+assert.match(html,/name="claim:C1"[^>]*value="withdrawn"|value="withdrawn"[^>]*name="claim:C1"/);
+assert.match(html,/name="summary:2"/);
 assert.doesNotMatch(html,/Claim C2|Summary entry 1/);
-const answers={field:'analysis_population',analysis_population:'per_protocol',passages:'R1-p1, R1-p2',
-  author:'Reviewer',role:'author',reason:'See table 1.'};
-const decide=()=>sharedDecision(held,{get:k=>answers[k],getAll:()=>[graph.claims[0].text,'Revised.']});
-const d=decide();
-global.crypto ??= require('node:crypto').webcrypto;
-const entries=['accepted','proposed','rejected'].map((status,i)=>({id:String(i+1),replaces:i ? String(i) : null,
-  decision:{...d,status,subject:'Original name'}}));
-const request=sharedRequest({entries,last_entry:'3'},{...d});
-assert.equal(request.replaces,'3');
-assert.equal(request.decision.subject,'Original name');
-graph.studies[1].shared_with=[{...graph.studies[0].shared_with[0],study_id:'S1',
-  outcomes:[{...graph.studies[0].shared_with[0].outcomes[0],outcome:'  STRENGTH '}]}];
-assert.match(sharedFormHtml(sharedCorrection(graph,{dataset:{study:'S2',link:'0',index:'0'}})),/matching record in study S1/);
-graph.studies[0].shared_with[0].outcomes[0].analysis_population='not_reported';
-assert.equal(sharedCorrection(graph,{dataset:{study:'S2',link:'0',index:'0'}}).paired,null);
-assert.equal(d.subject_id,'value:study:S1/shared_with/0/outcomes/0/analysis_population');
-assert.deepEqual(d.evidence,['R1-p1','R1-p2']);
-assert.deepEqual(d.correction,{value:'per_protocol',claims:[{claim_id:'C1',outcome:'unchanged',text:null}],
-   summary:[{index:2,outcome:'revised',text:'Revised.'}]});
-answers.field='shared';answers.shared='0';
-assert.equal(decide().correction.value,0);
-answers.shared='';
-assert.equal(decide().correction.value,null);
-const sharedLink=sharedCorrection(graph,{dataset:{study:'S1',link:'0'}});
-assert.match(sharedFormHtml(sharedLink),/What the studies share/);
-answers.field='shares';answers.shares='datasets';
-const change=sharedDecision(sharedLink,{get:k=>answers[k],getAll:()=>[graph.claims[0].text,'Two.']});
-assert.equal(change.subject_id,'value:study:S1/shared_with/0/shares');
-assert.equal(change.correction.value,'datasets');
+const answers={mode:'choice',choice:'per_protocol',reason:'See table 1.',author:'Reviewer',role:'author',other_passages:'',
+  'claim:C1':'revised','claim:C1_text':'Revised claim.','summary:2':'revised','summary:2_text':'Revised.',count:'0'};
+const data_=(extra={})=>({get:k=>({...answers,...extra})[k] ?? null,getAll:k=>k==='passage' ? ['R1-p1'] : []});
+assert.equal(valueProblem(population,data_()),null);
+const decided=[valueDecision(population,'Strength analysis population',data_()),
+  valueDecision(forms['outcomes/0/shared'],'Strength shared',data_({mode:'count'})),
+  valueDecision(forms.shares,'What S1 shares',data_({choice:'datasets'}))];
+require('node:fs').writeFileSync(out,JSON.stringify(decided));
 """)
+    population, shared, shares = json.loads(out.read_text())
+    assert population['subject_id'] == prefix + 'outcomes/0/analysis_population'
+    assert population['correction'] == {'value': 'per_protocol', 'claims': [{'claim_id': 'C1', 'outcome': 'revised', 'text': 'Revised claim.'}],
+                                        'summary': [{'index': 2, 'outcome': 'revised', 'text': 'Revised.'}]}
+    assert shared['correction']['value'] == 0
+    assert shares['correction']['value'] == 'datasets'
+    for decision in (population, shared, shares):
+        assert decision['evidence'] == ['R1-p1']
+        value_corrections.apply(data, decision, HELD)
 
 
 @pytest.mark.parametrize('private', ['/Users/example/notes.pdf', 'username: private-operator'])
@@ -668,6 +664,7 @@ def test_edition_list_withholds_private_corrections_even_in_later_editions(tmp_p
 def test_the_api_mcp_and_cli_say_what_correcting_a_field_needs_from_the_latest_edition(tmp_path, review_client,
                                                                                       monkeypatch, capsys):
     import httpx
+
     from canary import api_contract, cli, command_client, mcp_server, runs
     client, registry, _, dispatch = review_client
     workspace = tmp_path / 'review'
@@ -710,8 +707,9 @@ def test_the_api_mcp_and_cli_say_what_correcting_a_field_needs_from_the_latest_e
 
 
 def test_the_dashboard_form_records_the_same_edition_as_the_api_and_keeps_a_refused_entry(tmp_path, review_client):
-    from canary import runs
     from test_coverage_evidence_ui import run_dashboard
+
+    from canary import runs
     client, registry, _, _ = review_client
     keys = []
     for name in ('dashboard', 'api'):
@@ -782,8 +780,9 @@ require('node:fs').writeFileSync(out,JSON.stringify(decision));
 
 
 def test_every_value_the_dashboard_form_writes_has_the_shape_its_field_takes(tmp_path):
-    from canary import value_corrections
     from test_coverage_evidence_ui import run_dashboard
+
+    from canary import value_corrections
     fields = {
         'count': ('study', 'count', 'subject_count'),
         'registry': ('study', 'registration', 'registrations/0/registry'),
@@ -893,3 +892,79 @@ def test_the_correction_form_skips_malformed_entries_and_keeps_only_what_it_read
         {'id': 'S2', 'field': 'shared_with/2/shares'}
     shared['studies'][2]['shared_with'] = 'garbage'
     assert value_corrections.field_form(shared, 'value:study:S1/shared_with/0/shares', {})['paired'] is None
+
+
+def test_every_correctable_field_with_no_value_keeps_its_correct_control(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r"""
+const g={study_results:[],passages:[],references:[],binding_issues:[],claims:[],executive_summary:[]};
+const result=studyResultRecordHtml(g,{id:'R1',fields:{},outcome_result:{qualitative:null,time_point:null,effect_measure:null,
+  estimate:null,precision:null,outcome_kind:'continuous',timing:null,quantities:[{kind:'dose',value:null,low:null,high:null,unit:'mg'}],
+  groups:[{group_id:'G1',role:'intervention',events:null,value:null,standard_deviation:null,denominator:null}]}},'');
+for (const path of ['outcome_result/qualitative',
+  'outcome_result/groups/0/events','outcome_result/groups/0/standard_deviation','outcome_result/timing','outcome_result/quantities/0/value'])
+  assert.match(result,new RegExp(`data-correct-value="value:result:R1/${path}"`),path);
+const table=studyTableHtml({...g,studies:[{id:'S1',reports:[],registrations:[],characteristics:{},planned_variables:[],shared_with:[],
+  groups:[{id:'G1',description:null,sample_size:null}]}],study_summary:{}});
+for (const path of ['groups/0/description','groups/0/sample_size'])
+  assert.match(table,new RegExp(`data-correct-value="value:study:S1/${path}"`),path);
+""")
+
+
+def test_cancel_stops_a_correction_being_checked_and_a_re_render_keeps_other_open_forms(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r"""
+let click;
+const posts=[];
+global.document={addEventListener:(type,f)=>{click=f;},getElementById:()=>({})};
+global.localStorage={getItem:()=>null,setItem:()=>{}};
+global.FormData=function(form){return form.data;};
+const held={subject_id:'value:result:R1/outcome_result/qualitative',edition:1,schema:{type:['string','null']},current:null,
+  claims:[],summary:[],passages:[{id:'W1-p1',reference_id:'W1',text:'Text.'}],paired:null};
+let gate;
+global.fetch=async (path,opts)=>{
+  if (opts?.method==='POST') { posts.push(path); return {ok:true,json:async()=>({last_entry:'2'})}; }
+  if (gate) await gate;
+  return {ok:true,json:async()=>path.includes('review-decisions') ? {entries:[],last_entry:'1'} : held};
+};
+const control=()=>({disabled:false});
+const makeForm=()=>{
+  const parts={'[data-cancel-value]':control(),'.discussion-status':{textContent:''},'[type="submit"]':control()};
+  return {dataset:{},parts,removed:false,querySelector:s=>parts[s] ?? null,addEventListener(){},remove(){this.removed=true;},
+    data:{get:k=>({mode:'words',words:'Fewer episodes.',reason:'Table 2.',author:'Reviewer',role:'author',other_passages:''})[k] ?? null,
+      getAll:k=>k==='passage' ? ['W1-p1'] : []}};
+};
+const makeButton=()=>{
+  const b={dataset:{correctValue:held.subject_id,correctLabel:'Result in words'},textContent:'Correct',disabled:false,isConnected:true,
+    closest:()=>b,focus(){},insertAdjacentHTML(){b.nextElementSibling=makeForm();},after(form){b.nextElementSibling=form;}};
+  return b;
+};
+S.selected='k';
+setUpValueCorrections();
+(async()=>{
+  const button=makeButton();
+  await click({target:button});
+  const form=button.nextElementSibling;
+  let release; gate=new Promise(r=>{release=r;});
+  const saving=form.onsubmit({preventDefault(){}});
+  await new Promise(r=>setTimeout(r,0));
+  assert.equal(form.parts['.discussion-status'].textContent,'Checking the latest edition…');
+  form.parts['[data-cancel-value]'].onclick();
+  assert.ok(form.removed);
+  release(); gate=null;
+  await saving;
+  assert.deepEqual(posts,[]);
+
+  const other=makeButton();
+  await click({target:other});
+  const open=other.nextElementSibling;
+  assert.equal(open.dataset.correctFor,held.subject_id);
+  const fresh=makeButton();
+  const el={innerHTML:'',contains:()=>false,querySelectorAll:s=>s==='form.value-correction[data-correct-for]' ? [open] : s==='[data-correct-value]' ? [fresh] : []};
+  preserveRender(el,'<p>re-rendered</p>');
+  assert.equal(fresh.nextElementSibling,open);
+  assert.equal(fresh.disabled,true);
+  open.parts['[data-cancel-value]'].onclick();
+  assert.equal(fresh.disabled,false);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+""")

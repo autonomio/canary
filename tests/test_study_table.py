@@ -208,7 +208,7 @@ assert.match(html,/<div class="study-callout" role="alert"><p>Study table issues
 assert.doesNotMatch(html,/R2-p1/);
 assert.equal(studyTableHtml({}),'');
 const sized=studyTableHtml({...graph,studies:[{...graph.studies[0],groups:[{id:'G1',description:null,sample_size:{value:'n = 40',paragraph_ids:['R1-p1']}}]}]});
-assert.match(sized,/G1<\/p><p class="hint">Sample size<\/p><p>n = 40<\/p><div class="source-actions"><button[^>]*data-qa-passage="R1-p1"/);
+assert.match(sized,/G1<\/p><span class="muted">Not reported<\/span><button[^>]*data-correct-value="value:study:S1\/groups\/0\/description"[^>]*>Correct<\/button><p class="hint">Sample size<\/p><p>n = 40<\/p><div class="source-actions"><button[^>]*data-qa-passage="R1-p1"/);
 assert.equal(qaGraph({answer:{studies:graph.studies}}).studies,graph.studies);
 ''')
 
@@ -637,7 +637,7 @@ def test_the_dashboard_shows_a_group_s_standard_deviation_only_where_it_was_reco
     run_dashboard(tmp_path, graph, r'''
 const html=outcomeResultHtml(graph,graph.study_results[0]);
 assert.match(html,/<dt>G1 standard deviation<\/dt><dd><p>6\.0 <span class="hint">Calculated<\/span>/);
-assert.doesNotMatch(html,/G2 standard deviation/);
+assert.match(html,/<dt>G2 standard deviation<\/dt><dd><span class="muted">Not reported<\/span><button[^>]*data-correct-value="value:result:[^"]*\/outcome_result\/groups\/1\/standard_deviation"/);
 assert.ok(html.indexOf('G1 value')<html.indexOf('G1 standard deviation') && html.indexOf('G1 standard deviation')<html.indexOf('G1 denominator'));
 assert.doesNotMatch(html,/Estimate compares/);
 const paired=outcomeResultHtml(graph,{...graph.study_results[0],outcome_result:{...graph.study_results[0].outcome_result,estimate_basis:'within_participants'}});

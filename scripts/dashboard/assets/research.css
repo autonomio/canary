@@ -839,11 +839,6 @@ th, td { padding: 8px; }
 .discussion-job { margin: 10px 0; padding: 8px 12px; border-left: 3px solid var(--blue); background: color-mix(in srgb, var(--blue) 8%, transparent); }
 .discussion-job[role="alert"] { border-left-color: var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); }
 .discussion-form { margin: 12px 0; padding: 14px 16px; border: 1px solid var(--blue); border-radius: 6px; background: var(--paper); }
-.shared-correction { display: grid; gap: 12px; }
-.shared-correction label:not([hidden]) { display: grid; gap: 4px; }
-.shared-correction textarea { min-height: 5em; }
-.shared-correction :is(input, select, textarea) { min-width: 0; max-width: 100%; }
-.shared-correction button { justify-self: start; }
 .discussion-form h4 { margin: 0 0 10px; color: var(--strong); }
 .discussion-form textarea, .discussion-form input:not([type]) { width: 100%; }
 .value-correction fieldset { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; }

@@ -2058,7 +2058,12 @@
           d.dataset.scroll,
           d.scrollTop, d.scrollLeft,
         ]).concat(retainedScrolls);
+        const corrections = [...el.querySelectorAll("form.value-correction[data-correct-for]")];
         el.innerHTML = html;
+        for (const form of corrections) {
+          const button = [...el.querySelectorAll("[data-correct-value]")].find((b) => b.dataset.correctValue === form.dataset.correctFor);
+          if (button) { button.after(form); form.rehome?.(button); }
+        }
         for (const d of el.querySelectorAll("details[data-detail]"))
           if (opened.includes(d.dataset.detail)) d.open = true;
         for (const d of el.querySelectorAll("[data-scroll]")) {
@@ -5047,110 +5052,12 @@
   }
   const SHARED_FIELDS={analysis_population:'Analysis population',shared:'Shared count',size:'This study’s size',other_size:'Other study’s size'};
 
-  function sharedCorrection(g, button) {
-    const {study,link,index}=button.dataset;
-    const relationship=g.studies.find(s=>s.id===study).shared_with[link];
-    const row=index==null ? relationship : relationship.outcomes[index];
-    const other=g.studies.find(s=>s.id===relationship.study_id && s.id!==study);
-    const links=(other?.shared_with || []).filter(r=>r.study_id===study && r.shares===relationship.shares);
-    const outcomeName=name=>String(name).trim().replace(/\s+/g,' ').toLowerCase();
-    const matches=index==null ? links : links.flatMap(r=>r.outcomes || []).filter(o=>
-      (row.analysis_population==null || (Object.hasOwn(SHARED_POPULATIONS,row.analysis_population) && row.analysis_population!=='not_reported')) &&
-      outcomeName(o.outcome)===outcomeName(row.outcome) && o.analysis_population===row.analysis_population && o.shared===row.shared &&
-      o.size===row.other_size && o.other_size===row.size);
-    const paired=matches.length===1 ? other.id : null;
-    const results=new Set((g.study_results || []).filter(r=>r.study_id===study || (paired && r.study_id===paired)).map(r=>r.id));
-    const claims=(g.claims || []).filter(c=>c.corrected?.outcome!=='withdrawn' && c.study_result_ids?.some(id=>results.has(id)));
-    const ids=new Set(claims.map(c=>c.id));
-    const summary=(g.executive_summary || []).flatMap((entry,i)=>entry.claim_ids?.some(id=>ids.has(id)) ? [{...entry,index:i+1}] : []);
-    const prefix=`value:study:${study}/shared_with/${link}/`;
-    return {row,claims,summary,paired,prefix:index==null ? prefix : prefix+`outcomes/${index}/`};
-  }
-
-  function sharedFormHtml({row,claims,summary,paired}) {
-    const person=discussionPerson();
-    const options=(labels,selected)=>Object.entries(labels).map(([key,label])=>`<option value="${esc(key)}"${key===selected ? ' selected' : ''}>${esc(label)}</option>`).join('');
-    const counts=Object.fromEntries(Object.entries(SHARED_FIELDS).filter(([key])=>key!=='analysis_population'));
-    const fields=Object.hasOwn(row,'analysis_population') ? SHARED_FIELDS : counts;
-    const text=(label,value)=>`<label>${esc(label)}<textarea required name="wording">${esc(value)}</textarea></label>`;
-    return `<form class="discussion-form shared-correction">
-      ${paired ? `<p>This also updates the matching record in study ${esc(paired)}.</p>` : ''}
-      ${Object.hasOwn(row,'shares') ? `<input type="hidden" name="field" value="shares">
-      <label>What the studies share<select name="shares" required>${options({participants:'Participants',specimens:'Specimens',experiments:'Experiments',datasets:'Datasets'},row.shares)}</select></label>` : `
-      <label>Field<select name="field" required><option value="">Choose a field</option>${options(fields)}</select></label>
-      <label data-shared-field="analysis_population">Correct population<select name="analysis_population" required><option value="">Select a population</option>${options(SHARED_POPULATIONS,row.analysis_population)}</select></label>
-      ${Object.entries(counts).map(([key,label])=>`<label data-shared-field="${key}">${label} (leave blank if unreported)<input name="${key}" type="number" min="0" step="1" value="${esc(row[key] ?? '')}"></label>`).join('')}
-      `}
-      <label>Passage IDs, separated by commas<input name="passages" required value="${esc((row.passage_ids || []).join(', '))}"></label>
-      <label>Reason for this correction<textarea name="reason" required></textarea></label>
-      ${claims.length ? '<p>Check each affected statement. Edit the text if the correction changes it.</p>' : ''}
-      ${claims.map(c=>text('Claim '+c.id,c.text)).join('')}${summary.map(s=>text('Summary entry '+s.index,s.text)).join('')}
-      <label>Your name<input name="author" required value="${esc(person.name)}"></label>
-      <label>Role<input name="role" required value="${esc(person.role || 'author')}"></label>
-      <button class="btn" type="submit">Save correction</button> <button class="btn quiet" type="button" data-cancel-shared>Cancel</button>
-      <p role="status" class="discussion-status"></p></form>`;
-  }
-
-  function sharedDecision({claims,summary,prefix}, data) {
-    const field=data.get('field'), words=data.getAll('wording');
-    const value=['shares','analysis_population'].includes(field) ? data.get(field) : data.get(field) ? Number(data.get(field)) : null;
-    const answer=(old,wording)=>old===wording ? {outcome:'unchanged',text:null} : {outcome:'revised',text:wording};
-    return {subject:'Corrected value',subject_id:prefix+field,judgement:'Corrected',status:'accepted',
-      reason:data.get('reason').trim(),evidence:data.get('passages').split(',').map(s=>s.trim()).filter(Boolean),
-      proposed_by:null,checked_by:null,decided_by:{kind:'person',identity:'self_declared',name:data.get('author').trim(),role:data.get('role').trim()},
-      correction:{value,claims:claims.map((c,i)=>({claim_id:c.id,...answer(c.text,words[i])})),
-        summary:summary.map((s,i)=>({index:s.index,...answer(s.text,words[claims.length+i])}))}};
-  }
-
   function sharedRequest(history, decision) {
     const replaced=new Set(history.entries.map(e=>e.replaces));
     const current=history.entries.filter(e=>!replaced.has(e.id) && (e.subject_id || e.decision.subject_id)===decision.subject_id);
     if (current.length>1) throw new Error('There are several current decisions for this field. Check the decision history.');
     if (current.length) decision.subject=current[0].decision.subject;
     return reviewRequest({decision,replaces:current[0]?.id || null,interface:'dashboard'},history.last_entry);
-  }
-
-  function setUpSharedCorrections() {
-    document.addEventListener('click',async event=>{
-      const button=event.target.closest('[data-correct-shared]');
-      if (!button) return;
-      const key=S.selected, root=`/api/runs/${encodeURIComponent(key)}`;
-      const held=sharedCorrection(qaGraph(S.research[key]),button);
-      button.disabled=true;
-      try {
-        const history=await api(root+'/review-decisions');
-        if (key!==S.selected || !button.isConnected) { button.disabled=false; return; }
-        const actions=button.closest('.source-actions');
-        actions.insertAdjacentHTML('afterend',sharedFormHtml(held));
-        const form=actions.nextElementSibling, fields=form.elements;
-        const close=()=>{form.remove();button.disabled=false;button.focus();};
-        form.querySelector('[data-cancel-shared]').onclick=close;
-        fields.field.onchange=()=>{
-          for (const label of form.querySelectorAll('[data-shared-field]')) {
-            label.hidden=label.dataset.sharedField!==fields.field.value;
-            fields[label.dataset.sharedField].disabled=label.hidden;
-          }
-        };
-        fields.field.onchange();
-        (fields.shares || fields.field).focus();
-        form.onsubmit=async e=>{
-          e.preventDefault();
-          if (key!==S.selected) return;
-          const decision=sharedDecision(held,new FormData(form));
-          const submit=form.querySelector('[type="submit"]');
-          submit.disabled=true;
-          try {
-            await api(root+'/review-decisions',jsonPost(sharedRequest(history,decision)));
-            close();
-            toast('Correction saved in a new contribution edition.');
-            await loadResearch(key);
-          } catch (error) {
-            form.querySelector('.discussion-status').textContent=error.message;
-            submit.disabled=false;
-          }
-        };
-      } catch (error) { button.disabled=false; toast(error.message,true); }
-    });
   }
 
   const SENT_RESULT_FIELDS={setup:'system',outcome:'endpoint',uncertainty:'reported_uncertainty'};
@@ -5334,7 +5241,7 @@
 
   function setUpValueCorrections() {
     document.addEventListener('click',async event=>{
-      const button=event.target.closest('[data-correct-value]');
+      let button=event.target.closest('[data-correct-value]');
       if (!button) return;
       const key=S.selected, root=`/api/runs/${encodeURIComponent(key)}`, subject=button.dataset.correctValue;
       const label=button.dataset.correctLabel || subject;
@@ -5350,11 +5257,11 @@
         }
         button.textContent=text;
         button.insertAdjacentHTML('afterend',valueFormHtml(held,label));
-        let form=button.nextElementSibling;
-        const close=()=>{form.remove();ready();button.focus();};
+        let form=button.nextElementSibling, closed=false;
+        const close=()=>{closed=true;form.remove();ready();button.focus();};
         const submit=async e=>{
           e.preventDefault();
-          if (key!==S.selected) return;
+          if (key!==S.selected || closed) return;
           const status=form.querySelector('.discussion-status'), save=form.querySelector('[type="submit"]');
           const data=new FormData(form), problem=valueProblem(held,data);
           if (problem) { status.textContent=problem; return; }
@@ -5365,7 +5272,8 @@
           status.textContent='Checking the latest edition…';
           let latestHistory, latest;
           try { [latestHistory,latest]=await read(); }
-          catch (error) { status.textContent=error.message; save.disabled=false; return; }
+          catch (error) { if (!closed) { status.textContent=error.message; save.disabled=false; } return; }
+          if (closed) return;
           if (latestHistory.last_entry!==history.last_entry && !sameValueForm(held,latest)) {
             const entries=valueEntries(form), old=form;
             history=latestHistory; held=latest;
@@ -5377,12 +5285,14 @@
           }
           history=latestHistory;
           status.textContent='Saving…';
+          form.querySelector('[data-cancel-value]').disabled=true;
           try {
             await api(root+'/review-decisions',jsonPost(sharedRequest(history,decision)));
           } catch (error) {
             status.textContent=error.code==='edition_refused' ? 'Canary refused this correction: '+error.message
               : error.code==='review_conflict' ? 'A decision was recorded at the same moment. Your entries are kept; save again to check it.' : error.message;
             save.disabled=false;
+            form.querySelector('[data-cancel-value]').disabled=false;
             return;
           }
           const before=held.edition, after=await api(root+'/value-correction?subject='+encodeURIComponent(subject)).catch(()=>null);
@@ -5393,6 +5303,8 @@
           await loadResearch(key);
         };
         const wire=()=>{
+          form.dataset.correctFor=subject;
+          form.rehome=found=>{button=found;button.disabled=true;};
           form.querySelector('[data-cancel-value]').onclick=close;
           form.addEventListener('change',()=>syncValueForm(form));
           form.onsubmit=submit;
@@ -5417,10 +5329,10 @@
       const reports=(st.reports || []).map(r=>unheld[r.reference_id] ? `${unheldReportHtml(unheld[r.reference_id])}${ids(r)}${r.basis ? `<p class="hint">${esc(r.basis)}</p>` : ''}` : `<p>${esc(r.reference_id)} · ${esc(r.status)}</p>${ids(r)}<p class="hint">${esc(r.basis || '')}</p><div class="source-actions">${sources(r.passage_ids)}</div>`).join('');
       const registry=x=>x.registry==='other' ? (x.registry_name || 'Registry not named') : ({nct:'ClinicalTrials.gov',isrctn:'ISRCTN',euctr:'EU Clinical Trials Register',ctis:'EU CTIS',actrn:'ANZCTR',chictr:'ChiCTR',drks:'DRKS',ctri:'CTRI',jrct:'jRCT',umin:'UMIN-CTR',pactr:'PACTR',irct:'IRCT',prospero:'PROSPERO'})[x.registry] || x.registry;
       const registrations=(st.registrations || []).map((x,ri)=>`<p>${esc(x.number)} <span class="hint">${esc(registry(x))}</span>${x.number_fits===false ? ` <span role="alert">does not fit the registry's format</span>` : ''}</p>${['registry','registry_name','number'].map(k=>correctedHtml(x.corrected_fields?.[k])).join('')}${[['registry','registry'],['registry_name','registry name'],['number','number']].map(([k,l])=>fixButton('study',st.id,`registrations/${ri}/${k}`,`Registration ${x.number} ${l}`,`Correct ${l}`)).join(' ')}<div class="source-actions">${sources(x.paragraph_ids)}</div>`).join('') || '<span class="muted">None recorded</span>';
-      const groups=(st.groups || []).map((x,gi)=>`<p>${esc(x.id)}</p>${x.description || x.corrected_fields?.description ? cell(x.description,x.corrected_fields?.description,fixButton('study',st.id,`groups/${gi}/description`,`${x.id} description`)) : ''}${x.sample_size || x.corrected_fields?.sample_size ? `<p class="hint">Sample size</p>${cell(x.sample_size,x.corrected_fields?.sample_size,fixButton('study',st.id,`groups/${gi}/sample_size`,`${x.id} sample size`))}` : ''}`).join('') || '<span class="muted">None recorded</span>';
+      const groups=(st.groups || []).map((x,gi)=>`<p>${esc(x.id)}</p>${cell(x.description,x.corrected_fields?.description,fixButton('study',st.id,`groups/${gi}/description`,`${x.id} description`))}<p class="hint">Sample size</p>${cell(x.sample_size,x.corrected_fields?.sample_size,fixButton('study',st.id,`groups/${gi}/sample_size`,`${x.id} sample size`))}`).join('') || '<span class="muted">None recorded</span>';
       const variables=(st.planned_variables || []).map((v,vi)=>`<p>${esc(v.name)}</p>${cell(v.value,v.corrected_fields?.value,fixButton('study',st.id,`planned_variables/${vi}/value`,v.name))}`).join('') || '<span class="muted">None planned</span>';
       const count=n=>Number.isInteger(n) ? esc(fmt(n)) : 'not reported';
-      const shared=(st.shared_with || []).map((x,link)=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}<button type="button" class="btn small" data-correct-shared data-study="${esc(st.id)}" data-link="${link}">Correct what the studies share</button></div>${correctedHtml(x.corrected_fields?.shares)}${(x.outcomes || []).map((o,index)=>`<p>${esc(o.outcome)}${populationName(o.analysis_population) ? `, ${esc(populationName(o.analysis_population))}` : ''}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}${Object.keys(SHARED_FIELDS).map(k=>correctedHtml(o.corrected_fields?.[k])).join('')}<div class="source-actions">${sources(o.passage_ids)}<button type="button" class="btn small" data-correct-shared data-study="${esc(st.id)}" data-link="${link}" data-index="${index}">Correct population or counts</button></div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
+      const shared=(st.shared_with || []).map((x,link)=>`<p>${esc(x.study_id)} · ${esc(x.shares)} · ${esc(x.status)}</p><p class="hint">${esc(x.basis || '')}</p><div class="source-actions">${sources(x.passage_ids)}${fixButton('study',st.id,`shared_with/${link}/shares`,`What ${st.id} shares with ${x.study_id}`,'Correct what the studies share')}</div>${correctedHtml(x.corrected_fields?.shares)}${(x.outcomes || []).map((o,index)=>`<p>${esc(o.outcome)}${populationName(o.analysis_population) ? `, ${esc(populationName(o.analysis_population))}` : ''}: ${count(o.shared)} shared · ${count(o.size)} in ${esc(st.id)} · ${count(o.other_size)} in ${esc(x.study_id)}</p>${o.basis ? `<p class="hint">${esc(o.basis)}</p>` : ''}${Object.keys(SHARED_FIELDS).map(k=>correctedHtml(o.corrected_fields?.[k])).join('')}<div class="source-actions">${sources(o.passage_ids)}${Object.entries(SHARED_FIELDS).filter(([k])=>k!=='analysis_population' || Object.hasOwn(o,k)).map(([k,l])=>fixButton('study',st.id,`shared_with/${link}/outcomes/${index}/${k}`,`${o.outcome} ${l.toLowerCase()} shared with ${x.study_id}`,`Correct ${l.toLowerCase()}`)).join(' ')}</div>`).join('')}`).join('') || '<span class="muted">None recorded</span>';
       const replaced=new Set((reading?.status_replaces || []).map(i=>JSON.stringify(i)));
       const flagged=issues.filter(i=>i.study_id===st.id && !replaced.has(JSON.stringify(i))), alerts=flagged.map(i=>`<p role="alert">${esc(studyIssueText(i))}</p>`).join('');
       const linked=(g.study_results || []).filter(x=>x.study_id===st.id), results=linked.map(x=>studyResultButton(x.id,'')).join(' ') || '<span class="muted">None recorded</span>';
@@ -6282,15 +6194,15 @@ ${measureSetupHtml(m)}</details>`;
     const binary=x?.outcome_kind==='binary', continuous=x?.outcome_kind==='continuous';
     const names=binary ? {value:'proportion',denominator:'total'} : continuous ? {value:'mean',denominator:'size'} : {value:'value',denominator:'denominator'};
     const kind=x && 'outcome_kind' in x ? `<dt>Outcome kind</dt><dd><p>${esc({binary:'Binary: events in each group',continuous:'Continuous: a measure on a scale'}[x.outcome_kind] || 'Not recorded')}</p>${correctedHtml(x.corrected_fields?.outcome_kind)}${fix('outcome_kind','Outcome kind')}</dd>` : '';
-    const groups=(x?.groups || []).map((gr,gi)=>`${'role' in gr ? `<dt>${esc(gr.group_id)} role</dt><dd><p>${esc(roles[gr.role] || gr.role || 'Not recorded')}</p>${correctedHtml(gr.corrected_fields?.role)}${fix(`groups/${gi}/role`,`${gr.group_id} role`)}</dd>` : ''}${'events' in gr && (gr.events || !continuous || gr.corrected_fields?.events) ? value(gr.events,`${gr.group_id} events`,gr.corrected_fields?.events,`groups/${gi}/events`) : ''}${value(gr.value,`${gr.group_id} ${names.value}`,gr.corrected_fields?.value,`groups/${gi}/value`)}${gr.standard_deviation || gr.corrected_fields?.standard_deviation ? value(gr.standard_deviation,`${gr.group_id} standard deviation`,gr.corrected_fields?.standard_deviation,`groups/${gi}/standard_deviation`) : ''}${value(gr.denominator,`${gr.group_id} ${names.denominator}`,gr.corrected_fields?.denominator,`groups/${gi}/denominator`)}`).join('');
+    const groups=(x?.groups || []).map((gr,gi)=>`${'role' in gr ? `<dt>${esc(gr.group_id)} role</dt><dd><p>${esc(roles[gr.role] || gr.role || 'Not recorded')}</p>${correctedHtml(gr.corrected_fields?.role)}${fix(`groups/${gi}/role`,`${gr.group_id} role`)}</dd>` : ''}${'events' in gr || gr.corrected_fields?.events ? value(gr.events,`${gr.group_id} events`,gr.corrected_fields?.events,`groups/${gi}/events`) : ''}${value(gr.value,`${gr.group_id} ${names.value}`,gr.corrected_fields?.value,`groups/${gi}/value`)}${'standard_deviation' in gr || gr.corrected_fields?.standard_deviation ? value(gr.standard_deviation,`${gr.group_id} standard deviation`,gr.corrected_fields?.standard_deviation,`groups/${gi}/standard_deviation`) : ''}${value(gr.denominator,`${gr.group_id} ${names.denominator}`,gr.corrected_fields?.denominator,`groups/${gi}/denominator`)}`).join('');
     const starts={randomization:'randomization',start_of_treatment:'the start of treatment',end_of_treatment:'the end of treatment',not_reported:'a start the study does not report'};
-    const timing=x?.timing ? `${value(x.timing.value,`Time point value${x.timing.unit ? ` (${x.timing.unit}s)` : ''}`,x.timing.corrected_fields?.value,'timing/value')}<dt>Counted from</dt><dd><p>${esc(x.timing.from==='other' ? (x.timing.from_other || 'another start, not named') : starts[x.timing.from] || x.timing.from)}</p>${['unit','from','from_other'].map(k=>correctedHtml(x.timing.corrected_fields?.[k])).join('')}${correctedHtml(x.timing.corrected)}${fix('timing/from','Time point start','Correct start')} ${fix('timing/unit','Time point unit','Correct unit')}${'from_other' in x.timing ? ' '+fix('timing/from_other','Named start','Correct named start') : ''} ${fix('timing','Time point','Correct the whole time point')}</dd>` : x?.corrected_fields?.timing ? `<dt>Typed time point</dt><dd><span class="muted">None recorded</span>${correctedHtml(x.corrected_fields.timing)}</dd>` : '';
+    const timing=x?.timing ? `${value(x.timing.value,`Time point value${x.timing.unit ? ` (${x.timing.unit}s)` : ''}`,x.timing.corrected_fields?.value,'timing/value')}<dt>Counted from</dt><dd><p>${esc(x.timing.from==='other' ? (x.timing.from_other || 'another start, not named') : starts[x.timing.from] || x.timing.from)}</p>${['unit','from','from_other'].map(k=>correctedHtml(x.timing.corrected_fields?.[k])).join('')}${correctedHtml(x.timing.corrected)}${fix('timing/from','Time point start','Correct start')} ${fix('timing/unit','Time point unit','Correct unit')}${'from_other' in x.timing ? ' '+fix('timing/from_other','Named start','Correct named start') : ''} ${fix('timing','Time point','Correct the whole time point')}</dd>` : x && ('timing' in x || x.corrected_fields?.timing) ? `<dt>Typed time point</dt><dd><span class="muted">None recorded</span>${correctedHtml(x.corrected_fields?.timing)}${fix('timing','Time point','Correct the whole time point')}</dd>` : '';
     const quantityNames={dose:'Dose',duration:'Duration',age:'Age',sample_size:'Sample size'};
     const quantities=(x?.quantities || []).map((q,n)=>{
       const label=[quantityNames[q.kind] || q.kind, q.statistic, q.subject ? `of ${q.subject}` : '', ''].filter(Boolean).join(' ')+(typeof q.analysis_population==='string' ? `, ${q.analysis_population.replaceAll('_',' ')}` : '');
       const unit=q.unit ? ` (${q.unit})` : '';
       const marks=['kind','subject','statistic','unit','analysis_population'].map(k=>correctedHtml(q.corrected_fields?.[k])).join('');
-      return `${q.value || q.corrected_fields?.value ? value(q.value,label+unit,q.corrected_fields?.value,`quantities/${n}/value`) : `${value(q.low,`${label} from${unit}`,q.corrected_fields?.low,`quantities/${n}/low`)}${value(q.high,`${label} to${unit}`,q.corrected_fields?.high,`quantities/${n}/high`)}`}${marks ? `<dt>${esc(label)} as recorded</dt><dd>${marks}</dd>` : ''}`;
+      return `${q.value || q.corrected_fields?.value || (!q.low && !q.high) ? value(q.value,label+unit,q.corrected_fields?.value,`quantities/${n}/value`) : `${value(q.low,`${label} from${unit}`,q.corrected_fields?.low,`quantities/${n}/low`)}${value(q.high,`${label} to${unit}`,q.corrected_fields?.high,`quantities/${n}/high`)}`}${marks ? `<dt>${esc(label)} as recorded</dt><dd>${marks}</dd>` : ''}`;
     }).join('')+(x ? `<dt>Quantities</dt><dd>${(x.quantities || []).length ? '' : '<span class="muted">None recorded</span>'}${correctedHtml(x.corrected_fields?.quantities)}${fix('quantities','Quantities','Correct the list of quantities')}</dd>` : '');
     const kinds={confidence_interval:'Confidence interval',standard_deviation:'Standard deviation',standard_error:'Standard error',interquartile_range:'Interquartile range',range:'Range',not_reported:'Kind not reported',other:'Other, as reported'};
     const parts={confidence_interval:[['level','Level (%)'],['low','Lower bound'],['high','Upper bound']],interquartile_range:[['low','Lower quartile'],['high','Upper quartile']],range:[['low','Minimum'],['high','Maximum']],standard_deviation:[['number','Value']],standard_error:[['number','Value']],not_reported:[['number','Value (±)']],other:[['text','As reported']]};
@@ -6303,7 +6215,7 @@ ${measureSetupHtml(m)}</details>`;
     const agreement=x?.protocol_agreement || {}, label=k=>k.replace('_',' ');
     const planned=k=>definition?.[k]==null ? '' : `<dt>Protocol ${esc(label(k))}</dt><dd><p>${esc(definition[k])}</p><p class="hint">${{same:'The model judged the study\'s '+esc(label(k))+' to match',differs:'The model judged the study\'s '+esc(label(k))+' to differ',not_reported:'The model found no '+esc(label(k))+' reported'}[agreement[k]] || 'No comparison recorded'}${agreement[k]==='differs' && agreement.explanation ? `: ${esc(agreement.explanation)}` : ''}</p></dd>`;
     const copies=(r.document_versions || []).length ? `<p class="hint">Reports cited by this result: ${r.document_versions.map(v=>`${esc(v.reference_id)} <code>${esc(String(v.text_sha256 || 'unrecorded').slice(0,12))}</code>`).join(' · ')}</p>` : '';
-    return `<h3>Outcome result</h3>${r.study_id ? `<p class="hint">Study ${esc(r.study_id)}</p>` : ''}${copies}${alerts}<dl class="study-fields">${outcome}${availability}${x?.qualitative || x?.corrected_fields?.qualitative ? value(x.qualitative,'Result in words',x.corrected_fields?.qualitative,'qualitative') : ''}${x ? `${value(x.time_point,'Time point',x.corrected_fields?.time_point,'time_point')}${timing}${planned('time_point')}${value(x.effect_measure,'Effect measure',x.corrected_fields?.effect_measure,'effect_measure')}${planned('effect_measure')}${kind}${groups}${quantities}${value(x.estimate,'Effect estimate',x.corrected_fields?.estimate,'estimate')}${precision}${basis}${favours}` : ''}</dl>`;
+    return `<h3>Outcome result</h3>${r.study_id ? `<p class="hint">Study ${esc(r.study_id)}</p>` : ''}${copies}${alerts}<dl class="study-fields">${outcome}${availability}${x && ('qualitative' in x || x.corrected_fields?.qualitative) ? value(x.qualitative,'Result in words',x.corrected_fields?.qualitative,'qualitative') : ''}${x ? `${value(x.time_point,'Time point',x.corrected_fields?.time_point,'time_point')}${timing}${planned('time_point')}${value(x.effect_measure,'Effect measure',x.corrected_fields?.effect_measure,'effect_measure')}${planned('effect_measure')}${kind}${groups}${quantities}${value(x.estimate,'Effect estimate',x.corrected_fields?.estimate,'estimate')}${precision}${basis}${favours}` : ''}</dl>`;
   }
   function calculationHtml(g,r,f,label) {
     if(f?.origin!=='calculated') return '';
@@ -6963,7 +6875,6 @@ ${measureSetupHtml(m)}</details>`;
         openReviewDialog = setUpReviewDialog();
         setUpDiscussion();
         setUpAssessmentProposals();
-        setUpSharedCorrections();
         setUpValueCorrections();
         setUpMeasurement();
         setUpInvestigations();
