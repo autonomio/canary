@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.33.0 on 16th of December, 2026
+
+- Match a claim's time point counted from a named start to a result's when one name ends with the other as whole words, as "discharge" and "emergency-department discharge", in the envelope's time-point check and in worth, the rule of Resolvent #110; "hospital discharge" still does not match "emergency-department discharge".
+- Read a year after the first author's surname of one of the run's references as a publication year when the reference's year is within 1 of it, as "Freedman (2019)" with a 2018 reference, and drop it from the anchored rows and the Values coverage alike.
+- Add `cites` to a dropped publication year found by a reference, with the surname and the reference's year.
+- Show the numbers the measurement drops in the dashboard, each with its reason, its words, its Values verdict and the reference a year cites.
+
 ## v0.32.0 on 15th of December, 2026
 
 - Send contribution editions under Resolvent contribution protocol 1.5, pinned to Resolvent `a01f077` (core 1.21.0). Edition 1 of a newly sealed run is 1.5, edition 1 of a run sealed under 1.4 stays 1.4 byte for byte, and a later edition of a 1.4 run is sent under 1.5 so a rebuilt envelope may carry a stated estimate; a rebuild that changes only the protocol makes no edition.
