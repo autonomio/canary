@@ -243,7 +243,7 @@ def test_the_dashboard_marks_corrected_values_claims_and_counts(tmp_path):
              'study_results': [{'id': 'SR1', 'study_id': 'S1', 'outcome': None, 'fields': {},
                                 'outcome_result': {'estimate': {'value': '4.3', 'paragraph_ids': ['R1-p1'], 'corrected': mark}}}]}
     run_dashboard(tmp_path, graph, r'''
-const strip=h=>h.replace(/ ?<button type="button" class="btn small" data-correct-value="[^"]*" data-correct-label="[^"]*">[^<]*<\/button>/g,'');
+const strip=h=>h.replace(/ ?<button\b[^>]*\bdata-correct-value=[^>]*>[^<]*<\/button>/g,'');
 const html=strip(outcomeResultHtml(graph,graph.study_results[0]));
 assert.match(outcomeResultHtml(graph,graph.study_results[0]),/data-correct-value="value:result:SR1\/outcome_result\/estimate"/);
 assert.match(html,/<dt>Effect estimate<\/dt><dd><p>4\.3[\s\S]*?<p class="hint"><span class="badge">Corrected<\/span> was 4\.2 · Table 2 gives 4\.3\. · decided by Reviewer<\/p><\/dd>/);
@@ -779,7 +779,8 @@ def test_every_value_the_dashboard_form_writes_has_the_shape_its_field_takes(tmp
 const {schemas,out}=graph, written={};
 const calculation={inputs:[{name:'a',value:'1',unit:'N',passage_ids:['W1-p0001']}],formula:'a',assumptions:[]};
 const answers={count:'12',choice:null,words:'NCT00000001',state:'unclear',basis:'Not legible.',precision_kind:null,
-  precision_level:'95',precision_low:'1.2',precision_high:'3.4',precision_number:'',precision_text:'',text:'4.3',
+  precision_level:'95',precision_low:'Not given in the report.',precision_low_as:'measured_not_reported',precision_high:'3.4',
+  precision_high_passages:'W1-p0009',precision_high_origin:'calculated',precision_high_calculation:JSON.stringify(calculation),precision_number:'',precision_text:'',text:'4.3',
   origin:'calculated',calculation:JSON.stringify(calculation),json:'null',reason:'r',author:'A',role:'author',other_passages:''};
 for (const [name,schema] of Object.entries(schemas)) {
   const form={subject_id:'value:study:S1/x',schema,current:null,claims:[],summary:[],passages:[]};
@@ -801,6 +802,73 @@ require('node:fs').writeFileSync(out,JSON.stringify(written));
             jsonschema.validate(value, schemas[name])
     assert written['estimate/cited']['origin'] == 'calculated' and written['estimate/cited']['calculation']['formula'] == 'a'
     assert written['registry_name/words'] == 'NCT00000001' and written['count/count'] == 12
+    assert written['precision/precision']['level'] == {'text': '95', 'passage_ids': ['W1-p0001'], 'origin': 'reported',
+                                                       'calculation': None}
+    assert written['precision/precision']['low'] == {'state': 'measured_not_reported', 'basis': 'Not given in the report.',
+                                                     'passage_ids': ['W1-p0001']}
+    assert written['precision/precision']['high'] == {'text': '3.4', 'passage_ids': ['W1-p0009'], 'origin': 'calculated',
+                                                      'calculation': written['estimate/cited']['calculation']}
+    assert written['precision/precision']['number'] is None
     for broken in ({'state': 'gone', 'basis': 'x', 'passage_ids': []}, -1, {'kind': 'range'}):
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(broken, schemas['count'] if broken == -1 else schemas['precision'])
+
+
+
+def test_the_dashboard_form_keeps_entries_when_a_newer_edition_rebuilds_it_and_shows_a_part_s_state(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r"""
+const el=(name,type,value,checked=false,disabled=false)=>({name,type,value,checked,disabled});
+const old={elements:[el('mode','radio','count',true),el('count','number','175'),el('claim:C1','radio','unchanged',true),
+  el('claim:C1','radio','revised'),el('claim:C1_text','textarea','Old text.',false,true),el('passage','checkbox','W1-p1',true),
+  el('reason','textarea','Flow chart.')]};
+const entries=valueEntries(old);
+assert.deepEqual(entries.map(e=>e.name),['mode','count','claim:C1','claim:C1','passage','reason']);
+const fresh={elements:[el('mode','radio','count'),el('mode','radio','none'),el('count','number',''),el('claim:C1','radio','unchanged'),
+  el('claim:C1','radio','revised'),el('claim:C1_text','textarea','New text.',false,true),el('claim:C2','radio','unchanged'),
+  el('passage','checkbox','W1-p1'),el('reason','textarea','')]};
+refillValueForm(fresh,entries);
+const by=(n,v)=>fresh.elements.find(e=>e.name===n && (v===undefined || e.value===v));
+assert.equal(by('mode','count').checked,true); assert.equal(by('count').value,'175'); assert.equal(by('claim:C1','unchanged').checked,true);
+assert.equal(by('claim:C1_text').value,'New text.'); assert.equal(by('claim:C2').checked,false);
+assert.equal(by('passage').checked,true); assert.equal(by('reason').value,'Flow chart.');
+const base={edition:3,current:176,claims:[{claim_id:'C1',text:'x'}],summary:[],paired:null};
+assert.equal(sameValueForm(base,{...base}),true);
+assert.equal(sameValueForm(base,{...base,edition:4}),false);
+assert.equal(sameValueForm(base,{...base,claims:[...base.claims,{claim_id:'C2',text:'y'}]}),false);
+const schema={anyOf:[{type:'object',properties:{kind:{enum:['confidence_interval']},level:{}}}]};
+const html=valueFormHtml({subject_id:'value:result:SR1/outcome_result/precision',schema,edition:2,claims:[],summary:[],passages:[],
+  current:{kind:'confidence_interval',level:{state:'measured_not_reported',basis:'Not stated.',passage_ids:['W1-p2']},low:{text:'1.2',passage_ids:['W1-p3']}}},'Precision');
+assert.match(html,/name="precision_level_as"><option value="value">A value<\/option><option value="none">Not recorded<\/option><option value="not_measured">Not measured<\/option><option value="measured_not_reported" selected>/);
+assert.match(html,/name="precision_level" value="Not stated\."/);
+assert.match(html,/name="precision_level_passages" value="W1-p2"/);
+assert.match(html,/name="precision_low_as"><option value="value" selected>/);
+const calc=valueFormHtml({subject_id:'value:result:SR1/outcome_result/precision',schema,edition:2,claims:[],summary:[],passages:[],
+  current:{kind:'confidence_interval',low:{text:'1.2',passage_ids:[],origin:'calculated',calculation:{inputs:[],formula:'a-b',assumptions:[]}}}},'Precision');
+assert.match(calc,/name="precision_low_origin"><option value="reported">Reported<\/option><option value="calculated" selected>/);
+assert.match(calc,/name="precision_low_calculation" rows="3">\{\n  &quot;inputs&quot;: \[\],\n  &quot;formula&quot;: &quot;a-b&quot;/);
+assert.match(html,/name="precision_high_as"><option value="value">A value<\/option><option value="none" selected>/);
+""")
+
+
+def test_the_correction_form_skips_malformed_entries_and_keeps_only_what_it_reads():
+    from canary import contribution_editions, value_corrections
+    payload = {'studies': [7, {'id': 'S1', 'subject_count': 40, 'reports': 'R1', 'shared_with': [],
+                                 'characteristics': {}, 'groups': [], 'planned_variables': [], 'registrations': []}],
+               'study_results': [None, {'id': 'SR1', 'study_id': 'S1', 'reference_ids': 'R1'}],
+               'claims': ['broken', {'text': 'no id', 'study_result_ids': ['SR1']},
+                          {'id': 'C1', 'text': 'Forty took part.', 'study_result_ids': ['SR1']},
+                          {'id': 'C2', 'study_result_ids': 'SR1'}],
+               'executive_summary': ['broken', {'text': 'Forty.', 'claim_ids': ['C1']}]}
+    form = value_corrections.field_form(payload, 'value:study:S1/subject_count', {'W1-p1': {'reference_id': 'R1', 'text': 'x'}})
+    assert form['claims'] == [{'claim_id': 'C1', 'text': 'Forty took part.'}]
+    assert form['summary'] == [{'index': 2, 'text': 'Forty.'}]
+    assert form['passages'] == [] and form['current'] == 40 and form['kind'] == 'count'
+    assert set(contribution_editions.FORM_FIELDS) == {'studies', 'study_results', 'claims', 'executive_summary'}
+    shared = {'studies': [7, {'id': 'S1', 'shared_with': [{'study_id': 'S2', 'shares': 'participants'}], 'reports': []},
+                          {'id': 'S2', 'shared_with': ['bad', None, {'study_id': 'S1', 'shares': 'participants'}]}],
+              'study_results': [], 'claims': []}
+    assert value_corrections.field_form(shared, 'value:study:S1/shared_with/0/shares', {})['paired'] == \
+        {'id': 'S2', 'field': 'shared_with/2/shares'}
+    shared['studies'][2]['shared_with'] = 'garbage'
+    assert value_corrections.field_form(shared, 'value:study:S1/shared_with/0/shares', {})['paired'] is None

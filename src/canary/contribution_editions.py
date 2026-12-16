@@ -634,6 +634,7 @@ def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
     return items
 
 
+FORM_FIELDS = ('studies', 'study_results', 'claims', 'executive_summary')
 _FORMS: dict[str, tuple[str, Record, dict[str, Record]]] = {}
 _FORMS_LOCK = threading.Lock()
 
@@ -649,7 +650,10 @@ def correction_form(workspace: Path, subject: str, *, store: Path | None = None)
         held = _FORMS.get(place)
     if held is None or held[0] != digest:
         _, research = _research(_expanded(latest['body']))
-        held = (digest, research, value_corrections.held_passages(research, workspace))
+        passages = {pid: {'reference_id': found.get('reference_id'), 'text': str(found.get('text') or '')[:400]}
+                    for pid, found in value_corrections.held_passages(research, workspace).items()}
+        held = (digest, {name: research[name] for name in FORM_FIELDS if name in research}, passages)
+        del research
         with _FORMS_LOCK:
             _FORMS[place] = held
             while len(_FORMS) > 4:

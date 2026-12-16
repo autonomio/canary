@@ -707,7 +707,7 @@ def test_the_dashboard_shows_a_typed_precision_part_by_part(tmp_path):
     graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
              'study_results': [dict(r, fields={}, **study_table.export_result(r)) for r in (typed, older)]}
     run_dashboard(tmp_path, graph, r'''
-const strip=h=>h.replace(/ ?<button type="button" class="btn small" data-correct-value="[^"]*" data-correct-label="[^"]*">[^<]*<\/button>/g,'');
+const strip=h=>h.replace(/ ?<button\b[^>]*\bdata-correct-value=[^>]*>[^<]*<\/button>/g,'');
 const shown=outcomeResultHtml(graph,graph.study_results[0]), html=strip(shown);
 assert.match(shown,/data-correct-value="value:result:SR1\/outcome_result\/precision\/kind"[^>]*>Correct kind</);
 assert.match(shown,/data-correct-value="value:result:SR1\/outcome_result\/precision\/low"/);
@@ -737,7 +737,7 @@ def test_the_dashboard_shows_a_range_s_minimum_and_maximum(tmp_path):
     graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
              'study_results': [dict(record, fields={}, **study_table.export_result(record))]}
     run_dashboard(tmp_path, graph, r'''
-const strip=h=>h.replace(/ ?<button type="button" class="btn small" data-correct-value="[^"]*" data-correct-label="[^"]*">[^<]*<\/button>/g,'');
+const strip=h=>h.replace(/ ?<button\b[^>]*\bdata-correct-value=[^>]*>[^<]*<\/button>/g,'');
 const html=strip(outcomeResultHtml(graph,graph.study_results[0]));
 assert.match(html,/<dt>Precision<\/dt><dd><p>Range<\/p><\/dd><dt>Precision minimum<\/dt><dd><p>1/);
 assert.match(html,/<dt>Precision maximum<\/dt><dd><p>9/);
@@ -825,7 +825,7 @@ def test_the_dashboard_shows_a_field_s_state_with_its_basis(tmp_path):
              'studies': study_table.export([record]),
              'study_results': [dict(stated, fields={}, **study_table.export_result(stated))]}
     run_dashboard(tmp_path, graph, r'''
-const strip=h=>h.replace(/ ?<button type="button" class="btn small" data-correct-value="[^"]*" data-correct-label="[^"]*">[^<]*<\/button>/g,'');
+const strip=h=>h.replace(/ ?<button\b[^>]*\bdata-correct-value=[^>]*>[^<]*<\/button>/g,'');
 const table=strip(studyTableHtml(graph));
 assert.match(studyTableHtml(graph),/data-correct-value="value:study:[^"]*\/characteristics\/funding"/);
 assert.match(table,/<dt>Funding<\/dt><dd><p class="muted">Measured but not reported<\/p><p class="hint">The report says so\.<\/p><div class="source-actions">/);
