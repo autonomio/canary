@@ -253,7 +253,7 @@ def test_the_dashboard_shows_the_result_and_a_scoring_form_for_each_sampled_numb
     cited = 'Freedman (2019) found fewer admissions.'
     found['dropped'] = measurement.join({'claims': [{'claim_id': 'C9', 'statement': cited, 'envelope': {}, 'origins': {}}]},
                                         workspace, None, None, view)['dropped']
-    assert found['dropped'][0]['cites'] == {'surname': 'Freedman', 'year': 2018}
+    assert found['dropped'][0]['cites'] == {'surname': 'Freedman', 'years': [2018]}
     run_dashboard(tmp_path, {}, 'S.selected="k"; S.measurement.k=' + json.dumps(found) + r''';
 const html=measurementHtml();
 assert.match(html,/1 numbers that name something, not measured<\/summary>.*leave both sides of the coverage check/s);
@@ -615,4 +615,16 @@ def test_a_year_one_off_its_references_year_after_the_first_authors_surname_is_a
         joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': {}, 'origins': {}}]},
                                   tmp_path, None, None, view)
         assert joined['dropped'] == [] and len(joined['rows']) == 1, statement
+
+
+def test_a_dropped_year_names_every_reference_it_can_cite_including_after_et_al(tmp_path):
+    from canary.measurement import cited_reference
+    works = frozenset({('freedman', 2018)})
+    for before in ('Freedman (', 'Freedman et al. (', "Freedman et al.'s (", 'Freedman ', 'Freedman et al. '):
+        assert cited_reference(before, '2019', works) == {'surname': 'Freedman', 'years': [2018]}, before
+    assert cited_reference('Freedman et al. (', '2018', works) == {'surname': 'Freedman', 'years': [2018]}
+    assert cited_reference('Freedman (', '2020', works) is None and cited_reference('Smith et al. (', '2019', works) is None
+    both = frozenset({('freedman', 2017), ('freedman', 2019)})
+    assert cited_reference('Freedman (', '2018', both) == {'surname': 'Freedman', 'years': [2017, 2019]}
+    assert cited_reference('Freedman (', '2019', both) == {'surname': 'Freedman', 'years': [2019]}
 

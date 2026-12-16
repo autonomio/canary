@@ -230,20 +230,22 @@ def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, in
 
 
 def cited_reference(before: str, written: str, works: frozenset[tuple[str, int]]) -> Record | None:
-    """The run's reference a year is cited by: the first author's surname written directly before the year and that
-    reference's year, the same as the year or within 1 of it; None when no reference is."""
-    name = NAME_BEFORE.search(before)
+    """The run's reference a year is cited by: the first author's surname written directly before the year, or before
+    "et al.", and that reference's year, the same as the year or within 1 of it; None when no reference is. When the
+    year itself is not a reference's, every year within 1 that is one is listed under `years`."""
+    name = NAME_BEFORE.search(ETAL_BEFORE.sub('', before))
     if name is None or name.group(1).casefold() in MONTHS:
         return None
     folded = _folded(name.group(1))
-    for year in (int(written), int(written) - 1, int(written) + 1):
-        if (folded, year) in works:
-            return {'surname': name.group(1), 'year': year}
-    return None
+    if (folded, int(written)) in works:
+        return {'surname': name.group(1), 'years': [int(written)]}
+    years = [year for year in (int(written) - 1, int(written) + 1) if (folded, year) in works]
+    return {'surname': name.group(1), 'years': years} if years else None
 
 
 MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',
           'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec')
+ETAL_BEFORE = re.compile(r"\s+et al\.(?:['\u2019]s)?(?=\s*[(\[]?\s*$)")
 NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*?)(?:['\u2019]s)?(?:\s+|\s*[(\[]\s*)$")
 
 
