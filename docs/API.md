@@ -452,7 +452,7 @@ byte for byte; Resolvent admits a 1.4 edition of such a run only after
 [autonomio/resolvent#100](https://github.com/autonomio/resolvent/issues/100).
 
 Each later edition of a 1.4 or 1.5 run is sent under 1.5, pinned to Resolvent `b763776`, so a rebuilt envelope may
-carry an estimate; the editions of one run may move from 1.4 to 1.5. It names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
+carry an estimate; the editions of one run may move from 1.4 to 1.5. Edition 1 keeps the receiver revision it was sealed under, recorded in `claim-envelopes.json` as `destination_contract_revision`, so its bytes and digest stay the same when Canary moves its pin; a set sealed before the field names `a01f077` for 1.5 and `2a43775` for 1.4. It names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
 SHA-256 of that edition's JSON with sorted keys, no whitespace and UTF-8. `method_metadata.contribution_edition`
 keeps naming it by the SHA-256 of its bytes in `previous_sha256`. A correction edition rebuilds the envelopes from
 the corrected edition and the decisions recorded through it, and stores the set with the edition. An explicit rebuild

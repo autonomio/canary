@@ -6,6 +6,7 @@
 - Read a year after the first author's surname of one of the run's references as a publication year when the reference's year is within 1 of it, as "Freedman (2019)" with a 2018 reference, and drop it from the anchored rows and the Values coverage alike.
 - Add `cites` to a dropped publication year whose first author's surname comes before it, alone or before "et al.": the surname and `years`, the reference's year, or every reference year within 1 when the year written is none.
 - Pin contribution editions to Resolvent `b763776` (core 1.22.0), which applies the same named-start rule.
+- Keep edition 1 sent to the receiver revision it was sealed under, so moving the pin leaves its bytes and the digest its corrections name unchanged.
 - Show the numbers the measurement drops in the dashboard, each with its reason, its words, its Values verdict and the reference a year cites.
 
 ## v0.32.0 on 15th of December, 2026
