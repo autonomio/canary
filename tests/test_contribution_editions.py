@@ -693,6 +693,7 @@ def test_the_api_mcp_and_cli_say_what_correcting_a_field_needs_from_the_latest_e
     later = client.get(route, params={'subject': subject}).json()
     assert later['edition'] == 2 and later['current']['text'] == 'Corrected value'
     digest, cached, excerpts = contribution_editions._FORMS[str(workspace.resolve())]
+    assert digest == hashlib.sha256(client.get(f'/api/runs/{key}/contribution-editions/2').content).hexdigest()
     assert set(cached) <= {'studies', 'study_results', 'claims', 'executive_summary'} and 'references' not in cached
     assert excerpts and all(set(found) == {'reference_id', 'text'} and len(found['text']) <= 400 for found in excerpts.values())
     assert later['claims'] == [{'claim_id': 'C1', 'text': 'Revised claim.'}]
@@ -873,7 +874,7 @@ assert.match(html,/name="precision_high_as"><option value="value">A value<\/opti
 
 
 def test_the_correction_form_skips_malformed_entries_and_keeps_only_what_it_reads():
-    from canary import contribution_editions, value_corrections
+    from canary import value_corrections
     payload = {'studies': [7, {'id': 'S1', 'subject_count': 40, 'reports': 'R1', 'shared_with': [],
                                  'characteristics': {}, 'groups': [], 'planned_variables': [], 'registrations': []}],
                'study_results': [None, {'id': 'SR1', 'study_id': 'S1', 'reference_ids': 'R1'}],
