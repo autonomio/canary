@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import threading
 from typing import Any, Callable, Iterator
 
 from . import contribution_privacy, sealed_envelopes, value_corrections
@@ -634,6 +635,7 @@ def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
 
 
 _FORMS: dict[str, tuple[str, Record, dict[str, Record]]] = {}
+_FORMS_LOCK = threading.Lock()
 
 
 def correction_form(workspace: Path, subject: str, *, store: Path | None = None) -> Record:
@@ -643,12 +645,15 @@ def correction_form(workspace: Path, subject: str, *, store: Path | None = None)
     rows = review_history.contribution_rows(workspace, store=store)
     latest = rows[-1] if rows else {'number': 1, 'body': sealed_bytes(Path(workspace))}
     place, digest = str(Path(workspace).resolve()), _sha(latest['body'])
-    held = _FORMS.get(place)
+    with _FORMS_LOCK:
+        held = _FORMS.get(place)
     if held is None or held[0] != digest:
         _, research = _research(_expanded(latest['body']))
-        held = _FORMS[place] = (digest, research, value_corrections.held_passages(research, workspace))
-        while len(_FORMS) > 4:
-            _FORMS.pop(next(iter(_FORMS)))
+        held = (digest, research, value_corrections.held_passages(research, workspace))
+        with _FORMS_LOCK:
+            _FORMS[place] = held
+            while len(_FORMS) > 4:
+                _FORMS.pop(next(iter(_FORMS)))
     return dict(value_corrections.field_form(held[1], subject, held[2]), edition=latest['number'])
 
 
