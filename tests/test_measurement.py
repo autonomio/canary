@@ -587,6 +587,25 @@ def test_a_year_in_its_own_brackets_after_a_citation_is_a_publication_year():
                       'Marchetti et al. (2016a) found', 'Marchetti (2016, 2018) found', 'Smith et al. (2016b; 2019) found'):
         years = [n for n in numbers(statement) if len(n['text']) == 4]
         assert [name_number(statement, n['start'], n['end'], works) for n in years] == ['publication year'] * len(years)
-    for statement in ('Marchetti (2015) found', 'Smith (2019 data) rose', 'In (2019) rose', 'Among (1999) adults',
+    for statement in ('Marchetti (2014) found', 'Smith (2019 data) rose', 'In (2019) rose', 'Among (1999) adults',
                       'Marchetti et al. (2016 children) rose', 'Marchetti (2016, 40 children) rose'):
         assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement
+
+
+def test_a_year_one_off_its_references_year_after_the_first_authors_surname_is_a_citation_year_on_both_sides(tmp_path):
+    view = {'answer': {'references': [{'paper': {'authors': ['Stephen B. Freedman'], 'year': 2018}}]}}
+    for statement in ('Freedman (2019) found fewer admissions.', 'Freedman 2017 found fewer admissions.',
+                      'Freedman et al. (2019) found fewer admissions.', "Freedman's 2019 trial found fewer admissions.",
+                      "Freedman et al.'s (2019) trial found fewer admissions."):
+        joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': {}, 'origins': {}}]},
+                                  tmp_path, {'claim_ids': 'canary', 'verdicts': [
+                                      {'claim_id': 'C1', 'number': statement.split('20')[1][:2].join(('20', '')),
+                                       'occurrence': 1, 'verdict': 'fail'}]}, None, view)
+        assert [d['reason'] for d in joined['dropped']] == ['publication year'] and joined['rows'] == [], statement
+        assert joined['unmatched_verdicts'] == [] and joined['dropped'][0]['values'] == 'fail', statement
+    for statement in ('Freedman 2020 found fewer admissions.', 'Freedman (2016) found fewer admissions.',
+                      'Friedman 2019 found fewer admissions.'):
+        joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': {}, 'origins': {}}]},
+                                  tmp_path, None, None, view)
+        assert joined['dropped'] == [] and len(joined['rows']) == 1, statement
+

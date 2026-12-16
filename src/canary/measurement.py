@@ -218,7 +218,8 @@ def cited_works(view: Record | None) -> frozenset[tuple[str, int]]:
 
 def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, int]]) -> bool:
     """Whether the year `written` is cited: after "et al.", with a possessive, inside brackets that close after it, or
-    after a word the first author of one of the run's references published that year is cited by. Each of these may
+    after a word the first author of one of the run's references is cited by, when that reference's year is within 1 of
+    it, as online and print years often differ. Each of these may
     put the year in its own brackets, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it,
     as in (2016a), or followed by more years, as in (2016, 2018)."""
     if OPENED.search(before) and not CLOSED.match(after):
@@ -227,7 +228,7 @@ def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, in
         return True
     name = NAME_BEFORE.search(before)
     return name is not None and name.group(1).casefold() not in MONTHS \
-        and (_folded(name.group(1)), int(written)) in works
+        and any((_folded(name.group(1)), int(written) + off) in works for off in (-1, 0, 1))
 
 
 MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',
@@ -239,7 +240,8 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
     from 1900 to 2099 after "et al.", alone in brackets or not, after a capitalised name with a possessive, as in "Wang 2024's trial", after
     a capitalised name inside brackets that close after the year, as in "(Wang 2024)", or after a word the first
-    author of one of the run's references published that year is cited by (see `surnames`), as in "Shafaghi 2016 in
+    author of one of the run's references is cited by (see `surnames`), the reference's year within 1 of the year, as in
+    "Shafaghi 2016 in
     Iranian patients"; never
     one followed by a unit or %; a number after an
     element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
