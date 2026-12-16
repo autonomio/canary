@@ -5,6 +5,7 @@
 - Match a claim's time point counted from a named start to a result's when one name ends with the other as whole words, as "discharge" and "emergency-department discharge", in the envelope's time-point check and in worth, the rule of Resolvent #110; "hospital discharge" still does not match "emergency-department discharge".
 - Read a year after the first author's surname of one of the run's references as a publication year when the reference's year is within 1 of it, as "Freedman (2019)" with a 2018 reference, and drop it from the anchored rows and the Values coverage alike.
 - Add `cites` to a dropped publication year found by a reference, with the surname and the reference's year.
+- Pin contribution editions to Resolvent `b763776` (core 1.22.0), which applies the same named-start rule.
 - Show the numbers the measurement drops in the dashboard, each with its reason, its words, its Values verdict and the reference a year cites.
 
 ## v0.32.0 on 15th of December, 2026

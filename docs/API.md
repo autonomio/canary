@@ -289,11 +289,12 @@ The original IDs remain in the stored envelopes. A run sealed before the switch 
 under protocol 1.0; a run sealed after it sends the mapped envelopes in its edition bytes, as
 [Envelopes in the edition](#envelopes-in-the-edition) describes.
 
-Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/a01f077/scripts/worth.py).
-The copy in `study_worth.py` comes from the pinned receiver, `a01f077` (#109, core 1.21.0): two time points match when
-their values and units are equal and their starts are equal or either start is unstated, so a claim's own time point
-matches the shared counts the study results record. The 1.5 definitions in `resolvent_envelope_1_5.json` come from
-the same revision's [schema](https://github.com/autonomio/resolvent/blob/a01f077/docs/schemas/submission.schema.json),
+Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/b763776/scripts/worth.py).
+The copy in `study_worth.py` comes from the pinned receiver, `b763776` (#111, core 1.22.0): two time points match when
+their values and units are equal and their starts are the same or either start is unstated, so a claim's own time point
+matches the shared counts the study results record. Two named starts are the same when their names are equal ignoring
+case or one ends with the other as whole words, as "discharge" and "emergency-department discharge". The 1.5 definitions in `resolvent_envelope_1_5.json` come from
+the same revision's [schema](https://github.com/autonomio/resolvent/blob/b763776/docs/schemas/submission.schema.json),
 unchanged since `caf1f0b` (#107).
 Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
@@ -450,7 +451,7 @@ study records they name mapped onto the contribution's own IDs. A run sealed bef
 byte for byte; Resolvent admits a 1.4 edition of such a run only after
 [autonomio/resolvent#100](https://github.com/autonomio/resolvent/issues/100).
 
-Each later edition of a 1.4 or 1.5 run is sent under 1.5, pinned to Resolvent `a01f077`, so a rebuilt envelope may
+Each later edition of a 1.4 or 1.5 run is sent under 1.5, pinned to Resolvent `b763776`, so a rebuilt envelope may
 carry an estimate; the editions of one run may move from 1.4 to 1.5. It names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
 SHA-256 of that edition's JSON with sorted keys, no whitespace and UTF-8. `method_metadata.contribution_edition`
 keeps naming it by the SHA-256 of its bytes in `previous_sha256`. A correction edition rebuilds the envelopes from
