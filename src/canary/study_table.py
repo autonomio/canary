@@ -8,6 +8,7 @@ from typing import TypedDict
 SUBJECTS = ('participants', 'specimens', 'experiments', 'datasets', 'other')
 MATCHES = ('confirmed', 'uncertain', 'disputed')
 REPORT_KINDS = ('registration', 'protocol', 'interim', 'primary', 'follow_up', 'secondary_analysis', 'other')
+SECONDARY_KINDS = ('secondary_analysis', 'other')
 CHARACTERISTICS = ('design', 'setting', 'population', 'sample_size', 'follow_up', 'funding')
 PRECISION_KINDS = ('confidence_interval', 'standard_deviation', 'standard_error', 'interquartile_range', 'range',
                    'not_reported', 'other')
@@ -79,6 +80,7 @@ def issues(studies, *, references, passages, reviews, plan):
     found = [{'kind': 'duplicate_study_id', 'study_id': key} for key, count in counts.items() if count > 1]
     planned = [v for v in plan.get('other_variables', []) if isinstance(v, str)] if isinstance(plan, dict) else []
     members = {}
+    report_kinds = {}
     outcome_labels = {}
 
     def shared_name(entry: dict) -> str:
@@ -95,6 +97,8 @@ def issues(studies, *, references, passages, reviews, plan):
         for report in _rows(study.get('reports')):
             found.extend(_cited(identifier, 'report ' + str(report.get('reference_id')), report.get('passage_ids', []),
                                 passages, [report.get('reference_id')]))
+            kind = report.get('kind')
+            report_kinds.setdefault((report.get('reference_id'), identifier), set()).add(kind if isinstance(kind, str) else None)
         for entry in _rows(study.get('registrations')):
             place = {'study_id': identifier, 'registry': entry.get('registry'), 'number': entry.get('number')}
             found.extend(_cited(identifier, 'registration ' + str(entry.get('number')), entry.get('passage_ids', []),
@@ -176,18 +180,21 @@ def issues(studies, *, references, passages, reviews, plan):
     found.extend({'kind': 'registration_in_two_studies', 'registry': registry, 'number': number,
                   'study_ids': list(dict.fromkeys(owners))}
                  for (registry, _, number), owners in registered.items() if len(set(owners)) > 1)
-    found.extend(_membership_issues(reviews, members))
+    only_secondary = {key for key, kinds in report_kinds.items() if kinds <= set(SECONDARY_KINDS)}
+    found.extend(_membership_issues(reviews, members, only_secondary))
     return found
 
 
-def _membership_issues(reviews, members):
+def _membership_issues(reviews, members, only_secondary=frozenset()):
+    """A review's own report must sit in the studies its review names. A study that records the review only as a secondary
+    description of its trial, as `other` or `secondary_analysis`, may add to them."""
     for review in reviews:
         reference = review.get('work_id')
         declared = {s for s in review.get('related_study_ids', []) if isinstance(s, str)}
         recorded = {s for s in members.get(reference, set()) if isinstance(s, str)}
         if not recorded:
             yield {'kind': 'report_without_study', 'reference_id': reference, 'review_study_ids': sorted(declared)}
-        elif declared != recorded:
+        elif declared - recorded or {s for s in recorded - declared if (reference, s) not in only_secondary}:
             yield {'kind': 'study_membership_mismatch', 'reference_id': reference,
                    'review_study_ids': sorted(declared), 'study_ids': sorted(recorded)}
 

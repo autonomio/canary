@@ -5025,9 +5025,9 @@
     const change=c=>`<li class="edition-change"><p class="edition-change-title">${c.study_result_id!=null ? esc(c.study_result_id) : c.synthesis_id!=null ? `Synthesis ${esc(c.synthesis_id)}` : `Study ${esc(c.study_id)}`} · ${c.added ? 'added' : c.removed ? 'removed' : esc((c.fields || []).map(label).join(', '))}</p>${diff(c)}${used(c)}</li>`;
     return editions.length>1 ? `<details data-detail="study-editions"><summary>Editions and changes · ${esc(editions.length)} versions, last changed ${esc(when(current.recorded_at))}</summary>${editions.slice().reverse().map(e=>`<section class="study-edition"><h4>Version ${esc(e.number)} · <code>${esc(String(e.sha256 || '').slice(0,12))}</code> <span class="hint">${esc(when(e.recorded_at))}</span></h4>${(e.changes || []).length ? `<ul class="edition-changes">${e.changes.map(change).join('')}</ul>` : `<p class="hint">${e.number===1 ? 'First recorded edition.' : 'No result or study count changed.'}</p>`}<details><summary>Values in this version</summary><pre class="search-query">${esc(JSON.stringify({results:e.results,studies:e.studies,...(e.syntheses ? {syntheses:e.syntheses} : {})},null,2))}</pre></details></section>`).join('')}</details>` : `<p class="hint">Saved ${esc(when(current.recorded_at))}, unchanged since</p>`;
   }
-  function unheldReportHtml(r) {
+  function unheldReportHtml(r, kind) {
     const looked=(r.looked || []).map(x=>`Canary looked at ${esc(x.where || 'an unrecorded source')} on ${esc(x.when || 'an unrecorded date')}: ${esc(x.found || 'no finding recorded')}.`).join(' ') || (r.attempted_at ? `Canary tried to retrieve it on ${esc(r.attempted_at)}; where it looked was not recorded.` : 'Where and when Canary looked was not recorded.');
-    return `<p>${esc(r.reference_id)} · <strong>${esc(r.status)}</strong></p><p class="hint">${esc(r.reason || 'No reason recorded')}. ${looked} Read by ${esc(r.read_by)}, not by Canary.</p>`;
+    return `<p>${esc(r.reference_id)} · ${esc(kind)} · <strong>${esc(r.status)}</strong></p><p class="hint">${esc(r.reason || 'No reason recorded')}. ${looked} Read by ${esc(r.read_by)}, not by Canary.</p>`;
   }
   function biasJudgedHtml(part,label,overall,rob2) {
     const algorithm=part.algorithm && part.algorithm.differs ? `<p class="hint" data-qa="rob2-differs">RoB 2 algorithm from the recorded answers: ${esc(part.algorithm.judgement.text)}. The recorded judgement stands.</p>` : '';
@@ -5315,10 +5315,25 @@
     });
   }
 
+  const SECONDARY_REPORT_KINDS=['secondary_analysis','other'];
+  const REPORT_KIND_NAMES={registration:'registration',protocol:'protocol',interim:'interim report',primary:'primary report',follow_up:'follow-up report',secondary_analysis:'secondary analysis',other:'other report'};
+  const RECORDED_MEMBERSHIP=/^Study table: study membership mismatch \(reference id (.+?), review study ids \[(.*?)\], study ids \[(.*?)\]\)$/;
+  function recordedMembershipExtras(g) {
+    const ids=text=>(text.match(/'([^']*)'/g) || []).map(x=>x.slice(1,-1)), found=new Set();
+    (g?.verification?.study_accounting_issues || []).forEach(issue=>{
+      const m=typeof issue==='string' && issue.match(RECORDED_MEMBERSHIP);
+      if(m) ids(m[3]).filter(id=>!ids(m[2]).includes(id)).forEach(id=>found.add(`${m[1]}\u0000${id}`));
+    });
+    return found;
+  }
+  function secondaryReportHtml(st,r,recorded) {
+    if(!(st.reports || []).every(x=>x.reference_id!==r.reference_id || SECONDARY_REPORT_KINDS.includes(x.kind))) return '';
+    return recorded.has(`${r.reference_id}\u0000${st.id}`) ? '<p class="hint" role="note">Recorded as a secondary report of this study. This run checked it under the earlier rule, which counted it against the studies its review names as a study membership mismatch; that recorded verdict stands for this run.</p>' : '<p class="hint">Recorded as a secondary report of this study. It is not counted against the studies its review names.</p>';
+  }
   function studyTableHtml(g) {
     if(!Array.isArray(g?.studies)) return '';
     const assessed=S.assessments[S.selected], byStudy=Object.fromEntries((assessed?.studies || []).map(x=>[x.study_id,x]));
-    const studies=g.studies, summary=g.study_summary || {}, issues=(g.binding_issues || []).filter(i=>i.section==='studies');
+    const recorded=recordedMembershipExtras(g), studies=g.studies, summary=g.study_summary || {}, issues=(g.binding_issues || []).filter(i=>i.section==='studies');
     const sources=ids=>(Array.isArray(ids) ? ids : []).filter(id=>(g.passages || []).some(p=>p.id===id)).map((id,i)=>qaButton('data-qa-passage',id,`Source ${i+1}`)).join(' ');
     const cell=(f,mark,fix='')=>cellOf(f)+correctedHtml(f?.corrected || mark)+fix, cellOf=f=>f?.state ? fieldStateHtml(f,(f.paragraph_ids || []).length ? `<div class="source-actions">${sources(f.paragraph_ids)}</div>` : '') : f?.value!=null && f.value!=='' ? `<p>${esc(f.value)}</p><div class="source-actions">${sources(f.paragraph_ids)}</div>` : '<span class="muted">Not reported</span>';
     const totals=(summary.subjects || []).map(x=>`<div class="study-total"><p>${x.total==null ? `Total ${esc(x.subject)} unknown` : `${esc(fmt(x.total))} ${esc(x.subject)}`} <span class="hint">across ${esc(x.studies)} ${x.studies===1 ? 'study' : 'studies'}</span></p>${(x.reasons || []).length ? `<details data-detail="study-total-${esc(x.subject)}"><summary>Why the total is unknown (${x.reasons.length})</summary><ul>${x.reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></details>` : ''}</div>`).join('');
@@ -5326,7 +5341,7 @@
     const rows=studies.map(st=>{
       const reading=byStudy[st.id], unheld=Object.fromEntries((reading?.reports || []).filter(r=>r.held===false).map(r=>[r.reference_id,r]));
       const ids=r=>{const x=r.identifiers || {}, found=[x.doi ? `<a href="https://doi.org/${encodeURI(x.doi)}" target="_blank" rel="noopener">DOI ${esc(x.doi)}</a>` : '',x.openalex ? `<a href="https://openalex.org/${encodeURIComponent(x.openalex)}" target="_blank" rel="noopener">OpenAlex ${esc(x.openalex)}</a>` : '',x.pmid ? `<a href="https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(x.pmid)}/" target="_blank" rel="noopener">PubMed ${esc(x.pmid)}</a>` : ''].filter(Boolean); return found.length ? `<p class="hint">${found.join(' · ')}</p>` : '';};
-      const reports=(st.reports || []).map(r=>unheld[r.reference_id] ? `${unheldReportHtml(unheld[r.reference_id])}${ids(r)}${r.basis ? `<p class="hint">${esc(r.basis)}</p>` : ''}` : `<p>${esc(r.reference_id)} · ${esc(r.status)}</p>${ids(r)}<p class="hint">${esc(r.basis || '')}</p><div class="source-actions">${sources(r.passage_ids)}</div>`).join('');
+      const reports=(st.reports || []).map(r=>unheld[r.reference_id] ? `${unheldReportHtml(unheld[r.reference_id],REPORT_KIND_NAMES[r.kind] || 'kind not recorded')}${secondaryReportHtml(st,r,recorded)}${ids(r)}${r.basis ? `<p class="hint">${esc(r.basis)}</p>` : ''}` : `<p>${esc(r.reference_id)} · ${esc(REPORT_KIND_NAMES[r.kind] || 'kind not recorded')} · ${esc(r.status)}</p>${secondaryReportHtml(st,r,recorded)}${ids(r)}<p class="hint">${esc(r.basis || '')}</p><div class="source-actions">${sources(r.passage_ids)}</div>`).join('');
       const registry=x=>x.registry==='other' ? (x.registry_name || 'Registry not named') : ({nct:'ClinicalTrials.gov',isrctn:'ISRCTN',euctr:'EU Clinical Trials Register',ctis:'EU CTIS',actrn:'ANZCTR',chictr:'ChiCTR',drks:'DRKS',ctri:'CTRI',jrct:'jRCT',umin:'UMIN-CTR',pactr:'PACTR',irct:'IRCT',prospero:'PROSPERO'})[x.registry] || x.registry;
       const registrations=(st.registrations || []).map((x,ri)=>`<p>${esc(x.number)} <span class="hint">${esc(registry(x))}</span>${x.number_fits===false ? ` <span role="alert">does not fit the registry's format</span>` : ''}</p>${['registry','registry_name','number'].map(k=>correctedHtml(x.corrected_fields?.[k])).join('')}${[['registry','registry'],['registry_name','registry name'],['number','number']].map(([k,l])=>fixButton('study',st.id,`registrations/${ri}/${k}`,`Registration ${x.number} ${l}`,`Correct ${l}`)).join(' ')}<div class="source-actions">${sources(x.paragraph_ids)}</div>`).join('') || '<span class="muted">None recorded</span>';
       const groups=(st.groups || []).map((x,gi)=>`<p>${esc(x.id)}</p>${cell(x.description,x.corrected_fields?.description,fixButton('study',st.id,`groups/${gi}/description`,`${x.id} description`))}<p class="hint">Sample size</p>${cell(x.sample_size,x.corrected_fields?.sample_size,fixButton('study',st.id,`groups/${gi}/sample_size`,`${x.id} sample size`))}`).join('') || '<span class="muted">None recorded</span>';

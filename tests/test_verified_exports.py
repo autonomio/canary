@@ -142,7 +142,7 @@ def test_verified_projection_does_not_decode_an_unused_investigation(tmp_path, m
 
 @pytest.mark.parametrize('defect', [
     'dangling-family', 'duplicate-study', 'malformed-duplicate-study', 'missing-ancestry', 'run-level-count',
-    'legacy-accounting', 'legacy-audit', 'unrelated-finding', 'clean',
+    'legacy-accounting', 'legacy-audit', 'unrelated-finding', 'secondary-review-report', 'clean',
 ])
 def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findings(tmp_path, defect):
     from canary.study_table import message
@@ -182,6 +182,9 @@ def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findin
             duplicate['reports'].extend([None, {}])
             raw['studies'].extend([None, {}])
         raw['studies'].append(duplicate)
+    if defect == 'secondary-review-report':
+        raw['studies'][1]['reports'].append({'reference_id': 'W1', 'status': 'confirmed', 'kind': 'other',
+                                             'basis': 'The review describes this trial.', 'passage_ids': ['W1-p0001']})
     engine.write(tmp_path/'investigation.json', raw)
     engine.write(tmp_path/'selection.json', {'selected_for_review_ids': ['W1', 'W2']})
     reviews = engine.read(tmp_path/'reviewed-papers.json')
@@ -227,7 +230,7 @@ def test_resolvent_receipt_includes_only_claims_clear_of_study_accounting_findin
     if defect == 'run-level-count':
         assert bound['study_accounting_findings'] == []
         assert [row['id'] for row in final['verification']['run_findings']] == ['F1']
-    assert manifest['status'] == ('complete' if defect == 'clean' else 'partial')
+    assert manifest['status'] == ('complete' if defect in ('clean', 'secondary-review-report') else 'partial')
 
     exported = bundle_connectors.export(tmp_path, 'resolvent')
     assert [claim['statement'] for claim in exported['claims']] == [claim['text'] for claim in final['claims']]

@@ -477,6 +477,13 @@ such as an included report with no study, are listed with the table and in the m
 audit. These issues preserve the independent claim verdicts. If included report
 membership disagrees with the study table, or the independent audit records a
 material study accounting defect with inspected passages, the run is partial.
+A review's own report must sit in exactly the studies its review names. A study that
+records the review only as an `other` report or a `secondary_analysis` of its trial,
+as when the study table represents the trials a review pools, adds to the review's
+studies without a disagreement, and the dashboard marks those reports as secondary,
+whether or not Canary holds their text. A study that also records the review as any
+other kind of report must be one the review names. A run checked before this rule
+keeps its recorded mismatches, and the dashboard says so beside each such report.
 A finding that names claims is traced through report, study and passage IDs
 to the claims that rely on those records. A finding that names no claim, such
 as a defect in the count of reviewed publications, is a run finding: it is

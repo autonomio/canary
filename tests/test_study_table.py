@@ -67,6 +67,22 @@ def test_every_included_report_belongs_to_the_study_its_review_names():
     assert kinds([study()], reviews) == [('report_without_study', 'R3'), ('study_membership_mismatch', 'R1')]
 
 
+def test_a_study_may_record_a_review_as_a_secondary_report_of_its_trial():
+    reviews = [{'work_id': 'R1', 'related_study_ids': ['S1']}]
+    review = {'reference_id': 'R1', 'status': 'confirmed', 'basis': 'The review describes this trial.', 'passage_ids': ['R1-p1']}
+    trial = lambda *kinds: study(id='S2', reports=[dict(review, kind=kind) for kind in kinds])
+    mismatches = lambda *studies: [i for i in study_table.issues(list(studies), references={'R1': {}, 'R2': {}}, passages=PASSAGES,
+                                                                 reviews=reviews, plan={}) if i['kind'] == 'study_membership_mismatch']
+    assert mismatches(study(), trial('other')) == []
+    assert mismatches(study(), trial('secondary_analysis'), dict(trial('other'), id='S3')) == []
+    for added in (trial('primary'), trial('other', 'primary'), trial(None), trial(['other'])):
+        assert mismatches(study(), added) == [{'kind': 'study_membership_mismatch', 'reference_id': 'R1',
+                                               'review_study_ids': ['S1'], 'study_ids': ['S1', 'S2']}]
+    assert [i['reference_id'] for i in mismatches(trial('other'))] == ['R1']
+    assert list(study_table.recorded_accounting_issues([study(), trial('other')], reviews)) == [
+        {'kind': 'study_membership_mismatch', 'reference_id': 'R1', 'review_study_ids': ['S1'], 'study_ids': ['S1', 'S2']}]
+
+
 def test_study_defects_are_reported_without_withholding_claims(tmp_path):
     research_bundle.initialize(tmp_path, research_spec.compile_mapping(
         {'question': 'Synthetic fixture question?', 'retrieval': {'target_papers': 1}}))
@@ -193,14 +209,36 @@ def test_the_dashboard_shows_each_study_with_its_reports_and_unknown_total(tmp_p
              'studies': study_table.export([study(subject_count=None, reports=study()['reports'][:1])]),
              'study_summary': study_table.summary([study(subject_count=None)]),
              'binding_issues': [{'kind': 'report_without_study', 'section': 'studies', 'reference_id': 'R3',
-                                 'review_study_ids': []}]}
+                                 'review_study_ids': []}],
+             'secondary_kinds': list(study_table.SECONDARY_KINDS),
+             'recorded_mismatch': study_table.message({'kind': 'study_membership_mismatch', 'reference_id': 'R1',
+                                                       'review_study_ids': ['W'], 'study_ids': ['S1', 'W']}),
+             'recorded_elsewhere': study_table.message({'kind': 'study_membership_mismatch', 'reference_id': 'R1',
+                                                        'review_study_ids': ['S1'], 'study_ids': ['S1', 'S9']})}
     run_dashboard(tmp_path, graph, r'''
 const html=studyTableHtml(graph);
 assert.match(html,/Studies · 1 from 2 reports/);
 assert.match(html,/Total participants unknown <span class="hint">across 1 study<\/span>/);
 assert.match(html,/Why the total is unknown \(1\)<\/summary><ul><li>Study S1 has no single total/);
 assert.match(html,/Study S1 has no single total of participants: Recorded detail\./);
-assert.match(html,/R1 · confirmed/);
+assert.match(html,/R1 · primary report · confirmed<\/p>(?!<p class="hint">Recorded as a secondary)/);
+const secondary=studyTableHtml({...graph,studies:[{...graph.studies[0],reports:[{...graph.studies[0].reports[0],kind:'other'}]}]});
+assert.match(secondary,/R1 · other report · confirmed<\/p><p class="hint">Recorded as a secondary report of this study\. It is not counted against the studies its review names\.<\/p>/);
+const mixed=studyTableHtml({...graph,studies:[{...graph.studies[0],reports:[{...graph.studies[0].reports[0],kind:'other'},graph.studies[0].reports[0]]}]});
+assert.doesNotMatch(mixed,/Recorded as a secondary report/);
+assert.deepEqual(SECONDARY_REPORT_KINDS,graph.secondary_kinds);
+const withheld=studyTableHtml({...graph,studies:[{...graph.studies[0],reports:[{...graph.studies[0].reports[0],kind:'other'}]}],verification:{study_accounting_issues:[graph.recorded_mismatch]}});
+assert.match(withheld,/R1 · other report · confirmed<\/p><p class="hint" role="note">Recorded as a secondary report of this study\. This run checked it under the earlier rule, which counted it against the studies its review names as a study membership mismatch; that recorded verdict stands for this run\.<\/p>/);
+assert.doesNotMatch(withheld,/It is not counted against/);
+const elsewhere=studyTableHtml({...graph,studies:[{...graph.studies[0],reports:[{...graph.studies[0].reports[0],kind:'other'}]}],verification:{study_accounting_issues:[graph.recorded_elsewhere]}});
+assert.match(elsewhere,/It is not counted against the studies its review names\./);
+S.selected='run'; S.assessments.run={studies:[{study_id:'S1',assessments:[],reports:[{reference_id:'R1',held:false,status:'not retrieved',reason:'Paywalled',read_by:'the reviewer'}]}]};
+const unheldOther=studyTableHtml({...graph,studies:[{...graph.studies[0],reports:[{...graph.studies[0].reports[0],kind:'other'}]}]});
+assert.match(unheldOther,/<p>R1 · other report · <strong>not retrieved<\/strong><\/p><p class="hint">Paywalled\.[^<]*<\/p><p class="hint">Recorded as a secondary report of this study\. It is not counted against/);
+const unheldPrimary=studyTableHtml(graph);
+assert.match(unheldPrimary,/<p>R1 · primary report · <strong>not retrieved<\/strong><\/p>/);
+assert.doesNotMatch(unheldPrimary,/Recorded as a secondary report/);
+S.assessments={}; S.selected=null;
 assert.match(html,/<details class="study-record" data-detail="study-S1"><summary>S1 · [^<]* <span class="hint">participants not counted · 1 report · 0 results<\/span>/);
 assert.match(html,/<dt>Subjects<\/dt><dd><span class="muted">Not counted/);
 assert.match(html,/data-qa-passage="R1-p1"/);
