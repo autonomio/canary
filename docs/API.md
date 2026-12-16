@@ -360,7 +360,9 @@ unit and value; how its subject is worded does not decide. A sample size the sta
 the group comparison matches only that group's recorded total, by role, or the results' whole total, so it cannot
 pass on the other arm's; a group that records no role takes the one its description gives, as in the group comparison.
 A time point no linked result records as its typed time point is listed as `time_point_not_in_result`; a start named
-as another, such as discharge, matches only a result counted from a start of the same name, ignoring case. Otherwise the claim's recorded time point is the
+as another, such as discharge, matches a result counted from a start of the same name, ignoring case, or from one
+whose name ends with it as whole words, as emergency-department discharge, the rule of Resolvent's worth;
+"hospital discharge" does not match "emergency-department discharge". Otherwise the claim's recorded time point is the
 outcome's `time_point`, with origin `claim_field` and its value's span in the statement, in place of one taken from
 the results, which can differ across the studies of a synthesis; the scope's `time` stays the claim's words. A malformed quantity or time point, or one whose words the statement does not
 write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. Each number an envelope sends is exact decimal text: a value read from a source keeps the text it was recorded with, a
@@ -540,10 +542,12 @@ every other decision kind counts a software proposal only once a person accepts 
 
 Some numbers are not rows: publication years, isotope labels, strain or product codes and table or figure labels are
 listed in `dropped` with the reason. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
-or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references published that year is cited by,
-as in "Shafaghi 2016 in Iranian patients": every word before the comma of "Surname, Given", or else the last word that
+or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references is cited by, when that reference's year is the year or within 1 of it, as online and print years often differ,
+as in "Shafaghi 2016 in Iranian patients" or "Freedman (2019)" with a 2018 reference: every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
-after a month name, as in "May 2016", is a date. The result's `anchored_by_origin` counts the anchors that come from a study result
+found this way carries `cites`, the surname as written and the reference's year. A year
+after a month name, as in "May 2016", is a date. A dropped number is neither a row nor covered by Values, so it leaves
+both sides of `anchors_cover_values`; the dashboard lists each with its reason, its words and its Values verdict. The result's `anchored_by_origin` counts the anchors that come from a study result
 field, `result_field`, from a quantity or time point the claim records it asserts, `claim_field`, and from the text reader,
 `text_checked`.
 
