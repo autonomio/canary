@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.1 on 16th of December, 2026
+
+- Fix the study membership check counting a study that records a review as an `other` report or a `secondary_analysis` of its trial, as a correction does when the study table represents the trials a review pools, as a mismatch; the mismatch withheld every claim relying on those studies at the correction round limit though the audit supported them, since no correction can change the review's own list of studies. A review's own report must still sit in exactly the studies its review names.
+- Name each study report's kind in the study table and mark a secondary report of a review.
+
 ## v0.34.0 on 16th of December, 2026
 
 - Add a **Correct** control beside each correctable field of the study table and each study result, including one with no value, such as a group's empty sample size or a result's empty words, and beside what two studies share and each shared outcome's population and counts, opening a form for that field: its new value in the field's own shape (a value with its passages, a state with its basis, a precision kind and its parts, a count, one of the field's values, or any shape as JSON), the passages it cites from those the run holds, the reason and the person deciding.
