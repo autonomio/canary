@@ -180,6 +180,8 @@ def argument_parser():
     options = decisions.add_mutually_exclusive_group()
     options.add_argument("--edition", help="show the edition ending at this entry ID")
     options.add_argument("--submit", metavar="FILE", help="submit a decision request from a JSON file")
+    options.add_argument("--field", metavar="SUBJECT",
+                         help="show what correcting one field needs, named value:result:ID/PATH or value:study:ID/PATH")
     measure = sub.add_parser("measurement", help="read the measurement of a finished run, record its setup, or score a number")
     measure.add_argument("key", help="research run key")
     task = measure.add_mutually_exclusive_group()

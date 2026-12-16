@@ -208,7 +208,7 @@ assert.match(html,/<div class="study-callout" role="alert"><p>Study table issues
 assert.doesNotMatch(html,/R2-p1/);
 assert.equal(studyTableHtml({}),'');
 const sized=studyTableHtml({...graph,studies:[{...graph.studies[0],groups:[{id:'G1',description:null,sample_size:{value:'n = 40',paragraph_ids:['R1-p1']}}]}]});
-assert.match(sized,/G1<\/p><p class="hint">Sample size<\/p><p>n = 40<\/p><div class="source-actions"><button[^>]*data-qa-passage="R1-p1"/);
+assert.match(sized,/G1<\/p><span class="muted">Not reported<\/span><button[^>]*data-correct-value="value:study:S1\/groups\/0\/description"[^>]*>Correct<\/button><p class="hint">Sample size<\/p><p>n = 40<\/p><div class="source-actions"><button[^>]*data-qa-passage="R1-p1"/);
 assert.equal(qaGraph({answer:{studies:graph.studies}}).studies,graph.studies);
 ''')
 
@@ -637,7 +637,7 @@ def test_the_dashboard_shows_a_group_s_standard_deviation_only_where_it_was_reco
     run_dashboard(tmp_path, graph, r'''
 const html=outcomeResultHtml(graph,graph.study_results[0]);
 assert.match(html,/<dt>G1 standard deviation<\/dt><dd><p>6\.0 <span class="hint">Calculated<\/span>/);
-assert.doesNotMatch(html,/G2 standard deviation/);
+assert.match(html,/<dt>G2 standard deviation<\/dt><dd><span class="muted">Not reported<\/span><button[^>]*data-correct-value="value:result:[^"]*\/outcome_result\/groups\/1\/standard_deviation"/);
 assert.ok(html.indexOf('G1 value')<html.indexOf('G1 standard deviation') && html.indexOf('G1 standard deviation')<html.indexOf('G1 denominator'));
 assert.doesNotMatch(html,/Estimate compares/);
 const paired=outcomeResultHtml(graph,{...graph.study_results[0],outcome_result:{...graph.study_results[0].outcome_result,estimate_basis:'within_participants'}});
@@ -707,13 +707,16 @@ def test_the_dashboard_shows_a_typed_precision_part_by_part(tmp_path):
     graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
              'study_results': [dict(r, fields={}, **study_table.export_result(r)) for r in (typed, older)]}
     run_dashboard(tmp_path, graph, r'''
-const html=outcomeResultHtml(graph,graph.study_results[0]);
+const strip=h=>h.replace(/ ?<button\b[^>]*\bdata-correct-value=[^>]*>[^<]*<\/button>/g,'');
+const shown=outcomeResultHtml(graph,graph.study_results[0]), html=strip(shown);
+assert.match(shown,/data-correct-value="value:result:SR1\/outcome_result\/precision\/kind"[^>]*>Correct kind</);
+assert.match(shown,/data-correct-value="value:result:SR1\/outcome_result\/precision\/low"/);
 assert.match(html,/<dt>Precision<\/dt><dd><p>Confidence interval<\/p><\/dd>/);
 assert.match(html,/<dt>Precision level \(%\)<\/dt><dd><p>95/);
 assert.match(html,/<dt>Precision lower bound<\/dt><dd><p>1\.2/);
 assert.match(html,/<dt>Precision upper bound<\/dt><dd><p>3\.4/);
 assert.doesNotMatch(html,/Precision value|Precision as reported/);
-assert.match(outcomeResultHtml(graph,graph.study_results[1]),/<dt>Precision<\/dt><dd><p>SD 4/);
+assert.match(strip(outcomeResultHtml(graph,graph.study_results[1])),/<dt>Precision<\/dt><dd><p>SD 4/);
 ''')
 
 
@@ -734,7 +737,8 @@ def test_the_dashboard_shows_a_range_s_minimum_and_maximum(tmp_path):
     graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
              'study_results': [dict(record, fields={}, **study_table.export_result(record))]}
     run_dashboard(tmp_path, graph, r'''
-const html=outcomeResultHtml(graph,graph.study_results[0]);
+const strip=h=>h.replace(/ ?<button\b[^>]*\bdata-correct-value=[^>]*>[^<]*<\/button>/g,'');
+const html=strip(outcomeResultHtml(graph,graph.study_results[0]));
 assert.match(html,/<dt>Precision<\/dt><dd><p>Range<\/p><\/dd><dt>Precision minimum<\/dt><dd><p>1/);
 assert.match(html,/<dt>Precision maximum<\/dt><dd><p>9/);
 ''')
@@ -821,9 +825,11 @@ def test_the_dashboard_shows_a_field_s_state_with_its_basis(tmp_path):
              'studies': study_table.export([record]),
              'study_results': [dict(stated, fields={}, **study_table.export_result(stated))]}
     run_dashboard(tmp_path, graph, r'''
-const table=studyTableHtml(graph);
+const strip=h=>h.replace(/ ?<button\b[^>]*\bdata-correct-value=[^>]*>[^<]*<\/button>/g,'');
+const table=strip(studyTableHtml(graph));
+assert.match(studyTableHtml(graph),/data-correct-value="value:study:[^"]*\/characteristics\/funding"/);
 assert.match(table,/<dt>Funding<\/dt><dd><p class="muted">Measured but not reported<\/p><p class="hint">The report says so\.<\/p><div class="source-actions">/);
-const html=outcomeResultHtml(graph,graph.study_results[0]);
+const html=strip(outcomeResultHtml(graph,graph.study_results[0]));
 assert.match(html,/<dt>Effect estimate<\/dt><dd><p class="muted">Not measured<\/p><p class="hint">The report says so\.<\/p><\/dd>/);
 assert.match(html,/<dt>Precision<\/dt><dd><p>Kind not reported<\/p><\/dd><dt>Precision value \(±\)<\/dt><dd><p>2\.1/);
 assert.equal(studyIssueText({kind:'confidence_level_missing',study_result_id:'SR1'}),'Result SR1 records a confidence interval without its level or a state saying the level is not reported.');

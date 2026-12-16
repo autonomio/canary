@@ -645,6 +645,15 @@ def schemas():
                                   'prompt_reference':S,'sessions':arr(O)},
                                  ['id','key','status','created_at','edition','rows','scored','entries','left_out','note','error',
                                   'model','reasoning_effort','prompt_reference']),
+        'ValueCorrectionForm':obj({'subject_id':S,'record':{'enum':['result','study']},'id':S,'field':S,
+            'kind':{'enum':['value','count','registration','label','shares','population','precision_kind']},
+            'schema':O,'current':{},'edition':dict(I,minimum=1),
+            'claims':arr(obj({'claim_id':S,'text':nullable(S)},['claim_id','text'])),
+            'summary':arr(obj({'index':dict(I,minimum=1),'text':nullable(S)},['index','text'])),
+            'paired':{'anyOf':[obj({'id':S,'field':S},['id','field']),{'type':'null'}]},
+            'passages':arr(obj({'id':S,'reference_id':nullable(S),'text':S},['id','reference_id','text']))},
+            ['subject_id','record','id','field','kind','schema','current','edition','claims','summary',
+             'paired','passages']),
         'ContributionEditions':obj({'editions':arr(obj({
             'number':I,'last_entry':nullable(S),'sha256':S,'previous_sha256':nullable(S),'sealed_sha256':S,'bytes':I,'within_limit':B,
             'corrections':arr(obj({'entry_id':S,'recorded_at':nullable(S),'record':{'enum':['result','study']},'id':S,
@@ -885,6 +894,17 @@ def document():
     op('measurement_scoring','get','/api/runs/{key}/measurement/scoring/{scoring_id}',
        'Read a scoring session: its status, how many numbers it was given and scored, and the proposals it recorded',
        'MeasurementScoring',params=[key,('scoring_id','path',S,True)],mcp=True)
+    op('value_correction_form','get','/api/runs/{key}/value-correction',
+       'Read what correcting one field of the latest contribution edition needs: the shape its new value takes, its value '
+       'as sent, the claims and executive summary entries the correction must answer for, the study whose matching copy '
+       'it also corrects, and the passages the run holds from the record\'s reports. Record the correction as a review '
+       'decision','ValueCorrectionForm',
+       params=[key,('subject','query',dict(S,pattern=r'^value:(result|study):[^/\s]+(/[^/\s]+)+$'),True)],mcp=True)
+    for status, description in (('400', 'Canary cannot correct this field, or the latest edition does not send it'),
+                                ('404', 'Unknown research bundle'),
+                                ('500', 'The stored contribution editions could not be read')):
+        result['paths']['/api/runs/{key}/value-correction']['get']['responses'][status] = {
+            'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
     op('contribution_editions','get','/api/runs/{key}/contribution-editions',
        'List the contribution editions: edition 1 is the sealed export; each later one is the complete export with the '
        'decided value corrections applied, listing them, its number and the SHA-256 of the edition before it',

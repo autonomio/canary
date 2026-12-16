@@ -188,10 +188,25 @@ use `GET /api/runs/{key}/revisions/{round}/{kind}`.
 
 ## Value corrections and contribution editions
 
-In the dashboard, open a study and choose **Correct population or counts** beside the shared outcome.
-Choose one field, cite the passages, and check the claims and summary entries that use it.
-Canary saves your decision and the new edition together. Rebuild the envelopes to see how the correction
-affects the proposed 1.4 grade.
+In the dashboard, choose **Correct** beside a field of a study or a study result, including a field with no value, or
+**Correct what the studies share**, **Correct analysis population**, **Correct shared count**, **Correct this study's
+size** or **Correct other study's size** beside a shared outcome.
+Give the new value in the field's shape, cite the passages, give the reason, and answer
+for each claim and summary entry that uses the record: revised with its new text, unchanged or, for a claim, withdrawn.
+The form cannot be saved while one is unanswered. Canary saves your decision and the new edition together, and the page
+shows the edition's number and the corrected value; a correction Canary refuses shows its reason and keeps what you
+entered. If another decision changes the field while the form is open, saving shows the newer edition's value and keeps
+what you entered for you to check. Cancel stops a correction that is still being checked; one already sent is recorded.
+Other correction forms stay open, with their entries, when one is saved. Rebuild the envelopes to see how the correction affects the proposed grade.
+
+`GET /api/runs/{key}/value-correction?subject=value:result:SR1/outcome_result/estimate` says what correcting one field
+needs, read from the latest contribution edition: `kind` (`value`, `count`, `registration`, `label`, `shares`,
+`population` or `precision_kind`), `schema`, the shape the new value takes, `current`, its value as sent in the shape a
+correction gives, `edition`, `claims` and `summary`, each with its current text, which the correction
+must answer for, `paired`, the study whose matching copy it also corrects, and `passages`, those the run holds from the
+record's reports. Every correction cites at least one passage the run holds. It returns 400 with code `field_not_correctable` when Canary cannot correct the field or the latest
+edition does not send it. The MCP tool is `canary_value_correction_form`; from the CLI,
+`canary decisions KEY --field SUBJECT`.
 
 For example, `value:study:S1/shared_with/0/outcomes/0/analysis_population` identifies the population
 behind the first set of shared counts. Use `intention_to_treat`, `per_protocol`, `as_treated`, `other`,

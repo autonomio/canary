@@ -268,7 +268,8 @@ def linked_claims(payload: dict, record: str, identifier: str) -> list[str]:
     """The claims a correction must answer for: those using the result, or any result of the study."""
     results = {identifier} if record == 'result' else {
         r.get('id') for r in payload.get('study_results', []) if isinstance(r, dict) and r.get('study_id') == identifier}
-    return [c['id'] for c in payload.get('claims', []) if set(c.get('study_result_ids') or []) & results]
+    return [c['id'] for c in payload.get('claims') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)
+            and isinstance(c.get('study_result_ids'), list) and set(c['study_result_ids']) & results]
 
 
 def pointers(payload: dict, claim: str) -> list[str]:
@@ -293,12 +294,14 @@ def _reciprocal(studies: list[dict], row: dict, path: list[str]) -> tuple[dict, 
     """Find the matching copy of the same observation, reversing the two study sizes."""
     from .study_table import STATED_POPULATIONS, _outcome_name
     link = row['shared_with'][int(path[1])]
+    if not isinstance(link, dict):
+        return None
     matches = []
     for other in studies:
-        if other.get('id') != link['study_id'] or other is row:
+        if not isinstance(other, dict) or other.get('id') != link.get('study_id') or other is row:
             continue
-        for i, back in enumerate(other.get('shared_with') or []):
-            if back.get('study_id') != row['id'] or back.get('shares') != link['shares']:
+        for i, back in enumerate(other.get('shared_with') if isinstance(other.get('shared_with'), list) else []):
+            if not isinstance(back, dict) or back.get('study_id') != row['id'] or back.get('shares') != link.get('shares'):
                 continue
             prefix = ['shared_with', str(i)]
             if path[-1] == 'shares':
@@ -416,3 +419,44 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
     if paired:
         change['paired'] = paired
     return corrected, change
+
+
+def field_form(payload: dict, subject: str, held: dict[str, dict]) -> dict:
+    """What a person needs to correct the field `subject` names in `payload`, the latest contribution edition: the
+    field's kind and the shape its new value takes, its value as sent, the claims and executive summary entries the
+    correction must answer for, the study whose matching copy it also corrects, and the passages the run holds from
+    the record's reports.
+
+    Raises ValueError when Canary cannot correct the field or the record does not send it."""
+    record, identifier, path = target(subject)
+    joined = '/'.join(path)
+    kind = _kind(record, joined)
+    if kind is None:
+        raise ValueError('Canary cannot correct this field: ' + joined)
+    collection = 'study_results' if record == 'result' else 'studies'
+    rows = [r for r in payload.get(collection, []) if isinstance(r, dict) and r.get('id') == identifier]
+    if len(rows) != 1:
+        raise ValueError(f'No single sent {"study result" if record == "result" else "study"} {identifier}')
+    row = deepcopy(rows[0])
+    parent, key = _locate(row, path, adding=bool(re.fullmatch(ADDABLE, joined)) and record == 'result')
+    current = parent.get(key) if isinstance(parent, dict) else parent[key]
+    affected, paired = [identifier], None
+    if path[0] == 'shared_with' and (match := _reciprocal(payload.get(collection, []), rows[0], path)):
+        affected.append(match[0]['id'])
+        paired = {'id': match[0]['id'], 'field': '/'.join(match[1])}
+    linked = list(dict.fromkeys(c for item in affected for c in linked_claims(payload, record, item)))
+    texts = {c.get('id'): c.get('text') for c in payload.get('claims') or [] if isinstance(c, dict)}
+    summary = payload.get('executive_summary') or []
+    if record == 'result':
+        found_ids = rows[0].get('reference_ids')
+        references = set(found_ids) if isinstance(found_ids, list) else set()
+    else:
+        reports = rows[0].get('reports')
+        references = {r.get('reference_id') for r in reports if isinstance(r, dict)} if isinstance(reports, list) else set()
+    passages = [{'id': pid, 'reference_id': found.get('reference_id'), 'text': str(found.get('text') or '')[:400]}
+                for pid, found in held.items() if found.get('reference_id') in references]
+    return {'subject_id': subject, 'record': record, 'id': identifier, 'field': joined, 'kind': kind,
+            'schema': _field_schema(record, kind, joined), 'current': _session(current),
+            'claims': [{'claim_id': c, 'text': texts.get(c)} for c in linked],
+            'summary': [{'index': i, 'text': summary[i - 1].get('text')} for i in summary_entries(payload, linked)],
+            'paired': paired, 'passages': passages}
