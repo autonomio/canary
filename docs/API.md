@@ -193,7 +193,8 @@ counts** beside a shared outcome. Give the new value in the field's shape, cite 
 for each claim and summary entry that uses the record: revised with its new text, unchanged or, for a claim, withdrawn.
 The form cannot be saved while one is unanswered. Canary saves your decision and the new edition together, and the page
 shows the edition's number and the corrected value; a correction Canary refuses shows its reason and keeps what you
-entered. Rebuild the envelopes to see how the correction affects the proposed grade.
+entered. If another decision changes the field while the form is open, saving shows the newer edition's value and keeps
+what you entered for you to check. Rebuild the envelopes to see how the correction affects the proposed grade.
 
 `GET /api/runs/{key}/value-correction?subject=value:result:SR1/outcome_result/estimate` says what correcting one field
 needs, read from the latest contribution edition: `kind` (`value`, `count`, `registration`, `label`, `shares`,
