@@ -846,6 +846,9 @@ th, td { padding: 8px; }
 .shared-correction button { justify-self: start; }
 .discussion-form h4 { margin: 0 0 10px; color: var(--strong); }
 .discussion-form textarea, .discussion-form input:not([type]) { width: 100%; }
+.value-correction fieldset { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; }
+.value-correction .passage-choices { max-height: 16em; overflow-y: auto; }
+.value-correction .passage-choices label, .value-correction [data-value-mode] label { display: block; }
 .assessment-decision textarea[name=value] { font-family: var(--font-mono); font-size: 13px; line-height: 1.45; white-space: pre; overflow-x: auto; }
 .discussion-limits { margin: 0 0 14px; padding: 0; border: 0; }
 .discussion-limits legend { margin-bottom: 6px; font-size: 15px; }

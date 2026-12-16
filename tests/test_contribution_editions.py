@@ -243,9 +243,11 @@ def test_the_dashboard_marks_corrected_values_claims_and_counts(tmp_path):
              'study_results': [{'id': 'SR1', 'study_id': 'S1', 'outcome': None, 'fields': {},
                                 'outcome_result': {'estimate': {'value': '4.3', 'paragraph_ids': ['R1-p1'], 'corrected': mark}}}]}
     run_dashboard(tmp_path, graph, r'''
-const html=outcomeResultHtml(graph,graph.study_results[0]);
+const strip=h=>h.replace(/ ?<button type="button" class="btn small" data-correct-value="[^"]*" data-correct-label="[^"]*">[^<]*<\/button>/g,'');
+const html=strip(outcomeResultHtml(graph,graph.study_results[0]));
+assert.match(outcomeResultHtml(graph,graph.study_results[0]),/data-correct-value="value:result:SR1\/outcome_result\/estimate"/);
 assert.match(html,/<dt>Effect estimate<\/dt><dd><p>4\.3[\s\S]*?<p class="hint"><span class="badge">Corrected<\/span> was 4\.2 · Table 2 gives 4\.3\. · decided by Reviewer<\/p><\/dd>/);
-const table=studyTableHtml(graph);
+const table=strip(studyTableHtml(graph));
 assert.match(table,/<dt>Subjects<\/dt><dd><p>42 participants<\/p><p class="hint"><span class="badge">Corrected<\/span> was 40 · Flow chart\./);
 assert.match(claimCorrectionHtml({corrected:{outcome:'revised',old_text:'Force rose by 4.2 N.'}}),/Revised after the audit<\/span> by a value correction · not covered by the audit · was: Force rose by 4\.2 N\./);
 assert.match(claimCorrectionHtml({corrected:{outcome:'withdrawn'}}),/Withdrawn after the audit<\/span> by a value correction · left out of the contribution/);
@@ -701,3 +703,57 @@ def test_the_api_mcp_and_cli_say_what_correcting_a_field_needs_from_the_latest_e
     capsys.readouterr()
     assert cli.main(['decisions', key, '--field', subject, '--port', '8789']) == 0
     assert json.loads(capsys.readouterr().out)['edition'] == 2
+
+
+def test_the_dashboard_form_records_the_same_edition_as_the_api_and_keeps_a_refused_entry(tmp_path, review_client):
+    from canary import runs
+    from test_coverage_evidence_ui import run_dashboard
+    client, registry, _, _ = review_client
+    keys = []
+    for name in ('dashboard', 'api'):
+        workspace = tmp_path / name
+        workspace.mkdir()
+        finish(workspace)
+        keys.append(runs.adopt_bundle(workspace, 'Saved review ' + name, '', registry)['key'])
+    subject = 'value:result:S1/fields/value'
+    form = client.get(f'/api/runs/{keys[0]}/value-correction', params={'subject': subject}).json()
+    out = tmp_path / 'decision.json'
+    run_dashboard(tmp_path, {'form': form, 'out': str(out)}, r"""
+const {form,out}=graph;
+const html=valueFormHtml(form,'Value');
+assert.match(html,/value:result:S1\/fields\/value/);
+assert.match(html,/A value with its passages/);
+assert.match(html,/name="claim:C1"/);
+assert.match(html,/name="summary:1"/);
+assert.match(html,/W1-p0001/);
+const answers={mode:'cited',text:'Corrected value',reason:'The table gives another value.',author:'Reviewer',role:'review author',
+  other_passages:'','claim:C1':'revised','claim:C1_text':'Revised claim.','summary:1':'unchanged'};
+const data=(extra={})=>({get:k=>({...answers,...extra})[k] ?? null,getAll:k=>k==='passage' ? ['W1-p0001'] : []});
+assert.deepEqual(valueUnanswered(form,data({'claim:C1':null})),['claim C1']);
+assert.deepEqual(valueUnanswered(form,data()),[]);
+const decision=valueDecision(form,'Value',data());
+assert.deepEqual(decision.correction.value,{text:'Corrected value',passage_ids:['W1-p0001']});
+assert.deepEqual(valueDecision(form,'Value',data({mode:'none'})).correction.value,null);
+assert.deepEqual(valueDecision(form,'Value',data({mode:'state',state:'unclear',basis:'Not legible.'})).correction.value,
+  {state:'unclear',basis:'Not legible.',passage_ids:['W1-p0001']});
+assert.throws(()=>valueDecision(form,'Value',data({mode:'json',json:'{'})));
+assert.match(studyResultRecordHtml({study_results:[],passages:[],references:[],binding_issues:[]},
+  {id:'S1',fields:{setup:{value:'Rig',paragraph_ids:[]},value:{value:'1',paragraph_ids:[]}}},''),
+  /data-correct-value="value:result:S1\/fields\/system"[^]*data-correct-value="value:result:S1\/fields\/value"/);
+require('node:fs').writeFileSync(out,JSON.stringify(decision));
+""")
+    decision = json.loads(out.read_text())
+    expected = correction('Corrected value', revised())
+    assert decision == expected | {'subject': 'Value'}
+    for key, sent in zip(keys, (decision, expected)):
+        saved = client.post(f'/api/runs/{key}/review-decisions', json={'request_id': 'r1', 'expected_last_entry': 'initial',
+                                                                        'decision': sent})
+        assert saved.status_code == 200, saved.text
+    made = [client.get(f'/api/runs/{key}/contribution-editions').json()['editions'][-1] for key in keys]
+    strip = lambda c: {k: v for k, v in c.items() if k not in ('entry_id', 'recorded_at')}
+    assert [strip(c) for c in made[0]['corrections']] == [strip(c) for c in made[1]['corrections']]
+    assert made[0]['number'] == made[1]['number'] == 2
+    refused = client.post(f'/api/runs/{keys[0]}/review-decisions', json={
+        'request_id': 'r2', 'expected_last_entry': made[0]['last_entry'],
+        'decision': dict(decision, correction=dict(decision['correction'], claims=[]))})
+    assert refused.status_code == 400 and refused.json()['code'] == 'edition_refused'

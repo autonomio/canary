@@ -707,13 +707,16 @@ def test_the_dashboard_shows_a_typed_precision_part_by_part(tmp_path):
     graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
              'study_results': [dict(r, fields={}, **study_table.export_result(r)) for r in (typed, older)]}
     run_dashboard(tmp_path, graph, r'''
-const html=outcomeResultHtml(graph,graph.study_results[0]);
+const strip=h=>h.replace(/ ?<button type="button" class="btn small" data-correct-value="[^"]*" data-correct-label="[^"]*">[^<]*<\/button>/g,'');
+const shown=outcomeResultHtml(graph,graph.study_results[0]), html=strip(shown);
+assert.match(shown,/data-correct-value="value:result:SR1\/outcome_result\/precision\/kind"[^>]*>Correct kind</);
+assert.match(shown,/data-correct-value="value:result:SR1\/outcome_result\/precision\/low"/);
 assert.match(html,/<dt>Precision<\/dt><dd><p>Confidence interval<\/p><\/dd>/);
 assert.match(html,/<dt>Precision level \(%\)<\/dt><dd><p>95/);
 assert.match(html,/<dt>Precision lower bound<\/dt><dd><p>1\.2/);
 assert.match(html,/<dt>Precision upper bound<\/dt><dd><p>3\.4/);
 assert.doesNotMatch(html,/Precision value|Precision as reported/);
-assert.match(outcomeResultHtml(graph,graph.study_results[1]),/<dt>Precision<\/dt><dd><p>SD 4/);
+assert.match(strip(outcomeResultHtml(graph,graph.study_results[1])),/<dt>Precision<\/dt><dd><p>SD 4/);
 ''')
 
 
@@ -734,7 +737,8 @@ def test_the_dashboard_shows_a_range_s_minimum_and_maximum(tmp_path):
     graph = {'passages': [{'id': 'R1-p1', 'source_id': 'R1'}], 'protocol_outcomes': [], 'binding_issues': [],
              'study_results': [dict(record, fields={}, **study_table.export_result(record))]}
     run_dashboard(tmp_path, graph, r'''
-const html=outcomeResultHtml(graph,graph.study_results[0]);
+const strip=h=>h.replace(/ ?<button type="button" class="btn small" data-correct-value="[^"]*" data-correct-label="[^"]*">[^<]*<\/button>/g,'');
+const html=strip(outcomeResultHtml(graph,graph.study_results[0]));
 assert.match(html,/<dt>Precision<\/dt><dd><p>Range<\/p><\/dd><dt>Precision minimum<\/dt><dd><p>1/);
 assert.match(html,/<dt>Precision maximum<\/dt><dd><p>9/);
 ''')
@@ -821,9 +825,11 @@ def test_the_dashboard_shows_a_field_s_state_with_its_basis(tmp_path):
              'studies': study_table.export([record]),
              'study_results': [dict(stated, fields={}, **study_table.export_result(stated))]}
     run_dashboard(tmp_path, graph, r'''
-const table=studyTableHtml(graph);
+const strip=h=>h.replace(/ ?<button type="button" class="btn small" data-correct-value="[^"]*" data-correct-label="[^"]*">[^<]*<\/button>/g,'');
+const table=strip(studyTableHtml(graph));
+assert.match(studyTableHtml(graph),/data-correct-value="value:study:[^"]*\/characteristics\/funding"/);
 assert.match(table,/<dt>Funding<\/dt><dd><p class="muted">Measured but not reported<\/p><p class="hint">The report says so\.<\/p><div class="source-actions">/);
-const html=outcomeResultHtml(graph,graph.study_results[0]);
+const html=strip(outcomeResultHtml(graph,graph.study_results[0]));
 assert.match(html,/<dt>Effect estimate<\/dt><dd><p class="muted">Not measured<\/p><p class="hint">The report says so\.<\/p><\/dd>/);
 assert.match(html,/<dt>Precision<\/dt><dd><p>Kind not reported<\/p><\/dd><dt>Precision value \(±\)<\/dt><dd><p>2\.1/);
 assert.equal(studyIssueText({kind:'confidence_level_missing',study_result_id:'SR1'}),'Result SR1 records a confidence interval without its level or a state saying the level is not reported.');
