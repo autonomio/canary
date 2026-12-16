@@ -93,6 +93,21 @@ def test_time_points_with_different_values_units_or_stated_starts_do_not_match()
     assert not same_time_point(typed('6', 'week', 'randomization'), unstated)
 
 
+def test_a_named_start_matches_the_same_name_or_one_ending_with_it_as_whole_words():
+    from canary.study_worth import same_time_point
+
+    def at(start):
+        return {'value': {'decimal': '2'}, 'unit': 'day', 'from': start}
+    assert same_time_point(at({'other': 'discharge'}), at({'other': 'emergency-department discharge'}))
+    assert same_time_point(at({'other': 'Emergency-department discharge'}), at({'other': ' discharge'}))
+    assert same_time_point(at({'other': 'Discharge'}), at({'other': 'discharge'}))
+    assert not same_time_point(at({'other': 'hospital discharge'}), at({'other': 'emergency-department discharge'}))
+    assert not same_time_point(at({'other': 'charge'}), at({'other': 'discharge'}))
+    assert not same_time_point(at({'other': 'discharge'}), at({'other': 'discharge planning'}))
+    assert not same_time_point(at({'other': 'randomization'}), at('randomization'))
+    assert not same_time_point(at({'other': ''}), at({'other': 'discharge'}))
+
+
 def test_worth_uses_the_envelopes_studies_outcome_and_population():
     rows = overlap(40)
     counts = rows['studies'][0]['sharing'][0]['outcomes']
