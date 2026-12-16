@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.0 on 16th of December, 2026
+
+- Add a **Correct** control beside each correctable field of the study table and each study result, opening a form for that field: its new value in the field's own shape (a value with its passages, a state with its basis, a precision kind and its parts, a count, one of the field's values, or any shape as JSON), the passages it cites from those the run holds, the reason and the person deciding.
+- List in the form every claim using the record and every executive summary entry citing one, each with its current text, to answer revised, unchanged or, for a claim, withdrawn; it cannot be saved while one is unanswered. A correction Canary refuses shows the reason in the form and keeps what was entered; a recorded one shows the new edition's number and the corrected value without reloading the page.
+- Add `GET /api/runs/{key}/value-correction?subject=…` (MCP `canary_value_correction_form`, CLI `canary decisions KEY --field SUBJECT`): the field's kind and the shape its new value takes, its value in the latest contribution edition, the claims and summary entries the correction must answer for, the study whose matching copy it also corrects, and the passages the run holds from the record's reports.
+
 ## v0.33.0 on 16th of December, 2026
 
 - Match a claim's time point counted from a named start to a result's when one name ends with the other as whole words, as "discharge" and "emergency-department discharge", in the envelope's time-point check and in worth, the rule of Resolvent #110; "hospital discharge" still does not match "emergency-department discharge".
