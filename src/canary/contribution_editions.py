@@ -506,6 +506,8 @@ def sealed_set(workspace: Path, sealed: bytes) -> Record | None:
     except (KeyError, ValueError, OSError):
         return None
     made_by = found.pop('builder', None) if isinstance(found, dict) else None
+    if isinstance(found, dict):
+        found.pop('destination_contract_revision', None)
     if not isinstance(made_by, dict) or not isinstance(made_by.get('builder_sha256'), str):
         return None
     value = dict(found, edition={'number': 1, 'sha256': _sha(sealed)}, last_entry=None)

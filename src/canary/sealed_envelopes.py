@@ -16,6 +16,7 @@ PROTOCOL = '1.5'
 EDITION_PROTOCOLS = ('1.4', '1.5')
 RESOLVENT_REVISION = 'b763776e717f3938f4479b2b6ec84f078cced045'
 REVISIONS = {'1.4': '2a43775b0f15a422c87ed86a6f32cdc79d2ed845', '1.5': RESOLVENT_REVISION}
+SEALED_REVISIONS = {'1.4': '2a43775b0f15a422c87ed86a6f32cdc79d2ed845', '1.5': 'a01f077a03b6e1a4d0a6e32c477fb2a68088fa25'}
 NOT_BUILT = ('Canary could not build claim envelopes for this contribution edition, so the claims listed in '
              'method_metadata.claim_envelopes.not_sent go without them, each with the reason. Rebuilding the envelopes '
              'adds them as a later edition.')
@@ -108,7 +109,8 @@ def _attach(workspace: Path) -> None:
     except Exception as error:
         made_by = {'kind': 'software', 'name': 'canary', 'version': None, 'builder_sha256': None,
                    'error': failure(error)}
-    found = dict(found, edition={'number': 1}, builder=made_by)
+    found = dict(found, edition={'number': 1}, builder=made_by,
+                 destination_contract_revision=REVISIONS.get(found.get('protocol'), RESOLVENT_REVISION))
     temporary = workspace / (NAME + '.tmp')
     temporary.write_text(json.dumps(found, ensure_ascii=False, sort_keys=True) + '\n', encoding='utf-8')
     os.replace(temporary, workspace / NAME)
@@ -138,14 +140,16 @@ def _has_editions(workspace: Path) -> bool:
 
 def contribution(result: Record, sealed: Record) -> Record:
     """Edition 1: the 1.0 contribution `result` with every field it sends, numbered as edition 1, carrying the
-    envelopes built at sealing, under the protocol they were sealed under, 1.5 or else 1.4, so the edition a run sent
-    before Canary moved to 1.5 keeps its bytes."""
+    envelopes built at sealing, under the protocol they were sealed under, 1.5 or else 1.4, and to the receiver revision
+    recorded at sealing, or for a set sealed before Canary recorded it the revision its protocol had then, so edition 1
+    keeps its bytes when Canary later moves its pin."""
     protocol = '1.5' if sealed.get('protocol') == '1.5' else '1.4'
+    recorded = sealed.get('destination_contract_revision')
+    revision = recorded if isinstance(recorded, str) and recorded else SEALED_REVISIONS[protocol]
     document = copy.deepcopy(result)
     document.update(schema_version=protocol, edition={'number': 1, 'replaces_sha256': None})
-    document['method_metadata'] = dict(document['method_metadata'], destination_contract_revision=REVISIONS[protocol])
     made_by = sealed.get('builder') if isinstance(sealed.get('builder'), dict) else {}
-    return embed(document, sealed, made_by, 'sealing', protocol=protocol)
+    return embed(document, sealed, made_by, 'sealing', protocol=protocol, revision=revision)
 
 
 def bare(document: Record) -> Record:
@@ -164,16 +168,19 @@ def bare(document: Record) -> Record:
 
 
 def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
-          kept: Record | None = None, touched: set[str] | None = None, protocol: str = PROTOCOL) -> Record:
+          kept: Record | None = None, touched: set[str] | None = None, protocol: str = PROTOCOL,
+          revision: str | None = None) -> Record:
     """`document`, a 1.4 or 1.5 edition, carrying the envelope set `found`, mapped onto the contribution's own IDs, and
-    sent under `protocol` to the revision that defines it: 1.5 for every edition after the first, since a rebuilt
-    envelope may state an estimate 1.4 lacks, and for edition 1 the protocol it was sealed under.
+    sent under `protocol` to `revision`, else the revision Canary pins for it: 1.5 for every edition after the first,
+    since a rebuilt envelope may state an estimate 1.4 lacks, and for edition 1 the protocol and revision it was sealed
+    under.
     When the set was not built or cannot be mapped, `kept`, the edition this one follows, gives its envelopes and
     studies to every claim outside `touched`; each claim left without one is listed with the reason."""
     previous = copy.deepcopy(document if kept is None else kept)
     document = bare(document)
     document['schema_version'] = protocol
-    document['method_metadata'] = dict(document['method_metadata'], destination_contract_revision=REVISIONS[protocol])
+    document['method_metadata'] = dict(document['method_metadata'],
+                                       destination_contract_revision=revision or REVISIONS[protocol])
     ungraded = {claim['id']: claim['uncertainty'] for claim in document['claims']}
     reason = (found.get('failure') or {}).get('error')
     failed: dict[str, str] = {}
