@@ -5210,7 +5210,7 @@
       count:()=>`<label>Count<input name="count" type="number" min="0" step="1" required value="${typeof c==='number' ? c : ''}"></label>`,
       words:m=>`<label>New value${m.nullable ? ' (leave blank for none)' : ''}<input name="words"${m.nullable ? '' : ' required'} value="${esc(typeof c==='string' ? c : '')}"></label>`,
       state:m=>`<label>State<select name="state" required>${options(m.options,obj.state,VALUE_STATES)}</select></label><label>Basis<textarea name="basis" required>${esc(obj.basis || '')}</textarea></label>`,
-      precision:m=>`<label>Kind<select name="precision_kind" required>${options(m.options,obj.kind)}</select></label>${[['level','Level (%)'],['low','Lower bound'],['high','Upper bound'],['number','Value'],['text','As reported']].map(([k,l])=>`<label>${l}<input name="precision_${k}" value="${esc(typeof obj[k]==='string' ? obj[k] : '')}"></label>`).join('')}`,
+      precision:m=>`<label>Kind<select name="precision_kind" required>${options(m.options,obj.kind)}</select></label>${[['level','Level (%)'],['low','Lower bound'],['high','Upper bound'],['number','Value'],['text','As reported']].map(([k,l])=>`<label>${l} (leave blank for none; it cites the passages below)<input name="precision_${k}" value="${esc(typeof obj[k]?.text==='string' ? obj[k].text : typeof obj[k]==='string' ? obj[k] : '')}"></label>`).join('')}`,
       cited:m=>`<label>Value as the source writes it<input name="text" required value="${esc(typeof obj.text==='string' ? obj.text : '')}"></label>${m.origin ? `<label>Origin<select name="origin">${options(['reported','calculated'],obj.origin || 'reported',{reported:'Reported',calculated:'Calculated'})}</select></label><label>Calculation as JSON, with its inputs, formula and assumptions (blank when reported)<textarea name="calculation" rows="4">${obj.calculation ? esc(JSON.stringify(obj.calculation,null,2)) : ''}</textarea></label>` : ''}`,
       json:()=>`<label>New value as JSON<textarea name="json" rows="6">${esc(JSON.stringify(c ?? null,null,2))}</textarea></label>`};
     const answer=(name,heading,text,choices)=>`<fieldset class="correction-answer" data-answer="${esc(name)}"><legend>${esc(heading)}</legend><p>${esc(text || '')}</p>${choices.map(([v,l])=>`<label><input type="radio" name="${esc(name)}" value="${v}" required> ${l}</label>`).join(' ')}<label data-revised-text hidden>Corrected text<textarea name="${esc(name)}_text" disabled>${esc(text || '')}</textarea></label></fieldset>`;
@@ -5251,7 +5251,10 @@
     else if (mode==='count') value=Number(words('count'));
     else if (mode==='words') value=words('words').trim() || null;
     else if (mode==='state') value={state:words('state'),basis:words('basis').trim(),passage_ids:passages};
-    else if (mode==='precision') value=Object.fromEntries([['kind',words('precision_kind')],...['level','low','high','number','text'].map(k=>[k,words('precision_'+k).trim()])]);
+    else if (mode==='precision') value=Object.fromEntries([['kind',words('precision_kind')],...['level','low','high','number','text'].map(k=>{
+      const text=words('precision_'+k).trim();
+      return [k,text ? {text,passage_ids:passages} : null];
+    })]);
     else if (mode==='cited') {
       value={text:words('text').trim(),passage_ids:passages};
       if (data.get('origin')!=null) {

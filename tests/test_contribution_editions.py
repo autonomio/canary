@@ -757,3 +757,50 @@ require('node:fs').writeFileSync(out,JSON.stringify(decision));
         'request_id': 'r2', 'expected_last_entry': made[0]['last_entry'],
         'decision': dict(decision, correction=dict(decision['correction'], claims=[]))})
     assert refused.status_code == 400 and refused.json()['code'] == 'edition_refused'
+
+
+def test_every_value_the_dashboard_form_writes_has_the_shape_its_field_takes(tmp_path):
+    from canary import value_corrections
+    from test_coverage_evidence_ui import run_dashboard
+    fields = {
+        'count': ('study', 'count', 'subject_count'),
+        'registry': ('study', 'registration', 'registrations/0/registry'),
+        'registry_name': ('study', 'registration', 'registrations/0/registry_name'),
+        'number': ('study', 'registration', 'registrations/0/number'),
+        'characteristic': ('study', 'value', 'characteristics/design'),
+        'role': ('result', 'label', 'outcome_result/groups/0/role'),
+        'estimate': ('result', 'value', 'outcome_result/estimate'),
+        'precision': ('result', 'value', 'outcome_result/precision'),
+        'precision_kind': ('result', 'precision_kind', 'outcome_result/precision/kind'),
+        'result_field': ('result', 'value', 'fields/value')}
+    schemas = {name: value_corrections._field_schema(*spec) for name, spec in fields.items()}
+    out = tmp_path / 'values.json'
+    run_dashboard(tmp_path, {'schemas': schemas, 'out': str(out)}, r"""
+const {schemas,out}=graph, written={};
+const calculation={inputs:[{name:'a',value:'1',unit:'N',passage_ids:['W1-p0001']}],formula:'a',assumptions:[]};
+const answers={count:'12',choice:null,words:'NCT00000001',state:'unclear',basis:'Not legible.',precision_kind:null,
+  precision_level:'95',precision_low:'1.2',precision_high:'3.4',precision_number:'',precision_text:'',text:'4.3',
+  origin:'calculated',calculation:JSON.stringify(calculation),json:'null',reason:'r',author:'A',role:'author',other_passages:''};
+for (const [name,schema] of Object.entries(schemas)) {
+  const form={subject_id:'value:study:S1/x',schema,current:null,claims:[],summary:[],passages:[]};
+  for (const {mode,options} of shapeModes(schema)) {
+    const data={get:k=>k==='mode' ? mode : k==='choice' || k==='precision_kind' ? options?.[0] ?? null
+        : k==='origin' && !shapeModes(schema).find(m=>m.mode==='cited')?.origin ? null : answers[k] ?? null,
+      getAll:k=>k==='passage' ? ['W1-p0001'] : []};
+    written[name+'/'+mode]=valueDecision(form,name,data).correction.value;
+  }
+}
+require('node:fs').writeFileSync(out,JSON.stringify(written));
+""")
+    written = json.loads(out.read_text())
+    modes = {key.split('/')[1] for key in written}
+    assert {'count', 'choice', 'words', 'state', 'precision', 'cited', 'none', 'json'} <= modes
+    for key, value in written.items():
+        name, mode = key.split('/')
+        if mode != 'json':
+            jsonschema.validate(value, schemas[name])
+    assert written['estimate/cited']['origin'] == 'calculated' and written['estimate/cited']['calculation']['formula'] == 'a'
+    assert written['registry_name/words'] == 'NCT00000001' and written['count/count'] == 12
+    for broken in ({'state': 'gone', 'basis': 'x', 'passage_ids': []}, -1, {'kind': 'range'}):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(broken, schemas['count'] if broken == -1 else schemas['precision'])
