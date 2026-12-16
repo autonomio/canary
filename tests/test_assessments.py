@@ -393,7 +393,7 @@ def test_the_synthetic_study_passage_and_the_unheld_status_reach_the_dashboard(t
     assert d1['reason_given'] and [r['source'] for r in d1['reasons']] == ['study', 'review']
     run_dashboard(tmp_path, graph, 'S.selected="k";S.assessments.k=' + json.dumps(view) + r''';
 const html=studyTableHtml(graph);
-assert.match(html,/W9 · <strong>No text held by Canary<\/strong>/);
+assert.match(html,/W9 · kind not recorded · <strong>No text held by Canary<\/strong>/);
 assert.match(html,/closed access\. Canary looked at Europe PMC on 2026-12-05/);
 assert.doesNotMatch(html,/role="alert">Report W9 is not a committed source/);
 assert.match(html,/Participants were allocated by a computer-generated sequence[^<]*<span class="hint">Synthetic trial, Methods, &quot;Randomization&quot; · from the study/);
