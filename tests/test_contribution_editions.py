@@ -692,6 +692,9 @@ def test_the_api_mcp_and_cli_say_what_correcting_a_field_needs_from_the_latest_e
     assert saved.status_code == 200
     later = client.get(route, params={'subject': subject}).json()
     assert later['edition'] == 2 and later['current']['text'] == 'Corrected value'
+    digest, cached, excerpts = contribution_editions._FORMS[str(workspace.resolve())]
+    assert set(cached) <= {'studies', 'study_results', 'claims', 'executive_summary'} and 'references' not in cached
+    assert excerpts and all(set(found) == {'reference_id', 'text'} and len(found['text']) <= 400 for found in excerpts.values())
     assert later['claims'] == [{'claim_id': 'C1', 'text': 'Revised claim.'}]
     for bad in ('value:result:S1/fields/missing/deeper', 'value:result:S9/fields/value', 'value:result:S1/claims'):
         refused = client.get(route, params={'subject': bad})
@@ -736,7 +739,16 @@ assert.deepEqual(decision.correction.value,{text:'Corrected value',passage_ids:[
 assert.deepEqual(valueDecision(form,'Value',data({mode:'none'})).correction.value,null);
 assert.deepEqual(valueDecision(form,'Value',data({mode:'state',state:'unclear',basis:'Not legible.'})).correction.value,
   {state:'unclear',basis:'Not legible.',passage_ids:['W1-p0001']});
-assert.throws(()=>valueDecision(form,'Value',data({mode:'json',json:'{'})));
+assert.throws(()=>valueDecision(form,'Value',data({mode:'json',json:'{'})),/^Error: The new value cannot be read as JSON: /);
+const parts={mode:'precision',precision_kind:'confidence_interval',precision_level_as:'none',precision_low_as:'none',
+  precision_high_as:'none',precision_number_as:'none',precision_text_as:'none'};
+assert.equal(valueDecision(form,'Value',data(parts)).correction.value.level,null);
+assert.throws(()=>valueDecision(form,'Value',data({...parts,precision_low_as:'value',precision_low:' '})),
+  /Lower bound is recorded as a value but has none; give the value or choose Not recorded\./);
+assert.throws(()=>valueDecision(form,'Value',data({...parts,precision_level_as:'unclear',precision_level:''})),
+  /Level \(%\) is recorded as a state but has no basis; give the basis\./);
+assert.throws(()=>valueDecision(form,'Value',data({...parts,precision_high_as:'value',precision_high:'3.4',precision_high_calculation:'{'})),
+  /The calculation of Upper bound cannot be read as JSON: /);
 assert.match(studyResultRecordHtml({study_results:[],passages:[],references:[],binding_issues:[]},
   {id:'S1',fields:{setup:{value:'Rig',paragraph_ids:[]},value:{value:'1',paragraph_ids:[]}}},''),
   /data-correct-value="value:result:S1\/fields\/system"[^]*data-correct-value="value:result:S1\/fields\/value"/);
@@ -780,7 +792,7 @@ const {schemas,out}=graph, written={};
 const calculation={inputs:[{name:'a',value:'1',unit:'N',passage_ids:['W1-p0001']}],formula:'a',assumptions:[]};
 const answers={count:'12',choice:null,words:'NCT00000001',state:'unclear',basis:'Not legible.',precision_kind:null,
   precision_level:'95',precision_low:'Not given in the report.',precision_low_as:'measured_not_reported',precision_high:'3.4',
-  precision_high_passages:'W1-p0009',precision_high_origin:'calculated',precision_high_calculation:JSON.stringify(calculation),precision_number:'',precision_text:'',text:'4.3',
+  precision_number_as:'none',precision_text_as:'none',precision_high_passages:'W1-p0009',precision_high_origin:'calculated',precision_high_calculation:JSON.stringify(calculation),precision_number:'',precision_text:'',text:'4.3',
   origin:'calculated',calculation:JSON.stringify(calculation),json:'null',reason:'r',author:'A',role:'author',other_passages:''};
 for (const [name,schema] of Object.entries(schemas)) {
   const form={subject_id:'value:study:S1/x',schema,current:null,claims:[],summary:[],passages:[]};
@@ -864,7 +876,6 @@ def test_the_correction_form_skips_malformed_entries_and_keeps_only_what_it_read
     assert form['claims'] == [{'claim_id': 'C1', 'text': 'Forty took part.'}]
     assert form['summary'] == [{'index': 2, 'text': 'Forty.'}]
     assert form['passages'] == [] and form['current'] == 40 and form['kind'] == 'count'
-    assert set(contribution_editions.FORM_FIELDS) == {'studies', 'study_results', 'claims', 'executive_summary'}
     shared = {'studies': [7, {'id': 'S1', 'shared_with': [{'study_id': 'S2', 'shares': 'participants'}], 'reports': []},
                           {'id': 'S2', 'shared_with': ['bad', None, {'study_id': 'S1', 'shares': 'participants'}]}],
               'study_results': [], 'claims': []}

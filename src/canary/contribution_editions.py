@@ -653,7 +653,6 @@ def correction_form(workspace: Path, subject: str, *, store: Path | None = None)
         passages = {pid: {'reference_id': found.get('reference_id'), 'text': str(found.get('text') or '')[:400]}
                     for pid, found in value_corrections.held_passages(research, workspace).items()}
         held = (digest, {name: research[name] for name in FORM_FIELDS if name in research}, passages)
-        del research
         with _FORMS_LOCK:
             _FORMS[place] = held
             while len(_FORMS) > 4:

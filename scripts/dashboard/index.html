@@ -5250,6 +5250,11 @@
       .filter(([name])=>!data.get(name)).map(([,label])=>label);
   }
 
+  function parsedJson(text, what) {
+    try { return JSON.parse(text); }
+    catch (error) { throw new Error(what+' cannot be read as JSON: '+error.message); }
+  }
+
   function valueDecision(form, label, data) {
     const mode=data.get('mode'), words=k=>String(data.get(k) ?? ''), passages=valuePassages(data);
     let value;
@@ -5258,21 +5263,22 @@
     else if (mode==='count') value=Number(words('count'));
     else if (mode==='words') value=words('words').trim() || null;
     else if (mode==='state') value={state:words('state'),basis:words('basis').trim(),passage_ids:passages};
-    else if (mode==='precision') value=Object.fromEntries([['kind',words('precision_kind')],...PRECISION_PARTS.map(([k])=>{
+    else if (mode==='precision') value=Object.fromEntries([['kind',words('precision_kind')],...PRECISION_PARTS.map(([k,l])=>{
       const as=words('precision_'+k+'_as') || 'value', text=words('precision_'+k).trim();
       const own=words('precision_'+k+'_passages').split(',').map(x=>x.trim()).filter(Boolean), ids=own.length ? own : passages;
-      if (as==='none' || as==='value' && !text) return [k,null];
+      if (as==='none') return [k,null];
+      if (!text) throw new Error(l+(as==='value' ? ' is recorded as a value but has none; give the value or choose Not recorded.' : ' is recorded as a state but has no basis; give the basis.'));
       if (as!=='value') return [k,{state:as,basis:text,passage_ids:ids}];
       const calculation=words('precision_'+k+'_calculation').trim();
-      return [k,{text,passage_ids:ids,origin:words('precision_'+k+'_origin') || 'reported',calculation:calculation ? JSON.parse(calculation) : null}];
+      return [k,{text,passage_ids:ids,origin:words('precision_'+k+'_origin') || 'reported',calculation:calculation ? parsedJson(calculation,'The calculation of '+l) : null}];
     })]);
     else if (mode==='cited') {
       value={text:words('text').trim(),passage_ids:passages};
       if (data.get('origin')!=null) {
         const calculation=words('calculation').trim();
-        Object.assign(value,{origin:words('origin'),calculation:calculation ? JSON.parse(calculation) : null});
+        Object.assign(value,{origin:words('origin'),calculation:calculation ? parsedJson(calculation,'The calculation') : null});
       }
-    } else value=JSON.parse(words('json') || 'null');
+    } else value=parsedJson(words('json') || 'null','The new value');
     const answers=(rows,key,prefix)=>rows.map(x=>{
       const outcome=data.get(prefix+x[key]);
       return {[key]:x[key],outcome,text:outcome==='revised' ? words(prefix+x[key]+'_text').trim() : null};
@@ -5315,13 +5321,19 @@
       const key=S.selected, root=`/api/runs/${encodeURIComponent(key)}`, subject=button.dataset.correctValue;
       const label=button.dataset.correctLabel || subject;
       const read=()=>Promise.all([api(root+'/review-decisions'),api(root+'/value-correction?subject='+encodeURIComponent(subject))]);
-      button.disabled=true;
+      const text=button.textContent, ready=()=>{button.textContent=text;button.disabled=false;};
+      button.disabled=true; button.textContent='Opening…';
       try {
         let [history,held]=await read();
-        if (key!==S.selected || !button.isConnected) { button.disabled=false; return; }
+        if (key!==S.selected || !button.isConnected) {
+          ready();
+          if (key===S.selected) toast('The page refreshed while the correction form was opening. Choose Correct again.');
+          return;
+        }
+        button.textContent=text;
         button.insertAdjacentHTML('afterend',valueFormHtml(held,label));
         let form=button.nextElementSibling;
-        const close=()=>{form.remove();button.disabled=false;button.focus();};
+        const close=()=>{form.remove();ready();button.focus();};
         const submit=async e=>{
           e.preventDefault();
           if (key!==S.selected) return;
@@ -5331,7 +5343,7 @@
           if (held.evidence_required && !valuePassages(data).length) { status.textContent='Cite at least one passage the run holds.'; return; }
           let decision;
           try { decision=valueDecision(held,label,data); }
-          catch (error) { status.textContent='The JSON cannot be read: '+error.message; return; }
+          catch (error) { status.textContent=error.message; return; }
           save.disabled=true;
           status.textContent='Checking the latest edition…';
           let latestHistory, latest;
@@ -5370,7 +5382,7 @@
         };
         wire();
         form.querySelector('input[name="mode"]:checked')?.focus();
-      } catch (error) { button.disabled=false; toast(error.message,true); }
+      } catch (error) { ready(); toast(error.message,true); }
     });
   }
 
