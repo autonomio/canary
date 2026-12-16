@@ -67,6 +67,22 @@ def test_every_included_report_belongs_to_the_study_its_review_names():
     assert kinds([study()], reviews) == [('report_without_study', 'R3'), ('study_membership_mismatch', 'R1')]
 
 
+def test_a_study_may_record_a_review_as_a_secondary_report_of_its_trial():
+    reviews = [{'work_id': 'R1', 'related_study_ids': ['S1']}]
+    review = {'reference_id': 'R1', 'status': 'confirmed', 'basis': 'The review describes this trial.', 'passage_ids': ['R1-p1']}
+    trial = lambda *kinds: study(id='S2', reports=[dict(review, kind=kind) for kind in kinds])
+    mismatches = lambda *studies: [i for i in study_table.issues(list(studies), references={'R1': {}, 'R2': {}}, passages=PASSAGES,
+                                                                 reviews=reviews, plan={}) if i['kind'] == 'study_membership_mismatch']
+    assert mismatches(study(), trial('other')) == []
+    assert mismatches(study(), trial('secondary_analysis'), dict(trial('other'), id='S3')) == []
+    for added in (trial('primary'), trial('other', 'primary'), trial(None)):
+        assert mismatches(study(), added) == [{'kind': 'study_membership_mismatch', 'reference_id': 'R1',
+                                               'review_study_ids': ['S1'], 'study_ids': ['S1', 'S2']}]
+    assert [i['reference_id'] for i in mismatches(trial('other'))] == ['R1']
+    assert list(study_table.recorded_accounting_issues([study(), trial('other')], reviews)) == [
+        {'kind': 'study_membership_mismatch', 'reference_id': 'R1', 'review_study_ids': ['S1'], 'study_ids': ['S1', 'S2']}]
+
+
 def test_study_defects_are_reported_without_withholding_claims(tmp_path):
     research_bundle.initialize(tmp_path, research_spec.compile_mapping(
         {'question': 'Synthetic fixture question?', 'retrieval': {'target_papers': 1}}))
