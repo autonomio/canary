@@ -188,13 +188,16 @@ use `GET /api/runs/{key}/revisions/{round}/{kind}`.
 
 ## Value corrections and contribution editions
 
-In the dashboard, choose **Correct** beside a field of a study or a study result, or **Correct population or
-counts** beside a shared outcome. Give the new value in the field's shape, cite the passages, give the reason, and answer
+In the dashboard, choose **Correct** beside a field of a study or a study result, including a field with no value, or
+**Correct what the studies share**, **Correct analysis population**, **Correct shared count**, **Correct this study's
+size** or **Correct other study's size** beside a shared outcome.
+Give the new value in the field's shape, cite the passages, give the reason, and answer
 for each claim and summary entry that uses the record: revised with its new text, unchanged or, for a claim, withdrawn.
 The form cannot be saved while one is unanswered. Canary saves your decision and the new edition together, and the page
 shows the edition's number and the corrected value; a correction Canary refuses shows its reason and keeps what you
 entered. If another decision changes the field while the form is open, saving shows the newer edition's value and keeps
-what you entered for you to check. Rebuild the envelopes to see how the correction affects the proposed grade.
+what you entered for you to check. Cancel stops a correction that is still being checked; one already sent is recorded.
+Other correction forms stay open, with their entries, when one is saved. Rebuild the envelopes to see how the correction affects the proposed grade.
 
 `GET /api/runs/{key}/value-correction?subject=value:result:SR1/outcome_result/estimate` says what correcting one field
 needs, read from the latest contribution edition: `kind` (`value`, `count`, `registration`, `label`, `shares`,
