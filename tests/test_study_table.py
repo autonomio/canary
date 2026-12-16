@@ -75,7 +75,7 @@ def test_a_study_may_record_a_review_as_a_secondary_report_of_its_trial():
                                                                  reviews=reviews, plan={}) if i['kind'] == 'study_membership_mismatch']
     assert mismatches(study(), trial('other')) == []
     assert mismatches(study(), trial('secondary_analysis'), dict(trial('other'), id='S3')) == []
-    for added in (trial('primary'), trial('other', 'primary'), trial(None)):
+    for added in (trial('primary'), trial('other', 'primary'), trial(None), trial(['other'])):
         assert mismatches(study(), added) == [{'kind': 'study_membership_mismatch', 'reference_id': 'R1',
                                                'review_study_ids': ['S1'], 'study_ids': ['S1', 'S2']}]
     assert [i['reference_id'] for i in mismatches(trial('other'))] == ['R1']
@@ -209,7 +209,8 @@ def test_the_dashboard_shows_each_study_with_its_reports_and_unknown_total(tmp_p
              'studies': study_table.export([study(subject_count=None, reports=study()['reports'][:1])]),
              'study_summary': study_table.summary([study(subject_count=None)]),
              'binding_issues': [{'kind': 'report_without_study', 'section': 'studies', 'reference_id': 'R3',
-                                 'review_study_ids': []}]}
+                                 'review_study_ids': []}],
+             'secondary_kinds': list(study_table.SECONDARY_KINDS)}
     run_dashboard(tmp_path, graph, r'''
 const html=studyTableHtml(graph);
 assert.match(html,/Studies · 1 from 2 reports/);
@@ -219,6 +220,9 @@ assert.match(html,/Study S1 has no single total of participants: Recorded detail
 assert.match(html,/R1 · primary report · confirmed<\/p>(?!<p class="hint">Recorded as a secondary)/);
 const secondary=studyTableHtml({...graph,studies:[{...graph.studies[0],reports:[{...graph.studies[0].reports[0],kind:'other'}]}]});
 assert.match(secondary,/R1 · other report · confirmed<\/p><p class="hint">Recorded as a secondary report of this study\. It is not counted against the studies its review names\.<\/p>/);
+const mixed=studyTableHtml({...graph,studies:[{...graph.studies[0],reports:[{...graph.studies[0].reports[0],kind:'other'},graph.studies[0].reports[0]]}]});
+assert.doesNotMatch(mixed,/Recorded as a secondary report/);
+assert.deepEqual(SECONDARY_REPORT_KINDS,graph.secondary_kinds);
 assert.match(html,/<details class="study-record" data-detail="study-S1"><summary>S1 · [^<]* <span class="hint">participants not counted · 1 report · 0 results<\/span>/);
 assert.match(html,/<dt>Subjects<\/dt><dd><span class="muted">Not counted/);
 assert.match(html,/data-qa-passage="R1-p1"/);
