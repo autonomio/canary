@@ -249,8 +249,15 @@ def test_the_dashboard_shows_the_result_and_a_scoring_form_for_each_sampled_numb
              'edition': {'number': 2, 'sha256': SHA}, 'rows': joined['rows'], 'sample': drawn,
              'unmatched_verdicts': [dict(verdict('9.9'), reason='The claim writes no such number.')],
              'claims_sharing_id': [], 'result': measurement.result(joined['rows'], {}, drawn, chosen, {'sha256': SHA})}
+    view = {'answer': {'references': [{'paper': {'authors': ['Stephen B. Freedman'], 'year': 2018}}]}}
+    cited = 'Freedman (2019) found fewer admissions.'
+    found['dropped'] = measurement.join({'claims': [{'claim_id': 'C9', 'statement': cited, 'envelope': {}, 'origins': {}}]},
+                                        workspace, None, None, view)['dropped']
+    assert found['dropped'][0]['cites'] == {'surname': 'Freedman', 'year': 2018}
     run_dashboard(tmp_path, {}, 'S.selected="k"; S.measurement.k=' + json.dumps(found) + r''';
 const html=measurementHtml();
+assert.match(html,/1 numbers that name something, not measured<\/summary>.*leave both sides of the coverage check/s);
+assert.match(html,/<code>C9\/2019\/1<\/code> · publication year · cites Freedman 2018 \(a year off, as online and print years can differ\)/);
 assert.match(html,/Measurement · <span class="badge">Scoring incomplete<\/span> · 0 of \d+ sampled numbers scored/);
 assert.match(html,/edition 2 · <code>aaaaaaaaaaaa<\/code>/);
 assert.match(html,/Margin<\/dt><dd>0\.06 numbers \(1% of 6\)/);

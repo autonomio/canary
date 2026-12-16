@@ -226,9 +226,20 @@ def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, in
         return False
     if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after)):
         return True
+    return cited_reference(before, written, works) is not None
+
+
+def cited_reference(before: str, written: str, works: frozenset[tuple[str, int]]) -> Record | None:
+    """The run's reference a year is cited by: the first author's surname written directly before the year and that
+    reference's year, the same as the year or within 1 of it; None when no reference is."""
     name = NAME_BEFORE.search(before)
-    return name is not None and name.group(1).casefold() not in MONTHS \
-        and any((_folded(name.group(1)), int(written) + off) in works for off in (-1, 0, 1))
+    if name is None or name.group(1).casefold() in MONTHS:
+        return None
+    folded = _folded(name.group(1))
+    for year in (int(written), int(written) - 1, int(written) + 1):
+        if (folded, year) in works:
+            return {'surname': name.group(1), 'year': year}
+    return None
 
 
 MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',
@@ -365,10 +376,12 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
             verdict = verdicts.pop((claim['claim_id'], number['text'], number['occurrence']), None)
             reason = name_number(statement, number['start'], number['end'], works)
             if reason is not None:
+                cites = cited_reference(statement[:number['start']], number['text'], works) \
+                    if reason == 'publication year' else None
                 dropped.append({'id': f"{claim['claim_id']}/{number['text']}/{number['occurrence']}",
                                 'claim_id': claim['claim_id'], 'number': number, 'reason': reason,
                                 'context': statement[max(0, number['start'] - 30):number['end'] + 15],
-                                'values': verdict['verdict'] if verdict else None})
+                                'values': verdict['verdict'] if verdict else None, **({'cites': cites} if cites else {})})
                 continue
             anchor = _anchor(claim.get('envelope'), number['start'], number['end'], claim.get('origins'))
             envelope = claim.get('envelope') or {}
