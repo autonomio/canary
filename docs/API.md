@@ -289,11 +289,12 @@ The original IDs remain in the stored envelopes. A run sealed before the switch 
 under protocol 1.0; a run sealed after it sends the mapped envelopes in its edition bytes, as
 [Envelopes in the edition](#envelopes-in-the-edition) describes.
 
-Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/a01f077/scripts/worth.py).
-The copy in `study_worth.py` comes from the pinned receiver, `a01f077` (#109, core 1.21.0): two time points match when
-their values and units are equal and their starts are equal or either start is unstated, so a claim's own time point
-matches the shared counts the study results record. The 1.5 definitions in `resolvent_envelope_1_5.json` come from
-the same revision's [schema](https://github.com/autonomio/resolvent/blob/a01f077/docs/schemas/submission.schema.json),
+Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/b763776/scripts/worth.py).
+The copy in `study_worth.py` comes from the pinned receiver, `b763776` (#111, core 1.22.0): two time points match when
+their values and units are equal and their starts are the same or either start is unstated, so a claim's own time point
+matches the shared counts the study results record. Two named starts are the same when their names are equal ignoring
+case or one ends with the other as whole words, as "discharge" and "emergency-department discharge". The 1.5 definitions in `resolvent_envelope_1_5.json` come from
+the same revision's [schema](https://github.com/autonomio/resolvent/blob/b763776/docs/schemas/submission.schema.json),
 unchanged since `caf1f0b` (#107).
 Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
@@ -360,7 +361,9 @@ unit and value; how its subject is worded does not decide. A sample size the sta
 the group comparison matches only that group's recorded total, by role, or the results' whole total, so it cannot
 pass on the other arm's; a group that records no role takes the one its description gives, as in the group comparison.
 A time point no linked result records as its typed time point is listed as `time_point_not_in_result`; a start named
-as another, such as discharge, matches only a result counted from a start of the same name, ignoring case. Otherwise the claim's recorded time point is the
+as another, such as discharge, matches a result counted from a start of the same name, ignoring case, or from one
+whose name ends with it as whole words, as emergency-department discharge, the rule of Resolvent's worth;
+"hospital discharge" does not match "emergency-department discharge". Otherwise the claim's recorded time point is the
 outcome's `time_point`, with origin `claim_field` and its value's span in the statement, in place of one taken from
 the results, which can differ across the studies of a synthesis; the scope's `time` stays the claim's words. A malformed quantity or time point, or one whose words the statement does not
 write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. Each number an envelope sends is exact decimal text: a value read from a source keeps the text it was recorded with, a
@@ -448,8 +451,8 @@ study records they name mapped onto the contribution's own IDs. A run sealed bef
 byte for byte; Resolvent admits a 1.4 edition of such a run only after
 [autonomio/resolvent#100](https://github.com/autonomio/resolvent/issues/100).
 
-Each later edition of a 1.4 or 1.5 run is sent under 1.5, pinned to Resolvent `a01f077`, so a rebuilt envelope may
-carry an estimate; the editions of one run may move from 1.4 to 1.5. It names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
+Each later edition of a 1.4 or 1.5 run is sent under 1.5, pinned to Resolvent `b763776`, so a rebuilt envelope may
+carry an estimate; the editions of one run may move from 1.4 to 1.5. Edition 1 keeps the receiver revision it was sealed under, recorded in `claim-envelopes.json` as `destination_contract_revision`, so its bytes and digest stay the same when Canary moves its pin; a set sealed before the field names `a01f077` for 1.5 and `2a43775` for 1.4. It names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
 SHA-256 of that edition's JSON with sorted keys, no whitespace and UTF-8. `method_metadata.contribution_edition`
 keeps naming it by the SHA-256 of its bytes in `previous_sha256`. A correction edition rebuilds the envelopes from
 the corrected edition and the decisions recorded through it, and stores the set with the edition. An explicit rebuild
@@ -540,10 +543,13 @@ every other decision kind counts a software proposal only once a person accepts 
 
 Some numbers are not rows: publication years, isotope labels, strain or product codes and table or figure labels are
 listed in `dropped` with the reason. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
-or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references published that year is cited by,
-as in "Shafaghi 2016 in Iranian patients": every word before the comma of "Surname, Given", or else the last word that
+or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references is cited by, when that reference's year is the year or within 1 of it, as online and print years often differ,
+as in "Shafaghi 2016 in Iranian patients" or "Freedman (2019)" with a 2018 reference: every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
-after a month name, as in "May 2016", is a date. The result's `anchored_by_origin` counts the anchors that come from a study result
+whose first author's surname comes before it, alone or before "et al.", carries `cites`: the surname as written and
+`years`, the reference's year when it is the year written, else every reference year within 1 of it. A year
+after a month name, as in "May 2016", is a date. A dropped number is neither a row nor covered by Values, so it leaves
+both sides of `anchors_cover_values`; the dashboard lists each with its reason, its words and its Values verdict. The result's `anchored_by_origin` counts the anchors that come from a study result
 field, `result_field`, from a quantity or time point the claim records it asserts, `claim_field`, and from the text reader,
 `text_checked`.
 

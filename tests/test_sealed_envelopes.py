@@ -130,6 +130,42 @@ def test_a_run_sealed_under_1_4_keeps_edition_1_and_its_corrections_follow_under
     assert document(rows[1]['body'])['edition']['replaces_sha256'] == sealed_envelopes.digest(first)
 
 
+def test_edition_1_keeps_the_receiver_revision_it_was_sealed_under_when_canary_moves_its_pin(tmp_path, monkeypatch):
+    from test_contribution_editions import correction, document, record, revised
+
+    from canary import contribution_editions, review_history
+    from canary import research_bundle as bundle_store
+    old = sealed_envelopes.SEALED_REVISIONS['1.5']
+    with monkeypatch.context() as patched:
+        patched.setattr(sealed_envelopes, 'REVISIONS', dict(sealed_envelopes.REVISIONS, **{'1.5': old}))
+        before = sealed_run(tmp_path / 'before')
+    path = before / sealed_envelopes.NAME
+    found = json.loads(path.read_text())
+    assert found.pop('destination_contract_revision') == old
+    with review_history.locked(before):
+        path.write_text(json.dumps(found, ensure_ascii=False, sort_keys=True) + '\n', encoding='utf-8')
+        bundle_store._seal(before, 'finished')
+    recorded = sealed_run(tmp_path / 'recorded')
+    assert json.loads((recorded / sealed_envelopes.NAME).read_text())['destination_contract_revision'] == \
+        sealed_envelopes.RESOLVENT_REVISION
+    first = {run: contribution_editions.sealed_bytes(run) for run in (before, recorded)}
+    assert json.loads(first[before])['method_metadata']['destination_contract_revision'] == old
+    later = 'f' * 40
+    monkeypatch.setattr(sealed_envelopes, 'REVISIONS', dict(sealed_envelopes.REVISIONS, **{'1.5': later}))
+    for run, pin in ((before, old), (recorded, sealed_envelopes.RESOLVENT_REVISION)):
+        assert contribution_editions.sealed_bytes(run) == first[run]
+        replaced = record(run, correction('Corrected value', revised()))
+        last = review_history.edition(run)['last_entry']
+        review_history.append(run, correction('Corrected again', revised('Revised twice.'), status='modified'),
+                              request_id='r2', expected_last_entry=last, replaces=replaced)
+        rows = stored(run)
+        assert rows[0]['body'] == first[run] and contribution_editions.unlinked(rows) == []
+        assert [document(r['body'])['method_metadata']['destination_contract_revision'] for r in rows] == [pin, later, later]
+        assert document(rows[1]['body'])['edition']['replaces_sha256'] == sealed_envelopes.digest(json.loads(first[run]))
+        assert 'destination_contract_revision' not in json.loads(
+            contribution_editions.sealed_set(run, first[run])['body'])
+
+
 def test_a_correction_built_by_another_builder_names_both_reasons_and_both_fingerprints(tmp_path, monkeypatch):
     from test_contribution_editions import correction, document, record, revised
 

@@ -218,20 +218,34 @@ def cited_works(view: Record | None) -> frozenset[tuple[str, int]]:
 
 def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, int]]) -> bool:
     """Whether the year `written` is cited: after "et al.", with a possessive, inside brackets that close after it, or
-    after a word the first author of one of the run's references published that year is cited by. Each of these may
+    after a word the first author of one of the run's references is cited by, when that reference's year is within 1 of
+    it, as online and print years often differ. Each of these may
     put the year in its own brackets, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it,
     as in (2016a), or followed by more years, as in (2016, 2018)."""
     if OPENED.search(before) and not CLOSED.match(after):
         return False
     if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after)):
         return True
-    name = NAME_BEFORE.search(before)
-    return name is not None and name.group(1).casefold() not in MONTHS \
-        and (_folded(name.group(1)), int(written)) in works
+    return cited_reference(before, written, works) is not None
+
+
+def cited_reference(before: str, written: str, works: frozenset[tuple[str, int]]) -> Record | None:
+    """The run's reference a year is cited by: the first author's surname written directly before the year, or before
+    "et al.", and that reference's year, the same as the year or within 1 of it; None when no reference is. When the
+    year itself is not a reference's, every year within 1 that is one is listed under `years`."""
+    name = NAME_BEFORE.search(ETAL_BEFORE.sub('', before))
+    if name is None or name.group(1).casefold() in MONTHS:
+        return None
+    folded = _folded(name.group(1))
+    if (folded, int(written)) in works:
+        return {'surname': name.group(1), 'years': [int(written)]}
+    years = [year for year in (int(written) - 1, int(written) + 1) if (folded, year) in works]
+    return {'surname': name.group(1), 'years': years} if years else None
 
 
 MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',
           'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec')
+ETAL_BEFORE = re.compile(r"\s+et al\.(?:['\u2019]s)?(?=\s*[(\[]?\s*$)")
 NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*?)(?:['\u2019]s)?(?:\s+|\s*[(\[]\s*)$")
 
 
@@ -239,7 +253,8 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
     from 1900 to 2099 after "et al.", alone in brackets or not, after a capitalised name with a possessive, as in "Wang 2024's trial", after
     a capitalised name inside brackets that close after the year, as in "(Wang 2024)", or after a word the first
-    author of one of the run's references published that year is cited by (see `surnames`), as in "Shafaghi 2016 in
+    author of one of the run's references is cited by (see `surnames`), the reference's year within 1 of the year, as in
+    "Shafaghi 2016 in
     Iranian patients"; never
     one followed by a unit or %; a number after an
     element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
@@ -363,10 +378,12 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
             verdict = verdicts.pop((claim['claim_id'], number['text'], number['occurrence']), None)
             reason = name_number(statement, number['start'], number['end'], works)
             if reason is not None:
+                cites = cited_reference(statement[:number['start']], number['text'], works) \
+                    if reason == 'publication year' else None
                 dropped.append({'id': f"{claim['claim_id']}/{number['text']}/{number['occurrence']}",
                                 'claim_id': claim['claim_id'], 'number': number, 'reason': reason,
                                 'context': statement[max(0, number['start'] - 30):number['end'] + 15],
-                                'values': verdict['verdict'] if verdict else None})
+                                'values': verdict['verdict'] if verdict else None, **({'cites': cites} if cites else {})})
                 continue
             anchor = _anchor(claim.get('envelope'), number['start'], number['end'], claim.get('origins'))
             envelope = claim.get('envelope') or {}

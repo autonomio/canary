@@ -12,7 +12,7 @@ import re
 from fractions import Fraction
 from typing import Any
 
-from .study_worth import field_key
+from .study_worth import field_key, same_start
 
 Record = dict[str, Any]
 FIELD = 'result_field'
@@ -1248,7 +1248,7 @@ def claimed_time_point(statement: str, recorded: Any, results: list[Record], iss
                           _counted_from(timing.get('from'), timing.get('from_other'))))
     unstarted = ('not_reported', None)
     claimed = _counted_from(start, recorded.get('from_other'))
-    if typed and not any(seen == signature and (claimed in unstarted or origin in unstarted or origin == claimed)
+    if typed and not any(seen == signature and (claimed in unstarted or origin in unstarted or same_start(origin, claimed))
                          for seen, origin in typed):
         named = {'from_other': recorded['from_other'].strip()} if start == 'other' and claimed is not None else {}
         issues.append({'kind': 'time_point_not_in_result', 'value': amount, 'unit': unit, 'from': start, **named})
@@ -1256,11 +1256,11 @@ def claimed_time_point(statement: str, recorded: Any, results: list[Record], iss
 
 
 def _counted_from(start: Any, other: Any) -> Any:
-    """A time point's start as compared: the named start, another start by its name, ignoring case and surrounding
-    space, or None for another start that is not named, which is compared as unstated."""
+    """A time point's start as compared by `same_start`: the listed start, another start by its name, or None for
+    another start that is not named, which is compared as unstated."""
     if start != 'other':
         return start
-    return ('other', other.strip().casefold()) if isinstance(other, str) and other.strip() else None
+    return {'other': other.strip()} if isinstance(other, str) and other.strip() else None
 
 
 def asserted_time_point(statement: str, recorded: Any) -> Record | None:

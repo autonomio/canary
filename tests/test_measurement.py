@@ -249,8 +249,15 @@ def test_the_dashboard_shows_the_result_and_a_scoring_form_for_each_sampled_numb
              'edition': {'number': 2, 'sha256': SHA}, 'rows': joined['rows'], 'sample': drawn,
              'unmatched_verdicts': [dict(verdict('9.9'), reason='The claim writes no such number.')],
              'claims_sharing_id': [], 'result': measurement.result(joined['rows'], {}, drawn, chosen, {'sha256': SHA})}
+    view = {'answer': {'references': [{'paper': {'authors': ['Stephen B. Freedman'], 'year': 2018}}]}}
+    cited = 'Freedman (2019) found fewer admissions.'
+    found['dropped'] = measurement.join({'claims': [{'claim_id': 'C9', 'statement': cited, 'envelope': {}, 'origins': {}}]},
+                                        workspace, None, None, view)['dropped']
+    assert found['dropped'][0]['cites'] == {'surname': 'Freedman', 'years': [2018]}
     run_dashboard(tmp_path, {}, 'S.selected="k"; S.measurement.k=' + json.dumps(found) + r''';
 const html=measurementHtml();
+assert.match(html,/1 numbers that name something, not measured<\/summary>.*leave both sides of the coverage check/s);
+assert.match(html,/<code>C9\/2019\/1<\/code> · publication year · cites Freedman 2018 \(a year off, as online and print years can differ\)/);
 assert.match(html,/Measurement · <span class="badge">Scoring incomplete<\/span> · 0 of \d+ sampled numbers scored/);
 assert.match(html,/edition 2 · <code>aaaaaaaaaaaa<\/code>/);
 assert.match(html,/Margin<\/dt><dd>0\.06 numbers \(1% of 6\)/);
@@ -587,6 +594,37 @@ def test_a_year_in_its_own_brackets_after_a_citation_is_a_publication_year():
                       'Marchetti et al. (2016a) found', 'Marchetti (2016, 2018) found', 'Smith et al. (2016b; 2019) found'):
         years = [n for n in numbers(statement) if len(n['text']) == 4]
         assert [name_number(statement, n['start'], n['end'], works) for n in years] == ['publication year'] * len(years)
-    for statement in ('Marchetti (2015) found', 'Smith (2019 data) rose', 'In (2019) rose', 'Among (1999) adults',
+    for statement in ('Marchetti (2014) found', 'Smith (2019 data) rose', 'In (2019) rose', 'Among (1999) adults',
                       'Marchetti et al. (2016 children) rose', 'Marchetti (2016, 40 children) rose'):
         assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement
+
+
+def test_a_year_one_off_its_references_year_after_the_first_authors_surname_is_a_citation_year_on_both_sides(tmp_path):
+    view = {'answer': {'references': [{'paper': {'authors': ['Stephen B. Freedman'], 'year': 2018}}]}}
+    for statement in ('Freedman (2019) found fewer admissions.', 'Freedman 2017 found fewer admissions.',
+                      'Freedman et al. (2019) found fewer admissions.', "Freedman's 2019 trial found fewer admissions.",
+                      "Freedman et al.'s (2019) trial found fewer admissions."):
+        joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': {}, 'origins': {}}]},
+                                  tmp_path, {'claim_ids': 'canary', 'verdicts': [
+                                      {'claim_id': 'C1', 'number': statement.split('20')[1][:2].join(('20', '')),
+                                       'occurrence': 1, 'verdict': 'fail'}]}, None, view)
+        assert [d['reason'] for d in joined['dropped']] == ['publication year'] and joined['rows'] == [], statement
+        assert joined['unmatched_verdicts'] == [] and joined['dropped'][0]['values'] == 'fail', statement
+    for statement in ('Freedman 2020 found fewer admissions.', 'Freedman (2016) found fewer admissions.',
+                      'Friedman 2019 found fewer admissions.'):
+        joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': {}, 'origins': {}}]},
+                                  tmp_path, None, None, view)
+        assert joined['dropped'] == [] and len(joined['rows']) == 1, statement
+
+
+def test_a_dropped_year_names_every_reference_it_can_cite_including_after_et_al(tmp_path):
+    from canary.measurement import cited_reference
+    works = frozenset({('freedman', 2018)})
+    for before in ('Freedman (', 'Freedman et al. (', "Freedman et al.'s (", 'Freedman ', 'Freedman et al. '):
+        assert cited_reference(before, '2019', works) == {'surname': 'Freedman', 'years': [2018]}, before
+    assert cited_reference('Freedman et al. (', '2018', works) == {'surname': 'Freedman', 'years': [2018]}
+    assert cited_reference('Freedman (', '2020', works) is None and cited_reference('Smith et al. (', '2019', works) is None
+    both = frozenset({('freedman', 2017), ('freedman', 2019)})
+    assert cited_reference('Freedman (', '2018', both) == {'surname': 'Freedman', 'years': [2017, 2019]}
+    assert cited_reference('Freedman (', '2019', both) == {'surname': 'Freedman', 'years': [2019]}
+

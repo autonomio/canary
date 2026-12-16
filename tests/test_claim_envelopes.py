@@ -1297,6 +1297,21 @@ def test_the_claims_recorded_time_point_is_the_outcomes_with_its_span_unless_its
     assert rows[0]['envelope']['outcome']['time_point'] == '6 weeks'
 
 
+def test_a_claims_less_specific_named_start_is_the_results_named_start_ending_with_it():
+    text = 'Eradication was 1.22 times as likely with the synbiotic during the 2 days after discharge.'
+    point = {'value': '2', 'unit': 'day', 'from': 'other', 'from_other': 'discharge', 'words': 'the 2 days after discharge'}
+    timing = {'value': dict(bound('2', 'W1-p1'), origin='reported'), 'unit': 'day', 'from': 'other',
+              'from_other': 'emergency-department discharge'}
+    for named, matched in (('discharge', True), ('Emergency-Department Discharge', True), ('hospital discharge', False),
+                           ('charge', False)):
+        stated = claim(text=text, asserted_scope=dict(SCOPE, time_point=dict(point, from_other=named)))
+        rows, _ = built({'claims': [stated], 'study_results': [result(timing=timing)]})
+        missing = [i for i in rows[0]['issues'] if i['kind'] == 'time_point_not_in_result']
+        assert ('span' in rows[0]['envelope']['outcome']['time_point']['value']) is matched, named
+        assert missing == ([] if matched else [{'kind': 'time_point_not_in_result', 'value': '2', 'unit': 'day',
+                                                'from': 'other', 'from_other': named}]), named
+
+
 def test_the_dashboard_marks_the_claims_time_point_and_says_it_is_the_claims(tmp_path):
     import re
     import subprocess

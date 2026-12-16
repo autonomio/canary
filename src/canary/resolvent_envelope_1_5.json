@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Resolvent contribution protocol 1.5: claim envelope and study record",
-  "description": "Copied from autonomio/resolvent docs/schemas/submission.schema.json at a01f077 (#109), unchanged since caf1f0b (#107); only the envelope, the study record and the definitions they use.",
+  "description": "Copied from autonomio/resolvent docs/schemas/submission.schema.json at b763776 (#111), unchanged since caf1f0b (#107); only the envelope, the study record and the definitions they use.",
   "$defs": {
     "assertion": {
       "type": "object",

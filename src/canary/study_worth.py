@@ -123,18 +123,37 @@ def _value_unit_start(value: Any) -> tuple[Fraction, str, Any] | None:
     number, unit, start = value.get('value'), value.get('unit'), value.get('from')
     if not isinstance(number, dict) or 'decimal' not in number or not isinstance(unit, str):
         return None
-    return Fraction(number['decimal']), unit, None if isinstance(start, dict) and 'state' in start else field_key(start)
+    return Fraction(number['decimal']), unit, None if isinstance(start, dict) and 'state' in start else start
+
+
+def _start_name(start: Any) -> str | None:
+    """A named start's name, case folded and stripped; None for a listed start or an empty name."""
+    if isinstance(start, dict) and isinstance(start.get('other'), str):
+        return start['other'].casefold().strip() or None
+    return None
+
+
+def same_start(one: Any, other: Any) -> bool:
+    """Whether two stated starts are the same: equal, or two named starts whose names are equal ignoring case or
+    where one name ends with the other as whole words, as "discharge" and "emergency-department discharge"."""
+    if field_key(one) == field_key(other):
+        return True
+    names = _start_name(one), _start_name(other)
+    if None in names:
+        return False
+    shorter, longer = sorted(names, key=len)
+    return shorter == longer or longer.endswith(shorter) and not longer[-len(shorter) - 1].isalnum()
 
 
 def same_time_point(one: Any, other: Any) -> bool:
-    """Whether two time points name the same time: equal as written, or with equal value and unit and either equal
-    starts or the start unstated on either side; two different stated starts do not match."""
+    """Whether two time points name the same time: equal as written, or with equal value and unit and either the
+    same start by `same_start` or the start unstated on either side; two different stated starts do not match."""
     if stated_time_point(one) and stated_time_point(other) and time_point(one) == time_point(other):
         return True
     first, second = _value_unit_start(one), _value_unit_start(other)
     if first is None or second is None or first[:2] != second[:2]:
         return False
-    return first[2] is None or second[2] is None or first[2] == second[2]
+    return first[2] is None or second[2] is None or same_start(first[2], second[2])
 
 
 def matches_outcome(entry: dict, outcome: dict) -> bool:
