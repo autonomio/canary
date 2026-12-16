@@ -661,3 +661,43 @@ def test_edition_list_withholds_private_corrections_even_in_later_editions(tmp_p
     assert [c['entry_id'] for c in three['corrections']] == [second]
     assert client.get(route + '/3').status_code == 400
     assert contribution_editions.summary(editions(workspace)[-1])['corrections'][0]['reason'] == private
+
+
+def test_the_api_mcp_and_cli_say_what_correcting_a_field_needs_from_the_latest_edition(tmp_path, review_client,
+                                                                                      monkeypatch, capsys):
+    import httpx
+    from canary import api_contract, cli, command_client, mcp_server, runs
+    client, registry, _, dispatch = review_client
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    finish(workspace)
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    route = f'/api/runs/{key}/value-correction'
+    tool = mcp_server.tool_catalog(api_contract.document())['canary_value_correction_form']
+    subject = 'value:result:S1/fields/value'
+    found = client.get(route, params={'subject': subject})
+    assert found.status_code == 200, found.text
+    form = found.json()
+    jsonschema.validate(form, tool['tool'].outputSchema)
+    assert (form['kind'], form['record'], form['id'], form['field'], form['edition']) == ('value', 'result', 'S1',
+                                                                                          'fields/value', 1)
+    assert [c['claim_id'] for c in form['claims']] == ['C1'] and [s['index'] for s in form['summary']] == [1]
+    assert form['current']['passage_ids'] and 'text' in form['current'] and form['paired'] is None
+    assert 'W1-p0001' in [p['id'] for p in form['passages']]
+    jsonschema.validate({'text': '4.3', 'passage_ids': ['W1-p0001']}, form['schema'])
+    saved = client.post(f'/api/runs/{key}/review-decisions', json={'request_id': 'r1', 'expected_last_entry': 'initial',
+                                                                    'decision': correction('Corrected value', revised())})
+    assert saved.status_code == 200
+    later = client.get(route, params={'subject': subject}).json()
+    assert later['edition'] == 2 and later['current']['text'] == 'Corrected value'
+    assert later['claims'] == [{'claim_id': 'C1', 'text': 'Revised claim.'}]
+    for bad in ('value:result:S1/fields/missing/deeper', 'value:result:S9/fields/value', 'value:result:S1/claims'):
+        refused = client.get(route, params={'subject': bad})
+        assert refused.status_code == 400 and refused.json()['code'] == 'field_not_correctable', bad
+    assert client.get('/api/runs/unknown/value-correction', params={'subject': subject}).status_code == 404
+    real = httpx.Client
+    monkeypatch.setattr(command_client.httpx, 'Client',
+                        lambda **options: real(base_url='http://127.0.0.1:8789', transport=httpx.MockTransport(dispatch)))
+    capsys.readouterr()
+    assert cli.main(['decisions', key, '--field', subject, '--port', '8789']) == 0
+    assert json.loads(capsys.readouterr().out)['edition'] == 2

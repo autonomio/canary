@@ -633,6 +633,17 @@ def listing(workspace: Path, *, store: Path | None = None) -> list[Record]:
     return items
 
 
+def correction_form(workspace: Path, subject: str, *, store: Path | None = None) -> Record:
+    """What correcting the field `subject` names needs, read from the latest contribution edition as the next
+    correction will be applied to it, with that edition's number."""
+    from . import review_history
+    rows = review_history.contribution_rows(workspace, store=store)
+    latest = rows[-1] if rows else {'number': 1, 'body': sealed_bytes(Path(workspace))}
+    _, research = _research(_expanded(latest['body']))
+    found = value_corrections.field_form(research, subject, value_corrections.held_passages(research, workspace))
+    return dict(found, edition=latest['number'])
+
+
 def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
     """The exact bytes of one contribution edition."""
     from . import bundle_connectors, review_history

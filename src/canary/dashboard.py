@@ -2091,6 +2091,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(200, dict(key=row['key'], **found), headers={'Cache-Control': 'no-store'})
 
+    def _value_correction(self, path: str, subject: str) -> None:
+        from . import contribution_editions
+        row = runs.get(unquote(path.split('/')[3]), self.supervisor.registry)
+        if not row or not row.get('bundle') or not Path(row['bundle']).is_dir():
+            self._send(404, {'error': 'Unknown research bundle', 'code': 'unknown_run'})
+            return
+        workspace, store = self._decision_paths(row)
+        try:
+            found = contribution_editions.correction_form(workspace, subject, store=store)
+        except (review_history.ReviewStorageError, contribution_editions.EditionRefused, OSError):
+            self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
+            return
+        except ValueError as error:
+            self._send(400, {'error': str(error)[:300], 'code': 'field_not_correctable'})
+            return
+        self._send(200, found, headers={'Cache-Control': 'no-store'})
+
     def _contribution_editions(self, path: str) -> None:
         from . import contribution_editions
         parts = path.split('/')
@@ -2328,6 +2345,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._assessments(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/review-decisions", parsed.path):
                 self._review_decisions(parsed.path, edition=query.get('last_entry', [None])[0])
+            elif re.fullmatch(r"/api/runs/[^/]+/value-correction", parsed.path):
+                self._value_correction(parsed.path, query.get('subject', [''])[0])
             elif re.fullmatch(r"/api/runs/[^/]+/contribution-editions(/[1-9][0-9]*)?", parsed.path):
                 self._contribution_editions(parsed.path)
             elif re.fullmatch(r"/api/runs/[^/]+/claim-envelopes", parsed.path):

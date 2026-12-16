@@ -122,7 +122,10 @@ def run(args, port):
                 value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/prisma/' + args.cmd)
             elif args.cmd == 'decisions':
                 path = '/api/runs/' + quote(args.key, safe='') + '/review-decisions'
-                if args.submit:
+                if args.field:
+                    value = request(client, 'GET', '/api/runs/' + quote(args.key, safe='') + '/value-correction',
+                                    params={'subject': args.field})
+                elif args.submit:
                     body = json.loads(Path(args.submit).read_text(encoding='utf-8'))
                     if isinstance(body, dict):
                         body.setdefault('interface', 'file_import')
