@@ -546,7 +546,8 @@ listed in `dropped` with the reason. A year is a publication year after "et al."
 or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references is cited by, when that reference's year is the year or within 1 of it, as online and print years often differ,
 as in "Shafaghi 2016 in Iranian patients" or "Freedman (2019)" with a 2018 reference: every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
-found this way carries `cites`, the surname as written and the reference's year. A year
+whose first author's surname comes before it, alone or before "et al.", carries `cites`: the surname as written and
+`years`, the reference's year when it is the year written, else every reference year within 1 of it. A year
 after a month name, as in "May 2016", is a date. A dropped number is neither a row nor covered by Values, so it leaves
 both sides of `anchors_cover_values`; the dashboard lists each with its reason, its words and its Values verdict. The result's `anchored_by_origin` counts the anchors that come from a study result
 field, `result_field`, from a quantity or time point the claim records it asserts, `claim_field`, and from the text reader,
