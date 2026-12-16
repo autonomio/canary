@@ -199,9 +199,9 @@ what you entered for you to check. Rebuild the envelopes to see how the correcti
 `GET /api/runs/{key}/value-correction?subject=value:result:SR1/outcome_result/estimate` says what correcting one field
 needs, read from the latest contribution edition: `kind` (`value`, `count`, `registration`, `label`, `shares`,
 `population` or `precision_kind`), `schema`, the shape the new value takes, `current`, its value as sent in the shape a
-correction gives, `edition`, `evidence_required`, `claims` and `summary`, each with its current text, which the correction
+correction gives, `edition`, `claims` and `summary`, each with its current text, which the correction
 must answer for, `paired`, the study whose matching copy it also corrects, and `passages`, those the run holds from the
-record's reports. It returns 400 with code `field_not_correctable` when Canary cannot correct the field or the latest
+record's reports. Every correction cites at least one passage the run holds. It returns 400 with code `field_not_correctable` when Canary cannot correct the field or the latest
 edition does not send it. The MCP tool is `canary_value_correction_form`; from the CLI,
 `canary decisions KEY --field SUBJECT`.
 

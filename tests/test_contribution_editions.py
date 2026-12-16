@@ -734,6 +734,15 @@ const answers={mode:'cited',text:'Corrected value',reason:'The table gives anoth
 const data=(extra={})=>({get:k=>({...answers,...extra})[k] ?? null,getAll:k=>k==='passage' ? ['W1-p0001'] : []});
 assert.deepEqual(valueUnanswered(form,data({'claim:C1':null})),['claim C1']);
 assert.deepEqual(valueUnanswered(form,data()),[]);
+assert.equal(valueProblem(form,data()),null);
+assert.equal(valueProblem(form,data({'claim:C1':null})),'Answer for claim C1 before saving.');
+assert.equal(valueProblem(form,data({'claim:C1_text':'  '})),'Give the corrected text of claim C1 before saving.');
+assert.equal(valueProblem(form,{get:data().get,getAll:()=>[]}),'Cite at least one passage the run holds.');
+assert.equal(valueProblem(form,data({reason:' ',role:''})),'Give the reason, your role before saving.');
+assert.throws(()=>valueDecision(form,'Value',data({text:'  '})),/^Error: Give the value as the source writes it\.$/);
+assert.throws(()=>valueDecision(form,'Value',data({mode:'state',state:'unclear',basis:' '})),/^Error: Give the basis of the state\.$/);
+assert.throws(()=>valueDecision({...form,schema:{type:'string'}},'Value',data({mode:'words',words:' '})),/cannot be left empty/);
+assert.equal(valueDecision({...form,schema:{type:['string','null']}},'Value',data({mode:'words',words:' '})).correction.value,null);
 const decision=valueDecision(form,'Value',data());
 assert.deepEqual(decision.correction.value,{text:'Corrected value',passage_ids:['W1-p0001']});
 assert.deepEqual(valueDecision(form,'Value',data({mode:'none'})).correction.value,null);

@@ -457,7 +457,6 @@ def field_form(payload: dict, subject: str, held: dict[str, dict]) -> dict:
                 for pid, found in held.items() if found.get('reference_id') in references]
     return {'subject_id': subject, 'record': record, 'id': identifier, 'field': joined, 'kind': kind,
             'schema': _field_schema(record, kind, joined), 'current': _session(current),
-            'evidence_required': kind in ('population', 'shares', 'label'),
             'claims': [{'claim_id': c, 'text': texts.get(c)} for c in linked],
             'summary': [{'index': i, 'text': summary[i - 1].get('text')} for i in summary_entries(payload, linked)],
             'paired': paired, 'passages': passages}

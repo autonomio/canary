@@ -5227,7 +5227,7 @@
       ${form.paired ? `<p>This also corrects the matching record in study ${esc(form.paired.id)}.</p>` : ''}
       <fieldset><legend>The new value</legend>${modes.map(m=>`<label><input type="radio" name="mode" value="${m.mode}"${m.mode===chosen ? ' checked' : ''}> ${esc(VALUE_MODES[m.mode])}</label>`).join(' ')}
       ${modes.map(m=>`<fieldset data-value-mode="${m.mode}"${m.mode===chosen ? '' : ' hidden disabled'}>${part[m.mode](m)}</fieldset>`).join('')}</fieldset>
-      <fieldset><legend>Passages the correction cites${form.evidence_required ? ' (at least one)' : ''}</legend>
+      <fieldset><legend>Passages the correction cites (at least one)</legend>
       <div class="passage-choices">${form.passages.map(p=>`<label><input type="checkbox" name="passage" value="${esc(p.id)}"${cited.has(p.id) ? ' checked' : ''}> <code>${esc(p.id)}</code> ${esc(p.text.slice(0,200))}</label>`).join('') || '<p class="hint">The run holds no passage from this record’s reports.</p>'}</div>
       <label>Other passage IDs the run holds, separated by commas<input name="other_passages"></label></fieldset>
       <label>Reason for this correction<textarea name="reason" required></textarea></label>
@@ -5250,6 +5250,18 @@
       .filter(([name])=>!data.get(name)).map(([,label])=>label);
   }
 
+  function valueProblem(form, data) {
+    const missing=valueUnanswered(form,data);
+    if (missing.length) return 'Answer for '+missing.join(', ')+' before saving.';
+    const said=k=>String(data.get(k) ?? '').trim();
+    const unrevised=[...form.claims.map(x=>['claim:'+x.claim_id,'claim '+x.claim_id]),...form.summary.map(x=>['summary:'+x.index,'summary entry '+x.index])]
+      .filter(([name])=>data.get(name)==='revised' && !said(name+'_text')).map(([,l])=>l);
+    if (unrevised.length) return 'Give the corrected text of '+unrevised.join(', ')+' before saving.';
+    if (!valuePassages(data).length) return 'Cite at least one passage the run holds.';
+    const blank=[['reason','the reason'],['author','your name'],['role','your role']].filter(([k])=>!said(k)).map(([,l])=>l);
+    return blank.length ? 'Give '+blank.join(', ')+' before saving.' : null;
+  }
+
   function parsedJson(text, what) {
     try { return JSON.parse(text); }
     catch (error) { throw new Error(what+' cannot be read as JSON: '+error.message); }
@@ -5261,9 +5273,14 @@
     if (mode==='none') value=null;
     else if (mode==='choice') value=words('choice');
     else if (mode==='count') value=Number(words('count'));
-    else if (mode==='words') value=words('words').trim() || null;
-    else if (mode==='state') value={state:words('state'),basis:words('basis').trim(),passage_ids:passages};
-    else if (mode==='precision') value=Object.fromEntries([['kind',words('precision_kind')],...PRECISION_PARTS.map(([k,l])=>{
+    else if (mode==='words') {
+      value=words('words').trim() || null;
+      if (value===null && !shapeModes(form.schema).find(m=>m.mode==='words')?.nullable) throw new Error('Give the new value; this field cannot be left empty.');
+    } else if (mode==='state') {
+      value={state:words('state'),basis:words('basis').trim(),passage_ids:passages};
+      if (!value.basis) throw new Error('Give the basis of the state.');
+    } else if (mode==='precision') {
+      value=Object.fromEntries([['kind',words('precision_kind')],...PRECISION_PARTS.map(([k,l])=>{
       const as=words('precision_'+k+'_as') || 'value', text=words('precision_'+k).trim();
       const own=words('precision_'+k+'_passages').split(',').map(x=>x.trim()).filter(Boolean), ids=own.length ? own : passages;
       if (as==='none') return [k,null];
@@ -5272,8 +5289,9 @@
       const calculation=words('precision_'+k+'_calculation').trim();
       return [k,{text,passage_ids:ids,origin:words('precision_'+k+'_origin') || 'reported',calculation:calculation ? parsedJson(calculation,'The calculation of '+l) : null}];
     })]);
-    else if (mode==='cited') {
+    } else if (mode==='cited') {
       value={text:words('text').trim(),passage_ids:passages};
+      if (!value.text) throw new Error('Give the value as the source writes it.');
       if (data.get('origin')!=null) {
         const calculation=words('calculation').trim();
         Object.assign(value,{origin:words('origin'),calculation:calculation ? parsedJson(calculation,'The calculation') : null});
@@ -5338,9 +5356,8 @@
           e.preventDefault();
           if (key!==S.selected) return;
           const status=form.querySelector('.discussion-status'), save=form.querySelector('[type="submit"]');
-          const data=new FormData(form), missing=valueUnanswered(held,data);
-          if (missing.length) { status.textContent='Answer for '+missing.join(', ')+' before saving.'; return; }
-          if (held.evidence_required && !valuePassages(data).length) { status.textContent='Cite at least one passage the run holds.'; return; }
+          const data=new FormData(form), problem=valueProblem(held,data);
+          if (problem) { status.textContent=problem; return; }
           let decision;
           try { decision=valueDecision(held,label,data); }
           catch (error) { status.textContent=error.message; return; }
