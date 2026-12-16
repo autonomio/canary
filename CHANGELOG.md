@@ -2,8 +2,8 @@
 
 ## v0.34.1 on 16th of December, 2026
 
-- Fix the study membership check counting a study that records a review as an `other` report or a `secondary_analysis` of its trial, as a correction does when the study table represents the trials a review pools, as a mismatch; the mismatch withheld every claim relying on those studies at the correction round limit though the audit supported them, since no correction can change the review's own list of studies. A review's own report must still sit in exactly the studies its review names.
-- Name each study report's kind in the study table and mark a secondary report of a review.
+- Fix the study membership check counting a study that records a review only as an `other` report or a `secondary_analysis` of its trial, as a correction does when the study table represents the trials a review pools, as a mismatch; the mismatch withheld every claim relying on those studies at the correction round limit though the audit supported them, since no correction can change the review's own list of studies. A review's own report must still sit in exactly the studies its review names.
+- Name each study report's kind in the study table and mark a review's reports in a study as secondary when every one is.
 
 ## v0.34.0 on 16th of December, 2026
 
