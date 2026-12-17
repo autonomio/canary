@@ -653,3 +653,14 @@ def test_citation_years_after_online_in_two_author_citations_or_with_text_in_the
                       'Carter and Fedorowicz (2014) found it.', 'Brahm\u2019s appraisal of Freedman (2006) found it.',
                       'Checa-Ros (2012) found it.'):
         assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement
+
+
+def test_a_number_after_a_culture_collection_code_is_a_strain_name():
+    from canary.measurement import name_number, numbers
+    for statement in ('randomized controlled trial of Lactobacillus reuteri DSM 17938 in children',
+                      'Weizmannia coagulans MTCC 5856 versus placebo', 'L. rhamnosus GG ATCC 53103 daily',
+                      'Saccharomyces boulardii CNCM I-745 for 5 days'):
+        [code] = [n for n in numbers(statement) if len(n['text']) >= 3]
+        assert name_number(statement, code['start'], code['end']) == 'strain or product code', statement
+    for statement in ('DSM-5 criteria in 120 children', 'MTCC strains in 40 children'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement) if n['text'] in ('120', '40')} == {None}
