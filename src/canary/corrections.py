@@ -74,7 +74,7 @@ def study_accounting_scopes(payload, audit):
 def study_accounting_effects(payload, audit, *, every_synthesis=False):
     """Trace affected study records to evidence, study results and the claims that rely on them.
 
-    A synthesis passes its results to the claims stating its pooled result; before 0.34.2 it passed them to every claim
+    A combined synthesis passes its results to the derived comparisons stating its pooled result; before 0.34.2 it passed them to every claim
     it lists, which every_synthesis reproduces for checkpoints recorded then.
     """
     from .study_table import result_passage_ids
@@ -94,11 +94,12 @@ def study_accounting_effects(payload, audit, *, every_synthesis=False):
             linked_evidence[link['to_claim_id']].update(link.get('evidence_ids', []))
     kinds = {claim['id']: claim.get('kind') for claim in claims}
     for synthesis in payload.get('syntheses', []):
-        pooled = (synthesis.get('grouping') or {}).get('decision') == 'combined'
+        grouping = synthesis.get('grouping')
+        pooled = isinstance(grouping, dict) and grouping.get('decision') == 'combined'
         if not (pooled or every_synthesis):
             continue
         for claim_id in synthesis.get('claim_ids', []):
-            if claim_id in linked_results and (every_synthesis or kinds[claim_id] != 'reported_finding'):
+            if claim_id in linked_results and (every_synthesis or kinds[claim_id] == 'derived_comparison'):
                 linked_results[claim_id].update(synthesis.get('study_result_ids', []))
 
     for reason, scope in scopes:

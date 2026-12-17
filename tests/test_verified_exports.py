@@ -302,18 +302,22 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
              evidence_ids=['E4'], study_result_ids=['R2']),
         dict(first, id='C5', text='The other trial again, inside the pooled synthesis.', evidence_ids=['E5'],
              study_result_ids=['R2']),
+        dict(first, id='C6', text='The authors read the pooled trials favourably.', kind='author_interpretation',
+             evidence_ids=['E6'], study_result_ids=['R2']),
     ])
     raw['evidence'].extend(dict(raw['evidence'][0], id=identifier, passage_ids=['W2-p0001'])
-                           for identifier in ('E2', 'E3', 'E4', 'E5'))
+                           for identifier in ('E2', 'E3', 'E4', 'E5', 'E6'))
     raw['study_results'] = [{'id': identifier, 'reference_ids': [work], 'result_type': 'measured',
         'fields': {name: ({'text': 'Synthetic value', 'passage_ids': [work + '-p0001']} if name == 'value' else None)
                    for name in ('system', 'intervention', 'comparator', 'conditions', 'endpoint', 'value', 'units',
                                 'sample_size', 'reported_uncertainty')},
         'version_or_cohort_note': 'Synthetic cohort only.'} for identifier, work in (('R1', 'W1'), ('R2', 'W2'))]
     raw['syntheses'] = [
+        {'id': 'Y0', 'outcome': 'Transfusion', 'study_result_ids': ['R1', 'R2'], 'claim_ids': ['C3'],
+         'grouping': 'combined'},
         {'id': 'Y1', 'outcome': 'Transfusion', 'study_result_ids': ['R1', 'R2'], 'claim_ids': ['C1', 'C2', 'C3'],
          'grouping': {'decision': 'kept_separate', 'reason': 'Different regimens.'}},
-        {'id': 'Y2', 'outcome': 'Transfusion', 'study_result_ids': ['R1', 'R2'], 'claim_ids': ['C4', 'C5'],
+        {'id': 'Y2', 'outcome': 'Transfusion', 'study_result_ids': ['R1', 'R2'], 'claim_ids': ['C4', 'C5', 'C6'],
          'grouping': {'decision': 'combined', 'reason': 'Same regimen.'}},
     ]
     raw['studies'] = [
@@ -336,7 +340,7 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
     audit['evidence_checks'][0]['study_family_ids'] = ['S1']
     audit['evidence_checks'].extend(dict(audit['evidence_checks'][0], evidence_id=identifier, reference_ids=['W2'],
                                          passage_ids=['W2-p0001'], study_family_ids=['S2'])
-                                    for identifier in ('E2', 'E3', 'E4', 'E5'))
+                                    for identifier in ('E2', 'E3', 'E4', 'E5', 'E6'))
     audit['findings'] = [{'id': 'F1', 'severity': 'material', 'scope': 'study_accounting',
         'description': 'The first trial records an untreated control where its methods give saline.',
         'claim_ids': ['C1'], 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001']}]
@@ -346,9 +350,9 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
     affected, _, results = corrections.study_accounting_effects(payload, bound)
     assert sorted(affected) == ['C1', 'C4'] and results == {'R1'}
     assert corrections.targets(payload, bound) == ['C1', 'C4']
-    assert corrections.targets(payload, bound, every_synthesis=True) == ['C1', 'C2', 'C3', 'C4', 'C5']
+    assert corrections.targets(payload, bound, every_synthesis=True) == ['C1', 'C2', 'C3', 'C4', 'C5', 'C6']
     final = corrections.finalize(payload, bound, [])
-    assert [claim['id'] for claim in final['claims']] == ['C2', 'C3', 'C5']
+    assert [claim['id'] for claim in final['claims']] == ['C2', 'C3', 'C5', 'C6']
     withheld = {row['claim']['id']: row['reason'] for row in final['withheld_claims']}
     assert set(withheld) == {'C1', 'C4'}
     assert all('Study table: material audit finding F1' in reason for reason in withheld.values())
@@ -369,7 +373,7 @@ assert.doesNotMatch(withheldClaimsHtml(graph), /The other trial reports its own 
         return research_bundle.correction_checkpoint(tmp_path, {'state': 'finished', 'artifacts': records,
             'specification': {'resolved': {'audit': {'max_correction_rounds': 3}}}})
 
-    for recorded in (['C1', 'C4'], ['C1', 'C2', 'C3', 'C4', 'C5']):
+    for recorded in (['C1', 'C4'], ['C1', 'C2', 'C3', 'C4', 'C5', 'C6']):
         assert checkpoint(recorded)[1] == payload
     for altered in (['C1'], ['C1', 'C2', 'C4'], ['C4', 'C1']):
         with pytest.raises(ValueError, match='Correction checkpoint disagrees'):
