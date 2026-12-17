@@ -46,7 +46,10 @@ ETAL = re.compile(r"et al\.(?:['\u2019]s)?(?:\s+|\s*[(\[]\s*)$")
 POSSESSIVE = re.compile(r"['\u2019]s\b")
 BRACKETED = re.compile(r"[(\[][^()\[\]]*\s+$")
 CLOSED = re.compile(r"[a-z]?(?:\s*[,;]\s*(?:19|20)[0-9]{2}[a-z]?)*\s*[)\]]")
+CLOSED_WITH_TEXT = re.compile(r"[a-z]?\s*[,;]\s*[^\W\d_][^()\[\]]*[)\]]")
 OPENED = re.compile(r"[(\[]\s*$")
+ONLINE = re.compile(r"(?:[(\[]|(?<![\w\u00c0-\u024f])[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019.-]*(?:['\u2019]s)?(?:\s*[(\[])?)"
+                    r"\s*online\s+$")
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
              'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
              'Total', 'Under', 'Until', 'Up', 'With', 'Within', 'Since', 'Through', 'Throughout', 'Despite', 'Than',
@@ -222,9 +225,10 @@ def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, in
     it, as online and print years often differ. Each of these may
     put the year in its own brackets, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it,
     as in (2016a), or followed by more years, as in (2016, 2018)."""
-    if OPENED.search(before) and not CLOSED.match(after):
+    closes = CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)
+    if OPENED.search(before) and not closes:
         return False
-    if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after)):
+    if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and closes):
         return True
     return cited_reference(before, written, works) is not None
 
@@ -233,7 +237,7 @@ def cited_reference(before: str, written: str, works: frozenset[tuple[str, int]]
     """The run's reference a year is cited by: the first author's surname written directly before the year, or before
     "et al.", and that reference's year, the same as the year or within 1 of it; None when no reference is. When the
     year itself is not a reference's, every year within 1 that is one is listed under `years`."""
-    name = NAME_BEFORE.search(ETAL_BEFORE.sub('', before))
+    name = NAME_BEFORE.search(COAUTHOR_BEFORE.sub('', ETAL_BEFORE.sub('', before)))
     if name is None or name.group(1).casefold() in MONTHS:
         return None
     folded = _folded(name.group(1))
@@ -245,6 +249,8 @@ def cited_reference(before: str, written: str, works: frozenset[tuple[str, int]]
 
 MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',
           'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec')
+COAUTHOR_BEFORE = re.compile(r"(?:\s+(?:and|&)\s+|\u2013)[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019-]*?(?:['\u2019]s)?"
+                             r"(?=\s*[(\[]?\s*$)")
 ETAL_BEFORE = re.compile(r"\s+et al\.(?:['\u2019]s)?(?=\s*[(\[]?\s*$)")
 NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*?)(?:['\u2019]s)?(?:\s+|\s*[(\[]\s*)$")
 
@@ -260,6 +266,9 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
     Figure."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
+    if re.fullmatch(r'(19|20)[0-9]{2}', written) and ONLINE.search(before) \
+            and (not re.search(r'[(\[]\s*online\s+$', before) or CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)):
+        return 'publication year'
     for reason, preceding, shape, following in NAMES:
         if preceding.search(before) and (shape is None or shape.fullmatch(written)) \
                 and (following is None or not following.match(after)):
