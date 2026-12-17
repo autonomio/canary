@@ -837,11 +837,12 @@ def _same(written: str, decimal: str) -> bool:
 
 
 def _magnitude(text: str) -> Fraction | None:
-    """A plain number's value without its sign, or None when the text is not a plain number."""
-    stripped = text.strip().lstrip('+-\u2212\u2013').replace(',', '')
-    if not re.fullmatch(r'[0-9]*\.?[0-9]+|[0-9]+\.', stripped):
+    """A plain number's value without its sign, or None when the text is not a plain number; a comma counts only as a
+    thousands separator between groups of three digits, so 1,234 is 1234 and 1,23 is not a plain number."""
+    stripped = text.strip().lstrip('+-\u2212\u2013')
+    if not re.fullmatch(r'(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]*)(?:\.[0-9]*)?', stripped) or not re.search(r'[0-9]', stripped):
         return None
-    return Fraction(stripped.rstrip('.') if stripped.endswith('.') else stripped)
+    return Fraction(stripped.replace(',', '').rstrip('.') or '0')
 
 
 def check_span(statement: str, found: Record) -> bool:

@@ -1556,3 +1556,5 @@ def test_a_span_states_a_decimal_only_with_its_decimal_point_in_the_same_place()
     assert holds('0.71', '0.71')
     assert not any(holds('995.20', wrong) for wrong in ('9952', '99520', '99.52', '9.952', '995.21', '-995.2'))
     assert not holds('16.8', '168') and not holds('.107', '107') and not holds('1,234', '12.34') and not holds('0.71', '-0.71')
+    comma = 'A score of 1,23 points.'
+    assert not claim_envelopes.check_span(comma, {'decimal': '123', 'span': {'start': 11, 'end': 15, 'text': '1,23'}})
