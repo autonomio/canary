@@ -1335,9 +1335,16 @@ def test_a_group_proportion_is_never_tied_to_the_digits_of_a_confidence_level():
 
 def test_a_range_of_ages_after_a_word_for_people_is_an_age_and_mixed_units_give_two_limits():
     statement = 'Children 3 months–5 years with acute gastroenteritis'
-    assert envelope_text.quantities(statement, spans=True) == [
-        {'kind': 'age', 'low': {'decimal': '3', 'span': {'start': 9, 'end': 10, 'text': '3'}}, 'unit': 'months'},
-        {'kind': 'age', 'high': {'decimal': '5', 'span': {'start': 18, 'end': 19, 'text': '5'}}, 'unit': 'years'}]
+    other = lambda end, unit: {'state': 'not_applicable',
+                               'note': f'The {end} limit is written in {unit}, and units are never converted.'}
+    found = envelope_text.quantities(statement, spans=True)
+    assert found == [
+        {'kind': 'age', 'low': {'decimal': '3', 'span': {'start': 9, 'end': 10, 'text': '3'}}, 'high': other('upper', 'years'),
+         'unit': 'months'},
+        {'kind': 'age', 'low': other('lower', 'months'), 'high': {'decimal': '5', 'span': {'start': 18, 'end': 19, 'text': '5'}},
+         'unit': 'years'}]
+    shape = envelopes.definition('envelope')
+    jsonschema.validate({'scope': {'asserted': {'quantities': found}}}, shape)
     assert envelope_text.quantities('infants 6 to 24 months', spans=False) == [
         {'kind': 'age', 'low': {'decimal': '6'}, 'high': {'decimal': '24'}, 'unit': 'months'}]
     assert envelope_text.quantities('Children 0.5–5 years old', spans=False) == [

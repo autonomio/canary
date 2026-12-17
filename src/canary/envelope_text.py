@@ -752,7 +752,8 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
     """Each dose, duration and age the text writes, in order, with spans when `spans`. A range of ages after "aged" or a
     word for people, as in "children 3 months–5 years", is an age unless a word such as "after" or "of" makes it a time,
     as in "children 4–6 weeks after treatment"; when its ends have different units it is two ages,
-    one from the lower limit and one up to the upper, since units are never converted. A number one reader took is
+    one with the lower limit and one with the upper, each leaving the other end unstated, since units are never
+    converted. A number one reader took is
     never read again by another."""
     found, taken = [], []
     for kind, pattern, form, unit in READERS:
@@ -766,10 +767,14 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
             if form == 'limits':
                 lower = TIME_WORDS[(match.group(2) or match.group(4)).lower() + 's']
                 upper = TIME_WORDS[match.group(4).lower() + 's']
-                rows = [{'kind': kind, 'low': number(1), 'high': number(3), 'unit': upper}] if lower == upper else \
-                    [{'kind': kind, 'low': number(1), 'unit': lower}, {'kind': kind, 'high': number(3), 'unit': upper}]
-                if any(isinstance(row.get(k), dict) and row[k].get('decimal') is None for row in rows for k in ('low', 'high')):
+                low, high = number(1), number(3)
+                if low.get('decimal') is None or high.get('decimal') is None:
                     continue
+                other = lambda end, written: _unstated('not_applicable', f'The {end} limit is written in {written}, and '
+                                                                         'units are never converted.')
+                rows = [{'kind': kind, 'low': low, 'high': high, 'unit': upper}] if lower == upper else \
+                    [{'kind': kind, 'low': low, 'high': other('upper', upper), 'unit': lower},
+                     {'kind': kind, 'low': other('lower', lower), 'high': high, 'unit': upper}]
                 taken.extend(places)
                 found.extend(rows)
                 continue
@@ -805,8 +810,8 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
 
 
 def _start(row: Record) -> int:
-    first = row.get('value') or row.get('low') or row.get('high') or {}
-    return (first.get('span') or {}).get('start', 0)
+    spans = [n['span']['start'] for n in (row.get('value'), row.get('low'), row.get('high')) if isinstance(n, dict) and 'span' in n]
+    return spans[0] if spans else 0
 
 
 def _overlaps(row: Record, other: Record) -> bool:
