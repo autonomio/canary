@@ -1381,7 +1381,7 @@ def at(statement, written, nth=0):
     return {'start': start, 'end': start + len(written), 'text': written}
 
 
-def test_a_quantity_placed_on_its_only_written_decimal_keeps_the_span_only_when_its_unit_follows():
+def test_a_quantity_placed_on_its_only_written_decimal_loses_the_span_when_the_words_after_it_name_another_unit():
     statement = ('Brahm (2008), appraising Freedman et al.’s (2006) Chicago emergency randomized trial, reports vomiting '
                  'during 1 hour of supervised oral rehydration in children aged 0.5–10 years with gastroenteritis and '
                  'mild-to-moderate dehydration in 14% with a single planned weight-banded orally disintegrating '
@@ -1405,11 +1405,13 @@ def test_a_quantity_placed_on_its_only_written_decimal_keeps_the_span_only_when_
     claim_envelopes.anchor(statement, envelope, issues)
     assert _spans(envelope) == [{'value': None}, {'value': '0.15'}, {'low': '1', 'high': '6'}]
     assert [(i['kind'], i['where']) for i in issues] == [('value_unit_mismatch', '/scope/asserted/quantities/0/value')]
-    for part, anchored in (('low', '3'), ('value', None)):
-        envelope = _asserted({'kind': 'age', 'unit': 'years', part: {'decimal': '3'}})
+    for unit, anchored in (('years', '3'), ('months', None)):
+        envelope = _asserted({'kind': 'age', 'unit': unit, 'low': {'decimal': '3'}})
         claim_envelopes.anchor('children aged 3-5 years', envelope, [])
-        assert _spans(envelope) == [{part: anchored}]
+        assert _spans(envelope) == [{'low': anchored}]
     for statement, unit in (('after 2 hours of rest', 'hour'), ('for 6 h', 'hours'), ('aged 3 years', 'year'),
+                            ('for 3 consecutive days', 'days'), ('melatonin 3 mg nightly', 'milligrams'),
+                            ('10 mg per kilogram', 'mg/kg'),
                             ('in 120 children', 'participants')):
         found = re.search(r'[0-9]+', statement).group()
         kind = 'sample_size' if unit == 'participants' else 'duration'
@@ -1418,7 +1420,7 @@ def test_a_quantity_placed_on_its_only_written_decimal_keeps_the_span_only_when_
         assert _spans(envelope) == [{'value': found}], statement
 
 
-def test_two_quantities_on_one_span_keep_it_only_for_the_one_whose_unit_follows():
+def test_two_quantities_on_one_span_keep_it_only_for_the_one_whose_unit_the_words_name():
     checa = ('Checa-Ros et al. (2023) reported mean actigraphic sleep-onset latency of 10 minutes after one month of 1 mg '
              'fast-release melatonin versus 11 minutes at pretreatment baseline in children and adolescents with ADHD.')
     one = at(checa, '1 mg')

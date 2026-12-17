@@ -415,13 +415,14 @@ as `5 × 10^9`, `1,000 x 10^6`, `5×10⁹`, `5e9` or `−1.5 × 10^-3`, takes th
 equals the decimal exactly, and a number written with a bare decimal point, such as `.03`, takes the span of those
 words for `0.03`. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
 same forms the assertion keeps a number for, so a number kept is a number anchored. An assertion keeps no number
-from words of the other sign. A dose, duration or age of the asserted scope placed this way keeps the span only when
-the words after it, or after the second number of a range it opens, are its unit: the unit, its singular or plural,
-or a short form such as `h` for hour. Otherwise it keeps no span and lists `value_unit_mismatch` with the number and
-the word written after it as `text`, so a dose recorded as "a single dose" is never tied to the 1 of "1 hour". When
-two asserted quantities still hold the same span, only the one whose unit follows keeps it; when neither or both do,
-both keep no span and each lists `value_shared_span` with the paths of the others under `with`. An assertion value
-on the same words as a quantity keeps its span.
+from words of the other sign. A dose, duration or age of the asserted scope placed this way
+loses the span when the words after it, or after the second number of a range it opens, name another unit: a time
+unit, a mass or volume such as mg or mL (or milligrams), IU, CFU, dose or %. A recorded rate such as mg/kg accepts its
+first unit. The quantity then lists `value_unit_mismatch` with the number and the word written after it as `text`, so a
+dose recorded as "a single dose" is never tied to the 1 of "1 hour", while "3 consecutive days" keeps its span. When
+two asserted quantities still hold the same span, only the one whose unit the words name keeps it; when neither or
+both do, both keep no span and each lists `value_shared_span` with the paths of the others under `with`. An assertion
+value on the same words as a quantity keeps its span.
 
 A group comparison also carries the effect `estimate` the claim states, under protocol 1.5: the study result's
 recorded estimate, its effect measure and its confidence interval, each kept where the statement writes it, by value,

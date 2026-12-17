@@ -848,8 +848,14 @@ def origins(envelope: Record, read: list[str], claimed: list[str] = ()) -> Recor
 
 
 QUANTITY_PART = re.compile(r'/scope/asserted/quantities/([0-9]+)/(value|low|high)')
-UNIT_FORMS = {'hour': ('h', 'hr', 'hrs'), 'minute': ('min', 'mins'), 'day': ('d',), 'week': ('wk', 'wks'),
-              'month': ('mo',), 'year': ('y', 'yr', 'yrs')}
+UNIT_NAMES = {'hour': ('h', 'hr', 'hrs', 'hour', 'hours'), 'minute': ('min', 'mins', 'minute', 'minutes'),
+              'day': ('d', 'day', 'days'), 'week': ('wk', 'wks', 'week', 'weeks'), 'month': ('mo', 'month', 'months'),
+              'year': ('y', 'yr', 'yrs', 'year', 'years'), 'mg': ('mg', 'milligram', 'milligrams'),
+              'g': ('g', 'gram', 'grams'), 'microgram': ('\u00b5g', '\u03bcg', 'mcg', 'microgram', 'micrograms'),
+              'kg': ('kg', 'kilogram', 'kilograms'), 'ml': ('ml', 'millilitre', 'milliliter', 'millilitres', 'milliliters'),
+              'iu': ('iu',), 'cfu': ('cfu',), 'dose': ('dose', 'doses'), 'percent': ('%', 'percent')}
+UNIT_OF = {form: name for name, forms in UNIT_NAMES.items() for form in forms}
+WRITTEN_UNIT = re.compile(r'[\s-]*(%|[^\W\d_]+)', re.UNICODE)
 NEXT_WORD = re.compile(r'[\s-]*[^\s,;:.()\[\]]*')
 RANGE_REST = re.compile(r'\s*(?:[\u2013\u2014-]|to)\s*[0-9][0-9.,]*')
 
@@ -864,28 +870,42 @@ def _quantity(envelope: Record, path: str) -> tuple[Record, str] | None:
     return rows[int(match.group(1))], match.group(2)
 
 
-def unit_follows(text: str, end: int, unit: Any, part: str) -> bool:
-    """Whether the words after a number, after the second number of a range it opens, are the quantity's unit: the
-    unit itself, its singular or plural, or a short form such as h for hour."""
-    if not isinstance(unit, str) or not unit.strip():
-        return False
+def written_unit(text: str, end: int) -> str | None:
+    """The unit the words after a number name, after the second number of a range it opens, as in 1\u20136 years, or
+    None when they name none Canary knows."""
     rest = text[end:]
-    if part == 'low':
-        joined = RANGE_REST.match(rest)
-        rest = rest[joined.end():] if joined else rest
+    joined = RANGE_REST.match(rest)
+    rest = rest[joined.end():] if joined else rest
+    word = WRITTEN_UNIT.match(rest)
+    return UNIT_OF.get(word.group(1).lower()) if word else None
+
+
+def _recorded_units(unit: Any) -> set[str]:
+    """The units a recorded unit can be written as: itself, and the first unit of a rate such as mg/kg."""
+    if not isinstance(unit, str) or not unit.strip():
+        return set()
     word = unit.strip().lower()
-    stem = word[:-1] if word.endswith('s') and len(word) > 2 else word
-    forms = sorted({word, stem, stem + 's', *UNIT_FORMS.get(stem, ())}, key=len, reverse=True)
-    alternatives = '|'.join(re.escape(form) for form in forms)
-    return re.match(rf'[\s-]*(?:{alternatives})(?![A-Za-z])', rest, re.IGNORECASE) is not None
+    return {name for name in (UNIT_OF.get(word), UNIT_OF.get(word.split('/')[0].strip())) if name}
+
+
+def unit_differs(text: str, end: int, unit: Any) -> bool:
+    """Whether the words after a number name a unit other than the quantity's recorded unit."""
+    named = written_unit(text, end)
+    return named is not None and named not in _recorded_units(unit)
+
+
+def unit_named(text: str, end: int, unit: Any) -> bool:
+    """Whether the words after a number name the quantity's recorded unit."""
+    named = written_unit(text, end)
+    return named is not None and named in _recorded_units(unit)
 
 
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     """Tie each value in the assertion and the asserted scope to its words in the claim: the span the text reader
     found it at, else the one place the claim writes its exact decimal text. A dose, duration or age placed that way
-    keeps its span only when the words after it are its unit. A value written nowhere, in more than one place, or
+    keeps no span when the words after it name another unit. A value written nowhere, in more than one place, or
     beside another unit keeps no span and is listed. Two asserted quantities whose values hold the same span keep it
-    only for the one whose unit follows it; when neither or both do, both lose it and are listed. Every span is then
+    only for the one whose unit the words name; when neither or both do, both lose it and are listed. Every span is then
     checked against the statement before the envelope is served."""
     counted = {'values': 0, 'anchored': 0}
     text = statement if isinstance(statement, str) else ''
@@ -897,7 +917,7 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
         if len(places) == 1:
             start, end = places[0]
             if quantity is not None and quantity[0].get('kind') != 'sample_size' \
-                    and not unit_follows(text, end, quantity[0].get('unit'), quantity[1]):
+                    and unit_differs(text, end, quantity[0].get('unit')):
                 issues.append({'kind': 'value_unit_mismatch', 'where': path, 'decimal': found['decimal'],
                                'unit': quantity[0].get('unit'), 'text': text[start:end] + NEXT_WORD.match(text, end).group()})
             else:
@@ -916,7 +936,7 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     for (_, end), holders in shared.items():
         if len({path.rsplit('/', 1)[0] for path, _, _ in holders}) < 2:
             continue
-        fitting = [path for path, _, (row, part) in holders if unit_follows(text, end, row.get('unit'), part)]
+        fitting = [path for path, _, (row, _) in holders if unit_named(text, end, row.get('unit'))]
         for path, found, (row, _) in holders:
             if len(fitting) == 1 and path == fitting[0]:
                 continue
