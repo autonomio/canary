@@ -644,7 +644,7 @@ def test_citation_years_after_online_in_two_author_citations_or_with_text_in_the
         ('comparisons by Schnadower et al. (2018; Lactobacillus rhamnosus GG), Freedman et al. (2018; L. rhamnosus R0011 '
          'plus L. helveticus R0052) and Kluijfhout et al. (2020; Probiotical containing S. thermophilus)', ['2018', '2018', '2020']),
     ]
-    works = frozenset({('carter', 2012), ('heath', 2020), ('freedman', 2018), ('brahm', 2008)})
+    works = frozenset({('carter', 2012), ('heath', 2020), ('freedman', 2018), ('brahm', 2008), ('marchetti', 2016)})
     for statement, years in rows:
         found = [n for n in numbers(statement) if n['text'] in years]
         assert [n['text'] for n in found] == years
