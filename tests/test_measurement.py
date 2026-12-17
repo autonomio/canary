@@ -256,7 +256,7 @@ def test_the_dashboard_shows_the_result_and_a_scoring_form_for_each_sampled_numb
     assert found['dropped'][0]['cites'] == {'surname': 'Freedman', 'years': [2018]}
     run_dashboard(tmp_path, {}, 'S.selected="k"; S.measurement.k=' + json.dumps(found) + r''';
 const html=measurementHtml();
-assert.match(html,/1 numbers that name something, not measured<\/summary>.*leave both sides of the coverage check/s);
+assert.match(html,/1 numbers that name something or describe the run, not measured<\/summary>.*leave both sides of the coverage check/s);
 assert.match(html,/<code>C9\/2019\/1<\/code> · publication year · cites Freedman 2018 \(a year off, as online and print years can differ\)/);
 assert.match(html,/Measurement · <span class="badge">Scoring incomplete<\/span> · 0 of \d+ sampled numbers scored/);
 assert.match(html,/edition 2 · <code>aaaaaaaaaaaa<\/code>/);
@@ -676,3 +676,37 @@ def test_a_count_of_the_runs_own_publications_describes_the_run():
     for statement in ('Collinson et al. pooled 82 publications.', 'This review of 54 children found it.',
                       'A review of 12 trials found it.'):
         assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
+
+
+def test_only_a_number_the_envelope_carries_counts_as_invented():
+    rows = rows_for(10, 1)
+    drawn = ['A0/1/1', 'D0/1/1']
+    found = measurement.result(rows, {'A0/1/1': score(), 'D0/1/1': score(value='wrong', invented=True)}, drawn,
+                               setup([]), {'sha256': SHA})
+    assert found['invented'] == [] and found['unanchored_invented'] == ['D0/1/1']
+    assert found['checks']['no_number_invented'] is True and found['confirmed_envelope_errors'] == []
+    found = measurement.result(rows, {'A0/1/1': score(invented=True), 'D0/1/1': score()}, drawn, setup([]), {'sha256': SHA})
+    assert found['invented'] == ['A0/1/1'] and found['unanchored_invented'] == []
+    assert found['checks']['no_number_invented'] is False
+
+
+def test_the_dashboard_lists_unanchored_invented_numbers_apart_and_numbers_that_describe_the_run(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    started = {'state': 'started', 'seed': 1729, 'scored_edition': {'number': 1, 'sha256': SHA},
+               'edition': {'number': 1, 'sha256': SHA}, 'rows': [], 'sample': [], 'unmatched_verdicts': [],
+               'claims_sharing_id': [],
+               'dropped': [{'id': 'C21/54/1', 'claim_id': 'C21', 'number': {'text': '54'}, 'reason': 'describes the run',
+                            'context': 'review of 54 relevant publications', 'values': None}],
+               'result': {'outcome': 'pass', 'checks': {'no_number_invented': True}, 'numbers': 1, 'anchored': 1,
+                          'values_covered': 1, 'envelope_errors': {'count': '0', 'percent': '0'},
+                          'values_errors': {'count': '0', 'percent': '0'}, 'margin': '0', 'agreeing_weight': '1',
+                          'confirmed_envelope_errors': [], 'invented': [], 'unanchored_invented': ['C10/2012/1'],
+                          'strengthened': [], 'scored_by': {'by': 'software', 'label': 'scored by software', 'person': 0,
+                                                            'software': 1, 'models': ['scorer-model']}}}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.measurement.k=' + json.dumps(started) + r''';
+const html=measurementHtml();
+assert.match(html,/No number an envelope carries is invented/);
+assert.match(html,/Not in the source, and no envelope carries it \(for the Values check\)<\/dt><dd><code>C10\/2012\/1<\/code>/);
+assert.match(html,/1 numbers that name something or describe the run, not measured/);
+assert.match(html,/<code>C21\/54\/1<\/code> · describes the run/);
+''')

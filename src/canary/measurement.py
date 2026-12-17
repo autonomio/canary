@@ -460,7 +460,7 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
     weight = Fraction(len(agreeing), sum(1 for r in agreeing if r['id'] in drawn)) if agreeing else Fraction(0)
     by_id = {r['id']: r for r in rows}
     envelope_errors, values_errors = Fraction(0), Fraction(0)
-    confirmed, invented, strengthened = [], [], []
+    confirmed, invented, strengthened, unanchored_invented = [], [], [], []
     for row_id in drawn:
         score = scored.get(row_id)
         if score is None:
@@ -473,7 +473,7 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
         if _values_error(row, score):
             values_errors += share
         if score['invented']:
-            invented.append(row_id)
+            (invented if row['anchor'] is not None else unanchored_invented).append(row_id)
         if score['scope'] == 'strengthened':
             strengthened.append(row_id)
     total = len(rows)
@@ -491,7 +491,8 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
             'values_covered': covered,
             'envelope_errors': _rate(envelope_errors, total), 'values_errors': _rate(values_errors, total),
             'margin': str(MARGIN * total), 'agreeing_weight': str(weight), 'unscored': unscored,
-            'confirmed_envelope_errors': confirmed, 'invented': invented, 'strengthened': strengthened,
+            'confirmed_envelope_errors': confirmed, 'invented': invented, 'unanchored_invented': unanchored_invented,
+            'strengthened': strengthened,
             'scored_by': _scorers(drawn, scorers or {}), 'review': review}
 
 
