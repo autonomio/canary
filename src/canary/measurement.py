@@ -46,7 +46,25 @@ ETAL = re.compile(r"et al\.(?:['\u2019]s)?(?:\s+|\s*[(\[]\s*)$")
 POSSESSIVE = re.compile(r"['\u2019]s\b")
 BRACKETED = re.compile(r"[(\[][^()\[\]]*\s+$")
 CLOSED = re.compile(r"[a-z]?(?:\s*[,;]\s*(?:19|20)[0-9]{2}[a-z]?)*\s*[)\]]")
+CLOSED_WITH_TEXT = re.compile(r"[a-z]?\s*[,;]\s*[^\W\d_][^()\[\]]*[)\]]")
 OPENED = re.compile(r"[(\[]\s*$")
+COLLECTION = re.compile(r"\b(?:ATCC(?:\s+PTA-?)?|BCRC|CECT|CGMCC|CNCM(?:\s+I-)?|DSM|DSMZ|JCM|KCTC|LMG|MTCC|NCDO|NCFB|NCIMB|NCTC|"
+                        r"NRRL(?:\s+B-)?)\s*$")
+RUN_WORDS = r"(?:(?:relevant|full|full-text|selected|inspected|included|acquired|eligible|systematic|scoping|rapid|" \
+            r"literature|evidence|recorded)\s+)*"
+THE_RUN = re.compile(r"\b(?:this|the recorded|the present)\s+" + RUN_WORDS + r"(?:review|inspection|search|selection|reading)\s+of\s+$",
+                     re.IGNORECASE)
+RUN_COUNT = re.compile(r"\s+" + RUN_WORDS + r"(?:publications|papers|reports|records)\b", re.IGNORECASE)
+UNIT_AFTER = re.compile(r"\s*(?:%|(?:[\u2013\u2014-]|to\b)\s*[0-9]|(?:mg|g|µg|μg|mcg|kg|ml|mL|l|L|mmol|CFU|IU|times|"
+                        r"(?:milli|micro|kilo)?grams?|(?:milli)?lit(?:er|re)s?|units?|minutes?|min|hours?|h|days?|weeks?|"
+                        r"months?|years?|patients|participants|children|people|adults|subjects|cases|individuals|women|"
+                        r"men|infants|volunteers|samples|trials|studies)\b)", re.IGNORECASE)
+GENERA = ('Akkermansia', 'Bacillus', 'Bacteroides', 'Bifidobacterium', 'Clostridium', 'Enterococcus', 'Escherichia',
+          'Lacticaseibacillus', 'Lactiplantibacillus', 'Lactobacillus', 'Lactococcus', 'Leuconostoc', 'Ligilactobacillus',
+          'Limosilactobacillus', 'Pediococcus', 'Propionibacterium', 'Saccharomyces', 'Streptococcus', 'Weissella')
+NAMED_STRAIN = re.compile(r"\b(?:(?:" + '|'.join(GENERA) + r")|[A-Z]\.)\s+[a-z]{3,}\s+[A-Z][a-z]+\s+$")
+ONLINE = re.compile(r"(?:[(\[]|(?<![\w\u00c0-\u024f])[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019.-]*(?:['\u2019]s)?(?:\s*[(\[])?)"
+                    r"\s*online\s+$")
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
              'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
              'Total', 'Under', 'Until', 'Up', 'With', 'Within', 'Since', 'Through', 'Throughout', 'Despite', 'Than',
@@ -55,9 +73,7 @@ NAMES = [
     ('publication year', re.compile(r"(?:et al\.(?:['\u2019]s)?|(?<![\w\u00c0-\u024f])(?!(?:" + '|'.join(NOT_NAMES)
                                     + r")\s)[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019-]+)"
                                       r"(?:\s+|\s*[(\[]\s*(?:(?:19|20)[0-9]{2}[a-z]?\s*[,;]\s*)*)$"),
-     re.compile(r'(19|20)[0-9]{2}$'), re.compile(r'\s*(%|(?:mg|g|kg|ml|mL|CFU|IU|days?|weeks?|months?|years?|patients|'
-                                                 r'participants|children|people|adults|subjects|cases|individuals|women|'
-                                                 r'men|infants|volunteers|samples|units|trials|studies)\b)')),
+     re.compile(r'(19|20)[0-9]{2}$'), UNIT_AFTER),
     ('isotope label', re.compile(r'\b(?:carbon|nitrogen|oxygen|hydrogen|C|N|O|H)-$', re.IGNORECASE), None, None),
     ('strain or product code', re.compile(r'[A-Za-z]$'), None, None),
     ('table or figure label', re.compile(r'\b(?:Table|Figure|Fig\.)\s+$'), None, None),
@@ -221,45 +237,66 @@ def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, in
     after a word the first author of one of the run's references is cited by, when that reference's year is within 1 of
     it, as online and print years often differ. Each of these may
     put the year in its own brackets, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it,
-    as in (2016a), or followed by more years, as in (2016, 2018)."""
-    if OPENED.search(before) and not CLOSED.match(after):
+    as in (2016a), or followed by more years, as in (2016, 2018), or by citation text after a comma or semicolon that
+    starts with a letter, as in (2020, CD003048.pub4) or (2018; Lactobacillus rhamnosus GG)."""
+    closes = CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)
+    if OPENED.search(before) and not closes:
         return False
-    if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and CLOSED.match(after)):
+    if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and closes):
         return True
     return cited_reference(before, written, works) is not None
 
 
 def cited_reference(before: str, written: str, works: frozenset[tuple[str, int]]) -> Record | None:
     """The run's reference a year is cited by: the first author's surname written directly before the year, or before
-    "et al.", and that reference's year, the same as the year or within 1 of it; None when no reference is. When the
-    year itself is not a reference's, every year within 1 that is one is listed under `years`."""
-    name = NAME_BEFORE.search(ETAL_BEFORE.sub('', before))
-    if name is None or name.group(1).casefold() in MONTHS:
-        return None
-    folded = _folded(name.group(1))
-    if (folded, int(written)) in works:
-        return {'surname': name.group(1), 'years': [int(written)]}
-    years = [year for year in (int(written) - 1, int(written) + 1) if (folded, year) in works]
-    return {'surname': name.group(1), 'years': years} if years else None
+    "et al.", or before a second author joined by "and", "&" or an en dash, and that reference's year, the same as the
+    year or within 1 of it; None when no reference is. The name directly before the year is tried first, so "trial and
+    Yang (2021)" cites Yang. When the year itself is not a reference's, every year within 1 that is one is listed under
+    `years`."""
+    plain = ETAL_BEFORE.sub('', before)
+    for text in dict.fromkeys((plain, COAUTHOR_BEFORE.sub('', plain))):
+        name = NAME_BEFORE.search(text)
+        if name is None or name.group(1).casefold() in MONTHS:
+            continue
+        folded = _folded(name.group(1))
+        if (folded, int(written)) in works:
+            return {'surname': name.group(1), 'years': [int(written)]}
+        years = [year for year in (int(written) - 1, int(written) + 1) if (folded, year) in works]
+        if years:
+            return {'surname': name.group(1), 'years': years}
+    return None
 
 
 MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',
           'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec')
+COAUTHOR_BEFORE = re.compile(r"(?:\s+(?:and|&)\s+|\u2013)[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019-]*?(?:['\u2019]s)?"
+                             r"(?=\s*[(\[]?\s*$)")
 ETAL_BEFORE = re.compile(r"\s+et al\.(?:['\u2019]s)?(?=\s*[(\[]?\s*$)")
 NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*?)(?:['\u2019]s)?(?:\s+|\s*[(\[]\s*)$")
 
 
 def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str, int]] = frozenset()) -> str | None:
-    """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
-    from 1900 to 2099 after "et al.", alone in brackets or not, after a capitalised name with a possessive, as in "Wang 2024's trial", after
-    a capitalised name inside brackets that close after the year, as in "(Wang 2024)", or after a word the first
-    author of one of the run's references is cited by (see `surnames`), the reference's year within 1 of the year, as in
-    "Shafaghi 2016 in
-    Iranian patients"; never
-    one followed by a unit or %; a number after an
-    element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
-    Figure."""
+    """Why a number in a statement names something rather than measuring it, or None. The rule: a number that counts
+    the publications of the run's own review, as in "this review of 54 full publications", describes the run; a number after a
+    culture-collection code, as in DSM 17938, or a whole number of three or more digits after a microbial genus or its
+    initial, a species and a strain's name and before no unit or range, as in Escherichia coli Nissle 1917, is a strain or
+    product code; a four-digit year from 1900 to 2099 after
+    "online" in a citation, as in "(online 2018)", after "et al.", alone in brackets or not, after a capitalised name
+    with a possessive, as in "Wang 2024's trial", after a capitalised name inside brackets that close after the year or
+    after citation text following a comma or semicolon, as in "(Wang 2024)" or "(Wang 2024, CD003048)", or after a word
+    the first author of one of the run's references is cited by, alone or before a second author (see `surnames`), the
+    reference's year within 1 of the year, as in "Shafaghi 2016 in Iranian patients" or "Carter and Fedorowicz (2012)",
+    is a publication year; never one followed by a unit, written short or in full, a range or %; a number after an element and a hyphen, as in carbon-14;
+    a number joined to letters, as in the strain B94; a number after Table or Figure."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
+    if THE_RUN.search(before) and RUN_COUNT.match(after):
+        return 'describes the run'
+    if COLLECTION.search(before) or (NAMED_STRAIN.search(before) and re.fullmatch(r'[0-9]{3,}', written)
+                                     and not UNIT_AFTER.match(after)):
+        return 'strain or product code'
+    if re.fullmatch(r'(19|20)[0-9]{2}', written) and ONLINE.search(before) and not UNIT_AFTER.match(after) \
+            and (not re.search(r'[(\[]\s*online\s+$', before) or CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)):
+        return 'publication year'
     for reason, preceding, shape, following in NAMES:
         if preceding.search(before) and (shape is None or shape.fullmatch(written)) \
                 and (following is None or not following.match(after)):
@@ -436,12 +473,14 @@ def _scorers(drawn: list[str], scorers: dict[str, Record]) -> Record:
 def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setup: Record, edition: Record,
            scorers: dict[str, Record] | None = None, latest_edition: int | None = None,
            review: Record | None = None) -> Record:
-    """The estimated error counts and whether the envelopes pass. The agreeing rows count by the share drawn of them."""
+    """The estimated error counts and whether the envelopes pass. The agreeing rows count by the share drawn of them.
+    A row scored invented counts against the envelopes under `invented` only when an envelope anchors it; one no
+    envelope carries is listed under `unanchored_invented`, as the Values check's concern."""
     agreeing = [r for r in rows if not r['disagree']]
     weight = Fraction(len(agreeing), sum(1 for r in agreeing if r['id'] in drawn)) if agreeing else Fraction(0)
     by_id = {r['id']: r for r in rows}
     envelope_errors, values_errors = Fraction(0), Fraction(0)
-    confirmed, invented, strengthened = [], [], []
+    confirmed, invented, strengthened, unanchored_invented = [], [], [], []
     for row_id in drawn:
         score = scored.get(row_id)
         if score is None:
@@ -454,7 +493,7 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
         if _values_error(row, score):
             values_errors += share
         if score['invented']:
-            invented.append(row_id)
+            (invented if row['anchor'] is not None else unanchored_invented).append(row_id)
         if score['scope'] == 'strengthened':
             strengthened.append(row_id)
     total = len(rows)
@@ -472,7 +511,8 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
             'values_covered': covered,
             'envelope_errors': _rate(envelope_errors, total), 'values_errors': _rate(values_errors, total),
             'margin': str(MARGIN * total), 'agreeing_weight': str(weight), 'unscored': unscored,
-            'confirmed_envelope_errors': confirmed, 'invented': invented, 'strengthened': strengthened,
+            'confirmed_envelope_errors': confirmed, 'invented': invented, 'unanchored_invented': unanchored_invented,
+            'strengthened': strengthened,
             'scored_by': _scorers(drawn, scorers or {}), 'review': review}
 
 

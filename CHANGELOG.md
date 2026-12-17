@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.34.5 on 17th of December, 2026
+
+- Fix the measurement reading citation years as measured numbers: a year after "online" in a citation, as in "(online 2018)", in a two-author citation whose first author is one of the run's references, as in "Carter and Fedorowicz (2012)", and in brackets whose citation text continues after a comma or semicolon, as in "Collinson et al. (2020, CD003048.pub4)", is now dropped as a publication year.
+- Fix the measurement reading a strain written after a culture-collection code, as in DSM 17938 or MTCC 5856, or after a microbial species and a strain's name, as in Escherichia coli Nissle 1917, as a measured number; it is dropped as a strain or product code, and doses such as "Ondansetron 0.15 milligrams" or "Amoxicillin 250–500 mg" stay rows.
+- Drop numbers that count the run's own publications, as in "this review of 54 full publications", with the reason `describes the run`; the sources cannot hold them. A count in a review the run cites stays a row.
+- Fix the measurement's `no_number_invented` check failing on numbers no envelope carries; only anchored rows count as invented, and the others are listed in the result's `unanchored_invented` and on the dashboard as the Values check's concern.
+
 ## v0.34.4 on 17th of December, 2026
 
 - Fix a research run failing outright when both research outputs carry evidence without passage IDs; Canary now chooses between them by its usual rules as if that evidence were valid, and the mechanical audit isolates each such record: the claims that rely on it go to correction while a round remains and are withheld with it at the round limit, while the other claims are served. The research output note names the records. A run that already failed this way can resume from its preserved research instead of being rerun.

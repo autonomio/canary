@@ -256,7 +256,7 @@ def test_the_dashboard_shows_the_result_and_a_scoring_form_for_each_sampled_numb
     assert found['dropped'][0]['cites'] == {'surname': 'Freedman', 'years': [2018]}
     run_dashboard(tmp_path, {}, 'S.selected="k"; S.measurement.k=' + json.dumps(found) + r''';
 const html=measurementHtml();
-assert.match(html,/1 numbers that name something, not measured<\/summary>.*leave both sides of the coverage check/s);
+assert.match(html,/1 numbers that name something or describe the run, not measured<\/summary>.*leave both sides of the coverage check/s);
 assert.match(html,/<code>C9\/2019\/1<\/code> · publication year · cites Freedman 2018 \(a year off, as online and print years can differ\)/);
 assert.match(html,/Measurement · <span class="badge">Scoring incomplete<\/span> · 0 of \d+ sampled numbers scored/);
 assert.match(html,/edition 2 · <code>aaaaaaaaaaaa<\/code>/);
@@ -628,3 +628,108 @@ def test_a_dropped_year_names_every_reference_it_can_cite_including_after_et_al(
     assert cited_reference('Freedman (', '2018', both) == {'surname': 'Freedman', 'years': [2017, 2019]}
     assert cited_reference('Freedman (', '2019', both) == {'surname': 'Freedman', 'years': [2019]}
 
+
+
+def test_citation_years_after_online_in_two_author_citations_or_with_text_in_their_brackets_are_dropped():
+    from canary.measurement import name_number, numbers
+    rows = [
+        ("In Freedman et al.’s Karachi randomized trial (online 2018), nondehydrated children", ['2018']),
+        (('placebo trial families (Marchetti 2016, Golshekan 2013, Freedman online 2018 and Hagbom 2017) plus '
+         'Brahm’s (2008) appraisal supports'), ['2016', '2013', '2018', '2017', '2008']),
+        (('inspection of Marchetti’s (2016) Italian and Freedman’s (online 2018) Karachi reports, Brahm’s '
+         '(2008) Chicago appraisal and Carter–Fedorowicz’s (2012) overlapping oral-regimen'), ['2016', '2018', '2008', '2012']),
+        ('Carter and Fedorowicz (2012) found less IV rehydration', ['2012']),
+        ('Heath et al.’s 2020 DOSE-AGE analysis', ['2020']),
+        ('Collinson et al. (2020, CD003048.pub4), pooling', ['2020']),
+        (('comparisons by Schnadower et al. (2018; Lactobacillus rhamnosus GG), Freedman et al. (2018; L. rhamnosus R0011 '
+         'plus L. helveticus R0052) and Kluijfhout et al. (2020; Probiotical containing S. thermophilus)'), ['2018', '2018', '2020']),
+    ]
+    works = frozenset({('carter', 2012), ('heath', 2020), ('freedman', 2018), ('brahm', 2008), ('marchetti', 2016)})
+    for statement, years in rows:
+        found = [n for n in numbers(statement) if n['text'] in years]
+        assert [n['text'] for n in found] == years
+        assert {name_number(statement, n['start'], n['end'], works) for n in found} == {'publication year'}, statement
+    for statement in ('Placebo 2000) and Smith 2019 found it.', 'out of (online 2018 patients', 'Freedman online 2018 children were enrolled', 'The trial (2019 cohort',
+                      'Carter and Fedorowicz (2014) found it.', 'Brahm\u2019s appraisal of Freedman (2006) found it.',
+                      'Checa-Ros (2012) found it.'):
+        assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement
+    listed = frozenset({('yang', 2021), ('marchetti', 2016), ('mostafavi', 2012), ('salanitro', 2022)})
+    for statement in ('the inspected Marchetti (2016) trial and Yang (2021) ECG cohort', 'children and Marchetti\u2019s (2016) Italian',
+                      'Mohammadi (2012) and Mostafavi (2012) reports', 'estimates and Salanitro\u2019s (2022) meta-analysis'):
+        last = numbers(statement)[-1]
+        assert name_number(statement, last['start'], last['end'], listed) == 'publication year', statement
+
+
+def test_a_number_after_a_culture_collection_code_or_a_named_strain_of_a_species_is_a_strain_name():
+    from canary.measurement import name_number, numbers
+    for statement in ('randomized controlled trial of Lactobacillus reuteri DSM 17938 in children',
+                      'Weizmannia coagulans MTCC 5856 versus placebo', 'L. rhamnosus GG ATCC 53103 daily',
+                      'Saccharomyces boulardii CNCM I-745 for 5 days',
+                      'Henker et al. (2007; Escherichia coli Nissle 1917 suspension) and others',
+                      'with E. coli Nissle 1917 daily'):
+        code = [n for n in numbers(statement) if len(n['text']) >= 3][-1]
+        assert name_number(statement, code['start'], code['end']) == 'strain or product code', statement
+    for statement in ('DSM-5 criteria in 120 children', 'MTCC strains in 40 children',
+                      'Escherichia coli in 120 children', 'Placebo versus Ondansetron 4 mg reduced vomiting',
+                      'Children given Ondansetron 120 times', 'Infants given Lactobacillus 500 mg daily'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement) if n['text'] in ('120', '40', '4', '500')} == {None}, statement
+    for statement in ('Children received Ondansetron 0.15 milligrams per kilogram.', 'Children given Amoxicillin 250–500 mg daily.',
+                      'Children given Ondansetron 2000 milligrams.', 'Infants given Lactobacillus 500 milligrams daily.',
+                      'Patients received Ondansetron 150 to 300 mg', 'Children received Paracetamol Syrup 120 daily'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
+
+
+def test_a_year_followed_by_a_written_unit_or_a_range_is_a_measured_dose():
+    from canary.measurement import name_number, numbers
+    works = frozenset({('smith', 2000)})
+    for statement in ('Smith 2000 milligrams were given.', 'Smith 2000 to 4000 mg was given.', 'Smith 2000–4000 mg was given.',
+                      'reported (online 2000 milligrams)'):
+        assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement
+    assert name_number('Smith 2000 found it.', 6, 10, works) == 'publication year'
+
+
+def test_a_count_of_the_runs_own_publications_describes_the_run():
+    from canary.measurement import name_number, numbers
+    for statement in ('Findings within this selected full-text review of 54 relevant publications support it.',
+                      'In children undergoing tonsillectomy, the recorded inspection of 51 relevant full publications found',
+                      'In children with acute gastroenteritis, this review of 54 full publications does not show'):
+        [count] = numbers(statement)
+        assert name_number(statement, count['start'], count['end']) == 'describes the run', statement
+    for statement in ('Collinson et al. pooled 82 publications.', 'This review of 54 children found it.',
+                      'A review of 12 trials found it.', 'This study cites a review of 54 publications.',
+                      'The present trial followed a search of 40 records.'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
+
+
+def test_only_a_number_the_envelope_carries_counts_as_invented():
+    rows = rows_for(10, 1)
+    drawn = ['A0/1/1', 'D0/1/1']
+    found = measurement.result(rows, {'A0/1/1': score(), 'D0/1/1': score(value='wrong', invented=True)}, drawn,
+                               setup([]), {'sha256': SHA})
+    assert found['invented'] == [] and found['unanchored_invented'] == ['D0/1/1']
+    assert found['checks']['no_number_invented'] is True and found['confirmed_envelope_errors'] == []
+    found = measurement.result(rows, {'A0/1/1': score(invented=True), 'D0/1/1': score()}, drawn, setup([]), {'sha256': SHA})
+    assert found['invented'] == ['A0/1/1'] and found['unanchored_invented'] == []
+    assert found['checks']['no_number_invented'] is False
+
+
+def test_the_dashboard_lists_unanchored_invented_numbers_apart_and_numbers_that_describe_the_run(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    started = {'state': 'started', 'seed': 1729, 'scored_edition': {'number': 1, 'sha256': SHA},
+               'edition': {'number': 1, 'sha256': SHA}, 'rows': [], 'sample': [], 'unmatched_verdicts': [],
+               'claims_sharing_id': [],
+               'dropped': [{'id': 'C21/54/1', 'claim_id': 'C21', 'number': {'text': '54'}, 'reason': 'describes the run',
+                            'context': 'review of 54 relevant publications', 'values': None}],
+               'result': {'outcome': 'pass', 'checks': {'no_number_invented': True}, 'numbers': 1, 'anchored': 1,
+                          'values_covered': 1, 'envelope_errors': {'count': '0', 'percent': '0'},
+                          'values_errors': {'count': '0', 'percent': '0'}, 'margin': '0', 'agreeing_weight': '1',
+                          'confirmed_envelope_errors': [], 'invented': [], 'unanchored_invented': ['C10/2012/1'],
+                          'strengthened': [], 'scored_by': {'by': 'software', 'label': 'scored by software', 'person': 0,
+                                                            'software': 1, 'models': ['scorer-model']}}}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.measurement.k=' + json.dumps(started) + r''';
+const html=measurementHtml();
+assert.match(html,/No number an envelope carries is invented/);
+assert.match(html,/Not in the source, and no envelope carries it \(for the Values check\)<\/dt><dd><code>C10\/2012\/1<\/code>/);
+assert.match(html,/1 numbers that name something or describe the run, not measured/);
+assert.match(html,/<code>C21\/54\/1<\/code> · describes the run/);
+''')
