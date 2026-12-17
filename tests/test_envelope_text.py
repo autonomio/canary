@@ -1406,6 +1406,9 @@ def test_a_percentage_the_statement_writes_is_a_groups_proportion_only_when_its_
     assert envelope_text.rounded_share('16.7% versus 41.5%', '20', '119') is None
     assert envelope_text.rounded_share('17% versus 16.8%', '20', '119') is None
     assert envelope_text.rounded_share('16.8% versus 41.5% (RR 0.41; 95% CI 0.23–0.71)', '95', '100') is None
-    tied = compared('Vomiting occurred in 20% with the synbiotic versus 20% with triple therapy.',
-                    rows=shares(('G1', 20, 100), ('G2', 20, 101)), units='proportion')
-    assert all('span' not in g.get('proportion', {}) for g in tied['envelope']['assertion']['value'].get('groups', []))
+    tied = compared('Vomiting occurred in 16.8% with the synbiotic and with triple therapy.',
+                    rows=shares(('G1', 20, 119), ('G2', 20, 119)), units='proportion')
+    tied_groups = tied['envelope']['assertion']['value']['groups']
+    assert len(tied_groups) == 2
+    assert all(g['proportion'] == {'state': 'unknown', 'note': "The percentage the statement writes rounds from more "
+                                   "than one group's events over its total, so it is not sent."} for g in tied_groups)

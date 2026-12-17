@@ -698,7 +698,7 @@ def _flattened(text: str, match: re.Match) -> str | None:
     return text[match.start(2):tail.end()] if tail else None
 
 
-def test(statement: str, result: Record | None, issues: list[Record], passages: dict[str, str] | None = None) -> Record | None:
+def test(statement: str, result: Record | None, issues: list[Record], passage_text: dict[str, str] | None = None) -> Record | None:
     """The statement's p-value with its comparison, =, <, >, ≤ or ≥, when the study result's recorded text holds the same
     comparison and value; <= and >= are read as ≤ and ≥. A p-value written as a power of ten without its caret, as
     2 × 10-5, or as a bare power of ten, as 10^-5, is listed as unreadable rather than read as its first number. When
@@ -726,7 +726,7 @@ def test(statement: str, result: Record | None, issues: list[Record], passages: 
     exact = Fraction(number['decimal'])
     if not any(COMPARISONS.get(m.group(1), m.group(1)) == comparison and _test_value(m.group(2)) == exact
                and _flattened(held, m) is None for m in TEST.finditer(held)) \
-            and not _cited_test(result, passages or {}, comparison, exact):
+            and not _cited_test(result, passage_text or {}, comparison, exact):
         issues.append({'kind': 'test_not_in_result', 'comparison': comparison, 'decimal': number['decimal']})
         return _unstated('unknown', UNCHECKED)
     return {'comparison': comparison, 'value': number}
@@ -758,8 +758,8 @@ def _cited_test(result: Record | None, passages: dict[str, str], comparison: str
 DOSE_UNITS = r'mg|g|µg|μg|mcg|CFU|IU'
 TIME_UNITS = {'hour': 'hours', 'day': 'days', 'week': 'weeks', 'month': 'months'}
 AGE_UNIT = r'day|week|month|year'
-AGED = '|'.join(('children', 'infants', 'toddlers', 'neonates', 'newborns', 'adolescents', 'adults', 'boys', 'girls',
-                 'patients', 'participants', 'people', 'persons', 'outpatients', 'inpatients'))
+AGED = ('children|infants|toddlers|neonates|newborns|adolescents|adults|boys|girls|patients|participants|people|persons'
+        '|outpatients|inpatients')
 READERS = [
     ('age', re.compile(rf'aged\s+({NUMBER})\s*[{DASH}]\s*({NUMBER})\s+years'), 'range', 'years'),
     ('age', re.compile(rf'mean age\s+({NUMBER})\s+years'), 'mean', 'years'),
@@ -1102,12 +1102,12 @@ def time_points(results: list[Record]) -> set[tuple]:
     return found
 
 
-def stated_time_quantities(statement: str, stated: list[Record], times: set[tuple], taken: list[Record] = ()) -> list[Record]:
+def stated_time_quantities(statement: str, stated: list[Record], times: set[tuple], taken: list[Record] | None = None) -> list[Record]:
     """The claim's own time points for the asserted scope: each duration the statement writes that a linked study result
     records as its time point, as "during the first 4 hours" does for a result timed "First 4 hours from initiation of
     oral rehydration", with its numbers and spans, unless an asserted quantity or a value in `taken`, such as the
     outcome's typed time point, already holds those words."""
-    held = [n['span'] for row in [*stated, *taken] for n in (row.get('value'), row.get('low'), row.get('high'), row)
+    held = [n['span'] for row in [*stated, *(taken or [])] for n in (row.get('value'), row.get('low'), row.get('high'), row)
             if isinstance(n, dict) and isinstance(n.get('span'), dict)]
     found = []
     for row in quantities(statement, spans=True):
