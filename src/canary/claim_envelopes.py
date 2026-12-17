@@ -856,7 +856,6 @@ UNIT_NAMES = {'hour': ('h', 'hr', 'hrs', 'hour', 'hours'), 'minute': ('min', 'mi
               'iu': ('iu',), 'cfu': ('cfu',), 'dose': ('dose', 'doses'), 'percent': ('%', 'percent')}
 UNIT_OF = {form: name for name, forms in UNIT_NAMES.items() for form in forms}
 WRITTEN_UNIT = re.compile(r'[\s-]*(%|[^\W\d_]+)', re.UNICODE)
-NEXT_WORD = re.compile(r'[\s-]*[^\s,;:.()\[\]]*')
 RANGE_REST = re.compile(r'\s*(?:[\u2013\u2014-]|to)\s*[0-9][0-9.,]*')
 
 
@@ -870,14 +869,20 @@ def _quantity(envelope: Record, path: str) -> tuple[Record, str] | None:
     return rows[int(match.group(1))], match.group(2)
 
 
+def unit_words(text: str, end: int) -> tuple[int, str | None]:
+    """Where the words after a number that can name its unit end, past the second number of a range it opens, as in
+    1\u20136 years, and the word read as the unit, or None when no word follows."""
+    joined = RANGE_REST.match(text, end)
+    after = joined.end() if joined else end
+    word = WRITTEN_UNIT.match(text, after)
+    return (word.end(), word.group(1)) if word else (after, None)
+
+
 def written_unit(text: str, end: int) -> str | None:
     """The unit the words after a number name, after the second number of a range it opens, as in 1\u20136 years, or
     None when they name none Canary knows."""
-    rest = text[end:]
-    joined = RANGE_REST.match(rest)
-    rest = rest[joined.end():] if joined else rest
-    word = WRITTEN_UNIT.match(rest)
-    return UNIT_OF.get(word.group(1).lower()) if word else None
+    word = unit_words(text, end)[1]
+    return UNIT_OF.get(word.lower()) if word else None
 
 
 def _recorded_units(unit: Any) -> set[str]:
@@ -919,7 +924,7 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
             if quantity is not None and quantity[0].get('kind') != 'sample_size' \
                     and unit_differs(text, end, quantity[0].get('unit')):
                 issues.append({'kind': 'value_unit_mismatch', 'where': path, 'decimal': found['decimal'],
-                               'unit': quantity[0].get('unit'), 'text': text[start:end] + NEXT_WORD.match(text, end).group()})
+                               'unit': quantity[0].get('unit'), 'text': text[start:unit_words(text, end)[0]]})
             else:
                 found['span'] = {'start': start, 'end': end, 'text': text[start:end]}
         elif 'span' not in found:

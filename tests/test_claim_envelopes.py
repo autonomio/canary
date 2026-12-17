@@ -1404,7 +1404,13 @@ def test_a_quantity_placed_on_its_only_written_decimal_loses_the_span_when_the_w
     issues = []
     claim_envelopes.anchor(statement, envelope, issues)
     assert _spans(envelope) == [{'value': None}, {'value': '0.15'}, {'low': '1', 'high': '6'}]
-    assert [(i['kind'], i['where']) for i in issues] == [('value_unit_mismatch', '/scope/asserted/quantities/0/value')]
+    assert [(i['kind'], i['where'], i['text']) for i in issues] == [
+        ('value_unit_mismatch', '/scope/asserted/quantities/0/value', '1\u20136 years')]
+    for statement, quoted in (('children aged 1 to 6 years', '1 to 6 years'), ('children aged 1-6 years', '1-6 years'),
+                              ('for a 1-month course', '1-month')):
+        issues = []
+        claim_envelopes.anchor(statement, _asserted({'kind': 'dose', 'unit': 'dose', 'value': {'decimal': '1'}}), issues)
+        assert [i['text'] for i in issues] == [quoted], statement
     for unit, anchored in (('years', '3'), ('months', None)):
         envelope = _asserted({'kind': 'age', 'unit': unit, 'low': {'decimal': '3'}})
         claim_envelopes.anchor('children aged 3-5 years', envelope, [])
