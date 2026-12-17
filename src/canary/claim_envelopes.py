@@ -814,7 +814,7 @@ def _same(written: str, decimal: str) -> bool:
     powered = power_value(written)
     if powered is not None:
         return powered == Fraction(decimal)
-    return _signed(written)[:1] == _signed(decimal)[:1] and digits_of(written) == digits_of(decimal)
+    return _signed(written).startswith('-') == _signed(decimal).startswith('-') and digits_of(written) == digits_of(decimal)
 
 
 def check_span(statement: str, found: Record) -> bool:

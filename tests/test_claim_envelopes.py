@@ -626,6 +626,14 @@ def test_a_value_takes_no_span_inside_a_number_of_the_other_sign():
     assert not envelopes.check_span('-1.22', {'decimal': '-1.22', 'span': {'start': 1, 'end': 5, 'text': '1.22'}})
 
 
+def test_a_span_written_with_a_leading_decimal_point_states_the_value():
+    assert envelopes.check_span('P = .107.', {'decimal': '0.107', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
+    assert envelopes.check_span('a change of -.5', {'decimal': '-0.5', 'span': {'start': 12, 'end': 15, 'text': '-.5'}})
+    assert not envelopes.check_span('P = .107.', {'decimal': '-0.107', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
+    assert not envelopes.check_span('P = .107.', {'decimal': '0.108', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
+    assert not envelopes.check_span('P = .107.', {'decimal': '107', 'span': {'start': 5, 'end': 8, 'text': '107'}})
+
+
 def test_a_proposal_to_replace_an_envelope_decision_leaves_it_standing_until_decided():
     accepted = {'id': 'e1', 'decision': envelope_decision({'assertion': ASSERTION})}
     proposed = {'id': 'e2', 'replaces': 'e1', 'decision': envelope_decision({'assertion': dict(ASSERTION, relation='causal')},
