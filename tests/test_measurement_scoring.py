@@ -118,7 +118,8 @@ def test_only_the_named_scorers_proposals_count_and_each_row_records_its_scorer(
     reviewed = measurement.read(envelopes, workspace, history(scores, person), research_model='gpt-6.1-sol')
     review = reviewed['result']['review']
     assert review['state'] == 'complete' and review['reviewed'] == 6 and review['changed'] == ['C1/446/1']
-    assert reviewed['result']['scored_by']['by'] == 'person' and reviewed['result']['invented'] == ['C1/446/1']
+    assert reviewed['result']['scored_by']['by'] == 'person' and reviewed['result']['invented'] == []
+    assert reviewed['result']['unanchored_invented'] == ['C1/446/1']
     assert reviewed['result']['outcome'] == 'fail'
     assert {r['id']: r['scorer_score']['measurement']['value'] for r in reviewed['rows']}['C1/446/1'] == 'wrong'
 
