@@ -729,7 +729,7 @@ def _cited_test(result: Record | None, passages: dict[str, str], comparison: str
 
 
 DOSE_UNITS = r'mg|g|µg|μg|mcg|CFU|IU'
-TIME_UNITS = {'day': 'days', 'week': 'weeks', 'month': 'months'}
+TIME_UNITS = {'hour': 'hours', 'day': 'days', 'week': 'weeks', 'month': 'months'}
 AGE_UNIT = r'day|week|month|year'
 AGED = '|'.join(('children', 'infants', 'toddlers', 'neonates', 'newborns', 'adolescents', 'adults', 'boys', 'girls',
                  'patients', 'participants', 'people', 'persons', 'outpatients', 'inpatients'))
@@ -742,9 +742,11 @@ READERS = [
     ('dose', re.compile(rf'(?<![0-9.,])({NUMBER})\s*(?:[x×·]\s*10\s*(?:\^\s*([+\-−]?\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))'
                         rf'|[eE]([+\-]?\d+))\s*(CFU)\b'), 'notation', None),
     ('dose', re.compile(rf'(?<![0-9.,^eE{DASH}])({NUMBER})\s*({DOSE_UNITS})\b'), 'value', None),
-    ('duration', re.compile(rf'(?<![0-9.,])({NUMBER})\s*[{DASH}]\s*({NUMBER})[\s-]+(day|week|month)s?\b', re.IGNORECASE),
+    ('duration', re.compile(rf'(?<![0-9.,])({NUMBER})\s*[{DASH}]\s*({NUMBER})[\s-]+(hour|day|week|month)s?\b', re.IGNORECASE),
      'range', None),
-    ('duration', re.compile(rf'(?<![0-9.,{DASH}])({NUMBER})[\s-]+(day|week|month)s?\b', re.IGNORECASE), 'value', None),
+    ('duration', re.compile(rf'\b(day|week|month)s?\s+({NUMBER})\s*[{DASH}]\s*({NUMBER})(?![0-9.,])', re.IGNORECASE),
+     'window', None),
+    ('duration', re.compile(rf'(?<![0-9.,{DASH}])({NUMBER})[\s-]+(hour|day|week|month)s?\b', re.IGNORECASE), 'value', None),
 ]
 
 
@@ -754,7 +756,8 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
     as in "children 4–6 weeks after treatment"; when its ends have different units it is two ages,
     one with the lower limit and one with the upper, each leaving the other end unstated, since units are never
     converted. A number one reader took is
-    never read again by another."""
+    never read again by another. A duration may be written in hours, and a window of days, weeks or months may put
+    its unit first, as in "postoperative days 0–2"."""
     found, taken = [], []
     for kind, pattern, form, unit in READERS:
         for match in pattern.finditer(text):
@@ -778,7 +781,9 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
                 taken.extend(places)
                 found.extend(rows)
                 continue
-            if form == 'range':
+            if form == 'window':
+                row = {'kind': kind, 'low': number(2), 'high': number(3), 'unit': TIME_UNITS[match.group(1).lower()]}
+            elif form == 'range':
                 row = {'kind': kind, 'low': number(1), 'high': number(2),
                        'unit': unit or TIME_UNITS[match.group(3).lower()]}
             elif form == 'mean':
@@ -820,7 +825,7 @@ def _overlaps(row: Record, other: Record) -> bool:
     return any(a['start'] < b['end'] and b['start'] < a['end'] for a in mine for b in theirs)
 
 
-TIME_WORDS = {'day': 'days', 'days': 'days', 'week': 'weeks', 'weeks': 'weeks', 'month': 'months', 'months': 'months',
+TIME_WORDS = {'hour': 'hours', 'hours': 'hours', 'day': 'days', 'days': 'days', 'week': 'weeks', 'weeks': 'weeks', 'month': 'months', 'months': 'months',
               'year': 'years', 'years': 'years'}
 POPULATIONS = {'intention_to_treat': 'intention_to_treat', 'per_protocol': 'per_protocol'}
 
@@ -841,7 +846,7 @@ def _unit_key(unit: Any) -> str | None:
     return TIME_WORDS.get(text.lower(), text) if text else None
 
 
-SCALES = {'days': ('days', 1), 'weeks': ('days', 7), 'months': ('months', 1), 'years': ('months', 12)}
+SCALES = {'hours': ('hours', 1), 'days': ('days', 1), 'weeks': ('days', 7), 'months': ('months', 1), 'years': ('months', 12)}
 MASSES = {'mcg': Fraction(1, 1000), 'µg': Fraction(1, 1000), 'μg': Fraction(1, 1000), 'ug': Fraction(1, 1000), 'mg': 1,
           'g': 1000, 'kg': 1000000}
 PEOPLE = ('participants', 'participant', 'patients', 'patient', 'children', 'child', 'people', 'persons', 'subjects',
@@ -1067,6 +1072,25 @@ def time_points(results: list[Record]) -> set[tuple]:
         words = _text(recorded.get('time_point'))
         if words:
             found.update(_signature(row) for row in quantities(words, spans=False) if row['kind'] == 'duration')
+    return found
+
+
+def stated_time_quantities(statement: str, stated: list[Record], times: set[tuple], taken: list[Record] = ()) -> list[Record]:
+    """The claim's own time points for the asserted scope: each duration the statement writes that a linked study result
+    records as its time point, as "during the first 4 hours" does for a result timed "First 4 hours from initiation of
+    oral rehydration", with its numbers and spans, unless an asserted quantity or a value in `taken`, such as the
+    outcome's typed time point, already holds those words."""
+    held = [n['span'] for row in [*stated, *taken] for n in (row.get('value'), row.get('low'), row.get('high'), row)
+            if isinstance(n, dict) and isinstance(n.get('span'), dict)]
+    found = []
+    for row in quantities(statement, spans=True):
+        if row['kind'] != 'duration':
+            continue
+        spans = [row[k]['span'] for k in ('value', 'low', 'high') if isinstance(row.get(k), dict) and 'span' in row[k]]
+        if any(a['start'] < b['end'] and b['start'] < a['end'] for a in spans for b in held):
+            continue
+        if _signature(row) in times and not any(_signature(row) == _signature(other) for other in found):
+            found.append(row)
     return found
 
 

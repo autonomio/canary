@@ -340,8 +340,12 @@ def test_scope_quantities_come_from_the_recorded_rows_with_ranges_sizes_and_popu
         {'kind': 'sample_size', 'value': {'decimal': '69'}, 'unit': 'participants',
          'analysis_population': 'intention_to_treat'}]
     asserted = row['envelope']['scope']['asserted']['quantities']
-    assert [(q['kind'], q.get('subject')) for q in asserted] == [('age', None), ('dose', 'inulin'), ('duration', 'inulin')]
-    assert {v for p, v in row['origins'].items() if p.startswith('/scope/')} == {envelope_text.FIELD}
+    assert [(q['kind'], q.get('subject')) for q in asserted] == [('age', None), ('dose', 'inulin'), ('duration', 'inulin'),
+                                                                 ('duration', None)]
+    assert asserted[-1]['low']['span'] == span(STATEMENT, '4', STATEMENT.index('4–6')) and asserted[-1]['unit'] == 'weeks'
+    timed = f'/scope/asserted/quantities/{len(asserted) - 1}'
+    assert {v for p, v in row['origins'].items() if p.startswith('/scope/') and not p.startswith(timed)} == {envelope_text.FIELD}
+    assert {v for p, v in row['origins'].items() if p.startswith(timed)} == {envelope_text.TEXT}
 
 
 def test_the_text_reader_adds_only_a_kind_no_result_records_and_lists_one_that_disagrees():
@@ -804,12 +808,18 @@ def test_a_typed_time_point_with_a_thousands_separator_is_read():
     assert not any(i['kind'] == 'value_not_decimal' for i in found['issues'])
 
 
-def test_a_statements_time_point_is_the_results_time_point_and_no_asserted_duration():
+def test_a_statements_time_point_the_result_records_is_an_asserted_duration_with_its_span():
     timing = {'value': bound('12'), 'unit': 'week', 'from': 'randomization', 'from_other': None}
-    for statement, changes in (('at 12 weeks', {'timing': timing}),
-                               ('4–6 weeks after treatment', {'quantities': [quantity('dose', 'mg', '900')]})):
-        found = from_fields(f'Eradication was 27/35 versus 20/34 {statement}.', **changes)
-        assert not any(q['kind'] == 'duration' for q in found['envelope']['scope'].get('asserted', {}).get('quantities', []))
+    for statement, changes, numbers in (('at 12 weeks', {'timing': timing}, {'value': '12'}),
+                                        ('4–6 weeks after treatment', {'quantities': [quantity('dose', 'mg', '900')]},
+                                         {'low': '4', 'high': '6'})):
+        text = f'Eradication was 27/35 versus 20/34 {statement}.'
+        found = from_fields(text, **changes)
+        durations = [q for q in found['envelope']['scope']['asserted']['quantities'] if q['kind'] == 'duration']
+        assert [{k: q[k]['decimal'] for k in numbers} for q in durations] == [numbers], statement
+        where = len(text) - len(statement) - 1
+        assert all(q[k]['span']['start'] == text.index(v, where) and q[k]['span']['text'] == v
+                   for q in durations for k, v in numbers.items()), statement
         assert not any(i['kind'] == 'quantity_not_in_result' for i in found['issues']), statement
     other = from_fields('Eradication was 27/35 versus 20/34 at 26 weeks.', timing=timing)
     assert {'kind': 'quantity_not_in_result', 'quantity': 'duration', 'decimals': ['26']} in other['issues']
@@ -1308,7 +1318,7 @@ def test_a_group_size_matches_its_arm_by_the_role_its_description_gives_as_by_a_
     recorded = compared(scope=dict(SCOPE, quantities=[size]), rows=[dict(row, role=role) for row, role in zip(
         groups(('G1', '77.1', '35'), ('G2', '58.8', '34')), ('intervention', 'comparator'))])
     for row in (inferred, recorded):
-        assert [q['value'] for q in row['envelope']['scope']['asserted']['quantities']] == [
+        assert [q['value'] for q in row['envelope']['scope']['asserted']['quantities'] if q['kind'] == 'sample_size'] == [
             {'decimal': '35', 'span': span(STATEMENT, '35')}]
         assert not any(i['kind'] == 'asserted_quantity_not_observed' for i in row['issues'])
 

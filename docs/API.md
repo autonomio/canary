@@ -380,7 +380,11 @@ as another, such as discharge, matches a result counted from a start of the same
 whose name ends with it as whole words, as emergency-department discharge, the rule of Resolvent's worth;
 "hospital discharge" does not match "emergency-department discharge". Otherwise the claim's recorded time point is the
 outcome's `time_point`, with origin `claim_field` and its value's span in the statement, in place of one taken from
-the results, which can differ across the studies of a synthesis; the scope's `time` stays the claim's words. A malformed quantity or time point, or one whose words the statement does not
+the results, which can differ across the studies of a synthesis; the scope's `time` stays the claim's words. A duration
+the statement writes that a linked result records as its time point, as "during the first 4 hours" for a result timed
+"First 4 hours from initiation of oral rehydration", is also an asserted duration with its span and origin `text_checked`,
+unless an asserted quantity or the outcome's typed time point already holds its words; durations may be written in
+hours, and a window may put its unit first, as in "postoperative days 0–2". A malformed quantity or time point, or one whose words the statement does not
 write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. Each number an envelope sends is exact decimal text: a value read from a source keeps the text it was recorded with, a
 calculated value drops trailing zeros its arithmetic left, as in 3 for 3.0000000000, and a value recorded as a JSON
 number is the shortest decimal that reads back as it, with no exponent. A person's

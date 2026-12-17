@@ -1254,6 +1254,10 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues,
                                                                                observed_read, times)
             read.extend(f'/scope/asserted/quantities/{i}' for i in stated_read)
+        time_quantities = envelope_text.stated_time_quantities(
+            text, stated_quantities, times, [stated_time] if stated_time is not None and isinstance(envelope.get('outcome'), dict) else [])
+        read.extend(f'/scope/asserted/quantities/{len(stated_quantities) + i}' for i in range(len(time_quantities)))
+        stated_quantities = [*stated_quantities, *time_quantities]
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
