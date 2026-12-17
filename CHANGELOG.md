@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.6 on 17th of December, 2026
+
+- Fix envelopes tying a dose, duration or age to another quantity's number: a quantity placed on the one place the claim writes its decimal loses that span when the words after it name another unit, and is listed as `value_unit_mismatch`, so a single dose is no longer anchored to the 1 of "1 hour" or "1–6 years".
+- Fix two asserted quantities sharing one span, as a duration and a dose on the 1 of "1 mg": only the one whose unit the words name keeps it, and the others are listed as `value_shared_span`.
+- Say on the dashboard which words a quantity was kept off and why.
+
 ## v0.34.5 on 17th of December, 2026
 
 - Fix the measurement reading citation years as measured numbers: a year after "online" in a citation, as in "(online 2018)", in a two-author citation whose first author is one of the run's references, as in "Carter and Fedorowicz (2012)", and in brackets whose citation text continues after a comma or semicolon, as in "Collinson et al. (2020, CD003048.pub4)", is now dropped as a publication year.
