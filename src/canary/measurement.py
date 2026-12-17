@@ -50,14 +50,19 @@ CLOSED_WITH_TEXT = re.compile(r"[a-z]?\s*[,;]\s*[^\W\d_][^()\[\]]*[)\]]")
 OPENED = re.compile(r"[(\[]\s*$")
 COLLECTION = re.compile(r"\b(?:ATCC(?:\s+PTA-?)?|BCRC|CECT|CGMCC|CNCM(?:\s+I-)?|DSM|DSMZ|JCM|KCTC|LMG|MTCC|NCDO|NCFB|NCIMB|NCTC|"
                         r"NRRL(?:\s+B-)?)\s*$")
-THE_RUN = re.compile(r"\b(?:this|the recorded|the present)\b[^.;]{0,60}?\b(?:review|inspection|search|selection|reading)\s+of\s+$",
+RUN_WORDS = r"(?:(?:relevant|full|full-text|selected|inspected|included|acquired|eligible|systematic|scoping|rapid|" \
+            r"literature|evidence|recorded)\s+)*"
+THE_RUN = re.compile(r"\b(?:this|the recorded|the present)\s+" + RUN_WORDS + r"(?:review|inspection|search|selection|reading)\s+of\s+$",
                      re.IGNORECASE)
-RUN_COUNT = re.compile(r"\s+(?:(?:relevant|full|full-text|selected|inspected|included|acquired|eligible)\s+)*"
-                       r"(?:publications|papers|reports|records)\b", re.IGNORECASE)
-UNIT_AFTER = re.compile(r"\s*(%|(?:mg|g|µg|μg|mcg|kg|ml|mL|CFU|IU|times|hours?|h|days?|weeks?|months?|years?|patients|"
-                        r"participants|children|people|adults|subjects|cases|individuals|women|men|infants|volunteers|"
-                        r"samples|units|trials|studies)\b)")
-NAMED_STRAIN = re.compile(r"\b(?:[A-Z][a-z]{2,}|[A-Z]\.)\s+[a-z]{3,}\s+[A-Z][a-z]+\s+$")
+RUN_COUNT = re.compile(r"\s+" + RUN_WORDS + r"(?:publications|papers|reports|records)\b", re.IGNORECASE)
+UNIT_AFTER = re.compile(r"\s*(?:%|(?:[\u2013\u2014-]|to\b)\s*[0-9]|(?:mg|g|µg|μg|mcg|kg|ml|mL|l|L|mmol|CFU|IU|times|"
+                        r"(?:milli|micro|kilo)?grams?|(?:milli)?lit(?:er|re)s?|units?|minutes?|min|hours?|h|days?|weeks?|"
+                        r"months?|years?|patients|participants|children|people|adults|subjects|cases|individuals|women|"
+                        r"men|infants|volunteers|samples|trials|studies)\b)", re.IGNORECASE)
+GENERA = ('Akkermansia', 'Bacillus', 'Bacteroides', 'Bifidobacterium', 'Clostridium', 'Enterococcus', 'Escherichia',
+          'Lacticaseibacillus', 'Lactiplantibacillus', 'Lactobacillus', 'Lactococcus', 'Leuconostoc', 'Ligilactobacillus',
+          'Limosilactobacillus', 'Pediococcus', 'Propionibacterium', 'Saccharomyces', 'Streptococcus', 'Weissella')
+NAMED_STRAIN = re.compile(r"\b(?:(?:" + '|'.join(GENERA) + r")|[A-Z]\.)\s+[a-z]{3,}\s+[A-Z][a-z]+\s+$")
 ONLINE = re.compile(r"(?:[(\[]|(?<![\w\u00c0-\u024f])[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019.-]*(?:['\u2019]s)?(?:\s*[(\[])?)"
                     r"\s*online\s+$")
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
@@ -272,20 +277,22 @@ NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*?)(?:['\u2019]s)?(?:\s+|\s*[(\[
 
 def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str, int]] = frozenset()) -> str | None:
     """Why a number in a statement names something rather than measuring it, or None. The rule: a number that counts
-    the run's own publications, as in "this review of 54 full publications", describes the run; a number after a
-    culture-collection code, as in DSM 17938, or of three or more digits after a species and a strain's name and before
-    no unit, as in Escherichia coli Nissle 1917, is a strain or product code; a four-digit year from 1900 to 2099 after
+    the publications of the run's own review, as in "this review of 54 full publications", describes the run; a number after a
+    culture-collection code, as in DSM 17938, or a whole number of three or more digits after a microbial genus or its
+    initial, a species and a strain's name and before no unit or range, as in Escherichia coli Nissle 1917, is a strain or
+    product code; a four-digit year from 1900 to 2099 after
     "online" in a citation, as in "(online 2018)", after "et al.", alone in brackets or not, after a capitalised name
     with a possessive, as in "Wang 2024's trial", after a capitalised name inside brackets that close after the year or
     after citation text following a comma or semicolon, as in "(Wang 2024)" or "(Wang 2024, CD003048)", or after a word
     the first author of one of the run's references is cited by, alone or before a second author (see `surnames`), the
     reference's year within 1 of the year, as in "Shafaghi 2016 in Iranian patients" or "Carter and Fedorowicz (2012)",
-    is a publication year; never one followed by a unit or %; a number after an element and a hyphen, as in carbon-14;
+    is a publication year; never one followed by a unit, written short or in full, a range or %; a number after an element and a hyphen, as in carbon-14;
     a number joined to letters, as in the strain B94; a number after Table or Figure."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
     if THE_RUN.search(before) and RUN_COUNT.match(after):
         return 'describes the run'
-    if COLLECTION.search(before) or (NAMED_STRAIN.search(before) and len(written) >= 3 and not UNIT_AFTER.match(after)):
+    if COLLECTION.search(before) or (NAMED_STRAIN.search(before) and re.fullmatch(r'[0-9]{3,}', written)
+                                     and not UNIT_AFTER.match(after)):
         return 'strain or product code'
     if re.fullmatch(r'(19|20)[0-9]{2}', written) and ONLINE.search(before) and not UNIT_AFTER.match(after) \
             and (not re.search(r'[(\[]\s*online\s+$', before) or CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)):

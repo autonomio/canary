@@ -673,6 +673,19 @@ def test_a_number_after_a_culture_collection_code_or_a_named_strain_of_a_species
                       'Escherichia coli in 120 children', 'Placebo versus Ondansetron 4 mg reduced vomiting',
                       'Children given Ondansetron 120 times', 'Infants given Lactobacillus 500 mg daily'):
         assert {name_number(statement, n['start'], n['end']) for n in numbers(statement) if n['text'] in ('120', '40', '4', '500')} == {None}, statement
+    for statement in ('Children received Ondansetron 0.15 milligrams per kilogram.', 'Children given Amoxicillin 250–500 mg daily.',
+                      'Children given Ondansetron 2000 milligrams.', 'Infants given Lactobacillus 500 milligrams daily.',
+                      'Patients received Ondansetron 150 to 300 mg', 'Children received Paracetamol Syrup 120 daily'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
+
+
+def test_a_year_followed_by_a_written_unit_or_a_range_is_a_measured_dose():
+    from canary.measurement import name_number, numbers
+    works = frozenset({('smith', 2000)})
+    for statement in ('Smith 2000 milligrams were given.', 'Smith 2000 to 4000 mg was given.', 'Smith 2000–4000 mg was given.',
+                      'reported (online 2000 milligrams)'):
+        assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement
+    assert name_number('Smith 2000 found it.', 6, 10, works) == 'publication year'
 
 
 def test_a_count_of_the_runs_own_publications_describes_the_run():
@@ -683,7 +696,8 @@ def test_a_count_of_the_runs_own_publications_describes_the_run():
         [count] = numbers(statement)
         assert name_number(statement, count['start'], count['end']) == 'describes the run', statement
     for statement in ('Collinson et al. pooled 82 publications.', 'This review of 54 children found it.',
-                      'A review of 12 trials found it.'):
+                      'A review of 12 trials found it.', 'This study cites a review of 54 publications.',
+                      'The present trial followed a search of 40 records.'):
         assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
 
 
