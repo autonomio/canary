@@ -1381,6 +1381,29 @@ def test_a_p_value_the_result_does_not_hold_is_sent_only_when_a_passage_it_cites
         assert issues == [{'kind': 'test_not_in_result', 'comparison': '>', 'decimal': '0.05'}], passages
 
 
+@pytest.mark.parametrize('methods', [
+    'Statistical analysis used the chi-square test. P>0.05 was considered not significant.',
+    'Differences were significant at P>0.05 in the sensitivity analysis.',
+    'The significance threshold was set at P>0.05.',
+    'A level of significance of P>0.05 was used.',
+    'Two-sided tests with \u03b1 >0.05 were used.',
+])
+def test_a_cited_sentence_that_sets_the_significance_threshold_never_backs_a_stated_test(methods):
+    statement = 'Persistent vomiting was 10 of 88 versus 14 of 88 (P>0.05).'
+    result = {'outcome_result': {'precision': {'state': 'measured_not_reported', 'passage_ids': ['W1-p0010', 'W1-p0065']},
+                                 'qualitative': None}}
+    issues = []
+    assert envelope_text.test(statement, result, issues, {'W1-p0010': methods}) == {'state': 'unknown',
+                                                                                   'note': envelope_text.UNCHECKED}
+    assert issues == [{'kind': 'test_not_in_result', 'comparison': '>', 'decimal': '0.05'}]
+    cell = {'W1-p0010': methods, 'W1-p0065': 'Persistent vomiting | 10 | 14 | >0.05'}
+    issues = []
+    assert envelope_text.test(statement, result, issues, cell)['comparison'] == '>' and issues == []
+    joined = {'W1-p0010': methods + ' Persistent vomiting differed little between groups (p>0.05).'}
+    issues = []
+    assert envelope_text.test(statement, result, issues, joined)['comparison'] == '>' and issues == []
+
+
 def test_a_value_written_with_trailing_decimal_zeros_is_read_and_sent_as_recorded():
     statement = 'Blood loss was 944.34 mL with two doses and 995.20 mL with one.'
     found = envelope_text._stated(statement, '995.2')

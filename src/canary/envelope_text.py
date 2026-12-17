@@ -732,7 +732,7 @@ def test(statement: str, result: Record | None, issues: list[Record], passage_te
     return {'comparison': comparison, 'value': number}
 
 
-STATED_TEST = re.compile(rf'(?<![\w.<>=≤≥])(<=|>=|=|<|>|≤|≥)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9.])')
+STATED_TEST = re.compile(rf'(?:(?<=\b[Pp])|(?<![\w.<>=≤≥]))(<=|>=|=|<|>|≤|≥)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9.])')
 
 
 def _cited_ids(found: Any) -> list[str]:
@@ -745,12 +745,28 @@ def _cited_ids(found: Any) -> list[str]:
     return []
 
 
+THRESHOLD = re.compile(r'\bconsidered\b|\bsignificant at\b|\bset at\b|\blevel of significance\b|\u03b1', re.IGNORECASE)
+SENTENCE_END = re.compile(r'[\n|]|[.!?;](?=\s)')
+
+
+def _sentence(text: str, start: int, end: int) -> str:
+    """The sentence, line or table cell of `text` that holds the characters from `start` to `end`."""
+    ends = [m.start() for m in SENTENCE_END.finditer(text)]
+    before = max((e for e in ends if e < start), default=-1)
+    after = min((e for e in ends if e >= end), default=len(text))
+    return text[before + 1:after]
+
+
 def _cited_test(result: Record | None, passages: dict[str, str], comparison: str, exact: Fraction) -> bool:
-    """Whether a passage the study result cites states the comparison and value, with or without a P before them."""
+    """Whether a passage the study result cites states the comparison and value, with or without a P before them,
+    outside a sentence that sets the significance threshold, as "P<0.05 was considered significant" does: one with
+    "considered", "significant at", "set at", "level of significance" or \u03b1."""
     for identifier in dict.fromkeys(_cited_ids(result)):
         text = passages.get(identifier)
         if isinstance(text, str) and any(COMPARISONS.get(m.group(1), m.group(1)) == comparison
-                                          and _test_value(m.group(2)) == exact for m in STATED_TEST.finditer(text)):
+                                          and _test_value(m.group(2)) == exact
+                                          and not THRESHOLD.search(_sentence(text, m.start(), m.end()))
+                                          for m in STATED_TEST.finditer(text)):
             return True
     return False
 
