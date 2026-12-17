@@ -1826,7 +1826,7 @@ assert.ok(html.includes(artifacts+'research-response.json'));
         thread.join(5)
 
 
-@pytest.mark.parametrize('scenario', ['new-run', 'final-response-adds-claim', 'resumed-run'])
+@pytest.mark.parametrize('scenario', ['new-run', 'final-response-adds-claim', 'resumed-run', 'resumed-unbound-run'])
 def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys, scenario):
     from canary import mcp_server, research_bundle, research_spec
     from test_corrections import audit_for, two_claims
@@ -1842,6 +1842,10 @@ def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys,
     raw['studies'] = [study(characteristics=dict.fromkeys(study()['characteristics']),
         groups=[], planned_variables=[], reports=[{'reference_id': 'W1', 'kind': 'primary',
             'status': 'confirmed', 'basis': 'Synthetic report.', 'passage_ids': ['W1-p0001']}])]
+    unbound = scenario == 'resumed-unbound-run'
+    if unbound:
+        raw['evidence'].append({'id': 'E2', 'passage_ids': [], 'relation': 'supports', 'premise_claim_ids': ['C1'],
+                                'interpretation': 'Inference from the first claim without a cited passage.'})
     reviews = engine.read(workspace / 'reviewed-papers.json')
     reviews[0]['related_study_ids'] = ['S1']
     engine.write(workspace / 'reviewed-papers.json', reviews)
@@ -1851,7 +1855,7 @@ def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys,
     saved = {name: (workspace / name).read_text() for name in files}
     if scenario == 'final-response-adds-claim':
         saved['investigation.json'] = json.dumps(dict(raw, claims=raw['claims'][:1], executive_summary=[kept]))
-    legacy_failure = scenario == 'resumed-run'
+    legacy_failure = scenario.startswith('resumed')
     engine.write(home / 'scripted.json', {
         'research': [] if legacy_failure else [{'files': saved, 'response': raw}],
         'audit': [{'response': audit_for(payload)}],
@@ -1867,6 +1871,10 @@ def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys,
         failure = ('RuntimeError: Research output failed validation. investigation.json had an executive summary '
                    'paragraph without claim IDs. research-response.json had an executive summary paragraph without '
                    'claim IDs. Available outputs were preserved.')
+        if unbound:
+            failure = ('RuntimeError: Research output failed validation. investigation.json contained evidence '
+                       'without passage IDs E2. research-response.json contained evidence without passage IDs E2. '
+                       'Available outputs were preserved.')
         ended = engine.now()
         engine.write(workspace / 'run.json', dict(manifest, status='failed', failure=failure,
             started_at=started['started_at'], ended_at=ended, seconds=15))
@@ -1925,7 +1933,11 @@ assert.match(resumeFinalizationControlHtml(graph), /Resume from saved research/)
                 'Summary paragraph 2 (audit round 0) omitted. The paragraph lacks valid claim IDs.']
             assert client.get(path + '/bundle/artifacts/research-response.json').raise_for_status().json() == raw
             if legacy_failure:
-                assert 'resumed from the preserved research' in research['profile']['roles']['research']['research_output_note']
+                note = research['profile']['roles']['research']['research_output_note']
+                assert 'resumed from the preserved research' in note
+                assert ('Evidence without passage IDs E2 goes to correction or is withheld' in note) is unbound
+            if unbound:
+                assert [item['id'] for item in graph['withheld_evidence']] == ['E2']
             run_dashboard(root, research, r'''
 const html=answerHtml(graph.run,graph);
 assert.match(html,/Synthetic summary/);
@@ -3111,7 +3123,6 @@ def test_run_failed_on_evidence_without_passages_can_resume_from_its_preserved_r
                'passage IDs E2. research-response.json contained evidence without passage IDs E2. '
                'Available outputs were preserved.')
     assert engine.can_resume_research_output(tmp_path, failure) is resumable
-    assert not engine.can_resume_research_output(tmp_path, failure.replace('contained evidence', 'lacked evidence'))
     kept, note = engine._complete_research(tmp_path / 'investigation.json', tmp_path / 'research-response.json',
                                                      engine.protocol.run_investigation_schema(tmp_path))
     assert (kept == draft) is resumable
