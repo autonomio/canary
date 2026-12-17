@@ -404,7 +404,8 @@ the effect measure and estimate for `distributional`, the reported range for `in
 `qualitative`, and the claim's own record for `directional` and `boolean`. With no type recorded, an estimate gives
 `quantitative` and a result in words `qualitative`. A synthesis that records no statistics, such as a narrative, SWiM
 or imported one, never replaces the claim's own study results: one result gives the value as above, and several give an
-unknown value listed as `several_results_synthesis_without_statistics`. A claim resting on a synthesis takes the pooled estimate of its
+unknown value listed as `several_results_synthesis_without_statistics`, unless the synthesis is imported and reads its
+published estimate from one study result: that result gives the value, its interval and level, as a single result does. A claim resting on a synthesis takes the pooled estimate of its
 primary analysis only when Canary reproduced it; otherwise no number is sent and the claim lists
 `pooled_estimate_not_reproduced`. Its value type picks from the synthesis too: the pooled estimate for `quantitative`,
 the analysis's bounds for `interval`, the effect measure and pooled estimate for `distributional`, the synthesis in words

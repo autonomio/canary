@@ -1509,3 +1509,23 @@ def test_a_positive_bound_after_a_range_dash_is_written_and_a_negative_one_is_no
     assert envelopes.written_places('a change of −0.71 units', '0.71') == []
     assert envelopes.written_places('a change of −0.71 units', '-0.71') == [(12, 17)]
     assert envelopes.written_places('from −1.09 to −0.27', '-0.27') == [(14, 19)]
+
+
+def test_an_imported_synthesis_without_statistics_gives_the_published_estimate_of_its_one_result():
+    precision = {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('0.11'), 'high': bound('0.22')}
+    review = result('R2', estimate=dict(bound('0.16', 'W1-p2'), origin='reported'), precision=precision,
+                    effect_measure=bound('Odds ratio'))
+    text = 'Pecold et al. (2022) reported a pooled odds ratio of 0.16 (95% confidence interval 0.11 to 0.22).'
+    graph = dict(synthesis_graph(statistics=None, method={'kind': 'imported'}, study_result_ids=['R2']),
+                 claims=[claim(text=text, study_result_ids=['R1', 'R2'])], study_results=[result(), review])
+    rows, _ = built(graph)
+    assertion = rows[0]['envelope']['assertion']
+    assert assertion['value']['number']['span']['text'] == '0.16'
+    assert assertion['uncertainty']['level'] == '95'
+    assert [assertion['uncertainty'][end]['span']['text'] for end in ('low', 'high')] == ['0.11', '0.22']
+    assert not any(i['kind'].startswith('several_results') for i in rows[0]['issues'])
+    for method, ids in (('narrative', ['R2']), ('imported', ['R1', 'R2'])):
+        graph['syntheses'][0].update(method={'kind': method}, study_result_ids=ids)
+        rows, _ = built(graph)
+        assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown', method
+        assert any(i['kind'] == 'several_results_synthesis_without_statistics' for i in rows[0]['issues'])

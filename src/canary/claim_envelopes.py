@@ -385,6 +385,15 @@ def recorded_only(kind: str | None, recorded: Record, issues: list[Record]) -> A
     return unstated('unknown', f'The claim records a {kind} value that its study results do not give.')
 
 
+def imported_result(synthesis: Record | None, results: dict[Any, Record]) -> Record | None:
+    """The one study result an imported synthesis without statistics reads its published estimate from, or None."""
+    if not isinstance(synthesis, dict) or isinstance(synthesis.get('statistics'), dict) \
+            or (synthesis.get('method') or {}).get('kind') != 'imported':
+        return None
+    ids = synthesis.get('study_result_ids') or []
+    return results.get(ids[0]) if len(ids) == 1 and isinstance(ids[0], str) else None
+
+
 def synthesis_value(kind: str | None, recorded: Record, synthesis: Record, issues: list[Record],
                     corrected: list[Record] | None = None) -> tuple[Any, Any]:
     """The assertion's value and uncertainty from a synthesis, for the value type the claim records: a pooled estimate,
@@ -1164,20 +1173,22 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
         from_single = False
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
+        pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
+        basis = mine[0] if len(mine) == 1 else None if pooled_by else imported_result(synthesis, results)
         if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
-        elif synthesis is not None and (isinstance(synthesis.get('statistics'), dict) or not mine):
+        elif synthesis is not None and (pooled_by or basis is None and not mine):
             stale = [i for i in _rows(graph.get('binding_issues')) if i.get('kind') == 'synthesis_uses_corrected_value'
                      and i.get('synthesis_id') == synthesis.get('id')]
             assertion['value'], pooled = synthesis_value(claimed.get('value_type'), claimed, synthesis, issues, stale)
             if pooled is not None:
                 assertion['uncertainty'] = pooled
-        elif len(mine) == 1:
+        elif basis is not None:
             from_single = True
-            kind = _value_type(claimed, mine[0])
-            assertion['value'] = result_value(kind, claimed, mine[0], values, issues)
-            spread = uncertainty((mine[0].get('outcome_result') or {}).get('precision'), values, issues) \
-                if isinstance(mine[0].get('outcome_result'), dict) else None
+            kind = _value_type(claimed, basis)
+            assertion['value'] = result_value(kind, claimed, basis, values, issues)
+            spread = uncertainty((basis.get('outcome_result') or {}).get('precision'), values, issues) \
+                if isinstance(basis.get('outcome_result'), dict) else None
             if spread is not None:
                 assertion['uncertainty'] = spread
         elif mine and synthesis is not None:
@@ -1194,7 +1205,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 unstated('not_applicable', 'The claim rests on no study result.')
         text = claim.get('text') if isinstance(claim.get('text'), str) else ''
         stated_only(text, assertion, issues)
-        single = mine[0] if len(mine) == 1 else None
+        single = mine[0] if len(mine) == 1 else None if pooled_by else basis
         read = []
         if single is not None:
             numbered = _states_a_number(assertion.get('value'))
