@@ -54,8 +54,9 @@ THE_RUN = re.compile(r"\b(?:this|the recorded|the present)\b[^.;]{0,60}?\b(?:rev
                      re.IGNORECASE)
 RUN_COUNT = re.compile(r"\s+(?:(?:relevant|full|full-text|selected|inspected|included|acquired|eligible)\s+)*"
                        r"(?:publications|papers|reports|records)\b", re.IGNORECASE)
-UNIT_AFTER = re.compile(r"\s*(?:%|mg|g|µg|μg|mcg|ml|mL|kg|CFU|IU|times|hours?|h|days?|weeks?|months?|years?|"
-                        r"children|participants|patients|infants|adults)\b")
+UNIT_AFTER = re.compile(r"\s*(%|(?:mg|g|µg|μg|mcg|kg|ml|mL|CFU|IU|times|hours?|h|days?|weeks?|months?|years?|patients|"
+                        r"participants|children|people|adults|subjects|cases|individuals|women|men|infants|volunteers|"
+                        r"samples|units|trials|studies)\b)")
 NAMED_STRAIN = re.compile(r"\b(?:[A-Z][a-z]{2,}|[A-Z]\.)\s+[a-z]{3,}\s+[A-Z][a-z]+\s+$")
 ONLINE = re.compile(r"(?:[(\[]|(?<![\w\u00c0-\u024f])[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019.-]*(?:['\u2019]s)?(?:\s*[(\[])?)"
                     r"\s*online\s+$")
@@ -67,9 +68,7 @@ NAMES = [
     ('publication year', re.compile(r"(?:et al\.(?:['\u2019]s)?|(?<![\w\u00c0-\u024f])(?!(?:" + '|'.join(NOT_NAMES)
                                     + r")\s)[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019-]+)"
                                       r"(?:\s+|\s*[(\[]\s*(?:(?:19|20)[0-9]{2}[a-z]?\s*[,;]\s*)*)$"),
-     re.compile(r'(19|20)[0-9]{2}$'), re.compile(r'\s*(%|(?:mg|g|kg|ml|mL|CFU|IU|days?|weeks?|months?|years?|patients|'
-                                                 r'participants|children|people|adults|subjects|cases|individuals|women|'
-                                                 r'men|infants|volunteers|samples|units|trials|studies)\b)')),
+     re.compile(r'(19|20)[0-9]{2}$'), UNIT_AFTER),
     ('isotope label', re.compile(r'\b(?:carbon|nitrogen|oxygen|hydrogen|C|N|O|H)-$', re.IGNORECASE), None, None),
     ('strain or product code', re.compile(r'[A-Za-z]$'), None, None),
     ('table or figure label', re.compile(r'\b(?:Table|Figure|Fig\.)\s+$'), None, None),
