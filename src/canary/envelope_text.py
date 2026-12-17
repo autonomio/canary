@@ -203,6 +203,24 @@ def _half_up(value: Fraction, places_after: int) -> Fraction:
     return Fraction(math.floor(value * scale + Fraction(1, 2))) / scale
 
 
+def rounded_share(statement: str, events: str | None, total: str | None) -> Record | None:
+    """The one percentage the statement writes, outside its p-values and confidence levels, that a group's recorded
+    events over its recorded total give when rounded half up to the decimal places written, as 16.8% for 20/119; None
+    when the counts are not counts or no place, or more than one, matches."""
+    counts, size = _fraction(events), _fraction(total)
+    if counts is None or not size or counts.denominator != 1 or size.denominator != 1 or not 0 <= counts <= size:
+        return None
+    held = _held(statement, '')
+    found = []
+    for match in re.finditer(rf'(?<![0-9.,{DASH}])({NUMBER})\s*%', statement):
+        if any(start <= match.start(1) and match.end(1) <= end for start, end in held):
+            continue
+        written = match.group(1).replace(',', '')
+        if _half_up(counts * 100 / size, len(written.partition('.')[2])) == Fraction(written):
+            found.append(match)
+    return _number(statement, found[0].start(1), found[0].end(1)) if len(found) == 1 else None
+
+
 def _events(statement: str, proportion: str, total: str) -> tuple[str | None, list[re.Match]]:
     """The event count the statement writes over `total` that gives `proportion` percent of it, rounded as the
     proportion is written, and each place it writes that count over the total. Several counts can round to one
@@ -500,8 +518,15 @@ def group_comparison(statement: str, result: Record, study: Record | None,
                 placed = [found for text in readings if text and (found := _stated(statement, text, r'\s*%'))]
                 if len(placed) == 1:
                     group['proportion'] = placed[0]
+                elif not placed and (share := rounded_share(statement, events, size)) is not None:
+                    group['proportion'] = share
         stated = stated or len(group) > 1
         groups.append(group)
+    shares = [g['proportion']['span']['start'] for g in groups if 'span' in (g.get('proportion') or {})]
+    for group in groups:
+        if 'span' in (group.get('proportion') or {}) and shares.count(group['proportion']['span']['start']) > 1:
+            group['proportion'] = _unstated('unknown', 'The percentage the statement writes rounds from more than one '
+                                                       "group's events over its total, so it is not sent.")
     if not stated:
         return None, []
     found = {'type': 'group_comparison', 'outcome_kind': kind, 'groups': groups}

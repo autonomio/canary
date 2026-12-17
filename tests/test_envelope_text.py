@@ -1379,3 +1379,26 @@ def test_a_p_value_the_result_does_not_hold_is_sent_only_when_a_passage_it_cites
         issues = []
         assert envelope_text.test(statement, result, issues, passages) == {'state': 'unknown', 'note': envelope_text.UNCHECKED}
         assert issues == [{'kind': 'test_not_in_result', 'comparison': '>', 'decimal': '0.05'}], passages
+
+
+def shares(*counts):
+    return [{'group_id': g, 'value': bound(f'{e / n:.10f}'), 'events': bound(str(e)),
+             'standard_deviation': None, 'denominator': bound(str(n))} for g, e, n in counts]
+
+
+def test_a_percentage_the_statement_writes_is_a_groups_proportion_only_when_its_counts_round_to_it():
+    rows = shares(('G1', 20, 119), ('G2', 49, 118))
+    statement = 'Vomiting occurred in 16.8% with the synbiotic versus 41.5% with triple therapy.'
+    row = compared(statement, rows=rows, units='proportion')
+    groups = row['envelope']['assertion']['value']['groups']
+    assert [g['proportion'] for g in groups] == [
+        {'decimal': '16.8', 'span': {'start': 21, 'end': 25, 'text': '16.8'}},
+        {'decimal': '41.5', 'span': {'start': 53, 'end': 57, 'text': '41.5'}}]
+    assert row['envelope']['assertion']['value']['proportion_scale'] == 'percent'
+    assert envelope_text.rounded_share(statement, '20', '119')['decimal'] == '16.8'
+    assert envelope_text.rounded_share('16.7% versus 41.5%', '20', '119') is None
+    assert envelope_text.rounded_share('17% versus 16.8%', '20', '119') is None
+    assert envelope_text.rounded_share('16.8% versus 41.5% (RR 0.41; 95% CI 0.23–0.71)', '95', '100') is None
+    tied = compared('Vomiting occurred in 20% with the synbiotic versus 20% with triple therapy.',
+                    rows=shares(('G1', 20, 100), ('G2', 20, 101)), units='proportion')
+    assert all('span' not in g.get('proportion', {}) for g in tied['envelope']['assertion']['value'].get('groups', []))

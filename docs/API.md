@@ -434,6 +434,11 @@ two asserted quantities still hold the same span, only the one whose unit the wo
 both do, both keep no span and each lists `value_shared_span` with the paths of the others under `with`. An assertion
 value on the same words as a quantity keeps its span.
 
+A binary group's `proportion` is a percentage the statement writes, outside its p-values and confidence levels, that the
+group's recorded events over its recorded total give when rounded half up to the places written, as 16.8% for 20/119;
+it is sent with that span only when exactly one place matches and no other group's counts match the same place,
+otherwise it is unknown.
+
 A group comparison also carries the effect `estimate` the claim states, under protocol 1.5: the study result's
 recorded estimate, its effect measure and its confidence interval, each kept where the statement writes it, by value,
 so a calculated `1.3100` is tied to the claim's `1.31`. The measure is one of 1.5's seven names, as `Risk ratio` or
