@@ -660,14 +660,17 @@ def test_citation_years_after_online_in_two_author_citations_or_with_text_in_the
         assert name_number(statement, last['start'], last['end'], listed) == 'publication year', statement
 
 
-def test_a_number_after_a_culture_collection_code_is_a_strain_name():
+def test_a_number_after_a_culture_collection_code_or_a_named_strain_of_a_species_is_a_strain_name():
     from canary.measurement import name_number, numbers
     for statement in ('randomized controlled trial of Lactobacillus reuteri DSM 17938 in children',
                       'Weizmannia coagulans MTCC 5856 versus placebo', 'L. rhamnosus GG ATCC 53103 daily',
-                      'Saccharomyces boulardii CNCM I-745 for 5 days'):
-        [code] = [n for n in numbers(statement) if len(n['text']) >= 3]
+                      'Saccharomyces boulardii CNCM I-745 for 5 days',
+                      'Henker et al. (2007; Escherichia coli Nissle 1917 suspension) and others',
+                      'with E. coli Nissle 1917 daily'):
+        code = [n for n in numbers(statement) if len(n['text']) >= 3][-1]
         assert name_number(statement, code['start'], code['end']) == 'strain or product code', statement
-    for statement in ('DSM-5 criteria in 120 children', 'MTCC strains in 40 children'):
+    for statement in ('DSM-5 criteria in 120 children', 'MTCC strains in 40 children',
+                      'Escherichia coli in 120 children', 'In Italian children with Rotavirus 120 were admitted'):
         assert {name_number(statement, n['start'], n['end']) for n in numbers(statement) if n['text'] in ('120', '40')} == {None}
 
 

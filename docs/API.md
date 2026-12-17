@@ -558,7 +558,8 @@ every other decision kind counts a software proposal only once a person accepts 
 
 Some numbers are not rows: publication years, isotope labels, strain or product codes, table or figure labels and
 numbers that describe the run are listed in `dropped` with the reason. A strain code is a number joined to letters, as in
-B94, or written after a culture-collection code, as in DSM 17938 or MTCC 5856. A number describes the run when it counts
+B94, or written after a culture-collection code, as in DSM 17938 or MTCC 5856, or after a species and a strain's name, as in
+Escherichia coli Nissle 1917. A number describes the run when it counts
 the run's own publications, as in "this review of 54 full publications" or "the recorded inspection of 51 relevant full
 publications"; the sources cannot hold it. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
 or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references is cited by, when that reference's year is the year or within 1 of it, as online and print years often differ,
