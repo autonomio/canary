@@ -1346,3 +1346,19 @@ def test_a_range_of_ages_after_a_word_for_people_is_an_age_and_mixed_units_give_
         {'kind': 'age', 'low': {'decimal': '1'}, 'high': {'decimal': '6'}, 'unit': 'years'}]
     for statement in ('20/34 children 4–6 weeks after treatment', 'treatment for 2–4 weeks', 'patients 3 months of follow-up'):
         assert all(row['kind'] == 'duration' for row in envelope_text.quantities(statement, spans=False)), statement
+
+
+def test_a_p_value_the_result_does_not_hold_is_sent_only_when_a_passage_it_cites_states_it():
+    statement = 'Persistent vomiting was 10 of 88 versus 14 of 88 (P>0.05).'
+    result = {'outcome_result': {'precision': {'state': 'measured_not_reported', 'passage_ids': ['W1-p0065']},
+                                 'qualitative': None}}
+    table = {'W1-p0065': 'No of vomiting episodes (4 hours) | Persistent vomiting | 10 | 14 | >0.05'}
+    issues = []
+    test = envelope_text.test(statement, result, issues, table)
+    assert test == {'comparison': '>', 'value': {'decimal': '0.05', 'span': {'start': 52, 'end': 56, 'text': '0.05'}}}
+    assert issues == []
+    for passages in ({}, {'W1-p0065': 'Persistent vomiting | 10 | 14 | <0.05'}, {'W1-p0065': 'Persistent vomiting | >0.051'},
+                     {'W2-p0001': 'Persistent vomiting | >0.05'}, {'W1-p0065': 'aged 1>0.05'}):
+        issues = []
+        assert envelope_text.test(statement, result, issues, passages) == {'state': 'unknown', 'note': envelope_text.UNCHECKED}
+        assert issues == [{'kind': 'test_not_in_result', 'comparison': '>', 'decimal': '0.05'}], passages

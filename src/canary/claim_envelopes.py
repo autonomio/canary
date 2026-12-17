@@ -1052,7 +1052,7 @@ def disputed_assertion(recorded: list[tuple[str, Any]]) -> tuple[Record, Record]
 
 
 def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, certainty: Record,
-          decided: dict[str, Record]) -> tuple[list[Record], list[Record], list[Record]]:
+          decided: dict[str, Record], passage_text: dict[str, str] | None = None) -> tuple[list[Record], list[Record], list[Record]]:
     """One record per claim: its 1.5 envelope or why it has none, the passages beside it and its issues; the 1.5 study
     records the envelopes name; and any study record that does not meet the 1.5 schema, with why."""
     values = Values(null_applies)
@@ -1203,7 +1203,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 issues.extend(found_issues)
             else:
                 issues.extend(i for i in found_issues if i.get('kind') in envelope_text.ESTIMATE_NOT_SENT)
-        tested = envelope_text.test(text, single, issues)
+        tested = envelope_text.test(text, single, issues, passage_text)
         if tested is not None:
             assertion['test'] = tested
             if 'state' not in tested:
@@ -1322,6 +1322,7 @@ def read(view: Record, workspace, entries: list[Record], ledger: Record | None, 
     """Every claim of a finished run with its 1.5 envelope or why it has none, built from the latest contribution
     edition and the decided assessments, with the edition's number and SHA-256."""
     from . import assessments, certainty, missing_results
+    from .measurement import passage_texts
     from .contribution_editions import annotate
     answer = view.get('answer') if isinstance(view.get('answer'), dict) else {}
     answer = annotate(answer, workspace, store=store, rows=editions)
@@ -1330,7 +1331,8 @@ def read(view: Record, workspace, entries: list[Record], ledger: Record | None, 
     gaps = missing_results.review(answer, entries, last_entry)
     rated = certainty.read(shown, entries, ledger, last_entry)
     claims, studies, unsent = build(answer, null_applies=null_applies(workspace), bias=bias, missing=gaps, certainty=rated,
-                            decided=decided_envelopes(entries))
+                            decided=decided_envelopes(entries),
+                            passage_text={i: p['text'] for i, p in passage_texts(workspace, view).items()})
     known = {c['claim_id'] for c in claims}
     unattached = [{'claim_id': claim, 'entry_id': found['entry_id']} for claim, found in decided_envelopes(entries).items()
                   if claim not in known]

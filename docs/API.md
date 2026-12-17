@@ -445,7 +445,8 @@ still sent: a risk, odds or hazard ratio or a ratio of means whose value or inte
 (`estimate_not_above_zero`), an interval running high to low (`estimate_interval_reversed`) and a level not above 0
 and at most 100 (`estimate_level_out_of_range`). Only one bound written is `estimate_interval_partly_stated`, and the
 estimate goes without its interval. A p-value may be compared by `=`, `<`, `>`, `≤` or `≥`; `<=` and `>=` read as `≤`
-and `≥`, and the result's text must hold the same comparison and value. A p-value written as a power of ten without
+and `≥`, and the result's text, or else a passage the result cites, must hold the same comparison and value, with or
+without a P before them, as a table cell `>0.05` does; otherwise the test stays unstated and `test_not_in_result` is listed. A p-value written as a power of ten without
 its caret, as `2 × 10-5`, or as a bare power of ten, as `10^-5`, is listed as `test_unreadable` and not sent.
 No recorded number is tied to the digits of a p-value, or of a confidence level other than the interval's own, so a
 ratio of 0.16 is not found in `p = 0.16`, nor a proportion of 95% in `95% CI`.

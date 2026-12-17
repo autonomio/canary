@@ -671,10 +671,12 @@ def _flattened(text: str, match: re.Match) -> str | None:
     return text[match.start(2):tail.end()] if tail else None
 
 
-def test(statement: str, result: Record | None, issues: list[Record]) -> Record | None:
+def test(statement: str, result: Record | None, issues: list[Record], passages: dict[str, str] | None = None) -> Record | None:
     """The statement's p-value with its comparison, =, <, >, ≤ or ≥, when the study result's recorded text holds the same
     comparison and value; <= and >= are read as ≤ and ≥. A p-value written as a power of ten without its caret, as
-    2 × 10-5, or as a bare power of ten, as 10^-5, is listed as unreadable rather than read as its first number."""
+    2 × 10-5, or as a bare power of ten, as 10^-5, is listed as unreadable rather than read as its first number. When
+    the result's text holds no such test, a passage the result cites may state the same comparison and value instead, as
+    a table cell ">0.05" does; a test neither holds stays unstated and is listed."""
     written = list(TEST.finditer(statement))
     if not written:
         return None
@@ -696,10 +698,34 @@ def test(statement: str, result: Record | None, issues: list[Record]) -> Record 
     held = ' '.join(t for t in (_text(recorded.get('qualitative')), _text(recorded.get('precision'))) if t)
     exact = Fraction(number['decimal'])
     if not any(COMPARISONS.get(m.group(1), m.group(1)) == comparison and _test_value(m.group(2)) == exact
-               and _flattened(held, m) is None for m in TEST.finditer(held)):
+               and _flattened(held, m) is None for m in TEST.finditer(held)) \
+            and not _cited_test(result, passages or {}, comparison, exact):
         issues.append({'kind': 'test_not_in_result', 'comparison': comparison, 'decimal': number['decimal']})
         return _unstated('unknown', UNCHECKED)
     return {'comparison': comparison, 'value': number}
+
+
+STATED_TEST = re.compile(rf'(?<![\w.<>=≤≥])(<=|>=|=|<|>|≤|≥)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9.])')
+
+
+def _cited_ids(found: Any) -> list[str]:
+    if isinstance(found, dict):
+        return [i for key, value in found.items() for i in (
+            [v for v in value if isinstance(v, str)] if key in ('passage_ids', 'paragraph_ids') and isinstance(value, list)
+            else _cited_ids(value))]
+    if isinstance(found, list):
+        return [i for value in found for i in _cited_ids(value)]
+    return []
+
+
+def _cited_test(result: Record | None, passages: dict[str, str], comparison: str, exact: Fraction) -> bool:
+    """Whether a passage the study result cites states the comparison and value, with or without a P before them."""
+    for identifier in dict.fromkeys(_cited_ids(result)):
+        text = passages.get(identifier)
+        if isinstance(text, str) and any(COMPARISONS.get(m.group(1), m.group(1)) == comparison
+                                          and _test_value(m.group(2)) == exact for m in STATED_TEST.finditer(text)):
+            return True
+    return False
 
 
 DOSE_UNITS = r'mg|g|µg|μg|mcg|CFU|IU'
