@@ -815,14 +815,25 @@ def audit_basis(payload):
     return current
 
 
-def recorded_premise_projection(payload, basis, *, every_synthesis=False):
+def recorded_premise_projection(payload, basis):
+    """Replay the premise projection under the rule the served claims were finalized with.
+
+    A run finalized before 0.34.2 withheld every claim of a synthesis a study-table finding reached; its answer is
+    replayed under that rule. Otherwise, and when neither rule gives the served claims, the current rule applies.
+    """
     verification = payload['verification']
     stopped = verification.get('stopped') or {}
     blocked = bool(stopped.get('changed_inputs') and not stopped.get('inputs_restored'))
     audit = payload['independent_audit']
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
-    return claim_projection(basis, checks, set(targets(basis, audit, every_synthesis=every_synthesis)), audit=audit, blocked=blocked,
-                            premise_audits=verification.get('premise_audits', []))
+    served = {c['id'] for c in payload.get('claims', [])}
+    found = []
+    for every_synthesis in (False, True):
+        found.append(claim_projection(basis, checks, set(targets(basis, audit, every_synthesis=every_synthesis)), audit=audit,
+                                      blocked=blocked, premise_audits=verification.get('premise_audits', [])))
+        if found[-1][0] == served:
+            return found[-1]
+    return found[0]
 
 
 def verify_final(payload):
@@ -884,14 +895,10 @@ def verify_final(payload):
             raise ValueError('Final claim graph is empty without a recorded reason')
         premise_checks = {}
         if rule >= PREMISE_PROJECTION:
+            expected_active, _, premise_checks, _ = recorded_premise_projection(payload, recorded)
             withdrawn = [r for r in payload.get('withheld_claims', []) if r.get('status') == 'withdrawn']
-            for every_synthesis in (False, True):
-                expected_active, _, premise_checks, _ = recorded_premise_projection(
-                    payload, recorded, every_synthesis=every_synthesis)
-                if active == expected_active and payload['evidence'] == projected_evidence(
-                        recorded, active, withdrawn, rule, premise_checks=premise_checks, excluded=affected_evidence):
-                    break
-            else:
+            if active != expected_active or payload['evidence'] != projected_evidence(
+                    recorded, active, withdrawn, rule, premise_checks=premise_checks, excluded=affected_evidence):
                 raise ValueError('Final claims and evidence differ from their audited premise projection')
         links, expected_summary = project_claim_graph(
             recorded, active, evidence.keys(), rule=rule, premise_checks=premise_checks)
