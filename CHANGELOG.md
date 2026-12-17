@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.2 on 17th of December, 2026
+
+- Fix a study-table finding withholding every claim of a synthesis that uses the affected study result, though a claim about another trial's own result in that synthesis does not rely on it; the finding now reaches the claims it names, the claims linked directly to an affected study result or evidence item, and the claims that state a `combined` synthesis's pooled result when the affected result is pooled in it.
+
 ## v0.34.1 on 16th of December, 2026
 
 - Fix the study membership check counting a study that records a review only as an `other` report or a `secondary_analysis` of its trial, as a correction does when the study table represents the trials a review pools, as a mismatch; the mismatch withheld every claim relying on those studies at the correction round limit though the audit supported them, since no correction can change the review's own list of studies. A review's own report must still sit in exactly the studies its review names.

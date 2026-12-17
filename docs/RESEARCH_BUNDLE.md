@@ -485,7 +485,11 @@ whether or not Canary holds their text. A study that also records the review as 
 other kind of report must be one the review names. A run checked before this rule
 keeps its recorded mismatches, and the dashboard says so beside each such report.
 A finding that names claims is traced through report, study and passage IDs
-to the claims that rely on those records. A finding that names no claim, such
+to the claims that rely on those records: the claims it names, the claims linked
+directly to an affected study result or evidence item, and the claims that state a
+combined synthesis's pooled result when an affected result is pooled in it. A claim
+about another study's own result is not affected because both sit in one synthesis.
+A finding that names no claim, such
 as a defect in the count of reviewed publications, is a run finding: it is
 reported with the run and withholds no claim. Unresolved affected claims and their dependent
 claims are withheld through the existing claim projection. The Resolvent
