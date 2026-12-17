@@ -2,7 +2,7 @@
 
 ## v0.34.3 on 17th of December, 2026
 
-- Fix the premise-projection check refusing a run finalized before 0.34.2 whose study-table finding reached claims through a synthesis, which stopped its measurement, claim envelopes and Resolvent export; the check accepts a recorded answer that matches the replay under the current rule or the rule the run was finalized under, which only withholds more claims.
+- Fix the premise-projection check refusing a run finalized before 0.34.2 whose study-table finding reached claims through a synthesis, which stopped its measurement, claim envelopes and Resolvent export; the check and the audit basis behind exports replay the projection under whichever rule gives the served claims, the current one or the one before 0.34.2, which only withholds more claims.
 
 ## v0.34.2 on 17th of December, 2026
 
