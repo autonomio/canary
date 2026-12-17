@@ -88,9 +88,12 @@ def study_accounting_effects(payload, audit):
     for link in payload.get('claim_links', []):
         if link['kind'] == 'dependency' and link['to_claim_id'] in linked_evidence:
             linked_evidence[link['to_claim_id']].update(link.get('evidence_ids', []))
+    kinds = {claim['id']: claim.get('kind') for claim in claims}
     for synthesis in payload.get('syntheses', []):
+        if (synthesis.get('grouping') or {}).get('decision') != 'combined':
+            continue
         for claim_id in synthesis.get('claim_ids', []):
-            if claim_id in linked_results:
+            if claim_id in linked_results and kinds[claim_id] != 'reported_finding':
                 linked_results[claim_id].update(synthesis.get('study_result_ids', []))
 
     for reason, scope in scopes:

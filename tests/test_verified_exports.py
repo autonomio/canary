@@ -275,6 +275,90 @@ assert.doesNotMatch(html, /Admission held/);
 """)
 
 
+def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(tmp_path):
+    from test_study_table import study
+
+    initial, manifest = prepared(tmp_path)
+    manifest['study_table_version'] = 1
+    engine.write(tmp_path/'run.json', manifest)
+    text = 'A separate synthetic trial.'
+    passages = engine.canonical_passages(text, 'W2')
+    for path in ('papers/W2.txt', 'texts/W2.txt'):
+        (tmp_path/path).write_bytes(text.encode())
+    (tmp_path/'passages/W2.jsonl').write_text(json.dumps(passages[0]) + '\n', encoding='utf-8')
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    engine.write(tmp_path/'download-receipts/W2.json', {'reference': dict(initial['references'][0],
+        id='W2', url='https://example.org/separate', file='papers/W2.txt', text_file='texts/W2.txt',
+        body_sha256=digest, text_sha256=digest)})
+    engine.write(tmp_path/'selection.json', {'selected_for_review_ids': ['W1', 'W2']})
+    raw = engine.read(tmp_path/'investigation.json')
+    first = raw['claims'][0]
+    first.update(kind='reported_finding', study_result_ids=['R1'])
+    raw['claims'].extend([
+        dict(first, id='C2', text='The other trial reports its own result.', evidence_ids=['E2'], study_result_ids=['R2']),
+        dict(first, id='C3', text='Compares results kept separate.', kind='derived_comparison',
+             evidence_ids=['E3'], study_result_ids=['R2']),
+        dict(first, id='C4', text='States the pooled result.', kind='derived_comparison',
+             evidence_ids=['E4'], study_result_ids=['R2']),
+        dict(first, id='C5', text='The other trial again, inside the pooled synthesis.', evidence_ids=['E5'],
+             study_result_ids=['R2']),
+    ])
+    raw['evidence'].extend(dict(raw['evidence'][0], id=identifier, passage_ids=['W2-p0001'])
+                           for identifier in ('E2', 'E3', 'E4', 'E5'))
+    raw['study_results'] = [{'id': identifier, 'reference_ids': [work], 'result_type': 'measured',
+        'fields': {name: ({'text': 'Synthetic value', 'passage_ids': [work + '-p0001']} if name == 'value' else None)
+                   for name in ('system', 'intervention', 'comparator', 'conditions', 'endpoint', 'value', 'units',
+                                'sample_size', 'reported_uncertainty')},
+        'version_or_cohort_note': 'Synthetic cohort only.'} for identifier, work in (('R1', 'W1'), ('R2', 'W2'))]
+    raw['syntheses'] = [
+        {'id': 'Y1', 'outcome': 'Transfusion', 'study_result_ids': ['R1', 'R2'], 'claim_ids': ['C1', 'C2', 'C3'],
+         'grouping': {'decision': 'kept_separate', 'reason': 'Different regimens.'}},
+        {'id': 'Y2', 'outcome': 'Transfusion', 'study_result_ids': ['R1', 'R2'], 'claim_ids': ['C4', 'C5'],
+         'grouping': {'decision': 'combined', 'reason': 'Same regimen.'}},
+    ]
+    raw['studies'] = [
+        study(id=identifier, characteristics={name: None for name in study()['characteristics']},
+              reports=[{'reference_id': work, 'status': 'confirmed', 'kind': 'primary',
+                        'basis': 'Synthetic report.', 'passage_ids': [work + '-p0001']}],
+              groups=[], planned_variables=[])
+        for identifier, work in (('S1', 'W1'), ('S2', 'W2'))]
+    engine.write(tmp_path/'investigation.json', raw)
+    reviews = engine.read(tmp_path/'reviewed-papers.json')
+    reviews[0]['related_study_ids'] = ['S1']
+    reviews.append(dict(reviews[0], work_id='W2', related_study_ids=['S2'], passage_ids_read=['W2-p0001']))
+    engine.write(tmp_path/'reviewed-papers.json', reviews)
+    payload = engine.bind_payload(tmp_path)
+
+    audit = audit_for(payload)
+    audit['source_reviewed_ids'].append('W2')
+    for check in audit['claim_checks'][1:]:
+        check.update(reference_ids=['W2'], passage_ids=['W2-p0001'])
+    audit['evidence_checks'][0]['study_family_ids'] = ['S1']
+    audit['evidence_checks'].extend(dict(audit['evidence_checks'][0], evidence_id=identifier, reference_ids=['W2'],
+                                         passage_ids=['W2-p0001'], study_family_ids=['S2'])
+                                    for identifier in ('E2', 'E3', 'E4', 'E5'))
+    audit['findings'] = [{'id': 'F1', 'severity': 'material', 'scope': 'study_accounting',
+        'description': 'The first trial records an untreated control where its methods give saline.',
+        'claim_ids': ['C1'], 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001']}]
+    bound = audit_validation.bind(payload, audit)
+    assert all(check['assessment'] == 'supported' for check in bound['claim_checks'])
+
+    affected, _, results = corrections.study_accounting_effects(payload, bound)
+    assert sorted(affected) == ['C1', 'C4'] and results == {'R1'}
+    assert corrections.targets(payload, bound) == ['C1', 'C4']
+    final = corrections.finalize(payload, bound, [])
+    assert [claim['id'] for claim in final['claims']] == ['C2', 'C3', 'C5']
+    withheld = {row['claim']['id']: row['reason'] for row in final['withheld_claims']}
+    assert set(withheld) == {'C1', 'C4'}
+    assert all('Study table: material audit finding F1' in reason for reason in withheld.values())
+    assert [row['id'] for row in final['study_results']] == ['R2']
+    assert final['verification']['study_accounting_issues'] == ['Study table: material audit finding F1']
+    run_dashboard(tmp_path, final, """
+assert.match(withheldClaimsHtml(graph), /Study table: material audit finding F1/);
+assert.doesNotMatch(withheldClaimsHtml(graph), /The other trial reports its own result/);
+""")
+
+
 def test_malformed_legacy_study_accounting_issue_stays_unscoped():
     issue = ['malformed ledger row']
     payload = {'replay_study_accounting': True, 'mechanical_audit': {'study_accounting_issues': [issue]}}
