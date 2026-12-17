@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.4 on 17th of December, 2026
+
+- Fix a research run failing outright when both research outputs carry evidence without passage IDs; Canary now chooses between them by its usual rules as if that evidence were valid, and the mechanical audit isolates each such record: the claims that rely on it go to correction while a round remains and are withheld with it at the round limit, while the other claims are served. The research output note names the records. A run that already failed this way can resume from its preserved research instead of being rerun.
+
 ## v0.34.3 on 17th of December, 2026
 
 - Fix the premise-projection check refusing a run finalized before 0.34.2 whose study-table finding reached claims through a synthesis, which stopped its measurement, claim envelopes and Resolvent export; a run recorded under projection rule 6 is replayed under whichever synthesis rule gives its served claims, the current one or the one before 0.34.2, and runs finalized with premise audits now record rule 7, which is replayed under the current rule only.

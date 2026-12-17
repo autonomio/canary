@@ -1826,7 +1826,7 @@ assert.ok(html.includes(artifacts+'research-response.json'));
         thread.join(5)
 
 
-@pytest.mark.parametrize('scenario', ['new-run', 'final-response-adds-claim', 'resumed-run'])
+@pytest.mark.parametrize('scenario', ['new-run', 'final-response-adds-claim', 'resumed-run', 'resumed-unbound-run'])
 def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys, scenario):
     from canary import mcp_server, research_bundle, research_spec
     from test_corrections import audit_for, two_claims
@@ -1842,6 +1842,10 @@ def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys,
     raw['studies'] = [study(characteristics=dict.fromkeys(study()['characteristics']),
         groups=[], planned_variables=[], reports=[{'reference_id': 'W1', 'kind': 'primary',
             'status': 'confirmed', 'basis': 'Synthetic report.', 'passage_ids': ['W1-p0001']}])]
+    unbound = scenario == 'resumed-unbound-run'
+    if unbound:
+        raw['evidence'].append({'id': 'E2', 'passage_ids': [], 'relation': 'supports', 'premise_claim_ids': ['C1'],
+                                'interpretation': 'Inference from the first claim without a cited passage.'})
     reviews = engine.read(workspace / 'reviewed-papers.json')
     reviews[0]['related_study_ids'] = ['S1']
     engine.write(workspace / 'reviewed-papers.json', reviews)
@@ -1851,7 +1855,7 @@ def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys,
     saved = {name: (workspace / name).read_text() for name in files}
     if scenario == 'final-response-adds-claim':
         saved['investigation.json'] = json.dumps(dict(raw, claims=raw['claims'][:1], executive_summary=[kept]))
-    legacy_failure = scenario == 'resumed-run'
+    legacy_failure = scenario.startswith('resumed')
     engine.write(home / 'scripted.json', {
         'research': [] if legacy_failure else [{'files': saved, 'response': raw}],
         'audit': [{'response': audit_for(payload)}],
@@ -1867,6 +1871,10 @@ def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys,
         failure = ('RuntimeError: Research output failed validation. investigation.json had an executive summary '
                    'paragraph without claim IDs. research-response.json had an executive summary paragraph without '
                    'claim IDs. Available outputs were preserved.')
+        if unbound:
+            failure = ('RuntimeError: Research output failed validation. investigation.json contained evidence '
+                       'without passage IDs E2. research-response.json contained evidence without passage IDs E2. '
+                       'Available outputs were preserved.')
         ended = engine.now()
         engine.write(workspace / 'run.json', dict(manifest, status='failed', failure=failure,
             started_at=started['started_at'], ended_at=ended, seconds=15))
@@ -1925,7 +1933,11 @@ assert.match(resumeFinalizationControlHtml(graph), /Resume from saved research/)
                 'Summary paragraph 2 (audit round 0) omitted. The paragraph lacks valid claim IDs.']
             assert client.get(path + '/bundle/artifacts/research-response.json').raise_for_status().json() == raw
             if legacy_failure:
-                assert 'resumed from the preserved research' in research['profile']['roles']['research']['research_output_note']
+                note = research['profile']['roles']['research']['research_output_note']
+                assert 'resumed from the preserved research' in note
+                assert ('Evidence without passage IDs E2 goes to correction or is withheld' in note) is unbound
+            if unbound:
+                assert [item['id'] for item in graph['withheld_evidence']] == ['E2']
             run_dashboard(root, research, r'''
 const html=answerHtml(graph.run,graph);
 assert.match(html,/Synthetic summary/);
@@ -3004,3 +3016,115 @@ def test_receipt_that_stays_unverifiable_fails_the_audit_without_accepting_a_ver
     receipt=engine.read(workspace/'audit-receipt.json')
     assert receipt['completion']['kind'] is None and 'does not match audit-work/audit.json' in receipt['completion']['problem']
     assert not (workspace/'audit-response.json').exists()
+
+
+@pytest.mark.parametrize('rounds, broken_saved', [(0, False), (1, False), (0, True)])
+def test_inference_evidence_without_passages_in_both_outputs_isolates_its_claims(native, monkeypatch, rounds, broken_saved):
+    from copy import deepcopy
+    from test_corrections import prepared, audit_for
+
+    pool, home, root = native
+    fixture = root / 'fixture'
+    fixture.mkdir()
+    payload, _ = prepared(fixture, rounds=rounds)
+    draft = engine.read(fixture / 'investigation.json')
+    draft['evidence'].append({'id': 'E2', 'passage_ids': [], 'relation': 'supports', 'premise_claim_ids': ['C1'],
+                              'interpretation': 'Inference from the first claim without a cited passage.'})
+    draft['claims'].append(dict(deepcopy(draft['claims'][0]), id='C2', text='A synthetic inference.', evidence_ids=['E2']))
+    draft['executive_summary'][0]['claim_ids'] = ['C1', 'C2']
+    jsonschema.validate(draft, engine.protocol.investigation_schema())
+    bound = engine.bind_payload(fixture, investigation=draft)
+    assert bound['mechanical_audit']['evidence_issues'] == {'E2': 'Evidence lacks verbatim: E2'}
+    names = ('question-plan.json', 'selection.json', 'reviewed-papers.json', 'papers/W1.txt',
+             'texts/W1.txt', 'passages/W1.jsonl', 'download-receipts/W1.json')
+    files = {name: (fixture / name).read_text() for name in names}
+    files['investigation.json'] = '{' if broken_saved else json.dumps(draft)
+    script = {'research': [{'files': files, 'response': draft}], 'audit': [{'response': audit_for(bound)}]}
+    if rounds:
+        corrected = deepcopy(draft)
+        corrected['evidence'][-1]['passage_ids'] = ['W1-p0001']
+        script['correction'] = [{'response': {'investigation': corrected, 'responses': [
+            {'claim_id': 'C2', 'action': 'revise', 'reason': 'Bind the inference to its source passage.',
+             'passage_ids': ['W1-p0001'], 'replacement_claim_ids': ['C2']}]}}]
+        script['audit'].append({'response': audit_for(bound)})
+    engine.write(home / 'scripted.json', script)
+    correction_inputs = []
+    open_session = pool.open
+
+    def observe(key, role, workspace, *args, **kwargs):
+        if role == 'correction':
+            correction_inputs.append(engine.read(workspace / 'rounds' / '001' / 'correction-input.json'))
+        return open_session(key, role, workspace, *args, **kwargs)
+
+    monkeypatch.setattr(pool, 'open', observe)
+    server = dashboard.make_server(0, registry=root / 'registry.json', root=root / 'data')
+    supervisor = server.RequestHandlerClass.supervisor
+    supervisor.auth.close()
+    supervisor.auth = pool.auth
+    supervisor.execution = pool
+    pool.can_start = supervisor._can_execute
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}', timeout=20, trust_env=False) as client:
+            started = client.post('/api/runs', json={'spec': {'question': 'Synthetic fixture question?',
+                'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': rounds}}})
+            assert started.status_code == 201, started.text
+            key = started.json()['key']
+            eventually(lambda: not client.get('/api/runs/' + key).json().get('live', True), timeout=25)
+            result = client.get('/api/runs/' + key + '/bundle').raise_for_status().json()
+            graph = result['research']['answer']
+            note = result['research']['profile']['roles']['research']['research_output_note']
+            assert note.endswith('Evidence without passage IDs E2 goes to correction or is withheld with the claims '
+                                 'that rely on it.')
+            if broken_saved:
+                assert note.startswith('Canary used the final research response and preserved the differing saved')
+            artifact = f'/api/runs/{key}/bundle/artifacts/'
+            assert client.get(artifact + 'investigation.json').raise_for_status().json() == draft
+            if broken_saved:
+                assert client.get(artifact + 'research-saved-investigation.json').text == '{'
+            assert graph['verification']['failure'] is None
+            assert result['research']['run']['status'] != 'failed'
+            if rounds:
+                assert [row['claim_ids'] for row in correction_inputs] == [['C2']]
+                assert [claim['id'] for claim in graph['claims']] == ['C1', 'C2']
+                assert not graph['withheld_claims']
+            else:
+                assert not correction_inputs
+                assert [claim['id'] for claim in graph['claims']] == ['C1']
+                [withheld] = graph['withheld_claims']
+                assert withheld['claim']['id'] == 'C2' and 'Evidence lacks verbatim: E2' in withheld['reason']
+                assert [item['id'] for item in graph['evidence']] == ['E1']
+            run_dashboard(root, dict(result['research'], key=key), r"""
+const html=answerHtml({...graph.run,key:graph.key},graph);
+assert.ok(html.includes('Evidence without passage IDs E2 goes to correction or is withheld'));
+""")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+@pytest.mark.parametrize('response_text, resumable', [('unbound', True), ('{', True), ('broken', False)])
+def test_run_failed_on_evidence_without_passages_can_resume_from_its_preserved_research(tmp_path, response_text, resumable):
+    from copy import deepcopy
+    from test_corrections import prepared
+
+    payload, _ = prepared(tmp_path, rounds=0)
+    draft = engine.read(tmp_path / 'investigation.json')
+    draft['evidence'].append({'id': 'E2', 'passage_ids': [], 'relation': 'supports', 'premise_claim_ids': ['C1'],
+                              'interpretation': 'Inference from the first claim without a cited passage.'})
+    draft['claims'].append(dict(deepcopy(draft['claims'][0]), id='C2', text='A synthetic inference.', evidence_ids=['E2']))
+    saved = draft if resumable else dict(draft, claims='broken')
+    engine.write(tmp_path / 'investigation.json', saved)
+    (tmp_path / 'research-response.json').write_text(json.dumps(draft) if response_text == 'unbound' else response_text)
+    engine.write(tmp_path / 'research-receipt.json', {'exit_code': 0, 'ended_at': engine.now()})
+    failure = ('RuntimeError: Research output failed validation. investigation.json contained evidence without '
+               'passage IDs E2. research-response.json contained evidence without passage IDs E2. '
+               'Available outputs were preserved.')
+    assert engine.can_resume_research_output(tmp_path, failure) is resumable
+    kept, note = engine._complete_research(tmp_path / 'investigation.json', tmp_path / 'research-response.json',
+                                                     engine.protocol.run_investigation_schema(tmp_path))
+    assert (kept == draft) is resumable
+    if resumable:
+        assert note.endswith('Evidence without passage IDs E2 goes to correction or is withheld with the claims that rely on it.')
