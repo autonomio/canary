@@ -275,7 +275,7 @@ assert.doesNotMatch(html, /Admission held/);
 """)
 
 
-def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(tmp_path):
+def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(tmp_path, monkeypatch):
     from test_study_table import study
 
     initial, manifest = prepared(tmp_path)
@@ -358,6 +358,23 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
     assert all('Study table: material audit finding F1' in reason for reason in withheld.values())
     assert [row['id'] for row in final['study_results']] == ['R2']
     assert final['verification']['study_accounting_issues'] == ['Study table: material audit finding F1']
+
+    effects = corrections.study_accounting_effects
+    with monkeypatch.context() as earlier:
+        earlier.setattr(corrections, 'study_accounting_effects',
+                        lambda *args, **kwargs: effects(*args, **dict(kwargs, every_synthesis=True)))
+        recorded = corrections.finalize(payload, bound, [], premise_audits=[{'checks': []}])
+    assert recorded['claims'] == [] and len(recorded['withheld_claims']) == 6
+    corrections.verify_final(recorded)
+    corrections.verify_final(final)
+    assert recorded['verification']['projection_version'] == corrections.PREMISE_PROJECTION
+    mixed = deepcopy(final)
+    held = next(claim for claim in mixed['claims'] if claim['id'] == 'C3')
+    mixed['claims'].remove(held)
+    mixed['withheld_claims'].append({'claim': held, 'status': 'withheld', 'reason': 'Moved by hand.'})
+    mixed['verification'].update(supported_claims=3, withheld_claims=3)
+    with pytest.raises(ValueError):
+        corrections.verify_final(mixed)
     run_dashboard(tmp_path, final, """
 assert.match(withheldClaimsHtml(graph), /Study table: material audit finding F1/);
 assert.doesNotMatch(withheldClaimsHtml(graph), /The other trial reports its own result/);
