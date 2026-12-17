@@ -1454,3 +1454,13 @@ def test_an_assertion_value_on_the_same_words_as_a_quantity_keeps_its_span():
     issues = []
     assert claim_envelopes.anchor(statement, envelope, issues) == {'values': 2, 'anchored': 2}
     assert issues == []
+
+
+def test_the_dashboard_says_which_words_a_quantity_was_kept_off(tmp_path):
+    from test_coverage_evidence_ui import run_dashboard
+    run_dashboard(tmp_path, {}, r'''
+assert.match(envelopeIssue({kind:'value_unit_mismatch',where:'/scope/asserted/quantities/1/value',decimal:'1',unit:'dose',text:'1 hour'}),
+  /The claim writes 1 only as “1 hour”, which is not the recorded unit dose, so the value is not tied to those words/);
+assert.match(envelopeIssue({kind:'value_shared_span',where:'/scope/asserted/quantities/0/value',decimal:'1',unit:'months',with:['/scope/asserted/quantities/1/value']}),
+  /The claim’s words for 1 months are also the words of recorded quantity 2, so the value is not tied to them/);
+''')
