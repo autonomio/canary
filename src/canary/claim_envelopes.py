@@ -847,26 +847,83 @@ def origins(envelope: Record, read: list[str], claimed: list[str] = ()) -> Recor
     return found
 
 
+QUANTITY_PART = re.compile(r'/scope/asserted/quantities/([0-9]+)/(value|low|high)')
+UNIT_FORMS = {'hour': ('h', 'hr', 'hrs'), 'minute': ('min', 'mins'), 'day': ('d',), 'week': ('wk', 'wks'),
+              'month': ('mo',), 'year': ('y', 'yr', 'yrs')}
+NEXT_WORD = re.compile(r'[\s-]*[^\s,;:.()\[\]]*')
+RANGE_REST = re.compile(r'\s*(?:[\u2013\u2014-]|to)\s*[0-9][0-9.,]*')
+
+
+def _quantity(envelope: Record, path: str) -> tuple[Record, str] | None:
+    """The asserted quantity a path names, with the part of it the path is, or None when it names no quantity."""
+    match = QUANTITY_PART.fullmatch(path)
+    rows = ((envelope.get('scope') or {}).get('asserted') or {}).get('quantities')
+    if match is None or not isinstance(rows, list) or int(match.group(1)) >= len(rows) \
+            or not isinstance(rows[int(match.group(1))], dict):
+        return None
+    return rows[int(match.group(1))], match.group(2)
+
+
+def unit_follows(text: str, end: int, unit: Any, part: str) -> bool:
+    """Whether the words after a number, after the second number of a range it opens, are the quantity's unit: the
+    unit itself, its singular or plural, or a short form such as h for hour."""
+    if not isinstance(unit, str) or not unit.strip():
+        return False
+    rest = text[end:]
+    if part == 'low':
+        joined = RANGE_REST.match(rest)
+        rest = rest[joined.end():] if joined else rest
+    word = unit.strip().lower()
+    stem = word[:-1] if word.endswith('s') and len(word) > 2 else word
+    forms = sorted({word, stem, stem + 's', *UNIT_FORMS.get(stem, ())}, key=len, reverse=True)
+    alternatives = '|'.join(re.escape(form) for form in forms)
+    return re.match(rf'[\s-]*(?:{alternatives})(?![A-Za-z])', rest, re.IGNORECASE) is not None
+
+
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     """Tie each value in the assertion and the asserted scope to its words in the claim: the span the text reader
-    found it at, else the one place the claim writes its exact decimal text. A value written nowhere, or in more than
-    one place, keeps no span and is listed. Every span is then checked against the statement before the envelope is
-    served."""
+    found it at, else the one place the claim writes its exact decimal text. A dose, duration or age placed that way
+    keeps its span only when the words after it are its unit. A value written nowhere, in more than one place, or
+    beside another unit keeps no span and is listed. Two asserted quantities whose values hold the same span keep it
+    only for the one whose unit follows it; when neither or both do, both lose it and are listed. Every span is then
+    checked against the statement before the envelope is served."""
     counted = {'values': 0, 'anchored': 0}
     text = statement if isinstance(statement, str) else ''
-    for path, found in _stated_parts(envelope):
+    parts = list(_stated_parts(envelope))
+    for path, found in parts:
         counted['values'] += 1
         places = written_places(text, found['decimal']) if 'span' not in found else []
+        quantity = _quantity(envelope, path)
         if len(places) == 1:
             start, end = places[0]
-            found['span'] = {'start': start, 'end': end, 'text': text[start:end]}
+            if quantity is not None and quantity[0].get('kind') != 'sample_size' \
+                    and not unit_follows(text, end, quantity[0].get('unit'), quantity[1]):
+                issues.append({'kind': 'value_unit_mismatch', 'where': path, 'decimal': found['decimal'],
+                               'unit': quantity[0].get('unit'), 'text': text[start:end] + NEXT_WORD.match(text, end).group()})
+            else:
+                found['span'] = {'start': start, 'end': end, 'text': text[start:end]}
         elif 'span' not in found:
             issues.append({'kind': 'value_not_in_claim' if not places else 'value_ambiguous_in_claim', 'where': path,
                            'decimal': found['decimal'], **({'places': len(places)} if places else {})})
         if 'span' in found and not check_span(text, found):
             del found['span']
             issues.append({'kind': 'span_check_failed', 'where': path, 'decimal': found['decimal']})
-        counted['anchored'] += 'span' in found
+    shared: dict[tuple[int, int], list[tuple[str, Record, tuple[Record, str]]]] = {}
+    for path, found in parts:
+        quantity = _quantity(envelope, path)
+        if quantity is not None and 'span' in found:
+            shared.setdefault((found['span']['start'], found['span']['end']), []).append((path, found, quantity))
+    for (_, end), holders in shared.items():
+        if len({path.rsplit('/', 1)[0] for path, _, _ in holders}) < 2:
+            continue
+        fitting = [path for path, _, (row, part) in holders if unit_follows(text, end, row.get('unit'), part)]
+        for path, found, (row, _) in holders:
+            if len(fitting) == 1 and path == fitting[0]:
+                continue
+            del found['span']
+            issues.append({'kind': 'value_shared_span', 'where': path, 'decimal': found['decimal'],
+                           'unit': row.get('unit'), 'with': [other for other, _, _ in holders if other != path]})
+    counted['anchored'] = sum('span' in found for _, found in parts)
     return counted
 
 

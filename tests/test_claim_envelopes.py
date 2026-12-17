@@ -1,7 +1,9 @@
 import json
+import re
 
 from jsonschema import Draft202012Validator
 
+from canary import claim_envelopes
 from canary import coverage_protocol as protocol
 
 pytest_plugins = ['test_review_decisions_api']
@@ -1363,3 +1365,92 @@ assert.match(envelopeEstimate({measure:'odds_ratio',value:at('2',0),interval:{le
                  'estimate_not_above_zero', 'estimate_interval_reversed', 'estimate_level_out_of_range',
                  'estimate_interval_partly_stated', 'test_unreadable'):
         assert kind + ':`' in script
+
+
+def _asserted(*quantities):
+    return {'scope': {'asserted': {'quantities': [dict(q) for q in quantities]}}}
+
+
+def _spans(envelope):
+    return [{part: (q[part].get('span') or {}).get('text') for part in ('value', 'low', 'high') if part in q}
+            for q in envelope['scope']['asserted']['quantities']]
+
+
+def at(statement, written, nth=0):
+    start = [m.start() for m in re.finditer(re.escape(written), statement)][nth]
+    return {'start': start, 'end': start + len(written), 'text': written}
+
+
+def test_a_quantity_placed_on_its_only_written_decimal_keeps_the_span_only_when_its_unit_follows():
+    statement = ('Brahm (2008), appraising Freedman et al.’s (2006) Chicago emergency randomized trial, reports vomiting '
+                 'during 1 hour of supervised oral rehydration in children aged 0.5–10 years with gastroenteritis and '
+                 'mild-to-moderate dehydration in 14% with a single planned weight-banded orally disintegrating '
+                 'ondansetron dose, with early replacement permitted, versus 35% with matching placebo.')
+    age = {'kind': 'age', 'unit': 'years', 'low': {'decimal': '0.5', 'span': at(statement, '0.5')},
+           'high': {'decimal': '10', 'span': at(statement, '10')}}
+    envelope = _asserted(age, {'kind': 'dose', 'unit': 'dose', 'value': {'decimal': '1'}})
+    issues = []
+    assert claim_envelopes.anchor(statement, envelope, issues) == {'values': 3, 'anchored': 2}
+    assert _spans(envelope) == [{'low': '0.5', 'high': '10'}, {'value': None}]
+    assert issues == [{'kind': 'value_unit_mismatch', 'where': '/scope/asserted/quantities/1/value', 'decimal': '1',
+                       'unit': 'dose', 'text': '1 hour'}]
+    statement = ('an index-encounter benefit demonstrated with ondansetron syrup 0.15 mg/kg in Italian emergency-department '
+                 'children aged 1–6 years without severe dehydration')
+    low = at(statement, '1\u20136')
+    age = {'kind': 'age', 'unit': 'years', 'low': {'decimal': '1', 'span': dict(low, end=low['start'] + 1, text='1')},
+           'high': {'decimal': '6', 'span': at(statement, '6')}}
+    envelope = _asserted({'kind': 'dose', 'unit': 'dose', 'value': {'decimal': '1'}},
+                         {'kind': 'dose', 'unit': 'mg/kg', 'value': {'decimal': '0.15'}}, age)
+    issues = []
+    claim_envelopes.anchor(statement, envelope, issues)
+    assert _spans(envelope) == [{'value': None}, {'value': '0.15'}, {'low': '1', 'high': '6'}]
+    assert [(i['kind'], i['where']) for i in issues] == [('value_unit_mismatch', '/scope/asserted/quantities/0/value')]
+    for part, anchored in (('low', '3'), ('value', None)):
+        envelope = _asserted({'kind': 'age', 'unit': 'years', part: {'decimal': '3'}})
+        claim_envelopes.anchor('children aged 3-5 years', envelope, [])
+        assert _spans(envelope) == [{part: anchored}]
+    for statement, unit in (('after 2 hours of rest', 'hour'), ('for 6 h', 'hours'), ('aged 3 years', 'year'),
+                            ('in 120 children', 'participants')):
+        found = re.search(r'[0-9]+', statement).group()
+        kind = 'sample_size' if unit == 'participants' else 'duration'
+        envelope = _asserted({'kind': kind, 'unit': unit, 'value': {'decimal': found}})
+        claim_envelopes.anchor(statement, envelope, [])
+        assert _spans(envelope) == [{'value': found}], statement
+
+
+def test_two_quantities_on_one_span_keep_it_only_for_the_one_whose_unit_follows():
+    checa = ('Checa-Ros et al. (2023) reported mean actigraphic sleep-onset latency of 10 minutes after one month of 1 mg '
+             'fast-release melatonin versus 11 minutes at pretreatment baseline in children and adolescents with ADHD.')
+    one = at(checa, '1 mg')
+    one = {'start': one['start'], 'end': one['start'] + 1, 'text': '1'}
+    envelope = _asserted({'kind': 'duration', 'unit': 'months', 'value': {'decimal': '1', 'span': dict(one)}},
+                         {'kind': 'dose', 'unit': 'mg', 'value': {'decimal': '1', 'span': dict(one)}})
+    issues = []
+    assert claim_envelopes.anchor(checa, envelope, issues) == {'values': 2, 'anchored': 1}
+    assert _spans(envelope) == [{'value': None}, {'value': '1'}]
+    assert issues == [{'kind': 'value_shared_span', 'where': '/scope/asserted/quantities/0/value', 'decimal': '1',
+                       'unit': 'months', 'with': ['/scope/asserted/quantities/1/value']}]
+    c09 = ('reports clinician-ordered IV rehydration during the index encounter after 1 hour of supervised oral '
+           'rehydration in children with a single planned weight-banded orally disintegrating ondansetron dose')
+    hour = at(c09, '1')
+    envelope = _asserted({'kind': 'dose', 'unit': 'dose', 'value': {'decimal': '1', 'span': dict(hour)}},
+                         {'kind': 'duration', 'unit': 'hour', 'value': {'decimal': '1', 'span': dict(hour)}})
+    issues = []
+    claim_envelopes.anchor(c09, envelope, issues)
+    assert _spans(envelope) == [{'value': None}, {'value': '1'}]
+    assert [i['kind'] for i in issues] == ['value_shared_span']
+    envelope = _asserted({'kind': 'dose', 'unit': 'tablet', 'value': {'decimal': '1', 'span': dict(hour)}},
+                         {'kind': 'dose', 'unit': 'capsule', 'value': {'decimal': '1', 'span': dict(hour)}})
+    issues = []
+    assert claim_envelopes.anchor(c09, envelope, issues) == {'values': 2, 'anchored': 0}
+    assert [(i['kind'], i['where']) for i in issues] == [('value_shared_span', '/scope/asserted/quantities/0/value'),
+                                                         ('value_shared_span', '/scope/asserted/quantities/1/value')]
+
+
+def test_an_assertion_value_on_the_same_words_as_a_quantity_keeps_its_span():
+    statement = 'Vomiting fell in 120 children given 4 mg'
+    envelope = _asserted({'kind': 'sample_size', 'unit': 'participants', 'value': {'decimal': '120'}})
+    envelope['assertion'] = {'value': {'type': 'count', 'number': {'decimal': '120'}}}
+    issues = []
+    assert claim_envelopes.anchor(statement, envelope, issues) == {'values': 2, 'anchored': 2}
+    assert issues == []
