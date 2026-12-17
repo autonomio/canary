@@ -71,8 +71,12 @@ def study_accounting_scopes(payload, audit):
         yield 'Study table: material audit finding ' + label, scope
 
 
-def study_accounting_effects(payload, audit):
-    """Trace affected study records to evidence, study results and the claims that rely on them."""
+def study_accounting_effects(payload, audit, *, every_synthesis=False):
+    """Trace affected study records to evidence, study results and the claims that rely on them.
+
+    A synthesis passes its results to the claims stating its pooled result; before 0.34.2 it passed them to every claim
+    it lists, which every_synthesis reproduces for checkpoints recorded then.
+    """
     from .study_table import result_passage_ids
 
     scopes = [(reason, scope) for reason, scope in study_accounting_scopes(payload, audit) if scope is not None]
@@ -90,10 +94,11 @@ def study_accounting_effects(payload, audit):
             linked_evidence[link['to_claim_id']].update(link.get('evidence_ids', []))
     kinds = {claim['id']: claim.get('kind') for claim in claims}
     for synthesis in payload.get('syntheses', []):
-        if (synthesis.get('grouping') or {}).get('decision') != 'combined':
+        pooled = (synthesis.get('grouping') or {}).get('decision') == 'combined'
+        if not (pooled or every_synthesis):
             continue
         for claim_id in synthesis.get('claim_ids', []):
-            if claim_id in linked_results and kinds[claim_id] != 'reported_finding':
+            if claim_id in linked_results and (every_synthesis or kinds[claim_id] != 'reported_finding'):
                 linked_results[claim_id].update(synthesis.get('study_result_ids', []))
 
     for reason, scope in scopes:
@@ -124,7 +129,7 @@ def study_accounting_effects(payload, audit):
     return affected_claims, affected_evidence, affected_results
 
 
-def claim_issues(payload, audit):
+def claim_issues(payload, audit, *, every_synthesis=False):
     """Source-binding and study-accounting failures that affect individual claims."""
     mechanical = payload.get("mechanical_audit") or {}
     found = {} if mechanical.get("pass") is True else deepcopy(mechanical.get("claim_issues") or {})
@@ -134,7 +139,7 @@ def claim_issues(payload, audit):
             for passage_id in dict.fromkeys(check.get("passage_ids", [])):
                 if passage_id in mismatches:
                     found.setdefault(check["claim_id"], []).append("Audit cites a mismatched passage: " + passage_id)
-    accounting, _, _ = study_accounting_effects(payload, audit)
+    accounting, _, _ = study_accounting_effects(payload, audit, every_synthesis=every_synthesis)
     for identifier, issues in accounting.items():
         found.setdefault(identifier, []).extend(issues)
     return found
@@ -359,7 +364,7 @@ def relationship_omissions(payload, proposed, responses, audit):
                 yield f'premise {source} → {target} from evidence {", ".join(missing)}'
 
 
-def targets(payload, audit):
+def targets(payload, audit, *, every_synthesis=False):
     known = {c['id'] for c in payload.get('claims', [])}
     selected = {c['claim_id'] for c in audit.get('claim_checks', []) if c.get('assessment') != 'supported'}
     selected.update(known - {c['claim_id'] for c in audit.get('claim_checks', [])})
@@ -369,7 +374,8 @@ def targets(payload, audit):
             selected.update(set(finding.get('claim_ids') or []) & known)
     if blocking_issues(payload):
         selected.update(known)
-    selected.update(identifier for identifier, issues in claim_issues(payload, audit).items() if issues)
+    selected.update(identifier for identifier, issues in claim_issues(payload, audit, every_synthesis=every_synthesis).items()
+                    if issues)
     selected.update(i for r in (payload.get('claim_review_checks') or []) if r.get('blocking') for i in r['claim_ids'])
     return [c['id'] for c in payload.get('claims', []) if c['id'] in selected]
 

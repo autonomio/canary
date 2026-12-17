@@ -346,6 +346,7 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
     affected, _, results = corrections.study_accounting_effects(payload, bound)
     assert sorted(affected) == ['C1', 'C4'] and results == {'R1'}
     assert corrections.targets(payload, bound) == ['C1', 'C4']
+    assert corrections.targets(payload, bound, every_synthesis=True) == ['C1', 'C2', 'C3', 'C4', 'C5']
     final = corrections.finalize(payload, bound, [])
     assert [claim['id'] for claim in final['claims']] == ['C2', 'C3', 'C5']
     withheld = {row['claim']['id']: row['reason'] for row in final['withheld_claims']}
@@ -357,6 +358,22 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
 assert.match(withheldClaimsHtml(graph), /Study table: material audit finding F1/);
 assert.doesNotMatch(withheldClaimsHtml(graph), /The other trial reports its own result/);
 """)
+
+    def checkpoint(claim_ids):
+        saved = dict(final, verification=dict(final['verification'],
+                     pending_correction={'round_limit': 3, 'audit_round': 3, 'claim_ids': claim_ids}))
+        files = {'payload.json': saved, 'rounds/003/subject.json': payload, 'rounds/003/audit-bound.json': bound}
+        for name, value in files.items():
+            engine.write(tmp_path/name, value)
+        records = [{'path': name, 'sha256': research_bundle.file_hash(tmp_path/name)} for name in files]
+        return research_bundle.correction_checkpoint(tmp_path, {'state': 'finished', 'artifacts': records,
+            'specification': {'resolved': {'audit': {'max_correction_rounds': 3}}}})
+
+    for recorded in (['C1', 'C4'], ['C1', 'C2', 'C3', 'C4', 'C5']):
+        assert checkpoint(recorded)[1] == payload
+    for altered in (['C1'], ['C1', 'C2', 'C4'], ['C4', 'C1']):
+        with pytest.raises(ValueError, match='Correction checkpoint disagrees'):
+            checkpoint(altered)
 
 
 def test_malformed_legacy_study_accounting_issue_stays_unscoped():
