@@ -564,8 +564,8 @@ or `not scored`; the dashboard shows "Scored by software" when software scored a
 software proposal: a setup proposed by software is listed in `proposed_setup` and counts once a person accepts it, and
 every other decision kind counts a software proposal only once a person accepts it.
 
-Some numbers are not rows: publication years, isotope labels, strain or product codes, table or figure labels and
-numbers that describe the run are listed in `dropped` with the reason. A strain code is a number joined to letters, as in
+Some numbers are not rows: publication years, isotope labels, strain or product codes, table or figure labels, the
+number of a design name, as in N-of-1, and numbers that describe the run are listed in `dropped` with the reason. A strain code is a number joined to letters, as in
 B94, or written after a culture-collection code, as in DSM 17938 or MTCC 5856, or, as a whole number of three or more
 digits with no unit or range after it, after a microbial genus or its initial, a species and a strain's name, as in
 Escherichia coli Nissle 1917 or E. coli Nissle 1917; a dose stays a row, as in "Ondansetron 4 mg", "Children received
@@ -575,7 +575,8 @@ the run's review itself, as in "this review of 54 full publications" or "the rec
 publications"; the sources cannot hold it. A count in a review the run cites, as in "this study cites a review of 54
 publications", stays a row. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
 or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references is cited by, when that reference's year is the year or within 1 of it, as online and print years often differ,
-as in "Shafaghi 2016 in Iranian patients" or "Freedman (2019)" with a 2018 reference: every word before the comma of "Surname, Given", or else the last word that
+as in "Shafaghi 2016 in Iranian patients" or "Freedman (2019)" with a 2018 reference, or alone in brackets directly after a capitalised name, four digits from 1900 to 2099 and
+nothing else inside, whether or not that author has a reference in the run, as in "Weiss (2006)" but not "(2000 mg)". A reference's first author is cited by every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
 whose first author's surname comes before it, alone or before "et al.", carries `cites`: the surname as written and
 `years`, the reference's year when it is the year written, else every reference year within 1 of it. A year is also a publication year after "online" in a citation, as in "(online 2018)" or "Freedman online 2018"; in a

@@ -615,7 +615,7 @@ def schemas():
             'unreadable_passages':arr(obj({'file':S,'line':I},['file','line'])),
             'dropped':arr(obj({'id':S,'claim_id':S,'number':O,'reason':{'enum':['publication year','isotope label',
                                                                                  'strain or product code','table or figure label',
-                                                                                 'describes the run']},
+                                                                                 'describes the run','design name']},
                                'context':S,'values':{'enum':['pass','fail','not_covered',None]},
                                'cites':obj({'surname':S,'years':arr(I)},['surname','years'])},
                               ['id','claim_id','number','reason','context','values'])),
