@@ -1350,7 +1350,7 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
 UNCITED_SUMMARY = "had an executive summary paragraph without claim IDs"
 
 
-def _read_research_output(path, validator):
+def _read_research_output(path, validator, *, unbound_evidence=False):
     try:
         output = json.loads(path.read_bytes())
     except FileNotFoundError:
@@ -1371,7 +1371,7 @@ def _read_research_output(path, validator):
     elif uncited:
         summary_problem = UNCITED_SUMMARY
     unbound = [row["id"] for row in output.get("evidence", []) if not row["passage_ids"]]
-    if unbound:
+    if unbound and not unbound_evidence:
         return None, "contained evidence without passage IDs " + ", ".join(unbound)
     # Summary binding defects are scoped to their paragraphs. Keep the saved records
     # available for omission checks even when the summary fails completion validation.
@@ -1430,6 +1430,19 @@ def _complete_research(result_path, output_path, shape):
     if response_problem and (response_problem != UNCITED_SUMMARY
                              or not saved_problem and not _research_omission(response, saved)):
         if saved_problem and saved_problem != UNCITED_SUMMARY:
+            problems = {result_path.name: saved_problem, output_path.name: response_problem}
+            for path in (result_path, output_path):
+                kept, problem = _read_research_output(path, validator, unbound_evidence=True)
+                if kept is not None and problem in (None, UNCITED_SUMMARY):
+                    unbound = ", ".join(row["id"] for row in kept.get("evidence", []) if not row["passage_ids"])
+                    other = output_path if path == result_path else result_path
+                    if path != result_path:
+                        if result_path.exists():
+                            immutable_bytes(result_path.with_name("research-saved-investigation.json"), result_path.read_bytes())
+                        write(result_path, kept)
+                    return kept, (f"Canary used {path.name}, whose evidence without passage IDs {unbound} goes to "
+                                  f"correction or is withheld with the claims that rely on it. {other.name} "
+                                  f"{problems[other.name]}.")
             return None, (f"Research output failed validation. {result_path.name} {saved_problem}. "
                           f"{output_path.name} {response_problem}. Available outputs were preserved.")
         reason = f" The saved investigation {saved_problem}." if saved_problem else ""
