@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.34.7 on 17th of December, 2026
+
+- Fix a synthesis that records no statistics, such as a narrative, SWiM or imported one, replacing the claim's own study result: the claim's value and uncertainty now come from its own result, so the numbers it states anchor; several results of its own give an unknown value listed as `several_results_synthesis_without_statistics`.
+- Carry an imported pooled estimate, with its interval and confidence level, from the one study result its imported synthesis reads it from.
+- Read a percentage the claim writes as a group's `proportion` when the group's recorded events over its total, rounded half up to the places written, give it, as 16.8% for 20/119; otherwise it is unknown.
+- Put the claim's own time point in the asserted scope as a duration with its span when a linked result records it as its time point, as "during the first 4 hours"; durations may be written in hours, and a window may put its unit first, as in "postoperative days 0–2".
+- Send a stated test the study result's text does not hold, such as P>0.05, when a passage the result cites states the same comparison and value, as a table cell `>0.05` does; otherwise it stays unstated and `test_not_in_result` is listed.
+- Fix a range of ages after a word for people, as in "Children 3 months–5 years", being read as a duration; it is an age, and when its ends have different units it is two age limits, each leaving the other end unstated.
+- Fix a span written with a leading decimal point, as in `P = .107`, failing the span check, and the upper bound of a range such as `0.23–0.71` being read as negative and left unstated.
+- Fix a value the claim writes with trailing decimal zeros, as 995.20 for a recorded 995.2, being left without a span; it anchors there and the value sent stays the recorded text.
+- Drop, in the measurement, a year alone in brackets directly after a capitalised name, as in "Freedman (2006)" or "Weiss (2006)", as a publication year whether or not that author has a reference in the run, and the number of a design name, as in N-of-1, with the reason `design name`.
+
 ## v0.34.6 on 17th of December, 2026
 
 - Fix envelopes tying a dose, duration or age to another quantity's number: a quantity placed on the one place the claim writes its decimal loses that span when the words after it name another unit, and is listed as `value_unit_mismatch`, so a single dose is no longer anchored to the 1 of "1 hour" or "1–6 years".
