@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.5 on 17th of December, 2026
+
+- Fix envelopes tying a dose, duration or age to another quantity's number: a quantity placed on the one place the claim writes its decimal keeps that span only when its unit follows, and is otherwise listed as `value_unit_mismatch`, so a single dose is no longer anchored to the 1 of "1 hour" or "1–6 years".
+- Fix two asserted quantities sharing one span, as a duration and a dose on the 1 of "1 mg": only the one whose unit follows keeps it, and the others are listed as `value_shared_span`.
+- Say on the dashboard which words a quantity was kept off and why.
+
 ## v0.34.4 on 17th of December, 2026
 
 - Fix a research run failing outright when both research outputs carry evidence without passage IDs; Canary now chooses between them by its usual rules as if that evidence were valid, and the mechanical audit isolates each such record: the claims that rely on it go to correction while a round remains and are withheld with it at the round limit, while the other claims are served. The research output note names the records. A run that already failed this way can resume from its preserved research instead of being rerun.
