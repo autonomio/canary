@@ -54,6 +54,8 @@ THE_RUN = re.compile(r"\b(?:this|the recorded|the present)\b[^.;]{0,60}?\b(?:rev
                      re.IGNORECASE)
 RUN_COUNT = re.compile(r"\s+(?:(?:relevant|full|full-text|selected|inspected|included|acquired|eligible)\s+)*"
                        r"(?:publications|papers|reports|records)\b", re.IGNORECASE)
+UNIT_AFTER = re.compile(r"\s*(?:%|mg|g|µg|μg|mcg|ml|mL|kg|CFU|IU|times|hours?|h|days?|weeks?|months?|years?|"
+                        r"children|participants|patients|infants|adults)\b")
 NAMED_STRAIN = re.compile(r"\b(?:[A-Z][a-z]{2,}|[A-Z]\.)\s+[a-z]{3,}\s+[A-Z][a-z]+\s+$")
 ONLINE = re.compile(r"(?:[(\[]|(?<![\w\u00c0-\u024f])[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019.-]*(?:['\u2019]s)?(?:\s*[(\[])?)"
                     r"\s*online\s+$")
@@ -231,7 +233,8 @@ def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, in
     after a word the first author of one of the run's references is cited by, when that reference's year is within 1 of
     it, as online and print years often differ. Each of these may
     put the year in its own brackets, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it,
-    as in (2016a), or followed by more years, as in (2016, 2018)."""
+    as in (2016a), or followed by more years, as in (2016, 2018), or by citation text after a comma or semicolon that
+    starts with a letter, as in (2020, CD003048.pub4) or (2018; Lactobacillus rhamnosus GG)."""
     closes = CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)
     if OPENED.search(before) and not closes:
         return False
@@ -269,19 +272,21 @@ NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*?)(?:['\u2019]s)?(?:\s+|\s*[(\[
 
 
 def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str, int]] = frozenset()) -> str | None:
-    """Why a number in a statement names something rather than measuring it, or None. The rule: a four-digit year
-    from 1900 to 2099 after "et al.", alone in brackets or not, after a capitalised name with a possessive, as in "Wang 2024's trial", after
-    a capitalised name inside brackets that close after the year, as in "(Wang 2024)", or after a word the first
-    author of one of the run's references is cited by (see `surnames`), the reference's year within 1 of the year, as in
-    "Shafaghi 2016 in
-    Iranian patients"; never
-    one followed by a unit or %; a number after an
-    element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
-    Figure."""
+    """Why a number in a statement names something rather than measuring it, or None. The rule: a number that counts
+    the run's own publications, as in "this review of 54 full publications", describes the run; a number after a
+    culture-collection code, as in DSM 17938, or of three or more digits after a species and a strain's name and before
+    no unit, as in Escherichia coli Nissle 1917, is a strain or product code; a four-digit year from 1900 to 2099 after
+    "online" in a citation, as in "(online 2018)", after "et al.", alone in brackets or not, after a capitalised name
+    with a possessive, as in "Wang 2024's trial", after a capitalised name inside brackets that close after the year or
+    after citation text following a comma or semicolon, as in "(Wang 2024)" or "(Wang 2024, CD003048)", or after a word
+    the first author of one of the run's references is cited by, alone or before a second author (see `surnames`), the
+    reference's year within 1 of the year, as in "Shafaghi 2016 in Iranian patients" or "Carter and Fedorowicz (2012)",
+    is a publication year; never one followed by a unit or %; a number after an element and a hyphen, as in carbon-14;
+    a number joined to letters, as in the strain B94; a number after Table or Figure."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
     if THE_RUN.search(before) and RUN_COUNT.match(after):
         return 'describes the run'
-    if COLLECTION.search(before) or NAMED_STRAIN.search(before):
+    if COLLECTION.search(before) or (NAMED_STRAIN.search(before) and len(written) >= 3 and not UNIT_AFTER.match(after)):
         return 'strain or product code'
     if re.fullmatch(r'(19|20)[0-9]{2}', written) and ONLINE.search(before) \
             and (not re.search(r'[(\[]\s*online\s+$', before) or CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)):
@@ -462,7 +467,9 @@ def _scorers(drawn: list[str], scorers: dict[str, Record]) -> Record:
 def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setup: Record, edition: Record,
            scorers: dict[str, Record] | None = None, latest_edition: int | None = None,
            review: Record | None = None) -> Record:
-    """The estimated error counts and whether the envelopes pass. The agreeing rows count by the share drawn of them."""
+    """The estimated error counts and whether the envelopes pass. The agreeing rows count by the share drawn of them.
+    A row scored invented counts against the envelopes under `invented` only when an envelope anchors it; one no
+    envelope carries is listed under `unanchored_invented`, as the Values check's concern."""
     agreeing = [r for r in rows if not r['disagree']]
     weight = Fraction(len(agreeing), sum(1 for r in agreeing if r['id'] in drawn)) if agreeing else Fraction(0)
     by_id = {r['id']: r for r in rows}

@@ -634,15 +634,15 @@ def test_citation_years_after_online_in_two_author_citations_or_with_text_in_the
     from canary.measurement import name_number, numbers
     rows = [
         ("In Freedman et al.’s Karachi randomized trial (online 2018), nondehydrated children", ['2018']),
-        ('placebo trial families (Marchetti 2016, Golshekan 2013, Freedman online 2018 and Hagbom 2017) plus '
-         'Brahm’s (2008) appraisal supports', ['2016', '2013', '2018', '2017', '2008']),
-        ('inspection of Marchetti’s (2016) Italian and Freedman’s (online 2018) Karachi reports, Brahm’s '
-         '(2008) Chicago appraisal and Carter–Fedorowicz’s (2012) overlapping oral-regimen', ['2016', '2018', '2008', '2012']),
+        (('placebo trial families (Marchetti 2016, Golshekan 2013, Freedman online 2018 and Hagbom 2017) plus '
+         'Brahm’s (2008) appraisal supports'), ['2016', '2013', '2018', '2017', '2008']),
+        (('inspection of Marchetti’s (2016) Italian and Freedman’s (online 2018) Karachi reports, Brahm’s '
+         '(2008) Chicago appraisal and Carter–Fedorowicz’s (2012) overlapping oral-regimen'), ['2016', '2018', '2008', '2012']),
         ('Carter and Fedorowicz (2012) found less IV rehydration', ['2012']),
         ('Heath et al.’s 2020 DOSE-AGE analysis', ['2020']),
         ('Collinson et al. (2020, CD003048.pub4), pooling', ['2020']),
-        ('comparisons by Schnadower et al. (2018; Lactobacillus rhamnosus GG), Freedman et al. (2018; L. rhamnosus R0011 '
-         'plus L. helveticus R0052) and Kluijfhout et al. (2020; Probiotical containing S. thermophilus)', ['2018', '2018', '2020']),
+        (('comparisons by Schnadower et al. (2018; Lactobacillus rhamnosus GG), Freedman et al. (2018; L. rhamnosus R0011 '
+         'plus L. helveticus R0052) and Kluijfhout et al. (2020; Probiotical containing S. thermophilus)'), ['2018', '2018', '2020']),
     ]
     works = frozenset({('carter', 2012), ('heath', 2020), ('freedman', 2018), ('brahm', 2008), ('marchetti', 2016)})
     for statement, years in rows:
@@ -670,8 +670,9 @@ def test_a_number_after_a_culture_collection_code_or_a_named_strain_of_a_species
         code = [n for n in numbers(statement) if len(n['text']) >= 3][-1]
         assert name_number(statement, code['start'], code['end']) == 'strain or product code', statement
     for statement in ('DSM-5 criteria in 120 children', 'MTCC strains in 40 children',
-                      'Escherichia coli in 120 children', 'In Italian children with Rotavirus 120 were admitted'):
-        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement) if n['text'] in ('120', '40')} == {None}
+                      'Escherichia coli in 120 children', 'Placebo versus Ondansetron 4 mg reduced vomiting',
+                      'Children given Ondansetron 120 times', 'Infants given Lactobacillus 500 mg daily'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement) if n['text'] in ('120', '40', '4', '500')} == {None}, statement
 
 
 def test_a_count_of_the_runs_own_publications_describes_the_run():
