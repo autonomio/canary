@@ -1542,3 +1542,17 @@ def test_a_value_written_with_trailing_decimal_zeros_anchors_and_keeps_the_recor
         assert envelopes.written_places(text, value), text
     for text, value in (('1.225 times', '1.22'), ('12.20 times', '1.22'), ('1.2 times', '1.22'), ('10 times', '1.0')):
         assert envelopes.written_places(text, value) == [], text
+
+
+def test_a_span_states_a_decimal_only_with_its_decimal_point_in_the_same_place():
+    statement = 'Blood loss was 995.20 mL, 1,234 mL in all, versus 16.8% (P = .107; 0.23–0.71).'
+
+    def holds(text, decimal):
+        start = statement.index(text)
+        return claim_envelopes.check_span(statement, {'decimal': decimal, 'span': {'start': start, 'end': start + len(text),
+                                                                                  'text': text}})
+
+    assert holds('995.20', '995.2') and holds('1,234', '1234') and holds('16.8', '16.8') and holds('.107', '0.107')
+    assert holds('0.71', '0.71')
+    assert not any(holds('995.20', wrong) for wrong in ('9952', '99520', '99.52', '9.952', '995.21', '-995.2'))
+    assert not holds('16.8', '168') and not holds('.107', '107') and not holds('1,234', '12.34') and not holds('0.71', '-0.71')

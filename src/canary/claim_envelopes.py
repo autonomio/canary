@@ -8,7 +8,7 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
 from . import envelope_text, study_table
-from .envelope_text import DECIMAL_LENGTH, POWER, digits_of, power_value
+from .envelope_text import DECIMAL_LENGTH, POWER, power_value
 from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS, TIME_UNITS
 from .coverage_protocol import TIME_ORIGINS as PROTOCOL_ORIGINS
 
@@ -824,19 +824,24 @@ def _ranged(statement: str, start: int) -> bool:
 
 
 def _same(written: str, decimal: str) -> bool:
-    """Whether a span's text states the decimal: the same sign and digits, a bare decimal point standing for the
-    zero before it and zeros after the last decimal digit left out, or a power of ten whose signed value is exactly the
+    """Whether a span's text states the decimal: the same sign and the same value, with its decimal point in the same
+    place, a bare decimal point standing for the zero before it, thousands separators and zeros after the last decimal
+    digit allowed, so 995.20 states 995.2 and never 9952; or a power of ten whose signed value is exactly the
     decimal's."""
     powered = power_value(written)
     if powered is not None:
         return powered == Fraction(decimal)
-    return _signed(written).startswith('-') == _signed(decimal).startswith('-') and _kept(written) == _kept(decimal)
+    value, recorded = _magnitude(written), _magnitude(decimal)
+    return value is not None and value == recorded \
+        and _signed(written).startswith('-') == _signed(decimal).startswith('-')
 
 
-def _kept(text: str) -> str:
-    """A plain number's digits without the zeros after its last decimal digit, so 995.20 and 995.2 agree."""
-    stripped = text.strip()
-    return digits_of(re.sub(r'(\.[0-9]*?)0+$', r'\1', stripped) if '.' in stripped else stripped)
+def _magnitude(text: str) -> Fraction | None:
+    """A plain number's value without its sign, or None when the text is not a plain number."""
+    stripped = text.strip().lstrip('+-\u2212\u2013').replace(',', '')
+    if not re.fullmatch(r'[0-9]*\.?[0-9]+|[0-9]+\.', stripped):
+        return None
+    return Fraction(stripped.rstrip('.') if stripped.endswith('.') else stripped)
 
 
 def check_span(statement: str, found: Record) -> bool:
@@ -1355,8 +1360,8 @@ def read(view: Record, workspace, entries: list[Record], ledger: Record | None, 
     """Every claim of a finished run with its 1.5 envelope or why it has none, built from the latest contribution
     edition and the decided assessments, with the edition's number and SHA-256."""
     from . import assessments, certainty, missing_results
-    from .measurement import passage_texts
     from .contribution_editions import annotate
+    from .measurement import passage_texts
     answer = view.get('answer') if isinstance(view.get('answer'), dict) else {}
     answer = annotate(answer, workspace, store=store, rows=editions)
     shown = dict(view, answer=answer)
