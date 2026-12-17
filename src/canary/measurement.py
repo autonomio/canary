@@ -50,6 +50,10 @@ CLOSED_WITH_TEXT = re.compile(r"[a-z]?\s*[,;]\s*[^\W\d_][^()\[\]]*[)\]]")
 OPENED = re.compile(r"[(\[]\s*$")
 COLLECTION = re.compile(r"\b(?:ATCC(?:\s+PTA-?)?|BCRC|CECT|CGMCC|CNCM(?:\s+I-)?|DSM|DSMZ|JCM|KCTC|LMG|MTCC|NCDO|NCFB|NCIMB|NCTC|"
                         r"NRRL(?:\s+B-)?)\s*$")
+THE_RUN = re.compile(r"\b(?:this|the recorded|the present)\b[^.;]{0,60}?\b(?:review|inspection|search|selection|reading)\s+of\s+$",
+                     re.IGNORECASE)
+RUN_COUNT = re.compile(r"\s+(?:(?:relevant|full|full-text|selected|inspected|included|acquired|eligible)\s+)*"
+                       r"(?:publications|papers|reports|records)\b", re.IGNORECASE)
 ONLINE = re.compile(r"(?:[(\[]|(?<![\w\u00c0-\u024f])[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019.-]*(?:['\u2019]s)?(?:\s*[(\[])?)"
                     r"\s*online\s+$")
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
@@ -268,6 +272,8 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     element and a hyphen, as in carbon-14; a number joined to letters, as in the strain B94; a number after Table or
     Figure."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
+    if THE_RUN.search(before) and RUN_COUNT.match(after):
+        return 'describes the run'
     if COLLECTION.search(before):
         return 'strain or product code'
     if re.fullmatch(r'(19|20)[0-9]{2}', written) and ONLINE.search(before) \

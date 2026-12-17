@@ -664,3 +664,15 @@ def test_a_number_after_a_culture_collection_code_is_a_strain_name():
         assert name_number(statement, code['start'], code['end']) == 'strain or product code', statement
     for statement in ('DSM-5 criteria in 120 children', 'MTCC strains in 40 children'):
         assert {name_number(statement, n['start'], n['end']) for n in numbers(statement) if n['text'] in ('120', '40')} == {None}
+
+
+def test_a_count_of_the_runs_own_publications_describes_the_run():
+    from canary.measurement import name_number, numbers
+    for statement in ('Findings within this selected full-text review of 54 relevant publications support it.',
+                      'In children undergoing tonsillectomy, the recorded inspection of 51 relevant full publications found',
+                      'In children with acute gastroenteritis, this review of 54 full publications does not show'):
+        [count] = numbers(statement)
+        assert name_number(statement, count['start'], count['end']) == 'describes the run', statement
+    for statement in ('Collinson et al. pooled 82 publications.', 'This review of 54 children found it.',
+                      'A review of 12 trials found it.'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
