@@ -703,12 +703,15 @@ def _stated_parts(envelope: Record) -> Iterator[tuple[str, Record]]:
 
 
 def _places(text: str, value: str) -> list[re.Match]:
-    """Each place `text` writes the decimal `value` as a whole number."""
+    """Each place `text` writes the decimal `value` as a whole number. A dash between two numbers, as in 0.23–0.71,
+    joins a range and makes neither negative."""
     negative = value.startswith('-')
     signs = re.escape(MINUS)
     pattern = (f'[{signs}]' if negative else '') + re.escape(value.lstrip('-'))
-    return [m for m in re.finditer(rf'(?<![0-9.{signs}]){pattern}', text)
-            if not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
+    return [m for m in re.finditer(rf'(?<![0-9.]){pattern}', text)
+            if (negative or m.start() == 0 or text[m.start() - 1] not in MINUS or _ranged(text, m.start()))
+            and not (negative and _ranged(text, m.start()))
+            and not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
 
 
 NOT_STATED = 'The statement does not state this number; it stays with the study result.'
@@ -732,8 +735,10 @@ def written_places(text: str, value: str) -> list[tuple[int, int]]:
     signs = re.escape(MINUS)
     if unsigned.startswith('0.'):
         pattern = (f'[{signs}]' if negative else '') + re.escape(unsigned[1:])
-        found += [(m.start(), m.end()) for m in re.finditer(rf'(?<![0-9.,{signs}]){pattern}', text)
-                  if not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
+        found += [(m.start(), m.end()) for m in re.finditer(rf'(?<![0-9.,]){pattern}', text)
+                  if (negative or m.start() == 0 or text[m.start() - 1] not in MINUS or _ranged(text, m.start()))
+                  and not (negative and _ranged(text, m.start()))
+                  and not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
     try:
         exact = Fraction(value)
     except ValueError:

@@ -1499,3 +1499,13 @@ assert.match(envelopeIssue({kind:'value_unit_mismatch',where:'/scope/asserted/qu
 assert.match(envelopeIssue({kind:'value_shared_span',where:'/scope/asserted/quantities/0/value',decimal:'1',unit:'months',with:['/scope/asserted/quantities/1/value']}),
   /The claim’s words for 1 months are also the words of recorded quantity 2, so the value is not tied to them/);
 ''')
+
+
+def test_a_positive_bound_after_a_range_dash_is_written_and_a_negative_one_is_not():
+    for dash in ('-', '–', '−'):
+        text = f'RR 0.41; 98.6% CI 0.23{dash}0.71.'
+        assert envelopes.written_places(text, '0.71') == [(23, 27)], dash
+        assert envelopes.written_places(text, '-0.71') == [], dash
+    assert envelopes.written_places('a change of −0.71 units', '0.71') == []
+    assert envelopes.written_places('a change of −0.71 units', '-0.71') == [(12, 17)]
+    assert envelopes.written_places('from −1.09 to −0.27', '-0.27') == [(14, 19)]
