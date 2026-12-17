@@ -490,7 +490,9 @@ directly to an affected study result or evidence item, and the derived compariso
 state a combined synthesis's pooled result when an affected result is pooled in it. A claim
 about another study's own result is not affected because both sit in one synthesis.
 A run finalized before 0.34.2 keeps the answer it recorded under the earlier rule, which
-withheld every claim of such a synthesis.
+withheld every claim of such a synthesis. Runs finalized with premise audits from 0.34.3
+record `verification.projection_version: 7` and are checked under the current rule only;
+a version 6 run is checked under whichever rule gives its served claims.
 A finding that names no claim, such
 as a defect in the count of reviewed publications, is a run finding: it is
 reported with the run and withholds no claim. Unresolved affected claims and their dependent
