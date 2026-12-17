@@ -2,7 +2,7 @@
 
 ## v0.34.2 on 17th of December, 2026
 
-- Fix a study-table finding withholding every claim of a synthesis that uses the affected study result, though a claim about another trial's own result in that synthesis does not rely on it; the finding now reaches the claims it names, the claims linked directly to an affected study result or evidence item, and the claims that state a `combined` synthesis's pooled result when the affected result is pooled in it.
+- Fix a study-table finding withholding every claim of a synthesis that uses the affected study result, though a claim about another trial's own result in that synthesis does not rely on it; the finding now reaches the claims it names, the claims linked directly to an affected study result or evidence item, and the claims that state a `combined` synthesis's pooled result when the affected result is pooled in it. A run paused at the correction round limit before this release still continues its corrections from the claims it recorded as pending.
 
 ## v0.34.1 on 16th of December, 2026
 
