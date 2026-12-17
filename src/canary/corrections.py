@@ -13,6 +13,7 @@ VERSION = 1
 # Older payloads keep their recorded projection.
 PROJECTION = 5
 PREMISE_PROJECTION = 6
+SYNTHESIS_PROJECTION = 7
 
 
 def schema(minimum_responses=1, investigation=None):
@@ -675,7 +676,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     changed = stopped.get('changed_inputs') if failure and stopped and not stopped.get('inputs_restored') else None
     eligible_ids, dependencies, premise_checks, _ = claim_projection(
         payload, checks, flagged, audit=audit, blocked=bool(mechanical_issues or changed), premise_audits=premise_audits)
-    rule = PREMISE_PROJECTION if premise_audits else PROJECTION
+    rule = SYNTHESIS_PROJECTION if premise_audits else PROJECTION
     pending_premises = {check['claim_id']: check['reason']
                         for check in (premise_audits[-1].get('pending_checks', []) if premise_audits else [])}
     for claim in payload.get('claims', []):
@@ -816,13 +817,25 @@ def audit_basis(payload):
 
 
 def recorded_premise_projection(payload, basis):
+    """Replay the premise projection under the synthesis rule the served claims were finalized with.
+
+    Rule 6 payloads may have been finalized before 0.34.2, which withheld every claim of a synthesis a study-table
+    finding reached; they are replayed under that rule when it gives the served claims. Every other payload, and a
+    rule 6 payload neither rule matches, is replayed under the current rule.
+    """
     verification = payload['verification']
     stopped = verification.get('stopped') or {}
     blocked = bool(stopped.get('changed_inputs') and not stopped.get('inputs_restored'))
     audit = payload['independent_audit']
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
-    return claim_projection(basis, checks, set(targets(basis, audit)), audit=audit, blocked=blocked,
-                            premise_audits=verification.get('premise_audits', []))
+    served = {c['id'] for c in payload.get('claims', [])}
+    found = []
+    for every_synthesis in (False, True)[:2 if projection(payload) == PREMISE_PROJECTION else 1]:
+        found.append(claim_projection(basis, checks, set(targets(basis, audit, every_synthesis=every_synthesis)), audit=audit,
+                                      blocked=blocked, premise_audits=verification.get('premise_audits', [])))
+        if found[-1][0] == served:
+            return found[-1]
+    return found[0]
 
 
 def verify_final(payload):

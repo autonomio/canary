@@ -283,7 +283,8 @@ def schemas():
                 'withheld records. 3 also projects evidence premises into claim links and records claim graph diagnostics. '
                 '4 also excludes evidence used only by dropped links with missing passages. '
                 '5 deduplicates excluded premise links and identifies unknown IDs. '
-                '6 preserves claims independently audited without their excluded premises. An absent version means rule 1.'),
+                '6 preserves claims independently audited without their excluded premises. '
+                '7 withholds a synthesis claim for a study-table finding only through its pooled result. An absent version means rule 1.'),
             'claim_graph':obj({'empty_reason':dict(nullable(S),
                 description='Reason a graph with multiple supported claims has zero links.'),
                 'dropped_links':arr(obj({

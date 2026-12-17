@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.3 on 17th of December, 2026
+
+- Fix the premise-projection check refusing a run finalized before 0.34.2 whose study-table finding reached claims through a synthesis, which stopped its measurement, claim envelopes and Resolvent export; a run recorded under projection rule 6 is replayed under whichever synthesis rule gives its served claims, the current one or the one before 0.34.2, and runs finalized with premise audits now record rule 7, which is replayed under the current rule only.
+
 ## v0.34.2 on 17th of December, 2026
 
 - Fix a study-table finding withholding every claim of a synthesis that uses the affected study result, though a claim about another trial's own result in that synthesis does not rely on it; the finding now reaches the claims it names, the claims linked directly to an affected study result or evidence item, and the `derived_comparison` claims that state a `combined` synthesis's pooled result when the affected result is pooled in it. A run paused at the correction round limit before this release can still continue its corrections; the continuation starts from its recorded audit round and chooses its targets under the new rule.

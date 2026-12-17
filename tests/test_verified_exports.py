@@ -275,7 +275,7 @@ assert.doesNotMatch(html, /Admission held/);
 """)
 
 
-def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(tmp_path):
+def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(tmp_path, monkeypatch):
     from test_study_table import study
 
     initial, manifest = prepared(tmp_path)
@@ -358,6 +358,32 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
     assert all('Study table: material audit finding F1' in reason for reason in withheld.values())
     assert [row['id'] for row in final['study_results']] == ['R2']
     assert final['verification']['study_accounting_issues'] == ['Study table: material audit finding F1']
+
+    effects = corrections.study_accounting_effects
+    with monkeypatch.context() as earlier:
+        earlier.setattr(corrections, 'study_accounting_effects',
+                        lambda *args, **kwargs: effects(*args, **dict(kwargs, every_synthesis=True)))
+        earlier.setattr(corrections, 'SYNTHESIS_PROJECTION', corrections.PREMISE_PROJECTION)
+        recorded = corrections.finalize(payload, bound, [], premise_audits=[{'checks': []}])
+    assert recorded['claims'] == [] and len(recorded['withheld_claims']) == 6
+    corrections.verify_final(recorded)
+    corrections.verify_final(final)
+    assert recorded['verification']['projection_version'] == corrections.PREMISE_PROJECTION
+    current_run = corrections.finalize(payload, bound, [], premise_audits=[{'checks': []}])
+    assert current_run['verification']['projection_version'] == corrections.SYNTHESIS_PROJECTION
+    assert [claim['id'] for claim in current_run['claims']] == ['C2', 'C3', 'C5', 'C6']
+    corrections.verify_final(current_run)
+    later = deepcopy(recorded)
+    later['verification']['projection_version'] = corrections.SYNTHESIS_PROJECTION
+    with pytest.raises(ValueError, match='audited premise projection'):
+        corrections.verify_final(later)
+    basis = recorded['verification']['audit_basis']
+    assert corrections.recorded_premise_projection(recorded, basis)[0] == set()
+    current = {'C2', 'C3', 'C5', 'C6'}
+    for served in (current, {'C2'}, {'C2', 'C3', 'C5', 'C6', 'C4'}):
+        mixed = dict(recorded, claims=[{'id': identifier} for identifier in sorted(served)])
+        assert corrections.recorded_premise_projection(mixed, basis)[0] == current
+    assert corrections.recorded_premise_projection(later, basis)[0] == current
     run_dashboard(tmp_path, final, """
 assert.match(withheldClaimsHtml(graph), /Study table: material audit finding F1/);
 assert.doesNotMatch(withheldClaimsHtml(graph), /The other trial reports its own result/);
