@@ -556,13 +556,19 @@ or `not scored`; the dashboard shows "Scored by software" when software scored a
 software proposal: a setup proposed by software is listed in `proposed_setup` and counts once a person accepts it, and
 every other decision kind counts a software proposal only once a person accepts it.
 
-Some numbers are not rows: publication years, isotope labels, strain or product codes and table or figure labels are
-listed in `dropped` with the reason. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
+Some numbers are not rows: publication years, isotope labels, strain or product codes, table or figure labels and
+numbers that describe the run are listed in `dropped` with the reason. A strain code is a number joined to letters, as in
+B94, or written after a culture-collection code, as in DSM 17938 or MTCC 5856. A number describes the run when it counts
+the run's own publications, as in "this review of 54 full publications" or "the recorded inspection of 51 relevant full
+publications"; the sources cannot hold it. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
 or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references is cited by, when that reference's year is the year or within 1 of it, as online and print years often differ,
 as in "Shafaghi 2016 in Iranian patients" or "Freedman (2019)" with a 2018 reference: every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
 whose first author's surname comes before it, alone or before "et al.", carries `cites`: the surname as written and
-`years`, the reference's year when it is the year written, else every reference year within 1 of it. A year
+`years`, the reference's year when it is the year written, else every reference year within 1 of it. A year is also a publication year after "online" in a citation, as in "(online 2018)" or "Freedman online 2018"; in a
+two-author citation whose first author is cited, as in "Carter and Fedorowicz (2012)" or "Carter–Fedorowicz's (2012)";
+and in brackets whose citation text continues after a comma or semicolon, as in "Collinson et al. (2020,
+CD003048.pub4)". A year
 after a month name, as in "May 2016", is a date. A dropped number is neither a row nor covered by Values, so it leaves
 both sides of `anchors_cover_values`; the dashboard lists each with its reason, its words and its Values verdict. The result's `anchored_by_origin` counts the anchors that come from a study result
 field, `result_field`, from a quantity or time point the claim records it asserts, `claim_field`, and from the text reader,
@@ -572,11 +578,12 @@ The `result` counts an envelope error for an anchored row whose value or role is
 whose number is invented, and a Values error for a row Values passes whose value is wrong or invented. A disagreeing row
 counts once and an agreeing row counts as many agreeing rows as were drawn per row, `agreeing_weight`. Counts and rates
 are exact fractions, with a percentage of all numbers. The outcome is `pass` when every check holds: envelope errors are
-at most Values errors plus 1% of all numbers, no number is invented, no scope is strengthened, and the envelopes anchor
+at most Values errors plus 1% of all numbers, no number an envelope carries is invented, no scope is strengthened, and the envelopes anchor
 at least as many numbers as Values covers with a pass or a fail. It is `fail` when any check fails, `incomplete` while a
 sampled row is unscored, and `edition_changed` once the run has a newer edition than the one scored, which needs a new
 setup; a later edition counts even when it has no stored envelopes yet. `confirmed_envelope_errors` lists the rows to
-fix. Each row's `score_entry` names the decision that scores it, which a new score replaces. The response's `last_entry` is the review
+fix. `invented` lists the anchored rows scored invented; `unanchored_invented` lists the rows scored invented that no
+envelope carries, which the Values check, not the envelopes, answers for. Each row's `score_entry` names the decision that scores it, which a new score replaces. The response's `last_entry` is the review
 history's last entry, which a new score sends as `expected_last_entry`. Measurement decisions that
 cannot be read are listed in `unreadable_decisions`. Decisions on one subject that stand side by side are listed in
 `standing_conflicts`, and the latest of them counts. Passage lines that are not UTF-8, or not a passage with an ID
