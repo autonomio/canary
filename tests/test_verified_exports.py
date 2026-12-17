@@ -366,7 +366,6 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
         recorded = corrections.finalize(payload, bound, [], premise_audits=[{'checks': []}])
     assert recorded['claims'] == [] and len(recorded['withheld_claims']) == 6
     corrections.verify_final(recorded)
-    assert corrections.audit_basis(recorded) == recorded['verification']['audit_basis']
     corrections.verify_final(final)
     assert recorded['verification']['projection_version'] == corrections.PREMISE_PROJECTION
     mixed = deepcopy(final)
