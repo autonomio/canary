@@ -1158,24 +1158,30 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
         issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
         from_single = False
+        mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
-        elif synthesis is not None:
+        elif synthesis is not None and (isinstance(synthesis.get('statistics'), dict) or not mine):
             stale = [i for i in _rows(graph.get('binding_issues')) if i.get('kind') == 'synthesis_uses_corrected_value'
                      and i.get('synthesis_id') == synthesis.get('id')]
             assertion['value'], pooled = synthesis_value(claimed.get('value_type'), claimed, synthesis, issues, stale)
             if pooled is not None:
                 assertion['uncertainty'] = pooled
-        elif len(own) == 1:
+        elif len(mine) == 1:
             from_single = True
-            kind = _value_type(claimed, own[0])
-            assertion['value'] = result_value(kind, claimed, own[0], values, issues)
-            spread = uncertainty((own[0].get('outcome_result') or {}).get('precision'), values, issues) \
-                if isinstance(own[0].get('outcome_result'), dict) else None
+            kind = _value_type(claimed, mine[0])
+            assertion['value'] = result_value(kind, claimed, mine[0], values, issues)
+            spread = uncertainty((mine[0].get('outcome_result') or {}).get('precision'), values, issues) \
+                if isinstance(mine[0].get('outcome_result'), dict) else None
             if spread is not None:
                 assertion['uncertainty'] = spread
-        elif own:
-            issues.append({'kind': 'several_results_without_synthesis', 'study_result_ids': [r['id'] for r in own]})
+        elif mine and synthesis is not None:
+            issues.append({'kind': 'several_results_synthesis_without_statistics', 'synthesis_id': synthesis.get('id'),
+                           'study_result_ids': [r['id'] for r in mine]})
+            assertion['value'] = unstated('unknown', 'The claim rests on several study results and a synthesis of them '
+                                                     'that records no statistics.')
+        elif mine:
+            issues.append({'kind': 'several_results_without_synthesis', 'study_result_ids': [r['id'] for r in mine]})
             assertion['value'] = unstated('unknown', 'The claim rests on several study results and no synthesis of them.')
         else:
             assertion['value'] = recorded_only(claimed.get('value_type'), claimed, issues) \
@@ -1183,7 +1189,6 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 unstated('not_applicable', 'The claim rests on no study result.')
         text = claim.get('text') if isinstance(claim.get('text'), str) else ''
         stated_only(text, assertion, issues)
-        mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         single = mine[0] if len(mine) == 1 else None
         read = []
         if single is not None:

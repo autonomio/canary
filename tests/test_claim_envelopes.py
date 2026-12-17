@@ -179,9 +179,27 @@ def test_a_synthesis_gives_the_value_type_the_claim_records():
     assert found['value'] == {'type': 'qualitative', 'text': 'Favours synbiotic.'}
     found, _ = value('quantitative')
     assert found['value']['number']['decimal'] == '1.18'
-    rows, _ = built(dict(synthesis_graph(), claims=[claim(assertion=dict(ASSERTION, value_type='interval'))]))
+    rows, _ = built(dict(synthesis_graph(), claims=[claim(assertion=dict(ASSERTION, value_type='interval'), study_result_ids=[])]))
     assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown'
     assert {'kind': 'value_type_not_in_result', 'value_type': 'interval', 'synthesis_id': 'Y1'} in rows[0]['issues']
+
+
+def test_a_synthesis_without_statistics_never_replaces_the_claims_own_result():
+    text = 'Eradication was 1.22 times as likely with the synbiotic.'
+    plain, _ = built({'claims': [claim(text=text)]})
+    for method in ('narrative', 'swim', 'imported'):
+        rows, _ = built(dict(synthesis_graph(statistics=None, method={'kind': method}), claims=[claim(text=text)]))
+        assert rows[0]['envelope']['assertion']['value'] == plain[0]['envelope']['assertion']['value'], method
+        assert rows[0]['envelope']['assertion']['value']['number']['span']['text'] == '1.22'
+        assert not any(i['kind'] == 'value_type_not_in_result' for i in rows[0]['issues'])
+    pooled, _ = built(dict(synthesis_graph(**statistics('reproduced')), claims=[claim(text=POOLED)]))
+    assert pooled[0]['envelope']['assertion']['value']['number']['decimal'] == '1.18'
+    both = dict(synthesis_graph(statistics=None, method={'kind': 'narrative'}), claims=[claim(text=text, study_result_ids=['R1', 'R2'])],
+                study_results=[result(), dict(result(), id='R2')])
+    rows, _ = built(both)
+    assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown'
+    assert {'kind': 'several_results_synthesis_without_statistics', 'synthesis_id': 'Y1',
+            'study_result_ids': ['R1', 'R2']} in rows[0]['issues']
 
 
 def test_a_pooled_value_is_not_sent_once_a_result_it_used_is_corrected():
@@ -233,9 +251,10 @@ def test_a_synthesis_sends_its_primary_pooled_estimate_only_when_canary_reproduc
 
 def test_a_synthesis_in_words_gives_a_qualitative_or_directional_value_and_no_number():
     words = synthesis_graph(statistics=None, explanation={'direction': 'Favours the synbiotic.'}, method={'kind': 'narrative'})
+    words['claims'] = [claim(text=POOLED, study_result_ids=[])]
     assert built(words)[0][0]['envelope']['assertion']['value'] == {'type': 'qualitative', 'text': 'Favours the synbiotic.'}
     directional = dict(ASSERTION, value_type='directional', direction='increase')
-    rows, _ = built(dict(words, claims=[claim(text='Eradication increased.', assertion=directional)]))
+    rows, _ = built(dict(words, claims=[claim(text='Eradication increased.', assertion=directional, study_result_ids=[])]))
     assert rows[0]['envelope']['assertion'] == {'relation': 'comparative', 'value': {'type': 'directional', 'direction': 'increase'}}
 
 
