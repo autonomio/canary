@@ -418,7 +418,8 @@ same forms the assertion keeps a number for, so a number kept is a number anchor
 from words of the other sign. A dose, duration or age of the asserted scope placed this way
 loses the span when the words after it, or after the second number of a range it opens, name another unit: a time
 unit, a mass or volume such as mg or mL (or milligrams), IU, CFU, dose or %. A recorded rate such as mg/kg accepts its
-first unit. The quantity then lists `value_unit_mismatch` with the number and the word written after it as `text`, so a
+first unit. The quantity then lists `value_unit_mismatch` with the words read, range and unit included, as `text`, such
+as "1–6 years" or "1 to 6 years", so a
 dose recorded as "a single dose" is never tied to the 1 of "1 hour", while "3 consecutive days" keeps its span. When
 two asserted quantities still hold the same span, only the one whose unit the words name keeps it; when neither or
 both do, both keep no span and each lists `value_shared_span` with the paths of the others under `with`. An assertion
