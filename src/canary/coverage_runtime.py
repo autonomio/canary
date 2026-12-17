@@ -1348,6 +1348,7 @@ def scientific_session(workspace, role, model, effort, prompt, shape, *, executa
 
 
 UNCITED_SUMMARY = "had an executive summary paragraph without claim IDs"
+UNBOUND_EVIDENCE = "contained evidence without passage IDs"
 
 
 def _read_research_output(path, validator, *, unbound_evidence=False):
@@ -1372,7 +1373,7 @@ def _read_research_output(path, validator, *, unbound_evidence=False):
         summary_problem = UNCITED_SUMMARY
     unbound = [row["id"] for row in output.get("evidence", []) if not row["passage_ids"]]
     if unbound and not unbound_evidence:
-        return None, "contained evidence without passage IDs " + ", ".join(unbound)
+        return None, UNBOUND_EVIDENCE + " " + ", ".join(unbound)
     # Summary binding defects are scoped to their paragraphs. Keep the saved records
     # available for omission checks even when the summary fails completion validation.
     return output, summary_problem
@@ -1460,14 +1461,16 @@ def _complete_research(result_path, output_path, shape, *, unbound_evidence=Fals
 def can_resume_research_output(workspace, failure):
     """Recognize pre-audit failures with recoverable research from earlier versions."""
     if not (isinstance(failure, str) and failure.startswith("RuntimeError: Research output failed validation. ")
-            and UNCITED_SUMMARY in failure):
+            and (UNCITED_SUMMARY in failure or UNBOUND_EVIDENCE in failure)):
         return False
+    recoverable = {UNCITED_SUMMARY, None} if UNBOUND_EVIDENCE in failure else {UNCITED_SUMMARY}
     validator = Draft202012Validator(protocol.saved_schema(protocol.run_investigation_schema(workspace)))
     try:
         receipt = read(workspace / "research-receipt.json")
         return (isinstance(receipt, dict) and receipt.get("exit_code") == 0 and bool(receipt.get("ended_at"))
-                and any(_read_research_output(workspace / name, validator)[1] == UNCITED_SUMMARY
-                        for name in ("investigation.json", "research-response.json")))
+                and any(output is not None and problem in recoverable
+                        for output, problem in (_read_research_output(workspace / name, validator, unbound_evidence=True)
+                                                for name in ("investigation.json", "research-response.json"))))
     except (OSError, ValueError):
         return False
 

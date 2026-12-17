@@ -3091,3 +3091,29 @@ assert.ok(html.includes('Evidence without passage IDs E2 goes to correction or i
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+@pytest.mark.parametrize('response_text, resumable', [('unbound', True), ('{', True), ('broken', False)])
+def test_run_failed_on_evidence_without_passages_can_resume_from_its_preserved_research(tmp_path, response_text, resumable):
+    from copy import deepcopy
+    from test_corrections import prepared
+
+    payload, _ = prepared(tmp_path, rounds=0)
+    draft = engine.read(tmp_path / 'investigation.json')
+    draft['evidence'].append({'id': 'E2', 'passage_ids': [], 'relation': 'supports', 'premise_claim_ids': ['C1'],
+                              'interpretation': 'Inference from the first claim without a cited passage.'})
+    draft['claims'].append(dict(deepcopy(draft['claims'][0]), id='C2', text='A synthetic inference.', evidence_ids=['E2']))
+    saved = draft if resumable else dict(draft, claims='broken')
+    engine.write(tmp_path / 'investigation.json', saved)
+    (tmp_path / 'research-response.json').write_text(json.dumps(draft) if response_text == 'unbound' else response_text)
+    engine.write(tmp_path / 'research-receipt.json', {'exit_code': 0, 'ended_at': engine.now()})
+    failure = ('RuntimeError: Research output failed validation. investigation.json contained evidence without '
+               'passage IDs E2. research-response.json contained evidence without passage IDs E2. '
+               'Available outputs were preserved.')
+    assert engine.can_resume_research_output(tmp_path, failure) is resumable
+    assert not engine.can_resume_research_output(tmp_path, failure.replace('contained evidence', 'lacked evidence'))
+    kept, note = engine._complete_research(tmp_path / 'investigation.json', tmp_path / 'research-response.json',
+                                                     engine.protocol.run_investigation_schema(tmp_path))
+    assert (kept == draft) is resumable
+    if resumable:
+        assert note.endswith('Evidence without passage IDs E2 goes to correction or is withheld with the claims that rely on it.')
