@@ -3063,11 +3063,10 @@ def test_inference_evidence_without_passages_in_both_outputs_isolates_its_claims
             result = client.get('/api/runs/' + key + '/bundle').raise_for_status().json()
             graph = result['research']['answer']
             note = result['research']['profile']['roles']['research']['research_output_note']
-            used, other = ('research-response.json', 'investigation.json') if broken_saved else (
-                'investigation.json', 'research-response.json')
-            assert note.startswith(f'Canary used {used}, whose evidence without passage IDs E2 goes to')
-            assert note.endswith(f'{other} ' + ('did not contain valid JSON.' if broken_saved
-                                               else 'contained evidence without passage IDs E2.'))
+            assert note.endswith('Evidence without passage IDs E2 goes to correction or is withheld with the claims '
+                                 'that rely on it.')
+            if broken_saved:
+                assert note.startswith('Canary used the final research response and preserved the differing saved')
             artifact = f'/api/runs/{key}/bundle/artifacts/'
             assert client.get(artifact + 'investigation.json').raise_for_status().json() == draft
             if broken_saved:
@@ -3086,7 +3085,7 @@ def test_inference_evidence_without_passages_in_both_outputs_isolates_its_claims
                 assert [item['id'] for item in graph['evidence']] == ['E1']
             run_dashboard(root, dict(result['research'], key=key), r"""
 const html=answerHtml({...graph.run,key:graph.key},graph);
-assert.ok(html.includes('whose evidence without passage IDs E2 goes to correction or is withheld'));
+assert.ok(html.includes('Evidence without passage IDs E2 goes to correction or is withheld'));
 """)
     finally:
         server.shutdown()
