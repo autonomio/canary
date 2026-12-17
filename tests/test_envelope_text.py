@@ -1381,6 +1381,13 @@ def test_a_p_value_the_result_does_not_hold_is_sent_only_when_a_passage_it_cites
         assert issues == [{'kind': 'test_not_in_result', 'comparison': '>', 'decimal': '0.05'}], passages
 
 
+def test_a_value_written_with_trailing_decimal_zeros_is_read_and_sent_as_recorded():
+    statement = 'Blood loss was 944.34 mL with two doses and 995.20 mL with one.'
+    found = envelope_text._stated(statement, '995.2')
+    assert found == {'decimal': '995.2', 'span': {'start': 44, 'end': 50, 'text': '995.20'}}
+    assert envelope_text._stated(statement, '995.21') is None and envelope_text._stated('loss of 9952.0 mL', '995.2') is None
+
+
 def shares(*counts):
     return [{'group_id': g, 'value': bound(f'{e / n:.10f}'), 'events': bound(str(e)),
              'standard_deviation': None, 'denominator': bound(str(n))} for g, e, n in counts]

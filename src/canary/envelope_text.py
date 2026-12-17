@@ -135,11 +135,12 @@ def _number(statement: str, start: int, end: int) -> Record:
 
 def places(statement: str, value: str, after: str = '') -> list[re.Match]:
     """Each place the statement writes `value` as a whole number, followed by `after`, with or without thousands
-    separators."""
+    separators and with or without zeros after its last decimal digit, as 995.20 writes 995.2."""
     whole, dot, fraction = value.partition('.')
-    forms = [re.escape(value)]
+    zeros = '0*' if dot else ''
+    forms = [re.escape(value) + zeros]
     if whole.isdigit() and len(whole) > 3:
-        forms.append(re.escape(f'{int(whole):,}' + dot + fraction))
+        forms.append(re.escape(f'{int(whole):,}' + dot + fraction) + zeros)
     return list(re.finditer(rf'(?<![0-9.,{DASH}^])({"|".join(forms)}){after}(?![0-9]|[.,][0-9])', statement))
 
 
@@ -149,7 +150,8 @@ def _stated(statement: str, value: str | None, after: str = '') -> Record | None
     written once, without when written more than once, or None when not written."""
     held = _held(statement, after)
     if value is not None and value.startswith('-') and decimal(value[1:]) is not None:
-        signed = [m for m in re.finditer(rf'(?<![0-9.,])(?<![0-9]\s)([-\u2212]{re.escape(value[1:])}){after}(?![0-9]|[.,][0-9])',
+        zeros = '0*' if '.' in value else ''
+        signed = [m for m in re.finditer(rf'(?<![0-9.,])(?<![0-9]\s)([-\u2212]{re.escape(value[1:])}{zeros}){after}(?![0-9]|[.,][0-9])',
                                          statement) if not any(start <= m.start(1) and m.end(1) <= end for start, end in held)]
         if len(signed) == 1:
             start, end = signed[0].start(1), signed[0].end(1)
@@ -164,7 +166,7 @@ def _stated(statement: str, value: str | None, after: str = '') -> Record | None
     if not found:
         return None
     if len(found) == 1:
-        return _number(statement, found[0].start(1), found[0].end(1))
+        return dict(_number(statement, found[0].start(1), found[0].end(1)), decimal=decimal(value))
     return {'decimal': decimal(value)}
 
 
