@@ -2,7 +2,7 @@
 
 ## v0.34.4 on 17th of December, 2026
 
-- Fix a research run failing outright when both research outputs carry evidence without passage IDs; Canary now uses the saved investigation, or the final response when only it is otherwise valid, and the mechanical audit isolates each such record: the claims that rely on it go to correction while a round remains and are withheld with it at the round limit, while the other claims are served. The research output note names the records.
+- Fix a research run failing outright when both research outputs carry evidence without passage IDs; Canary now chooses between them by its usual rules as if that evidence were valid, and the mechanical audit isolates each such record: the claims that rely on it go to correction while a round remains and are withheld with it at the round limit, while the other claims are served. The research output note names the records.
 
 ## v0.34.3 on 17th of December, 2026
 
