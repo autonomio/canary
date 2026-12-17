@@ -386,7 +386,7 @@ def test_each_value_is_tied_to_the_one_place_the_claim_writes_it():
 
 
 def test_a_value_the_claim_does_not_write_or_writes_twice_keeps_no_span_and_is_listed():
-    row = anchored('Eradication rose from 1.0 to 1.0 with the synbiotic, a risk ratio of 1.220.')
+    row = anchored('Eradication rose from 1.0 to 1.0 with the synbiotic, a risk ratio of 1.23.')
     assertion = row['envelope']['assertion']
     assert assertion['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
     assert 'span' not in assertion['uncertainty']['low']
@@ -1529,3 +1529,16 @@ def test_an_imported_synthesis_without_statistics_gives_the_published_estimate_o
         rows, _ = built(graph)
         assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown', method
         assert any(i['kind'] == 'several_results_synthesis_without_statistics' for i in rows[0]['issues'])
+
+
+def test_a_value_written_with_trailing_decimal_zeros_anchors_and_keeps_the_recorded_text():
+    row = anchored('Eradication was 1.220 times as likely with the synbiotic (95% CI 1.00 to 1.490).')
+    assertion = row['envelope']['assertion']
+    assert assertion['value']['number'] == {'decimal': '1.22', 'span': {'start': 16, 'end': 21, 'text': '1.220'}}, \
+        '1.220 states the same value as the recorded 1.22, so it anchors; the value sent stays the recorded text'
+    assert [assertion['uncertainty'][end]['span']['text'] for end in ('low', 'high')] == ['1.00', '1.490']
+    assert [assertion['uncertainty'][end]['decimal'] for end in ('low', 'high')] == ['1.0', '1.49']
+    for text, value in (('995.20 mL', '995.2'), ('a 0.50 change', '0.5'), ('P = .050', '0.05')):
+        assert envelopes.written_places(text, value), text
+    for text, value in (('1.225 times', '1.22'), ('12.20 times', '1.22'), ('1.2 times', '1.22'), ('10 times', '1.0')):
+        assert envelopes.written_places(text, value) == [], text

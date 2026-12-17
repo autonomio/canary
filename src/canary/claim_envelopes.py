@@ -712,11 +712,12 @@ def _stated_parts(envelope: Record) -> Iterator[tuple[str, Record]]:
 
 
 def _places(text: str, value: str) -> list[re.Match]:
-    """Each place `text` writes the decimal `value` as a whole number. A dash between two numbers, as in 0.23–0.71,
-    joins a range and makes neither negative."""
+    """Each place `text` writes the decimal `value` as a whole number, with or without zeros after its last decimal
+    digit, as 995.20 writes 995.2. A dash between two numbers, as in 0.23–0.71, joins a range and makes neither
+    negative."""
     negative = value.startswith('-')
     signs = re.escape(MINUS)
-    pattern = (f'[{signs}]' if negative else '') + re.escape(value.lstrip('-'))
+    pattern = (f'[{signs}]' if negative else '') + re.escape(value.lstrip('-')) + ('0*' if '.' in value else '')
     return [m for m in re.finditer(rf'(?<![0-9.]){pattern}', text)
             if (negative or m.start() == 0 or text[m.start() - 1] not in MINUS or _ranged(text, m.start()))
             and not (negative and _ranged(text, m.start()))
@@ -743,7 +744,7 @@ def written_places(text: str, value: str) -> list[tuple[int, int]]:
     unsigned = value.lstrip('-')
     signs = re.escape(MINUS)
     if unsigned.startswith('0.'):
-        pattern = (f'[{signs}]' if negative else '') + re.escape(unsigned[1:])
+        pattern = (f'[{signs}]' if negative else '') + re.escape(unsigned[1:]) + '0*'
         found += [(m.start(), m.end()) for m in re.finditer(rf'(?<![0-9.,]){pattern}', text)
                   if (negative or m.start() == 0 or text[m.start() - 1] not in MINUS or _ranged(text, m.start()))
                   and not (negative and _ranged(text, m.start()))
@@ -824,11 +825,18 @@ def _ranged(statement: str, start: int) -> bool:
 
 def _same(written: str, decimal: str) -> bool:
     """Whether a span's text states the decimal: the same sign and digits, a bare decimal point standing for the
-    zero before it, or a power of ten whose signed value is exactly the decimal's."""
+    zero before it and zeros after the last decimal digit left out, or a power of ten whose signed value is exactly the
+    decimal's."""
     powered = power_value(written)
     if powered is not None:
         return powered == Fraction(decimal)
-    return _signed(written).startswith('-') == _signed(decimal).startswith('-') and digits_of(written) == digits_of(decimal)
+    return _signed(written).startswith('-') == _signed(decimal).startswith('-') and _kept(written) == _kept(decimal)
+
+
+def _kept(text: str) -> str:
+    """A plain number's digits without the zeros after its last decimal digit, so 995.20 and 995.2 agree."""
+    stripped = text.strip()
+    return digits_of(re.sub(r'(\.[0-9]*?)0+$', r'\1', stripped) if '.' in stripped else stripped)
 
 
 def check_span(statement: str, found: Record) -> bool:
