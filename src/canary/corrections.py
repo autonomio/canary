@@ -74,8 +74,8 @@ def study_accounting_scopes(payload, audit):
 def study_accounting_effects(payload, audit, *, every_synthesis=False):
     """Trace affected study records to evidence, study results and the claims that rely on them.
 
-    A combined synthesis passes its results to the derived comparisons stating its pooled result; before 0.34.2 it passed them to every claim
-    it lists, which every_synthesis reproduces for checkpoints recorded then.
+    A combined synthesis passes its results to the derived comparisons stating its pooled result. Before 0.34.2 a
+    synthesis passed them to every claim it lists, which every_synthesis reproduces for checkpoints recorded then.
     """
     from .study_table import result_passage_ids
 
