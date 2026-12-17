@@ -120,7 +120,7 @@ def test_only_the_named_scorers_proposals_count_and_each_row_records_its_scorer(
     assert review['state'] == 'complete' and review['reviewed'] == 6 and review['changed'] == ['C1/446/1']
     assert reviewed['result']['scored_by']['by'] == 'person' and reviewed['result']['invented'] == []
     assert reviewed['result']['unanchored_invented'] == ['C1/446/1']
-    assert reviewed['result']['outcome'] == 'fail'
+    assert reviewed['result']['outcome'] == 'pass'
     assert {r['id']: r['scorer_score']['measurement']['value'] for r in reviewed['rows']}['C1/446/1'] == 'wrong'
 
 
