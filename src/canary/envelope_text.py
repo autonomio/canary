@@ -704,9 +704,15 @@ def test(statement: str, result: Record | None, issues: list[Record]) -> Record 
 
 DOSE_UNITS = r'mg|g|µg|μg|mcg|CFU|IU'
 TIME_UNITS = {'day': 'days', 'week': 'weeks', 'month': 'months'}
+AGE_UNIT = r'day|week|month|year'
+AGED = '|'.join(('children', 'infants', 'toddlers', 'neonates', 'newborns', 'adolescents', 'adults', 'boys', 'girls',
+                 'patients', 'participants', 'people', 'persons', 'outpatients', 'inpatients'))
 READERS = [
     ('age', re.compile(rf'aged\s+({NUMBER})\s*[{DASH}]\s*({NUMBER})\s+years'), 'range', 'years'),
     ('age', re.compile(rf'mean age\s+({NUMBER})\s+years'), 'mean', 'years'),
+    ('age', re.compile(rf'\b(?:aged|{AGED})\s+(?:(?:from|between)\s+)?({NUMBER})(?:[\s-]*({AGE_UNIT})s?)?\s*(?:[{DASH}]|to|and)\s*'
+                       rf'({NUMBER})[\s-]*({AGE_UNIT})s?\b(?!\s+(?:after|before|later|post|following|from|since|into|of)\b)',
+                       re.IGNORECASE), 'limits', None),
     ('dose', re.compile(rf'(?<![0-9.,])({NUMBER})\s*(?:[x×·]\s*10\s*(?:\^\s*([+\-−]?\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))'
                         rf'|[eE]([+\-]?\d+))\s*(CFU)\b'), 'notation', None),
     ('dose', re.compile(rf'(?<![0-9.,^eE{DASH}])({NUMBER})\s*({DOSE_UNITS})\b'), 'value', None),
@@ -717,12 +723,30 @@ READERS = [
 
 
 def quantities(text: str, *, spans: bool) -> list[Record]:
-    """Each dose, duration and age the text writes, in order, with spans when `spans`."""
-    found = []
+    """Each dose, duration and age the text writes, in order, with spans when `spans`. A range of ages after "aged" or a
+    word for people, as in "children 3 months–5 years", is an age unless a word such as "after" or "of" makes it a time,
+    as in "children 4–6 weeks after treatment"; when its ends have different units it is two ages,
+    one from the lower limit and one up to the upper, since units are never converted. A number one reader took is
+    never read again by another."""
+    found, taken = [], []
     for kind, pattern, form, unit in READERS:
         for match in pattern.finditer(text):
             number = (lambda i: _number(text, match.start(i), match.end(i))) if spans else \
                 (lambda i: {'decimal': decimal(match.group(i))})
+            places = [match.span(i) for i in range(1, (pattern.groups or 0) + 1)
+                      if match.group(i) is not None and re.fullmatch(NUMBER, match.group(i))]
+            if any(a < d and c < b for a, b in places for c, d in taken):
+                continue
+            if form == 'limits':
+                lower = TIME_WORDS[(match.group(2) or match.group(4)).lower() + 's']
+                upper = TIME_WORDS[match.group(4).lower() + 's']
+                rows = [{'kind': kind, 'low': number(1), 'high': number(3), 'unit': upper}] if lower == upper else \
+                    [{'kind': kind, 'low': number(1), 'unit': lower}, {'kind': kind, 'high': number(3), 'unit': upper}]
+                if any(isinstance(row.get(k), dict) and row[k].get('decimal') is None for row in rows for k in ('low', 'high')):
+                    continue
+                taken.extend(places)
+                found.extend(rows)
+                continue
             if form == 'range':
                 row = {'kind': kind, 'low': number(1), 'high': number(2),
                        'unit': unit or TIME_UNITS[match.group(3).lower()]}
@@ -749,12 +773,13 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
                 continue
             if any(_overlaps(row, other) for other in found):
                 continue
+            taken.extend(places)
             found.append(row)
     return sorted(found, key=_start)
 
 
 def _start(row: Record) -> int:
-    first = row.get('value') or row.get('low') or {}
+    first = row.get('value') or row.get('low') or row.get('high') or {}
     return (first.get('span') or {}).get('start', 0)
 
 

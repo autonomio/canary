@@ -1331,3 +1331,18 @@ def test_a_group_proportion_is_never_tied_to_the_digits_of_a_confidence_level():
     row = compared(statement, rows=groups(('G1', '95', '35'), ('G2', '58.8', '34')))
     assert row['envelope']['assertion']['value'] == {'type': 'quantitative',
                                                      'number': {'decimal': '1.31', 'span': stated(statement, '1.31')}}
+
+
+def test_a_range_of_ages_after_a_word_for_people_is_an_age_and_mixed_units_give_two_limits():
+    statement = 'Children 3 months–5 years with acute gastroenteritis'
+    assert envelope_text.quantities(statement, spans=True) == [
+        {'kind': 'age', 'low': {'decimal': '3', 'span': {'start': 9, 'end': 10, 'text': '3'}}, 'unit': 'months'},
+        {'kind': 'age', 'high': {'decimal': '5', 'span': {'start': 18, 'end': 19, 'text': '5'}}, 'unit': 'years'}]
+    assert envelope_text.quantities('infants 6 to 24 months', spans=False) == [
+        {'kind': 'age', 'low': {'decimal': '6'}, 'high': {'decimal': '24'}, 'unit': 'months'}]
+    assert envelope_text.quantities('Children 0.5–5 years old', spans=False) == [
+        {'kind': 'age', 'low': {'decimal': '0.5'}, 'high': {'decimal': '5'}, 'unit': 'years'}]
+    assert envelope_text.quantities('children aged 1–6 years', spans=False) == [
+        {'kind': 'age', 'low': {'decimal': '1'}, 'high': {'decimal': '6'}, 'unit': 'years'}]
+    for statement in ('20/34 children 4–6 weeks after treatment', 'treatment for 2–4 weeks', 'patients 3 months of follow-up'):
+        assert all(row['kind'] == 'duration' for row in envelope_text.quantities(statement, spans=False)), statement
