@@ -241,16 +241,22 @@ def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, in
 
 def cited_reference(before: str, written: str, works: frozenset[tuple[str, int]]) -> Record | None:
     """The run's reference a year is cited by: the first author's surname written directly before the year, or before
-    "et al.", and that reference's year, the same as the year or within 1 of it; None when no reference is. When the
-    year itself is not a reference's, every year within 1 that is one is listed under `years`."""
-    name = NAME_BEFORE.search(COAUTHOR_BEFORE.sub('', ETAL_BEFORE.sub('', before)))
-    if name is None or name.group(1).casefold() in MONTHS:
-        return None
-    folded = _folded(name.group(1))
-    if (folded, int(written)) in works:
-        return {'surname': name.group(1), 'years': [int(written)]}
-    years = [year for year in (int(written) - 1, int(written) + 1) if (folded, year) in works]
-    return {'surname': name.group(1), 'years': years} if years else None
+    "et al.", or before a second author joined by "and", "&" or an en dash, and that reference's year, the same as the
+    year or within 1 of it; None when no reference is. The name directly before the year is tried first, so "trial and
+    Yang (2021)" cites Yang. When the year itself is not a reference's, every year within 1 that is one is listed under
+    `years`."""
+    plain = ETAL_BEFORE.sub('', before)
+    for text in dict.fromkeys((plain, COAUTHOR_BEFORE.sub('', plain))):
+        name = NAME_BEFORE.search(text)
+        if name is None or name.group(1).casefold() in MONTHS:
+            continue
+        folded = _folded(name.group(1))
+        if (folded, int(written)) in works:
+            return {'surname': name.group(1), 'years': [int(written)]}
+        years = [year for year in (int(written) - 1, int(written) + 1) if (folded, year) in works]
+        if years:
+            return {'surname': name.group(1), 'years': years}
+    return None
 
 
 MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',

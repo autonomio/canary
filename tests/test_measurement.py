@@ -653,6 +653,11 @@ def test_citation_years_after_online_in_two_author_citations_or_with_text_in_the
                       'Carter and Fedorowicz (2014) found it.', 'Brahm\u2019s appraisal of Freedman (2006) found it.',
                       'Checa-Ros (2012) found it.'):
         assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement
+    listed = frozenset({('yang', 2021), ('marchetti', 2016), ('mostafavi', 2012), ('salanitro', 2022)})
+    for statement in ('the inspected Marchetti (2016) trial and Yang (2021) ECG cohort', 'children and Marchetti\u2019s (2016) Italian',
+                      'Mohammadi (2012) and Mostafavi (2012) reports', 'estimates and Salanitro\u2019s (2022) meta-analysis'):
+        last = numbers(statement)[-1]
+        assert name_number(statement, last['start'], last['end'], listed) == 'publication year', statement
 
 
 def test_a_number_after_a_culture_collection_code_is_a_strain_name():
