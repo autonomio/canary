@@ -649,7 +649,7 @@ def test_citation_years_after_online_in_two_author_citations_or_with_text_in_the
         found = [n for n in numbers(statement) if n['text'] in years]
         assert [n['text'] for n in found] == years
         assert {name_number(statement, n['start'], n['end'], works) for n in found} == {'publication year'}, statement
-    for statement in ('Placebo 2000) and Smith 2019 found it.', 'out of (online 2018 patients', 'The trial (2019 cohort',
+    for statement in ('Placebo 2000) and Smith 2019 found it.', 'out of (online 2018 patients', 'Freedman online 2018 children were enrolled', 'The trial (2019 cohort',
                       'Carter and Fedorowicz (2014) found it.', 'Brahm\u2019s appraisal of Freedman (2006) found it.',
                       'Checa-Ros (2012) found it.'):
         assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement

@@ -287,7 +287,7 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
         return 'describes the run'
     if COLLECTION.search(before) or (NAMED_STRAIN.search(before) and len(written) >= 3 and not UNIT_AFTER.match(after)):
         return 'strain or product code'
-    if re.fullmatch(r'(19|20)[0-9]{2}', written) and ONLINE.search(before) \
+    if re.fullmatch(r'(19|20)[0-9]{2}', written) and ONLINE.search(before) and not UNIT_AFTER.match(after) \
             and (not re.search(r'[(\[]\s*online\s+$', before) or CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)):
         return 'publication year'
     for reason, preceding, shape, following in NAMES:
