@@ -1,0 +1,105 @@
+"""Replay every contribution the suite builds through Resolvent's validator at the revision Canary pins.
+
+Set CANARY_RESOLVENT_CHECKOUT to a Resolvent checkout at `sealed_envelopes.RESOLVENT_REVISION`. Every contribution
+the exporter or the edition builder returns during the run is recorded with the test that built it, and at the end of
+the session each distinct one goes through `scripts/check_resolvent_contribution.py`; a refusal fails the run. A test
+marked `resolvent_refuses` builds invalid contributions on purpose and is left out. Without a checkout the replay is
+skipped, unless CANARY_RESOLVENT_REQUIRED is set, as in CI, where it fails the run.
+"""
+from __future__ import annotations
+
+import functools
+import hashlib
+import json
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+
+CHECKOUT = 'CANARY_RESOLVENT_CHECKOUT'
+FOLDER = 'CANARY_RESOLVENT_REPLAY'
+REQUIRED = 'CANARY_RESOLVENT_REQUIRED'
+MARK = 'resolvent_refuses'
+current: dict[str, object] = {'test': None, 'skip': False}
+
+
+def _record(document: object) -> None:
+    folder = os.environ.get(FOLDER)
+    if not folder or current['skip'] or not isinstance(document, dict) or not isinstance(document.get('claims'), list):
+        return
+    try:
+        body = json.dumps(document, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        return
+    name = hashlib.sha256(body.encode()).hexdigest()
+    path = Path(folder) / f'{name}.json'
+    if not path.exists():
+        path.write_text(json.dumps({'test': current['test'], 'document': document}, ensure_ascii=False), encoding='utf-8')
+
+
+def _recording(function):
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        result = function(*args, **kwargs)
+        _record(result)
+        return result
+    return wrapper
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line('markers', f'{MARK}: builds contributions Resolvent must refuse; left out of the replay')
+    if not os.environ.get(CHECKOUT):
+        return
+    if not hasattr(config, 'workerinput'):
+        os.environ[FOLDER] = tempfile.mkdtemp(prefix='canary-resolvent-replay-')
+    from canary import bundle_connectors, sealed_envelopes
+    bundle_connectors.resolvent = _recording(bundle_connectors.resolvent)
+    bundle_connectors.EXPORTERS['resolvent'] = bundle_connectors.resolvent
+    sealed_envelopes.embed = _recording(sealed_envelopes.embed)
+
+
+@pytest.fixture(autouse=True)
+def _replay_test(request: pytest.FixtureRequest):
+    current.update(test=request.node.nodeid, skip=request.node.get_closest_marker(MARK) is not None)
+    yield
+    current.update(test=None, skip=False)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    config = session.config
+    if hasattr(config, 'workerinput'):
+        return
+    reporter = config.pluginmanager.get_plugin('terminalreporter')
+
+    def say(line: str) -> None:
+        if reporter is not None:
+            reporter.write_line(line)
+
+    checkout = os.environ.get(CHECKOUT)
+    if not checkout:
+        if os.environ.get(REQUIRED):
+            say(f'Resolvent replay: {REQUIRED} is set but {CHECKOUT} is not; no contribution was checked.')
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        return
+    from scripts.check_resolvent_contribution import WrongRevision, check
+    folder = Path(os.environ[FOLDER])
+    built = {}
+    for path in sorted(folder.glob('*.json')):
+        recorded = json.loads(path.read_text(encoding='utf-8'))
+        document = folder / 'documents' / path.name
+        document.parent.mkdir(exist_ok=True)
+        document.write_text(json.dumps(recorded['document'], ensure_ascii=False), encoding='utf-8')
+        built[str(document)] = recorded['test']
+    try:
+        verdicts = check([Path(path) for path in built], Path(checkout))
+    except WrongRevision as error:
+        say(f'Resolvent replay: {error}')
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        return
+    refused = {path: error for path, error in verdicts.items() if error}
+    say(f'Resolvent replay: {len(verdicts)} contributions checked, {len(refused)} refused.')
+    for path, error in sorted(refused.items(), key=lambda row: str(built.get(row[0]))):
+        say(f'  {built.get(path)}: {error}')
+    if refused or len(verdicts) != len(built):
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED

@@ -390,6 +390,7 @@ def test_a_failed_rebuild_counts_claims_reached_through_a_synthesis_or_a_shared_
     assert sealed_envelopes.affected(prior, graph()) == set()
 
 
+@pytest.mark.resolvent_refuses
 def test_a_failed_rebuild_keeps_only_the_studies_the_kept_envelopes_name():
     from canary import contribution_editions
     previous = {'schema_version': '1.4', 'result': {'limitations': []}, 'method_metadata': {},
@@ -403,6 +404,7 @@ def test_a_failed_rebuild_keeps_only_the_studies_the_kept_envelopes_name():
     assert [c['claim_id'] for c in sent['method_metadata']['claim_envelopes']['not_sent']] == ['c2']
 
 
+@pytest.mark.resolvent_refuses
 def test_a_later_edition_of_a_1_4_run_is_sent_under_1_5_and_its_protocol_alone_is_no_change():
     from canary import contribution_editions
     previous = {'schema_version': '1.4', 'result': {'limitations': []},
@@ -795,6 +797,7 @@ def test_a_null_envelope_row_with_an_id_that_is_not_text_does_not_drop_the_other
     assert sum('envelope' in claim for claim in prepared['claims']) == 1
 
 
+@pytest.mark.resolvent_refuses
 def test_a_kept_edition_whose_studies_or_names_are_not_text_still_keeps_its_envelopes(tmp_path):
     contribution, found = mapping_inputs(tmp_path)
     prior = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'sealing')

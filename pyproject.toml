@@ -42,7 +42,7 @@ packages = ["src/canary"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-m 'not live and not containment' --strict-markers"
+addopts = "-m 'not live and not containment' --strict-markers -p tests.resolvent_replay"
 markers = [
     "live: requires live provider credentials and network (opt-in only)",
     "containment: requires docker or host containment checks (opt-in only)",
