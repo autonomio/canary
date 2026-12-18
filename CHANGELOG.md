@@ -9,9 +9,12 @@
 - Drop, in the measurement, a year alone in brackets directly after a capitalised name, as in "Freedman (2006)" or "Weiss (2006)", as a publication year whether or not that author has a reference in the run, and the number of a design name, as in N-of-1, with the reason `design name`.
 - Fix a synthesis that records no statistics, such as a narrative, SWiM or imported one, replacing the claim's own study result: the claim's value and uncertainty now come from its own result, so the numbers it states anchor; several results of its own give an unknown value listed as `several_results_synthesis_without_statistics`.
 - Fix a range of ages after a word for people, as in "Children 3 months–5 years", being read as a duration; it is an age, and when its ends have different units it is two age limits, each leaving the other end unstated.
-- Fix a span written with a leading decimal point, as in `P = .107`, failing the span check, and the upper bound of a range such as `0.23–0.71` being read as negative and left unstated.
-- Fix the span check accepting a span whose decimal point sits elsewhere than the value's, as "995.20" for 9952 or "16.8" for 168; a span now states a value only when the two are equal.
-- Fix a value the claim writes with trailing decimal zeros, as 995.20 for a recorded 995.2, being left without a span; it anchors there and the value sent stays the recorded text.
+- Fix the upper bound of a range such as `0.23–0.71` being read as negative and left unstated.
+- Fix the span check accepting spans Resolvent 1.5 refuses, which made Resolvent reject the whole contribution: a span is now sent only when its text writes the decimal as Resolvent's admission reads it, so "995.20" never states 9952 or 995.2 and ".107" never states 0.107; such a value goes without its span, listed as `span_check_failed`.
+- Fix a cited value counting as a p-value after another statistic, as the 0.05 of "RR = 0.05 (P = 0.84)"; it counts only after a P or when it opens its table cell or line.
+- Fix an imported pooled estimate being labelled `calculated`; its derivation now comes from the study result it was read from.
+- Fix a stated test or time window being missed before a full stop or comma, as in "p>0.05." or "days 0–2,".
+- Fix a group proportion the text reader computes from counts being attributed to a result field; its origin is `text_checked`.
 
 ## v0.34.6 on 17th of December, 2026
 

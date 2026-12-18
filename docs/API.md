@@ -416,13 +416,14 @@ the analysis's bounds for `interval`, the effect measure and pooled estimate for
 for `qualitative`, and the claim's own record for `directional` and `boolean`; a numeric type the synthesis has no
 statistics for is unknown and listed as `value_type_not_in_result`. Once a contribution edition corrects a study result
 the synthesis used, no pooled value is sent and the claim lists `synthesis_uses_corrected_value`. Each number takes the span of the one place the claim writes its exact decimal text, as a whole number: a minus, minus
-sign or en dash before it belongs to it unless it joins a range after another number, as in 0.23–0.71; zeros after
-the last decimal digit may be written or left out, so 995.20 anchors the recorded 995.2, which stays the value sent;
-and a value followed by more digits or by an exponent such as `e-3` or `×10`
+sign or en dash before it belongs to it unless it joins a range after another number, as in 0.23–0.71; and a value followed by more digits or by an exponent such as `e-3` or `×10`
 is not written there, nor is an exponent's own digits or the 10 of `×10`. A number written with a power of ten, such
 as `5 × 10^9`, `1,000 x 10^6`, `5×10⁹`, `5e9` or `−1.5 × 10^-3`, takes the span of those words when its signed value
-equals the decimal exactly, and a number written with a bare decimal point, such as `.03`, takes the span of those
-words for `0.03`. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
+equals the decimal exactly. A span is sent only when its text writes the decimal as Resolvent 1.5's admission reads
+it: the same sign, digits and decimal point, with thousands separators in groups of three, a minus sign written as
+U+2212 or a leading plus allowed. A number written with a bare decimal point or trailing zeros, such as `.03` for
+`0.03` or 995.20 for a recorded 995.2, keeps its value and goes without a span, listed as `span_check_failed`, so
+Resolvent never refuses the contribution over it. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
 same forms the assertion keeps a number for, so a number kept is a number anchored. An assertion keeps no number
 from words of the other sign. A dose, duration or age of the asserted scope placed this way
 loses the span when the words after it, or after the second number of a range it opens, name another unit: a time
