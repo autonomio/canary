@@ -5,6 +5,22 @@
 - Check every contribution the test suite builds, including the compact bytes the receiver reads, with Resolvent's own validator at the pinned revision; CI checks out that revision and fails on a refusal, naming the test that built it. A sealed run whose claim writes its value as `.046` for 0.046 is the regression case Resolvent refused.
 - Add `scripts/check_resolvent_contribution.py` to check contribution files, or a finished run's export through the API, against a Resolvent checkout at the pinned revision.
 
+## v0.34.7 on 17th of December, 2026
+
+- Carry an imported pooled estimate, with its interval and confidence level, from the one study result its imported synthesis reads it from.
+- Read a percentage the claim writes as a group's `proportion` when the group's recorded events over its total, rounded half up to the places written, give it, as 16.8% for 20/119; otherwise it is unknown.
+- Put the claim's own time point in the asserted scope as a duration with its span when a linked result records it as its time point, as "during the first 4 hours"; durations may be written in hours, and a window may put its unit first, as in "postoperative days 0–2".
+- Send a stated test the study result's text does not hold, such as P>0.05, when a passage the result cites states the same comparison and value, as a table cell `>0.05` or "p>0.05" does, outside a sentence that sets the significance threshold, as "P<0.05 was considered significant" does; otherwise it stays unstated and `test_not_in_result` is listed.
+- Drop, in the measurement, a year alone in brackets directly after a capitalised name, as in "Freedman (2006)" or "Weiss (2006)", as a publication year whether or not that author has a reference in the run, and the number of a design name, as in N-of-1, with the reason `design name`.
+- Fix a synthesis that records no statistics, such as a narrative, SWiM or imported one, replacing the claim's own study result: the claim's value and uncertainty now come from its own result, so the numbers it states anchor; several results of its own give an unknown value listed as `several_results_synthesis_without_statistics`.
+- Fix a range of ages after a word for people, as in "Children 3 months–5 years", being read as a duration; it is an age, and when its ends have different units it is two age limits, each leaving the other end unstated.
+- Fix the upper bound of a range such as `0.23–0.71` being read as negative and left unstated.
+- Fix the span check accepting spans Resolvent 1.5 refuses, which made Resolvent reject the whole contribution: a span is now sent only when its text writes the decimal as Resolvent's admission reads it, so "995.20" never states 9952 or 995.2 and ".107" never states 0.107; such a value goes without its span, listed as `span_check_failed`.
+- Fix a cited value counting as a p-value after another statistic, as the 0.05 of "RR = 0.05 (P = 0.84)"; it counts only after a P or when it opens its table cell or line.
+- Fix an imported pooled estimate being labelled `calculated`; its derivation now comes from the study result it was read from.
+- Fix a stated test or time window being missed before a full stop or comma, as in "p>0.05." or "days 0–2,".
+- Fix a group proportion the text reader computes from counts being attributed to a result field; its origin is `text_checked`.
+
 ## v0.34.6 on 17th of December, 2026
 
 - Fix envelopes tying a dose, duration or age to another quantity's number: a quantity placed on the one place the claim writes its decimal loses that span when the words after it name another unit, and is listed as `value_unit_mismatch`, so a single dose is no longer anchored to the 1 of "1 hour" or "1–6 years".

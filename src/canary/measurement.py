@@ -48,6 +48,8 @@ BRACKETED = re.compile(r"[(\[][^()\[\]]*\s+$")
 CLOSED = re.compile(r"[a-z]?(?:\s*[,;]\s*(?:19|20)[0-9]{2}[a-z]?)*\s*[)\]]")
 CLOSED_WITH_TEXT = re.compile(r"[a-z]?\s*[,;]\s*[^\W\d_][^()\[\]]*[)\]]")
 OPENED = re.compile(r"[(\[]\s*$")
+BARE_YEAR_BEFORE = re.compile(r"[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019-]*\s*[(\[]$")
+BARE_YEAR_AFTER = re.compile(r"[)\]]")
 COLLECTION = re.compile(r"\b(?:ATCC(?:\s+PTA-?)?|BCRC|CECT|CGMCC|CNCM(?:\s+I-)?|DSM|DSMZ|JCM|KCTC|LMG|MTCC|NCDO|NCFB|NCIMB|NCTC|"
                         r"NRRL(?:\s+B-)?)\s*$")
 RUN_WORDS = r"(?:(?:relevant|full|full-text|selected|inspected|included|acquired|eligible|systematic|scoping|rapid|" \
@@ -77,6 +79,7 @@ NAMES = [
     ('isotope label', re.compile(r'\b(?:carbon|nitrogen|oxygen|hydrogen|C|N|O|H)-$', re.IGNORECASE), None, None),
     ('strain or product code', re.compile(r'[A-Za-z]$'), None, None),
     ('table or figure label', re.compile(r'\b(?:Table|Figure|Fig\.)\s+$'), None, None),
+    ('design name', re.compile(r'\b[Nn]-of-$'), None, None),
 ]
 
 
@@ -235,14 +238,16 @@ def cited_works(view: Record | None) -> frozenset[tuple[str, int]]:
 def _cited(before: str, written: str, after: str, works: frozenset[tuple[str, int]]) -> bool:
     """Whether the year `written` is cited: after "et al.", with a possessive, inside brackets that close after it, or
     after a word the first author of one of the run's references is cited by, when that reference's year is within 1 of
-    it, as online and print years often differ. Each of these may
+    it, as online and print years often differ, or alone in brackets directly after a capitalised name, as in
+    "Freedman (2006)", whether or not that author has a reference in the run. Each of these may
     put the year in its own brackets, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it,
     as in (2016a), or followed by more years, as in (2016, 2018), or by citation text after a comma or semicolon that
     starts with a letter, as in (2020, CD003048.pub4) or (2018; Lactobacillus rhamnosus GG)."""
     closes = CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)
     if OPENED.search(before) and not closes:
         return False
-    if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and closes):
+    if ETAL.search(before) or POSSESSIVE.match(after) or (BRACKETED.search(before) and closes) \
+            or (BARE_YEAR_BEFORE.search(before) and BARE_YEAR_AFTER.match(after)):
         return True
     return cited_reference(before, written, works) is not None
 
@@ -286,8 +291,9 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     after citation text following a comma or semicolon, as in "(Wang 2024)" or "(Wang 2024, CD003048)", or after a word
     the first author of one of the run's references is cited by, alone or before a second author (see `surnames`), the
     reference's year within 1 of the year, as in "Shafaghi 2016 in Iranian patients" or "Carter and Fedorowicz (2012)",
-    is a publication year; never one followed by a unit, written short or in full, a range or %; a number after an element and a hyphen, as in carbon-14;
-    a number joined to letters, as in the strain B94; a number after Table or Figure."""
+    or alone in brackets directly after a capitalised name, as in "Weiss (2006)", is a publication year; never one followed by a unit, written short or in full, a range or %; a number after an element and a hyphen, as in carbon-14;
+    a number joined to letters, as in the strain B94; a number after Table or Figure; the number of a design name, as in
+    N-of-1."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
     if THE_RUN.search(before) and RUN_COUNT.match(after):
         return 'describes the run'

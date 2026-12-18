@@ -392,7 +392,11 @@ as another, such as discharge, matches a result counted from a start of the same
 whose name ends with it as whole words, as emergency-department discharge, the rule of Resolvent's worth;
 "hospital discharge" does not match "emergency-department discharge". Otherwise the claim's recorded time point is the
 outcome's `time_point`, with origin `claim_field` and its value's span in the statement, in place of one taken from
-the results, which can differ across the studies of a synthesis; the scope's `time` stays the claim's words. A malformed quantity or time point, or one whose words the statement does not
+the results, which can differ across the studies of a synthesis; the scope's `time` stays the claim's words. A duration
+the statement writes that a linked result records as its time point, as "during the first 4 hours" for a result timed
+"First 4 hours from initiation of oral rehydration", is also an asserted duration with its span and origin `text_checked`,
+unless an asserted quantity or the outcome's typed time point already holds its words; durations may be written in
+hours, and a window may put its unit first, as in "postoperative days 0–2". A malformed quantity or time point, or one whose words the statement does not
 write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. Each number an envelope sends is exact decimal text: a value read from a source keeps the text it was recorded with, a
 calculated value drops trailing zeros its arithmetic left, as in 3 for 3.0000000000, and a value recorded as a JSON
 number is the shortest decimal that reads back as it, with no exponent. A person's
@@ -414,18 +418,24 @@ study's population is unknown, and the study is not named.
 The relation and value type come from that record. The value type picks the value: the estimate for `quantitative`,
 the effect measure and estimate for `distributional`, the reported range for `interval`, the result in words for
 `qualitative`, and the claim's own record for `directional` and `boolean`. With no type recorded, an estimate gives
-`quantitative` and a result in words `qualitative`. A claim resting on a synthesis takes the pooled estimate of its
+`quantitative` and a result in words `qualitative`. A synthesis that records no statistics, such as a narrative, SWiM
+or imported one, never replaces the claim's own study results: one result gives the value as above, and several give an
+unknown value listed as `several_results_synthesis_without_statistics`, unless the synthesis is imported and reads its
+published estimate from one study result: that result gives the value, its interval and level, as a single result does. A claim resting on a synthesis takes the pooled estimate of its
 primary analysis only when Canary reproduced it; otherwise no number is sent and the claim lists
 `pooled_estimate_not_reproduced`. Its value type picks from the synthesis too: the pooled estimate for `quantitative`,
 the analysis's bounds for `interval`, the effect measure and pooled estimate for `distributional`, the synthesis in words
 for `qualitative`, and the claim's own record for `directional` and `boolean`; a numeric type the synthesis has no
 statistics for is unknown and listed as `value_type_not_in_result`. Once a contribution edition corrects a study result
 the synthesis used, no pooled value is sent and the claim lists `synthesis_uses_corrected_value`. Each number takes the span of the one place the claim writes its exact decimal text, as a whole number: a minus, minus
-sign or en dash before it belongs to it, and a value followed by more digits or by an exponent such as `e-3` or `×10`
+sign or en dash before it belongs to it unless it joins a range after another number, as in 0.23–0.71; and a value followed by more digits or by an exponent such as `e-3` or `×10`
 is not written there, nor is an exponent's own digits or the 10 of `×10`. A number written with a power of ten, such
 as `5 × 10^9`, `1,000 x 10^6`, `5×10⁹`, `5e9` or `−1.5 × 10^-3`, takes the span of those words when its signed value
-equals the decimal exactly, and a number written with a bare decimal point, such as `.03`, takes the span of those
-words for `0.03`. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
+equals the decimal exactly. A span is sent only when its text writes the decimal as Resolvent 1.5's admission reads
+it: the same sign, digits and decimal point, with thousands separators in groups of three, a minus sign written as
+U+2212 or a leading plus allowed. A number written with a bare decimal point or trailing zeros, such as `.03` for
+`0.03` or 995.20 for a recorded 995.2, keeps its value and goes without a span, listed as `span_check_failed`, so
+Resolvent never refuses the contribution over it. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
 same forms the assertion keeps a number for, so a number kept is a number anchored. An assertion keeps no number
 from words of the other sign. A dose, duration or age of the asserted scope placed this way
 loses the span when the words after it, or after the second number of a range it opens, name another unit: a time
@@ -436,6 +446,11 @@ dose recorded as "a single dose" is never tied to the 1 of "1 hour", while "3 co
 two asserted quantities still hold the same span, only the one whose unit the words name keeps it; when neither or
 both do, both keep no span and each lists `value_shared_span` with the paths of the others under `with`. An assertion
 value on the same words as a quantity keeps its span.
+
+A binary group's `proportion` is a percentage the statement writes, outside its p-values and confidence levels, that the
+group's recorded events over its recorded total give when rounded half up to the places written, as 16.8% for 20/119;
+it is sent with that span only when exactly one place matches and no other group's counts match the same place,
+otherwise it is unknown.
 
 A group comparison also carries the effect `estimate` the claim states, under protocol 1.5: the study result's
 recorded estimate, its effect measure and its confidence interval, each kept where the statement writes it, by value,
@@ -457,7 +472,10 @@ still sent: a risk, odds or hazard ratio or a ratio of means whose value or inte
 (`estimate_not_above_zero`), an interval running high to low (`estimate_interval_reversed`) and a level not above 0
 and at most 100 (`estimate_level_out_of_range`). Only one bound written is `estimate_interval_partly_stated`, and the
 estimate goes without its interval. A p-value may be compared by `=`, `<`, `>`, `≤` or `≥`; `<=` and `>=` read as `≤`
-and `≥`, and the result's text must hold the same comparison and value. A p-value written as a power of ten without
+and `≥`, and the result's text, or else a passage the result cites, must hold the same comparison and value, with or
+without a P before them, as a table cell `>0.05` or "p>0.05" does. A match in a passage's sentence that sets the
+significance threshold, one with "considered", "significant at", "set at", "level of significance" or α, as in
+"P<0.05 was considered significant", does not count; otherwise the test stays unstated and `test_not_in_result` is listed. A p-value written as a power of ten without
 its caret, as `2 × 10-5`, or as a bare power of ten, as `10^-5`, is listed as `test_unreadable` and not sent.
 No recorded number is tied to the digits of a p-value, or of a confidence level other than the interval's own, so a
 ratio of 0.16 is not found in `p = 0.16`, nor a proportion of 95% in `95% CI`.
@@ -576,8 +594,8 @@ or `not scored`; the dashboard shows "Scored by software" when software scored a
 software proposal: a setup proposed by software is listed in `proposed_setup` and counts once a person accepts it, and
 every other decision kind counts a software proposal only once a person accepts it.
 
-Some numbers are not rows: publication years, isotope labels, strain or product codes, table or figure labels and
-numbers that describe the run are listed in `dropped` with the reason. A strain code is a number joined to letters, as in
+Some numbers are not rows: publication years, isotope labels, strain or product codes, table or figure labels, the
+number of a design name, as in N-of-1, and numbers that describe the run are listed in `dropped` with the reason. A strain code is a number joined to letters, as in
 B94, or written after a culture-collection code, as in DSM 17938 or MTCC 5856, or, as a whole number of three or more
 digits with no unit or range after it, after a microbial genus or its initial, a species and a strain's name, as in
 Escherichia coli Nissle 1917 or E. coli Nissle 1917; a dose stays a row, as in "Ondansetron 4 mg", "Children received
@@ -587,7 +605,8 @@ the run's review itself, as in "this review of 54 full publications" or "the rec
 publications"; the sources cannot hold it. A count in a review the run cites, as in "this study cites a review of 54
 publications", stays a row. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
 or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references is cited by, when that reference's year is the year or within 1 of it, as online and print years often differ,
-as in "Shafaghi 2016 in Iranian patients" or "Freedman (2019)" with a 2018 reference: every word before the comma of "Surname, Given", or else the last word that
+as in "Shafaghi 2016 in Iranian patients" or "Freedman (2019)" with a 2018 reference, or alone in brackets directly after a capitalised name, four digits from 1900 to 2099 and
+nothing else inside, whether or not that author has a reference in the run, as in "Weiss (2006)" but not "(2000 mg)". A reference's first author is cited by every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
 whose first author's surname comes before it, alone or before "et al.", carries `cites`: the surname as written and
 `years`, the reference's year when it is the year written, else every reference year within 1 of it. A year is also a publication year after "online" in a citation, as in "(online 2018)" or "Freedman online 2018"; in a
