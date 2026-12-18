@@ -47,7 +47,8 @@ def check(paths: list[Path], checkout: Path) -> dict[str, str | None]:
     if not paths:
         return {}
     result = subprocess.run([sys.executable, '-I', '-c', 'import sys; sys.path.insert(0, ""); exec(sys.stdin.read())',
-                             *map(str, paths)], input=VALIDATE, cwd=checkout, text=True, capture_output=True)
+                             *map(str, paths)], input=VALIDATE, cwd=checkout, text=True, capture_output=True,
+                            check=False)
     if result.returncode != 0:
         raise RuntimeError('Resolvent\'s validator did not run: ' + (result.stderr.strip().splitlines() or ['no output'])[-1])
     verdicts = {row['path']: row['error'] for row in map(json.loads, (line for line in result.stdout.splitlines()
