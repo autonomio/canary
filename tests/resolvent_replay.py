@@ -1,8 +1,9 @@
 """Replay every contribution the suite builds through Resolvent's validator at the revision Canary pins.
 
-Set CANARY_RESOLVENT_CHECKOUT to a Resolvent checkout at `sealed_envelopes.RESOLVENT_REVISION`. Every contribution
-the exporter or the edition builder returns during the run is recorded with the test that built it, and at the end of
-the session each distinct one goes through `scripts/check_resolvent_contribution.py`; a refusal fails the run. A test
+Set CANARY_RESOLVENT_CHECKOUT to a Resolvent checkout at `sealed_envelopes.RESOLVENT_REVISION`. Every value the
+exporter, the edition builder or the compact encoder returns during the run is recorded, whatever its shape, with the
+test that built it, and at the end of the session each distinct one goes through
+`scripts/check_resolvent_contribution.py`; a refusal fails the run. A test
 marked `resolvent_refuses` builds invalid contributions on purpose and is left out. Without a checkout the replay is
 skipped, unless CANARY_RESOLVENT_REQUIRED is set, as in CI, where it fails the run.
 """
@@ -29,7 +30,7 @@ current: dict[str, object] = {'test': None, 'skip': False}
 
 def _record(document: object) -> None:
     folder = os.environ.get(FOLDER)
-    if not folder or current['skip'] or not isinstance(document, dict) or not isinstance(document.get('claims'), list):
+    if not folder or current['skip']:
         return
     try:
         body = json.dumps(document, sort_keys=True, ensure_ascii=False, allow_nan=False)
@@ -103,7 +104,12 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     try:
         built, refused = {}, {}
         for path in sorted(folder.glob('*.json')):
-            recorded = json.loads(path.read_text(encoding='utf-8'))
+            try:
+                recorded = json.loads(path.read_text(encoding='utf-8'))
+            except ValueError as error:
+                refused[str(path)] = f'Recorded contribution unreadable: {error}'
+                built[str(path)] = None
+                continue
             if 'unwritable' in recorded:
                 refused[str(path)] = 'Not written as JSON: ' + recorded['unwritable']
                 built[str(path)] = recorded['test']

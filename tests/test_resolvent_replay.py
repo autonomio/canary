@@ -72,6 +72,56 @@ def test_the_checker_refuses_a_span_resolvent_does_not_read_as_its_value(tmp_pat
 
 
 @needs_checkout
+def test_a_relative_path_is_read_from_the_callers_directory_not_the_checkout(tmp_path, monkeypatch):
+    sent = stated_run(tmp_path / 'run', monkeypatch, *FORMS[0])
+    (tmp_path / 'edition.json').write_text(json.dumps(sent))
+    monkeypatch.chdir(tmp_path)
+    assert checker.check([Path('edition.json')], Path(CHECKOUT)) == {'edition.json': None}
+
+
+@needs_checkout
+@pytest.mark.resolvent_refuses
+@pytest.mark.parametrize('alter', [lambda sent: sent.update(claims=None), lambda sent: sent.pop('claims'),
+                                   lambda sent: sent.update(id=None)], ids=['claims null', 'claims missing', 'id null'])
+def test_the_checker_refuses_a_contribution_whose_shape_is_malformed(tmp_path, monkeypatch, alter):
+    sent = stated_run(tmp_path / 'run', monkeypatch, *FORMS[0])
+    alter(sent)
+    path = tmp_path / 'edition.json'
+    path.write_text(json.dumps(sent))
+    [error] = checker.check([path], Path(CHECKOUT)).values()
+    assert error
+
+
+@needs_checkout
+def test_one_file_that_cannot_be_read_leaves_every_other_file_its_own_verdict(tmp_path, monkeypatch):
+    sent = stated_run(tmp_path / 'run', monkeypatch, *FORMS[0])
+    first, truncated, missing, last = (tmp_path / name for name in ('a.json', 'b.json', 'c.json', 'd.json'))
+    for path in (first, last):
+        path.write_text(json.dumps(sent))
+    truncated.write_text(json.dumps(sent)[:200])
+    verdicts = checker.check([first, truncated, missing, last], Path(CHECKOUT))
+    assert verdicts[str(first)] is None and verdicts[str(last)] is None
+    assert verdicts[str(truncated)].startswith('JSONDecodeError') and verdicts[str(missing)].startswith('FileNotFoundError')
+
+
+@needs_checkout
+def test_an_unreadable_recorded_contribution_is_refused_and_the_others_still_get_their_verdicts(tmp_path, monkeypatch):
+    sent = stated_run(tmp_path / 'run', monkeypatch, *FORMS[0])
+    folder = tmp_path / 'replay'
+    folder.mkdir()
+    monkeypatch.setenv(resolvent_replay.FOLDER, str(folder))
+    (folder / 'good.json').write_text(json.dumps({'test': 'tests/x.py::good', 'document': sent}))
+    (folder / 'bad.json').write_text('{"test": ')
+    lines = []
+    reporter = type('Reporter', (), {'write_line': lambda self, line: lines.append(line)})()
+    config = type('Config', (), {'pluginmanager': type('Plugins', (), {'get_plugin': lambda self, name: reporter})()})()
+    session = type('Session', (), {'config': config, 'exitstatus': 0})()
+    resolvent_replay.pytest_sessionfinish(session, 0)
+    assert lines[0] == 'Resolvent replay: 2 contributions checked, 1 refused.'
+    assert 'Recorded contribution unreadable' in lines[1] and session.exitstatus == pytest.ExitCode.TESTS_FAILED
+
+
+@needs_checkout
 def test_the_checker_refuses_a_checkout_at_another_revision(monkeypatch):
     monkeypatch.setattr(sealed_envelopes, 'RESOLVENT_REVISION', '0' * 40)
     with pytest.raises(checker.WrongRevision, match='Canary pins 0000'):
@@ -85,8 +135,14 @@ def test_the_replay_records_each_contribution_with_the_test_that_built_it(tmp_pa
     resolvent_replay._record(document)
     [path] = tmp_path.glob('*.json')
     assert json.loads(path.read_text()) == {'test': request.node.nodeid, 'document': document}
-    resolvent_replay._record({'id': 'not a contribution'})
-    assert len(list(tmp_path.glob('*.json'))) == 1
+
+
+@pytest.mark.parametrize('malformed', [{'id': 'RUN-x', 'claims': None}, {'id': 'RUN-x'}, [{'claims': []}], None])
+def test_a_contribution_of_any_shape_is_recorded_for_the_replay(tmp_path, monkeypatch, request, malformed):
+    monkeypatch.setenv(resolvent_replay.FOLDER, str(tmp_path))
+    resolvent_replay._record(malformed)
+    [path] = tmp_path.glob('*.json')
+    assert json.loads(path.read_text()) == {'test': request.node.nodeid, 'document': malformed}
 
 
 @pytest.mark.resolvent_refuses

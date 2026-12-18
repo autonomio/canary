@@ -15,8 +15,8 @@ from pathlib import Path
 from scripts import model
 schema = model.checked_validator(model.read_data(Path('docs/schemas/submission.schema.json')))
 for path in sys.argv[1:]:
-    document = json.loads(Path(path).read_text(encoding='utf-8'))
     try:
+        document = json.loads(Path(path).read_text(encoding='utf-8'))
         errors = sorted(schema.iter_errors(document), key=lambda e: str(list(e.path)))
         if errors:
             raise model.Invalid(f'{list(errors[0].path)}: {errors[0].message}')
@@ -38,7 +38,8 @@ def revision(checkout: Path) -> str:
 
 def check(paths: list[Path], checkout: Path) -> dict[str, str | None]:
     """Resolvent's verdict on each contribution file in `paths`, by path: None when its submission schema and
-    `validate_submission` admit it, otherwise the first refusal. Raises WrongRevision when `checkout` is not at
+    `validate_submission` admit it, otherwise the first refusal, a file that cannot be read or parsed included. Paths are
+    read from the caller's directory, never the checkout's. Raises WrongRevision when `checkout` is not at
     `sealed_envelopes.RESOLVENT_REVISION`, and RuntimeError when the validator does not give a verdict for every file."""
     checkout = Path(checkout).resolve()
     found = revision(checkout)
@@ -46,13 +47,19 @@ def check(paths: list[Path], checkout: Path) -> dict[str, str | None]:
         raise WrongRevision(f'The Resolvent checkout is at {found}; Canary pins {sealed_envelopes.RESOLVENT_REVISION}.')
     if not paths:
         return {}
+    given = {str(Path(path).resolve()): str(path) for path in paths}
     result = subprocess.run([sys.executable, '-I', '-c', 'import sys; sys.path.insert(0, ""); exec(sys.stdin.read())',
-                             *map(str, paths)], input=VALIDATE, cwd=checkout, text=True, capture_output=True,
-                            check=False)
+                             *given], input=VALIDATE, cwd=checkout, text=True, capture_output=True, check=False)
     if result.returncode != 0:
         raise RuntimeError('Resolvent\'s validator did not run: ' + (result.stderr.strip().splitlines() or ['no output'])[-1])
-    verdicts = {row['path']: row['error'] for row in map(json.loads, (line for line in result.stdout.splitlines()
-                                                                          if line.startswith('{')))}
+    verdicts = {}
+    for line in result.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get('path') in given:
+            verdicts[given[row['path']]] = row.get('error')
     missing = [str(path) for path in paths if str(path) not in verdicts]
     if missing:
         raise RuntimeError(f'Resolvent\'s validator gave no verdict for {len(missing)} of {len(paths)} files.')
