@@ -653,15 +653,20 @@ def _derivation(result: Record) -> Any:
             'inputs': list(dict.fromkeys(inputs)) or unstated('unknown')}
 
 
-def provenance(claim: Record, results: list[Record], synthesis: Record | None) -> Record:
-    """Where the envelope comes from: the claim's evidence, the reports its results cite and how its value was got."""
+def provenance(claim: Record, results: list[Record], synthesis: Record | None, valued_by: Record | None = None) -> Record:
+    """Where the envelope comes from: the claim's evidence, the reports its results cite and how its value was got: from
+    `valued_by`, the one study result the value was taken from, when there is one, as for an imported estimate or a
+    synthesis without statistics; otherwise from the synthesis that pooled it or the claim's one result."""
     sources = list(dict.fromkeys(s for r in results for s in r.get('source_ids') or [] if _text(s)))
     found: Record = {}
     if claim.get('evidence_ids'):
         found['evidence_ids'] = list(dict.fromkeys(claim['evidence_ids']))
     if sources:
         found['source_ids'] = sources
-    if synthesis is not None:
+    if valued_by is not None:
+        if _derivation(valued_by) is not None:
+            found['derivation'] = _derivation(valued_by)
+    elif synthesis is not None:
         method = synthesis.get('method') if isinstance(synthesis.get('method'), dict) else {}
         found['derivation'] = {'kind': 'calculated', 'method': ': '.join(filter(None, [method.get('kind'), _text(method.get('description'))]))
                                or unstated('unknown'), 'inputs': list(synthesis.get('study_result_ids') or []) or unstated('unknown')}
@@ -789,10 +794,6 @@ def stated_only(statement: Any, assertion: Record, issues: list[Record]) -> None
 MINUS = '-\u2212\u2013'
 
 
-def _digits(text: str) -> str:
-    return re.sub(r'[^0-9]', '', text)
-
-
 EXPONENT = re.compile(r'\s*(?:[eE]\s*[-+\u2212]?\s*[0-9]|[x\u00d7\u00b7*]\s*10)')
 
 
@@ -811,12 +812,6 @@ def _continues(statement: str, end: int) -> bool:
     return bool(re.match(r'[0-9]|\.[0-9]', rest)) or EXPONENT.match(rest) is not None
 
 
-def _signed(text: str) -> str:
-    """A number's sign and digits, reading a minus, minus sign or en dash before it as negative."""
-    stripped = text.strip()
-    return ('-' if stripped[:1] in MINUS else '') + _digits(stripped)
-
-
 def _ranged(statement: str, start: int) -> bool:
     """Whether the dash before the number at `start` joins it to what comes before, as in 6–16 or week-6, rather
     than making it negative."""
@@ -824,30 +819,24 @@ def _ranged(statement: str, start: int) -> bool:
 
 
 def _same(written: str, decimal: str) -> bool:
-    """Whether a span's text states the decimal: the same sign and the same value, with its decimal point in the same
-    place, a bare decimal point standing for the zero before it, thousands separators and zeros after the last decimal
-    digit allowed, so 995.20 states 995.2 and never 9952; or a power of ten whose signed value is exactly the
-    decimal's."""
+    """Whether a span's text writes the decimal as Resolvent's admission reads it: the same sign, digits and point,
+    allowing thousands separators in groups of three, a minus sign written as U+2212 and a leading plus, or a power of
+    ten whose value is exactly the decimal's. A span written .107 or 995.20 does not write 0.107 or 995.2."""
     powered = power_value(written)
     if powered is not None:
         return powered == Fraction(decimal)
-    value, recorded = _magnitude(written), _magnitude(decimal)
-    return value is not None and value == recorded \
-        and _signed(written).startswith('-') == _signed(decimal).startswith('-')
+    text = written.replace('\u2212', '-')
+    grouped = GROUPED.fullmatch(text)
+    if grouped:
+        text = text.replace(grouped['sep'], '')
+    return text == decimal or (not decimal.startswith('-') and text == '+' + decimal)
 
 
-def _magnitude(text: str) -> Fraction | None:
-    """A plain number's value without its sign, or None when the text is not a plain number; a comma counts only as a
-    thousands separator between groups of three digits, so 1,234 is 1234 and 1,23 is not a plain number."""
-    stripped = text.strip().lstrip('+-\u2212\u2013')
-    if not re.fullmatch(r'(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]*)(?:\.[0-9]*)?', stripped) or not re.search(r'[0-9]', stripped):
-        return None
-    return Fraction(stripped.replace(',', '').rstrip('.') or '0')
+GROUPED = re.compile(r'[+-]?[0-9]{1,3}(?P<sep>[,\u2009\u202f\u00a0])[0-9]{3}(?:(?P=sep)[0-9]{3})*(?:\.[0-9]+)?')
 
 
 def check_span(statement: str, found: Record) -> bool:
-    """Whether a number's span lies in the statement, quotes it exactly, and states the value: its digits equal the
-    value's, or it is a power of ten exactly equal to it."""
+    """Whether a number's span lies in the statement, quotes it exactly, and writes the value as `_same` decides."""
     span = found.get('span')
     return (isinstance(span, dict) and isinstance(statement, str) and 0 <= span.get('start', -1) < span.get('end', -1)
             <= len(statement) and statement[span['start']:span['end']] == span.get('text')
@@ -1294,7 +1283,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             envelope['design'] = {'study_ids': list(dict.fromkeys(sent))} if sent else unstated(
                 'unknown', 'Studies ' + ', '.join(unnamed) + ' have no study record that can be sent.')
             named.update(s for s in study_ids if s in named_keys)
-        found_provenance = provenance(claim, own, synthesis)
+        found_provenance = provenance(claim, own, synthesis, basis if from_single else None)
         if found_provenance:
             envelope['provenance'] = found_provenance
         assessments = study_assessments(study_ids, named_keys, bias, issues)

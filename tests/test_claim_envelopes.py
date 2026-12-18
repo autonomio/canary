@@ -645,9 +645,9 @@ def test_a_value_takes_no_span_inside_a_number_of_the_other_sign():
     assert not envelopes.check_span('-1.22', {'decimal': '-1.22', 'span': {'start': 1, 'end': 5, 'text': '1.22'}})
 
 
-def test_a_span_written_with_a_leading_decimal_point_states_the_value():
-    assert envelopes.check_span('P = .107.', {'decimal': '0.107', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
-    assert envelopes.check_span('a change of -.5', {'decimal': '-0.5', 'span': {'start': 12, 'end': 15, 'text': '-.5'}})
+def test_a_span_written_with_a_leading_decimal_point_never_passes_the_check():
+    assert not envelopes.check_span('P = .107.', {'decimal': '0.107', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
+    assert not envelopes.check_span('a change of -.5', {'decimal': '-0.5', 'span': {'start': 12, 'end': 15, 'text': '-.5'}})
     assert not envelopes.check_span('P = .107.', {'decimal': '-0.107', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
     assert not envelopes.check_span('P = .107.', {'decimal': '0.108', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
     assert not envelopes.check_span('P = .107.', {'decimal': '107', 'span': {'start': 5, 'end': 8, 'text': '107'}})
@@ -1524,6 +1524,8 @@ def test_an_imported_synthesis_without_statistics_gives_the_published_estimate_o
     assert assertion['uncertainty']['level'] == '95'
     assert [assertion['uncertainty'][end]['span']['text'] for end in ('low', 'high')] == ['0.11', '0.22']
     assert not any(i['kind'].startswith('several_results') for i in rows[0]['issues'])
+    assert rows[0]['envelope']['provenance']['derivation'] == {'kind': 'reported'}, \
+        'the value is the published estimate of the one result the imported synthesis reads, not a calculation'
     for method, ids in (('narrative', ['R2']), ('imported', ['R1', 'R2'])):
         graph['syntheses'][0].update(method={'kind': method}, study_result_ids=ids)
         rows, _ = built(graph)
@@ -1531,29 +1533,34 @@ def test_an_imported_synthesis_without_statistics_gives_the_published_estimate_o
         assert any(i['kind'] == 'several_results_synthesis_without_statistics' for i in rows[0]['issues'])
 
 
-def test_a_value_written_with_trailing_decimal_zeros_anchors_and_keeps_the_recorded_text():
+def test_a_value_written_with_trailing_decimal_zeros_is_read_and_sent_without_its_span():
     row = anchored('Eradication was 1.220 times as likely with the synbiotic (95% CI 1.00 to 1.490).')
     assertion = row['envelope']['assertion']
-    assert assertion['value']['number'] == {'decimal': '1.22', 'span': {'start': 16, 'end': 21, 'text': '1.220'}}, \
-        '1.220 states the same value as the recorded 1.22, so it anchors; the value sent stays the recorded text'
-    assert [assertion['uncertainty'][end]['span']['text'] for end in ('low', 'high')] == ['1.00', '1.490']
-    assert [assertion['uncertainty'][end]['decimal'] for end in ('low', 'high')] == ['1.0', '1.49']
+    assert assertion['value']['number'] == {'decimal': '1.22'}, \
+        '1.220 states the recorded 1.22, but Resolvent 1.5 refuses the span, so the value goes without it'
+    assert [assertion['uncertainty'][end] for end in ('low', 'high')] == [{'decimal': '1.0'}, {'decimal': '1.49'}]
+    assert [(i['kind'], i['where']) for i in value_issues(row)] == [
+        ('span_check_failed', '/assertion/value/number'), ('span_check_failed', '/assertion/uncertainty/low'),
+        ('span_check_failed', '/assertion/uncertainty/high')]
+    assert row['anchors'] == {'values': 3, 'anchored': 0}
     for text, value in (('995.20 mL', '995.2'), ('a 0.50 change', '0.5'), ('P = .050', '0.05')):
         assert envelopes.written_places(text, value), text
     for text, value in (('1.225 times', '1.22'), ('12.20 times', '1.22'), ('1.2 times', '1.22'), ('10 times', '1.0')):
         assert envelopes.written_places(text, value) == [], text
 
 
-def test_a_span_states_a_decimal_only_with_its_decimal_point_in_the_same_place():
-    statement = 'Blood loss was 995.20 mL, 1,234 mL in all, versus 16.8% (P = .107; 0.23–0.71).'
+def test_a_span_writes_a_decimal_only_as_resolvent_reads_it():
+    statement = 'Blood loss was 995.20 mL, 1,234 mL in all, versus 16.8% (P = .107; 0.23–0.71), +2.5 and −1.5.'
 
     def holds(text, decimal):
         start = statement.index(text)
         return claim_envelopes.check_span(statement, {'decimal': decimal, 'span': {'start': start, 'end': start + len(text),
                                                                                   'text': text}})
 
-    assert holds('995.20', '995.2') and holds('1,234', '1234') and holds('16.8', '16.8') and holds('.107', '0.107')
-    assert holds('0.71', '0.71')
+    assert holds('1,234', '1234') and holds('16.8', '16.8') and holds('0.71', '0.71')
+    assert holds('+2.5', '2.5') and holds('−1.5', '-1.5')
+    assert not holds('995.20', '995.2') and not holds('.107', '0.107'), \
+        'Resolvent 1.5 refuses trailing zeros and a bare decimal point, so Canary drops such a span before sending it'
     assert not any(holds('995.20', wrong) for wrong in ('9952', '99520', '99.52', '9.952', '995.21', '-995.2'))
     assert not holds('16.8', '168') and not holds('.107', '107') and not holds('1,234', '12.34') and not holds('0.71', '-0.71')
     comma = 'A score of 1,23 points.'
