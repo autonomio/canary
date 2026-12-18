@@ -522,6 +522,7 @@ def group_comparison(statement: str, result: Record, study: Record | None,
                     group['proportion'] = placed[0]
                 elif not placed and (share := rounded_share(statement, events, size)) is not None:
                     group['proportion'] = share
+                    read.append(f'/groups/{index}/proportion')
         stated = stated or len(group) > 1
         groups.append(group)
     shares = [g['proportion']['span']['start'] for g in groups if 'span' in (g.get('proportion') or {})]
@@ -529,6 +530,8 @@ def group_comparison(statement: str, result: Record, study: Record | None,
         if 'span' in (group.get('proportion') or {}) and shares.count(group['proportion']['span']['start']) > 1:
             group['proportion'] = _unstated('unknown', 'The percentage the statement writes rounds from more than one '
                                                        "group's events over its total, so it is not sent.")
+    read = [path for path in read if not (path.endswith('/proportion') and 'decimal' not in
+                                          (groups[int(path.split('/')[2])].get('proportion') or {}))]
     if not stated:
         return None, []
     found = {'type': 'group_comparison', 'outcome_kind': kind, 'groups': groups}
@@ -732,7 +735,8 @@ def test(statement: str, result: Record | None, issues: list[Record], passage_te
     return {'comparison': comparison, 'value': number}
 
 
-STATED_TEST = re.compile(rf'(?:(?<=\b[Pp])|(?<![\w.<>=≤≥]))(<=|>=|=|<|>|≤|≥)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9.])')
+STATED_TEST = re.compile(rf'(?:(?<=\b[Pp])|(?<![\w.<>=≤≥]))(<=|>=|=|<|>|≤|≥)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9]|\.[0-9])')
+P_LABEL = re.compile(r'(?:\b[Pp](?:[\s-]*values?)?|^[\s(\[]*)\s*$')
 
 
 def _cited_ids(found: Any) -> list[str]:
@@ -757,15 +761,23 @@ def _sentence(text: str, start: int, end: int) -> str:
     return text[before + 1:after]
 
 
+def _before(text: str, start: int) -> str:
+    """The part of the sentence, line or table cell of `text` that comes before `start`."""
+    ends = [m.start() for m in SENTENCE_END.finditer(text, 0, start)]
+    return text[(ends[-1] + 1) if ends else 0:start]
+
+
 def _cited_test(result: Record | None, passages: dict[str, str], comparison: str, exact: Fraction) -> bool:
-    """Whether a passage the study result cites states the comparison and value, with or without a P before them,
-    outside a sentence that sets the significance threshold, as "P<0.05 was considered significant" does: one with
+    """Whether a passage the study result cites states the comparison and value as a p-value: after a P, as in
+    "p = 0.699", or opening its table cell or line, as a cell ">0.05" does, and never after another statistic, as in
+    "RR = 0.05"; and outside a sentence that sets the significance threshold, as "P<0.05 was considered significant" does: one with
     "considered", "significant at", "set at", "level of significance" or \u03b1."""
     for identifier in dict.fromkeys(_cited_ids(result)):
         text = passages.get(identifier)
         if isinstance(text, str) and any(COMPARISONS.get(m.group(1), m.group(1)) == comparison
                                           and _test_value(m.group(2)) == exact
                                           and not THRESHOLD.search(_sentence(text, m.start(), m.end()))
+                                          and P_LABEL.search(_before(text, m.start()))
                                           for m in STATED_TEST.finditer(text)):
             return True
     return False
@@ -787,7 +799,7 @@ READERS = [
     ('dose', re.compile(rf'(?<![0-9.,^eE{DASH}])({NUMBER})\s*({DOSE_UNITS})\b'), 'value', None),
     ('duration', re.compile(rf'(?<![0-9.,])({NUMBER})\s*[{DASH}]\s*({NUMBER})[\s-]+(hour|day|week|month)s?\b', re.IGNORECASE),
      'range', None),
-    ('duration', re.compile(rf'\b(day|week|month)s?\s+({NUMBER})\s*[{DASH}]\s*({NUMBER})(?![0-9.,])', re.IGNORECASE),
+    ('duration', re.compile(rf'\b(day|week|month)s?\s+({NUMBER})\s*[{DASH}]\s*({NUMBER})(?![0-9]|[.,][0-9])', re.IGNORECASE),
      'window', None),
     ('duration', re.compile(rf'(?<![0-9.,{DASH}])({NUMBER})[\s-]+(hour|day|week|month)s?\b', re.IGNORECASE), 'value', None),
 ]
@@ -816,8 +828,10 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
                 low, high = number(1), number(3)
                 if low.get('decimal') is None or high.get('decimal') is None:
                     continue
-                other = lambda end, written: _unstated('not_applicable', f'The {end} limit is written in {written}, and '
-                                                                         'units are never converted.')
+
+                def other(end: str, written: str) -> Record:
+                    return _unstated('not_applicable', f'The {end} limit is written in {written}, and units are never '
+                                                       'converted.')
                 rows = [{'kind': kind, 'low': low, 'high': high, 'unit': upper}] if lower == upper else \
                     [{'kind': kind, 'low': low, 'high': other('upper', upper), 'unit': lower},
                      {'kind': kind, 'low': other('lower', lower), 'high': high, 'unit': upper}]

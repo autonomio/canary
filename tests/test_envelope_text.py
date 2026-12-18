@@ -204,13 +204,11 @@ def test_every_power_of_ten_form_of_a_dose_is_read_and_its_exponent_is_never_a_d
         assert dose['value']['decimal'] == '5000000000' and dose['value']['span']['text'] == written
 
 
-def test_a_value_written_with_a_power_of_ten_a_bare_point_or_a_grouped_mantissa_is_kept_anchored_and_measured(tmp_path):
+def test_a_value_written_with_a_power_of_ten_or_a_grouped_mantissa_is_kept_anchored_and_measured(tmp_path):
     from canary import measurement
     for statement, decimal, words, row in (('Counts reached 5 × 10^9 overall.', '5000000000', '5 × 10^9', 'C1/5/1'),
                                            ('The ratio was 1.5 × 10^-3.', '0.0015', '1.5 × 10^-3', 'C1/1.5/1'),
-                                           ('The difference held (p = .03).', '0.03', '.03', 'C1/.03/1'),
-                                           ('Patients took 1,000 x 10^6 daily.', '1000000000', '1,000 x 10^6', 'C1/1,000/1'),
-                                           ('The mean fell by −.03 units.', '-0.03', '−.03', 'C1/.03/1')):
+                                           ('Patients took 1,000 x 10^6 daily.', '1000000000', '1,000 x 10^6', 'C1/1,000/1')):
         envelope = {'assertion': {'value': {'type': 'quantitative', 'number': {'decimal': decimal}}}}
         issues = []
         envelopes.stated_only(statement, envelope['assertion'], issues)
@@ -220,6 +218,17 @@ def test_a_value_written_with_a_power_of_ten_a_bare_point_or_a_grouped_mantissa_
         joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': envelope,
                                                'origins': {}}]}, tmp_path, None)
         assert {r['id']: r['anchor'] is not None for r in joined['rows']}[row], statement
+
+
+def test_a_value_written_with_a_bare_point_is_kept_without_its_span():
+    for statement, decimal in (('The difference held (p = .03).', '0.03'), ('The mean fell by −.03 units.', '-0.03')):
+        envelope = {'assertion': {'value': {'type': 'quantitative', 'number': {'decimal': decimal}}}}
+        issues = []
+        envelopes.stated_only(statement, envelope['assertion'], issues)
+        counted = envelopes.anchor(statement, envelope, issues)
+        assert envelope['assertion']['value']['number'] == {'decimal': decimal}, statement
+        assert issues == [{'kind': 'span_check_failed', 'where': '/assertion/value/number', 'decimal': decimal}]
+        assert counted == {'values': 1, 'anchored': 0}, statement
 
 
 def test_a_value_is_not_kept_from_words_of_the_other_sign():
@@ -238,7 +247,7 @@ def test_a_p_value_written_with_a_power_of_ten_is_read_whole():
         issues = []
         found = envelope_text.test(statement, {'outcome_result': {'qualitative': held}}, issues)
         assert issues == [] and found['value']['decimal'] == decimal, statement
-        assert envelopes.check_span(statement, found['value'])
+        assert envelopes.check_span(statement, found['value']) == (held != 'p = .03'), statement
     issues = []
     found = envelope_text.test('Effect held (p = 2.3e-5).', {'outcome_result': {'qualitative': 'p = 2.3'}}, issues)
     assert 'state' in found and issues[0]['kind'] == 'test_not_in_result'
@@ -1345,8 +1354,10 @@ def test_a_group_proportion_is_never_tied_to_the_digits_of_a_confidence_level():
 
 def test_a_range_of_ages_after_a_word_for_people_is_an_age_and_mixed_units_give_two_limits():
     statement = 'Children 3 months–5 years with acute gastroenteritis'
-    other = lambda end, unit: {'state': 'not_applicable',
-                               'note': f'The {end} limit is written in {unit}, and units are never converted.'}
+
+    def other(end, unit):
+        return {'state': 'not_applicable', 'note': f'The {end} limit is written in {unit}, and units are never converted.'}
+
     found = envelope_text.quantities(statement, spans=True)
     assert found == [
         {'kind': 'age', 'low': {'decimal': '3', 'span': {'start': 9, 'end': 10, 'text': '3'}}, 'high': other('upper', 'years'),
@@ -1404,6 +1415,30 @@ def test_a_cited_sentence_that_sets_the_significance_threshold_never_backs_a_sta
     assert envelope_text.test(statement, result, issues, joined)['comparison'] == '>' and issues == []
 
 
+def test_a_cited_value_counts_as_a_p_value_only_after_a_p_or_opening_its_cell_or_line():
+    statement = 'Pain did not differ (P = 0.05).'
+    result = {'outcome_result': {'precision': {'state': 'measured_not_reported', 'passage_ids': ['W1-p1']}, 'qualitative': None}}
+    for passage, sent in (('Pain scores were similar (RR = 0.05 (P = 0.84)).', False),
+                          ('Pain scores were similar (RR 0.5, P = 0.05).', True),
+                          ('Pain scores were similar (p-value = 0.05).', True),
+                          ('Pain\n= 0.05\nNausea', True), ('Pain | 4.1 | 3.9 | =0.05', True),
+                          ('Pain scores were similar (mean difference = 0.05).', False)):
+        issues = []
+        found = envelope_text.test(statement, result, issues, {'W1-p1': passage})
+        assert ('comparison' in found) is sent and (issues == []) is sent, passage
+
+
+def test_a_cited_p_value_or_window_at_the_end_of_a_sentence_is_read():
+    statement = 'Pain did not differ (P>0.05).'
+    result = {'outcome_result': {'precision': {'state': 'measured_not_reported', 'passage_ids': ['W1-p1']}, 'qualitative': None}}
+    for passage in ('Pain did not differ between groups, p>0.05.', 'Pain did not differ between groups (p >0.05), nor nausea.'):
+        issues = []
+        assert envelope_text.test(statement, result, issues, {'W1-p1': passage})['comparison'] == '>', passage
+    for text in ('Pain on postoperative days 0–2.', 'Pain on postoperative days 0–2, and later.', 'Pain on days 0–2'):
+        rows = envelope_text.quantities(text, spans=True)
+        assert [(r['low']['decimal'], r['high']['decimal'], r['unit']) for r in rows] == [('0', '2', 'days')], text
+
+
 def test_a_value_written_with_trailing_decimal_zeros_is_read_and_sent_as_recorded():
     statement = 'Blood loss was 944.34 mL with two doses and 995.20 mL with one.'
     found = envelope_text._stated(statement, '995.2')
@@ -1425,6 +1460,8 @@ def test_a_percentage_the_statement_writes_is_a_groups_proportion_only_when_its_
         {'decimal': '16.8', 'span': {'start': 21, 'end': 25, 'text': '16.8'}},
         {'decimal': '41.5', 'span': {'start': 53, 'end': 57, 'text': '41.5'}}]
     assert row['envelope']['assertion']['value']['proportion_scale'] == 'percent'
+    assert row['origins']['/assertion/value/groups/0/proportion'] == envelope_text.TEXT
+    assert row['origins']['/assertion/value/groups/1/proportion'] == envelope_text.TEXT
     assert envelope_text.rounded_share(statement, '20', '119')['decimal'] == '16.8'
     assert envelope_text.rounded_share('16.7% versus 41.5%', '20', '119') is None
     assert envelope_text.rounded_share('17% versus 16.8%', '20', '119') is None
