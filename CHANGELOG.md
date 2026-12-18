@@ -2,7 +2,7 @@
 
 ## v0.34.8 on 18th of December, 2026
 
-- Check every contribution the test suite builds with Resolvent's own validator at the pinned revision; CI checks out that revision and fails on a refusal, naming the test that built it. A sealed run whose claim writes its value as `.046` for 0.046 is the regression case Resolvent refused.
+- Check every contribution the test suite builds, including the compact bytes the receiver reads, with Resolvent's own validator at the pinned revision; CI checks out that revision and fails on a refusal, naming the test that built it. A sealed run whose claim writes its value as `.046` for 0.046 is the regression case Resolvent refused.
 - Add `scripts/check_resolvent_contribution.py` to check contribution files, or a finished run's export through the API, against a Resolvent checkout at the pinned revision.
 
 ## v0.34.6 on 17th of December, 2026

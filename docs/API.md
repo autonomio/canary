@@ -313,10 +313,13 @@ the same revision's [schema](https://github.com/autonomio/resolvent/blob/b763776
 unchanged since `caf1f0b` (#107).
 Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
-Every contribution the test suite builds is checked by [Resolvent's own validator](https://github.com/autonomio/resolvent/blob/b763776/scripts/model.py#L375)
-at the pinned receiver, `sealed_envelopes.RESOLVENT_REVISION`: its submission schema, then `validate_submission`, the
-checks Resolvent runs on a contribution before admitting it. CI checks out autonomio/resolvent at that revision, and a
-contribution it refuses fails the run, naming the test that built it. Locally, set `CANARY_RESOLVENT_CHECKOUT` to a
+Every contribution the test suite builds through the exporter, the edition builder and the compact encoder is checked
+by [Resolvent's own validator](https://github.com/autonomio/resolvent/blob/b763776/scripts/model.py#L375) at the pinned
+receiver, `sealed_envelopes.RESOLVENT_REVISION`: its submission schema, then `validate_submission`, the checks Resolvent
+runs on a contribution before admitting it. Each edition is checked alone; the chain of editions is not
+([TD-002](TechnicalDebt.md)). A test marked `resolvent_refuses` builds refused contributions on purpose and is left
+out. CI checks out autonomio/resolvent at that revision, and a contribution it refuses, or one that cannot be written
+as JSON, fails the run, naming the test that built it. Locally, set `CANARY_RESOLVENT_CHECKOUT` to a
 checkout at the pinned revision; without one the replay is skipped. `scripts/check_resolvent_contribution.py` checks
 contribution files, or a finished run's export through the API with `--run`, its parts joined. Resolvent's core is not
 an installable package, so Canary cannot call the validator at export time. The pin moves together with each protocol
