@@ -179,9 +179,27 @@ def test_a_synthesis_gives_the_value_type_the_claim_records():
     assert found['value'] == {'type': 'qualitative', 'text': 'Favours synbiotic.'}
     found, _ = value('quantitative')
     assert found['value']['number']['decimal'] == '1.18'
-    rows, _ = built(dict(synthesis_graph(), claims=[claim(assertion=dict(ASSERTION, value_type='interval'))]))
+    rows, _ = built(dict(synthesis_graph(), claims=[claim(assertion=dict(ASSERTION, value_type='interval'), study_result_ids=[])]))
     assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown'
     assert {'kind': 'value_type_not_in_result', 'value_type': 'interval', 'synthesis_id': 'Y1'} in rows[0]['issues']
+
+
+def test_a_synthesis_without_statistics_never_replaces_the_claims_own_result():
+    text = 'Eradication was 1.22 times as likely with the synbiotic.'
+    plain, _ = built({'claims': [claim(text=text)]})
+    for method in ('narrative', 'swim', 'imported'):
+        rows, _ = built(dict(synthesis_graph(statistics=None, method={'kind': method}), claims=[claim(text=text)]))
+        assert rows[0]['envelope']['assertion']['value'] == plain[0]['envelope']['assertion']['value'], method
+        assert rows[0]['envelope']['assertion']['value']['number']['span']['text'] == '1.22'
+        assert not any(i['kind'] == 'value_type_not_in_result' for i in rows[0]['issues'])
+    pooled, _ = built(dict(synthesis_graph(**statistics('reproduced')), claims=[claim(text=POOLED)]))
+    assert pooled[0]['envelope']['assertion']['value']['number']['decimal'] == '1.18'
+    both = dict(synthesis_graph(statistics=None, method={'kind': 'narrative'}), claims=[claim(text=text, study_result_ids=['R1', 'R2'])],
+                study_results=[result(), dict(result(), id='R2')])
+    rows, _ = built(both)
+    assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown'
+    assert {'kind': 'several_results_synthesis_without_statistics', 'synthesis_id': 'Y1',
+            'study_result_ids': ['R1', 'R2']} in rows[0]['issues']
 
 
 def test_a_pooled_value_is_not_sent_once_a_result_it_used_is_corrected():
@@ -233,9 +251,10 @@ def test_a_synthesis_sends_its_primary_pooled_estimate_only_when_canary_reproduc
 
 def test_a_synthesis_in_words_gives_a_qualitative_or_directional_value_and_no_number():
     words = synthesis_graph(statistics=None, explanation={'direction': 'Favours the synbiotic.'}, method={'kind': 'narrative'})
+    words['claims'] = [claim(text=POOLED, study_result_ids=[])]
     assert built(words)[0][0]['envelope']['assertion']['value'] == {'type': 'qualitative', 'text': 'Favours the synbiotic.'}
     directional = dict(ASSERTION, value_type='directional', direction='increase')
-    rows, _ = built(dict(words, claims=[claim(text='Eradication increased.', assertion=directional)]))
+    rows, _ = built(dict(words, claims=[claim(text='Eradication increased.', assertion=directional, study_result_ids=[])]))
     assert rows[0]['envelope']['assertion'] == {'relation': 'comparative', 'value': {'type': 'directional', 'direction': 'increase'}}
 
 
@@ -367,7 +386,7 @@ def test_each_value_is_tied_to_the_one_place_the_claim_writes_it():
 
 
 def test_a_value_the_claim_does_not_write_or_writes_twice_keeps_no_span_and_is_listed():
-    row = anchored('Eradication rose from 1.0 to 1.0 with the synbiotic, a risk ratio of 1.220.')
+    row = anchored('Eradication rose from 1.0 to 1.0 with the synbiotic, a risk ratio of 1.23.')
     assertion = row['envelope']['assertion']
     assert assertion['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
     assert 'span' not in assertion['uncertainty']['low']
@@ -624,6 +643,14 @@ def test_a_value_takes_no_span_inside_a_number_of_the_other_sign():
     found = {'decimal': '1.22', 'span': {'start': 1, 'end': 5, 'text': '1.22'}}
     assert not envelopes.check_span('-1.22', found)
     assert not envelopes.check_span('-1.22', {'decimal': '-1.22', 'span': {'start': 1, 'end': 5, 'text': '1.22'}})
+
+
+def test_a_span_written_with_a_leading_decimal_point_never_passes_the_check():
+    assert not envelopes.check_span('P = .107.', {'decimal': '0.107', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
+    assert not envelopes.check_span('a change of -.5', {'decimal': '-0.5', 'span': {'start': 12, 'end': 15, 'text': '-.5'}})
+    assert not envelopes.check_span('P = .107.', {'decimal': '-0.107', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
+    assert not envelopes.check_span('P = .107.', {'decimal': '0.108', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
+    assert not envelopes.check_span('P = .107.', {'decimal': '107', 'span': {'start': 5, 'end': 8, 'text': '107'}})
 
 
 def test_a_proposal_to_replace_an_envelope_decision_leaves_it_standing_until_decided():
@@ -1472,3 +1499,69 @@ assert.match(envelopeIssue({kind:'value_unit_mismatch',where:'/scope/asserted/qu
 assert.match(envelopeIssue({kind:'value_shared_span',where:'/scope/asserted/quantities/0/value',decimal:'1',unit:'months',with:['/scope/asserted/quantities/1/value']}),
   /The claim’s words for 1 months are also the words of recorded quantity 2, so the value is not tied to them/);
 ''')
+
+
+def test_a_positive_bound_after_a_range_dash_is_written_and_a_negative_one_is_not():
+    for dash in ('-', '–', '−'):
+        text = f'RR 0.41; 98.6% CI 0.23{dash}0.71.'
+        assert envelopes.written_places(text, '0.71') == [(23, 27)], dash
+        assert envelopes.written_places(text, '-0.71') == [], dash
+    assert envelopes.written_places('a change of −0.71 units', '0.71') == []
+    assert envelopes.written_places('a change of −0.71 units', '-0.71') == [(12, 17)]
+    assert envelopes.written_places('from −1.09 to −0.27', '-0.27') == [(14, 19)]
+
+
+def test_an_imported_synthesis_without_statistics_gives_the_published_estimate_of_its_one_result():
+    precision = {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('0.11'), 'high': bound('0.22')}
+    review = result('R2', estimate=dict(bound('0.16', 'W1-p2'), origin='reported'), precision=precision,
+                    effect_measure=bound('Odds ratio'))
+    text = 'Pecold et al. (2022) reported a pooled odds ratio of 0.16 (95% confidence interval 0.11 to 0.22).'
+    graph = dict(synthesis_graph(statistics=None, method={'kind': 'imported'}, study_result_ids=['R2']),
+                 claims=[claim(text=text, study_result_ids=['R1', 'R2'])], study_results=[result(), review])
+    rows, _ = built(graph)
+    assertion = rows[0]['envelope']['assertion']
+    assert assertion['value']['number']['span']['text'] == '0.16'
+    assert assertion['uncertainty']['level'] == '95'
+    assert [assertion['uncertainty'][end]['span']['text'] for end in ('low', 'high')] == ['0.11', '0.22']
+    assert not any(i['kind'].startswith('several_results') for i in rows[0]['issues'])
+    assert rows[0]['envelope']['provenance']['derivation'] == {'kind': 'reported'}, \
+        'the value is the published estimate of the one result the imported synthesis reads, not a calculation'
+    for method, ids in (('narrative', ['R2']), ('imported', ['R1', 'R2'])):
+        graph['syntheses'][0].update(method={'kind': method}, study_result_ids=ids)
+        rows, _ = built(graph)
+        assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown', method
+        assert any(i['kind'] == 'several_results_synthesis_without_statistics' for i in rows[0]['issues'])
+
+
+def test_a_value_written_with_trailing_decimal_zeros_is_read_and_sent_without_its_span():
+    row = anchored('Eradication was 1.220 times as likely with the synbiotic (95% CI 1.00 to 1.490).')
+    assertion = row['envelope']['assertion']
+    assert assertion['value']['number'] == {'decimal': '1.22'}, \
+        '1.220 states the recorded 1.22, but Resolvent 1.5 refuses the span, so the value goes without it'
+    assert [assertion['uncertainty'][end] for end in ('low', 'high')] == [{'decimal': '1.0'}, {'decimal': '1.49'}]
+    assert [(i['kind'], i['where']) for i in value_issues(row)] == [
+        ('span_check_failed', '/assertion/value/number'), ('span_check_failed', '/assertion/uncertainty/low'),
+        ('span_check_failed', '/assertion/uncertainty/high')]
+    assert row['anchors'] == {'values': 3, 'anchored': 0}
+    for text, value in (('995.20 mL', '995.2'), ('a 0.50 change', '0.5'), ('P = .050', '0.05')):
+        assert envelopes.written_places(text, value), text
+    for text, value in (('1.225 times', '1.22'), ('12.20 times', '1.22'), ('1.2 times', '1.22'), ('10 times', '1.0')):
+        assert envelopes.written_places(text, value) == [], text
+
+
+def test_a_span_writes_a_decimal_only_as_resolvent_reads_it():
+    statement = 'Blood loss was 995.20 mL, 1,234 mL in all, versus 16.8% (P = .107; 0.23–0.71), +2.5 and −1.5.'
+
+    def holds(text, decimal):
+        start = statement.index(text)
+        return claim_envelopes.check_span(statement, {'decimal': decimal, 'span': {'start': start, 'end': start + len(text),
+                                                                                  'text': text}})
+
+    assert holds('1,234', '1234') and holds('16.8', '16.8') and holds('0.71', '0.71')
+    assert holds('+2.5', '2.5') and holds('−1.5', '-1.5')
+    assert not holds('995.20', '995.2') and not holds('.107', '0.107'), \
+        'Resolvent 1.5 refuses trailing zeros and a bare decimal point, so Canary drops such a span before sending it'
+    assert not any(holds('995.20', wrong) for wrong in ('9952', '99520', '99.52', '9.952', '995.21', '-995.2'))
+    assert not holds('16.8', '168') and not holds('.107', '107') and not holds('1,234', '12.34') and not holds('0.71', '-0.71')
+    comma = 'A score of 1,23 points.'
+    assert not claim_envelopes.check_span(comma, {'decimal': '123', 'span': {'start': 11, 'end': 15, 'text': '1,23'}})

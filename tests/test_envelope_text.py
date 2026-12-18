@@ -204,13 +204,11 @@ def test_every_power_of_ten_form_of_a_dose_is_read_and_its_exponent_is_never_a_d
         assert dose['value']['decimal'] == '5000000000' and dose['value']['span']['text'] == written
 
 
-def test_a_value_written_with_a_power_of_ten_a_bare_point_or_a_grouped_mantissa_is_kept_anchored_and_measured(tmp_path):
+def test_a_value_written_with_a_power_of_ten_or_a_grouped_mantissa_is_kept_anchored_and_measured(tmp_path):
     from canary import measurement
     for statement, decimal, words, row in (('Counts reached 5 × 10^9 overall.', '5000000000', '5 × 10^9', 'C1/5/1'),
                                            ('The ratio was 1.5 × 10^-3.', '0.0015', '1.5 × 10^-3', 'C1/1.5/1'),
-                                           ('The difference held (p = .03).', '0.03', '.03', 'C1/.03/1'),
-                                           ('Patients took 1,000 x 10^6 daily.', '1000000000', '1,000 x 10^6', 'C1/1,000/1'),
-                                           ('The mean fell by −.03 units.', '-0.03', '−.03', 'C1/.03/1')):
+                                           ('Patients took 1,000 x 10^6 daily.', '1000000000', '1,000 x 10^6', 'C1/1,000/1')):
         envelope = {'assertion': {'value': {'type': 'quantitative', 'number': {'decimal': decimal}}}}
         issues = []
         envelopes.stated_only(statement, envelope['assertion'], issues)
@@ -220,6 +218,17 @@ def test_a_value_written_with_a_power_of_ten_a_bare_point_or_a_grouped_mantissa_
         joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': envelope,
                                                'origins': {}}]}, tmp_path, None)
         assert {r['id']: r['anchor'] is not None for r in joined['rows']}[row], statement
+
+
+def test_a_value_written_with_a_bare_point_is_kept_without_its_span():
+    for statement, decimal in (('The difference held (p = .03).', '0.03'), ('The mean fell by −.03 units.', '-0.03')):
+        envelope = {'assertion': {'value': {'type': 'quantitative', 'number': {'decimal': decimal}}}}
+        issues = []
+        envelopes.stated_only(statement, envelope['assertion'], issues)
+        counted = envelopes.anchor(statement, envelope, issues)
+        assert envelope['assertion']['value']['number'] == {'decimal': decimal}, statement
+        assert issues == [{'kind': 'span_check_failed', 'where': '/assertion/value/number', 'decimal': decimal}]
+        assert counted == {'values': 1, 'anchored': 0}, statement
 
 
 def test_a_value_is_not_kept_from_words_of_the_other_sign():
@@ -238,7 +247,7 @@ def test_a_p_value_written_with_a_power_of_ten_is_read_whole():
         issues = []
         found = envelope_text.test(statement, {'outcome_result': {'qualitative': held}}, issues)
         assert issues == [] and found['value']['decimal'] == decimal, statement
-        assert envelopes.check_span(statement, found['value'])
+        assert envelopes.check_span(statement, found['value']) == (held != 'p = .03'), statement
     issues = []
     found = envelope_text.test('Effect held (p = 2.3e-5).', {'outcome_result': {'qualitative': 'p = 2.3'}}, issues)
     assert 'state' in found and issues[0]['kind'] == 'test_not_in_result'
@@ -340,8 +349,12 @@ def test_scope_quantities_come_from_the_recorded_rows_with_ranges_sizes_and_popu
         {'kind': 'sample_size', 'value': {'decimal': '69'}, 'unit': 'participants',
          'analysis_population': 'intention_to_treat'}]
     asserted = row['envelope']['scope']['asserted']['quantities']
-    assert [(q['kind'], q.get('subject')) for q in asserted] == [('age', None), ('dose', 'inulin'), ('duration', 'inulin')]
-    assert {v for p, v in row['origins'].items() if p.startswith('/scope/')} == {envelope_text.FIELD}
+    assert [(q['kind'], q.get('subject')) for q in asserted] == [('age', None), ('dose', 'inulin'), ('duration', 'inulin'),
+                                                                 ('duration', None)]
+    assert asserted[-1]['low']['span'] == span(STATEMENT, '4', STATEMENT.index('4–6')) and asserted[-1]['unit'] == 'weeks'
+    timed = f'/scope/asserted/quantities/{len(asserted) - 1}'
+    assert {v for p, v in row['origins'].items() if p.startswith('/scope/') and not p.startswith(timed)} == {envelope_text.FIELD}
+    assert {v for p, v in row['origins'].items() if p.startswith(timed)} == {envelope_text.TEXT}
 
 
 def test_the_text_reader_adds_only_a_kind_no_result_records_and_lists_one_that_disagrees():
@@ -804,12 +817,18 @@ def test_a_typed_time_point_with_a_thousands_separator_is_read():
     assert not any(i['kind'] == 'value_not_decimal' for i in found['issues'])
 
 
-def test_a_statements_time_point_is_the_results_time_point_and_no_asserted_duration():
+def test_a_statements_time_point_the_result_records_is_an_asserted_duration_with_its_span():
     timing = {'value': bound('12'), 'unit': 'week', 'from': 'randomization', 'from_other': None}
-    for statement, changes in (('at 12 weeks', {'timing': timing}),
-                               ('4–6 weeks after treatment', {'quantities': [quantity('dose', 'mg', '900')]})):
-        found = from_fields(f'Eradication was 27/35 versus 20/34 {statement}.', **changes)
-        assert not any(q['kind'] == 'duration' for q in found['envelope']['scope'].get('asserted', {}).get('quantities', []))
+    for statement, changes, numbers in (('at 12 weeks', {'timing': timing}, {'value': '12'}),
+                                        ('4–6 weeks after treatment', {'quantities': [quantity('dose', 'mg', '900')]},
+                                         {'low': '4', 'high': '6'})):
+        text = f'Eradication was 27/35 versus 20/34 {statement}.'
+        found = from_fields(text, **changes)
+        durations = [q for q in found['envelope']['scope']['asserted']['quantities'] if q['kind'] == 'duration']
+        assert [{k: q[k]['decimal'] for k in numbers} for q in durations] == [numbers], statement
+        where = len(text) - len(statement) - 1
+        assert all(q[k]['span']['start'] == text.index(v, where) and q[k]['span']['text'] == v
+                   for q in durations for k, v in numbers.items()), statement
         assert not any(i['kind'] == 'quantity_not_in_result' for i in found['issues']), statement
     other = from_fields('Eradication was 27/35 versus 20/34 at 26 weeks.', timing=timing)
     assert {'kind': 'quantity_not_in_result', 'quantity': 'duration', 'decimals': ['26']} in other['issues']
@@ -1308,7 +1327,7 @@ def test_a_group_size_matches_its_arm_by_the_role_its_description_gives_as_by_a_
     recorded = compared(scope=dict(SCOPE, quantities=[size]), rows=[dict(row, role=role) for row, role in zip(
         groups(('G1', '77.1', '35'), ('G2', '58.8', '34')), ('intervention', 'comparator'))])
     for row in (inferred, recorded):
-        assert [q['value'] for q in row['envelope']['scope']['asserted']['quantities']] == [
+        assert [q['value'] for q in row['envelope']['scope']['asserted']['quantities'] if q['kind'] == 'sample_size'] == [
             {'decimal': '35', 'span': span(STATEMENT, '35')}]
         assert not any(i['kind'] == 'asserted_quantity_not_observed' for i in row['issues'])
 
@@ -1331,3 +1350,125 @@ def test_a_group_proportion_is_never_tied_to_the_digits_of_a_confidence_level():
     row = compared(statement, rows=groups(('G1', '95', '35'), ('G2', '58.8', '34')))
     assert row['envelope']['assertion']['value'] == {'type': 'quantitative',
                                                      'number': {'decimal': '1.31', 'span': stated(statement, '1.31')}}
+
+
+def test_a_range_of_ages_after_a_word_for_people_is_an_age_and_mixed_units_give_two_limits():
+    statement = 'Children 3 months–5 years with acute gastroenteritis'
+
+    def other(end, unit):
+        return {'state': 'not_applicable', 'note': f'The {end} limit is written in {unit}, and units are never converted.'}
+
+    found = envelope_text.quantities(statement, spans=True)
+    assert found == [
+        {'kind': 'age', 'low': {'decimal': '3', 'span': {'start': 9, 'end': 10, 'text': '3'}}, 'high': other('upper', 'years'),
+         'unit': 'months'},
+        {'kind': 'age', 'low': other('lower', 'months'), 'high': {'decimal': '5', 'span': {'start': 18, 'end': 19, 'text': '5'}},
+         'unit': 'years'}]
+    shape = envelopes.definition('envelope')
+    jsonschema.validate({'scope': {'asserted': {'quantities': found}}}, shape)
+    assert envelope_text.quantities('infants 6 to 24 months', spans=False) == [
+        {'kind': 'age', 'low': {'decimal': '6'}, 'high': {'decimal': '24'}, 'unit': 'months'}]
+    assert envelope_text.quantities('Children 0.5–5 years old', spans=False) == [
+        {'kind': 'age', 'low': {'decimal': '0.5'}, 'high': {'decimal': '5'}, 'unit': 'years'}]
+    assert envelope_text.quantities('children aged 1–6 years', spans=False) == [
+        {'kind': 'age', 'low': {'decimal': '1'}, 'high': {'decimal': '6'}, 'unit': 'years'}]
+    for statement in ('20/34 children 4–6 weeks after treatment', 'treatment for 2–4 weeks', 'patients 3 months of follow-up'):
+        assert all(row['kind'] == 'duration' for row in envelope_text.quantities(statement, spans=False)), statement
+
+
+def test_a_p_value_the_result_does_not_hold_is_sent_only_when_a_passage_it_cites_states_it():
+    statement = 'Persistent vomiting was 10 of 88 versus 14 of 88 (P>0.05).'
+    result = {'outcome_result': {'precision': {'state': 'measured_not_reported', 'passage_ids': ['W1-p0065']},
+                                 'qualitative': None}}
+    table = {'W1-p0065': 'No of vomiting episodes (4 hours) | Persistent vomiting | 10 | 14 | >0.05'}
+    issues = []
+    test = envelope_text.test(statement, result, issues, table)
+    assert test == {'comparison': '>', 'value': {'decimal': '0.05', 'span': {'start': 52, 'end': 56, 'text': '0.05'}}}
+    assert issues == []
+    for passages in ({}, {'W1-p0065': 'Persistent vomiting | 10 | 14 | <0.05'}, {'W1-p0065': 'Persistent vomiting | >0.051'},
+                     {'W2-p0001': 'Persistent vomiting | >0.05'}, {'W1-p0065': 'aged 1>0.05'}):
+        issues = []
+        assert envelope_text.test(statement, result, issues, passages) == {'state': 'unknown', 'note': envelope_text.UNCHECKED}
+        assert issues == [{'kind': 'test_not_in_result', 'comparison': '>', 'decimal': '0.05'}], passages
+
+
+@pytest.mark.parametrize('methods', [
+    'Statistical analysis used the chi-square test. P>0.05 was considered not significant.',
+    'Differences were significant at P>0.05 in the sensitivity analysis.',
+    'The significance threshold was set at P>0.05.',
+    'A level of significance of P>0.05 was used.',
+    'Two-sided tests with \u03b1 >0.05 were used.',
+])
+def test_a_cited_sentence_that_sets_the_significance_threshold_never_backs_a_stated_test(methods):
+    statement = 'Persistent vomiting was 10 of 88 versus 14 of 88 (P>0.05).'
+    result = {'outcome_result': {'precision': {'state': 'measured_not_reported', 'passage_ids': ['W1-p0010', 'W1-p0065']},
+                                 'qualitative': None}}
+    issues = []
+    assert envelope_text.test(statement, result, issues, {'W1-p0010': methods}) == {'state': 'unknown',
+                                                                                   'note': envelope_text.UNCHECKED}
+    assert issues == [{'kind': 'test_not_in_result', 'comparison': '>', 'decimal': '0.05'}]
+    cell = {'W1-p0010': methods, 'W1-p0065': 'Persistent vomiting | 10 | 14 | >0.05'}
+    issues = []
+    assert envelope_text.test(statement, result, issues, cell)['comparison'] == '>' and issues == []
+    joined = {'W1-p0010': methods + ' Persistent vomiting differed little between groups (p>0.05).'}
+    issues = []
+    assert envelope_text.test(statement, result, issues, joined)['comparison'] == '>' and issues == []
+
+
+def test_a_cited_value_counts_as_a_p_value_only_after_a_p_or_opening_its_cell_or_line():
+    statement = 'Pain did not differ (P = 0.05).'
+    result = {'outcome_result': {'precision': {'state': 'measured_not_reported', 'passage_ids': ['W1-p1']}, 'qualitative': None}}
+    for passage, sent in (('Pain scores were similar (RR = 0.05 (P = 0.84)).', False),
+                          ('Pain scores were similar (RR 0.5, P = 0.05).', True),
+                          ('Pain scores were similar (p-value = 0.05).', True),
+                          ('Pain\n= 0.05\nNausea', True), ('Pain | 4.1 | 3.9 | =0.05', True),
+                          ('Pain scores were similar (mean difference = 0.05).', False)):
+        issues = []
+        found = envelope_text.test(statement, result, issues, {'W1-p1': passage})
+        assert ('comparison' in found) is sent and (issues == []) is sent, passage
+
+
+def test_a_cited_p_value_or_window_at_the_end_of_a_sentence_is_read():
+    statement = 'Pain did not differ (P>0.05).'
+    result = {'outcome_result': {'precision': {'state': 'measured_not_reported', 'passage_ids': ['W1-p1']}, 'qualitative': None}}
+    for passage in ('Pain did not differ between groups, p>0.05.', 'Pain did not differ between groups (p >0.05), nor nausea.'):
+        issues = []
+        assert envelope_text.test(statement, result, issues, {'W1-p1': passage})['comparison'] == '>', passage
+    for text in ('Pain on postoperative days 0–2.', 'Pain on postoperative days 0–2, and later.', 'Pain on days 0–2'):
+        rows = envelope_text.quantities(text, spans=True)
+        assert [(r['low']['decimal'], r['high']['decimal'], r['unit']) for r in rows] == [('0', '2', 'days')], text
+
+
+def test_a_value_written_with_trailing_decimal_zeros_is_read_and_sent_as_recorded():
+    statement = 'Blood loss was 944.34 mL with two doses and 995.20 mL with one.'
+    found = envelope_text._stated(statement, '995.2')
+    assert found == {'decimal': '995.2', 'span': {'start': 44, 'end': 50, 'text': '995.20'}}
+    assert envelope_text._stated(statement, '995.21') is None and envelope_text._stated('loss of 9952.0 mL', '995.2') is None
+
+
+def shares(*counts):
+    return [{'group_id': g, 'value': bound(f'{e / n:.10f}'), 'events': bound(str(e)),
+             'standard_deviation': None, 'denominator': bound(str(n))} for g, e, n in counts]
+
+
+def test_a_percentage_the_statement_writes_is_a_groups_proportion_only_when_its_counts_round_to_it():
+    rows = shares(('G1', 20, 119), ('G2', 49, 118))
+    statement = 'Vomiting occurred in 16.8% with the synbiotic versus 41.5% with triple therapy.'
+    row = compared(statement, rows=rows, units='proportion')
+    groups = row['envelope']['assertion']['value']['groups']
+    assert [g['proportion'] for g in groups] == [
+        {'decimal': '16.8', 'span': {'start': 21, 'end': 25, 'text': '16.8'}},
+        {'decimal': '41.5', 'span': {'start': 53, 'end': 57, 'text': '41.5'}}]
+    assert row['envelope']['assertion']['value']['proportion_scale'] == 'percent'
+    assert row['origins']['/assertion/value/groups/0/proportion'] == envelope_text.TEXT
+    assert row['origins']['/assertion/value/groups/1/proportion'] == envelope_text.TEXT
+    assert envelope_text.rounded_share(statement, '20', '119')['decimal'] == '16.8'
+    assert envelope_text.rounded_share('16.7% versus 41.5%', '20', '119') is None
+    assert envelope_text.rounded_share('17% versus 16.8%', '20', '119') is None
+    assert envelope_text.rounded_share('16.8% versus 41.5% (RR 0.41; 95% CI 0.23–0.71)', '95', '100') is None
+    tied = compared('Vomiting occurred in 16.8% with the synbiotic and with triple therapy.',
+                    rows=shares(('G1', 20, 119), ('G2', 20, 119)), units='proportion')
+    tied_groups = tied['envelope']['assertion']['value']['groups']
+    assert len(tied_groups) == 2
+    assert all(g['proportion'] == {'state': 'unknown', 'note': "The percentage the statement writes rounds from more "
+                                   "than one group's events over its total, so it is not sent."} for g in tied_groups)

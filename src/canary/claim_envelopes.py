@@ -8,7 +8,7 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
 from . import envelope_text, study_table
-from .envelope_text import DECIMAL_LENGTH, POWER, digits_of, power_value
+from .envelope_text import DECIMAL_LENGTH, POWER, power_value
 from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS, TIME_UNITS
 from .coverage_protocol import TIME_ORIGINS as PROTOCOL_ORIGINS
 
@@ -385,6 +385,15 @@ def recorded_only(kind: str | None, recorded: Record, issues: list[Record]) -> A
     return unstated('unknown', f'The claim records a {kind} value that its study results do not give.')
 
 
+def imported_result(synthesis: Record | None, results: dict[Any, Record]) -> Record | None:
+    """The one study result an imported synthesis without statistics reads its published estimate from, or None."""
+    if not isinstance(synthesis, dict) or isinstance(synthesis.get('statistics'), dict) \
+            or (synthesis.get('method') or {}).get('kind') != 'imported':
+        return None
+    ids = synthesis.get('study_result_ids') or []
+    return results.get(ids[0]) if len(ids) == 1 and isinstance(ids[0], str) else None
+
+
 def synthesis_value(kind: str | None, recorded: Record, synthesis: Record, issues: list[Record],
                     corrected: list[Record] | None = None) -> tuple[Any, Any]:
     """The assertion's value and uncertainty from a synthesis, for the value type the claim records: a pooled estimate,
@@ -644,15 +653,20 @@ def _derivation(result: Record) -> Any:
             'inputs': list(dict.fromkeys(inputs)) or unstated('unknown')}
 
 
-def provenance(claim: Record, results: list[Record], synthesis: Record | None) -> Record:
-    """Where the envelope comes from: the claim's evidence, the reports its results cite and how its value was got."""
+def provenance(claim: Record, results: list[Record], synthesis: Record | None, valued_by: Record | None = None) -> Record:
+    """Where the envelope comes from: the claim's evidence, the reports its results cite and how its value was got: from
+    `valued_by`, the one study result the value was taken from, when there is one, as for an imported estimate or a
+    synthesis without statistics; otherwise from the synthesis that pooled it or the claim's one result."""
     sources = list(dict.fromkeys(s for r in results for s in r.get('source_ids') or [] if _text(s)))
     found: Record = {}
     if claim.get('evidence_ids'):
         found['evidence_ids'] = list(dict.fromkeys(claim['evidence_ids']))
     if sources:
         found['source_ids'] = sources
-    if synthesis is not None:
+    if valued_by is not None:
+        if _derivation(valued_by) is not None:
+            found['derivation'] = _derivation(valued_by)
+    elif synthesis is not None:
         method = synthesis.get('method') if isinstance(synthesis.get('method'), dict) else {}
         found['derivation'] = {'kind': 'calculated', 'method': ': '.join(filter(None, [method.get('kind'), _text(method.get('description'))]))
                                or unstated('unknown'), 'inputs': list(synthesis.get('study_result_ids') or []) or unstated('unknown')}
@@ -703,12 +717,16 @@ def _stated_parts(envelope: Record) -> Iterator[tuple[str, Record]]:
 
 
 def _places(text: str, value: str) -> list[re.Match]:
-    """Each place `text` writes the decimal `value` as a whole number."""
+    """Each place `text` writes the decimal `value` as a whole number, with or without zeros after its last decimal
+    digit, as 995.20 writes 995.2. A dash between two numbers, as in 0.23–0.71, joins a range and makes neither
+    negative."""
     negative = value.startswith('-')
     signs = re.escape(MINUS)
-    pattern = (f'[{signs}]' if negative else '') + re.escape(value.lstrip('-'))
-    return [m for m in re.finditer(rf'(?<![0-9.{signs}]){pattern}', text)
-            if not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
+    pattern = (f'[{signs}]' if negative else '') + re.escape(value.lstrip('-')) + ('0*' if '.' in value else '')
+    return [m for m in re.finditer(rf'(?<![0-9.]){pattern}', text)
+            if (negative or m.start() == 0 or text[m.start() - 1] not in MINUS or _ranged(text, m.start()))
+            and not (negative and _ranged(text, m.start()))
+            and not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
 
 
 NOT_STATED = 'The statement does not state this number; it stays with the study result.'
@@ -731,9 +749,11 @@ def written_places(text: str, value: str) -> list[tuple[int, int]]:
     unsigned = value.lstrip('-')
     signs = re.escape(MINUS)
     if unsigned.startswith('0.'):
-        pattern = (f'[{signs}]' if negative else '') + re.escape(unsigned[1:])
-        found += [(m.start(), m.end()) for m in re.finditer(rf'(?<![0-9.,{signs}]){pattern}', text)
-                  if not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
+        pattern = (f'[{signs}]' if negative else '') + re.escape(unsigned[1:]) + '0*'
+        found += [(m.start(), m.end()) for m in re.finditer(rf'(?<![0-9.,]){pattern}', text)
+                  if (negative or m.start() == 0 or text[m.start() - 1] not in MINUS or _ranged(text, m.start()))
+                  and not (negative and _ranged(text, m.start()))
+                  and not _continues(text, m.end()) and not _in_notation(text, m.start(), m.end())]
     try:
         exact = Fraction(value)
     except ValueError:
@@ -774,10 +794,6 @@ def stated_only(statement: Any, assertion: Record, issues: list[Record]) -> None
 MINUS = '-\u2212\u2013'
 
 
-def _digits(text: str) -> str:
-    return re.sub(r'[^0-9]', '', text)
-
-
 EXPONENT = re.compile(r'\s*(?:[eE]\s*[-+\u2212]?\s*[0-9]|[x\u00d7\u00b7*]\s*10)')
 
 
@@ -796,12 +812,6 @@ def _continues(statement: str, end: int) -> bool:
     return bool(re.match(r'[0-9]|\.[0-9]', rest)) or EXPONENT.match(rest) is not None
 
 
-def _signed(text: str) -> str:
-    """A number's sign and digits, reading a minus, minus sign or en dash before it as negative."""
-    stripped = text.strip()
-    return ('-' if stripped[:1] in MINUS else '') + _digits(stripped)
-
-
 def _ranged(statement: str, start: int) -> bool:
     """Whether the dash before the number at `start` joins it to what comes before, as in 6–16 or week-6, rather
     than making it negative."""
@@ -809,17 +819,24 @@ def _ranged(statement: str, start: int) -> bool:
 
 
 def _same(written: str, decimal: str) -> bool:
-    """Whether a span's text states the decimal: the same sign and digits, a bare decimal point standing for the
-    zero before it, or a power of ten whose signed value is exactly the decimal's."""
+    """Whether a span's text writes the decimal as Resolvent's admission reads it: the same sign, digits and point,
+    allowing thousands separators in groups of three, a minus sign written as U+2212 and a leading plus, or a power of
+    ten whose value is exactly the decimal's. A span written .107 or 995.20 does not write 0.107 or 995.2."""
     powered = power_value(written)
     if powered is not None:
         return powered == Fraction(decimal)
-    return _signed(written)[:1] == _signed(decimal)[:1] and digits_of(written) == digits_of(decimal)
+    text = written.replace('\u2212', '-')
+    grouped = GROUPED.fullmatch(text)
+    if grouped:
+        text = text.replace(grouped['sep'], '')
+    return text == decimal or (not decimal.startswith('-') and text == '+' + decimal)
+
+
+GROUPED = re.compile(r'[+-]?[0-9]{1,3}(?P<sep>[,\u2009\u202f\u00a0])[0-9]{3}(?:(?P=sep)[0-9]{3})*(?:\.[0-9]+)?')
 
 
 def check_span(statement: str, found: Record) -> bool:
-    """Whether a number's span lies in the statement, quotes it exactly, and states the value: its digits equal the
-    value's, or it is a power of ten exactly equal to it."""
+    """Whether a number's span lies in the statement, quotes it exactly, and writes the value as `_same` decides."""
     span = found.get('span')
     return (isinstance(span, dict) and isinstance(statement, str) and 0 <= span.get('start', -1) < span.get('end', -1)
             <= len(statement) and statement[span['start']:span['end']] == span.get('text')
@@ -1052,7 +1069,7 @@ def disputed_assertion(recorded: list[tuple[str, Any]]) -> tuple[Record, Record]
 
 
 def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, certainty: Record,
-          decided: dict[str, Record]) -> tuple[list[Record], list[Record], list[Record]]:
+          decided: dict[str, Record], passage_text: dict[str, str] | None = None) -> tuple[list[Record], list[Record], list[Record]]:
     """One record per claim: its 1.5 envelope or why it has none, the passages beside it and its issues; the 1.5 study
     records the envelopes name; and any study record that does not meet the 1.5 schema, with why."""
     values = Values(null_applies)
@@ -1158,24 +1175,32 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
         issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
         from_single = False
+        mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
+        pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
+        basis = mine[0] if len(mine) == 1 else None if pooled_by else imported_result(synthesis, results)
         if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
-        elif synthesis is not None:
+        elif synthesis is not None and (pooled_by or basis is None and not mine):
             stale = [i for i in _rows(graph.get('binding_issues')) if i.get('kind') == 'synthesis_uses_corrected_value'
                      and i.get('synthesis_id') == synthesis.get('id')]
             assertion['value'], pooled = synthesis_value(claimed.get('value_type'), claimed, synthesis, issues, stale)
             if pooled is not None:
                 assertion['uncertainty'] = pooled
-        elif len(own) == 1:
+        elif basis is not None:
             from_single = True
-            kind = _value_type(claimed, own[0])
-            assertion['value'] = result_value(kind, claimed, own[0], values, issues)
-            spread = uncertainty((own[0].get('outcome_result') or {}).get('precision'), values, issues) \
-                if isinstance(own[0].get('outcome_result'), dict) else None
+            kind = _value_type(claimed, basis)
+            assertion['value'] = result_value(kind, claimed, basis, values, issues)
+            spread = uncertainty((basis.get('outcome_result') or {}).get('precision'), values, issues) \
+                if isinstance(basis.get('outcome_result'), dict) else None
             if spread is not None:
                 assertion['uncertainty'] = spread
-        elif own:
-            issues.append({'kind': 'several_results_without_synthesis', 'study_result_ids': [r['id'] for r in own]})
+        elif mine and synthesis is not None:
+            issues.append({'kind': 'several_results_synthesis_without_statistics', 'synthesis_id': synthesis.get('id'),
+                           'study_result_ids': [r['id'] for r in mine]})
+            assertion['value'] = unstated('unknown', 'The claim rests on several study results and a synthesis of them '
+                                                     'that records no statistics.')
+        elif mine:
+            issues.append({'kind': 'several_results_without_synthesis', 'study_result_ids': [r['id'] for r in mine]})
             assertion['value'] = unstated('unknown', 'The claim rests on several study results and no synthesis of them.')
         else:
             assertion['value'] = recorded_only(claimed.get('value_type'), claimed, issues) \
@@ -1183,8 +1208,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 unstated('not_applicable', 'The claim rests on no study result.')
         text = claim.get('text') if isinstance(claim.get('text'), str) else ''
         stated_only(text, assertion, issues)
-        mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
-        single = mine[0] if len(mine) == 1 else None
+        single = mine[0] if len(mine) == 1 else None if pooled_by else basis
         read = []
         if single is not None:
             numbered = _states_a_number(assertion.get('value'))
@@ -1203,7 +1227,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 issues.extend(found_issues)
             else:
                 issues.extend(i for i in found_issues if i.get('kind') in envelope_text.ESTIMATE_NOT_SENT)
-        tested = envelope_text.test(text, single, issues)
+        tested = envelope_text.test(text, single, issues, passage_text)
         if tested is not None:
             assertion['test'] = tested
             if 'state' not in tested:
@@ -1233,6 +1257,10 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues,
                                                                                observed_read, times)
             read.extend(f'/scope/asserted/quantities/{i}' for i in stated_read)
+        time_quantities = envelope_text.stated_time_quantities(
+            text, stated_quantities, times, [stated_time] if stated_time is not None and isinstance(envelope.get('outcome'), dict) else [])
+        read.extend(f'/scope/asserted/quantities/{len(stated_quantities) + i}' for i in range(len(time_quantities)))
+        stated_quantities = [*stated_quantities, *time_quantities]
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
@@ -1255,7 +1283,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             envelope['design'] = {'study_ids': list(dict.fromkeys(sent))} if sent else unstated(
                 'unknown', 'Studies ' + ', '.join(unnamed) + ' have no study record that can be sent.')
             named.update(s for s in study_ids if s in named_keys)
-        found_provenance = provenance(claim, own, synthesis)
+        found_provenance = provenance(claim, own, synthesis, basis if from_single else None)
         if found_provenance:
             envelope['provenance'] = found_provenance
         assessments = study_assessments(study_ids, named_keys, bias, issues)
@@ -1323,6 +1351,7 @@ def read(view: Record, workspace, entries: list[Record], ledger: Record | None, 
     edition and the decided assessments, with the edition's number and SHA-256."""
     from . import assessments, certainty, missing_results
     from .contribution_editions import annotate
+    from .measurement import passage_texts
     answer = view.get('answer') if isinstance(view.get('answer'), dict) else {}
     answer = annotate(answer, workspace, store=store, rows=editions)
     shown = dict(view, answer=answer)
@@ -1330,7 +1359,8 @@ def read(view: Record, workspace, entries: list[Record], ledger: Record | None, 
     gaps = missing_results.review(answer, entries, last_entry)
     rated = certainty.read(shown, entries, ledger, last_entry)
     claims, studies, unsent = build(answer, null_applies=null_applies(workspace), bias=bias, missing=gaps, certainty=rated,
-                            decided=decided_envelopes(entries))
+                            decided=decided_envelopes(entries),
+                            passage_text={i: p['text'] for i, p in passage_texts(workspace, view).items()})
     known = {c['claim_id'] for c in claims}
     unattached = [{'claim_id': claim, 'entry_id': found['entry_id']} for claim, found in decided_envelopes(entries).items()
                   if claim not in known]

@@ -135,11 +135,12 @@ def _number(statement: str, start: int, end: int) -> Record:
 
 def places(statement: str, value: str, after: str = '') -> list[re.Match]:
     """Each place the statement writes `value` as a whole number, followed by `after`, with or without thousands
-    separators."""
+    separators and with or without zeros after its last decimal digit, as 995.20 writes 995.2."""
     whole, dot, fraction = value.partition('.')
-    forms = [re.escape(value)]
+    zeros = '0*' if dot else ''
+    forms = [re.escape(value) + zeros]
     if whole.isdigit() and len(whole) > 3:
-        forms.append(re.escape(f'{int(whole):,}' + dot + fraction))
+        forms.append(re.escape(f'{int(whole):,}' + dot + fraction) + zeros)
     return list(re.finditer(rf'(?<![0-9.,{DASH}^])({"|".join(forms)}){after}(?![0-9]|[.,][0-9])', statement))
 
 
@@ -149,7 +150,8 @@ def _stated(statement: str, value: str | None, after: str = '') -> Record | None
     written once, without when written more than once, or None when not written."""
     held = _held(statement, after)
     if value is not None and value.startswith('-') and decimal(value[1:]) is not None:
-        signed = [m for m in re.finditer(rf'(?<![0-9.,])(?<![0-9]\s)([-\u2212]{re.escape(value[1:])}){after}(?![0-9]|[.,][0-9])',
+        zeros = '0*' if '.' in value else ''
+        signed = [m for m in re.finditer(rf'(?<![0-9.,])(?<![0-9]\s)([-\u2212]{re.escape(value[1:])}{zeros}){after}(?![0-9]|[.,][0-9])',
                                          statement) if not any(start <= m.start(1) and m.end(1) <= end for start, end in held)]
         if len(signed) == 1:
             start, end = signed[0].start(1), signed[0].end(1)
@@ -164,7 +166,7 @@ def _stated(statement: str, value: str | None, after: str = '') -> Record | None
     if not found:
         return None
     if len(found) == 1:
-        return _number(statement, found[0].start(1), found[0].end(1))
+        return dict(_number(statement, found[0].start(1), found[0].end(1)), decimal=decimal(value))
     return {'decimal': decimal(value)}
 
 
@@ -201,6 +203,24 @@ def _half_up(value: Fraction, places_after: int) -> Fraction:
     papers round percentages."""
     scale = Fraction(10) ** places_after
     return Fraction(math.floor(value * scale + Fraction(1, 2))) / scale
+
+
+def rounded_share(statement: str, events: str | None, total: str | None) -> Record | None:
+    """The one percentage the statement writes, outside its p-values and confidence levels, that a group's recorded
+    events over its recorded total give when rounded half up to the decimal places written, as 16.8% for 20/119; None
+    when the counts are not counts or no place, or more than one, matches."""
+    counts, size = _fraction(events), _fraction(total)
+    if counts is None or not size or counts.denominator != 1 or size.denominator != 1 or not 0 <= counts <= size:
+        return None
+    held = _held(statement, '')
+    found = []
+    for match in re.finditer(rf'(?<![0-9.,{DASH}])({NUMBER})\s*%', statement):
+        if any(start <= match.start(1) and match.end(1) <= end for start, end in held):
+            continue
+        written = match.group(1).replace(',', '')
+        if _half_up(counts * 100 / size, len(written.partition('.')[2])) == Fraction(written):
+            found.append(match)
+    return _number(statement, found[0].start(1), found[0].end(1)) if len(found) == 1 else None
 
 
 def _events(statement: str, proportion: str, total: str) -> tuple[str | None, list[re.Match]]:
@@ -500,8 +520,18 @@ def group_comparison(statement: str, result: Record, study: Record | None,
                 placed = [found for text in readings if text and (found := _stated(statement, text, r'\s*%'))]
                 if len(placed) == 1:
                     group['proportion'] = placed[0]
+                elif not placed and (share := rounded_share(statement, events, size)) is not None:
+                    group['proportion'] = share
+                    read.append(f'/groups/{index}/proportion')
         stated = stated or len(group) > 1
         groups.append(group)
+    shares = [g['proportion']['span']['start'] for g in groups if 'span' in (g.get('proportion') or {})]
+    for group in groups:
+        if 'span' in (group.get('proportion') or {}) and shares.count(group['proportion']['span']['start']) > 1:
+            group['proportion'] = _unstated('unknown', 'The percentage the statement writes rounds from more than one '
+                                                       "group's events over its total, so it is not sent.")
+    read = [path for path in read if not (path.endswith('/proportion') and 'decimal' not in
+                                          (groups[int(path.split('/')[2])].get('proportion') or {}))]
     if not stated:
         return None, []
     found = {'type': 'group_comparison', 'outcome_kind': kind, 'groups': groups}
@@ -671,10 +701,12 @@ def _flattened(text: str, match: re.Match) -> str | None:
     return text[match.start(2):tail.end()] if tail else None
 
 
-def test(statement: str, result: Record | None, issues: list[Record]) -> Record | None:
+def test(statement: str, result: Record | None, issues: list[Record], passage_text: dict[str, str] | None = None) -> Record | None:
     """The statement's p-value with its comparison, =, <, >, ≤ or ≥, when the study result's recorded text holds the same
     comparison and value; <= and >= are read as ≤ and ≥. A p-value written as a power of ten without its caret, as
-    2 × 10-5, or as a bare power of ten, as 10^-5, is listed as unreadable rather than read as its first number."""
+    2 × 10-5, or as a bare power of ten, as 10^-5, is listed as unreadable rather than read as its first number. When
+    the result's text holds no such test, a passage the result cites may state the same comparison and value instead, as
+    a table cell ">0.05" does; a test neither holds stays unstated and is listed."""
     written = list(TEST.finditer(statement))
     if not written:
         return None
@@ -696,34 +728,119 @@ def test(statement: str, result: Record | None, issues: list[Record]) -> Record 
     held = ' '.join(t for t in (_text(recorded.get('qualitative')), _text(recorded.get('precision'))) if t)
     exact = Fraction(number['decimal'])
     if not any(COMPARISONS.get(m.group(1), m.group(1)) == comparison and _test_value(m.group(2)) == exact
-               and _flattened(held, m) is None for m in TEST.finditer(held)):
+               and _flattened(held, m) is None for m in TEST.finditer(held)) \
+            and not _cited_test(result, passage_text or {}, comparison, exact):
         issues.append({'kind': 'test_not_in_result', 'comparison': comparison, 'decimal': number['decimal']})
         return _unstated('unknown', UNCHECKED)
     return {'comparison': comparison, 'value': number}
 
 
+STATED_TEST = re.compile(rf'(?:(?<=\b[Pp])|(?<![\w.<>=≤≥]))(<=|>=|=|<|>|≤|≥)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9]|\.[0-9])')
+P_LABEL = re.compile(r'(?:\b[Pp](?:[\s-]*values?)?|^[\s(\[]*)\s*$')
+
+
+def _cited_ids(found: Any) -> list[str]:
+    if isinstance(found, dict):
+        return [i for key, value in found.items() for i in (
+            [v for v in value if isinstance(v, str)] if key in ('passage_ids', 'paragraph_ids') and isinstance(value, list)
+            else _cited_ids(value))]
+    if isinstance(found, list):
+        return [i for value in found for i in _cited_ids(value)]
+    return []
+
+
+THRESHOLD = re.compile(r'\bconsidered\b|\bsignificant at\b|\bset at\b|\blevel of significance\b|\u03b1', re.IGNORECASE)
+SENTENCE_END = re.compile(r'[\n|]|[.!?;](?=\s)')
+
+
+def _sentence(text: str, start: int, end: int) -> str:
+    """The sentence, line or table cell of `text` that holds the characters from `start` to `end`."""
+    ends = [m.start() for m in SENTENCE_END.finditer(text)]
+    before = max((e for e in ends if e < start), default=-1)
+    after = min((e for e in ends if e >= end), default=len(text))
+    return text[before + 1:after]
+
+
+def _before(text: str, start: int) -> str:
+    """The part of the sentence, line or table cell of `text` that comes before `start`."""
+    ends = [m.start() for m in SENTENCE_END.finditer(text, 0, start)]
+    return text[(ends[-1] + 1) if ends else 0:start]
+
+
+def _cited_test(result: Record | None, passages: dict[str, str], comparison: str, exact: Fraction) -> bool:
+    """Whether a passage the study result cites states the comparison and value as a p-value: after a P, as in
+    "p = 0.699", or opening its table cell or line, as a cell ">0.05" does, and never after another statistic, as in
+    "RR = 0.05"; and outside a sentence that sets the significance threshold, as "P<0.05 was considered significant" does: one with
+    "considered", "significant at", "set at", "level of significance" or \u03b1."""
+    for identifier in dict.fromkeys(_cited_ids(result)):
+        text = passages.get(identifier)
+        if isinstance(text, str) and any(COMPARISONS.get(m.group(1), m.group(1)) == comparison
+                                          and _test_value(m.group(2)) == exact
+                                          and not THRESHOLD.search(_sentence(text, m.start(), m.end()))
+                                          and P_LABEL.search(_before(text, m.start()))
+                                          for m in STATED_TEST.finditer(text)):
+            return True
+    return False
+
+
 DOSE_UNITS = r'mg|g|µg|μg|mcg|CFU|IU'
-TIME_UNITS = {'day': 'days', 'week': 'weeks', 'month': 'months'}
+TIME_UNITS = {'hour': 'hours', 'day': 'days', 'week': 'weeks', 'month': 'months'}
+AGE_UNIT = r'day|week|month|year'
+AGED = ('children|infants|toddlers|neonates|newborns|adolescents|adults|boys|girls|patients|participants|people|persons'
+        '|outpatients|inpatients')
 READERS = [
     ('age', re.compile(rf'aged\s+({NUMBER})\s*[{DASH}]\s*({NUMBER})\s+years'), 'range', 'years'),
     ('age', re.compile(rf'mean age\s+({NUMBER})\s+years'), 'mean', 'years'),
+    ('age', re.compile(rf'\b(?:aged|{AGED})\s+(?:(?:from|between)\s+)?({NUMBER})(?:[\s-]*({AGE_UNIT})s?)?\s*(?:[{DASH}]|to|and)\s*'
+                       rf'({NUMBER})[\s-]*({AGE_UNIT})s?\b(?!\s+(?:after|before|later|post|following|from|since|into|of)\b)',
+                       re.IGNORECASE), 'limits', None),
     ('dose', re.compile(rf'(?<![0-9.,])({NUMBER})\s*(?:[x×·]\s*10\s*(?:\^\s*([+\-−]?\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))'
                         rf'|[eE]([+\-]?\d+))\s*(CFU)\b'), 'notation', None),
     ('dose', re.compile(rf'(?<![0-9.,^eE{DASH}])({NUMBER})\s*({DOSE_UNITS})\b'), 'value', None),
-    ('duration', re.compile(rf'(?<![0-9.,])({NUMBER})\s*[{DASH}]\s*({NUMBER})[\s-]+(day|week|month)s?\b', re.IGNORECASE),
+    ('duration', re.compile(rf'(?<![0-9.,])({NUMBER})\s*[{DASH}]\s*({NUMBER})[\s-]+(hour|day|week|month)s?\b', re.IGNORECASE),
      'range', None),
-    ('duration', re.compile(rf'(?<![0-9.,{DASH}])({NUMBER})[\s-]+(day|week|month)s?\b', re.IGNORECASE), 'value', None),
+    ('duration', re.compile(rf'\b(day|week|month)s?\s+({NUMBER})\s*[{DASH}]\s*({NUMBER})(?![0-9]|[.,][0-9])', re.IGNORECASE),
+     'window', None),
+    ('duration', re.compile(rf'(?<![0-9.,{DASH}])({NUMBER})[\s-]+(hour|day|week|month)s?\b', re.IGNORECASE), 'value', None),
 ]
 
 
 def quantities(text: str, *, spans: bool) -> list[Record]:
-    """Each dose, duration and age the text writes, in order, with spans when `spans`."""
-    found = []
+    """Each dose, duration and age the text writes, in order, with spans when `spans`. A range of ages after "aged" or a
+    word for people, as in "children 3 months–5 years", is an age unless a word such as "after" or "of" makes it a time,
+    as in "children 4–6 weeks after treatment"; when its ends have different units it is two ages,
+    one with the lower limit and one with the upper, each leaving the other end unstated, since units are never
+    converted. A number one reader took is
+    never read again by another. A duration may be written in hours, and a window of days, weeks or months may put
+    its unit first, as in "postoperative days 0–2"."""
+    found, taken = [], []
     for kind, pattern, form, unit in READERS:
         for match in pattern.finditer(text):
             number = (lambda i: _number(text, match.start(i), match.end(i))) if spans else \
                 (lambda i: {'decimal': decimal(match.group(i))})
-            if form == 'range':
+            places = [match.span(i) for i in range(1, (pattern.groups or 0) + 1)
+                      if match.group(i) is not None and re.fullmatch(NUMBER, match.group(i))]
+            if any(a < d and c < b for a, b in places for c, d in taken):
+                continue
+            if form == 'limits':
+                lower = TIME_WORDS[(match.group(2) or match.group(4)).lower() + 's']
+                upper = TIME_WORDS[match.group(4).lower() + 's']
+                low, high = number(1), number(3)
+                if low.get('decimal') is None or high.get('decimal') is None:
+                    continue
+
+                def other(end: str, written: str) -> Record:
+                    return _unstated('not_applicable', f'The {end} limit is written in {written}, and units are never '
+                                                       'converted.')
+                rows = [{'kind': kind, 'low': low, 'high': high, 'unit': upper}] if lower == upper else \
+                    [{'kind': kind, 'low': low, 'high': other('upper', upper), 'unit': lower},
+                     {'kind': kind, 'low': other('lower', lower), 'high': high, 'unit': upper}]
+                taken.extend(places)
+                found.extend(rows)
+                continue
+            if form == 'window':
+                row = {'kind': kind, 'low': number(2), 'high': number(3), 'unit': TIME_UNITS[match.group(1).lower()]}
+            elif form == 'range':
                 row = {'kind': kind, 'low': number(1), 'high': number(2),
                        'unit': unit or TIME_UNITS[match.group(3).lower()]}
             elif form == 'mean':
@@ -749,13 +866,14 @@ def quantities(text: str, *, spans: bool) -> list[Record]:
                 continue
             if any(_overlaps(row, other) for other in found):
                 continue
+            taken.extend(places)
             found.append(row)
     return sorted(found, key=_start)
 
 
 def _start(row: Record) -> int:
-    first = row.get('value') or row.get('low') or {}
-    return (first.get('span') or {}).get('start', 0)
+    spans = [n['span']['start'] for n in (row.get('value'), row.get('low'), row.get('high')) if isinstance(n, dict) and 'span' in n]
+    return spans[0] if spans else 0
 
 
 def _overlaps(row: Record, other: Record) -> bool:
@@ -764,7 +882,7 @@ def _overlaps(row: Record, other: Record) -> bool:
     return any(a['start'] < b['end'] and b['start'] < a['end'] for a in mine for b in theirs)
 
 
-TIME_WORDS = {'day': 'days', 'days': 'days', 'week': 'weeks', 'weeks': 'weeks', 'month': 'months', 'months': 'months',
+TIME_WORDS = {'hour': 'hours', 'hours': 'hours', 'day': 'days', 'days': 'days', 'week': 'weeks', 'weeks': 'weeks', 'month': 'months', 'months': 'months',
               'year': 'years', 'years': 'years'}
 POPULATIONS = {'intention_to_treat': 'intention_to_treat', 'per_protocol': 'per_protocol'}
 
@@ -785,7 +903,7 @@ def _unit_key(unit: Any) -> str | None:
     return TIME_WORDS.get(text.lower(), text) if text else None
 
 
-SCALES = {'days': ('days', 1), 'weeks': ('days', 7), 'months': ('months', 1), 'years': ('months', 12)}
+SCALES = {'hours': ('hours', 1), 'days': ('days', 1), 'weeks': ('days', 7), 'months': ('months', 1), 'years': ('months', 12)}
 MASSES = {'mcg': Fraction(1, 1000), 'µg': Fraction(1, 1000), 'μg': Fraction(1, 1000), 'ug': Fraction(1, 1000), 'mg': 1,
           'g': 1000, 'kg': 1000000}
 PEOPLE = ('participants', 'participant', 'patients', 'patient', 'children', 'child', 'people', 'persons', 'subjects',
@@ -1011,6 +1129,25 @@ def time_points(results: list[Record]) -> set[tuple]:
         words = _text(recorded.get('time_point'))
         if words:
             found.update(_signature(row) for row in quantities(words, spans=False) if row['kind'] == 'duration')
+    return found
+
+
+def stated_time_quantities(statement: str, stated: list[Record], times: set[tuple], taken: list[Record] | None = None) -> list[Record]:
+    """The claim's own time points for the asserted scope: each duration the statement writes that a linked study result
+    records as its time point, as "during the first 4 hours" does for a result timed "First 4 hours from initiation of
+    oral rehydration", with its numbers and spans, unless an asserted quantity or a value in `taken`, such as the
+    outcome's typed time point, already holds those words."""
+    held = [n['span'] for row in [*stated, *(taken or [])] for n in (row.get('value'), row.get('low'), row.get('high'), row)
+            if isinstance(n, dict) and isinstance(n.get('span'), dict)]
+    found = []
+    for row in quantities(statement, spans=True):
+        if row['kind'] != 'duration':
+            continue
+        spans = [row[k]['span'] for k in ('value', 'low', 'high') if isinstance(row.get(k), dict) and 'span' in row[k]]
+        if any(a['start'] < b['end'] and b['start'] < a['end'] for a in spans for b in held):
+            continue
+        if _signature(row) in times and not any(_signature(row) == _signature(other) for other in found):
+            found.append(row)
     return found
 
 

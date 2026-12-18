@@ -594,7 +594,7 @@ def test_a_year_in_its_own_brackets_after_a_citation_is_a_publication_year():
                       'Marchetti et al. (2016a) found', 'Marchetti (2016, 2018) found', 'Smith et al. (2016b; 2019) found'):
         years = [n for n in numbers(statement) if len(n['text']) == 4]
         assert [name_number(statement, n['start'], n['end'], works) for n in years] == ['publication year'] * len(years)
-    for statement in ('Marchetti (2014) found', 'Smith (2019 data) rose', 'In (2019) rose', 'Among (1999) adults',
+    for statement in ('Smith (2019 data) rose', 'In (2019) rose', 'Among (1999) adults',
                       'Marchetti et al. (2016 children) rose', 'Marchetti (2016, 40 children) rose'):
         assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement
 
@@ -610,8 +610,7 @@ def test_a_year_one_off_its_references_year_after_the_first_authors_surname_is_a
                                        'occurrence': 1, 'verdict': 'fail'}]}, None, view)
         assert [d['reason'] for d in joined['dropped']] == ['publication year'] and joined['rows'] == [], statement
         assert joined['unmatched_verdicts'] == [] and joined['dropped'][0]['values'] == 'fail', statement
-    for statement in ('Freedman 2020 found fewer admissions.', 'Freedman (2016) found fewer admissions.',
-                      'Friedman 2019 found fewer admissions.'):
+    for statement in ('Freedman 2020 found fewer admissions.', 'Friedman 2019 found fewer admissions.'):
         joined = measurement.join({'claims': [{'claim_id': 'C1', 'statement': statement, 'envelope': {}, 'origins': {}}]},
                                   tmp_path, None, None, view)
         assert joined['dropped'] == [] and len(joined['rows']) == 1, statement
@@ -650,14 +649,35 @@ def test_citation_years_after_online_in_two_author_citations_or_with_text_in_the
         assert [n['text'] for n in found] == years
         assert {name_number(statement, n['start'], n['end'], works) for n in found} == {'publication year'}, statement
     for statement in ('Placebo 2000) and Smith 2019 found it.', 'out of (online 2018 patients', 'Freedman online 2018 children were enrolled', 'The trial (2019 cohort',
-                      'Carter and Fedorowicz (2014) found it.', 'Brahm\u2019s appraisal of Freedman (2006) found it.',
-                      'Checa-Ros (2012) found it.'):
+                      ):
         assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {None}, statement
+    for statement in ('Carter and Fedorowicz (2014) found it.', 'Brahm\u2019s appraisal of Freedman (2006) found it.',
+                      'Checa-Ros (2012) found it.'):
+        assert {name_number(statement, n['start'], n['end'], works) for n in numbers(statement)} == {'publication year'}
     listed = frozenset({('yang', 2021), ('marchetti', 2016), ('mostafavi', 2012), ('salanitro', 2022)})
     for statement in ('the inspected Marchetti (2016) trial and Yang (2021) ECG cohort', 'children and Marchetti\u2019s (2016) Italian',
                       'Mohammadi (2012) and Mostafavi (2012) reports', 'estimates and Salanitro\u2019s (2022) meta-analysis'):
         last = numbers(statement)[-1]
         assert name_number(statement, last['start'], last['end'], listed) == 'publication year', statement
+
+
+def test_a_bare_year_in_brackets_after_a_capitalised_name_is_a_publication_year_without_a_reference():
+    from canary.measurement import name_number, numbers
+    for statement in ("plus Brahm’s (2008) Freedman (2006) appraisal supports", 'secondary Weiss (2006) estimates',
+                      'Marchetti (2014) found', 'as Weiss [2006] found'):
+        years = [n for n in numbers(statement) if len(n['text']) == 4]
+        assert [name_number(statement, n['start'], n['end']) for n in years] == ['publication year'] * len(years)
+    for statement in ('Ondansetron (2000 mg) was given', 'Weiss (2006 children) rose',
+                      'Among (1999) adults', 'weiss (2006) found', 'Weiss (1899) found'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
+
+
+def test_the_number_of_a_design_name_is_dropped():
+    from canary.measurement import name_number, numbers
+    statement = 'Weiss planned blinded N-of-1 comparisons in 12 children.'
+    assert [name_number(statement, n['start'], n['end']) for n in numbers(statement)] == ['design name', None]
+    statement = 'One of 1 child and 1-of-3 doses.'
+    assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}
 
 
 def test_a_number_after_a_culture_collection_code_or_a_named_strain_of_a_species_is_a_strain_name():
