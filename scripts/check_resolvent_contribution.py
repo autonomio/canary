@@ -6,6 +6,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import httpx
+
 from canary import export_parts, sealed_envelopes
 
 VALIDATE = '''import json, sys
@@ -37,7 +39,7 @@ def revision(checkout: Path) -> str:
 def check(paths: list[Path], checkout: Path) -> dict[str, str | None]:
     """Resolvent's verdict on each contribution file in `paths`, by path: None when its submission schema and
     `validate_submission` admit it, otherwise the first refusal. Raises WrongRevision when `checkout` is not at
-    `sealed_envelopes.RESOLVENT_REVISION`."""
+    `sealed_envelopes.RESOLVENT_REVISION`, and RuntimeError when the validator does not give a verdict for every file."""
     checkout = Path(checkout).resolve()
     found = revision(checkout)
     if found != sealed_envelopes.RESOLVENT_REVISION:
@@ -48,28 +50,31 @@ def check(paths: list[Path], checkout: Path) -> dict[str, str | None]:
                              *map(str, paths)], input=VALIDATE, cwd=checkout, text=True, capture_output=True)
     if result.returncode != 0:
         raise RuntimeError('Resolvent\'s validator did not run: ' + (result.stderr.strip().splitlines() or ['no output'])[-1])
-    verdicts = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
-    return {row['path']: row['error'] for row in verdicts}
+    verdicts = {row['path']: row['error'] for row in map(json.loads, (line for line in result.stdout.splitlines()
+                                                                          if line.startswith('{')))}
+    missing = [str(path) for path in paths if str(path) not in verdicts]
+    if missing:
+        raise RuntimeError(f'Resolvent\'s validator gave no verdict for {len(missing)} of {len(paths)} files.')
+    return verdicts
 
 
-def exported(api: str, run: str) -> bytes:
-    """A finished run's Resolvent export as the API serves it, its numbered parts joined and checked when it is
-    served in parts."""
-    import httpx
-    with httpx.Client(base_url=api, timeout=120, trust_env=False) as client:
-        def get(**params: int) -> httpx.Response:
-            response = client.get(f'/api/runs/{run}/exports/resolvent', params=params)
-            response.raise_for_status()
-            return response
-        response = get()
-        manifest = response.json()
-        if manifest.get('format') != export_parts.MANIFEST_FORMAT:
-            return response.content
-        parts = [get(part=number).json() for number in range(1, manifest['part_count'] + 1)]
-        return export_parts.assemble(manifest, parts)
+def exported(client: httpx.Client, run: str) -> bytes:
+    """A finished run's Resolvent export as the API behind `client` serves it, its numbered parts joined and checked
+    when it is served in parts."""
+    def get(**params: int) -> httpx.Response:
+        response = client.get(f'/api/runs/{run}/exports/resolvent', params=params)
+        response.raise_for_status()
+        return response
+    response = get()
+    manifest = response.json()
+    if manifest.get('format') != export_parts.MANIFEST_FORMAT:
+        return response.content
+    parts = [get(part=number).json() for number in range(1, manifest['part_count'] + 1)]
+    return export_parts.assemble(manifest, parts)
 
 
 def main() -> int:
+    """Check the files and runs named on the command line; exit 1 when Resolvent refuses any."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--resolvent', required=True, help='a Resolvent checkout at the revision Canary pins')
     parser.add_argument('files', nargs='*', type=Path, help='contribution files')
@@ -78,10 +83,11 @@ def main() -> int:
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         paths = list(args.files)
-        for run in args.run:
-            path = Path(folder) / f'{run}.json'
-            path.write_bytes(exported(args.api, run))
-            paths.append(path)
+        with httpx.Client(base_url=args.api, timeout=120, trust_env=False) as client:
+            for run in args.run:
+                path = Path(folder) / f'{run}.json'
+                path.write_bytes(exported(client, run))
+                paths.append(path)
         try:
             verdicts = check(paths, Path(args.resolvent))
         except WrongRevision as error:

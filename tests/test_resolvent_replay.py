@@ -2,13 +2,14 @@ import json
 import os
 from pathlib import Path
 
+import httpx
 import pytest
 
 from scripts import check_resolvent_contribution as checker
 from test_verified_exports import finish
 from tests import resolvent_replay
 
-from canary import bundle_connectors, coverage_runtime, sealed_envelopes
+from canary import bundle_connectors, coverage_runtime, export_parts, sealed_envelopes
 
 CHECKOUT = os.environ.get(resolvent_replay.CHECKOUT)
 needs_checkout = pytest.mark.skipif(not CHECKOUT, reason='no Resolvent checkout at the pinned revision')
@@ -40,18 +41,21 @@ FORMS = [('Eradication was 1.22 times as likely with the synbiotic.', '1.22'),
 
 
 @pytest.mark.parametrize('statement, value', FORMS)
-def test_a_sealed_edition_whose_claim_writes_its_value_in_any_form_is_one_resolvent_admits(tmp_path, monkeypatch,
-                                                                                         statement, value):
-    sent = stated_run(tmp_path / 'run', monkeypatch, statement, value)
-    claim = sent['claims'][0]
-    found = claim['envelope']['assertion']['value']
-    assert found.get('number', {}).get('decimal', value) == value and 'state' not in found.get('number', {})
-    span = found.get('number', {}).get('span')
+def test_a_sealed_edition_whose_claim_writes_its_value_in_any_form_keeps_each_span_on_its_words(tmp_path, monkeypatch,
+                                                                                               statement, value):
+    claim = stated_run(tmp_path / 'run', monkeypatch, statement, value)['claims'][0]
+    found = claim['envelope']['assertion']['value'].get('number', {})
+    assert found.get('decimal', value) == value and 'state' not in found
+    span = found.get('span')
     assert span is None or claim['statement'][span['start']:span['end']] == span['text']
-    if CHECKOUT:
-        path = tmp_path / 'edition.json'
-        path.write_text(json.dumps(sent))
-        assert checker.check([path], Path(CHECKOUT)) == {str(path): None}
+
+
+@needs_checkout
+@pytest.mark.parametrize('statement, value', FORMS)
+def test_resolvent_admits_a_sealed_edition_whose_claim_writes_its_value_in_any_form(tmp_path, monkeypatch, statement, value):
+    path = tmp_path / 'edition.json'
+    path.write_text(json.dumps(stated_run(tmp_path / 'run', monkeypatch, statement, value)))
+    assert checker.check([path], Path(CHECKOUT)) == {str(path): None}
 
 
 @needs_checkout
@@ -90,3 +94,45 @@ def test_a_test_marked_to_build_refused_contributions_is_left_out_of_the_replay(
     monkeypatch.setenv(resolvent_replay.FOLDER, str(tmp_path))
     resolvent_replay._record({'claims': [], 'id': 'RUN-x'})
     assert list(tmp_path.glob('*.json')) == []
+
+
+def test_the_checker_refuses_to_answer_when_the_validator_gives_no_verdict_for_a_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(checker, 'revision', lambda checkout: sealed_envelopes.RESOLVENT_REVISION)
+    first, second = tmp_path / 'a.json', tmp_path / 'b.json'
+    line = json.dumps({'path': str(first), 'error': None})
+    monkeypatch.setattr(checker.subprocess, 'run',
+                        lambda *args, **kwargs: checker.subprocess.CompletedProcess(args, 0, line + '\n', ''))
+    with pytest.raises(RuntimeError, match='no verdict for 1 of 2 files'):
+        checker.check([first, second], tmp_path)
+
+
+def test_a_run_export_served_in_parts_is_joined_and_checked_before_it_is_validated():
+    body = export_parts.file_bytes({'id': 'RUN-x', 'claims': [], 'padding': 'x' * 5000})
+    limit = 2048
+    size = {'bytes': len(body), 'limit_bytes': limit, 'part_count': export_parts.count(len(body), limit)}
+    manifest = export_parts.manifest(body, size)
+
+    def serve(request):
+        number = request.url.params.get('part')
+        return httpx.Response(200, json=export_parts.part(body, limit, int(number)) if number else manifest)
+    with httpx.Client(base_url='http://canary.test', transport=httpx.MockTransport(serve)) as client:
+        assert checker.exported(client, 'run') == body
+    whole = {'id': 'RUN-y', 'claims': []}
+    with httpx.Client(base_url='http://canary.test', transport=httpx.MockTransport(lambda request: httpx.Response(200, json=whole))) as client:
+        assert json.loads(checker.exported(client, 'run')) == whole
+
+
+def test_a_contribution_that_cannot_be_written_as_json_is_recorded_as_refused(tmp_path, monkeypatch, request):
+    monkeypatch.setenv(resolvent_replay.FOLDER, str(tmp_path))
+    resolvent_replay._record({'claims': [], 'value': float('nan')})
+    [path] = tmp_path.glob('*.json')
+    recorded = json.loads(path.read_text())
+    assert recorded['test'] == request.node.nodeid and recorded['unwritable'].startswith('ValueError')
+
+
+def test_the_replay_records_the_compact_bytes_the_receiver_reads():
+    import inspect
+    if not os.environ.get(resolvent_replay.CHECKOUT):
+        pytest.skip('the replay records only with a Resolvent checkout')
+    assert all(inspect.unwrap(f) is not f for f in (bundle_connectors.compact, bundle_connectors.resolvent,
+                                                     sealed_envelopes.embed))

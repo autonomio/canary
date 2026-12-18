@@ -12,8 +12,11 @@ import functools
 import hashlib
 import json
 import os
+import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -30,17 +33,19 @@ def _record(document: object) -> None:
         return
     try:
         body = json.dumps(document, sort_keys=True, ensure_ascii=False, allow_nan=False)
-    except (TypeError, ValueError):
-        return
-    name = hashlib.sha256(body.encode()).hexdigest()
-    path = Path(folder) / f'{name}.json'
+    except (TypeError, ValueError) as error:
+        row = {'test': current['test'], 'unwritable': f'{type(error).__name__}: {error}'}
+        body = json.dumps(row, sort_keys=True)
+    else:
+        row = {'test': current['test'], 'document': document}
+    path = Path(folder) / f'{hashlib.sha256(body.encode()).hexdigest()}.json'
     if not path.exists():
-        path.write_text(json.dumps({'test': current['test'], 'document': document}, ensure_ascii=False), encoding='utf-8')
+        path.write_text(json.dumps(row, ensure_ascii=False), encoding='utf-8')
 
 
-def _recording(function):
+def _recording(function: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(function)
-    def wrapper(*args, **kwargs):
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
         result = function(*args, **kwargs)
         _record(result)
         return result
@@ -48,6 +53,8 @@ def _recording(function):
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    """Register the marker and, with a checkout, record what the exporter, the edition builder and the compact
+    encoder return, in a folder the controller makes and its workers share."""
     config.addinivalue_line('markers', f'{MARK}: builds contributions Resolvent must refuse; left out of the replay')
     if not os.environ.get(CHECKOUT):
         return
@@ -57,6 +64,7 @@ def pytest_configure(config: pytest.Config) -> None:
     bundle_connectors.resolvent = _recording(bundle_connectors.resolvent)
     bundle_connectors.EXPORTERS['resolvent'] = bundle_connectors.resolvent
     sealed_envelopes.embed = _recording(sealed_envelopes.embed)
+    bundle_connectors.compact = _recording(bundle_connectors.compact)
 
 
 @pytest.fixture(autouse=True)
@@ -67,6 +75,8 @@ def _replay_test(request: pytest.FixtureRequest):
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """Check every recorded contribution with Resolvent's validator and fail the run on a refusal, a contribution that
+    could not be written, a missing verdict or a validator that did not run."""
     config = session.config
     if hasattr(config, 'workerinput'):
         return
@@ -82,24 +92,30 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
             say(f'Resolvent replay: {REQUIRED} is set but {CHECKOUT} is not; no contribution was checked.')
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
         return
-    from scripts.check_resolvent_contribution import WrongRevision, check
+    from scripts.check_resolvent_contribution import check
     folder = Path(os.environ[FOLDER])
-    built = {}
-    for path in sorted(folder.glob('*.json')):
-        recorded = json.loads(path.read_text(encoding='utf-8'))
-        document = folder / 'documents' / path.name
-        document.parent.mkdir(exist_ok=True)
-        document.write_text(json.dumps(recorded['document'], ensure_ascii=False), encoding='utf-8')
-        built[str(document)] = recorded['test']
     try:
-        verdicts = check([Path(path) for path in built], Path(checkout))
-    except WrongRevision as error:
-        say(f'Resolvent replay: {error}')
+        built, refused = {}, {}
+        for path in sorted(folder.glob('*.json')):
+            recorded = json.loads(path.read_text(encoding='utf-8'))
+            if 'unwritable' in recorded:
+                refused[str(path)] = 'Not written as JSON: ' + recorded['unwritable']
+                built[str(path)] = recorded['test']
+                continue
+            document = folder / 'documents' / path.name
+            document.parent.mkdir(exist_ok=True)
+            document.write_text(json.dumps(recorded['document'], ensure_ascii=False), encoding='utf-8')
+            built[str(document)] = recorded['test']
+        verdicts = check([Path(path) for path in built if path not in refused], Path(checkout))
+    except Exception as error:
+        say(f'Resolvent replay: no verdict, {type(error).__name__}: {error}')
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
         return
-    refused = {path: error for path, error in verdicts.items() if error}
-    say(f'Resolvent replay: {len(verdicts)} contributions checked, {len(refused)} refused.')
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    refused.update({path: error for path, error in verdicts.items() if error})
+    say(f'Resolvent replay: {len(built)} contributions checked, {len(refused)} refused.')
     for path, error in sorted(refused.items(), key=lambda row: str(built.get(row[0]))):
         say(f'  {built.get(path)}: {error}')
-    if refused or len(verdicts) != len(built):
+    if refused:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
