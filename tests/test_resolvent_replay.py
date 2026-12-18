@@ -136,3 +136,12 @@ def test_the_replay_records_the_compact_bytes_the_receiver_reads():
         pytest.skip('the replay records only with a Resolvent checkout')
     assert all(inspect.unwrap(f) is not f for f in (bundle_connectors.compact, bundle_connectors.resolvent,
                                                      sealed_envelopes.embed))
+
+
+@pytest.fixture(scope='module')
+def built_by_a_module_fixture():
+    return dict(resolvent_replay.current)
+
+
+def test_a_contribution_a_module_fixture_builds_is_named_with_the_test_that_needed_it(built_by_a_module_fixture, request):
+    assert built_by_a_module_fixture == {'test': request.node.nodeid, 'skip': False}

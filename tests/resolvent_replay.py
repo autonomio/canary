@@ -67,10 +67,16 @@ def pytest_configure(config: pytest.Config) -> None:
     bundle_connectors.compact = _recording(bundle_connectors.compact)
 
 
-@pytest.fixture(autouse=True)
-def _replay_test(request: pytest.FixtureRequest):
-    current.update(test=request.node.nodeid, skip=request.node.get_closest_marker(MARK) is not None)
-    yield
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """Name the test before any of its fixtures run, so a contribution a fixture builds is reported with the first test
+    that needed it."""
+    current.update(test=item.nodeid, skip=item.get_closest_marker(MARK) is not None)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> None:
+    """Forget the test once its fixtures are torn down."""
     current.update(test=None, skip=False)
 
 
