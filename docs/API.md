@@ -313,6 +313,15 @@ the same revision's [schema](https://github.com/autonomio/resolvent/blob/b763776
 unchanged since `caf1f0b` (#107).
 Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
+Every contribution the test suite builds is checked by [Resolvent's own validator](https://github.com/autonomio/resolvent/blob/b763776/scripts/model.py#L375)
+at the pinned receiver, `sealed_envelopes.RESOLVENT_REVISION`: its submission schema, then `validate_submission`, the
+checks Resolvent runs on a contribution before admitting it. CI checks out autonomio/resolvent at that revision, and a
+contribution it refuses fails the run, naming the test that built it. Locally, set `CANARY_RESOLVENT_CHECKOUT` to a
+checkout at the pinned revision; without one the replay is skipped. `scripts/check_resolvent_contribution.py` checks
+contribution files, or a finished run's export through the API with `--run`, its parts joined. Resolvent's core is not
+an installable package, so Canary cannot call the validator at export time. The pin moves together with each protocol
+release, and the CI checkout follows it.
+
 A claim envelope is the record Resolvent's contribution protocol 1.5, as 1.4 before it, keeps for one claim: the scope it asserts and the
 scope its studies observed, its outcome, its assertion (relation, value and uncertainty), the studies behind it, its
 provenance and the assessments decided for them. `GET /api/runs/{key}/claim-envelopes` lists every claim of a finished

@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.8 on 18th of December, 2026
+
+- Check every contribution the test suite builds with Resolvent's own validator at the pinned revision; CI checks out that revision and fails on a refusal, naming the test that built it. A sealed run whose claim writes its value as `.046` for 0.046 is the regression case Resolvent refused.
+- Add `scripts/check_resolvent_contribution.py` to check contribution files, or a finished run's export through the API, against a Resolvent checkout at the pinned revision.
+
 ## v0.34.6 on 17th of December, 2026
 
 - Fix envelopes tying a dose, duration or age to another quantity's number: a quantity placed on the one place the claim writes its decimal loses that span when the words after it name another unit, and is listed as `value_unit_mismatch`, so a single dose is no longer anchored to the 1 of "1 hour" or "1–6 years".
