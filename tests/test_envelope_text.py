@@ -1519,3 +1519,24 @@ def test_each_scale_a_statement_names_is_read_once_with_its_name_and_the_spans_o
     assert read('Pain fell on a 0–10 pain scale.', ('Pain was scored from 0 to 100.', 'Ages 10–12.')) == (
         [], [{'kind': 'scale_not_in_result', 'low': '0', 'high': '10'}])
     assert read('Aged 2–12 years, pain scores fell; 6 to 16 weeks of pain score diaries.') == ([], [])
+
+
+def test_reported_values_are_read_only_from_a_claim_that_says_its_sources_disagree():
+    def read(statement, cited):
+        issues = []
+        found = envelope_text.reported_values(statement, cited, issues)
+        return ([(e['value']['decimal'], e['reported_in'], e.get('unit'), e['basis']) for e in found['entries']]
+                if found else None), issues
+
+    assert read('Rates were 40% in the full results and 48% in the abstract.', ['40%', '48%']) == (None, [])
+    assert read('Rates conflict: 40% in Table 2 versus 48% in the abstract and 48% in the abstract.', ['40% 48%']) == (
+        [('40', 'table', 'percent', 'reported'), ('48', 'abstract', 'percent', 'reported')], [])
+    assert read('Discrepant rates: 0.40 in the main text against 0.48 in figure 3.', ['0.40 and 0.48']) == (
+        [('0.40', 'body', None, 'reported'), ('0.48', 'figure', None, 'reported')], [])
+    assert read('Conflicting: 40% in the abstract only.', ['40%']) == (None, [])
+    assert read('The reported rate, 2.0%, is inconsistent with its 1/40 count, which gives 2.5%.', ['2.0% (1/40)']) == (
+        [('2.0', {'other': 'reported'}, 'percent', 'reported'), ('2.5', {'other': 'reported'}, 'percent', 'calculated')], [])
+    assert read('The reported rate, 2.0%, is inconsistent with its 1/0 count, which gives 2.5%.', ['2.0% (1/0)'])[1][0] == {
+        'kind': 'calculated_value_not_given', 'value': '2.5', 'count': '1/0'}
+    assert read('The printed rate, 12.5%, is inconsistent with its 1/8 count, which rounds to 13%.', ['12.5% (1/8)']) == (
+        [('12.5', {'other': 'printed'}, 'percent', 'reported'), ('13', {'other': 'printed'}, 'percent', 'calculated')], [])

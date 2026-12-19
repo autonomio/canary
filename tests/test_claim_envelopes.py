@@ -1648,3 +1648,69 @@ assert.match(one,/H\. pylori eradication · on visual analogue pain score 0 to 1
 assert.match(one,/average <mark>0<\/mark>–<mark>10<\/mark> visual analogue pain scores/);
 assert.match(one,/The claim names a scale from 0 to 100, which neither the study result’s outcome nor a passage it cites writes, so the scale is not sent/);
 ''')
+
+
+PRINTED = ('In the trial, the placebo vomiting percentage printed for the first 4 hours, 24.0%, is inconsistent with its '
+           'accompanying 75/314 count, which rounds to 23.9%.')
+CONFLICTING = ('The trial gives conflicting transfusion rates with the synbiotic: 40% in the full results versus 48% in '
+               'the abstract, with 64% in controls in both passages.')
+
+
+def reported(text, passage, precision=None):
+    recorded = result(precision=precision) if precision else result()
+    recorded['fields']['outcome'] = bound('Vomiting', 'W1-p9')
+    graph = {'claims': [claim(text=text, assertion={'relation': 'descriptive', 'value_type': 'quantitative'})],
+             'study_results': [recorded]}
+    rows, _ = built(graph, passage_text={'W1-p9': passage, 'W1-p1': 'Eradication RR 1.22.'})
+    return rows[0]
+
+
+def test_a_claim_that_reports_one_quantity_two_ways_sends_each_value_with_its_place_and_basis():
+    precision = {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('1.0'), 'high': bound('1.49')}
+    row = reported(PRINTED, 'Overall, 24.0% of children (75/314) in the placebo group vomited.', precision)
+    assertion = row['envelope']['assertion']
+    assert assertion['value'] == {'type': 'reported_values', 'entries': [
+        {'value': {'decimal': '24.0', 'span': {'start': PRINTED.index('24.0'), 'end': PRINTED.index('24.0') + 4,
+                                               'text': '24.0'}},
+         'reported_in': {'other': 'printed'}, 'unit': 'percent', 'basis': 'reported'},
+        {'value': {'decimal': '23.9', 'span': {'start': PRINTED.index('23.9'), 'end': PRINTED.index('23.9') + 4,
+                                               'text': '23.9'}},
+         'reported_in': {'other': 'printed'}, 'unit': 'percent', 'basis': 'calculated'}]}
+    assert 'uncertainty' not in assertion and not [i for i in row['issues'] if i['kind'] == 'value_not_stated']
+    assert row['origins']['/assertion/value/entries/1/value'] == 'text_checked'
+    assert row['anchors'] == {'values': 2, 'anchored': 2}
+    row = reported(CONFLICTING, 'Transfusion fell (48%) against controls (64%). Full results: 40% vs. 64%; p=0.016.')
+    assert [(e['value']['decimal'], e['reported_in'], e['basis']) for e in row['envelope']['assertion']['value']['entries']] \
+        == [('40', 'body', 'reported'), ('48', 'abstract', 'reported')]
+
+
+def test_reported_values_a_cited_passage_does_not_support_stay_unsent_and_listed():
+    row = reported(PRINTED, 'Overall, 24.0% of children in the placebo group vomited.')
+    assert row['envelope']['assertion']['value'].get('type') != 'reported_values'
+    assert {'kind': 'calculated_value_not_given', 'value': '23.9', 'count': '75/314'} in row['issues']
+    assert {'kind': 'reported_values_not_sent', 'values': ['24.0', '23.9']} in row['issues']
+    row = reported(PRINTED.replace('23.9', '24.1'), 'Overall, 24.0% of children (75/314) in the placebo group vomited.')
+    assert {'kind': 'calculated_value_not_given', 'value': '24.1', 'count': '75/314'} in row['issues']
+    row = reported(CONFLICTING, 'Transfusion fell (48%) against controls (64%).')
+    assert row['envelope']['assertion']['value'].get('type') != 'reported_values'
+    assert {'kind': 'reported_value_not_in_passage', 'value': '40'} in row['issues']
+    row = reported(CONFLICTING.replace('conflicting', 'two'), 'Full results 40%; abstract 48%.')
+    assert row['envelope']['assertion']['value'].get('type') != 'reported_values'
+    assert not [i for i in row['issues'] if 'reported_value' in i['kind']]
+
+
+def test_the_dashboard_shows_reported_values_with_their_places_and_why_any_are_not_sent(tmp_path):
+    import json
+
+    from test_coverage_evidence_ui import run_dashboard
+    sent = reported(CONFLICTING, 'Transfusion fell (48%) against controls (64%). Full results: 40% vs. 64%.')
+    unsent = dict(reported(PRINTED, 'Overall, 24.0% of children vomited.'), claim_id='C2')
+    found = {'protocol': '1.6', 'edition': {'number': 2, 'sha256': 'ab' * 32}, 'claims': [sent, unsent], 'studies': [],
+             'counts': {'claims': 2, 'with_envelope': 2, 'with_issues': 1, 'values': 2, 'values_without_span': 0}}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(found) + r''';
+const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2');
+assert.match(one,/<dt>Value<\/dt><dd>reported_values · 40% reported in the main text · 48% reported in the abstract/);
+assert.match(one,/conflicting transfusion rates with the synbiotic: <mark>40<\/mark>% in the full results versus <mark>48<\/mark>% in/);
+assert.match(two,/The claim says the count 75\/314 gives 23\.9, which no passage its study results cite supports/);
+assert.match(two,/The claim reports one quantity as 24\.0 and 23\.9, and not every value could be checked/);
+''')

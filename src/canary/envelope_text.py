@@ -738,6 +738,97 @@ def scales(statement: str, sources: list[str], issues: list[Record]) -> list[Rec
     return sorted(found, key=lambda s: s['low']['span']['start'])
 
 
+DISCREPANCY = re.compile(r'\b(?:inconsistent|conflict\w*|discrepan\w*|contradict\w*|disagree\w*|do(?:es)? not match)\b',
+                         re.IGNORECASE)
+REPORTED_NUMBER = r'(?P<value>[0-9]+(?:\.[0-9]+)?)(?P<percent>\s*%)?'
+PLACES = {'abstract': 'abstract', 'full results': 'body', 'results': 'body', 'full text': 'body', 'main text': 'body',
+          'body': 'body', 'text': 'body', 'table': 'table', 'figure': 'figure'}
+PLACED = re.compile(rf'(?<![0-9.,/]){REPORTED_NUMBER}\s+in\s+(?:(?:the|its)\s+)?(?P<place>{"|".join(sorted(PLACES, key=len, reverse=True))})'
+                    r'(?:\s+[0-9]+)?\b', re.IGNORECASE)
+PRINTED = re.compile(rf'\b(?P<verb>printed|reported|stated)\b[^.;:]*?,\s*{REPORTED_NUMBER},', re.IGNORECASE)
+CALCULATED = re.compile(r'(?<![0-9.,])(?P<events>[0-9]+)\s*/\s*(?P<total>[0-9]+)\b[^.;:]*?\b(?:rounds to|gives|giving|'
+                        rf'corresponds to|works out to|equals)\s+{REPORTED_NUMBER}', re.IGNORECASE)
+REPORTED_VALUES_NOT_SENT = ('The claim reports one quantity in more than one way, and not every value it gives could be '
+                            'checked against a passage its study results cite.')
+
+
+def _entry(statement: str, m: re.Match, place: Any, basis: str) -> Record | None:
+    if decimal(m['value']) != m['value']:
+        return None
+    found: Record = {'value': {'decimal': m['value'], 'span': {'start': m.start('value'), 'end': m.end('value'),
+                                                               'text': m['value']}}, 'reported_in': place}
+    if m['percent']:
+        found['unit'] = 'percent'
+    found['basis'] = basis
+    return found
+
+
+def _written(texts: list[str], value: str, percent: bool) -> bool:
+    return any(places(text, value, r'\s*%' if percent else '') for text in texts)
+
+
+def _given(texts: list[str], events: str, total: str, value: str, percent: bool) -> bool:
+    if Fraction(total) == 0 or not any(re.search(rf'(?<![0-9.,]){events}\s*(?:/|of)\s*{total}(?![0-9]|[.,][0-9])', text)
+                                       for text in texts):
+        return False
+    places_after = len(value.partition('.')[2])
+    with localcontext() as context:
+        context.prec = 50
+        exact = Decimal(events) / Decimal(total) * (100 if percent else 1)
+        return exact.quantize(Decimal(1).scaleb(-places_after), rounding='ROUND_HALF_UP') == Decimal(value)
+
+
+def reported_values(statement: str, cited: list[str], issues: list[Record]) -> Record | None:
+    """The values a claim gives for one quantity it says its sources report inconsistently, as protocol 1.6 types them,
+    or None when the claim says no such thing or gives fewer than two values. Each value has its span, the place the
+    claim names for it (the abstract, the full results or main text as the body, a table or figure) and percent as its
+    unit when written with %; a value the claim says was printed or reported without naming a place keeps the claim's
+    word for it. A count the claim says rounds to or gives a value is a calculated entry, placed where the value it
+    accompanies is. A reported value is kept only when a passage in `cited` writes it, and a calculated one only when such
+    a passage writes its count and the count, rounded half up to the decimals written, gives it; when either fails, the
+    claim's values are not sent and each failure is listed. The same value at the same place is kept once."""
+    if DISCREPANCY.search(statement) is None:
+        return None
+    entries: list[tuple[int, Record]] = []
+    failed: list[Record] = []
+    for m in PLACED.finditer(statement):
+        if (entry := _entry(statement, m, PLACES[m['place'].casefold()], 'reported')) is not None:
+            entries.append((m.start('value'), entry))
+    for m in PRINTED.finditer(statement):
+        entry = _entry(statement, m, {'other': m['verb'].casefold()}, 'reported')
+        if entry is not None and not any(e['value']['span']['start'] == m.start('value') for _, e in entries):
+            entries.append((m.start('value'), entry))
+    entries.sort(key=lambda pair: pair[0])
+    for m in CALCULATED.finditer(statement):
+        before = [e for at, e in entries if at < m.start('value')]
+        place = before[-1]['reported_in'] if before else entries[0][1]['reported_in'] if entries else None
+        if place is None:
+            continue
+        entry = _entry(statement, m, place, 'calculated')
+        if entry is None:
+            continue
+        if not _given(cited, m['events'], m['total'], m['value'], bool(m['percent'])):
+            failed.append({'kind': 'calculated_value_not_given', 'value': m['value'],
+                           'count': f"{m['events']}/{m['total']}"})
+        entries.append((m.start('value'), entry))
+    entries.sort(key=lambda pair: pair[0])
+    for _, entry in entries:
+        if entry['basis'] == 'reported' and not _written(cited, entry['value']['decimal'], 'unit' in entry):
+            failed.append({'kind': 'reported_value_not_in_passage', 'value': entry['value']['decimal']})
+    kept: list[Record] = []
+    for _, entry in entries:
+        key = (entry['value']['decimal'], json.dumps(entry['reported_in']), entry.get('unit'), entry['basis'])
+        if all(key != (k['value']['decimal'], json.dumps(k['reported_in']), k.get('unit'), k['basis']) for k in kept):
+            kept.append(entry)
+    if len(kept) < 2:
+        return None
+    if failed:
+        issues.extend(failed)
+        issues.append({'kind': 'reported_values_not_sent', 'values': [e['value']['decimal'] for e in kept]})
+        return None
+    return {'type': 'reported_values', 'entries': kept}
+
+
 LEVEL_OUT_OF_RANGE = 'The recorded confidence level is not above 0 and at most 100.'
 
 
