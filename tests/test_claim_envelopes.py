@@ -376,13 +376,25 @@ def anchored(text, **recorded):
     return rows[0]
 
 
+def test_a_recorded_confidence_level_outside_0_to_100_is_sent_as_unknown_and_listed():
+    precision = {'kind': 'confidence_interval', 'level': bound('195'), 'low': bound('1.0'), 'high': bound('1.49')}
+    rows, _ = built({'claims': [claim(text='Eradication was more likely (RR 1.22, 195% CI 1.0 to 1.49).')],
+                     'study_results': [result(precision=precision)]})
+    uncertainty = rows[0]['envelope']['assertion']['uncertainty']
+    assert uncertainty['level'] == {'state': 'unknown', 'note': 'The recorded confidence level is not above 0 and at most 100.'}
+    assert {'kind': 'level_out_of_range', 'level': '195'} in rows[0]['issues']
+    assert [uncertainty[end]['span']['text'] for end in ('low', 'high')] == ['1.0', '1.49']
+    assert rows[0]['anchors'] == {'values': 3, 'anchored': 3}
+
+
 def test_each_value_is_tied_to_the_one_place_the_claim_writes_it():
     row = anchored('Eradication was more likely with the synbiotic (RR 1.22, 95% CI 1.0 to 1.49).')
     assertion = row['envelope']['assertion']
     statement = row['statement']
-    for found in (assertion['value']['number'], assertion['uncertainty']['low'], assertion['uncertainty']['high']):
+    for found in (assertion['value']['number'], assertion['uncertainty']['level'], assertion['uncertainty']['low'],
+                  assertion['uncertainty']['high']):
         assert statement[found['span']['start']:found['span']['end']] == found['decimal']
-    assert row['anchors'] == {'values': 3, 'anchored': 3} and value_issues(row) == []
+    assert row['anchors'] == {'values': 4, 'anchored': 4} and value_issues(row) == []
 
 
 def test_a_value_the_claim_does_not_write_or_writes_twice_keeps_no_span_and_is_listed():
@@ -598,9 +610,9 @@ const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2'), gone=claimEnvelo
 assert.match(one,/c1 · e1 · s1/);
 assert.match(one,/1 study · worth 1.0000 after overlap/);
 assert.match(one,/Uncertainty rises from low to medium/);
-assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim · 3 from recorded result fields · 1 read from text and checked against the result<\/summary>/);
+assert.match(one,/Claim envelope · comparative · quantitative · 4 of 4 values tied to the claim · 4 from recorded result fields · 1 read from text and checked against the result<\/summary>/);
 assert.match(one,/Time: 6 weeks<br>Quantities: duration · 6 <span class="muted">\(not tied to the claim’s words\)<\/span> weeks/);
-assert.match(one,/\(RR <mark>1\.22<\/mark>, 95% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
+assert.match(one,/\(RR <mark>1\.22<\/mark>, <mark>95<\/mark>% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
 assert.match(one,/<dt>Scope the claim asserts<\/dt><dd>Population: Children with H\. pylori infection/);
 assert.match(one,/Population for R1 is study S1(&#39;|&#x27;|')s population\./);
 assert.match(two,/No relation was recorded for this claim\./);
@@ -1524,7 +1536,8 @@ def test_an_imported_synthesis_without_statistics_gives_the_published_estimate_o
     rows, _ = built(graph)
     assertion = rows[0]['envelope']['assertion']
     assert assertion['value']['number']['span']['text'] == '0.16'
-    assert assertion['uncertainty']['level'] == '95'
+    assert assertion['uncertainty']['level'] == {'decimal': '95', 'span': {'start': text.index('95%'),
+                                                                           'end': text.index('95%') + 2, 'text': '95'}}
     assert [assertion['uncertainty'][end]['span']['text'] for end in ('low', 'high')] == ['0.11', '0.22']
     assert not any(i['kind'].startswith('several_results') for i in rows[0]['issues'])
     assert rows[0]['envelope']['provenance']['derivation'] == {'kind': 'reported'}, \
@@ -1545,7 +1558,7 @@ def test_a_value_written_with_trailing_decimal_zeros_is_sent_with_its_span():
     assert [assertion['uncertainty'][end]['span']['text'] for end in ('low', 'high')] == ['1.00', '1.490']
     assert [assertion['uncertainty'][end]['decimal'] for end in ('low', 'high')] == ['1.0', '1.49']
     assert not [i for i in value_issues(row) if i['kind'] == 'span_check_failed']
-    assert row['anchors'] == {'values': 3, 'anchored': 3}
+    assert row['anchors'] == {'values': 4, 'anchored': 4}
     for text, value in (('995.20 mL', '995.2'), ('a 0.50 change', '0.5'), ('P = .050', '0.05')):
         assert envelopes.written_places(text, value), text
     for text, value in (('1.225 times', '1.22'), ('12.20 times', '1.22'), ('1.2 times', '1.22'), ('10 times', '1.0')):

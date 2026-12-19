@@ -1214,6 +1214,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 unstated('not_applicable', 'The claim rests on no study result.')
         text = claim.get('text') if isinstance(claim.get('text'), str) else ''
         stated_only(text, assertion, issues)
+        envelope_text.stated_level(text, assertion, issues)
         single = mine[0] if len(mine) == 1 else None if pooled_by else basis
         read = []
         if single is not None:

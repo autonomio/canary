@@ -1475,3 +1475,29 @@ def test_a_percentage_the_statement_writes_is_a_groups_proportion_only_when_its_
     assert len(tied_groups) == 2
     assert all(g['proportion'] == {'state': 'unknown', 'note': "The percentage the statement writes rounds from more "
                                    "than one group's events over its total, so it is not sent."} for g in tied_groups)
+
+
+def test_a_stated_confidence_level_is_sent_with_its_span_and_an_unstated_or_repeated_one_stays_plain():
+    def leveled(statement, level):
+        assertion = {'uncertainty': {'kind': 'confidence_interval', 'level': level, 'low': {'decimal': '0.23'},
+                                     'high': {'decimal': '0.71'}}}
+        issues = []
+        envelope_text.stated_level(statement, assertion, issues)
+        return assertion['uncertainty']['level'], issues
+
+    statement = 'Vomiting fell (RR 0.41; 98.6% CI 0.23–0.71).'
+    assert leveled(statement, '98.6') == ({'decimal': '98.6', 'span': {'start': 24, 'end': 28, 'text': '98.6'}}, [])
+    statement = 'Vomiting fell in 95 children (RR 0.41; 95% confidence interval 0.23 to 0.71).'
+    start = statement.index('95%')
+    assert leveled(statement, '95') == ({'decimal': '95', 'span': {'start': start, 'end': start + 2, 'text': '95'}}, [])
+    assert leveled('Vomiting fell (RR 0.41; 0.23–0.71).', '95') == ('95', [])
+    assert leveled('Vomiting fell (95% CI 0.23–0.71; 95% CI 0.2–0.8).', '95') == ('95', [])
+    assert leveled('Vomiting fell (RR 0.41; 90% CI 0.23–0.71).', '95') == ('95', [])
+    for level in ('150', '0', 'ninety'):
+        assert leveled('Vomiting fell (RR 0.41; 150% CI 0.23–0.71).', level) == (
+            envelope_text._unstated('unknown', envelope_text.LEVEL_OUT_OF_RANGE), [{'kind': 'level_out_of_range', 'level': level}])
+    for uncertainty in ({'kind': 'standard_deviation', 'number': {'decimal': '95'}},
+                        {'kind': 'confidence_interval', 'level': {'state': 'unreported', 'note': 'x'}}):
+        assertion = {'uncertainty': dict(uncertainty)}
+        envelope_text.stated_level('Vomiting fell (95% CI 0.23–0.71).', assertion, [])
+        assert assertion == {'uncertainty': uncertainty}

@@ -677,6 +677,26 @@ def estimate(statement: str, result: Record, issues: list[Record]) -> Record | N
     return found
 
 
+LEVEL_OUT_OF_RANGE = 'The recorded confidence level is not above 0 and at most 100.'
+
+
+def stated_level(statement: str, assertion: Record, issues: list[Record]) -> None:
+    """Give the assertion's confidence interval its recorded level as a number with its span where the statement writes
+    that level before % CI or % confidence interval, once, as protocol 1.6 allows; a level the statement does not write
+    stays a plain decimal. A recorded level not above 0 and at most 100 is listed and sent as unknown."""
+    found = assertion.get('uncertainty')
+    if not isinstance(found, dict) or found.get('kind') != 'confidence_interval' or not isinstance(found.get('level'), str):
+        return
+    level = found['level']
+    if decimal(level) is None or not 0 < Fraction(level) <= 100:
+        issues.append({'kind': 'level_out_of_range', 'level': level})
+        found['level'] = _unstated('unknown', LEVEL_OUT_OF_RANGE)
+        return
+    placed = _placed(statement, level, LEVEL)
+    if placed is not None and 'span' in placed:
+        found['level'] = placed
+
+
 TEST = re.compile(rf'\b[pP]\s*(<=|>=|=|<|>|≤|≥)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9])')
 COMPARISONS = {'<=': '≤', '>=': '≥'}
 
