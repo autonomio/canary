@@ -393,7 +393,8 @@ assert.match(html,/form class="measure-accept" data-entry="e1"/);
 assert.match(measureScorer({kind:'software', name:'scorer-model'}),/Scored by software: <code>scorer-model<\/code>/);
 S.measurement.k={state:'started', seed:411, scored_edition:{number:2, sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, edition:{number:2, sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, rows:[], sample:[], unmatched_verdicts:[], claims_sharing_id:[], result:{outcome:'fail', checks:{}, numbers:1, anchored:1, values_covered:1, envelope_errors:{count:'0', percent:'0'}, values_errors:{count:'0', percent:'0'}, margin:'0', agreeing_weights:{anchored:'1', unanchored:'0'}, confirmed_envelope_errors:[], invented:[], strengthened:[], scored_by:{by:'software', label:'scored by software', person:0, software:26, models:['scorer-model']}}};
 assert.match(measurementHtml(),/<span class="badge attention" data-qa="scored-by-software">Scored by software<\/span>/);
-assert.match(measurementHtml(),/a tenth of the agreeing anchored numbers, each counting 1, and a tenth of the agreeing unanchored numbers, each counting 0 · seed 411/);
+assert.match(measurementHtml(),/every disagreement, a tenth of the agreeing anchored numbers, each counting 1 · seed 411/);
+assert.doesNotMatch(measurementHtml(),/agreeing unanchored numbers/);
 assert.match(measureScoredBy({by:'software', person:0, software:26, models:['scorer-model']}),/Software · 0 by a person · 26 by software \(<code>scorer-model<\/code>\)/);
 ''')
 
