@@ -393,8 +393,8 @@ def recorded_only(kind: str | None, recorded: Record, issues: list[Record]) -> A
     return unstated('unknown', f'The claim records a {kind} value that its study results do not give.')
 
 
-RESULT_NUMBERS = {'estimate': ('value',), 'precision': ('low', 'high', 'number', 'text'),
-                  'groups': ('value', 'events', 'denominator', 'standard_deviation', 'standard_error', 'size')}
+PRECISION_NUMBERS = ('low', 'high', 'number', 'text')
+GROUP_NUMBERS = ('value', 'events', 'denominator', 'standard_deviation', 'standard_error', 'size')
 RECORDED_NUMBER = re.compile(r'(?<![0-9.,])[-\u2212]?[0-9]+(?:\.[0-9]+)?(?![0-9]|\.[0-9])')
 
 
@@ -409,17 +409,17 @@ def _written_numbers(node: Any) -> set[str]:
 
 def outcome_numbers(result: Record) -> set[str]:
     """The numbers a study result records as its outcome's result: its estimate, its interval, each group's value,
-    events, total, spread and size, its value and reported uncertainty fields, and the p-value of a test it reports.
-    Numbers that describe who was studied or what was given, such as ages, doses and years, are left out."""
+    events, total, spread and size, and its value and reported uncertainty fields. Numbers that describe who was studied
+    or what was given, such as ages, doses and years, are left out."""
     found = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
     fields = result.get('fields') if isinstance(result.get('fields'), dict) else {}
     numbers = _written_numbers(found.get('estimate')) | _written_numbers(fields.get('value')) \
         | _written_numbers(fields.get('reported_uncertainty'))
     precision = found.get('precision') if isinstance(found.get('precision'), dict) else {}
-    numbers |= {n for key in RESULT_NUMBERS['precision'] for n in _written_numbers(precision.get(key))}
+    numbers |= {n for key in PRECISION_NUMBERS for n in _written_numbers(precision.get(key))}
     for group in found.get('groups') or []:
         if isinstance(group, dict):
-            numbers |= {n for key in RESULT_NUMBERS['groups'] for n in _written_numbers(group.get(key))}
+            numbers |= {n for key in GROUP_NUMBERS for n in _written_numbers(group.get(key))}
     return numbers
 
 
