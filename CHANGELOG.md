@@ -2,7 +2,8 @@
 
 ## v0.36.1 on 19th of December, 2026
 
-- Fix a restart refused right after a session finishes: a session now gives up its claim in the same step that writes its final status, so once a measurement scoring session or an assessment draft reads finished, starting the same one again succeeds instead of answering 409 `scoring_running` or `draft_running`.
+- Fix a restart refused right after a session finishes: a session now gives up its claim in the same step that writes its final status, so once a measurement scoring session or an assessment draft reads finished, starting the same one again no longer answers 409 `scoring_running` or `draft_running`; a draft whose proposal awaits a decision still answers `proposal_open`.
+- Fix a session's start response reading finished while its claim was still held: the response is now the receipt written at the start, so it always reads `pending`, and only the session's own receipt reports it finished.
 
 ## v0.36.0 on 19th of December, 2026
 

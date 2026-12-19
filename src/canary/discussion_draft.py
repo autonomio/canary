@@ -218,7 +218,8 @@ class Drafts:
         """Start a session and return its receipt. A `claim` reserves what the session works on: while one session holds
         it, starting another with the same claim raises Running with the holder's id and starts nothing. The session
         gives up its claim in the same step that writes its final status, so once its receipt reads finished, a new
-        session with the same claim can start."""
+        session with the same claim can start. The receipt returned here is the one written at the start, so it always
+        reads pending."""
         with self.lock:
             holder = self.claims.get(claim) if claim is not None else None
             if holder is not None:
@@ -238,11 +239,12 @@ class Drafts:
                 del self.claims[claim]
 
         def save(**fields):
-            receipt.update(fields, updated_at=engine.now())
-            if receipt['status'] == 'pending':
+            if fields.get('status', receipt['status']) == 'pending':
+                receipt.update(fields, updated_at=engine.now())
                 research_bundle.write_json(directory / 'receipt.json', receipt)
                 return
             with self.lock:
+                receipt.update(fields, updated_at=engine.now())
                 research_bundle.write_json(directory / 'receipt.json', receipt)
                 release()
 
@@ -259,12 +261,13 @@ class Drafts:
         with self.lock:
             try:
                 save()
+                started = dict(receipt)
                 self.active.add(identifier)
                 threading.Thread(target=work, daemon=True).start()
             except BaseException:
                 release()
                 raise
-        return dict(receipt)
+        return started
 
     def running(self, identifier: str) -> bool:
         """Whether a session of this kind is running under this id, which is the key its model session runs under."""
