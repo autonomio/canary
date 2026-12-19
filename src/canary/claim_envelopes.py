@@ -1,4 +1,4 @@
-"""Claim envelopes in Resolvent contribution protocol 1.5, built from what Canary recorded for each claim."""
+"""Claim envelopes in Resolvent contribution protocol 1.6, built from what Canary recorded for each claim."""
 from fractions import Fraction
 import json
 import re
@@ -26,8 +26,8 @@ SUBJECT_SCHEMA_PATTERN = r'^envelope:[^/\s]+$'
 
 @lru_cache(maxsize=1)
 def resolvent_schema() -> Record:
-    """The envelope and study record definitions of Resolvent contribution protocol 1.5."""
-    return json.loads(files('canary').joinpath('resolvent_envelope_1_5.json').read_text(encoding='utf-8'))
+    """The envelope and study record definitions of Resolvent contribution protocol 1.6."""
+    return json.loads(files('canary').joinpath('resolvent_envelope_1_6.json').read_text(encoding='utf-8'))
 
 
 @lru_cache(maxsize=4)
@@ -37,7 +37,7 @@ def _validator(name: str) -> 'Draft202012Validator':
 
 
 def definition(name: str) -> Record:
-    """One 1.5 definition, self-contained, for validating a single envelope or study record."""
+    """One 1.6 definition, self-contained, for validating a single envelope or study record."""
     found = resolvent_schema()
     return {'$schema': found['$schema'], '$defs': found['$defs'], '$ref': '#/$defs/' + name}
 
@@ -105,7 +105,7 @@ class Values:
 
 
 def number(field: Any, values: Values, issues: list[Record], where: str) -> Any:
-    """A bound value as a 1.5 number of exact decimal text, or its unstated state. A value read from a source keeps
+    """A bound value as a 1.6 number of exact decimal text, or its unstated state. A value read from a source keeps
     the text it was recorded with; a calculated one has no written places, so its trailing zeros are dropped, as in 3
     for 72 hours over 24 recorded as 3.0000000000."""
     found = values.text(field)
@@ -239,7 +239,7 @@ TIME_ORIGINS = ('randomization', 'start_of_treatment', 'end_of_treatment')
 
 
 def typed_time_point(timing: Any, values: Values, issues: list[Record] | None, result_id: Any) -> Record | None:
-    """A result's recorded time point as a 1.5 typed time point, or None when the result records it in words only. A
+    """A result's recorded time point as a 1.6 typed time point, or None when the result records it in words only. A
     unit, start or named start in a shape the protocol does not record is listed, and the time point is left to its
     words."""
     if not isinstance(timing, dict) or not isinstance(timing.get('value'), dict):
@@ -305,8 +305,16 @@ def outcome(results: list[Record], protocol: list[Record], synthesis: Record | N
     return {k: v for k, v in found.items() if v is not None}
 
 
+def _outcome_texts(result: Record, values: Values) -> list[str]:
+    """The words a study result records for its outcome: the outcome it links, and its outcome and units fields."""
+    link = result.get('outcome') if isinstance(result.get('outcome'), dict) else {}
+    fields = result.get('fields') if isinstance(result.get('fields'), dict) else {}
+    found = [_text(link.get('name')), values.text(fields.get('outcome')), values.text(fields.get('units'))]
+    return [text for text in found if isinstance(text, str)]
+
+
 def uncertainty(precision: Any, values: Values, issues: list[Record]) -> Any:
-    """A result's precision as 1.5 statistical uncertainty, typed as reported."""
+    """A result's precision as 1.6 statistical uncertainty, typed as reported."""
     if precision is None:
         return unstated('not_applicable', 'Recorded as not applying.') if values.null_applies else None
     if not isinstance(precision, dict):
@@ -439,13 +447,13 @@ def synthesis_value(kind: str | None, recorded: Record, synthesis: Record, issue
 
 
 def fits(name: str, key: str) -> bool:
-    """Whether a key matches the 1.5 pattern for its kind, such as doi_key."""
+    """Whether a key matches the 1.6 pattern for its kind, such as doi_key."""
     pattern = resolvent_schema()['$defs'][name]
     return isinstance(key, str) and len(key) <= pattern['maxLength'] and re.match(pattern['pattern'], key) is not None
 
 
 def registration_keys(study: Record) -> list[str]:
-    """A study's registrations as 1.5 keys, such as nct:NCT01234567; only numbers that fit their registry."""
+    """A study's registrations as 1.6 keys, such as nct:NCT01234567; only numbers that fit their registry."""
     from .study_table import registration_number_fits
     keys = []
     for entry in _rows(study.get('registrations')):
@@ -545,7 +553,7 @@ def _shared_outcomes(protocol: list[Record], results: list[Record]) -> tuple[dic
 
 
 def study_record(study: Record, keys: dict[str, str], values: Values, outcomes_by_name: dict[str, Record]) -> Record:
-    """A study as a 1.5 study record: its key, every identifier it has, its design and what it shares."""
+    """A study as a 1.6 study record: its key, every identifier it has, its design and what it shares."""
     main = next((r for r in _rows(study.get('reports')) if r.get('kind') == 'primary'), None)
     reports = [dict(main=r is main, **_report_keys(r), source_ids=[r['reference_id']]) if _text(r.get('reference_id'))
                else dict(main=r is main, **_report_keys(r)) for r in _rows(study.get('reports')) if _report_keys(r)]
@@ -694,7 +702,7 @@ def passages(results: list[Record]) -> Record:
 
 
 def _numbers(node: Any, path: str = '') -> Iterator[tuple[str, Record]]:
-    """Each 1.5 number in part of an envelope, with its path."""
+    """Each 1.6 number in part of an envelope, with its path."""
     if isinstance(node, dict):
         if 'decimal' in node and isinstance(node.get('decimal'), str):
             yield path, node
@@ -707,22 +715,24 @@ def _numbers(node: Any, path: str = '') -> Iterator[tuple[str, Record]]:
 
 
 def _stated_parts(envelope: Record) -> Iterator[tuple[str, Record]]:
-    """Each number of the parts an envelope says the statement states: its assertion, its asserted scope, and the
-    outcome's time point when it is the one the claim records, which carries its span in the statement."""
+    """Each number of the parts an envelope says the statement states: its assertion, its asserted scope, the ends of
+    each scale its outcome is measured on, and the outcome's time point when it is the one the claim records, which
+    carries its span in the statement."""
     yield from _numbers(envelope.get('assertion') or {}, '/assertion')
     yield from _numbers(((envelope.get('scope') or {}).get('asserted')) or {}, '/scope/asserted')
+    yield from _numbers(((envelope.get('outcome') or {}).get('scale')) or [], '/outcome/scale')
     time = ((envelope.get('outcome') or {}).get('time_point'))
     if isinstance(time, dict) and isinstance(time.get('value'), dict) and 'span' in time['value']:
         yield '/outcome/time_point/value', time['value']
 
 
 def _places(text: str, value: str) -> list[re.Match]:
-    """Each place `text` writes the decimal `value` as a whole number, with or without zeros after its last decimal
-    digit, as 995.20 writes 995.2. A dash between two numbers, as in 0.23–0.71, joins a range and makes neither
+    """Each place `text` writes the decimal `value` as a whole number, with or without zeros after its last digit, as
+    995.20 writes 995.2 and 95.0 writes 95. A dash between two numbers, as in 0.23–0.71, joins a range and makes neither
     negative."""
     negative = value.startswith('-')
     signs = re.escape(MINUS)
-    pattern = (f'[{signs}]' if negative else '') + re.escape(value.lstrip('-')) + ('0*' if '.' in value else '')
+    pattern = (f'[{signs}]' if negative else '') + re.escape(value.lstrip('-')) + ('0*' if '.' in value else r'(?:\.0+)?')
     return [m for m in re.finditer(rf'(?<![0-9.]){pattern}', text)
             if (negative or m.start() == 0 or text[m.start() - 1] not in MINUS or _ranged(text, m.start()))
             and not (negative and _ranged(text, m.start()))
@@ -819,9 +829,11 @@ def _ranged(statement: str, start: int) -> bool:
 
 
 def _same(written: str, decimal: str) -> bool:
-    """Whether a span's text writes the decimal as Resolvent's admission reads it: the same sign, digits and point,
-    allowing thousands separators in groups of three, a minus sign written as U+2212 and a leading plus, or a power of
-    ten whose value is exactly the decimal's. A span written .107 or 995.20 does not write 0.107 or 995.2."""
+    """Whether a span's text writes the decimal as Resolvent's protocol 1.6 admission reads it: the same sign, digits
+    and point, allowing thousands separators in groups of three, a minus sign written as U+2212 and a leading plus; the
+    same value with the same sign written with a leading point or trailing zeros, as .107 for 0.107 or 995.20 for
+    995.2; or a power of ten whose value is exactly the decimal's. A span written 995.20 never writes 9952 or 99.52,
+    and .107 never writes -0.107."""
     powered = power_value(written)
     if powered is not None:
         return powered == Fraction(decimal)
@@ -829,10 +841,14 @@ def _same(written: str, decimal: str) -> bool:
     grouped = GROUPED.fullmatch(text)
     if grouped:
         text = text.replace(grouped['sep'], '')
-    return text == decimal or (not decimal.startswith('-') and text == '+' + decimal)
+    if text == decimal or (not decimal.startswith('-') and text == '+' + decimal):
+        return True
+    return (FORM.fullmatch(text) is not None and text.startswith('-') == decimal.startswith('-')
+            and Fraction(text) == Fraction(decimal))
 
 
 GROUPED = re.compile(r'[+-]?[0-9]{1,3}(?P<sep>[,\u2009\u202f\u00a0])[0-9]{3}(?:(?P=sep)[0-9]{3})*(?:\.[0-9]+)?')
+FORM = re.compile(r'[+-]?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|\.[0-9]+)')
 
 
 def check_span(statement: str, found: Record) -> bool:
@@ -1070,8 +1086,8 @@ def disputed_assertion(recorded: list[tuple[str, Any]]) -> tuple[Record, Record]
 
 def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, certainty: Record,
           decided: dict[str, Record], passage_text: dict[str, str] | None = None) -> tuple[list[Record], list[Record], list[Record]]:
-    """One record per claim: its 1.5 envelope or why it has none, the passages beside it and its issues; the 1.5 study
-    records the envelopes name; and any study record that does not meet the 1.5 schema, with why."""
+    """One record per claim: its 1.6 envelope or why it has none, the passages beside it and its issues; the 1.6 study
+    records the envelopes name; and any study record that does not meet the 1.6 schema, with why."""
     values = Values(null_applies)
     counted = {name: [r.get('id') for r in _rows(graph.get(name))] for name in ('study_results', 'studies')}
     shared_results = frozenset(i for i in counted['study_results'] if counted['study_results'].count(i) > 1)
@@ -1178,6 +1194,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
         basis = mine[0] if len(mine) == 1 else None if pooled_by else imported_result(synthesis, results)
+        recorded_value = row['recorded_by']['assertion'] in ('person', 'people disagree')
         if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
         elif synthesis is not None and (pooled_by or basis is None and not mine):
@@ -1208,6 +1225,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 unstated('not_applicable', 'The claim rests on no study result.')
         text = claim.get('text') if isinstance(claim.get('text'), str) else ''
         stated_only(text, assertion, issues)
+        envelope_text.stated_level(text, assertion, issues)
         single = mine[0] if len(mine) == 1 else None if pooled_by else basis
         read = []
         if single is not None:
@@ -1257,6 +1275,16 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues,
                                                                                observed_read, times)
             read.extend(f'/scope/asserted/quantities/{i}' for i in stated_read)
+        reported = None if recorded_value or pooled_by else envelope_text.reported_values(
+            text, [s for r in own for s in envelope_text.cited_texts(r, passage_text or {})], issues)
+        if reported is not None:
+            assertion['value'] = reported
+            assertion.pop('uncertainty', None)
+            assertion.pop('test', None)
+            issues[:] = [i for i in issues if i.get('kind') != 'value_not_stated' or not _under(
+                str(i.get('where')), ['/assertion/value', '/assertion/uncertainty', '/assertion/test'])]
+            if 'state' not in reported:
+                read.append('/assertion/value')
         time_quantities = envelope_text.stated_time_quantities(
             text, stated_quantities, times, [stated_time] if stated_time is not None and isinstance(envelope.get('outcome'), dict) else [])
         read.extend(f'/scope/asserted/quantities/{len(stated_quantities) + i}' for i in range(len(time_quantities)))
@@ -1267,6 +1295,12 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         if stated_time is not None and isinstance(envelope.get('outcome'), dict):
             envelope['outcome']['time_point'] = stated_time
             claimed.append('/outcome/time_point')
+        if isinstance(envelope.get('outcome'), dict):
+            sources = [s for r in own for s in (*_outcome_texts(r, values), *envelope_text.cited_texts(r, passage_text or {}))]
+            found_scales = envelope_text.scales(text, sources, issues)
+            if found_scales:
+                envelope['outcome']['scale'] = found_scales
+                read.append('/outcome/scale')
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
         row['origins'] = origins(envelope, read, claimed)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
@@ -1300,7 +1334,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         problems = [e.json_path + ': ' + e.message[:200] for e in _validator('envelope').iter_errors(envelope)]
         if problems:
             issues.append({'kind': 'envelope_not_valid', 'errors': problems[:5]})
-            envelope, reason = None, 'The envelope built for this claim does not meet the 1.5 schema, so none is sent.'
+            envelope, reason = None, 'The envelope built for this claim does not meet the 1.6 schema, so none is sent.'
         return dict(row, envelope=envelope, reason=reason, issues=issues, passages=passages(own),
                     **({'synthesis_id': synthesis.get('id')} if synthesis else {}))
 
@@ -1347,7 +1381,7 @@ def edition(answer: Record, workspace) -> Record:
 
 def read(view: Record, workspace, entries: list[Record], ledger: Record | None, last_entry: str | None, *,
          store=None, editions: list[Record] | None = None) -> Record:
-    """Every claim of a finished run with its 1.5 envelope or why it has none, built from the latest contribution
+    """Every claim of a finished run with its 1.6 envelope or why it has none, built from the latest contribution
     edition and the decided assessments, with the edition's number and SHA-256."""
     from . import assessments, certainty, missing_results
     from .contribution_editions import annotate

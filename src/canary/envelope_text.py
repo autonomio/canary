@@ -71,7 +71,7 @@ DECIMAL_LENGTH = 40
 
 
 def decimal(text: str) -> str | None:
-    """A number as written, as 1.5 decimal text, or None when it has no such form or is longer than 1.5 allows, sign
+    """A number as written, as 1.6 decimal text, or None when it has no such form or is longer than 1.6 allows, sign
     included. A comma is read only as a thousands separator, so a decimal comma such as 1,5 has no such form."""
     if ',' in text and not re.fullmatch(r'\d{1,3}(?:,\d{3})+(?:\.\d+)?', text):
         return None
@@ -104,7 +104,7 @@ def power_value(text: str) -> Fraction | None:
 
 
 def exact_decimal(value: Fraction) -> str | None:
-    """A non-negative exact value as 1.5 decimal text, or None when it has no finite decimal form."""
+    """A non-negative exact value as 1.6 decimal text, or None when it has no finite decimal form."""
     denominator = value.denominator
     for prime in (2, 5):
         while denominator % prime == 0:
@@ -135,12 +135,15 @@ def _number(statement: str, start: int, end: int) -> Record:
 
 def places(statement: str, value: str, after: str = '') -> list[re.Match]:
     """Each place the statement writes `value` as a whole number, followed by `after`, with or without thousands
-    separators and with or without zeros after its last decimal digit, as 995.20 writes 995.2."""
+    separators, with or without zeros after its last digit, as 995.20 writes 995.2 and 95.0 writes 95, and with or
+    without the zero before its decimal point, as .046 writes 0.046."""
     whole, dot, fraction = value.partition('.')
-    zeros = '0*' if dot else ''
+    zeros = '0*' if dot else r'(?:\.0+)?'
     forms = [re.escape(value) + zeros]
     if whole.isdigit() and len(whole) > 3:
         forms.append(re.escape(f'{int(whole):,}' + dot + fraction) + zeros)
+    if whole == '0' and dot:
+        forms.append(re.escape(dot + fraction) + zeros)
     return list(re.finditer(rf'(?<![0-9.,{DASH}^])({"|".join(forms)}){after}(?![0-9]|[.,][0-9])', statement))
 
 
@@ -409,8 +412,8 @@ def _disagreements(statement: str, result: Record, row: Record, recorded: dict[s
 
 
 def _unreadable(result: Record, row: Record, read: dict[str, str | None], issues: list[Record], *, signed: bool) -> None:
-    """List each recorded group number that holds text but no plain decimal 1.5 can send: words, a sign where none
-    belongs, or more digits than 1.5 allows; and a binary group's percentage above a hundred, which is not sent."""
+    """List each recorded group number that holds text but no plain decimal 1.6 can send: words, a sign where none
+    belongs, or more digits than 1.6 allows; and a binary group's percentage above a hundred, which is not sent."""
     where = {'study_result_id': result.get('id'), 'group_id': row.get('group_id')}
     for name, found in read.items():
         text = _text(row.get(name))
@@ -569,7 +572,7 @@ FLATTENED_POWER = re.compile(r'\s*[×x·*]\s*10(?![0-9]*\s*[\^⁰¹²³⁴⁵⁶
 
 
 def measure(recorded: Any) -> str | Record | None:
-    """The effect measure a result records, as a 1.5 measure name, or by its own words when it is none of the seven;
+    """The effect measure a result records, as a 1.6 measure name, or by its own words when it is none of the seven;
     None when the result records none."""
     words = _text(recorded)
     if words is None or not words.strip():
@@ -677,6 +680,229 @@ def estimate(statement: str, result: Record, issues: list[Record]) -> Record | N
     return found
 
 
+SCALE_NUMBER = r'[-\u2212+]?[0-9]+(?:\.[0-9]+)?'
+SCALE_RANGE = rf'(?P<low>{SCALE_NUMBER})\s*(?:[–—-]|to)\s*(?P<high>{SCALE_NUMBER})(?![0-9]|\.[0-9])'
+SCALE_WORDS = r'(?P<words>(?:[A-Za-z][A-Za-z\'-]*\s+){0,5}?)'
+OUTCOME_SCALES = (re.compile(rf'(?<![0-9.,–—-]){SCALE_RANGE}(?:[\s-]*points?)?\s+{SCALE_WORDS}(?P<kind>scale|score)s?\b',
+                     re.IGNORECASE),
+          re.compile(rf'{SCALE_WORDS}(?P<kind>scale|score)s?\s*\(\s*{SCALE_RANGE}', re.IGNORECASE))
+NOT_IN_A_NAME = {'and', 'or', 'but', 'with', 'without', 'excluding', 'including', 'in', 'for', 'at', 'of', 'from', 'to', 'than',
+                 'versus', 'vs', 'after', 'before', 'during', 'over', 'minute', 'minutes', 'hour', 'hours', 'day', 'days',
+                 'week', 'weeks', 'month', 'months', 'year', 'years', 'mg', 'kg', 'ml', 'percent', 'assessed', 'measured',
+                 'rated', 'scored', 'graded', 'recorded', 'reported', 'using', 'used', 'by', 'via', 'as'}
+NOT_A_NAME = {'a', 'an', 'the', 'on', 'of', 'by', 'with', 'using', 'average', 'mean', 'median', 'its', 'their', 'or',
+              'and', 'lower', 'higher'}
+
+
+def _scale_name(words: str, kind: str) -> str | None:
+    named = words.split()
+    while named and named[0].casefold() in NOT_A_NAME:
+        named = named[1:]
+    return ' '.join([*named, kind.casefold()]) if named else None
+
+
+def signed_decimal(text: str) -> str | None:
+    """A number written with an optional sign, a hyphen, minus sign or plus, as 1.6 decimal text, or None when its
+    digits have no such form."""
+    magnitude = decimal(text.lstrip('-\u2212+'))
+    if magnitude is None or len(text) - len(text.lstrip('-\u2212+')) > 1:
+        return None
+    return '-' + magnitude if text[:1] in ('-', '\u2212') and Fraction(magnitude) != 0 else magnitude
+
+
+SOURCE_RANGE = re.compile(rf'(?<![0-9.,])(?P<low>{SCALE_NUMBER})\s*(?:[–—−-]|to)\s*(?P<high>{SCALE_NUMBER})(?![0-9]|\.[0-9])')
+
+
+def _states_range(text: str, low: str, high: str) -> bool:
+    """Whether `text` writes a range with the same signed low and high values, however their digits are written."""
+    return any(signed_decimal(m['low']) is not None and signed_decimal(m['high']) is not None
+               and Fraction(signed_decimal(m['low'])) == Fraction(low) and Fraction(signed_decimal(m['high'])) == Fraction(high)
+               for m in SOURCE_RANGE.finditer(text))
+
+
+def scales(statement: str, sources: list[str], issues: list[Record]) -> list[Record]:
+    """Each scale the statement says the outcome is measured on, as protocol 1.6 types it: a range written directly
+    before words ending in scale or score, as in 0–10 visual analogue pain scores, or after them in brackets, as in an
+    objective pain scale (0–10); its low and high with their spans, and its name when words other than articles and
+    averages precede scale or score; words that join, measure something else or describe the rating, such as and, years, after or
+    assessed using, end the name: a name before a bracketed range starts after the last of them, and no range is read across them to the
+    words after it. A scale is kept only when one of `sources`, the outcome texts of the claim's study
+    results and the passages they cite, writes the same range; otherwise it is listed as scale_not_in_result. A range
+    whose low is not below its high is listed as scale_reversed, and the same scale is kept once."""
+    found: list[Record] = []
+    for before, pattern in zip((False, True), OUTCOME_SCALES):
+        for m in pattern.finditer(statement):
+            low, high = signed_decimal(m['low']), signed_decimal(m['high'])
+            words = m['words'].split()
+            breaks = [i for i, w in enumerate(words) if w.casefold() in NOT_IN_A_NAME]
+            if low is None or high is None or (breaks and not before):
+                continue
+            words = words[breaks[-1] + 1:] if breaks else words
+            if Fraction(low) >= Fraction(high):
+                issues.append({'kind': 'scale_reversed', 'low': low, 'high': high})
+                continue
+            if not any(isinstance(text, str) and _states_range(text, low, high) for text in sources):
+                issues.append({'kind': 'scale_not_in_result', 'low': low, 'high': high})
+                continue
+            scale: Record = {'low': {'decimal': low, 'span': {'start': m.start('low'), 'end': m.end('low'), 'text': m['low']}},
+                             'high': {'decimal': high, 'span': {'start': m.start('high'), 'end': m.end('high'),
+                                                                'text': m['high']}}}
+            name = _scale_name(' '.join(words), m['kind'])
+            if name is not None:
+                scale = {'name': name, **scale}
+            if not any(s['low']['span'] == scale['low']['span'] or
+                       (s.get('name'), s['low']['decimal'], s['high']['decimal']) == (name, low, high) for s in found):
+                found.append(scale)
+    return sorted(found, key=lambda s: s['low']['span']['start'])
+
+
+DISCREPANCY = re.compile(r'\b(?:inconsistent|conflict(?:s|ed|ing)?\b(?!\s+of\s+interest)|discrepan\w*|contradict\w*|disagree\w*|'
+                         r'(?P<own>do(?:es)?) not match)\b', re.IGNORECASE)
+NEGATED = re.compile(r"(?:\b(?:no|not|never|without|nor|neither|free\s+of|absence\s+of|lack\s+of)|n't)"
+                     r'(?:\s+[A-Za-z-]+){0,3}\s*$', re.IGNORECASE)
+REPORTED_NUMBER = r'(?P<value>[-−+]?[0-9]+(?:\.[0-9]+)?)(?P<percent>\s*%)?'
+PLACES = {'abstract': 'abstract', 'full results': 'body', 'results': 'body', 'full text': 'body', 'main text': 'body',
+          'body': 'body', 'text': 'body', 'table': 'table', 'figure': 'figure'}
+PLACE_NAMES = '|'.join(sorted(PLACES, key=len, reverse=True))
+PLACED = re.compile(rf'(?<![0-9.,/]){REPORTED_NUMBER}\s+in\s+(?:(?:the|its)\s+)?(?P<place>{PLACE_NAMES})(?:\s+[0-9]+)?\b',
+                    re.IGNORECASE)
+WITHIN_SENTENCE = r'(?:[^.;:]|\.(?=[0-9]))*?'
+PRINTED = re.compile(rf'\b(?P<verb>printed|reported|stated)\b{WITHIN_SENTENCE},\s*{REPORTED_NUMBER},', re.IGNORECASE)
+CALCULATED = re.compile(rf'(?<![0-9.,])(?P<events>[0-9]+)\s*/\s*(?P<total>[0-9]+)\b{WITHIN_SENTENCE}\b(?:rounds to|gives|giving|'
+                        rf'corresponds to|works out to|equals)\s+{REPORTED_NUMBER}', re.IGNORECASE)
+REPORTED_VALUES_NOT_SENT = ('The claim reports one quantity in more than one way, and its values could not all be checked '
+                            'against a passage its study results cite, or it gives more than four.')
+MOST_REPORTED_VALUES = 4
+
+
+def _discrepant(statement: str) -> bool:
+    """Whether the statement says its sources disagree: a word for disagreement that no, not, never, without, nor,
+    neither, free of, absence of, lack of or n't negates within the three words before it, in the same sentence."""
+    for m in DISCREPANCY.finditer(statement):
+        before = statement[:m.start('own') if m['own'] else m.start()]
+        clause = re.split(r'[.;:!?]', before)[-1]
+        if NEGATED.search(clause) is None:
+            return True
+    return False
+
+
+def _entry(m: re.Match, place: Any, basis: str) -> Record | None:
+    value = signed_decimal(m['value'])
+    if value is None:
+        return None
+    found: Record = {'value': {'decimal': value, 'span': {'start': m.start('value'), 'end': m.end('value'),
+                                                          'text': m['value']}}, 'reported_in': place}
+    if m['percent']:
+        found['unit'] = 'percent'
+    found['basis'] = basis
+    return found
+
+
+def _written(texts: list[str], value: str, percent: bool) -> bool:
+    """Whether one of `texts` writes the signed `value`, however its digits are written, as a percentage if `percent`."""
+    after = r'\s*%' if percent else ''
+    if not value.startswith('-'):
+        return any(places(text, value, after) for text in texts)
+    return any(re.search(rf'(?<![0-9.,])[-−](?:{_forms(value[1:])}){after}(?![0-9]|[.,][0-9])', text) for text in texts)
+
+
+def _forms(value: str) -> str:
+    """The ways `places` writes the unsigned decimal `value`, as one alternation."""
+    whole, dot, fraction = value.partition('.')
+    zeros = '0*' if dot else r'(?:\.0+)?'
+    forms = [re.escape(value) + zeros]
+    if whole == '0' and dot:
+        forms.append(re.escape(dot + fraction) + zeros)
+    return '|'.join(forms)
+
+
+def _given(texts: list[str], events: str, total: str, value: str, percent: bool) -> bool:
+    if Fraction(total) == 0 or not any(re.search(rf'(?<![0-9.,]){events}\s*(?:/|of)\s*{total}(?![0-9]|[.,][0-9])', text)
+                                       for text in texts):
+        return False
+    places_after = len(value.partition('.')[2])
+    with localcontext() as context:
+        context.prec = 50
+        exact = Decimal(events) / Decimal(total) * (100 if percent else 1)
+        return exact.quantize(Decimal(1).scaleb(-places_after), rounding='ROUND_HALF_UP') == Decimal(value)
+
+
+def reported_values(statement: str, cited: list[str], issues: list[Record]) -> Record | None:
+    """The values a claim gives for one quantity it says its sources report inconsistently, as protocol 1.6 types them,
+    or None when the claim says no such thing, or says its sources do not disagree, or gives fewer than two values.
+    Each value keeps its sign and has its span, the place the claim names for it (the abstract, the full results or main
+    text as the body, a table or figure) and percent as its unit when written with %; a value the claim says was printed
+    or reported without naming a place keeps the claim's word for it. A value the claim says a count rounds to or gives
+    is a calculated entry and nothing else: placed where the claim names a place right after it, or else where the
+    value before it is. A reported value is kept only when a passage in `cited` writes the same signed value, and a
+    calculated one only when such a passage writes its count and the count, rounded half up to the decimals written,
+    gives it. When either fails, or more than four values remain, the value is unknown, each failure is listed and so is
+    reported_values_not_sent. The same value at the same place is kept once."""
+    if not _discrepant(statement):
+        return None
+    placed = {m.start('value'): m for m in PLACED.finditer(statement)}
+    calculated = [m for m in CALCULATED.finditer(statement)]
+    counted = {m.start('value') for m in calculated}
+    entries: list[tuple[int, Record]] = []
+    failed: list[Record] = []
+    for at, m in placed.items():
+        if at not in counted and (entry := _entry(m, PLACES[m['place'].casefold()], 'reported')) is not None:
+            entries.append((at, entry))
+    for m in PRINTED.finditer(statement):
+        at = m.start('value')
+        if at not in counted and at not in placed and (entry := _entry(m, {'other': m['verb'].casefold()}, 'reported')):
+            entries.append((at, entry))
+    entries.sort(key=lambda pair: pair[0])
+    for m in calculated:
+        at = m.start('value')
+        before = [e for start, e in entries if start < at]
+        place = PLACES[placed[at]['place'].casefold()] if at in placed else before[-1]['reported_in'] if before \
+            else entries[0][1]['reported_in'] if entries else None
+        entry = _entry(m, place, 'calculated') if place is not None else None
+        if entry is None or entry['value']['decimal'].startswith('-'):
+            continue
+        if not _given(cited, m['events'], m['total'], entry['value']['decimal'], bool(m['percent'])):
+            failed.append({'kind': 'calculated_value_not_given', 'value': entry['value']['decimal'],
+                           'count': f"{m['events']}/{m['total']}"})
+        entries.append((at, entry))
+    entries.sort(key=lambda pair: pair[0])
+    for _, entry in entries:
+        if entry['basis'] == 'reported' and not _written(cited, entry['value']['decimal'], 'unit' in entry):
+            failed.append({'kind': 'reported_value_not_in_passage', 'value': entry['value']['decimal']})
+    kept: list[Record] = []
+    for _, entry in entries:
+        key = (entry['value']['decimal'], json.dumps(entry['reported_in']), entry.get('unit'), entry['basis'])
+        if all(key != (k['value']['decimal'], json.dumps(k['reported_in']), k.get('unit'), k['basis']) for k in kept):
+            kept.append(entry)
+    if len(kept) < 2:
+        return None
+    if failed or len(kept) > MOST_REPORTED_VALUES:
+        issues.extend(failed)
+        issues.append({'kind': 'reported_values_not_sent', 'values': [e['value']['decimal'] for e in kept]})
+        return _unstated('unknown', REPORTED_VALUES_NOT_SENT)
+    return {'type': 'reported_values', 'entries': kept}
+
+
+LEVEL_OUT_OF_RANGE = 'The recorded confidence level is not above 0 and at most 100.'
+
+
+def stated_level(statement: str, assertion: Record, issues: list[Record]) -> None:
+    """Give the assertion's confidence interval its recorded level as a number with its span where the statement writes
+    that level before % CI or % confidence interval, once, as protocol 1.6 allows; a level the statement does not write
+    stays a plain decimal. A recorded level not above 0 and at most 100 is listed and sent as unknown."""
+    found = assertion.get('uncertainty')
+    if not isinstance(found, dict) or found.get('kind') != 'confidence_interval' or not isinstance(found.get('level'), str):
+        return
+    level = found['level']
+    if decimal(level) is None or not 0 < Fraction(level) <= 100:
+        issues.append({'kind': 'level_out_of_range', 'level': level})
+        found['level'] = _unstated('unknown', LEVEL_OUT_OF_RANGE)
+        return
+    placed = _placed(statement, level, LEVEL)
+    if placed is not None and 'span' in placed:
+        found['level'] = placed
+
+
 TEST = re.compile(rf'\b[pP]\s*(<=|>=|=|<|>|≤|≥)\s*((?:\d*\.\d+|\d+)(?:{POWER_OF_TEN})?)(?![0-9])')
 COMPARISONS = {'<=': '≤', '>=': '≥'}
 
@@ -765,6 +991,11 @@ def _before(text: str, start: int) -> str:
     """The part of the sentence, line or table cell of `text` that comes before `start`."""
     ends = [m.start() for m in SENTENCE_END.finditer(text, 0, start)]
     return text[(ends[-1] + 1) if ends else 0:start]
+
+
+def cited_texts(result: Record | None, passages: dict[str, str]) -> list[str]:
+    """The text of each passage a study result cites, once each, in the order it cites them."""
+    return [passages[i] for i in dict.fromkeys(_cited_ids(result)) if isinstance(passages.get(i), str)]
 
 
 def _cited_test(result: Record | None, passages: dict[str, str], comparison: str, exact: Fraction) -> bool:
@@ -892,7 +1123,7 @@ STATE_WORDS = {'measured_not_reported': ('unreported', 'Measured but not reporte
 
 
 def _state(field: Any) -> Record | None:
-    """A recorded field state as a 1.5 unstated value, or None when the field holds no state."""
+    """A recorded field state as a 1.6 unstated value, or None when the field holds no state."""
     if isinstance(field, dict) and isinstance(field.get('state'), str) and field['state'] in STATE_WORDS:
         return _unstated(*STATE_WORDS[field['state']])
     return None
@@ -969,8 +1200,8 @@ def result_texts(results: list[Record], studies: dict[str, Record]) -> list[tupl
 
 
 def _recorded_amount(field: Any) -> str | None:
-    """A recorded dose, duration, age or sample size as 1.5 decimal text: a plain decimal, or one written with a power
-    of ten, such as 5 × 10^9 colony-forming units, when its exact value has a decimal form 1.5 allows."""
+    """A recorded dose, duration, age or sample size as 1.6 decimal text: a plain decimal, or one written with a power
+    of ten, such as 5 × 10^9 colony-forming units, when its exact value has a decimal form 1.6 allows."""
     found = _recorded(field)
     if found is not None:
         return found
@@ -981,7 +1212,7 @@ def _recorded_amount(field: Any) -> str | None:
 
 
 def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Record]:
-    """The doses, durations, ages and sample sizes the study results record, as 1.5 quantities, each once. A row whose
+    """The doses, durations, ages and sample sizes the study results record, as 1.6 quantities, each once. A row whose
     numbers are not plain decimals, whose sample size is not a whole number, or that is no quantity row the protocol
     records, is listed and left out."""
     seen, found = set(), []
@@ -1257,7 +1488,7 @@ def stated_roles(value: Any) -> dict[tuple[int, int], str]:
 def claimed_quantities(statement: str, recorded: list[Any], observed: list[Record],
                        issues: list[Record], totals: list[Record] = (), groups: list[Record] = (),
                        roles: dict[tuple[int, int], str] | None = None) -> list[Record]:
-    """The doses, durations, ages and sample sizes the claim records it asserts, as 1.5 quantities, each tied to its
+    """The doses, durations, ages and sample sizes the claim records it asserts, as 1.6 quantities, each tied to its
     words in the statement. One whose numbers are no plain decimals, whose range runs high to low, whose unit is
     missing or whose words the statement does not write is listed and left out. One that reaches beyond what the
     linked results observed, such as a wider age range or a longer duration, is listed as strengthened scope; one no
@@ -1401,7 +1632,7 @@ def _counted_from(start: Any, other: Any) -> Any:
 
 
 def asserted_time_point(statement: str, recorded: Any) -> Record | None:
-    """The claim's recorded time point as a 1.5 typed time point, its value tied to where the claim's words for it write
+    """The claim's recorded time point as a 1.6 typed time point, its value tied to where the claim's words for it write
     it, or None when it is not recorded in a shape the protocol holds or the words do not write its value once."""
     if not isinstance(recorded, dict) or not isinstance(recorded.get('value'), str):
         return None

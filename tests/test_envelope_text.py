@@ -220,15 +220,18 @@ def test_a_value_written_with_a_power_of_ten_or_a_grouped_mantissa_is_kept_ancho
         assert {r['id']: r['anchor'] is not None for r in joined['rows']}[row], statement
 
 
-def test_a_value_written_with_a_bare_point_is_kept_without_its_span():
-    for statement, decimal in (('The difference held (p = .03).', '0.03'), ('The mean fell by −.03 units.', '-0.03')):
+def test_a_value_written_with_a_bare_point_is_kept_with_its_span():
+    for statement, decimal, text in (('The difference held (p = .03).', '0.03', '.03'),
+                                     ('The mean fell by −.03 units.', '-0.03', '−.03')):
         envelope = {'assertion': {'value': {'type': 'quantitative', 'number': {'decimal': decimal}}}}
         issues = []
         envelopes.stated_only(statement, envelope['assertion'], issues)
         counted = envelopes.anchor(statement, envelope, issues)
-        assert envelope['assertion']['value']['number'] == {'decimal': decimal}, statement
-        assert issues == [{'kind': 'span_check_failed', 'where': '/assertion/value/number', 'decimal': decimal}]
-        assert counted == {'values': 1, 'anchored': 0}, statement
+        start = statement.index(text)
+        assert envelope['assertion']['value']['number'] == {
+            'decimal': decimal, 'span': {'start': start, 'end': start + len(text), 'text': text}}, statement
+        assert issues == []
+        assert counted == {'values': 1, 'anchored': 1}, statement
 
 
 def test_a_value_is_not_kept_from_words_of_the_other_sign():
@@ -247,7 +250,7 @@ def test_a_p_value_written_with_a_power_of_ten_is_read_whole():
         issues = []
         found = envelope_text.test(statement, {'outcome_result': {'qualitative': held}}, issues)
         assert issues == [] and found['value']['decimal'] == decimal, statement
-        assert envelopes.check_span(statement, found['value']) == (held != 'p = .03'), statement
+        assert envelopes.check_span(statement, found['value']), statement
     issues = []
     found = envelope_text.test('Effect held (p = 2.3e-5).', {'outcome_result': {'qualitative': 'p = 2.3'}}, issues)
     assert 'state' in found and issues[0]['kind'] == 'test_not_in_result'
@@ -1472,3 +1475,149 @@ def test_a_percentage_the_statement_writes_is_a_groups_proportion_only_when_its_
     assert len(tied_groups) == 2
     assert all(g['proportion'] == {'state': 'unknown', 'note': "The percentage the statement writes rounds from more "
                                    "than one group's events over its total, so it is not sent."} for g in tied_groups)
+
+
+def test_a_stated_confidence_level_is_sent_with_its_span_and_an_unstated_or_repeated_one_stays_plain():
+    def leveled(statement, level):
+        assertion = {'uncertainty': {'kind': 'confidence_interval', 'level': level, 'low': {'decimal': '0.23'},
+                                     'high': {'decimal': '0.71'}}}
+        issues = []
+        envelope_text.stated_level(statement, assertion, issues)
+        return assertion['uncertainty']['level'], issues
+
+    statement = 'Vomiting fell (RR 0.41; 98.6% CI 0.23–0.71).'
+    assert leveled(statement, '98.6') == ({'decimal': '98.6', 'span': {'start': 24, 'end': 28, 'text': '98.6'}}, [])
+    statement = 'Vomiting fell in 95 children (RR 0.41; 95% confidence interval 0.23 to 0.71).'
+    start = statement.index('95%')
+    assert leveled(statement, '95') == ({'decimal': '95', 'span': {'start': start, 'end': start + 2, 'text': '95'}}, [])
+    assert leveled('Vomiting fell (RR 0.41; 0.23–0.71).', '95') == ('95', [])
+    assert leveled('Vomiting fell (95% CI 0.23–0.71; 95% CI 0.2–0.8).', '95') == ('95', [])
+    assert leveled('Vomiting fell (RR 0.41; 90% CI 0.23–0.71).', '95') == ('95', [])
+    for level in ('150', '0', 'ninety'):
+        assert leveled('Vomiting fell (RR 0.41; 150% CI 0.23–0.71).', level) == (
+            envelope_text._unstated('unknown', envelope_text.LEVEL_OUT_OF_RANGE), [{'kind': 'level_out_of_range', 'level': level}])
+    for uncertainty in ({'kind': 'standard_deviation', 'number': {'decimal': '95'}},
+                        {'kind': 'confidence_interval', 'level': {'state': 'unreported', 'note': 'x'}}):
+        assertion = {'uncertainty': dict(uncertainty)}
+        envelope_text.stated_level('Vomiting fell (95% CI 0.23–0.71).', assertion, [])
+        assert assertion == {'uncertainty': uncertainty}
+
+
+def test_each_scale_a_statement_names_is_read_once_with_its_name_and_the_spans_of_its_ends():
+    def read(statement, sources=('A 0–10 VAS and a 0-100 VAS',)):
+        issues = []
+        return [(s.get('name'), s['low']['span']['text'], s['high']['span']['text'])
+                for s in envelope_text.scales(statement, list(sources), issues)], issues
+
+    assert read('No week-long benefit on the 0–10 visual analogue scale.') == ([('visual analogue scale', '0', '10')], [])
+    assert read('Lower average 0–10 visual analogue pain scores over postoperative days 0–2.') == (
+        [('visual analogue pain score', '0', '10')], [])
+    assert read('Using an objective pain scale (0–10) or visual analogue scale (0–100).') == (
+        [('objective pain scale', '0', '10'), ('visual analogue scale', '0', '100')], [])
+    assert read('Pain on a 0–10 scale fell, and pain on the 0–10 scale stayed low.') == ([(None, '0', '10')], [])
+    assert read('Pain fell on a 0–10 pain scale.', ('Pain was scored from 0 to 10.',)) == ([('pain scale', '0', '10')], [])
+    assert read('Pain fell on a 0–10 pain scale.', ('Pain was scored from 0 to 100.', 'Ages 10–12.')) == (
+        [], [{'kind': 'scale_not_in_result', 'low': '0', 'high': '10'}])
+    assert read('Aged 2–12 years, pain scores fell; 6 to 16 weeks of pain score diaries.') == ([], [])
+    assert read('Assessed using an objective pain scale (0–10) or rated by visual analogue scale (0–100).') == (
+        [('objective pain scale', '0', '10'), ('visual analogue scale', '0', '100')], [])
+
+
+def test_reported_values_are_read_only_from_a_claim_that_says_its_sources_disagree():
+    def read(statement, cited):
+        issues = []
+        found = envelope_text.reported_values(statement, cited, issues)
+        return ([(e['value']['decimal'], e['reported_in'], e.get('unit'), e['basis']) for e in found['entries']]
+                if found and 'entries' in found else found), issues
+
+    assert read('Rates were 40% in the full results and 48% in the abstract.', ['40%', '48%']) == (None, [])
+    assert read('Rates conflict: 40% in Table 2 versus 48% in the abstract and 48% in the abstract.', ['40% 48%']) == (
+        [('40', 'table', 'percent', 'reported'), ('48', 'abstract', 'percent', 'reported')], [])
+    assert read('Discrepant rates: 0.40 in the main text against 0.48 in figure 3.', ['0.40 and 0.48']) == (
+        [('0.40', 'body', None, 'reported'), ('0.48', 'figure', None, 'reported')], [])
+    assert read('Conflicting: 40% in the abstract only.', ['40%']) == (None, [])
+    assert read('The reported rate, 2.0%, is inconsistent with its 1/40 count, which gives 2.5%.', ['2.0% (1/40)']) == (
+        [('2.0', {'other': 'reported'}, 'percent', 'reported'), ('2.5', {'other': 'reported'}, 'percent', 'calculated')], [])
+    assert read('The reported rate, 2.0%, is inconsistent with its 1/0 count, which gives 2.5%.', ['2.0% (1/0)']) == (
+        envelope_text._unstated('unknown', envelope_text.REPORTED_VALUES_NOT_SENT),
+        [{'kind': 'calculated_value_not_given', 'value': '2.5', 'count': '1/0'},
+         {'kind': 'reported_values_not_sent', 'values': ['2.0', '2.5']}])
+    assert read('Table 2.1 printed the rate, 12.5%, inconsistent with its 1/8 count in Table 2.1, which rounds to 13%.',
+                ['12.5% (1/8)']) == (
+        [('12.5', {'other': 'printed'}, 'percent', 'reported'), ('13', {'other': 'printed'}, 'percent', 'calculated')], [])
+    assert read('No conflicts of interest; rates were 40% in the abstract and 48% in the main text.', ['40% 48%']) == (
+        None, [])
+    assert read('The printed rate. It was, 12.5%, inconsistent.', ['12.5%']) == (None, [])
+    assert read('The printed rate, 12.5%, is inconsistent with its 1/8 count, which rounds to 13%.', ['12.5% (1/8)']) == (
+        [('12.5', {'other': 'printed'}, 'percent', 'reported'), ('13', {'other': 'printed'}, 'percent', 'calculated')], [])
+
+
+def test_reported_values_keep_their_signs_and_are_checked_against_the_signed_value():
+    statement = 'Mean change conflicts: −5 in the abstract versus −7 in the main text.'
+    issues = []
+    assert envelope_text.reported_values(statement, ['SD 5 and SD 7'], issues) == envelope_text._unstated(
+        'unknown', envelope_text.REPORTED_VALUES_NOT_SENT)
+    assert issues == [{'kind': 'reported_value_not_in_passage', 'value': '-5'},
+                      {'kind': 'reported_value_not_in_passage', 'value': '-7'},
+                      {'kind': 'reported_values_not_sent', 'values': ['-5', '-7']}]
+    found = envelope_text.reported_values(statement, ['change −5 (SD 5); later -7.0'], [])
+    assert [(e['value']['decimal'], e['value']['span']['text'], e['reported_in']) for e in found['entries']] == [
+        ('-5', '−5', 'abstract'), ('-7', '−7', 'body')]
+    assert envelope_text.reported_values('Inconsistent: -5 in the abstract and 7 in the main text.', ['3-5 days, 7'], []) == (
+        envelope_text._unstated('unknown', envelope_text.REPORTED_VALUES_NOT_SENT))
+
+
+def test_a_calculated_value_is_one_entry_placed_where_the_claim_names_its_place():
+    def read(statement, cited):
+        found = envelope_text.reported_values(statement, cited, [])
+        return [(e['value']['decimal'], e['reported_in'], e['basis']) for e in found['entries']]
+
+    assert read('Conflicting rates: 40% in the abstract but 5/10 gives 50% in the main text.', ['40%; 5/10']) == [
+        ('40', 'abstract', 'reported'), ('50', 'body', 'calculated')]
+    assert read('Conflicting rates: 40% in the abstract, and 5/10 gives 50%.', ['40%; 5/10']) == [
+        ('40', 'abstract', 'reported'), ('50', 'abstract', 'calculated')]
+    assert read('The reported rate, 2.0%, is inconsistent with its 1/40 count, which gives 2.5% in Table 1.',
+                ['2.0% (1/40)']) == [('2.0', {'other': 'reported'}, 'reported'), ('2.5', 'table', 'calculated')]
+
+
+@pytest.mark.parametrize('statement', [
+    'There was no discrepancy: 40% in the abstract and 40% in the main text.',
+    'The rates were not inconsistent: 40% in the abstract and 48% in the main text.',
+    'The rates did not conflict, with 40% in the abstract and 48% in the main text.',
+    "The abstract doesn't contradict the text: 40% in the abstract and 48% in the main text.",
+    'Without any discrepancy, 40% in the abstract and 48% in the main text.',
+    'The values did not disagree: 40% in the abstract and 48% in the main text.',
+    'Neither source contradicted the other: 40% in the abstract and 48% in the main text.'])
+def test_a_claim_that_denies_a_discrepancy_sends_no_reported_values(statement):
+    assert envelope_text.reported_values(statement, ['40% 48%'], []) is None
+
+
+def test_a_negation_in_another_sentence_or_far_before_leaves_the_discrepancy():
+    for statement in ('No blinding was used. Rates conflict: 40% in the abstract and 48% in the main text.',
+                      'No trial blinded assessors; its published rates conflict: 40% in the abstract and 48% in the main text.',
+                      'The values do not match: 40% in the abstract and 48% in the main text.'):
+        assert envelope_text.reported_values(statement, ['40% 48%'], [])['type'] == 'reported_values'
+
+
+def test_equal_values_written_with_or_without_zero_decimals_anchor_and_corroborate():
+    assert envelope_text._stated('RR 1.2 (95.0% CI 1.0–1.4)', '95', envelope_text.LEVEL) == {
+        'decimal': '95', 'span': {'start': 8, 'end': 12, 'text': '95.0'}}
+    assert envelope_text._stated('The rate was 40.0% overall.', '40', r'\s*%')['span']['text'] == '40.0'
+    assert envelope_text._stated('p was .046 overall.', '0.046')['span']['text'] == '.046'
+    assert envelope_text._stated('The rate was 40.5% overall.', '40') is None
+    assert envelope_text._stated('In 40.0.1 overall.', '40') is None
+    found = envelope_text.reported_values('Inconsistent: 40% in the abstract and 48% in the main text.',
+                                          ['40.0% and 48.0%'], [])
+    assert [e['value']['decimal'] for e in found['entries']] == ['40', '48']
+
+
+def test_a_scale_keeps_its_signs_and_its_range_is_corroborated_by_value():
+    def read(statement, source):
+        issues = []
+        return [(s['low']['decimal'], s['high']['decimal']) for s in envelope_text.scales(statement, [source], issues)], issues
+
+    assert read('Mood improved on a −3 to +3 Likert scale.', 'rated from −3 to 3') == ([('-3', '3')], [])
+    assert read('Mood improved on a −3 to +3 Likert scale.', 'rated from 3 to 3') == (
+        [], [{'kind': 'scale_not_in_result', 'low': '-3', 'high': '3'}])
+    assert read('Pain fell on a 0–10 pain scale.', 'VAS 0.0-10.0') == ([('0', '10')], [])
+    assert read('Pain fell on a 0–10 pain scale.', 'ages 10-100') == ([], [{'kind': 'scale_not_in_result', 'low': '0', 'high': '10'}])

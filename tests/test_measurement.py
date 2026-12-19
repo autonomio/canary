@@ -753,3 +753,21 @@ assert.match(html,/Not in the source, and no envelope carries it \(for the Value
 assert.match(html,/1 numbers that name something or describe the run, not measured/);
 assert.match(html,/<code>C21\/54\/1<\/code> · describes the run/);
 ''')
+
+
+def test_scale_ends_stated_levels_and_reported_values_are_anchored_where_the_claim_writes_them():
+    from test_claim_envelopes import CONFLICTING, SCALED, bound, built, claim, reported, result, scaled
+
+    precision = {'kind': 'confidence_interval', 'level': bound('98.6'), 'low': bound('1.0'), 'high': bound('1.49')}
+    leveled, _ = built({'claims': [claim(text='Eradication was more likely (RR 1.22, 98.6% CI 1.0 to 1.49).')],
+                        'study_results': [result(precision=precision)]})
+    cases = [(scaled(units='Pain, 0-10 VAS and 0 to 100 mm VAS'), SCALED, ['0', '10', '100'], '/outcome/scale/', 'text_checked'),
+             (leveled[0], None, ['98.6'], '/assertion/uncertainty/level', 'result_field'),
+             (reported(CONFLICTING, 'Transfusion fell (48%) against controls (64%). Full results: 40% vs. 64%.'),
+              CONFLICTING, ['40', '48'], '/assertion/value/entries/', 'text_checked')]
+    for row, statement, numbers, path, origin in cases:
+        statement = statement or row['statement']
+        for number in numbers:
+            start = statement.index(number)
+            found = measurement._anchor(row['envelope'], start, start + len(number), row['origins'])
+            assert found is not None and found['path'].startswith(path) and found['origin'] == origin, number

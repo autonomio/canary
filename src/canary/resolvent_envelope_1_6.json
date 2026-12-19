@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Resolvent contribution protocol 1.5: claim envelope and study record",
-  "description": "Copied from autonomio/resolvent docs/schemas/submission.schema.json at b763776 (#111), unchanged since caf1f0b (#107); only the envelope, the study record and the definitions they use.",
+  "title": "Resolvent contribution protocol 1.6: claim envelope and study record",
+  "description": "Copied from autonomio/resolvent docs/schemas/submission.schema.json at d7b5c1f (#116, core 1.25.0); only the envelope, the study record and the definitions they use.",
   "$defs": {
     "assertion": {
       "type": "object",
@@ -315,6 +315,73 @@
               }
             }
           ]
+        },
+        {
+          "type": "object",
+          "description": "One quantity its sources report two or more ways, such as 24.0% printed beside a count of 75/314 that gives 23.9%, or 40% in a full report and 48% in its abstract: each value with where it was reported.",
+          "properties": {
+            "type": {
+              "const": "reported_values"
+            },
+            "entries": {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/number"
+                  },
+                  "reported_in": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "abstract",
+                          "body",
+                          "table",
+                          "figure"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "other": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "other"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "unit": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "basis": {
+                    "enum": [
+                      "reported",
+                      "calculated"
+                    ]
+                  }
+                },
+                "required": [
+                  "value",
+                  "reported_in"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "type",
+            "entries"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -552,6 +619,32 @@
               "$ref": "#/$defs/unstated"
             }
           ]
+        },
+        "scale": {
+          "description": "The range of the scale the outcome is measured on, as the claim's text states it, such as \"0–10\" for a visual analogue pain scale: one entry for each scale the claim names, each with its low and high end and, when the claim names it, the scale's name. Carried only when the claim's text states a range; absent, the claim states none.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "low": {
+                "$ref": "#/$defs/number"
+              },
+              "high": {
+                "$ref": "#/$defs/number"
+              }
+            },
+            "required": [
+              "low",
+              "high"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false
@@ -801,7 +894,7 @@
         "text"
       ],
       "additionalProperties": false,
-      "description": "The span of the statement that writes a number: its start and end, counted in code points, and its text. The text writes the decimal: the same sign, digits and decimal point, allowing thousands separators, a minus sign written as − and a leading +; or it writes the number with a power of ten (a mantissa, which may carry a sign, then ×, x or ·, then 10 with an exponent after ^ or in superscript, or the e form such as 5e9) whose value is exactly the decimal."
+      "description": "The span of the statement that writes a number: its start and end, counted in code points, and its text. The text writes the decimal: the same sign, digits and decimal point, allowing thousands separators, a minus sign written as − and a leading +; or it writes the number with a power of ten (a mantissa, which may carry a sign, then ×, x or ·, then 10 with an exponent after ^ or in superscript, or the e form such as 5e9) whose value is exactly the decimal. Under protocol 1.6 the text may also write the same value with the same sign but a leading point or trailing zeros, as \".107\" for 0.107, \"-.5\" for -0.5 or \"995.20\" for 995.2."
     },
     "statistical_uncertainty": {
       "oneOf": [
@@ -815,6 +908,9 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/decimal"
+                },
+                {
+                  "$ref": "#/$defs/number"
                 },
                 {
                   "$ref": "#/$defs/unstated"

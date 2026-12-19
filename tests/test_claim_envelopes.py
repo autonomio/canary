@@ -5,6 +5,7 @@ from jsonschema import Draft202012Validator
 
 from canary import claim_envelopes
 from canary import coverage_protocol as protocol
+from canary import envelope_text
 
 pytest_plugins = ['test_review_decisions_api']
 
@@ -73,7 +74,8 @@ def built(graph, *, null_applies=True, decided=None, **views):
             'study_results': [result()], 'studies': [study()], 'syntheses': []}
     rows, studies, unsent = envelopes.build(dict(base, **graph), null_applies=null_applies,
                                     bias=views.get('bias', {}), missing=views.get('missing', {}),
-                                    certainty=views.get('certainty', {}), decided=decided or {})
+                                    certainty=views.get('certainty', {}), decided=decided or {},
+                                    passage_text=views.get('passage_text'))
     for row in rows:
         if row['envelope'] is not None:
             assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope']), row['envelope']
@@ -376,13 +378,25 @@ def anchored(text, **recorded):
     return rows[0]
 
 
+def test_a_recorded_confidence_level_outside_0_to_100_is_sent_as_unknown_and_listed():
+    precision = {'kind': 'confidence_interval', 'level': bound('195'), 'low': bound('1.0'), 'high': bound('1.49')}
+    rows, _ = built({'claims': [claim(text='Eradication was more likely (RR 1.22, 195% CI 1.0 to 1.49).')],
+                     'study_results': [result(precision=precision)]})
+    uncertainty = rows[0]['envelope']['assertion']['uncertainty']
+    assert uncertainty['level'] == {'state': 'unknown', 'note': 'The recorded confidence level is not above 0 and at most 100.'}
+    assert {'kind': 'level_out_of_range', 'level': '195'} in rows[0]['issues']
+    assert [uncertainty[end]['span']['text'] for end in ('low', 'high')] == ['1.0', '1.49']
+    assert rows[0]['anchors'] == {'values': 3, 'anchored': 3}
+
+
 def test_each_value_is_tied_to_the_one_place_the_claim_writes_it():
     row = anchored('Eradication was more likely with the synbiotic (RR 1.22, 95% CI 1.0 to 1.49).')
     assertion = row['envelope']['assertion']
     statement = row['statement']
-    for found in (assertion['value']['number'], assertion['uncertainty']['low'], assertion['uncertainty']['high']):
+    for found in (assertion['value']['number'], assertion['uncertainty']['level'], assertion['uncertainty']['low'],
+                  assertion['uncertainty']['high']):
         assert statement[found['span']['start']:found['span']['end']] == found['decimal']
-    assert row['anchors'] == {'values': 3, 'anchored': 3} and value_issues(row) == []
+    assert row['anchors'] == {'values': 4, 'anchored': 4} and value_issues(row) == []
 
 
 def test_a_value_the_claim_does_not_write_or_writes_twice_keeps_no_span_and_is_listed():
@@ -463,7 +477,7 @@ def test_a_claim_is_still_sent_when_its_envelope_cannot_be_built_or_is_not_valid
     monkeypatch.setattr(envelopes, 'outcome', lambda *args: {'name': ''})
     rows, _ = built({})
     assert rows[0]['envelope'] is None and rows[0]['issues'][-1]['kind'] == 'envelope_not_valid'
-    assert rows[0]['reason'] == 'The envelope built for this claim does not meet the 1.5 schema, so none is sent.'
+    assert rows[0]['reason'] == 'The envelope built for this claim does not meet the 1.6 schema, so none is sent.'
 
 
 def test_a_withdrawn_claim_is_listed_with_no_envelope():
@@ -541,7 +555,7 @@ def test_the_api_mcp_and_cli_serve_every_claim_with_its_envelope_and_the_edition
     assert first['built']['older_builder'] is False and first['built']['decisions_since'] == []
     assert {k: first['edition'][k] for k in ('number', 'sha256')} == {
         'number': 1, 'sha256': hashlib.sha256(contribution_editions.sealed_bytes(workspace)).hexdigest()}
-    assert [c['claim_id'] for c in first['claims']] == ['C1'] and first['protocol'] == '1.5'
+    assert [c['claim_id'] for c in first['claims']] == ['C1'] and first['protocol'] == '1.6'
     for row in first['claims']:
         assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope'])
     last = client.get(route + '/review-decisions').json()['last_entry']
@@ -598,9 +612,9 @@ const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2'), gone=claimEnvelo
 assert.match(one,/c1 · e1 · s1/);
 assert.match(one,/1 study · worth 1.0000 after overlap/);
 assert.match(one,/Uncertainty rises from low to medium/);
-assert.match(one,/Claim envelope · comparative · quantitative · 3 of 3 values tied to the claim · 3 from recorded result fields · 1 read from text and checked against the result<\/summary>/);
+assert.match(one,/Claim envelope · comparative · quantitative · 4 of 4 values tied to the claim · 4 from recorded result fields · 1 read from text and checked against the result<\/summary>/);
 assert.match(one,/Time: 6 weeks<br>Quantities: duration · 6 <span class="muted">\(not tied to the claim’s words\)<\/span> weeks/);
-assert.match(one,/\(RR <mark>1\.22<\/mark>, 95% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
+assert.match(one,/\(RR <mark>1\.22<\/mark>, <mark>95<\/mark>% CI <mark>1\.0<\/mark> to <mark>1\.49<\/mark>\)/);
 assert.match(one,/<dt>Scope the claim asserts<\/dt><dd>Population: Children with H\. pylori infection/);
 assert.match(one,/Population for R1 is study S1(&#39;|&#x27;|')s population\./);
 assert.match(two,/No relation was recorded for this claim\./);
@@ -645,9 +659,12 @@ def test_a_value_takes_no_span_inside_a_number_of_the_other_sign():
     assert not envelopes.check_span('-1.22', {'decimal': '-1.22', 'span': {'start': 1, 'end': 5, 'text': '1.22'}})
 
 
-def test_a_span_written_with_a_leading_decimal_point_never_passes_the_check():
-    assert not envelopes.check_span('P = .107.', {'decimal': '0.107', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
-    assert not envelopes.check_span('a change of -.5', {'decimal': '-0.5', 'span': {'start': 12, 'end': 15, 'text': '-.5'}})
+def test_a_span_written_with_a_leading_decimal_point_writes_only_its_own_signed_value():
+    assert envelopes.check_span('P = .107.', {'decimal': '0.107', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
+    assert envelopes.check_span('a change of -.5', {'decimal': '-0.5', 'span': {'start': 12, 'end': 15, 'text': '-.5'}})
+    assert envelopes.check_span('a change of −.5', {'decimal': '-0.5', 'span': {'start': 12, 'end': 15, 'text': '−.5'}})
+    assert not envelopes.check_span('a change of -.5', {'decimal': '0.5', 'span': {'start': 12, 'end': 15, 'text': '-.5'}})
+    assert not envelopes.check_span('P = 0.107.', {'decimal': '0.107', 'span': {'start': 5, 'end': 9, 'text': '.107'}})
     assert not envelopes.check_span('P = .107.', {'decimal': '-0.107', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
     assert not envelopes.check_span('P = .107.', {'decimal': '0.108', 'span': {'start': 4, 'end': 8, 'text': '.107'}})
     assert not envelopes.check_span('P = .107.', {'decimal': '107', 'span': {'start': 5, 'end': 8, 'text': '107'}})
@@ -1521,7 +1538,8 @@ def test_an_imported_synthesis_without_statistics_gives_the_published_estimate_o
     rows, _ = built(graph)
     assertion = rows[0]['envelope']['assertion']
     assert assertion['value']['number']['span']['text'] == '0.16'
-    assert assertion['uncertainty']['level'] == '95'
+    assert assertion['uncertainty']['level'] == {'decimal': '95', 'span': {'start': text.index('95%'),
+                                                                           'end': text.index('95%') + 2, 'text': '95'}}
     assert [assertion['uncertainty'][end]['span']['text'] for end in ('low', 'high')] == ['0.11', '0.22']
     assert not any(i['kind'].startswith('several_results') for i in rows[0]['issues'])
     assert rows[0]['envelope']['provenance']['derivation'] == {'kind': 'reported'}, \
@@ -1533,16 +1551,16 @@ def test_an_imported_synthesis_without_statistics_gives_the_published_estimate_o
         assert any(i['kind'] == 'several_results_synthesis_without_statistics' for i in rows[0]['issues'])
 
 
-def test_a_value_written_with_trailing_decimal_zeros_is_read_and_sent_without_its_span():
-    row = anchored('Eradication was 1.220 times as likely with the synbiotic (95% CI 1.00 to 1.490).')
+def test_a_value_written_with_trailing_decimal_zeros_is_sent_with_its_span():
+    statement = 'Eradication was 1.220 times as likely with the synbiotic (95% CI 1.00 to 1.490).'
+    row = anchored(statement)
     assertion = row['envelope']['assertion']
-    assert assertion['value']['number'] == {'decimal': '1.22'}, \
-        '1.220 states the recorded 1.22, but Resolvent 1.5 refuses the span, so the value goes without it'
-    assert [assertion['uncertainty'][end] for end in ('low', 'high')] == [{'decimal': '1.0'}, {'decimal': '1.49'}]
-    assert [(i['kind'], i['where']) for i in value_issues(row)] == [
-        ('span_check_failed', '/assertion/value/number'), ('span_check_failed', '/assertion/uncertainty/low'),
-        ('span_check_failed', '/assertion/uncertainty/high')]
-    assert row['anchors'] == {'values': 3, 'anchored': 0}
+    assert assertion['value']['number'] == {'decimal': '1.22', 'span': {'start': 16, 'end': 21, 'text': '1.220'}}, \
+        '1.220 states the recorded 1.22 and Resolvent 1.6 reads it so, so the value keeps its place'
+    assert [assertion['uncertainty'][end]['span']['text'] for end in ('low', 'high')] == ['1.00', '1.490']
+    assert [assertion['uncertainty'][end]['decimal'] for end in ('low', 'high')] == ['1.0', '1.49']
+    assert not [i for i in value_issues(row) if i['kind'] == 'span_check_failed']
+    assert row['anchors'] == {'values': 4, 'anchored': 4}
     for text, value in (('995.20 mL', '995.2'), ('a 0.50 change', '0.5'), ('P = .050', '0.05')):
         assert envelopes.written_places(text, value), text
     for text, value in (('1.225 times', '1.22'), ('12.20 times', '1.22'), ('1.2 times', '1.22'), ('10 times', '1.0')):
@@ -1559,9 +1577,180 @@ def test_a_span_writes_a_decimal_only_as_resolvent_reads_it():
 
     assert holds('1,234', '1234') and holds('16.8', '16.8') and holds('0.71', '0.71')
     assert holds('+2.5', '2.5') and holds('−1.5', '-1.5')
-    assert not holds('995.20', '995.2') and not holds('.107', '0.107'), \
-        'Resolvent 1.5 refuses trailing zeros and a bare decimal point, so Canary drops such a span before sending it'
+    assert holds('995.20', '995.2') and holds('.107', '0.107'), \
+        'Resolvent 1.6 reads trailing zeros and a bare decimal point as the same value'
+    assert not holds('.107', '-0.107') and not holds('.107', '0.1070001')
     assert not any(holds('995.20', wrong) for wrong in ('9952', '99520', '99.52', '9.952', '995.21', '-995.2'))
     assert not holds('16.8', '168') and not holds('.107', '107') and not holds('1,234', '12.34') and not holds('0.71', '-0.71')
     comma = 'A score of 1,23 points.'
     assert not claim_envelopes.check_span(comma, {'decimal': '123', 'span': {'start': 11, 'end': 15, 'text': '1,23'}})
+
+
+SCALED = ('Children had lower average 0–10 visual analogue pain scores with the synbiotic, using an objective pain '
+          'scale (0–10) or visual analogue scale (0–100).')
+
+
+def scaled(text=SCALED, units=None, cited=None, passages=None):
+    recorded = result()
+    if units is not None:
+        recorded['fields']['units'] = bound(units, *(cited or []))
+    rows, _ = built({'claims': [claim(text=text)], 'study_results': [recorded]}, passage_text=passages)
+    return rows[0]
+
+
+def test_an_outcome_carries_each_scale_the_claim_states_when_its_outcome_or_a_cited_passage_writes_the_range():
+    for row in (scaled(units='Pain, 0-10 VAS and 0 to 100 mm VAS'),
+                scaled(units='points', cited=['W1-p9'], passages={'W1-p9': 'Pain was rated 0–10 and on a 0–100 VAS.'})):
+        found = row['envelope']['outcome']['scale']
+        assert [(s.get('name'), s['low']['decimal'], s['high']['decimal']) for s in found] == [
+            ('visual analogue pain score', '0', '10'), ('objective pain scale', '0', '10'),
+            ('visual analogue scale', '0', '100')]
+        for scale in found:
+            for end in ('low', 'high'):
+                span = scale[end]['span']
+                assert SCALED[span['start']:span['end']] == span['text'] == scale[end]['decimal']
+        assert row['origins']['/outcome/scale/0/low'] == 'text_checked'
+        assert row['anchors']['values'] - row['anchors']['anchored'] == 0
+        assert not [i for i in row['issues'] if i['kind'].startswith('scale_')]
+
+
+def test_a_scale_the_outcome_and_its_passages_do_not_write_stays_unsent_and_listed():
+    row = scaled(units='0–10 points', cited=['W1-p9'], passages={'W1-p9': 'Pain was rated on a visual analogue scale.'})
+    assert [(s['low']['decimal'], s['high']['decimal']) for s in row['envelope']['outcome']['scale']] == [('0', '10'),
+                                                                                                         ('0', '10')]
+    assert {'kind': 'scale_not_in_result', 'low': '0', 'high': '100'} in row['issues']
+    row = scaled()
+    assert 'scale' not in row['envelope']['outcome']
+    assert [i for i in row['issues'] if i['kind'].startswith('scale_')] == [
+        {'kind': 'scale_not_in_result', 'low': low, 'high': high} for low, high in (('0', '10'), ('0', '10'), ('0', '100'))]
+    reversed_row = scaled('Pain fell on a 10–0 pain scale with the synbiotic.', units='10–0')
+    assert 'scale' not in reversed_row['envelope']['outcome']
+    assert {'kind': 'scale_reversed', 'low': '10', 'high': '0'} in reversed_row['issues']
+
+
+def test_ranges_that_are_ages_or_durations_are_not_read_as_scales():
+    text = ('Children aged 0.5–14 years with clinical dehydration scores below 6 improved over days 0–2 of the '
+            'pain score follow-up.')
+    row = scaled(text, units='0.5–14 years; days 0–2')
+    assert 'scale' not in row['envelope']['outcome']
+    assert not [i for i in row['issues'] if i['kind'].startswith('scale_')]
+
+
+def test_the_dashboard_shows_each_scale_with_its_ends_marked_and_the_scale_issues(tmp_path):
+    import json
+
+    from test_coverage_evidence_ui import run_dashboard
+    row = scaled(units='Pain, 0-10 VAS')
+    found = {'protocol': '1.6', 'edition': {'number': 2, 'sha256': 'ab' * 32}, 'claims': [row], 'studies': [],
+             'counts': {'claims': 1, 'with_envelope': 1, 'with_issues': 1, 'values': 4, 'values_without_span': 0}}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(found) + r''';
+const one=claimEnvelopeHtml('C1');
+assert.match(one,/H\. pylori eradication · on visual analogue pain score 0 to 10 · on objective pain scale 0 to 10/);
+assert.match(one,/average <mark>0<\/mark>–<mark>10<\/mark> visual analogue pain scores/);
+assert.match(one,/The claim names a scale from 0 to 100, which neither the study result’s outcome nor a passage it cites writes, so the scale is not sent/);
+''')
+
+
+PRINTED = ('In the trial, the placebo vomiting percentage printed for the first 4 hours, 24.0%, is inconsistent with its '
+           'accompanying 75/314 count, which rounds to 23.9%.')
+CONFLICTING = ('The trial gives conflicting transfusion rates with the synbiotic: 40% in the full results versus 48% in '
+               'the abstract, with 64% in controls in both passages.')
+
+
+def reported(text, passage, precision=None):
+    recorded = result(precision=precision) if precision else result()
+    recorded['fields']['outcome'] = bound('Vomiting', 'W1-p9')
+    graph = {'claims': [claim(text=text, assertion={'relation': 'descriptive', 'value_type': 'quantitative'})],
+             'study_results': [recorded]}
+    rows, _ = built(graph, passage_text={'W1-p9': passage, 'W1-p1': 'Eradication RR 1.22.'})
+    return rows[0]
+
+
+def test_a_claim_that_reports_one_quantity_two_ways_sends_each_value_with_its_place_and_basis():
+    precision = {'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('1.0'), 'high': bound('1.49')}
+    row = reported(PRINTED, 'Overall, 24.0% of children (75/314) in the placebo group vomited.', precision)
+    assertion = row['envelope']['assertion']
+    assert assertion['value'] == {'type': 'reported_values', 'entries': [
+        {'value': {'decimal': '24.0', 'span': {'start': PRINTED.index('24.0'), 'end': PRINTED.index('24.0') + 4,
+                                               'text': '24.0'}},
+         'reported_in': {'other': 'printed'}, 'unit': 'percent', 'basis': 'reported'},
+        {'value': {'decimal': '23.9', 'span': {'start': PRINTED.index('23.9'), 'end': PRINTED.index('23.9') + 4,
+                                               'text': '23.9'}},
+         'reported_in': {'other': 'printed'}, 'unit': 'percent', 'basis': 'calculated'}]}
+    assert 'uncertainty' not in assertion and not [i for i in row['issues'] if i['kind'] == 'value_not_stated']
+    assert row['origins']['/assertion/value/entries/1/value'] == 'text_checked'
+    assert row['anchors'] == {'values': 2, 'anchored': 2}
+    row = reported(CONFLICTING, 'Transfusion fell (48%) against controls (64%). Full results: 40% vs. 64%; p=0.016.')
+    assert [(e['value']['decimal'], e['reported_in'], e['basis']) for e in row['envelope']['assertion']['value']['entries']] \
+        == [('40', 'body', 'reported'), ('48', 'abstract', 'reported')]
+
+
+def test_reported_values_a_cited_passage_does_not_support_stay_unsent_and_listed():
+    row = reported(PRINTED, 'Overall, 24.0% of children in the placebo group vomited.')
+    assert row['envelope']['assertion'] == {'relation': 'descriptive', 'value': {
+        'state': 'unknown', 'note': envelope_text.REPORTED_VALUES_NOT_SENT}}
+    assert {'kind': 'calculated_value_not_given', 'value': '23.9', 'count': '75/314'} in row['issues']
+    assert {'kind': 'reported_values_not_sent', 'values': ['24.0', '23.9']} in row['issues']
+    row = reported(PRINTED.replace('23.9', '24.1'), 'Overall, 24.0% of children (75/314) in the placebo group vomited.')
+    assert {'kind': 'calculated_value_not_given', 'value': '24.1', 'count': '75/314'} in row['issues']
+    row = reported(CONFLICTING, 'Transfusion fell (48%) against controls (64%).')
+    assert row['envelope']['assertion']['value'] == {'state': 'unknown', 'note': envelope_text.REPORTED_VALUES_NOT_SENT}
+    assert {'kind': 'reported_value_not_in_passage', 'value': '40'} in row['issues']
+    many = ('Conflicting rates: 40% in the abstract, 41% in the main text, 42% in table 2, 43% in figure 1 and 44% in '
+            'the full text.')
+    row = reported(many, '40% 41% 42% 43% 44%')
+    assert row['envelope']['assertion']['value'] == {'state': 'unknown', 'note': envelope_text.REPORTED_VALUES_NOT_SENT}
+    assert {'kind': 'reported_values_not_sent', 'values': ['40', '41', '42', '43', '44']} in row['issues']
+    row = reported(CONFLICTING.replace('conflicting', 'two'), 'Full results 40%; abstract 48%.')
+    assert row['envelope']['assertion']['value'].get('type') != 'reported_values'
+    assert not [i for i in row['issues'] if 'reported_value' in i['kind']]
+
+
+def test_the_dashboard_shows_reported_values_with_their_places_and_why_any_are_not_sent(tmp_path):
+    import json
+
+    from test_coverage_evidence_ui import run_dashboard
+    sent = reported(CONFLICTING, 'Transfusion fell (48%) against controls (64%). Full results: 40% vs. 64%.')
+    unsent = dict(reported(PRINTED, 'Overall, 24.0% of children vomited.'), claim_id='C2')
+    found = {'protocol': '1.6', 'edition': {'number': 2, 'sha256': 'ab' * 32}, 'claims': [sent, unsent], 'studies': [],
+             'counts': {'claims': 2, 'with_envelope': 2, 'with_issues': 1, 'values': 2, 'values_without_span': 0}}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(found) + r''';
+const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2');
+assert.match(one,/<dt>Value<\/dt><dd>reported_values · 40% reported in the main text · 48% reported in the abstract/);
+assert.match(one,/conflicting transfusion rates with the synbiotic: <mark>40<\/mark>% in the full results versus <mark>48<\/mark>% in/);
+assert.match(two,/The claim says the count 75\/314 gives 23\.9, which no passage its study results cite supports/);
+assert.match(two,/The claim reports one quantity as 24\.0 and 23\.9, and its values could not all be checked or number more than four, so the value is sent as unknown/);
+''')
+
+
+def test_reported_values_never_replace_a_value_people_recorded():
+    recorded = result()
+    recorded['fields']['outcome'] = bound('Outcome', 'W1-p9')
+    graph = {'claims': [claim(text=CONFLICTING)], 'study_results': [recorded]}
+    passages = {'W1-p9': 'Abstract 48%; results 40%.'}
+    rows, _ = built(graph, passage_text=passages)
+    assert rows[0]['envelope']['assertion']['value']['type'] == 'reported_values'
+    entries = [{'id': 'e1', 'decision': envelope_decision({'assertion': dict(ASSERTION, value_type='quantitative')})},
+               {'id': 'e2', 'decision': envelope_decision({'assertion': dict(ASSERTION, value_type='qualitative')})}]
+    rows, _ = built(graph, decided=envelopes.decided_envelopes(entries), passage_text=passages)
+    value = rows[0]['envelope']['assertion']['value']
+    assert value['state'] == 'unknown' and 'quantitative' in value['note'] and 'qualitative' in value['note']
+    assert not [i for i in rows[0]['issues'] if 'reported_value' in i['kind']]
+    entries = [{'id': 'e1', 'decision': envelope_decision({'assertion': dict(ASSERTION, value_type='qualitative')})}]
+    rows, _ = built(graph, decided=envelopes.decided_envelopes(entries), passage_text=passages)
+    assert rows[0]['recorded_by']['assertion'] == 'person'
+    assert rows[0]['envelope']['assertion']['value'].get('type') == 'qualitative'
+    assert not [i for i in rows[0]['issues'] if 'reported_value' in i['kind']]
+
+
+def test_reported_values_never_replace_a_pooled_value():
+    recorded = result()
+    recorded['fields']['outcome'] = bound('Outcome', 'W1-p9')
+    graph = dict(synthesis_graph(**statistics('reproduced')), claims=[claim(text=CONFLICTING, assertion=ASSERTION)],
+                 study_results=[recorded])
+    rows, _ = built(dict(graph, syntheses=[]), passage_text={'W1-p9': 'Abstract 48%; results 40%.'})
+    assert rows[0]['envelope']['assertion']['value']['type'] == 'reported_values'
+    rows, _ = built(graph, passage_text={'W1-p9': 'Abstract 48%; results 40%.'})
+    assert rows[0]['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+    assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.18'} in rows[0]['issues']
+    assert not [i for i in rows[0]['issues'] if 'reported_value' in i['kind']]
