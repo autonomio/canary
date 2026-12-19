@@ -5,6 +5,7 @@ from jsonschema import Draft202012Validator
 
 from canary import claim_envelopes
 from canary import coverage_protocol as protocol
+from canary import envelope_text
 
 pytest_plugins = ['test_review_decisions_api']
 
@@ -42,7 +43,6 @@ def test_the_research_prompt_asks_for_the_asserted_scope_and_assertion():
 
 
 from canary import claim_envelopes as envelopes
-from canary import envelope_text
 
 EMPTY = {'studies': [], 'syntheses': []}
 
