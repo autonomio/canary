@@ -111,7 +111,8 @@ def test_errors_are_estimated_by_weighting_the_agreeing_sample():
     scored = {'A0/1/1': score(role='wrong'), 'A1/1/1': score(), 'D0/1/1': score(value='wrong'), 'D1/1/1': score()}
     found = measurement.result(rows, scored, drawn, setup([]), {'sha256': SHA})
     assert found['agreeing_weight'] == '10'
-    assert found['envelope_errors']['count'] == '10' and found['values_errors']['count'] == '1'
+    assert found['envelope_errors']['count'] == '10' and found['values_errors']['count'] == '0', \
+        'the unanchored D0 that Values passes wrongly is the Values check\'s concern, outside what the envelopes answer for'
     assert found['confirmed_envelope_errors'] == ['A0/1/1']
     assert found['outcome'] == 'fail' and not found['checks']['errors_within_margin']
 
@@ -123,13 +124,32 @@ def test_the_envelopes_pass_only_within_the_margin_with_nothing_invented_or_stre
     scored = {'A0/1/1': score(), 'D0/1/1': score()}
     passed = measurement.result(rows, scored, drawn, setup([]), {'sha256': SHA})
     assert passed['outcome'] == 'pass' and passed['anchored'] == 11 and passed['values_covered'] == 11
+    assert passed['values_check'] == {'retired_for': 11, 'kept_for': 0}
     rows[-1].update(anchor=None, values='pass')
     short = measurement.result(rows, scored, drawn, setup([]), {'sha256': SHA})
-    assert short['outcome'] == 'fail' and short['checks'] == {'errors_within_margin': True, 'no_number_invented': True,
-                                                              'no_scope_strengthened': True, 'anchors_cover_values': False}
+    assert short['outcome'] == 'pass' and short['checks'] == {'errors_within_margin': True, 'no_number_invented': True,
+                                                              'no_scope_strengthened': True}, \
+        'coverage is reported, never a pass condition'
+    assert short['anchored'] == 10 and short['values_covered'] == 11
+    assert short['values_check'] == {'retired_for': 10, 'kept_for': 1} and short['margin'] == '1/10'
     for bad, check in ((score(invented=True), 'no_number_invented'), (score(scope='strengthened'), 'no_scope_strengthened')):
         found = measurement.result(rows, dict(scored, **{'A0/1/1': bad}), drawn, setup([]), {'sha256': SHA})
         assert found['outcome'] == 'fail' and found['checks'][check] is False
+
+
+def test_both_error_counts_and_the_margin_take_only_the_anchored_numbers():
+    rows = rows_for(3, 0) + [{'id': f'U{i}/1/1', 'disagree': True, 'anchor': None, 'values': 'pass'} for i in range(97)]
+    drawn = [r['id'] for r in rows]
+    scored = {i: score() for i in drawn}
+    scored.update({'U0/1/1': score(value='wrong'), 'U1/1/1': score(invented=True), 'A0/1/1': score(value='wrong')})
+    found = measurement.result(rows, scored, drawn, setup([]), {'sha256': SHA})
+    assert found['values_errors']['count'] == '1' and found['envelope_errors']['count'] == '1'
+    assert found['margin'] == '3/100' and found['envelope_errors']['rate'] == '1/3'
+    assert found['unanchored_invented'] == ['U1/1/1'] and found['checks']['no_number_invented'] is True
+    assert found['outcome'] == 'pass' and found['values_check'] == {'retired_for': 3, 'kept_for': 97}
+    scored['A1/1/1'] = score(role='wrong')
+    failed = measurement.result(rows, scored, drawn, setup([]), {'sha256': SHA})
+    assert failed['outcome'] == 'fail' and failed['values_check'] == {'retired_for': 0, 'kept_for': 100}
 
 
 def test_unscored_rows_leave_the_result_incomplete_and_a_new_edition_is_named():
@@ -256,11 +276,15 @@ def test_the_dashboard_shows_the_result_and_a_scoring_form_for_each_sampled_numb
     assert found['dropped'][0]['cites'] == {'surname': 'Freedman', 'years': [2018]}
     run_dashboard(tmp_path, {}, 'S.selected="k"; S.measurement.k=' + json.dumps(found) + r''';
 const html=measurementHtml();
-assert.match(html,/1 numbers that name something or describe the run, not measured<\/summary>.*leave both sides of the coverage check/s);
+assert.match(html,/1 numbers that name something or describe the run, not measured<\/summary>.*leave both sides of the coverage counts/s);
 assert.match(html,/<code>C9\/2019\/1<\/code> · publication year · cites Freedman 2018 \(a year off, as online and print years can differ\)/);
 assert.match(html,/Measurement · <span class="badge">Scoring incomplete<\/span> · 0 of \d+ sampled numbers scored/);
 assert.match(html,/edition 2 · <code>aaaaaaaaaaaa<\/code>/);
-assert.match(html,/Margin<\/dt><dd>0\.06 numbers \(1% of 6\)/);
+assert.match(html,new RegExp(`Margin<\\/dt><dd>${Number(S.measurement.k.result.margin.split('/').reduce((a,b)=>a/b))} numbers \\(1% of ${S.measurement.k.result.anchored} anchored\\)`));
+assert.match(html,/covered by Values · coverage is reported, not judged/);
+assert.match(html,/data-qa="measure-values-check">keeps running on all 6 numbers until the envelopes pass/);
+assert.match(html,/On the anchored numbers, envelope errors are within Values errors plus 1% of the anchored numbers/);
+assert.doesNotMatch(html,/at least as many numbers as Values covers/);
 assert.match(html,/1 Values verdicts name no number/);
 assert.match(html,/data-row="C1\/1\.04\/1"/);
 assert.match(html,/the lower bound of the uncertainty <code>1\.04<\/code> · confidence interval · causal/);

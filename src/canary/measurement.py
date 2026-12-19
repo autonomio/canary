@@ -455,7 +455,7 @@ def _envelope_error(row: Record, score: Record) -> bool:
 
 
 def _values_error(row: Record, score: Record) -> bool:
-    return row['values'] == 'pass' and (score['value'] == 'wrong' or score['invented'])
+    return row['anchor'] is not None and row['values'] == 'pass' and (score['value'] == 'wrong' or score['invented'])
 
 
 def _rate(count: Fraction, total: int) -> Record:
@@ -479,9 +479,12 @@ def _scorers(drawn: list[str], scorers: dict[str, Record]) -> Record:
 def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setup: Record, edition: Record,
            scorers: dict[str, Record] | None = None, latest_edition: int | None = None,
            review: Record | None = None) -> Record:
-    """The estimated error counts and whether the envelopes pass. The agreeing rows count by the share drawn of them.
-    A row scored invented counts against the envelopes under `invented` only when an envelope anchors it; one no
-    envelope carries is listed under `unanchored_invented`, as the Values check's concern."""
+    """The estimated error counts and whether the envelopes pass, judged on the numbers they anchor. Both error counts
+    take only anchored rows, so the envelopes and the Values check answer for the same numbers, and the margin is 1%
+    of the anchored numbers. Coverage, the anchored numbers beside those Values covers, is reported and is no check.
+    A pass retires the Values check for the anchored numbers only; it keeps running on the rest. The agreeing rows
+    count by the share drawn of them. A row scored invented counts against the envelopes under `invented` only when an
+    envelope anchors it; one no envelope carries is listed under `unanchored_invented`, as the Values check's concern."""
     agreeing = [r for r in rows if not r['disagree']]
     weight = Fraction(len(agreeing), sum(1 for r in agreeing if r['id'] in drawn)) if agreeing else Fraction(0)
     by_id = {r['id']: r for r in rows}
@@ -507,16 +510,18 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
     covered = sum(r['values'] in ('pass', 'fail') for r in rows)
     unscored = [i for i in drawn if i not in scored]
     current = edition.get('sha256') == setup['edition_sha256'] and (latest_edition is None or latest_edition <= setup['edition_number'])
-    checks = {'errors_within_margin': envelope_errors <= values_errors + MARGIN * total, 'no_number_invented': not invented,
-              'no_scope_strengthened': not strengthened, 'anchors_cover_values': anchored >= covered}
+    checks = {'errors_within_margin': envelope_errors <= values_errors + MARGIN * anchored,
+              'no_number_invented': not invented, 'no_scope_strengthened': not strengthened}
     waiting = review is not None and review['state'] != 'complete'
     outcome = ('edition_changed' if not current else 'incomplete' if unscored or waiting else
                'pass' if all(checks.values()) else 'fail')
     origins = {origin: sum(1 for r in rows if (r['anchor'] or {}).get('origin') == origin) for origin in (FIELD, CLAIM, TEXT)}
     return {'outcome': outcome, 'checks': checks, 'numbers': total, 'anchored': anchored, 'anchored_by_origin': origins,
             'values_covered': covered,
-            'envelope_errors': _rate(envelope_errors, total), 'values_errors': _rate(values_errors, total),
-            'margin': str(MARGIN * total), 'agreeing_weight': str(weight), 'unscored': unscored,
+            'envelope_errors': _rate(envelope_errors, anchored), 'values_errors': _rate(values_errors, anchored),
+            'margin': str(MARGIN * anchored), 'agreeing_weight': str(weight), 'unscored': unscored,
+            'values_check': {'retired_for': anchored if outcome == 'pass' else 0,
+                             'kept_for': total - anchored if outcome == 'pass' else total},
             'confirmed_envelope_errors': confirmed, 'invented': invented, 'unanchored_invented': unanchored_invented,
             'strengthened': strengthened,
             'scored_by': _scorers(drawn, scorers or {}), 'review': review}
