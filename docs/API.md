@@ -420,7 +420,12 @@ the effect measure and estimate for `distributional`, the reported range for `in
 `qualitative`, and the claim's own record for `directional` and `boolean`. With no type recorded, an estimate gives
 `quantitative` and a result in words `qualitative`. A synthesis that records no statistics, such as a narrative, SWiM
 or imported one, never replaces the claim's own study results: one result gives the value as above, and several give an
-unknown value listed as `several_results_synthesis_without_statistics`, unless the synthesis is imported and reads its
+unknown value listed as `several_results_synthesis_without_statistics`, unless the claim writes the outcome numbers of
+one of its own results: its estimate, interval, group values, counts, spreads and sizes, or its value and reported
+uncertainty fields, more of them than of any other result's and at least one with a decimal point or two in all, so a
+lone count such as "51 publications" never picks one. That result then gives the value as a single result does, and the
+claim lists `own_result_chosen` with the result used and the results it rests on. The same holds for several results and
+no synthesis, otherwise listed as `several_results_without_synthesis`. Without that, the value stays unknown unless the synthesis is imported and reads its
 published estimate from one study result: that result gives the value, its interval and level, as a single result does. A claim resting on a synthesis takes the pooled estimate of its
 primary analysis only when Canary reproduced it; otherwise no number is sent and the claim lists
 `pooled_estimate_not_reproduced`. Its value type picks from the synthesis too: the pooled estimate for `quantitative`,
@@ -639,16 +644,19 @@ two-author citation whose first author is cited, as in "Carter and Fedorowicz (2
 and in brackets whose citation text continues after a comma or semicolon, as in "Collinson et al. (2020,
 CD003048.pub4)". A year
 after a month name, as in "May 2016", is a date. A dropped number is neither a row nor covered by Values, so it leaves
-both sides of `anchors_cover_values`; the dashboard lists each with its reason, its words and its Values verdict. The result's `anchored_by_origin` counts the anchors that come from a study result
+both coverage counts, `anchored` and `values_covered`; the dashboard lists each with its reason, its words and its Values verdict. The result's `anchored_by_origin` counts the anchors that come from a study result
 field, `result_field`, from a quantity or time point the claim records it asserts, `claim_field`, and from the text reader,
 `text_checked`.
 
 The `result` counts an envelope error for an anchored row whose value or role is wrong, whose scope is strengthened or
-whose number is invented, and a Values error for a row Values passes whose value is wrong or invented. A disagreeing row
+whose number is invented, and a Values error for an anchored row Values passes whose value is wrong or invented, so both
+counts answer for the same numbers: the ones the envelopes anchor. A disagreeing row
 counts once and an agreeing row counts as many agreeing rows as were drawn per row, `agreeing_weight`. Counts and rates
-are exact fractions, with a percentage of all numbers. The outcome is `pass` when every check holds: envelope errors are
-at most Values errors plus 1% of all numbers, no number an envelope carries is invented, no scope is strengthened, and the envelopes anchor
-at least as many numbers as Values covers with a pass or a fail. It is `fail` when any check fails, `incomplete` while a
+are exact fractions, with a percentage of the anchored numbers. The outcome is `pass` when every check holds: envelope
+errors are at most Values errors plus 1% of the anchored numbers (`margin`), no number an envelope carries is invented,
+and no scope is strengthened. Coverage, `anchored` beside `values_covered`, is reported and is no check. `values_check`
+says what a pass retires: the Values check stops for the `retired_for` anchored numbers and keeps running on the
+`kept_for` rest; before a pass it keeps running on every number. It is `fail` when any check fails, `incomplete` while a
 sampled row is unscored, and `edition_changed` once the run has a newer edition than the one scored, which needs a new
 setup; a later edition counts even when it has no stored envelopes yet. `confirmed_envelope_errors` lists the rows to
 fix. `invented` lists the anchored rows scored invented; `unanchored_invented` lists the rows scored invented that no
