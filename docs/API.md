@@ -424,8 +424,10 @@ unknown value listed as `several_results_synthesis_without_statistics`, unless t
 one of its own results: its estimate, interval, group values, counts, spreads and sizes, or its value and reported
 uncertainty fields, at more places in the statement than any other result's and at one place with a decimal point or
 two in all, so a lone count such as "51 publications" never picks one. A place counts once however many of a result's
-numbers it writes, as 1.20 writes both 1.2 and 1.20, and a place that writes a dose or an age, as in "0.15 mg/kg" or
-"ages 6–12", never counts. No result is picked when people's decisions recorded the claim's assertion. That result then gives the value as a single result does, and the
+numbers it writes, as 1.20 writes both 1.2 and 1.20, and a place that writes a dose, an age or a confidence level, as in
+"0.15–0.30 mg/kg", "a 0.15-mg dose", "aged 6.5 years", "ages 6–12" or "95% CI", never counts. When the claim writes some
+result's estimate on its own, outside a range, only such results compete, so an interval bound such as the 1.65 of
+"1.22 (95% CI 0.88–1.65)" never outweighs the estimate written. No result is picked when people's decisions recorded the claim's assertion. That result then gives the value as a single result does, and the
 claim lists `own_result_chosen` with the result used and the results it rests on. The same holds for several results and
 no synthesis, otherwise listed as `several_results_without_synthesis`. Without that, the value stays unknown unless the synthesis is imported and reads its
 published estimate from one study result: that result gives the value, its interval and level, as a single result does. A claim resting on a synthesis takes the pooled estimate of its

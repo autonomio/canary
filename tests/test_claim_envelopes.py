@@ -258,6 +258,33 @@ def test_a_dose_or_an_age_the_statement_writes_picks_no_own_result():
     assert {'kind': 'own_result_chosen', 'study_result_id': 'R2', 'study_result_ids': ['R1', 'R2']} in rows[0]['issues']
 
 
+def test_doses_ages_and_confidence_levels_in_any_common_form_pick_no_own_result():
+    dosed = result('R2', estimate=dict(bound('0.15', 'W1-p2'), origin='reported'))
+    aged = result('R2', estimate=dict(bound('6.5', 'W1-p2'), origin='reported'))
+    level = result('R2', estimate=dict(bound('95.5', 'W1-p2'), origin='reported'))
+    for text, second in (('Children were given 0.15–0.30 mg/kg.', dosed), ('Children were given 0.15 to 0.30 mg.', dosed),
+                         ('Children received a 0.15-mg dose.', dosed), ('Children aged 6.5 years improved.', aged),
+                         ('The 6.5-year-old children improved.', aged), ('Children 6.5 years old improved.', aged),
+                         ('Children with a mean age of 6.5 years improved.', aged), ('At age 6.5, children improved.', aged),
+                         ('Pain fell, 95.5% CI not given.', level), ('Pain fell (95.5% confidence interval).', level)):
+        rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), second]})
+        assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown', text
+        assert not any(i['kind'] == 'own_result_chosen' for i in rows[0]['issues']), text
+
+
+def test_a_written_estimate_outweighs_interval_bounds_and_levels_another_result_records():
+    upper = result('R2', estimate=dict(bound('1.65', 'W1-p2'), origin='reported'))
+    upper['fields']['value'] = bound('RR 1.65 (95% CI)', 'W1-p2')
+    for text in ('The RR was 1.22 (95% CI 0.88–1.65).', 'The RR was 1.22 (95% CI 0.88 to 1.65).',
+                 'The RR was 1.22 (95% CI 1.65–2.10).'):
+        rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), upper]})
+        assert {'kind': 'own_result_chosen', 'study_result_id': 'R1', 'study_result_ids': ['R1', 'R2']} in rows[0]['issues'], text
+        assert rows[0]['envelope']['assertion']['value']['number']['decimal'] == '1.22', text
+    text = 'Risk ratios were 1.22 for one outcome and 1.65 for another.'
+    rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), upper]})
+    assert not any(i['kind'] == 'own_result_chosen' for i in rows[0]['issues'])
+
+
 def test_one_place_counts_once_however_many_of_a_results_numbers_it_writes():
     first = result('R1', estimate=dict(bound('1.2', 'W1-p1'), origin='reported'))
     first['fields']['value'] = bound('1.20', 'W1-p1')
