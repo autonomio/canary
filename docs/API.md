@@ -422,8 +422,10 @@ the effect measure and estimate for `distributional`, the reported range for `in
 or imported one, never replaces the claim's own study results: one result gives the value as above, and several give an
 unknown value listed as `several_results_synthesis_without_statistics`, unless the claim writes the outcome numbers of
 one of its own results: its estimate, interval, group values, counts, spreads and sizes, or its value and reported
-uncertainty fields, more of them than of any other result's and at least one with a decimal point or two in all, so a
-lone count such as "51 publications" never picks one. That result then gives the value as a single result does, and the
+uncertainty fields, at more places in the statement than any other result's and at one place with a decimal point or
+two in all, so a lone count such as "51 publications" never picks one. A place counts once however many of a result's
+numbers it writes, as 1.20 writes both 1.2 and 1.20, and a place that writes a dose or an age, as in "0.15 mg/kg" or
+"ages 6–12", never counts. No result is picked when people's decisions recorded the claim's assertion. That result then gives the value as a single result does, and the
 claim lists `own_result_chosen` with the result used and the results it rests on. The same holds for several results and
 no synthesis, otherwise listed as `several_results_without_synthesis`. Without that, the value stays unknown unless the synthesis is imported and reads its
 published estimate from one study result: that result gives the value, its interval and level, as a single result does. A claim resting on a synthesis takes the pooled estimate of its
@@ -651,7 +653,9 @@ field, `result_field`, from a quantity or time point the claim records it assert
 The `result` counts an envelope error for an anchored row whose value or role is wrong, whose scope is strengthened or
 whose number is invented, and a Values error for an anchored row Values passes whose value is wrong or invented, so both
 counts answer for the same numbers: the ones the envelopes anchor. A disagreeing row
-counts once and an agreeing row counts as many agreeing rows as were drawn per row, `agreeing_weight`. Counts and rates
+counts once. The agreeing rows an envelope anchors and those none anchors are drawn apart, a tenth of each rounded up,
+and an agreeing row counts as many rows of its own group as were drawn per row, `agreeing_weights` `anchored` and
+`unanchored`. Counts and rates
 are exact fractions, with a percentage of the anchored numbers. The outcome is `pass` when every check holds: envelope
 errors are at most Values errors plus 1% of the anchored numbers (`margin`), no number an envelope carries is invented,
 and no scope is strengthened. Coverage, `anchored` beside `values_covered`, is reported and is no check. `values_check`

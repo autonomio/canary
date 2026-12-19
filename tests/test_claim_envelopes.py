@@ -243,6 +243,49 @@ def test_a_lone_whole_number_a_tie_or_a_sign_picks_no_own_result():
         assert not any(i['kind'] == 'own_result_chosen' for i in rows[0]['issues'])
 
 
+def test_a_dose_or_an_age_the_statement_writes_picks_no_own_result():
+    dosed = result('R2', estimate=dict(bound('0.15', 'W1-p2'), origin='reported'))
+    aged = result('R2', estimate=dict(bound('6', 'W1-p2'), origin='reported'),
+                  groups=[{'group_id': 'G1', 'size': bound('12')}])
+    for text, second in (('Children given 0.15 mg/kg had less pain.', dosed),
+                         ('Children aged 6–12 years had less pain.', aged),
+                         ('At ages 6–12, children had less pain.', aged)):
+        rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), second]})
+        assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown', text
+        assert not any(i['kind'] == 'own_result_chosen' for i in rows[0]['issues']), text
+    text = 'Pain was less likely (RR 0.15) in children given 0.15 mg/kg.'
+    rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), dosed]})
+    assert {'kind': 'own_result_chosen', 'study_result_id': 'R2', 'study_result_ids': ['R1', 'R2']} in rows[0]['issues']
+
+
+def test_one_place_counts_once_however_many_of_a_results_numbers_it_writes():
+    first = result('R1', estimate=dict(bound('1.2', 'W1-p1'), origin='reported'))
+    first['fields']['value'] = bound('1.20', 'W1-p1')
+    second = result('R2', estimate=dict(bound('1.60', 'W1-p2'), origin='reported'))
+    text = 'RR was 1.20 for one outcome and 1.60 for another.'
+    rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [first, second]})
+    assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown'
+    assert not any(i['kind'] == 'own_result_chosen' for i in rows[0]['issues'])
+
+
+def test_people_who_recorded_the_assertion_keep_a_claim_on_several_own_results_unchosen():
+    groups = [{'group_id': 'G1', 'events': bound('27', 'W1-p1'), 'denominator': bound('35', 'W1-p1')},
+              {'group_id': 'G2', 'events': bound('20', 'W1-p1'), 'denominator': bound('34', 'W1-p1')}]
+    first = result('R1', estimate=dict(bound('0.41', 'W1-p1'), origin='reported'), groups=groups)
+    text = 'Pain resolved in 27/35 children with the synbiotic versus 20/34 with triple therapy.'
+    graph = {'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [first, result('R2')]}
+    rows, _ = built(graph)
+    assert {'kind': 'own_result_chosen', 'study_result_id': 'R1', 'study_result_ids': ['R1', 'R2']} in rows[0]['issues']
+    both = [{'id': 'e1', 'decision': envelope_decision({'assertion': dict(ASSERTION, value_type='quantitative')})},
+            {'id': 'e2', 'decision': envelope_decision({'assertion': dict(ASSERTION, value_type='qualitative')})}]
+    one = [{'id': 'e1', 'decision': envelope_decision({'assertion': ASSERTION})}]
+    for entries, by in ((both, 'people disagree'), (one, 'person')):
+        rows, _ = built(graph, decided=envelopes.decided_envelopes(entries))
+        assert rows[0]['recorded_by']['assertion'] == by
+        assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown', by
+        assert not any(i['kind'] == 'own_result_chosen' for i in rows[0]['issues']), by
+
+
 def test_the_numbers_that_choose_an_own_result_are_its_outcome_numbers_only():
     prose = {'id': 'R3', 'fields': {'value': bound('33/119 (27.7%) versus 20/118 (16.9%); RR 1.64, 98.6% CI 0.88–3.04'),
                                     'setup': bound('Children aged 1–6 years given 0.15 mg/kg')},

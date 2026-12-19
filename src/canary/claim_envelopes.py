@@ -423,14 +423,31 @@ def outcome_numbers(result: Record) -> set[str]:
     return numbers
 
 
+AGES_WRITTEN = re.compile(rf'\bage[sd]?\s+(?:(?:from|between)\s+)?({envelope_text.NUMBER})\s*(?:[{envelope_text.DASH}]|to|and)\s*'
+                          rf'({envelope_text.NUMBER})', re.IGNORECASE)
+
+
+def context_places(statement: str) -> set[tuple[int, int]]:
+    """The places a statement writes who was studied or what was given: each dose and age the quantity reader takes,
+    and each range after "age", "ages" or "aged", as in "ages 6–12"."""
+    places = {(n['span']['start'], n['span']['end']) for row in envelope_text.quantities(statement, spans=True)
+              if row['kind'] in ('dose', 'age') for n in (row.get('value'), row.get('low'), row.get('high'))
+              if isinstance(n, dict) and isinstance(n.get('span'), dict)}
+    return places | {m.span(i) for m in AGES_WRITTEN.finditer(statement) for i in (1, 2)}
+
+
 def stated_result(statement: str, mine: list[Record]) -> Record | None:
-    """Of a claim's several own study results, the one whose outcome numbers the statement writes most, with their
-    signs, when it writes more of that result's numbers than of any other's; None when it writes none or ties. One
-    whole number alone, such as a count of 51 that a statement may write for another reason, picks no result."""
+    """Of a claim's several own study results, the one whose outcome numbers the statement writes at the most places,
+    with their signs, when it writes more places of that result's numbers than of any other's; None when it writes none
+    or ties. A place counts once however many of a result's numbers it writes, as 1.20 writes both 1.2 and 1.20, and a
+    place that writes a dose or an age never counts. One whole number alone, such as a count of 51 that a statement
+    may write for another reason, picks no result."""
+    context = context_places(statement)
     counts = []
     for result in mine:
-        written = [found for found in outcome_numbers(result) if written_places(statement, found)]
-        counts.append(len(written) if len(written) > 1 or any('.' in found for found in written) else 0)
+        places = {place for found in outcome_numbers(result) for place in written_places(statement, found)
+                  if not any(a < place[1] and place[0] < b for a, b in context)}
+        counts.append(len(places) if len(places) > 1 or any('.' in statement[a:b] for a, b in places) else 0)
     best = max(counts, default=0)
     return mine[counts.index(best)] if best and counts.count(best) == 1 else None
 
@@ -1236,13 +1253,13 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         text = claim.get('text') if isinstance(claim.get('text'), str) else ''
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
-        chosen = stated_result(text, mine) if len(mine) > 1 and not pooled_by else None
-        if chosen is not None and not isinstance(claimed.get('value_type'), dict):
+        recorded_value = row['recorded_by']['assertion'] in ('person', 'people disagree')
+        chosen = stated_result(text, mine) if len(mine) > 1 and not pooled_by and not recorded_value else None
+        if chosen is not None:
             issues.append({'kind': 'own_result_chosen', 'study_result_id': chosen['id'],
                            'study_result_ids': [r['id'] for r in mine]})
         basis = mine[0] if len(mine) == 1 else chosen if chosen is not None else \
             None if pooled_by else imported_result(synthesis, results)
-        recorded_value = row['recorded_by']['assertion'] in ('person', 'people disagree')
         if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
         elif synthesis is not None and (pooled_by or basis is None and not mine):

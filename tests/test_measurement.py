@@ -88,10 +88,23 @@ def test_claims_sharing_an_id_are_listed_not_scored(workspace):
 
 
 def test_the_sample_holds_every_disagreement_and_a_seeded_tenth_of_agreements():
-    rows = [{'id': f'C{i}/1/1', 'disagree': i < 3} for i in range(25)]
+    rows = [{'id': f'C{i}/1/1', 'disagree': i < 3, 'anchor': None} for i in range(25)]
     drawn = measurement.sample(rows, 11)
     assert {'C0/1/1', 'C1/1/1', 'C2/1/1'} <= set(drawn) and len(drawn) == 3 + 3
     assert drawn == measurement.sample(list(reversed(rows)), 11)
+
+
+def test_the_anchored_and_unanchored_agreeing_rows_are_drawn_and_weighted_apart():
+    rows = [{'id': f'C{i}/1/1', 'disagree': False, 'values': 'pass',
+             'anchor': {'path': '/assertion/value/number'} if i == 0 else None} for i in range(10)]
+    for seed in range(20):
+        drawn = measurement.sample(rows, seed)
+        assert 'C0/1/1' in drawn and len(drawn) == 2, seed
+        found = measurement.result(rows, {i: score(role='wrong') if i == 'C0/1/1' else score() for i in drawn}, drawn,
+                                   setup([]), {'sha256': SHA})
+        assert found['agreeing_weights'] == {'anchored': '1', 'unanchored': '9'}
+        assert found['envelope_errors'] == {'count': '1', 'rate': '1', 'percent': '100.00'}
+        assert found['outcome'] == 'fail' and found['values_check']['retired_for'] == 0
 
 
 def score(value='right', role='right', scope='fine', invented=False):
@@ -110,7 +123,7 @@ def test_errors_are_estimated_by_weighting_the_agreeing_sample():
     drawn = ['A0/1/1', 'A1/1/1', 'D0/1/1', 'D1/1/1']
     scored = {'A0/1/1': score(role='wrong'), 'A1/1/1': score(), 'D0/1/1': score(value='wrong'), 'D1/1/1': score()}
     found = measurement.result(rows, scored, drawn, setup([]), {'sha256': SHA})
-    assert found['agreeing_weight'] == '10'
+    assert found['agreeing_weights'] == {'anchored': '10', 'unanchored': '0'}
     assert found['values_check']['errors_on_unanchored'] == {'count': '1', 'rate': '1/2', 'percent': '50.00'}
     assert found['envelope_errors']['count'] == '10' and found['values_errors']['count'] == '0', \
         'the unanchored D0 that Values passes wrongly is the Values check\'s concern, outside what the envelopes answer for'
@@ -378,8 +391,9 @@ const html=measurementHtml();
 assert.match(html,/Setup proposed by software<\/strong> \(<code>scorer-model<\/code>\): Measure edition 2 with seed 411\./);
 assert.match(html,/form class="measure-accept" data-entry="e1"/);
 assert.match(measureScorer({kind:'software', name:'scorer-model'}),/Scored by software: <code>scorer-model<\/code>/);
-S.measurement.k={state:'started', seed:411, scored_edition:{number:2, sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, edition:{number:2, sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, rows:[], sample:[], unmatched_verdicts:[], claims_sharing_id:[], result:{outcome:'fail', checks:{}, numbers:1, anchored:1, values_covered:1, envelope_errors:{count:'0', percent:'0'}, values_errors:{count:'0', percent:'0'}, margin:'0', agreeing_weight:'1', confirmed_envelope_errors:[], invented:[], strengthened:[], scored_by:{by:'software', label:'scored by software', person:0, software:26, models:['scorer-model']}}};
+S.measurement.k={state:'started', seed:411, scored_edition:{number:2, sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, edition:{number:2, sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, rows:[], sample:[], unmatched_verdicts:[], claims_sharing_id:[], result:{outcome:'fail', checks:{}, numbers:1, anchored:1, values_covered:1, envelope_errors:{count:'0', percent:'0'}, values_errors:{count:'0', percent:'0'}, margin:'0', agreeing_weights:{anchored:'1', unanchored:'0'}, confirmed_envelope_errors:[], invented:[], strengthened:[], scored_by:{by:'software', label:'scored by software', person:0, software:26, models:['scorer-model']}}};
 assert.match(measurementHtml(),/<span class="badge attention" data-qa="scored-by-software">Scored by software<\/span>/);
+assert.match(measurementHtml(),/a tenth of the agreeing anchored numbers, each counting 1, and a tenth of the agreeing unanchored numbers, each counting 0 · seed 411/);
 assert.match(measureScoredBy({by:'software', person:0, software:26, models:['scorer-model']}),/Software · 0 by a person · 26 by software \(<code>scorer-model<\/code>\)/);
 ''')
 
@@ -777,7 +791,7 @@ def test_the_dashboard_lists_unanchored_invented_numbers_apart_and_numbers_that_
                             'context': 'review of 54 relevant publications', 'values': None}],
                'result': {'outcome': 'pass', 'checks': {'no_number_invented': True}, 'numbers': 1, 'anchored': 1,
                           'values_covered': 1, 'envelope_errors': {'count': '0', 'percent': '0'},
-                          'values_errors': {'count': '0', 'percent': '0'}, 'margin': '0', 'agreeing_weight': '1',
+                          'values_errors': {'count': '0', 'percent': '0'}, 'margin': '0', 'agreeing_weights': {'anchored': '1', 'unanchored': '0'},
                           'confirmed_envelope_errors': [], 'invented': [], 'unanchored_invented': ['C10/2012/1'],
                           'strengthened': [], 'scored_by': {'by': 'software', 'label': 'scored by software', 'person': 0,
                                                             'software': 1, 'models': ['scorer-model']}}}
