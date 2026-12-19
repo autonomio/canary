@@ -220,15 +220,18 @@ def test_a_value_written_with_a_power_of_ten_or_a_grouped_mantissa_is_kept_ancho
         assert {r['id']: r['anchor'] is not None for r in joined['rows']}[row], statement
 
 
-def test_a_value_written_with_a_bare_point_is_kept_without_its_span():
-    for statement, decimal in (('The difference held (p = .03).', '0.03'), ('The mean fell by −.03 units.', '-0.03')):
+def test_a_value_written_with_a_bare_point_is_kept_with_its_span():
+    for statement, decimal, text in (('The difference held (p = .03).', '0.03', '.03'),
+                                     ('The mean fell by −.03 units.', '-0.03', '−.03')):
         envelope = {'assertion': {'value': {'type': 'quantitative', 'number': {'decimal': decimal}}}}
         issues = []
         envelopes.stated_only(statement, envelope['assertion'], issues)
         counted = envelopes.anchor(statement, envelope, issues)
-        assert envelope['assertion']['value']['number'] == {'decimal': decimal}, statement
-        assert issues == [{'kind': 'span_check_failed', 'where': '/assertion/value/number', 'decimal': decimal}]
-        assert counted == {'values': 1, 'anchored': 0}, statement
+        start = statement.index(text)
+        assert envelope['assertion']['value']['number'] == {
+            'decimal': decimal, 'span': {'start': start, 'end': start + len(text), 'text': text}}, statement
+        assert issues == []
+        assert counted == {'values': 1, 'anchored': 1}, statement
 
 
 def test_a_value_is_not_kept_from_words_of_the_other_sign():
@@ -247,7 +250,7 @@ def test_a_p_value_written_with_a_power_of_ten_is_read_whole():
         issues = []
         found = envelope_text.test(statement, {'outcome_result': {'qualitative': held}}, issues)
         assert issues == [] and found['value']['decimal'] == decimal, statement
-        assert envelopes.check_span(statement, found['value']) == (held != 'p = .03'), statement
+        assert envelopes.check_span(statement, found['value']), statement
     issues = []
     found = envelope_text.test('Effect held (p = 2.3e-5).', {'outcome_result': {'qualitative': 'p = 2.3'}}, issues)
     assert 'state' in found and issues[0]['kind'] == 'test_not_in_result'

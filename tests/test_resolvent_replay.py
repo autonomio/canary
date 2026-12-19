@@ -34,6 +34,7 @@ def stated_run(workspace, monkeypatch, statement, value):
 
 FORMS = [('Eradication was 1.22 times as likely with the synbiotic.', '1.22'),
          ('Eradication differed with the synbiotic (P = .046).', '0.046'),
+         ('Eradication differed with the synbiotic (P = .107).', '0.107'),
          ('Blood loss was 995.20 mL with the synbiotic.', '995.2'),
          ('Blood loss was 1,234 mL with the synbiotic.', '1234'),
          ('The score changed by −1.5 points with the synbiotic.', '-1.5'),
@@ -48,6 +49,16 @@ def test_a_sealed_edition_whose_claim_writes_its_value_in_any_form_keeps_each_sp
     assert found.get('decimal', value) == value and 'state' not in found
     span = found.get('span')
     assert span is None or claim['statement'][span['start']:span['end']] == span['text']
+
+
+@pytest.mark.parametrize('statement, value, text', [(*FORMS[1], '.046'), (*FORMS[2], '.107'), (*FORMS[3], '995.20')])
+def test_a_leading_point_or_trailing_zeros_keep_their_span_under_1_6(tmp_path, monkeypatch, statement, value, text):
+    sent = stated_run(tmp_path / 'run', monkeypatch, statement, value)
+    claim = sent['claims'][0]
+    start = statement.index(text)
+    assert sent['schema_version'] == '1.6'
+    assert claim['envelope']['assertion']['value']['number'] == {
+        'decimal': value, 'span': {'start': start, 'end': start + len(text), 'text': text}}
 
 
 @needs_checkout

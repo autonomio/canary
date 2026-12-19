@@ -819,9 +819,11 @@ def _ranged(statement: str, start: int) -> bool:
 
 
 def _same(written: str, decimal: str) -> bool:
-    """Whether a span's text writes the decimal as Resolvent's admission reads it: the same sign, digits and point,
-    allowing thousands separators in groups of three, a minus sign written as U+2212 and a leading plus, or a power of
-    ten whose value is exactly the decimal's. A span written .107 or 995.20 does not write 0.107 or 995.2."""
+    """Whether a span's text writes the decimal as Resolvent's protocol 1.6 admission reads it: the same sign, digits
+    and point, allowing thousands separators in groups of three, a minus sign written as U+2212 and a leading plus; the
+    same value with the same sign written with a leading point or trailing zeros, as .107 for 0.107 or 995.20 for
+    995.2; or a power of ten whose value is exactly the decimal's. A span written 995.20 never writes 9952 or 99.52,
+    and .107 never writes -0.107."""
     powered = power_value(written)
     if powered is not None:
         return powered == Fraction(decimal)
@@ -829,10 +831,14 @@ def _same(written: str, decimal: str) -> bool:
     grouped = GROUPED.fullmatch(text)
     if grouped:
         text = text.replace(grouped['sep'], '')
-    return text == decimal or (not decimal.startswith('-') and text == '+' + decimal)
+    if text == decimal or (not decimal.startswith('-') and text == '+' + decimal):
+        return True
+    return (FORM.fullmatch(text) is not None and text.startswith('-') == decimal.startswith('-')
+            and Fraction(text) == Fraction(decimal))
 
 
 GROUPED = re.compile(r'[+-]?[0-9]{1,3}(?P<sep>[,\u2009\u202f\u00a0])[0-9]{3}(?:(?P=sep)[0-9]{3})*(?:\.[0-9]+)?')
+FORM = re.compile(r'[+-]?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|\.[0-9]+)')
 
 
 def check_span(statement: str, found: Record) -> bool:
