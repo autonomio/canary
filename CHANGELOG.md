@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.35.0 on 19th of December, 2026
+
+- Send new contribution editions under Resolvent contribution protocol 1.6, pinned to Resolvent `d7b5c1f` (core 1.25.0), which CI also checks every contribution against; 1.4 and 1.5 editions keep the revisions they were recorded and sealed under, and a sealed 1.6 edition 1 is read as 1.6.
+- Keep the span of a value written with a leading point or trailing zeros, as `.046`, `.107` or `995.20`, as 1.6 reads it: the same sign and an equal value, so "995.20" never anchors 9952 and ".107" never anchors -0.107.
+- Send a study result's confidence level as a number with its span when the claim writes it once before `% CI` or `% confidence interval`, as in `98.6% CI`; a recorded level not above 0 and at most 100 is sent as unknown and listed as `level_out_of_range`.
+- Add each `scale` the claim names to the outcome, as "0–10 visual analogue pain scores" or "an objective pain scale (0–10)", with its ends' spans and its name, only when a linked result's outcome, units or a passage it cites writes the same range; otherwise it is listed as `scale_not_in_result`, and a reversed range as `scale_reversed`.
+- Send a `reported_values` value for a claim that says its sources give one quantity inconsistently, as Freedman's printed 24.0% beside a 75/314 count that rounds to 23.9%, or Seol's 40% in the full results against 48% in the abstract: each value with its place, unit and basis, sent only when a passage the claim's results cite writes it, or for a calculated value writes its count and the count gives it; otherwise the value is unknown, each failure is listed and so is `reported_values_not_sent`. A value people's decisions set or a pooled synthesis value is never replaced.
+- Count scale ends, written levels and reported values as stated parts in the measurement, so each is anchored where the claim writes it.
+- Show each scale, written level and reported value on the dashboard, and word each new issue.
+
 ## v0.34.8 on 18th of December, 2026
 
 - Check every contribution the test suite builds, including the compact bytes the receiver reads, with Resolvent's own validator at the pinned revision; CI checks out that revision and fails on a refusal, naming the test that built it. A sealed run whose claim writes its value as `.046` for 0.046 is the regression case Resolvent refused.
