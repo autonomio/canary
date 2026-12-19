@@ -455,7 +455,7 @@ def _envelope_error(row: Record, score: Record) -> bool:
 
 
 def _values_error(row: Record, score: Record) -> bool:
-    return row['anchor'] is not None and row['values'] == 'pass' and (score['value'] == 'wrong' or score['invented'])
+    return row['values'] == 'pass' and (score['value'] == 'wrong' or score['invented'])
 
 
 def _rate(count: Fraction, total: int) -> Record:
@@ -484,11 +484,12 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
     of the anchored numbers. Coverage, the anchored numbers beside those Values covers, is reported and is no check.
     A pass retires the Values check for the anchored numbers only; it keeps running on the rest. The agreeing rows
     count by the share drawn of them. A row scored invented counts against the envelopes under `invented` only when an
-    envelope anchors it; one no envelope carries is listed under `unanchored_invented`, as the Values check's concern."""
+    envelope anchors it; one no envelope carries is listed under `unanchored_invented`, as the Values check's concern,
+    and the Values check's errors on unanchored numbers are reported under `values_check` and judge nothing."""
     agreeing = [r for r in rows if not r['disagree']]
     weight = Fraction(len(agreeing), sum(1 for r in agreeing if r['id'] in drawn)) if agreeing else Fraction(0)
     by_id = {r['id']: r for r in rows}
-    envelope_errors, values_errors = Fraction(0), Fraction(0)
+    envelope_errors, values_errors, values_errors_elsewhere = Fraction(0), Fraction(0), Fraction(0)
     confirmed, invented, strengthened, unanchored_invented = [], [], [], []
     for row_id in drawn:
         score = scored.get(row_id)
@@ -500,7 +501,10 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
             envelope_errors += share
             confirmed.append(row_id)
         if _values_error(row, score):
-            values_errors += share
+            if row['anchor'] is not None:
+                values_errors += share
+            else:
+                values_errors_elsewhere += share
         if score['invented']:
             (invented if row['anchor'] is not None else unanchored_invented).append(row_id)
         if score['scope'] == 'strengthened':
@@ -521,7 +525,8 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
             'envelope_errors': _rate(envelope_errors, anchored), 'values_errors': _rate(values_errors, anchored),
             'margin': str(MARGIN * anchored), 'agreeing_weight': str(weight), 'unscored': unscored,
             'values_check': {'retired_for': anchored if outcome == 'pass' else 0,
-                             'kept_for': total - anchored if outcome == 'pass' else total},
+                             'kept_for': total - anchored if outcome == 'pass' else total,
+                             'errors_on_unanchored': _rate(values_errors_elsewhere, total - anchored)},
             'confirmed_envelope_errors': confirmed, 'invented': invented, 'unanchored_invented': unanchored_invented,
             'strengthened': strengthened,
             'scored_by': _scorers(drawn, scorers or {}), 'review': review}

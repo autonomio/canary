@@ -656,7 +656,10 @@ are exact fractions, with a percentage of the anchored numbers. The outcome is `
 errors are at most Values errors plus 1% of the anchored numbers (`margin`), no number an envelope carries is invented,
 and no scope is strengthened. Coverage, `anchored` beside `values_covered`, is reported and is no check. `values_check`
 says what a pass retires: the Values check stops for the `retired_for` anchored numbers and keeps running on the
-`kept_for` rest; before a pass it keeps running on every number. It is `fail` when any check fails, `incomplete` while a
+`kept_for` rest; before a pass it keeps running on every number. Its `errors_on_unanchored` estimates the Values check's
+errors on the numbers no envelope anchors, which judge nothing, and the dashboard says when the envelopes anchor no
+number, so the checks judge nothing and retire nothing. A claim whose assertion people's decisions set never lists
+`own_result_chosen`. It is `fail` when any check fails, `incomplete` while a
 sampled row is unscored, and `edition_changed` once the run has a newer edition than the one scored, which needs a new
 setup; a later edition counts even when it has no stored envelopes yet. `confirmed_envelope_errors` lists the rows to
 fix. `invented` lists the anchored rows scored invented; `unanchored_invented` lists the rows scored invented that no

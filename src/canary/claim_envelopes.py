@@ -1237,7 +1237,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
         chosen = stated_result(text, mine) if len(mine) > 1 and not pooled_by else None
-        if chosen is not None:
+        if chosen is not None and not isinstance(claimed.get('value_type'), dict):
             issues.append({'kind': 'own_result_chosen', 'study_result_id': chosen['id'],
                            'study_result_ids': [r['id'] for r in mine]})
         basis = mine[0] if len(mine) == 1 else chosen if chosen is not None else \

@@ -218,6 +218,19 @@ def test_a_claim_on_several_own_results_takes_the_one_whose_outcome_numbers_it_w
         assert not any(i['kind'].startswith('several_results') for i in rows[0]['issues'])
 
 
+def test_no_own_result_is_named_for_a_value_peoples_decisions_set():
+    precision = {'kind': 'confidence_interval', 'level': bound('98.6'), 'low': bound('0.88'), 'high': bound('3.04')}
+    diarrhoea = result('R2', estimate=dict(bound('1.64', 'W1-p2'), origin='reported'), precision=precision)
+    text = 'Diarrhoea occurred more often with ondansetron (RR 1.64; 98.6% CI 0.88–3.04).'
+    graph = {'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), diarrhoea]}
+    entries = [{'id': 'e1', 'decision': envelope_decision({'assertion': dict(ASSERTION, value_type='quantitative')})},
+               {'id': 'e2', 'decision': envelope_decision({'assertion': dict(ASSERTION, value_type='qualitative')})}]
+    rows, _ = built(graph, decided=envelopes.decided_envelopes(entries))
+    assert rows[0]['recorded_by']['assertion'] == 'people disagree'
+    assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown'
+    assert not [i for i in rows[0]['issues'] if i['kind'] == 'own_result_chosen']
+
+
 def test_a_lone_whole_number_a_tie_or_a_sign_picks_no_own_result():
     counted = result('R2', estimate=dict(bound('51', 'W1-p2'), origin='reported'))
     negative = result('R2', estimate=dict(bound('-21.3', 'W1-p2'), origin='reported'))
