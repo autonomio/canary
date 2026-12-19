@@ -422,10 +422,12 @@ the effect measure and estimate for `distributional`, the reported range for `in
 or imported one, never replaces the claim's own study results: one result gives the value as above, and several give an
 unknown value listed as `several_results_synthesis_without_statistics`, unless the claim writes the outcome numbers of
 one of its own results: its estimate, interval, group values, counts, spreads and sizes, or its value and reported
-uncertainty fields, at more places in the statement than any other result's and at one place with a decimal point or
-two in all, so a lone count such as "51 publications" never picks one. A place counts once however many of a result's
-numbers it writes, as 1.20 writes both 1.2 and 1.20, and a place that writes a dose, an age or a confidence level, as in
-"0.15–0.30 mg/kg", "a 0.15-mg dose", "aged 6.5 years", "ages 6–12" or "95% CI", never counts. When the claim writes some
+uncertainty fields, at more places in the statement than any other result's and at two places or more, so one number
+that happens to equal a result's, such as "51 publications", "p < 0.05", a lone interval bound or an age, never picks
+it, and a claim that writes only an estimate keeps its value unknown. A place counts once however many of a result's
+numbers it writes, as 1.20 writes both 1.2 and 1.20, and a place that writes a dose, an age, a confidence level or a
+p-value, as in "0.15–0.30 mg/kg", "a 0.15-mg dose", "mean age was 6.5 years", "ages 6–12", "95% CI" or "p < 0.05",
+never counts. When the claim writes some
 result's estimate on its own, outside a range, only such results compete, so an interval bound such as the 1.65 of
 "1.22 (95% CI 0.88–1.65)" never outweighs the estimate written. No result is picked when people's decisions recorded the claim's assertion. That result then gives the value as a single result does, and the
 claim lists `own_result_chosen` with the result used and the results it rests on. The same holds for several results and

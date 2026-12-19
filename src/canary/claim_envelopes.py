@@ -427,10 +427,12 @@ _NUMBER, _DASH = envelope_text.NUMBER, envelope_text.DASH
 _SPAN = rf'({_NUMBER})(?:\s*(?:[{_DASH}]|to)\s*({_NUMBER}))?'
 INCIDENTAL = (
     re.compile(rf'(?<![0-9.,]){_SPAN}[\s-]*(?:mg|g|µg|μg|mcg|ml|mL|IU|CFU)\b'),
-    re.compile(rf'\b(?:aged|ages?|mean age(?:\s+of)?)\s+(?:(?:from|between)\s+)?({_NUMBER})'
+    re.compile(rf'\b(?:aged|ages?|(?:mean|median|average)\s+age)(?:\s+(?:was|were|of|is))?\s*[:=]?\s*'
+               rf'(?:(?:from|between)\s+)?({_NUMBER})'
                rf'(?:\s*(?:[{_DASH}]|to|and)\s*({_NUMBER}))?', re.IGNORECASE),
     re.compile(rf'(?<![0-9.,]){_SPAN}[\s-]*(?:years?|months?|weeks?)[\s-]+(?:old|of\s+age)\b', re.IGNORECASE),
     re.compile(rf'(?<![0-9.,])({_NUMBER})\s*%\s*(?:CI\b|confidence|credible)', re.IGNORECASE),
+    re.compile(rf'\bp\s*(?:[<>=≤≥]|&lt;|&gt;)+\s*({_NUMBER}|\.[0-9]+)', re.IGNORECASE),
 )
 RANGE_AFTER = re.compile(rf'\s*(?:[{_DASH}]|to)\s*[0-9.]')
 RANGE_BEFORE = re.compile(rf'[0-9]\s*(?:[{_DASH}]|to)\s*$')
@@ -439,7 +441,8 @@ RANGE_BEFORE = re.compile(rf'[0-9]\s*(?:[{_DASH}]|to)\s*$')
 def incidental_places(statement: str) -> set[tuple[int, int]]:
     """The places a statement writes a number that is not an outcome's result: each dose and age the quantity reader
     takes, a dose written alone, as a range or joined to its unit, as in "0.15–0.30 mg/kg" or "a 0.15-mg dose", an age
-    after "aged", "age" or "mean age", or before "years old" or "-year-old", and a confidence level, as in "95% CI"."""
+    after "aged", "age", "age was" or "mean age", or before "years old" or "-year-old", a confidence level, as in "95% CI",
+    and a p-value, as in "p < 0.05"."""
     places = {(n['span']['start'], n['span']['end']) for row in envelope_text.quantities(statement, spans=True)
               if row['kind'] in ('dose', 'age') for n in (row.get('value'), row.get('low'), row.get('high'))
               if isinstance(n, dict) and isinstance(n.get('span'), dict)}
@@ -454,17 +457,18 @@ def _in_range(statement: str, start: int, end: int) -> bool:
 def stated_result(statement: str, mine: list[Record]) -> Record | None:
     """Of a claim's several own study results, the one whose outcome numbers the statement writes at the most places,
     with their signs, when it writes more places of that result's numbers than of any other's; None when it writes none
-    or ties. When the statement writes some result's estimate on its own, outside a range, only such results compete,
-    so an interval bound or another number never outweighs the estimate written. A place counts once however many of
-    a result's numbers it writes, as 1.20 writes both 1.2 and 1.20, and a place that writes a dose, an age or a
-    confidence level never counts. One whole number alone, such as a count of 51 that a statement may write for
-    another reason, picks no result."""
+    or ties. A result competes only when the statement writes two or more places of its numbers, so one number that
+    happens to equal a result's, such as a p-value threshold, a lone interval bound or an age, never picks it. When the
+    statement writes some result's estimate on its own, outside a range, only such results compete, so an interval
+    bound never outweighs the estimate written. A place counts once however many of a result's numbers it writes, as
+    1.20 writes both 1.2 and 1.20, and a place that writes a dose, an age, a confidence level or a p-value never
+    counts."""
     incidental = incidental_places(statement)
     counts, explicit = [], []
     for result in mine:
         places = {place for found in outcome_numbers(result) for place in written_places(statement, found)
                   if not any(a < place[1] and place[0] < b for a, b in incidental)}
-        count = len(places) if len(places) > 1 or any('.' in statement[a:b] for a, b in places) else 0
+        count = len(places) if len(places) > 1 else 0
         counts.append(count)
         estimate = _written_numbers((result.get('outcome_result') or {}).get('estimate')
                                     if isinstance(result.get('outcome_result'), dict) else None)

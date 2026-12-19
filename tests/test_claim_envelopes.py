@@ -253,8 +253,10 @@ def test_a_dose_or_an_age_the_statement_writes_picks_no_own_result():
         rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), second]})
         assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown', text
         assert not any(i['kind'] == 'own_result_chosen' for i in rows[0]['issues']), text
-    text = 'Pain was less likely (RR 0.15) in children given 0.15 mg/kg.'
-    rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), dosed]})
+    text = 'Pain was less likely (RR 0.15, 95% CI 0.05–0.40) in children given 0.15 mg/kg.'
+    bounded = result('R2', estimate=dict(bound('0.15', 'W1-p2'), origin='reported'),
+                     precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('0.05'), 'high': bound('0.40')})
+    rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), bounded]})
     assert {'kind': 'own_result_chosen', 'study_result_id': 'R2', 'study_result_ids': ['R1', 'R2']} in rows[0]['issues']
 
 
@@ -275,14 +277,29 @@ def test_doses_ages_and_confidence_levels_in_any_common_form_pick_no_own_result(
 def test_a_written_estimate_outweighs_interval_bounds_and_levels_another_result_records():
     upper = result('R2', estimate=dict(bound('1.65', 'W1-p2'), origin='reported'))
     upper['fields']['value'] = bound('RR 1.65 (95% CI)', 'W1-p2')
-    for text in ('The RR was 1.22 (95% CI 0.88–1.65).', 'The RR was 1.22 (95% CI 0.88 to 1.65).',
-                 'The RR was 1.22 (95% CI 1.65–2.10).'):
-        rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), upper]})
+    for text, low, high in (('The RR was 1.22 (95% CI 0.88–1.65).', '0.88', '1.65'),
+                            ('The RR was 1.22 (95% CI 0.88 to 1.65).', '0.88', '1.65'),
+                            ('The RR was 1.22 (95% CI 1.65–2.10).', '1.65', '2.10')):
+        first = result(precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound(low), 'high': bound(high)})
+        rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [first, upper]})
         assert {'kind': 'own_result_chosen', 'study_result_id': 'R1', 'study_result_ids': ['R1', 'R2']} in rows[0]['issues'], text
         assert rows[0]['envelope']['assertion']['value']['number']['decimal'] == '1.22', text
     text = 'Risk ratios were 1.22 for one outcome and 1.65 for another.'
     rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), upper]})
     assert not any(i['kind'] == 'own_result_chosen' for i in rows[0]['issues'])
+
+
+def test_one_number_that_equals_a_results_never_picks_it_in_any_phrasing():
+    def one(value):
+        return result('R2', estimate=dict(bound(value, 'W1-p2'), origin='reported'))
+    for text, value in (('Eradication improved (p < 0.05).', '0.05'), ('Eradication improved (p = 0.03).', '0.03'),
+                        ('Eradication improved (P<.05).', '0.05'), ('Eradication improved (95% CI 1.01–1.65).', '1.65'),
+                        ('In children whose mean age was 6.5 years, eradication improved.', '6.5'),
+                        ('At a median age of 6.5, eradication improved.', '6.5'),
+                        ('Eradication was 1.65 times as likely.', '1.65')):
+        rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), one(value)]})
+        assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown', text
+        assert not any(i['kind'] == 'own_result_chosen' for i in rows[0]['issues']), text
 
 
 def test_one_place_counts_once_however_many_of_a_results_numbers_it_writes():
