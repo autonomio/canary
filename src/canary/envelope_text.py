@@ -685,7 +685,8 @@ OUTCOME_SCALES = (re.compile(rf'(?<![0-9.,–—-]){SCALE_RANGE}(?:[\s-]*points?
           re.compile(rf'{SCALE_WORDS}(?P<kind>scale|score)s?\s*\(\s*{SCALE_RANGE}', re.IGNORECASE))
 NOT_IN_A_NAME = {'and', 'or', 'but', 'with', 'without', 'excluding', 'including', 'in', 'for', 'at', 'of', 'from', 'to', 'than',
                  'versus', 'vs', 'after', 'before', 'during', 'over', 'minute', 'minutes', 'hour', 'hours', 'day', 'days',
-                 'week', 'weeks', 'month', 'months', 'year', 'years', 'mg', 'kg', 'ml', 'percent'}
+                 'week', 'weeks', 'month', 'months', 'year', 'years', 'mg', 'kg', 'ml', 'percent', 'assessed', 'measured',
+                 'rated', 'scored', 'graded', 'recorded', 'reported', 'using', 'used', 'by', 'via', 'as'}
 NOT_A_NAME = {'a', 'an', 'the', 'on', 'of', 'by', 'with', 'using', 'average', 'mean', 'median', 'its', 'their', 'or',
               'and', 'lower', 'higher'}
 
@@ -706,8 +707,8 @@ def scales(statement: str, sources: list[str], issues: list[Record]) -> list[Rec
     """Each scale the statement says the outcome is measured on, as protocol 1.6 types it: a range written directly
     before words ending in scale or score, as in 0–10 visual analogue pain scores, or after them in brackets, as in an
     objective pain scale (0–10); its low and high with their spans, and its name when words other than articles and
-    averages precede scale or score; words that join or measure something else, such as and, years or after, end the
-    name: a name before a bracketed range starts after the last of them, and no range is read across them to the
+    averages precede scale or score; words that join, measure something else or describe the rating, such as and, years, after or
+    assessed using, end the name: a name before a bracketed range starts after the last of them, and no range is read across them to the
     words after it. A scale is kept only when one of `sources`, the outcome texts of the claim's study
     results and the passages they cite, writes the same range; otherwise it is listed as scale_not_in_result. A range
     whose low is not below its high is listed as scale_reversed, and the same scale is kept once."""

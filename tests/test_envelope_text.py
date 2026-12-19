@@ -1519,6 +1519,8 @@ def test_each_scale_a_statement_names_is_read_once_with_its_name_and_the_spans_o
     assert read('Pain fell on a 0–10 pain scale.', ('Pain was scored from 0 to 100.', 'Ages 10–12.')) == (
         [], [{'kind': 'scale_not_in_result', 'low': '0', 'high': '10'}])
     assert read('Aged 2–12 years, pain scores fell; 6 to 16 weeks of pain score diaries.') == ([], [])
+    assert read('Assessed using an objective pain scale (0–10) or rated by visual analogue scale (0–100).') == (
+        [('objective pain scale', '0', '10'), ('visual analogue scale', '0', '100')], [])
 
 
 def test_reported_values_are_read_only_from_a_claim_that_says_its_sources_disagree():
