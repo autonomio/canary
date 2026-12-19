@@ -204,6 +204,44 @@ def test_a_synthesis_without_statistics_never_replaces_the_claims_own_result():
             'study_result_ids': ['R1', 'R2']} in rows[0]['issues']
 
 
+def test_a_claim_on_several_own_results_takes_the_one_whose_outcome_numbers_it_writes():
+    precision = {'kind': 'confidence_interval', 'level': bound('98.6'), 'low': bound('0.88'), 'high': bound('3.04')}
+    diarrhoea = result('R2', estimate=dict(bound('1.64', 'W1-p2'), origin='reported'), precision=precision)
+    text = 'Diarrhoea occurred more often with ondansetron (RR 1.64; 98.6% CI 0.88–3.04) in children aged 1–6 years.'
+    for syntheses in ([], synthesis_graph(statistics=None, method={'kind': 'narrative'})['syntheses']):
+        rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), diarrhoea],
+                         'syntheses': syntheses})
+        assertion = rows[0]['envelope']['assertion']
+        assert assertion['value']['number']['span']['text'] == '1.64'
+        assert [assertion['uncertainty'][end]['span']['text'] for end in ('low', 'high')] == ['0.88', '3.04']
+        assert {'kind': 'own_result_chosen', 'study_result_id': 'R2', 'study_result_ids': ['R1', 'R2']} in rows[0]['issues']
+        assert not any(i['kind'].startswith('several_results') for i in rows[0]['issues'])
+
+
+def test_a_lone_whole_number_a_tie_or_a_sign_picks_no_own_result():
+    counted = result('R2', estimate=dict(bound('51', 'W1-p2'), origin='reported'))
+    negative = result('R2', estimate=dict(bound('-21.3', 'W1-p2'), origin='reported'))
+    for text, second in (('A review of 51 publications found eradication more likely.', counted),
+                         ('Eradication was 1.22 times as likely with the synbiotic.', result('R2')),
+                         ('Duration was 21.3 hours shorter with probiotics.', negative)):
+        rows, _ = built({'claims': [claim(text=text, study_result_ids=['R1', 'R2'])], 'study_results': [result(), second]})
+        assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown', text
+        assert {'kind': 'several_results_without_synthesis', 'study_result_ids': ['R1', 'R2']} in rows[0]['issues']
+        assert not any(i['kind'] == 'own_result_chosen' for i in rows[0]['issues'])
+
+
+def test_the_numbers_that_choose_an_own_result_are_its_outcome_numbers_only():
+    prose = {'id': 'R3', 'fields': {'value': bound('33/119 (27.7%) versus 20/118 (16.9%); RR 1.64, 98.6% CI 0.88–3.04'),
+                                    'setup': bound('Children aged 1–6 years given 0.15 mg/kg')},
+             'outcome_result': {'groups': [{'group_id': 'G1', 'events': bound('33'), 'denominator': bound('119'),
+                                            'size': bound('120'), 'value': bound('-2.5')}],
+                                'estimate': {'value': '0.41', 'document_versions': [{'text_sha256': '2468276c4'}],
+                                             'paragraph_ids': ['W2553337169-p0047']},
+                                'time_point': bound('24 hours'), 'quantities': [bound('238')]}}
+    assert envelopes.outcome_numbers(prose) == {'33', '119', '27.7', '20', '118', '16.9', '1.64', '98.6', '0.88', '3.04',
+                                                '120', '-2.5', '0.41'}
+
+
 def test_a_pooled_value_is_not_sent_once_a_result_it_used_is_corrected():
     stale = {'kind': 'synthesis_uses_corrected_value', 'section': 'syntheses', 'synthesis_id': 'Y1', 'study_result_id': 'R1',
              'edition': 2}
@@ -929,6 +967,8 @@ assert.equal(envelopeIssue({kind:'envelope_decisions_disagree',part:'assertion',
   '<li>People’s standing decisions disagree on the assertion, so the differing values are sent as unknown <span class="hint">e1 · e2</span><ul><li>People recorded different directions: e1: increase; e2: decrease.</li></ul></li>');
 assert.equal(envelopeIssue({kind:'synthesis_uses_corrected_value',synthesis_id:'Y1',study_result_ids:['R1'],edition:2}),
   '<li>A study result the synthesis used was corrected in edition 2, so no pooled value is sent <span class="hint">Y1 · R1</span></li>');
+assert.match(envelopeIssue({kind:'own_result_chosen',study_result_id:'R_M_diarrhoea',study_result_ids:['R_M_diarrhoea','R_M_vom']}),
+  /^<li>The claim rests on study results R_M_diarrhoea, R_M_vom; it writes the outcome numbers of R_M_diarrhoea, so its value comes from that result/);
 assert.equal(envelopeIssue({kind:'unit_differs_from_protocol',study_result_id:'R1',reported:'mg',protocol:'g'}),
   '<li>The result reports mg; the protocol plans g <span class="hint">R1</span></li>');
 assert.match(envelopeIssue({kind:'time_point_not_in_result',value:'2',unit:'day',from:'other',from_other:'discharge'}),
@@ -1547,8 +1587,9 @@ def test_an_imported_synthesis_without_statistics_gives_the_published_estimate_o
     for method, ids in (('narrative', ['R2']), ('imported', ['R1', 'R2'])):
         graph['syntheses'][0].update(method={'kind': method}, study_result_ids=ids)
         rows, _ = built(graph)
-        assert rows[0]['envelope']['assertion']['value']['state'] == 'unknown', method
-        assert any(i['kind'] == 'several_results_synthesis_without_statistics' for i in rows[0]['issues'])
+        assert rows[0]['envelope']['assertion']['value']['number']['span']['text'] == '0.16', method
+        assert {'kind': 'own_result_chosen', 'study_result_id': 'R2', 'study_result_ids': ['R1', 'R2']} in rows[0]['issues']
+        assert not any(i['kind'].startswith('several_results') for i in rows[0]['issues'])
 
 
 def test_a_value_written_with_trailing_decimal_zeros_is_sent_with_its_span():

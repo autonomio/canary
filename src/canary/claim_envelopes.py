@@ -393,6 +393,48 @@ def recorded_only(kind: str | None, recorded: Record, issues: list[Record]) -> A
     return unstated('unknown', f'The claim records a {kind} value that its study results do not give.')
 
 
+RESULT_NUMBERS = {'estimate': ('value',), 'precision': ('low', 'high', 'number', 'text'),
+                  'groups': ('value', 'events', 'denominator', 'standard_deviation', 'standard_error', 'size')}
+RECORDED_NUMBER = re.compile(r'(?<![0-9.,])[-\u2212]?[0-9]+(?:\.[0-9]+)?(?![0-9]|\.[0-9])')
+
+
+def _written_numbers(node: Any) -> set[str]:
+    """Each number in a recorded value, a plain decimal or words alike, as signed decimal text."""
+    if isinstance(node, dict):
+        node = node.get('value')
+    if not isinstance(node, str):
+        return set()
+    return {found for m in RECORDED_NUMBER.finditer(node) if (found := envelope_text.signed_decimal(m.group())) is not None}
+
+
+def outcome_numbers(result: Record) -> set[str]:
+    """The numbers a study result records as its outcome's result: its estimate, its interval, each group's value,
+    events, total, spread and size, its value and reported uncertainty fields, and the p-value of a test it reports.
+    Numbers that describe who was studied or what was given, such as ages, doses and years, are left out."""
+    found = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+    fields = result.get('fields') if isinstance(result.get('fields'), dict) else {}
+    numbers = _written_numbers(found.get('estimate')) | _written_numbers(fields.get('value')) \
+        | _written_numbers(fields.get('reported_uncertainty'))
+    precision = found.get('precision') if isinstance(found.get('precision'), dict) else {}
+    numbers |= {n for key in RESULT_NUMBERS['precision'] for n in _written_numbers(precision.get(key))}
+    for group in found.get('groups') or []:
+        if isinstance(group, dict):
+            numbers |= {n for key in RESULT_NUMBERS['groups'] for n in _written_numbers(group.get(key))}
+    return numbers
+
+
+def stated_result(statement: str, mine: list[Record]) -> Record | None:
+    """Of a claim's several own study results, the one whose outcome numbers the statement writes most, with their
+    signs, when it writes more of that result's numbers than of any other's; None when it writes none or ties. One
+    whole number alone, such as a count of 51 that a statement may write for another reason, picks no result."""
+    counts = []
+    for result in mine:
+        written = [found for found in outcome_numbers(result) if written_places(statement, found)]
+        counts.append(len(written) if len(written) > 1 or any('.' in found for found in written) else 0)
+    best = max(counts, default=0)
+    return mine[counts.index(best)] if best and counts.count(best) == 1 else None
+
+
 def imported_result(synthesis: Record | None, results: dict[Any, Record]) -> Record | None:
     """The one study result an imported synthesis without statistics reads its published estimate from, or None."""
     if not isinstance(synthesis, dict) or isinstance(synthesis.get('statistics'), dict) \
@@ -1191,9 +1233,15 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
         issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
         from_single = False
+        text = claim.get('text') if isinstance(claim.get('text'), str) else ''
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
-        basis = mine[0] if len(mine) == 1 else None if pooled_by else imported_result(synthesis, results)
+        chosen = stated_result(text, mine) if len(mine) > 1 and not pooled_by else None
+        if chosen is not None:
+            issues.append({'kind': 'own_result_chosen', 'study_result_id': chosen['id'],
+                           'study_result_ids': [r['id'] for r in mine]})
+        basis = mine[0] if len(mine) == 1 else chosen if chosen is not None else \
+            None if pooled_by else imported_result(synthesis, results)
         recorded_value = row['recorded_by']['assertion'] in ('person', 'people disagree')
         if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
@@ -1223,7 +1271,6 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             assertion['value'] = recorded_only(claimed.get('value_type'), claimed, issues) \
                 if claimed.get('value_type') in ('directional', 'boolean') else \
                 unstated('not_applicable', 'The claim rests on no study result.')
-        text = claim.get('text') if isinstance(claim.get('text'), str) else ''
         stated_only(text, assertion, issues)
         envelope_text.stated_level(text, assertion, issues)
         single = mine[0] if len(mine) == 1 else None if pooled_by else basis
