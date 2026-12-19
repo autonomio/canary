@@ -433,8 +433,8 @@ is not written there, nor is an exponent's own digits or the 10 of `×10`. A num
 as `5 × 10^9`, `1,000 x 10^6`, `5×10⁹`, `5e9` or `−1.5 × 10^-3`, takes the span of those words when its signed value
 equals the decimal exactly. A span is sent only when its text writes the decimal as Resolvent 1.6's admission reads
 it: the same sign and value, with thousands separators in groups of three, a minus sign written as U+2212 or a leading
-plus allowed, so a bare decimal point or trailing zeros, as `.046` for 0.046 or 995.20 for a recorded 995.2, keep their
-span. Any other written form keeps its value and goes without a span, listed as `span_check_failed`, so Resolvent
+plus allowed, so a bare decimal point or trailing zeros, as `.046` for 0.046, 995.20 for a recorded 995.2 or 95.0 for a
+recorded 95, keep their span. Any other written form keeps its value and goes without a span, listed as `span_check_failed`, so Resolvent
 never refuses the contribution over it. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
 same forms the assertion keeps a number for, so a number kept is a number anchored. An assertion keeps no number
 from words of the other sign. A dose, duration or age of the asserted scope placed this way
@@ -487,15 +487,18 @@ with its span when the claim writes it once before `% CI` or `% confidence inter
 does not write stays a plain decimal, and a recorded level not above 0 and at most 100 is sent as `unknown` and listed
 as `level_out_of_range`. The outcome carries each `scale` the claim names: a range written before words ending in scale
 or score, as in "0–10 visual analogue pain scores", or in brackets after them, as in "an objective pain scale (0–10)",
-with its ends' spans and its `name` when words other than articles precede scale or score. A range joined to those
+with its ends' signed values and spans, as −3 to +3, and its `name` when words other than articles precede scale or score. A range joined to those
 words by and, of, years, days or the like is no scale. A scale is sent only when a linked study result's outcome, units
-or a passage it cites writes the same range; otherwise it is listed as `scale_not_in_result`, and one whose low is not
+or a passage it cites writes a range with the same values, as 0.0–10.0 for 0–10; otherwise it is listed as `scale_not_in_result`, and one whose low is not
 below its high as `scale_reversed`. A claim that calls its sources inconsistent, conflicting or discrepant, a conflict
-of interest aside, gets a `reported_values` value, unless people's decisions set its assertion or it takes a
+of interest aside and unless no, not, never, without, nor, neither or n't negates that word within the three words
+before it in its sentence, gets a `reported_values` value, unless people's decisions set its assertion or it takes a
 synthesis's pooled value, which are never replaced: each value it places in the abstract, the full results or main text (`body`), a table or a
 figure, each value it says was printed or reported, keeping that word as `{"other": ...}`, and each value it says a
-count rounds to or gives, as a `calculated` entry placed with the value beside it; a value written with % has the unit
-`percent`. A reported value is sent only when a passage the claim's study results cite writes it, and a calculated one
+count rounds to or gives, as one `calculated` entry placed where the claim names a place right after it, or else with
+the value before it; each value keeps its sign, and a value written with % has the unit `percent`. A reported value is
+sent only when a passage the claim's study results cite writes the same signed value, as 40.0% for 40% or −5 for −5 and
+never 5, and a calculated one
 only when such a passage writes the count and the count, rounded half up to the decimals written, gives it. A claim
 gives two to four such values. When any value fails, or more than four remain, the value is `unknown`: each failure is
 listed as `reported_value_not_in_passage` or `calculated_value_not_given`, with `reported_values_not_sent`. The same
