@@ -212,3 +212,74 @@ def built_by_a_module_fixture():
 
 def test_a_contribution_a_module_fixture_builds_is_named_with_the_test_that_needed_it(built_by_a_module_fixture, request):
     assert built_by_a_module_fixture == {'test': request.node.nodeid, 'skip': False}
+
+
+KANG = ('In Kang et al. (2021), children undergoing adenotonsillectomy for sleep apnea given single intraoperative '
+        'intravenous dexamethasone versus saline placebo had lower average 0–10 visual analogue pain scores over '
+        'postoperative days 0–2, with the first rating 6 hours after surgery and subsequent morning ratings: 4.55 '
+        '(SD 1.78) versus 5.40 (SD 2.05), P = .046.')
+YOUSEF = ('Yousef et al. (2011) reported no statistically significant difference between single perioperative intravenous '
+          'dexamethasone and saline in pain categories during the first postoperative day, assessed using an objective '
+          'pain scale (0–10) or visual analogue scale (0–100).')
+FREEDMAN = ('In Freedman et al.’s Karachi oral-ondansetron-versus-placebo randomized trial (online 2018) in nondehydrated '
+            'children aged 0.5–5 years with gastroenteritis, the placebo vomiting percentage printed for the first 4 hours '
+            'of observation, 24.0%, is inconsistent with its accompanying 75/314 count, which rounds to 23.9%.')
+SEOL = ('Seol et al. (2016) give conflicting postoperative transfusion rates for tranexamic acid: 40% in the full results '
+        'versus 48% in the abstract, with 64% in controls in both passages.')
+LEVELED = 'Vomiting was less likely with ondansetron (RR 0.41, 98.6% CI 0.23 to 0.71).'
+
+
+def quoted_rows():
+    from test_claim_envelopes import bound, built, claim, result, scaled
+
+    precision = {'kind': 'confidence_interval', 'level': bound('98.6'), 'low': bound('0.23'), 'high': bound('0.71')}
+    leveled, _ = built({'claims': [claim(text=LEVELED)],
+                        'study_results': [result(precision=precision, estimate=dict(bound('0.41'), origin='reported'))]})
+    rows = {'kang': (scaled(KANG, units='Pain, 0–10 VAS'), ['0', '10']),
+            'yousef': (scaled(YOUSEF, units='OPS 0–10; VAS 0–100'), ['0', '10', '100']),
+            'level': (leveled[0], ['98.6', '0.41', '0.23', '0.71'])}
+    for name, text, passage, numbers in (
+            ('freedman', FREEDMAN, 'Overall, 24.0% of children (75/314) in the placebo group vomited.', ['24.0', '23.9']),
+            ('seol', SEOL, 'Transfusion was lower (48%) than in controls (64%). Results: 40% vs. 64%; p=0.016.', ['40', '48'])):
+        recorded = result()
+        recorded['fields']['outcome'] = bound('Outcome', 'W1-p9')
+        found, _ = built({'claims': [claim(text=text, assertion={'relation': 'descriptive', 'value_type': 'qualitative'})],
+                          'study_results': [recorded]}, passage_text={'W1-p9': passage})
+        rows[name] = (found[0], numbers)
+    return rows
+
+
+def test_the_issues_quoted_claims_anchor_their_scales_levels_and_reported_values():
+    for name, (row, numbers) in quoted_rows().items():
+        spans = [n['span']['text'] for n in _spanned(row['envelope'])]
+        for number in numbers:
+            assert number in spans, (name, number)
+        assert row['anchors']['values'] == row['anchors']['anchored'] or [
+            i for i in row['issues'] if i['kind'] in ('value_not_stated', 'span_check_failed')], name
+
+
+def _spanned(found):
+    if isinstance(found, dict):
+        return ([found] if 'span' in found and 'decimal' in found else []) + [n for v in found.values() for n in _spanned(v)]
+    if isinstance(found, list):
+        return [n for v in found for n in _spanned(v)]
+    return []
+
+
+@needs_checkout
+def test_resolvent_admits_the_issues_quoted_claims_with_their_scales_levels_and_reported_values(tmp_path, monkeypatch):
+    rows = quoted_rows()
+    for name, (row, _) in rows.items():
+        sent = stated_run(tmp_path / name, monkeypatch, *FORMS[0])
+        target = sent['claims'][0]
+        target['statement'] = row['statement']
+        target['envelope']['assertion'] = row['envelope']['assertion']
+        target['envelope']['outcome'] = {k: v for k, v in row['envelope']['outcome'].items() if k in ('name', 'scale')}
+        path = tmp_path / f'{name}.json'
+        path.write_text(json.dumps(sent))
+        monkeypatch.chdir(tmp_path)
+        assert checker.check([Path(path.name)], Path(CHECKOUT)) == {path.name: None}, name
+    assert rows['freedman'][0]['envelope']['assertion']['value']['type'] == 'reported_values'
+    assert rows['seol'][0]['envelope']['assertion']['value']['type'] == 'reported_values'
+    assert [s.get('name') for s in rows['yousef'][0]['envelope']['outcome']['scale']] == ['objective pain scale',
+                                                                                          'visual analogue scale']
