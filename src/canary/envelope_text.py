@@ -135,12 +135,15 @@ def _number(statement: str, start: int, end: int) -> Record:
 
 def places(statement: str, value: str, after: str = '') -> list[re.Match]:
     """Each place the statement writes `value` as a whole number, followed by `after`, with or without thousands
-    separators and with or without zeros after its last decimal digit, as 995.20 writes 995.2."""
+    separators, with or without zeros after its last digit, as 995.20 writes 995.2 and 95.0 writes 95, and with or
+    without the zero before its decimal point, as .046 writes 0.046."""
     whole, dot, fraction = value.partition('.')
-    zeros = '0*' if dot else ''
+    zeros = '0*' if dot else r'(?:\.0+)?'
     forms = [re.escape(value) + zeros]
     if whole.isdigit() and len(whole) > 3:
         forms.append(re.escape(f'{int(whole):,}' + dot + fraction) + zeros)
+    if whole == '0' and dot:
+        forms.append(re.escape(dot + fraction) + zeros)
     return list(re.finditer(rf'(?<![0-9.,{DASH}^])({"|".join(forms)}){after}(?![0-9]|[.,][0-9])', statement))
 
 
@@ -677,7 +680,7 @@ def estimate(statement: str, result: Record, issues: list[Record]) -> Record | N
     return found
 
 
-SCALE_NUMBER = r'[0-9]+(?:\.[0-9]+)?'
+SCALE_NUMBER = r'[-\u2212+]?[0-9]+(?:\.[0-9]+)?'
 SCALE_RANGE = rf'(?P<low>{SCALE_NUMBER})\s*(?:[–—-]|to)\s*(?P<high>{SCALE_NUMBER})(?![0-9]|\.[0-9])'
 SCALE_WORDS = r'(?P<words>(?:[A-Za-z][A-Za-z\'-]*\s+){0,5}?)'
 OUTCOME_SCALES = (re.compile(rf'(?<![0-9.,–—-]){SCALE_RANGE}(?:[\s-]*points?)?\s+{SCALE_WORDS}(?P<kind>scale|score)s?\b',
@@ -698,9 +701,23 @@ def _scale_name(words: str, kind: str) -> str | None:
     return ' '.join([*named, kind.casefold()]) if named else None
 
 
+def signed_decimal(text: str) -> str | None:
+    """A number written with an optional sign, a hyphen, minus sign or plus, as 1.6 decimal text, or None when its
+    digits have no such form."""
+    magnitude = decimal(text.lstrip('-\u2212+'))
+    if magnitude is None or len(text) - len(text.lstrip('-\u2212+')) > 1:
+        return None
+    return '-' + magnitude if text[:1] in ('-', '\u2212') and Fraction(magnitude) != 0 else magnitude
+
+
+SOURCE_RANGE = re.compile(rf'(?<![0-9.,])(?P<low>{SCALE_NUMBER})\s*(?:[–—−-]|to)\s*(?P<high>{SCALE_NUMBER})(?![0-9]|\.[0-9])')
+
+
 def _states_range(text: str, low: str, high: str) -> bool:
-    return re.search(rf'(?<![0-9.]){re.escape(low)}\s*(?:[–—−-]|to)\s*{re.escape(high)}(?![0-9]|\.[0-9])',
-                     text) is not None
+    """Whether `text` writes a range with the same signed low and high values, however their digits are written."""
+    return any(signed_decimal(m['low']) is not None and signed_decimal(m['high']) is not None
+               and Fraction(signed_decimal(m['low'])) == Fraction(low) and Fraction(signed_decimal(m['high'])) == Fraction(high)
+               for m in SOURCE_RANGE.finditer(text))
 
 
 def scales(statement: str, sources: list[str], issues: list[Record]) -> list[Record]:
@@ -715,7 +732,7 @@ def scales(statement: str, sources: list[str], issues: list[Record]) -> list[Rec
     found: list[Record] = []
     for before, pattern in zip((False, True), OUTCOME_SCALES):
         for m in pattern.finditer(statement):
-            low, high = decimal(m['low']), decimal(m['high'])
+            low, high = signed_decimal(m['low']), signed_decimal(m['high'])
             words = m['words'].split()
             breaks = [i for i, w in enumerate(words) if w.casefold() in NOT_IN_A_NAME]
             if low is None or high is None or (breaks and not before):
@@ -724,7 +741,7 @@ def scales(statement: str, sources: list[str], issues: list[Record]) -> list[Rec
             if Fraction(low) >= Fraction(high):
                 issues.append({'kind': 'scale_reversed', 'low': low, 'high': high})
                 continue
-            if not any(isinstance(text, str) and _states_range(text, m['low'], m['high']) for text in sources):
+            if not any(isinstance(text, str) and _states_range(text, low, high) for text in sources):
                 issues.append({'kind': 'scale_not_in_result', 'low': low, 'high': high})
                 continue
             scale: Record = {'low': {'decimal': low, 'span': {'start': m.start('low'), 'end': m.end('low'), 'text': m['low']}},
@@ -739,13 +756,16 @@ def scales(statement: str, sources: list[str], issues: list[Record]) -> list[Rec
     return sorted(found, key=lambda s: s['low']['span']['start'])
 
 
-DISCREPANCY = re.compile(r'\b(?:inconsistent|conflict(?:s|ed|ing)?\b(?!\s+of\s+interest)|discrepan\w*|contradict\w*|disagree\w*|do(?:es)? not match)\b',
-                         re.IGNORECASE)
-REPORTED_NUMBER = r'(?P<value>[0-9]+(?:\.[0-9]+)?)(?P<percent>\s*%)?'
+DISCREPANCY = re.compile(r'\b(?:inconsistent|conflict(?:s|ed|ing)?\b(?!\s+of\s+interest)|discrepan\w*|contradict\w*|disagree\w*|'
+                         r'(?P<own>do(?:es)?) not match)\b', re.IGNORECASE)
+NEGATED = re.compile(r"(?:\b(?:no|not|never|without|nor|neither|free\s+of|absence\s+of|lack\s+of)|n't)"
+                     r'(?:\s+[A-Za-z-]+){0,3}\s*$', re.IGNORECASE)
+REPORTED_NUMBER = r'(?P<value>[-−+]?[0-9]+(?:\.[0-9]+)?)(?P<percent>\s*%)?'
 PLACES = {'abstract': 'abstract', 'full results': 'body', 'results': 'body', 'full text': 'body', 'main text': 'body',
           'body': 'body', 'text': 'body', 'table': 'table', 'figure': 'figure'}
-PLACED = re.compile(rf'(?<![0-9.,/]){REPORTED_NUMBER}\s+in\s+(?:(?:the|its)\s+)?(?P<place>{"|".join(sorted(PLACES, key=len, reverse=True))})'
-                    r'(?:\s+[0-9]+)?\b', re.IGNORECASE)
+PLACE_NAMES = '|'.join(sorted(PLACES, key=len, reverse=True))
+PLACED = re.compile(rf'(?<![0-9.,/]){REPORTED_NUMBER}\s+in\s+(?:(?:the|its)\s+)?(?P<place>{PLACE_NAMES})(?:\s+[0-9]+)?\b',
+                    re.IGNORECASE)
 WITHIN_SENTENCE = r'(?:[^.;:]|\.(?=[0-9]))*?'
 PRINTED = re.compile(rf'\b(?P<verb>printed|reported|stated)\b{WITHIN_SENTENCE},\s*{REPORTED_NUMBER},', re.IGNORECASE)
 CALCULATED = re.compile(rf'(?<![0-9.,])(?P<events>[0-9]+)\s*/\s*(?P<total>[0-9]+)\b{WITHIN_SENTENCE}\b(?:rounds to|gives|giving|'
@@ -755,11 +775,23 @@ REPORTED_VALUES_NOT_SENT = ('The claim reports one quantity in more than one way
 MOST_REPORTED_VALUES = 4
 
 
-def _entry(statement: str, m: re.Match, place: Any, basis: str) -> Record | None:
-    if decimal(m['value']) != m['value']:
+def _discrepant(statement: str) -> bool:
+    """Whether the statement says its sources disagree: a word for disagreement that no, not, never, without, nor,
+    neither, free of, absence of, lack of or n't negates within the three words before it, in the same sentence."""
+    for m in DISCREPANCY.finditer(statement):
+        before = statement[:m.start('own') if m['own'] else m.start()]
+        clause = re.split(r'[.;:!?]', before)[-1]
+        if NEGATED.search(clause) is None:
+            return True
+    return False
+
+
+def _entry(m: re.Match, place: Any, basis: str) -> Record | None:
+    value = signed_decimal(m['value'])
+    if value is None:
         return None
-    found: Record = {'value': {'decimal': m['value'], 'span': {'start': m.start('value'), 'end': m.end('value'),
-                                                               'text': m['value']}}, 'reported_in': place}
+    found: Record = {'value': {'decimal': value, 'span': {'start': m.start('value'), 'end': m.end('value'),
+                                                          'text': m['value']}}, 'reported_in': place}
     if m['percent']:
         found['unit'] = 'percent'
     found['basis'] = basis
@@ -767,7 +799,21 @@ def _entry(statement: str, m: re.Match, place: Any, basis: str) -> Record | None
 
 
 def _written(texts: list[str], value: str, percent: bool) -> bool:
-    return any(places(text, value, r'\s*%' if percent else '') for text in texts)
+    """Whether one of `texts` writes the signed `value`, however its digits are written, as a percentage if `percent`."""
+    after = r'\s*%' if percent else ''
+    if not value.startswith('-'):
+        return any(places(text, value, after) for text in texts)
+    return any(re.search(rf'(?<![0-9.,])[-−](?:{_forms(value[1:])}){after}(?![0-9]|[.,][0-9])', text) for text in texts)
+
+
+def _forms(value: str) -> str:
+    """The ways `places` writes the unsigned decimal `value`, as one alternation."""
+    whole, dot, fraction = value.partition('.')
+    zeros = '0*' if dot else r'(?:\.0+)?'
+    forms = [re.escape(value) + zeros]
+    if whole == '0' and dot:
+        forms.append(re.escape(dot + fraction) + zeros)
+    return '|'.join(forms)
 
 
 def _given(texts: list[str], events: str, total: str, value: str, percent: bool) -> bool:
@@ -783,38 +829,42 @@ def _given(texts: list[str], events: str, total: str, value: str, percent: bool)
 
 def reported_values(statement: str, cited: list[str], issues: list[Record]) -> Record | None:
     """The values a claim gives for one quantity it says its sources report inconsistently, as protocol 1.6 types them,
-    or None when the claim says no such thing or gives fewer than two values. Each value has its span, the place the
-    claim names for it (the abstract, the full results or main text as the body, a table or figure) and percent as its
-    unit when written with %; a value the claim says was printed or reported without naming a place keeps the claim's
-    word for it. A count the claim says rounds to or gives a value is a calculated entry, placed where the value it
-    accompanies is. A reported value is kept only when a passage in `cited` writes it, and a calculated one only when such
-    a passage writes its count and the count, rounded half up to the decimals written, gives it. When either fails, or
-    more than four values remain, the value is unknown, each failure is listed and so is reported_values_not_sent. The
-    same value at the same place is kept once."""
-    if DISCREPANCY.search(statement) is None:
+    or None when the claim says no such thing, or says its sources do not disagree, or gives fewer than two values.
+    Each value keeps its sign and has its span, the place the claim names for it (the abstract, the full results or main
+    text as the body, a table or figure) and percent as its unit when written with %; a value the claim says was printed
+    or reported without naming a place keeps the claim's word for it. A value the claim says a count rounds to or gives
+    is a calculated entry and nothing else: placed where the claim names a place right after it, or else where the
+    value before it is. A reported value is kept only when a passage in `cited` writes the same signed value, and a
+    calculated one only when such a passage writes its count and the count, rounded half up to the decimals written,
+    gives it. When either fails, or more than four values remain, the value is unknown, each failure is listed and so is
+    reported_values_not_sent. The same value at the same place is kept once."""
+    if not _discrepant(statement):
         return None
+    placed = {m.start('value'): m for m in PLACED.finditer(statement)}
+    calculated = [m for m in CALCULATED.finditer(statement)]
+    counted = {m.start('value') for m in calculated}
     entries: list[tuple[int, Record]] = []
     failed: list[Record] = []
-    for m in PLACED.finditer(statement):
-        if (entry := _entry(statement, m, PLACES[m['place'].casefold()], 'reported')) is not None:
-            entries.append((m.start('value'), entry))
+    for at, m in placed.items():
+        if at not in counted and (entry := _entry(m, PLACES[m['place'].casefold()], 'reported')) is not None:
+            entries.append((at, entry))
     for m in PRINTED.finditer(statement):
-        entry = _entry(statement, m, {'other': m['verb'].casefold()}, 'reported')
-        if entry is not None and not any(e['value']['span']['start'] == m.start('value') for _, e in entries):
-            entries.append((m.start('value'), entry))
+        at = m.start('value')
+        if at not in counted and at not in placed and (entry := _entry(m, {'other': m['verb'].casefold()}, 'reported')):
+            entries.append((at, entry))
     entries.sort(key=lambda pair: pair[0])
-    for m in CALCULATED.finditer(statement):
-        before = [e for at, e in entries if at < m.start('value')]
-        place = before[-1]['reported_in'] if before else entries[0][1]['reported_in'] if entries else None
-        if place is None:
+    for m in calculated:
+        at = m.start('value')
+        before = [e for start, e in entries if start < at]
+        place = PLACES[placed[at]['place'].casefold()] if at in placed else before[-1]['reported_in'] if before \
+            else entries[0][1]['reported_in'] if entries else None
+        entry = _entry(m, place, 'calculated') if place is not None else None
+        if entry is None or entry['value']['decimal'].startswith('-'):
             continue
-        entry = _entry(statement, m, place, 'calculated')
-        if entry is None:
-            continue
-        if not _given(cited, m['events'], m['total'], m['value'], bool(m['percent'])):
-            failed.append({'kind': 'calculated_value_not_given', 'value': m['value'],
+        if not _given(cited, m['events'], m['total'], entry['value']['decimal'], bool(m['percent'])):
+            failed.append({'kind': 'calculated_value_not_given', 'value': entry['value']['decimal'],
                            'count': f"{m['events']}/{m['total']}"})
-        entries.append((m.start('value'), entry))
+        entries.append((at, entry))
     entries.sort(key=lambda pair: pair[0])
     for _, entry in entries:
         if entry['basis'] == 'reported' and not _written(cited, entry['value']['decimal'], 'unit' in entry):

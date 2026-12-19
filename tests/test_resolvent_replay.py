@@ -227,6 +227,9 @@ FREEDMAN = ('In Freedman et al.’s Karachi oral-ondansetron-versus-placebo rand
 SEOL = ('Seol et al. (2016) give conflicting postoperative transfusion rates for tranexamic acid: 40% in the full results '
         'versus 48% in the abstract, with 64% in controls in both passages.')
 LEVELED = 'Vomiting was less likely with ondansetron (RR 0.41, 98.6% CI 0.23 to 0.71).'
+ZEROED = 'Vomiting was less likely with ondansetron (RR 0.41, 95.0% CI 0.23 to 0.71).'
+SIGNED = 'Mean pain change conflicts: −5 in the abstract versus −7 in the main text.'
+LIKERT = 'Mood improved on a −3 to +3 Likert scale with the synbiotic.'
 
 
 def quoted_rows():
@@ -235,12 +238,18 @@ def quoted_rows():
     precision = {'kind': 'confidence_interval', 'level': bound('98.6'), 'low': bound('0.23'), 'high': bound('0.71')}
     leveled, _ = built({'claims': [claim(text=LEVELED)],
                         'study_results': [result(precision=precision, estimate=dict(bound('0.41'), origin='reported'))]})
+    zeroed, _ = built({'claims': [claim(text=ZEROED)],
+                       'study_results': [result(precision=dict(precision, level=bound('95')),
+                                                estimate=dict(bound('0.41'), origin='reported'))]})
     rows = {'kang': (scaled(KANG, units='Pain, 0–10 VAS'), ['0', '10']),
             'yousef': (scaled(YOUSEF, units='OPS 0–10; VAS 0–100'), ['0', '10', '100']),
-            'level': (leveled[0], ['98.6', '0.41', '0.23', '0.71'])}
+            'likert': (scaled(LIKERT, units='Mood, −3 to 3'), ['−3', '+3']),
+            'level': (leveled[0], ['98.6', '0.41', '0.23', '0.71']),
+            'zeroed': (zeroed[0], ['95.0', '0.41', '0.23', '0.71'])}
     for name, text, passage, numbers in (
             ('freedman', FREEDMAN, 'Overall, 24.0% of children (75/314) in the placebo group vomited.', ['24.0', '23.9']),
-            ('seol', SEOL, 'Transfusion was lower (48%) than in controls (64%). Results: 40% vs. 64%; p=0.016.', ['40', '48'])):
+            ('seol', SEOL, 'Transfusion was lower (48%) than in controls (64%). Results: 40% vs. 64%; p=0.016.', ['40', '48']),
+            ('signed', SIGNED, 'Abstract: change −5 (SD 5). Results: change -7.0 (SD 7).', ['−5', '−7'])):
         recorded = result()
         recorded['fields']['outcome'] = bound('Outcome', 'W1-p9')
         found, _ = built({'claims': [claim(text=text, assertion={'relation': 'descriptive', 'value_type': 'qualitative'})],
@@ -280,5 +289,9 @@ def test_resolvent_admits_the_issues_quoted_claims_with_their_scales_levels_and_
         assert checker.check([Path(path.name)], Path(CHECKOUT)) == {path.name: None}, name
     assert rows['freedman'][0]['envelope']['assertion']['value']['type'] == 'reported_values'
     assert rows['seol'][0]['envelope']['assertion']['value']['type'] == 'reported_values'
+    assert [e['value']['decimal'] for e in rows['signed'][0]['envelope']['assertion']['value']['entries']] == ['-5', '-7']
+    assert [(s['low']['decimal'], s['high']['decimal']) for s in rows['likert'][0]['envelope']['outcome']['scale']] == [
+        ('-3', '3')]
+    assert rows['zeroed'][0]['envelope']['assertion']['uncertainty']['level']['span']['text'] == '95.0'
     assert [s.get('name') for s in rows['yousef'][0]['envelope']['outcome']['scale']] == ['objective pain scale',
                                                                                           'visual analogue scale']

@@ -727,12 +727,12 @@ def _stated_parts(envelope: Record) -> Iterator[tuple[str, Record]]:
 
 
 def _places(text: str, value: str) -> list[re.Match]:
-    """Each place `text` writes the decimal `value` as a whole number, with or without zeros after its last decimal
-    digit, as 995.20 writes 995.2. A dash between two numbers, as in 0.23–0.71, joins a range and makes neither
+    """Each place `text` writes the decimal `value` as a whole number, with or without zeros after its last digit, as
+    995.20 writes 995.2 and 95.0 writes 95. A dash between two numbers, as in 0.23–0.71, joins a range and makes neither
     negative."""
     negative = value.startswith('-')
     signs = re.escape(MINUS)
-    pattern = (f'[{signs}]' if negative else '') + re.escape(value.lstrip('-')) + ('0*' if '.' in value else '')
+    pattern = (f'[{signs}]' if negative else '') + re.escape(value.lstrip('-')) + ('0*' if '.' in value else r'(?:\.0+)?')
     return [m for m in re.finditer(rf'(?<![0-9.]){pattern}', text)
             if (negative or m.start() == 0 or text[m.start() - 1] not in MINUS or _ranged(text, m.start()))
             and not (negative and _ranged(text, m.start()))
