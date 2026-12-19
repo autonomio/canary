@@ -305,16 +305,15 @@ under protocol 1.0; a run sealed after it sends the mapped envelopes in its edit
 [Envelopes in the edition](#envelopes-in-the-edition) describes.
 
 Canary uses the [same calculation as Resolvent](https://github.com/autonomio/resolvent/blob/b763776/scripts/worth.py).
-The copy in `study_worth.py` comes from the pinned receiver, `b763776` (#111, core 1.22.0): two time points match when
+The copy in `study_worth.py` comes from `b763776` (#111, core 1.22.0), and `worth.py` is unchanged at the pinned receiver, `d7b5c1f` (#116, core 1.25.0): two time points match when
 their values and units are equal and their starts are the same or either start is unstated, so a claim's own time point
 matches the shared counts the study results record. Two named starts are the same when their names are equal ignoring
-case or one ends with the other as whole words, as "discharge" and "emergency-department discharge". The 1.5 definitions in `resolvent_envelope_1_5.json` come from
-the same revision's [schema](https://github.com/autonomio/resolvent/blob/b763776/docs/schemas/submission.schema.json),
-unchanged since `caf1f0b` (#107).
+case or one ends with the other as whole words, as "discharge" and "emergency-department discharge". The 1.6 definitions in `resolvent_envelope_1_6.json` come from
+the pinned receiver's [schema](https://github.com/autonomio/resolvent/blob/d7b5c1f/docs/schemas/submission.schema.json).
 Their license is in `src/canary/RESOLVENT-LICENSE.txt`.
 
 Every value the test suite builds through the exporter, the edition builder and the compact encoder, whatever its
-shape, is checked by [Resolvent's own validator](https://github.com/autonomio/resolvent/blob/b763776/scripts/model.py#L375) at the pinned
+shape, is checked by [Resolvent's own validator](https://github.com/autonomio/resolvent/blob/d7b5c1f/scripts/model.py#L375) at the pinned
 receiver, `sealed_envelopes.RESOLVENT_REVISION`: its submission schema, then `validate_submission`, the checks Resolvent
 runs on a contribution before admitting it. Each edition is checked alone; the chain of editions is not
 ([TD-002](TechnicalDebt.md)). A test marked `resolvent_refuses` builds refused contributions on purpose and is left
@@ -326,13 +325,13 @@ parts joined; each file gets its own verdict, and one that cannot be read or par
 an installable package, so Canary cannot call the validator at export time. The pin moves together with each protocol
 release, and the CI checkout follows it.
 
-A claim envelope is the record Resolvent's contribution protocol 1.5, as 1.4 before it, keeps for one claim: the scope it asserts and the
+A claim envelope is the record Resolvent's contribution protocol 1.6, as 1.4 and 1.5 before it, keeps for one claim: the scope it asserts and the
 scope its studies observed, its outcome, its assertion (relation, value and uncertainty), the studies behind it, its
 provenance and the assessments decided for them. `GET /api/runs/{key}/claim-envelopes` lists every claim of a finished
 run with its envelope, or `envelope: null` and the `reason` it has none. The envelopes are built from the latest
 contribution edition, named in `edition` by its number and SHA-256, so a corrected value or a revised claim is the one
 enveloped and a withdrawn claim has no envelope. The study records the envelopes name are in `studies`; a study
-record that does not meet the 1.5 schema, or cannot be built from what the study records, is listed in
+record that does not meet the 1.6 schema, or cannot be built from what the study records, is listed in
 `studies_not_sent` with its errors, and no envelope names it: a
 claim citing it lists `study_record_not_sent` and sends no assessment of it. The MCP tool is
 `canary_claim_envelopes`, and `canary bundle KEY --envelopes` prints the same response. A run that has not finished
@@ -432,11 +431,11 @@ the synthesis used, no pooled value is sent and the claim lists `synthesis_uses_
 sign or en dash before it belongs to it unless it joins a range after another number, as in 0.23–0.71; and a value followed by more digits or by an exponent such as `e-3` or `×10`
 is not written there, nor is an exponent's own digits or the 10 of `×10`. A number written with a power of ten, such
 as `5 × 10^9`, `1,000 x 10^6`, `5×10⁹`, `5e9` or `−1.5 × 10^-3`, takes the span of those words when its signed value
-equals the decimal exactly. A span is sent only when its text writes the decimal as Resolvent 1.5's admission reads
-it: the same sign, digits and decimal point, with thousands separators in groups of three, a minus sign written as
-U+2212 or a leading plus allowed. A number written with a bare decimal point or trailing zeros, such as `.03` for
-`0.03` or 995.20 for a recorded 995.2, keeps its value and goes without a span, listed as `span_check_failed`, so
-Resolvent never refuses the contribution over it. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
+equals the decimal exactly. A span is sent only when its text writes the decimal as Resolvent 1.6's admission reads
+it: the same sign and value, with thousands separators in groups of three, a minus sign written as U+2212 or a leading
+plus allowed, so a bare decimal point or trailing zeros, as `.046` for 0.046 or 995.20 for a recorded 995.2, keep their
+span. Any other written form keeps its value and goes without a span, listed as `span_check_failed`, so Resolvent
+never refuses the contribution over it. A p-value written with a power of ten is read whole, so `p = 2.3e-5` is `0.000023`. These are the
 same forms the assertion keeps a number for, so a number kept is a number anchored. An assertion keeps no number
 from words of the other sign. A dose, duration or age of the asserted scope placed this way
 loses the span when the words after it, or after the second number of a range it opens, name another unit: a time
@@ -453,7 +452,7 @@ group's recorded events over its recorded total give when rounded half up to the
 it is sent with that span only when exactly one place matches and no other group's counts match the same place,
 otherwise it is unknown.
 
-A group comparison also carries the effect `estimate` the claim states, under protocol 1.5: the study result's
+A group comparison also carries the effect `estimate` the claim states, under protocol 1.5 and later: the study result's
 recorded estimate, its effect measure and its confidence interval, each kept where the statement writes it, by value,
 so a calculated `1.3100` is tied to the claim's `1.31`. The measure is one of 1.5's seven names, as `Risk ratio` or
 `RR` gives `risk_ratio`, or else `{"other": ...}` in the result's words; words that say it is not reported, unknown or
@@ -483,6 +482,25 @@ ratio of 0.16 is not found in `p = 0.16`, nor a proportion of 95% in `95% CI`.
 A value the claim does not write, or writes in more than one place, keeps no span and is listed, and each span is
 checked against the statement before it is served. `counts.values_without_span` counts the values with no span.
 
+Under protocol 1.6 a study result's confidence interval in the assertion's uncertainty carries its `level` as a number
+with its span when the claim writes it once before `% CI` or `% confidence interval`, as in `98.6% CI`; a level the claim
+does not write stays a plain decimal, and a recorded level not above 0 and at most 100 is sent as `unknown` and listed
+as `level_out_of_range`. The outcome carries each `scale` the claim names: a range written before words ending in scale
+or score, as in "0–10 visual analogue pain scores", or in brackets after them, as in "an objective pain scale (0–10)",
+with its ends' spans and its `name` when words other than articles precede scale or score. A range joined to those
+words by and, of, years, days or the like is no scale. A scale is sent only when a linked study result's outcome, units
+or a passage it cites writes the same range; otherwise it is listed as `scale_not_in_result`, and one whose low is not
+below its high as `scale_reversed`. A claim that calls its sources inconsistent, conflicting or discrepant gets a
+`reported_values` value: each value it places in the abstract, the full results or main text (`body`), a table or a
+figure, each value it says was printed or reported, keeping that word as `{"other": ...}`, and each value it says a
+count rounds to or gives, as a `calculated` entry placed with the value beside it; a value written with % has the unit
+`percent`. A reported value is sent only when a passage the claim's study results cite writes it, and a calculated one
+only when such a passage writes the count and the count, rounded half up to the decimals written, gives it. When any
+value fails, none is sent: each failure is listed as `reported_value_not_in_passage` or `calculated_value_not_given`,
+with `reported_values_not_sent`, and the claim keeps the value it had. The same value at the same place is sent once.
+The replaced value's uncertainty and test are not sent. A rebuilt run's measurement counts each scale end, written
+level and reported value as a stated part, so each is anchored where the claim writes it.
+
 A field the study records as measured but not reported is sent as `unreported`, an unclear one as `unknown`, one not
 measured as `not_applicable` with the note "not measured", and one that does not apply as `not_applicable`. Study
 results that record different values or states for one field send `unknown` with each in the note; a list field is
@@ -495,22 +513,23 @@ send is listed in the claim's `issues`. The Resolvent export is unchanged; the e
 
 ## Envelopes in the edition
 
-A run sealed under Resolvent contribution protocol 1.4 or 1.5 sends its claim envelopes in the bytes of each contribution
+A run sealed under Resolvent contribution protocol 1.4 or later sends its claim envelopes in the bytes of each contribution
 edition. When a run is sealed, Canary builds its envelopes before any decision, writes them to `claim-envelopes.json`
-and seals the bundle again, so its inventory pins that file. Edition 1 is then the export with `schema_version` `1.5`,
-or `1.4`, pinned to Resolvent `2a43775`, when `claim-envelopes.json` was written under 1.4, so an edition 1 sent before
-the move to 1.5 keeps its bytes, with
+and seals the bundle again, so its inventory pins that file. Edition 1 is then the export with `schema_version` `1.6`,
+or the `1.5` or `1.4` that `claim-envelopes.json` was written under, so an edition 1 sent before the move to 1.6 keeps
+its bytes, with
 `edition` `{"number": 1, "replaces_sha256": null}`, every field a 1.0 export sends, and each claim's envelope and the
 study records they name mapped onto the contribution's own IDs. A run sealed before the switch keeps its 1.0 edition 1
 byte for byte; Resolvent admits a 1.4 edition of such a run only after
 [autonomio/resolvent#100](https://github.com/autonomio/resolvent/issues/100).
 
-Each later edition of a 1.4 or 1.5 run is sent under 1.5, pinned to Resolvent `b763776`, so a rebuilt envelope may
-carry an estimate; the editions of one run may move from 1.4 to 1.5. Edition 1 keeps the receiver revision it was sealed under, recorded in `claim-envelopes.json` as `destination_contract_revision`, so its bytes and digest stay the same when Canary moves its pin; a set sealed before the field names `a01f077` for 1.5 and `2a43775` for 1.4. It names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
+Each later edition of a 1.4, 1.5 or 1.6 run is sent under 1.6, pinned to Resolvent `d7b5c1f` (core 1.25.0), so a
+rebuilt envelope may carry an estimate, a written level, scales and reported values; the editions of one run may move
+from 1.4 or 1.5 to 1.6. Edition 1 keeps the receiver revision it was sealed under, recorded in `claim-envelopes.json` as `destination_contract_revision`, so its bytes and digest stay the same when Canary moves its pin; a set sealed before the field names `a01f077` for 1.5, `2a43775` for 1.4 and `d7b5c1f` for 1.6. It names the one it follows in `edition.replaces_sha256` by Resolvent's digest: the
 SHA-256 of that edition's JSON with sorted keys, no whitespace and UTF-8. `method_metadata.contribution_edition`
 keeps naming it by the SHA-256 of its bytes in `previous_sha256`. A correction edition rebuilds the envelopes from
 the corrected edition and the decisions recorded through it, and stores the set with the edition. An explicit rebuild
-of a 1.4 or 1.5 run whose latest edition does not already carry the rebuilt envelopes makes a new edition carrying them, with
+of a 1.4, 1.5 or 1.6 run whose latest edition does not already carry the rebuilt envelopes makes a new edition carrying them, with
 the reason `envelopes not sent with this edition` when that edition was sent without them. Envelopes that cannot be
 mapped onto the contribution make no edition, and the rebuild returns 409 `envelopes_not_mapped`.
 
@@ -546,11 +565,11 @@ sends the studies the sent envelopes name; any other entry of the set is listed 
 problem with the contribution itself that leaves no claim out, such as a source whose paper cannot be read, in
 `contribution_issues`. Only when no envelope can be mapped is the edition sent without any.
 Sealing a finished run and attaching its envelopes happen under one hold of the bundle lock, and a run whose edition 1
-a decision stored first keeps that edition, with the reason in the service log. The contribution editions list gives each edition's `protocol`, and under 1.4 or 1.5 its `edition` record and
-`envelopes` status. An import whose 1.4 or 1.5 editions do not each name their own number and the canonical-JSON digest of
-the edition before them, an edition that cannot be read, or one sent under an older protocol after a 1.4 or 1.5 edition is
+a decision stored first keeps that edition, with the reason in the service log. The contribution editions list gives each edition's `protocol`, and under 1.4 or later its `edition` record and
+`envelopes` status. An import whose 1.4, 1.5 or 1.6 editions do not each name their own number and the canonical-JSON digest of
+the edition before them, an edition that cannot be read, or one sent under an older protocol after a 1.4, 1.5 or 1.6 edition is
 refused. A rebuild makes an edition when anything it sends would change: the claims
-with their envelopes, the studies, the limitations or the envelope status other than when, by which code and under which of 1.4 and 1.5 it
+with their envelopes, the studies, the limitations or the envelope status other than when, by which code and under which of 1.4, 1.5 and 1.6 it
 was built. When the builder fails in any way, a correction still makes its
 edition; its envelopes travel in the bytes and are not stored as a set.
 
