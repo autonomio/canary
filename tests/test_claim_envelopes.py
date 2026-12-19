@@ -1736,6 +1736,11 @@ def test_reported_values_never_replace_a_value_people_recorded():
     value = rows[0]['envelope']['assertion']['value']
     assert value['state'] == 'unknown' and 'quantitative' in value['note'] and 'qualitative' in value['note']
     assert not [i for i in rows[0]['issues'] if 'reported_value' in i['kind']]
+    entries = [{'id': 'e1', 'decision': envelope_decision({'assertion': dict(ASSERTION, value_type='qualitative')})}]
+    rows, _ = built(graph, decided=envelopes.decided_envelopes(entries), passage_text=passages)
+    assert rows[0]['recorded_by']['assertion'] == 'person'
+    assert rows[0]['envelope']['assertion']['value'].get('type') == 'qualitative'
+    assert not [i for i in rows[0]['issues'] if 'reported_value' in i['kind']]
 
 
 def test_reported_values_never_replace_a_pooled_value():

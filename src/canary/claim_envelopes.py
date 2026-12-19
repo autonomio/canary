@@ -1194,8 +1194,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
         basis = mine[0] if len(mine) == 1 else None if pooled_by else imported_result(synthesis, results)
-        recorded_value = isinstance(claimed.get('value_type'), dict)
-        if recorded_value:
+        recorded_value = row['recorded_by']['assertion'] in ('person', 'people disagree')
+        if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
         elif synthesis is not None and (pooled_by or basis is None and not mine):
             stale = [i for i in _rows(graph.get('binding_issues')) if i.get('kind') == 'synthesis_uses_corrected_value'
