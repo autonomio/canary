@@ -423,8 +423,8 @@ def outcome_numbers(result: Record) -> set[str]:
     return numbers
 
 
-AGES_WRITTEN = re.compile(rf'\bage[sd]?\s+(?:(?:from|between)\s+)?({envelope_text.NUMBER})\s*(?:[{envelope_text.DASH}]|to|and)\s*'
-                          rf'({envelope_text.NUMBER})', re.IGNORECASE)
+AGES_WRITTEN = re.compile(rf'\bage[sd]?\s+(?:(?:from|between)\s+)?({envelope_text.NUMBER})\s*'
+                          rf'(?:[{envelope_text.DASH}]|to|and)\s*({envelope_text.NUMBER})', re.IGNORECASE)
 
 
 def context_places(statement: str) -> set[tuple[int, int]]:

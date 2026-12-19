@@ -443,7 +443,8 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
 
 
 def _agreeing(rows: list[Record]) -> dict[str, list[str]]:
-    return {group: sorted(r['id'] for r in rows if not r['disagree'] and (r['anchor'] is not None) == (group == 'anchored'))
+    return {group: sorted(r['id'] for r in rows
+                          if not r['disagree'] and (r['anchor'] is not None) == (group == 'anchored'))
             for group in ('anchored', 'unanchored')}
 
 
@@ -489,8 +490,8 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
     take only anchored rows, so the envelopes and the Values check answer for the same numbers, and the margin is 1%
     of the anchored numbers. Coverage, the anchored numbers beside those Values covers, is reported and is no check.
     A pass retires the Values check for the anchored numbers only; it keeps running on the rest. The agreeing rows
-    count by the share drawn of their own group, the anchored or the unanchored. A row scored invented counts against the envelopes under `invented` only when an
-    envelope anchors it; one no envelope carries is listed under `unanchored_invented`, as the Values check's concern,
+    count by the share drawn of their own group, the anchored or the unanchored. A row scored invented counts against
+    the envelopes under `invented` only when an envelope anchors it; one no envelope carries is listed under `unanchored_invented`, as the Values check's concern,
     and the Values check's errors on unanchored numbers are reported under `values_check` and judge nothing."""
     weights = {group: Fraction(len(ids), sum(1 for i in ids if i in drawn)) if ids else Fraction(0)
                for group, ids in _agreeing(rows).items()}
@@ -529,7 +530,8 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
     return {'outcome': outcome, 'checks': checks, 'numbers': total, 'anchored': anchored, 'anchored_by_origin': origins,
             'values_covered': covered,
             'envelope_errors': _rate(envelope_errors, anchored), 'values_errors': _rate(values_errors, anchored),
-            'margin': str(MARGIN * anchored), 'agreeing_weights': {group: str(w) for group, w in weights.items()}, 'unscored': unscored,
+            'margin': str(MARGIN * anchored), 'agreeing_weights': {group: str(w) for group, w in weights.items()},
+            'unscored': unscored,
             'values_check': {'retired_for': anchored if outcome == 'pass' else 0,
                              'kept_for': total - anchored if outcome == 'pass' else total,
                              'errors_on_unanchored': _rate(values_errors_elsewhere, total - anchored)},
