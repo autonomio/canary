@@ -9,7 +9,7 @@ from canary import bundle_connectors, claim_envelopes, contribution_editions, re
 pytest_plugins = ['test_review_decisions_api']
 
 
-def test_a_run_sealed_after_the_switch_sends_edition_1_under_1_5_with_its_envelopes(tmp_path):
+def test_a_run_sealed_after_the_switch_sends_edition_1_under_1_6_with_its_envelopes(tmp_path):
     workspace = tmp_path / 'run'
     workspace.mkdir()
     finish(workspace)
@@ -17,7 +17,8 @@ def test_a_run_sealed_after_the_switch_sends_edition_1_under_1_5_with_its_envelo
     sealed_envelopes.attach(workspace)
     sent = bundle_connectors.resolvent(workspace)
     assert before['schema_version'] == '1.0' and 'edition' not in before
-    assert sent['schema_version'] == '1.5'
+    assert sent['schema_version'] == '1.6'
+    assert sent['method_metadata']['destination_contract_revision'] == sealed_envelopes.RESOLVENT_REVISION
     assert sent['edition'] == {'number': 1, 'replaces_sha256': None}
     status = sent['method_metadata']['claim_envelopes']
     assert status['built'] is True and status['with_envelope'] >= 1
@@ -32,7 +33,7 @@ def test_a_run_sealed_after_the_switch_sends_edition_1_under_1_5_with_its_envelo
     assert sealed_envelopes.NAME in inventory
 
 
-def test_a_builder_failure_still_seals_edition_1_under_1_5_and_lists_the_reason(tmp_path, monkeypatch):
+def test_a_builder_failure_still_seals_edition_1_under_1_6_and_lists_the_reason(tmp_path, monkeypatch):
     workspace = tmp_path / 'run'
     workspace.mkdir()
     finish(workspace)
@@ -42,7 +43,7 @@ def test_a_builder_failure_still_seals_edition_1_under_1_5_and_lists_the_reason(
     monkeypatch.setattr(claim_envelopes, 'read', broken)
     sealed_envelopes.attach(workspace)
     sent = bundle_connectors.resolvent(workspace)
-    assert sent['schema_version'] == '1.5' and sent['edition'] == {'number': 1, 'replaces_sha256': None}
+    assert sent['schema_version'] == '1.6' and sent['edition'] == {'number': 1, 'replaces_sha256': None}
     assert not any('envelope' in claim for claim in sent['claims'])
     status = sent['method_metadata']['claim_envelopes']
     assert status['built'] is False and 'RuntimeError: builder broke' in status['reason']
@@ -96,7 +97,7 @@ def test_a_correction_edition_replaces_its_predecessor_by_digest_and_carries_reb
     first, second = stored(workspace)
     sent = document(second['body'])
     assert first['body'] == contribution_editions.sealed_bytes(workspace)
-    assert sent['schema_version'] == '1.5'
+    assert sent['schema_version'] == '1.6'
     assert sent['edition'] == {'number': 2, 'replaces_sha256': sealed_envelopes.digest(json.loads(first['body']))}
     status = sent['method_metadata']['claim_envelopes']
     assert status['built'] is True and status['built_at'] == 'correction'
@@ -108,24 +109,28 @@ def test_a_correction_edition_replaces_its_predecessor_by_digest_and_carries_reb
     assert kept['edition'] == {'number': 2, 'sha256': second['sha256']}
 
 
-def test_a_run_sealed_under_1_4_keeps_edition_1_and_its_corrections_follow_under_1_5(tmp_path, monkeypatch):
+@pytest.mark.parametrize('protocol', ['1.4', '1.5'])
+def test_a_run_sealed_under_an_older_protocol_keeps_edition_1_and_its_corrections_follow_under_1_6(tmp_path, monkeypatch,
+                                                                                              protocol):
     from test_contribution_editions import correction, document, record, revised
 
     from canary import contribution_editions, review_history
     with monkeypatch.context() as patched:
-        patched.setattr(sealed_envelopes, 'PROTOCOL', '1.4')
+        patched.setattr(sealed_envelopes, 'PROTOCOL', protocol)
         workspace = sealed_run(tmp_path / 'run')
     sealed = contribution_editions.sealed_bytes(workspace)
     first = json.loads(sealed)
-    assert first['schema_version'] == '1.4' and first['method_metadata']['claim_envelopes']['protocol'] == '1.4'
-    assert first['method_metadata']['destination_contract_revision'] == sealed_envelopes.REVISIONS['1.4']
+    assert first['schema_version'] == protocol and first['method_metadata']['claim_envelopes']['protocol'] == protocol
+    assert first['method_metadata']['destination_contract_revision'] == sealed_envelopes.REVISIONS[protocol]
     assert all('envelope' in claim for claim in first['claims'])
     replaced = record(workspace, correction('Corrected value', revised()))
     last = review_history.edition(workspace)['last_entry']
     review_history.append(workspace, correction('Corrected again', revised('Revised twice.'), status='modified'),
                           request_id='r2', expected_last_entry=last, replaces=replaced)
     rows = stored(workspace)
-    assert [document(row['body'])['schema_version'] for row in rows] == ['1.4', '1.5', '1.5']
+    assert [document(row['body'])['schema_version'] for row in rows] == [protocol, '1.6', '1.6']
+    assert [document(row['body'])['method_metadata']['destination_contract_revision'] for row in rows] == \
+        [sealed_envelopes.REVISIONS[protocol], sealed_envelopes.RESOLVENT_REVISION, sealed_envelopes.RESOLVENT_REVISION]
     assert rows[0]['body'] == sealed and contribution_editions.unlinked(rows) == []
     assert document(rows[1]['body'])['edition']['replaces_sha256'] == sealed_envelopes.digest(first)
 
@@ -135,9 +140,9 @@ def test_edition_1_keeps_the_receiver_revision_it_was_sealed_under_when_canary_m
 
     from canary import contribution_editions, review_history
     from canary import research_bundle as bundle_store
-    old = sealed_envelopes.SEALED_REVISIONS['1.5']
+    old = sealed_envelopes.SEALED_REVISIONS['1.6']
     with monkeypatch.context() as patched:
-        patched.setattr(sealed_envelopes, 'REVISIONS', dict(sealed_envelopes.REVISIONS, **{'1.5': old}))
+        patched.setattr(sealed_envelopes, 'REVISIONS', dict(sealed_envelopes.REVISIONS, **{'1.6': old}))
         before = sealed_run(tmp_path / 'before')
     path = before / sealed_envelopes.NAME
     found = json.loads(path.read_text())
@@ -151,7 +156,7 @@ def test_edition_1_keeps_the_receiver_revision_it_was_sealed_under_when_canary_m
     first = {run: contribution_editions.sealed_bytes(run) for run in (before, recorded)}
     assert json.loads(first[before])['method_metadata']['destination_contract_revision'] == old
     later = 'f' * 40
-    monkeypatch.setattr(sealed_envelopes, 'REVISIONS', dict(sealed_envelopes.REVISIONS, **{'1.5': later}))
+    monkeypatch.setattr(sealed_envelopes, 'REVISIONS', dict(sealed_envelopes.REVISIONS, **{'1.6': later}))
     for run, pin in ((before, old), (recorded, sealed_envelopes.RESOLVENT_REVISION)):
         assert contribution_editions.sealed_bytes(run) == first[run]
         replaced = record(run, correction('Corrected value', revised()))
@@ -215,7 +220,7 @@ def test_a_failed_rebuild_keeps_the_envelopes_of_claims_the_correction_did_not_t
     assert [c['claim_id'] for c in dropped['method_metadata']['claim_envelopes']['not_sent']] == ['c1']
 
 
-def test_an_unchanged_rebuild_of_a_sealed_1_5_edition_makes_no_new_edition(tmp_path, review_client):
+def test_an_unchanged_rebuild_of_a_sealed_1_6_edition_makes_no_new_edition(tmp_path, review_client):
     import jsonschema
 
     from canary import api_contract, mcp_server, runs
@@ -405,7 +410,7 @@ def test_a_failed_rebuild_keeps_only_the_studies_the_kept_envelopes_name():
 
 
 @pytest.mark.resolvent_refuses
-def test_a_later_edition_of_a_1_4_run_is_sent_under_1_5_and_its_protocol_alone_is_no_change():
+def test_a_later_edition_of_a_1_4_run_is_sent_under_1_6_and_its_protocol_alone_is_no_change():
     from canary import contribution_editions
     previous = {'schema_version': '1.4', 'result': {'limitations': []},
                 'method_metadata': {'destination_contract_revision': '2a43775b0f15a422c87ed86a6f32cdc79d2ed845'},
@@ -414,7 +419,7 @@ def test_a_later_edition_of_a_1_4_run_is_sent_under_1_5_and_its_protocol_alone_i
     failure = {'protocol': '1.4', 'failure': {'error': 'RuntimeError: builder broke'}}
     sent = sealed_envelopes.embed(previous, failure, contribution_editions.builder(), 'rebuild', kept=previous,
                                   touched=set())
-    assert sent['schema_version'] == '1.5' and sealed_envelopes.protocol(sent) and sealed_envelopes.protocol(previous)
+    assert sent['schema_version'] == '1.6' and sealed_envelopes.protocol(sent) and sealed_envelopes.protocol(previous)
     assert sent['method_metadata']['destination_contract_revision'] == sealed_envelopes.RESOLVENT_REVISION
     assert sent['claims'][0]['envelope'] == previous['claims'][0]['envelope']
     older = json.loads(json.dumps(sent))
@@ -588,12 +593,12 @@ def contribution_editions_sealed(workspace):
     return contribution_editions.sealed_bytes(workspace)
 
 
-def test_the_editions_list_gives_each_1_5_editions_record_and_envelopes(tmp_path):
+def test_the_editions_list_gives_each_1_6_editions_record_and_envelopes(tmp_path):
     from canary import contribution_editions, review_history
     workspace = sealed_run(tmp_path / 'run')
     correct(workspace)
     one, two = (contribution_editions.summary(row) for row in review_history.contribution_rows(workspace))
-    assert one['protocol'] == two['protocol'] == '1.5'
+    assert one['protocol'] == two['protocol'] == '1.6'
     assert one['edition'] == {'number': 1, 'replaces_sha256': None}
     assert two['edition']['replaces_sha256'] == sealed_envelopes.digest(
         json.loads(review_history.contribution_rows(workspace)[0]['body']))
@@ -822,10 +827,10 @@ def test_an_edition_that_returns_to_an_older_protocol_after_1_4_is_refused(tmp_p
     older = dict(json.loads(rows[1]['body']), schema_version='1.0')
     older.pop('edition', None)
     problems = contribution_editions.unlinked([rows[0], dict(rows[1], body=json.dumps(older).encode())])
-    assert problems == ['Contribution edition 2 follows a protocol 1.4 or 1.5 edition under an older protocol']
+    assert problems == ['Contribution edition 2 follows a protocol 1.4 or later edition under an older protocol']
 
 
-def test_the_receiver_proof_pins_each_export_to_its_protocol_and_checks_a_1_5_archive(tmp_path):
+def test_the_receiver_proof_pins_each_export_to_its_protocol_and_checks_a_1_6_archive(tmp_path):
     import io
 
     from scripts.verify_resolvent_receiver import receiver_pin, verify_archive
@@ -835,14 +840,14 @@ def test_the_receiver_proof_pins_each_export_to_its_protocol_and_checks_a_1_5_ar
     assert receiver_pin(bundle_connectors.export(older, 'resolvent')) == bundle_connectors.RESOLVENT_REVISION
     workspace = sealed_run(tmp_path / 'run')
     handoff = bundle_connectors.export(workspace, 'resolvent')
-    assert handoff['schema_version'] == '1.5' and receiver_pin(handoff) == sealed_envelopes.RESOLVENT_REVISION
+    assert handoff['schema_version'] == '1.6' and receiver_pin(handoff) == sealed_envelopes.RESOLVENT_REVISION
     assert handoff['method_metadata']['destination_contract_revision'] == sealed_envelopes.RESOLVENT_REVISION
     archive = io.BytesIO()
     research_bundle.archive(workspace, archive)
     assert verify_archive(research_bundle.read(workspace), archive.getvalue(), handoff) >= 1
 
 
-def test_the_receiver_proof_refuses_an_earlier_receiver_for_a_1_5_export_before_writing(tmp_path, monkeypatch):
+def test_the_receiver_proof_refuses_an_earlier_receiver_for_a_1_6_export_before_writing(tmp_path, monkeypatch):
     import pytest
 
     from scripts import verify_resolvent_receiver as verifier

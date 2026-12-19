@@ -64,11 +64,11 @@ def test_the_checker_refuses_a_span_resolvent_does_not_read_as_its_value(tmp_pat
     sent = stated_run(tmp_path / 'run', monkeypatch, FORMS[1][0], '0.046')
     number = sent['claims'][0]['envelope']['assertion']['value']['number']
     start = sent['claims'][0]['statement'].index('.046')
-    number['span'] = {'start': start, 'end': start + 4, 'text': '.046'}
+    number.update(decimal='0.46', span={'start': start, 'end': start + 4, 'text': '.046'})
     path = tmp_path / 'edition.json'
     path.write_text(json.dumps(sent))
     [error] = checker.check([path], Path(CHECKOUT)).values()
-    assert "span '.046' does not write 0.046" in error
+    assert "span '.046' does not write 0.46" in error
 
 
 @needs_checkout

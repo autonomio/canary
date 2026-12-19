@@ -35,9 +35,9 @@ def sealed_bytes(workspace: Path) -> bytes:
 
 
 def unlinked(editions: list[Record]) -> list[str]:
-    """Why the protocol 1.4 and 1.5 editions among `editions`, all of a run's editions oldest first, do not follow one
+    """Why the protocol 1.4 and later editions among `editions`, all of a run's editions oldest first, do not follow one
     another: each must give its own number and the canonical-JSON digest of the edition before it, and edition 1 none,
-    and no edition may return to an older protocol after one sent under 1.4 or 1.5."""
+    and no edition may return to an older protocol after one sent under 1.4 or later."""
     problems = []
     newer = False
     for index, row in enumerate(editions):
@@ -50,7 +50,7 @@ def unlinked(editions: list[Record]) -> list[str]:
             continue
         if not sealed_envelopes.protocol(document):
             if newer:
-                problems.append(f"Contribution edition {row['number']} follows a protocol 1.4 or 1.5 edition under an older "
+                problems.append(f"Contribution edition {row['number']} follows a protocol 1.4 or later edition under an older "
                                 'protocol')
             continue
         newer = True
@@ -345,7 +345,7 @@ def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, la
           envelopes: Callable[[Record], Record] | None = None, made_by: Record | None = None,
           every_claim: bool = False) -> tuple[bytes, list[Record]]:
     """Edition `number`: edition number−1 with each correction in `entries` applied, checked as the sealed export is.
-    An edition made for another reason than a correction names it in `provenance`. A protocol 1.4 or 1.5 edition names the
+    An edition made for another reason than a correction names it in `provenance`. A protocol 1.4 or later edition names the
     edition it replaces by Resolvent's digest and carries the envelopes `envelopes` builds from the corrected edition
     without them. When the builder fails, `every_claim` says a decision since the previous edition can change any
     claim's envelope, so none keeps its previous one."""
@@ -433,7 +433,7 @@ def build(previous: bytes, sealed: bytes, entries: list[Record], number: int, la
 
 def _envelopes(document: Record, prior: Record, envelopes: Callable[[Record], Record], made_by: Record,
                touched: set[str], number: int, last_entry: str, built_at: str, entry_ids: list[str]) -> Record:
-    """A 1.4 or 1.5 edition, sent under 1.5, carrying the envelopes built from it. When the builder fails, the claims `touched` by this
+    """A 1.4 or later edition, sent under 1.6, carrying the envelopes built from it. When the builder fails, the claims `touched` by this
     edition's corrections, directly or through a record their envelope reads, go without one and every other claim
     keeps its previous envelope. A builder other than the
     one that built the previous edition's envelopes is named in the provenance, with both fingerprints, so its
@@ -518,7 +518,7 @@ def sealed_set(workspace: Path, sealed: bytes) -> Record | None:
 def _next(workspace: Path, db: sqlite3.Connection, chosen: list[Record], head: str,
           provenance: Record | None = None, *, entries: list[Record] | None = None, store: Path | None = None,
           found: Record | None = None) -> Record:
-    """Store the next edition. A correction edition of a protocol 1.4 or 1.5 run rebuilds its envelopes from the decisions in
+    """Store the next edition. A correction edition of a protocol 1.4 or later run rebuilds its envelopes from the decisions in
     `entries` and stores them with it; an edition carried for a rebuild carries the envelopes `found`."""
     check_installed()
     editions = first(workspace, db)
@@ -561,7 +561,7 @@ class EnvelopesNotMapped(ValueError):
 
 
 def sent_envelopes(body: bytes, found: Record, made_by: Record) -> Record | None:
-    """For an edition sent under protocol 1.4 or 1.5, what it says about its envelopes and whether it already carries the
+    """For an edition sent under protocol 1.4 or later, what it says about its envelopes and whether it already carries the
     envelopes `found`; None for an edition sent under an older protocol. Envelopes that cannot be mapped onto the
     contribution are refused."""
     document = _expanded(body)
@@ -577,15 +577,15 @@ def sent_envelopes(body: bytes, found: Record, made_by: Record) -> Record | None
 
 
 def _sent_part(document: Record) -> list:
-    """What a 1.4 or 1.5 edition sends about its envelopes, leaving out when, by which code and under which of the two
-    protocols they were built."""
+    """What a 1.4 or later edition sends about its envelopes, leaving out when, by which code and under which
+    protocol they were built."""
     status = {key: value for key, value in document['method_metadata']['claim_envelopes'].items()
               if key not in ('built_at', 'builder', 'protocol')}
     return [document['claims'], document.get('studies'), document['result'].get('limitations'), status]
 
 
 def carry(workspace: Path, db: sqlite3.Connection, head: str, provenance: Record, found: Record | None = None) -> Record:
-    """A new edition that sends what the latest one sends, made for the reason `provenance` names; a protocol 1.4 or 1.5
+    """A new edition that sends what the latest one sends, made for the reason `provenance` names; a protocol 1.4 or later
     edition carries the envelopes `found` in its bytes."""
     return _next(workspace, db, [], head, provenance, found=found)
 
@@ -681,7 +681,7 @@ def body(workspace: Path, number: int, *, store: Path | None = None) -> bytes:
 
 
 def summary(edition: Record) -> Record:
-    """An edition without its bytes. Under protocol 1.4 or 1.5 it also gives the edition record Resolvent checks, with the
+    """An edition without its bytes. Under protocol 1.4 or later it also gives the edition record Resolvent checks, with the
     canonical-JSON digest of the edition it replaces, and what it sends of the claim envelopes."""
     from . import bundle_connectors
     found = {k: edition[k] for k in ('number', 'last_entry', 'sha256')}

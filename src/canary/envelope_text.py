@@ -71,7 +71,7 @@ DECIMAL_LENGTH = 40
 
 
 def decimal(text: str) -> str | None:
-    """A number as written, as 1.5 decimal text, or None when it has no such form or is longer than 1.5 allows, sign
+    """A number as written, as 1.6 decimal text, or None when it has no such form or is longer than 1.6 allows, sign
     included. A comma is read only as a thousands separator, so a decimal comma such as 1,5 has no such form."""
     if ',' in text and not re.fullmatch(r'\d{1,3}(?:,\d{3})+(?:\.\d+)?', text):
         return None
@@ -104,7 +104,7 @@ def power_value(text: str) -> Fraction | None:
 
 
 def exact_decimal(value: Fraction) -> str | None:
-    """A non-negative exact value as 1.5 decimal text, or None when it has no finite decimal form."""
+    """A non-negative exact value as 1.6 decimal text, or None when it has no finite decimal form."""
     denominator = value.denominator
     for prime in (2, 5):
         while denominator % prime == 0:
@@ -409,8 +409,8 @@ def _disagreements(statement: str, result: Record, row: Record, recorded: dict[s
 
 
 def _unreadable(result: Record, row: Record, read: dict[str, str | None], issues: list[Record], *, signed: bool) -> None:
-    """List each recorded group number that holds text but no plain decimal 1.5 can send: words, a sign where none
-    belongs, or more digits than 1.5 allows; and a binary group's percentage above a hundred, which is not sent."""
+    """List each recorded group number that holds text but no plain decimal 1.6 can send: words, a sign where none
+    belongs, or more digits than 1.6 allows; and a binary group's percentage above a hundred, which is not sent."""
     where = {'study_result_id': result.get('id'), 'group_id': row.get('group_id')}
     for name, found in read.items():
         text = _text(row.get(name))
@@ -569,7 +569,7 @@ FLATTENED_POWER = re.compile(r'\s*[×x·*]\s*10(?![0-9]*\s*[\^⁰¹²³⁴⁵⁶
 
 
 def measure(recorded: Any) -> str | Record | None:
-    """The effect measure a result records, as a 1.5 measure name, or by its own words when it is none of the seven;
+    """The effect measure a result records, as a 1.6 measure name, or by its own words when it is none of the seven;
     None when the result records none."""
     words = _text(recorded)
     if words is None or not words.strip():
@@ -892,7 +892,7 @@ STATE_WORDS = {'measured_not_reported': ('unreported', 'Measured but not reporte
 
 
 def _state(field: Any) -> Record | None:
-    """A recorded field state as a 1.5 unstated value, or None when the field holds no state."""
+    """A recorded field state as a 1.6 unstated value, or None when the field holds no state."""
     if isinstance(field, dict) and isinstance(field.get('state'), str) and field['state'] in STATE_WORDS:
         return _unstated(*STATE_WORDS[field['state']])
     return None
@@ -969,8 +969,8 @@ def result_texts(results: list[Record], studies: dict[str, Record]) -> list[tupl
 
 
 def _recorded_amount(field: Any) -> str | None:
-    """A recorded dose, duration, age or sample size as 1.5 decimal text: a plain decimal, or one written with a power
-    of ten, such as 5 × 10^9 colony-forming units, when its exact value has a decimal form 1.5 allows."""
+    """A recorded dose, duration, age or sample size as 1.6 decimal text: a plain decimal, or one written with a power
+    of ten, such as 5 × 10^9 colony-forming units, when its exact value has a decimal form 1.6 allows."""
     found = _recorded(field)
     if found is not None:
         return found
@@ -981,7 +981,7 @@ def _recorded_amount(field: Any) -> str | None:
 
 
 def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Record]:
-    """The doses, durations, ages and sample sizes the study results record, as 1.5 quantities, each once. A row whose
+    """The doses, durations, ages and sample sizes the study results record, as 1.6 quantities, each once. A row whose
     numbers are not plain decimals, whose sample size is not a whole number, or that is no quantity row the protocol
     records, is listed and left out."""
     seen, found = set(), []
@@ -1257,7 +1257,7 @@ def stated_roles(value: Any) -> dict[tuple[int, int], str]:
 def claimed_quantities(statement: str, recorded: list[Any], observed: list[Record],
                        issues: list[Record], totals: list[Record] = (), groups: list[Record] = (),
                        roles: dict[tuple[int, int], str] | None = None) -> list[Record]:
-    """The doses, durations, ages and sample sizes the claim records it asserts, as 1.5 quantities, each tied to its
+    """The doses, durations, ages and sample sizes the claim records it asserts, as 1.6 quantities, each tied to its
     words in the statement. One whose numbers are no plain decimals, whose range runs high to low, whose unit is
     missing or whose words the statement does not write is listed and left out. One that reaches beyond what the
     linked results observed, such as a wider age range or a longer duration, is listed as strengthened scope; one no
@@ -1401,7 +1401,7 @@ def _counted_from(start: Any, other: Any) -> Any:
 
 
 def asserted_time_point(statement: str, recorded: Any) -> Record | None:
-    """The claim's recorded time point as a 1.5 typed time point, its value tied to where the claim's words for it write
+    """The claim's recorded time point as a 1.6 typed time point, its value tied to where the claim's words for it write
     it, or None when it is not recorded in a shape the protocol holds or the words do not write its value once."""
     if not isinstance(recorded, dict) or not isinstance(recorded.get('value'), str):
         return None

@@ -166,7 +166,7 @@ time.sleep(60)
                 'resolvent.json', '.resolvent.sha256', 'review-decisions.sqlite3',
                 'evaluation-inputs.json', '.evaluation-inputs.sha256', 'claim-envelopes.json'}
             from canary import compact_bundle, sealed_envelopes
-            assert compact_bundle.read(workspace)['schema_version'] == sealed_envelopes.PROTOCOL == '1.5'
+            assert compact_bundle.read(workspace)['schema_version'] == sealed_envelopes.PROTOCOL == '1.6'
             assert sealed_envelopes.sealed(workspace)['edition'] == {'number': 1}
     finally:
         if key: processes.stop_tree(runs.get(key,server.RequestHandlerClass.supervisor.registry)['worker'])
