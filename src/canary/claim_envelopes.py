@@ -1194,7 +1194,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
         basis = mine[0] if len(mine) == 1 else None if pooled_by else imported_result(synthesis, results)
-        if isinstance(claimed.get('value_type'), dict):
+        recorded_value = isinstance(claimed.get('value_type'), dict)
+        if recorded_value:
             assertion['value'] = claimed['value_type']
         elif synthesis is not None and (pooled_by or basis is None and not mine):
             stale = [i for i in _rows(graph.get('binding_issues')) if i.get('kind') == 'synthesis_uses_corrected_value'
@@ -1274,8 +1275,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues,
                                                                                observed_read, times)
             read.extend(f'/scope/asserted/quantities/{i}' for i in stated_read)
-        reported = envelope_text.reported_values(text, [s for r in own for s in envelope_text.cited_texts(r, passage_text or {})],
-                                                 issues)
+        reported = None if recorded_value or pooled_by else envelope_text.reported_values(
+            text, [s for r in own for s in envelope_text.cited_texts(r, passage_text or {})], issues)
         if reported is not None:
             assertion['value'] = reported
             assertion.pop('uncertainty', None)

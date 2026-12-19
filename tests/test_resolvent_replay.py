@@ -254,8 +254,7 @@ def test_the_issues_quoted_claims_anchor_their_scales_levels_and_reported_values
         spans = [n['span']['text'] for n in _spanned(row['envelope'])]
         for number in numbers:
             assert number in spans, (name, number)
-        assert row['anchors']['values'] == row['anchors']['anchored'] or [
-            i for i in row['issues'] if i['kind'] in ('value_not_stated', 'span_check_failed')], name
+        assert row['anchors']['values'] == row['anchors']['anchored'], name
 
 
 def _spanned(found):

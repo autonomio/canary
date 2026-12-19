@@ -1542,5 +1542,11 @@ def test_reported_values_are_read_only_from_a_claim_that_says_its_sources_disagr
         envelope_text._unstated('unknown', envelope_text.REPORTED_VALUES_NOT_SENT),
         [{'kind': 'calculated_value_not_given', 'value': '2.5', 'count': '1/0'},
          {'kind': 'reported_values_not_sent', 'values': ['2.0', '2.5']}])
+    assert read('Table 2.1 printed the rate, 12.5%, inconsistent with its 1/8 count in Table 2.1, which rounds to 13%.',
+                ['12.5% (1/8)']) == (
+        [('12.5', {'other': 'printed'}, 'percent', 'reported'), ('13', {'other': 'printed'}, 'percent', 'calculated')], [])
+    assert read('No conflicts of interest; rates were 40% in the abstract and 48% in the main text.', ['40% 48%']) == (
+        None, [])
+    assert read('The printed rate. It was, 12.5%, inconsistent.', ['12.5%']) == (None, [])
     assert read('The printed rate, 12.5%, is inconsistent with its 1/8 count, which rounds to 13%.', ['12.5% (1/8)']) == (
         [('12.5', {'other': 'printed'}, 'percent', 'reported'), ('13', {'other': 'printed'}, 'percent', 'calculated')], [])

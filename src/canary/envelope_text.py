@@ -739,15 +739,16 @@ def scales(statement: str, sources: list[str], issues: list[Record]) -> list[Rec
     return sorted(found, key=lambda s: s['low']['span']['start'])
 
 
-DISCREPANCY = re.compile(r'\b(?:inconsistent|conflict\w*|discrepan\w*|contradict\w*|disagree\w*|do(?:es)? not match)\b',
+DISCREPANCY = re.compile(r'\b(?:inconsistent|conflict(?:s|ed|ing)?\b(?!\s+of\s+interest)|discrepan\w*|contradict\w*|disagree\w*|do(?:es)? not match)\b',
                          re.IGNORECASE)
 REPORTED_NUMBER = r'(?P<value>[0-9]+(?:\.[0-9]+)?)(?P<percent>\s*%)?'
 PLACES = {'abstract': 'abstract', 'full results': 'body', 'results': 'body', 'full text': 'body', 'main text': 'body',
           'body': 'body', 'text': 'body', 'table': 'table', 'figure': 'figure'}
 PLACED = re.compile(rf'(?<![0-9.,/]){REPORTED_NUMBER}\s+in\s+(?:(?:the|its)\s+)?(?P<place>{"|".join(sorted(PLACES, key=len, reverse=True))})'
                     r'(?:\s+[0-9]+)?\b', re.IGNORECASE)
-PRINTED = re.compile(rf'\b(?P<verb>printed|reported|stated)\b[^.;:]*?,\s*{REPORTED_NUMBER},', re.IGNORECASE)
-CALCULATED = re.compile(r'(?<![0-9.,])(?P<events>[0-9]+)\s*/\s*(?P<total>[0-9]+)\b[^.;:]*?\b(?:rounds to|gives|giving|'
+WITHIN_SENTENCE = r'(?:[^.;:]|\.(?=[0-9]))*?'
+PRINTED = re.compile(rf'\b(?P<verb>printed|reported|stated)\b{WITHIN_SENTENCE},\s*{REPORTED_NUMBER},', re.IGNORECASE)
+CALCULATED = re.compile(rf'(?<![0-9.,])(?P<events>[0-9]+)\s*/\s*(?P<total>[0-9]+)\b{WITHIN_SENTENCE}\b(?:rounds to|gives|giving|'
                         rf'corresponds to|works out to|equals)\s+{REPORTED_NUMBER}', re.IGNORECASE)
 REPORTED_VALUES_NOT_SENT = ('The claim reports one quantity in more than one way, and its values could not all be checked '
                             'against a passage its study results cite, or it gives more than four.')

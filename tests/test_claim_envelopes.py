@@ -1721,3 +1721,31 @@ assert.match(one,/conflicting transfusion rates with the synbiotic: <mark>40<\/m
 assert.match(two,/The claim says the count 75\/314 gives 23\.9, which no passage its study results cite supports/);
 assert.match(two,/The claim reports one quantity as 24\.0 and 23\.9, and its values could not all be checked or number more than four, so the value is sent as unknown/);
 ''')
+
+
+def test_reported_values_never_replace_a_value_people_recorded():
+    recorded = result()
+    recorded['fields']['outcome'] = bound('Outcome', 'W1-p9')
+    graph = {'claims': [claim(text=CONFLICTING)], 'study_results': [recorded]}
+    passages = {'W1-p9': 'Abstract 48%; results 40%.'}
+    rows, _ = built(graph, passage_text=passages)
+    assert rows[0]['envelope']['assertion']['value']['type'] == 'reported_values'
+    entries = [{'id': 'e1', 'decision': envelope_decision({'assertion': dict(ASSERTION, value_type='quantitative')})},
+               {'id': 'e2', 'decision': envelope_decision({'assertion': dict(ASSERTION, value_type='qualitative')})}]
+    rows, _ = built(graph, decided=envelopes.decided_envelopes(entries), passage_text=passages)
+    value = rows[0]['envelope']['assertion']['value']
+    assert value['state'] == 'unknown' and 'quantitative' in value['note'] and 'qualitative' in value['note']
+    assert not [i for i in rows[0]['issues'] if 'reported_value' in i['kind']]
+
+
+def test_reported_values_never_replace_a_pooled_value():
+    recorded = result()
+    recorded['fields']['outcome'] = bound('Outcome', 'W1-p9')
+    graph = dict(synthesis_graph(**statistics('reproduced')), claims=[claim(text=CONFLICTING, assertion=ASSERTION)],
+                 study_results=[recorded])
+    rows, _ = built(dict(graph, syntheses=[]), passage_text={'W1-p9': 'Abstract 48%; results 40%.'})
+    assert rows[0]['envelope']['assertion']['value']['type'] == 'reported_values'
+    rows, _ = built(graph, passage_text={'W1-p9': 'Abstract 48%; results 40%.'})
+    assert rows[0]['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
+    assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.18'} in rows[0]['issues']
+    assert not [i for i in rows[0]['issues'] if 'reported_value' in i['kind']]

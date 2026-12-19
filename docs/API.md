@@ -490,8 +490,9 @@ or score, as in "0–10 visual analogue pain scores", or in brackets after them,
 with its ends' spans and its `name` when words other than articles precede scale or score. A range joined to those
 words by and, of, years, days or the like is no scale. A scale is sent only when a linked study result's outcome, units
 or a passage it cites writes the same range; otherwise it is listed as `scale_not_in_result`, and one whose low is not
-below its high as `scale_reversed`. A claim that calls its sources inconsistent, conflicting or discrepant gets a
-`reported_values` value: each value it places in the abstract, the full results or main text (`body`), a table or a
+below its high as `scale_reversed`. A claim that calls its sources inconsistent, conflicting or discrepant, a conflict
+of interest aside, gets a `reported_values` value, unless people's decisions set its value or it takes a synthesis's
+pooled value, which are never replaced: each value it places in the abstract, the full results or main text (`body`), a table or a
 figure, each value it says was printed or reported, keeping that word as `{"other": ...}`, and each value it says a
 count rounds to or gives, as a `calculated` entry placed with the value beside it; a value written with % has the unit
 `percent`. A reported value is sent only when a passage the claim's study results cite writes it, and a calculated one
