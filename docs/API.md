@@ -495,10 +495,11 @@ below its high as `scale_reversed`. A claim that calls its sources inconsistent,
 figure, each value it says was printed or reported, keeping that word as `{"other": ...}`, and each value it says a
 count rounds to or gives, as a `calculated` entry placed with the value beside it; a value written with % has the unit
 `percent`. A reported value is sent only when a passage the claim's study results cite writes it, and a calculated one
-only when such a passage writes the count and the count, rounded half up to the decimals written, gives it. When any
-value fails, none is sent: each failure is listed as `reported_value_not_in_passage` or `calculated_value_not_given`,
-with `reported_values_not_sent`, and the claim keeps the value it had. The same value at the same place is sent once.
-The replaced value's uncertainty and test are not sent. A rebuilt run's measurement counts each scale end, written
+only when such a passage writes the count and the count, rounded half up to the decimals written, gives it. A claim
+gives two to four such values. When any value fails, or more than four remain, the value is `unknown`: each failure is
+listed as `reported_value_not_in_passage` or `calculated_value_not_given`, with `reported_values_not_sent`. The same
+value at the same place is sent once. Either way the value the claim had before, with its uncertainty and test, is
+not sent. A rebuilt run's measurement counts each scale end, written
 level and reported value as a stated part, so each is anchored where the claim writes it.
 
 A field the study records as measured but not reported is sent as `unreported`, an unclear one as `unknown`, one not

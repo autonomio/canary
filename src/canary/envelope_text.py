@@ -748,8 +748,9 @@ PLACED = re.compile(rf'(?<![0-9.,/]){REPORTED_NUMBER}\s+in\s+(?:(?:the|its)\s+)?
 PRINTED = re.compile(rf'\b(?P<verb>printed|reported|stated)\b[^.;:]*?,\s*{REPORTED_NUMBER},', re.IGNORECASE)
 CALCULATED = re.compile(r'(?<![0-9.,])(?P<events>[0-9]+)\s*/\s*(?P<total>[0-9]+)\b[^.;:]*?\b(?:rounds to|gives|giving|'
                         rf'corresponds to|works out to|equals)\s+{REPORTED_NUMBER}', re.IGNORECASE)
-REPORTED_VALUES_NOT_SENT = ('The claim reports one quantity in more than one way, and not every value it gives could be '
-                            'checked against a passage its study results cite.')
+REPORTED_VALUES_NOT_SENT = ('The claim reports one quantity in more than one way, and its values could not all be checked '
+                            'against a passage its study results cite, or it gives more than four.')
+MOST_REPORTED_VALUES = 4
 
 
 def _entry(statement: str, m: re.Match, place: Any, basis: str) -> Record | None:
@@ -785,8 +786,9 @@ def reported_values(statement: str, cited: list[str], issues: list[Record]) -> R
     unit when written with %; a value the claim says was printed or reported without naming a place keeps the claim's
     word for it. A count the claim says rounds to or gives a value is a calculated entry, placed where the value it
     accompanies is. A reported value is kept only when a passage in `cited` writes it, and a calculated one only when such
-    a passage writes its count and the count, rounded half up to the decimals written, gives it; when either fails, the
-    claim's values are not sent and each failure is listed. The same value at the same place is kept once."""
+    a passage writes its count and the count, rounded half up to the decimals written, gives it. When either fails, or
+    more than four values remain, the value is unknown, each failure is listed and so is reported_values_not_sent. The
+    same value at the same place is kept once."""
     if DISCREPANCY.search(statement) is None:
         return None
     entries: list[tuple[int, Record]] = []
@@ -822,10 +824,10 @@ def reported_values(statement: str, cited: list[str], issues: list[Record]) -> R
             kept.append(entry)
     if len(kept) < 2:
         return None
-    if failed:
+    if failed or len(kept) > MOST_REPORTED_VALUES:
         issues.extend(failed)
         issues.append({'kind': 'reported_values_not_sent', 'values': [e['value']['decimal'] for e in kept]})
-        return None
+        return _unstated('unknown', REPORTED_VALUES_NOT_SENT)
     return {'type': 'reported_values', 'entries': kept}
 
 

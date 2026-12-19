@@ -1526,7 +1526,7 @@ def test_reported_values_are_read_only_from_a_claim_that_says_its_sources_disagr
         issues = []
         found = envelope_text.reported_values(statement, cited, issues)
         return ([(e['value']['decimal'], e['reported_in'], e.get('unit'), e['basis']) for e in found['entries']]
-                if found else None), issues
+                if found and 'entries' in found else found), issues
 
     assert read('Rates were 40% in the full results and 48% in the abstract.', ['40%', '48%']) == (None, [])
     assert read('Rates conflict: 40% in Table 2 versus 48% in the abstract and 48% in the abstract.', ['40% 48%']) == (
@@ -1536,7 +1536,9 @@ def test_reported_values_are_read_only_from_a_claim_that_says_its_sources_disagr
     assert read('Conflicting: 40% in the abstract only.', ['40%']) == (None, [])
     assert read('The reported rate, 2.0%, is inconsistent with its 1/40 count, which gives 2.5%.', ['2.0% (1/40)']) == (
         [('2.0', {'other': 'reported'}, 'percent', 'reported'), ('2.5', {'other': 'reported'}, 'percent', 'calculated')], [])
-    assert read('The reported rate, 2.0%, is inconsistent with its 1/0 count, which gives 2.5%.', ['2.0% (1/0)'])[1][0] == {
-        'kind': 'calculated_value_not_given', 'value': '2.5', 'count': '1/0'}
+    assert read('The reported rate, 2.0%, is inconsistent with its 1/0 count, which gives 2.5%.', ['2.0% (1/0)']) == (
+        envelope_text._unstated('unknown', envelope_text.REPORTED_VALUES_NOT_SENT),
+        [{'kind': 'calculated_value_not_given', 'value': '2.5', 'count': '1/0'},
+         {'kind': 'reported_values_not_sent', 'values': ['2.0', '2.5']}])
     assert read('The printed rate, 12.5%, is inconsistent with its 1/8 count, which rounds to 13%.', ['12.5% (1/8)']) == (
         [('12.5', {'other': 'printed'}, 'percent', 'reported'), ('13', {'other': 'printed'}, 'percent', 'calculated')], [])

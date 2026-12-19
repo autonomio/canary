@@ -42,6 +42,7 @@ def test_the_research_prompt_asks_for_the_asserted_scope_and_assertion():
 
 
 from canary import claim_envelopes as envelopes
+from canary import envelope_text
 
 EMPTY = {'studies': [], 'syntheses': []}
 
@@ -1686,14 +1687,20 @@ def test_a_claim_that_reports_one_quantity_two_ways_sends_each_value_with_its_pl
 
 def test_reported_values_a_cited_passage_does_not_support_stay_unsent_and_listed():
     row = reported(PRINTED, 'Overall, 24.0% of children in the placebo group vomited.')
-    assert row['envelope']['assertion']['value'].get('type') != 'reported_values'
+    assert row['envelope']['assertion'] == {'relation': 'descriptive', 'value': {
+        'state': 'unknown', 'note': envelope_text.REPORTED_VALUES_NOT_SENT}}
     assert {'kind': 'calculated_value_not_given', 'value': '23.9', 'count': '75/314'} in row['issues']
     assert {'kind': 'reported_values_not_sent', 'values': ['24.0', '23.9']} in row['issues']
     row = reported(PRINTED.replace('23.9', '24.1'), 'Overall, 24.0% of children (75/314) in the placebo group vomited.')
     assert {'kind': 'calculated_value_not_given', 'value': '24.1', 'count': '75/314'} in row['issues']
     row = reported(CONFLICTING, 'Transfusion fell (48%) against controls (64%).')
-    assert row['envelope']['assertion']['value'].get('type') != 'reported_values'
+    assert row['envelope']['assertion']['value'] == {'state': 'unknown', 'note': envelope_text.REPORTED_VALUES_NOT_SENT}
     assert {'kind': 'reported_value_not_in_passage', 'value': '40'} in row['issues']
+    many = ('Conflicting rates: 40% in the abstract, 41% in the main text, 42% in table 2, 43% in figure 1 and 44% in '
+            'the full text.')
+    row = reported(many, '40% 41% 42% 43% 44%')
+    assert row['envelope']['assertion']['value'] == {'state': 'unknown', 'note': envelope_text.REPORTED_VALUES_NOT_SENT}
+    assert {'kind': 'reported_values_not_sent', 'values': ['40', '41', '42', '43', '44']} in row['issues']
     row = reported(CONFLICTING.replace('conflicting', 'two'), 'Full results 40%; abstract 48%.')
     assert row['envelope']['assertion']['value'].get('type') != 'reported_values'
     assert not [i for i in row['issues'] if 'reported_value' in i['kind']]
@@ -1712,5 +1719,5 @@ const one=claimEnvelopeHtml('C1'), two=claimEnvelopeHtml('C2');
 assert.match(one,/<dt>Value<\/dt><dd>reported_values · 40% reported in the main text · 48% reported in the abstract/);
 assert.match(one,/conflicting transfusion rates with the synbiotic: <mark>40<\/mark>% in the full results versus <mark>48<\/mark>% in/);
 assert.match(two,/The claim says the count 75\/314 gives 23\.9, which no passage its study results cite supports/);
-assert.match(two,/The claim reports one quantity as 24\.0 and 23\.9, and not every value could be checked/);
+assert.match(two,/The claim reports one quantity as 24\.0 and 23\.9, and its values could not all be checked or number more than four, so the value is sent as unknown/);
 ''')

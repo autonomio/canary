@@ -1282,7 +1282,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             assertion.pop('test', None)
             issues[:] = [i for i in issues if i.get('kind') != 'value_not_stated' or not _under(
                 str(i.get('where')), ['/assertion/value', '/assertion/uncertainty', '/assertion/test'])]
-            read.append('/assertion/value')
+            if 'state' not in reported:
+                read.append('/assertion/value')
         time_quantities = envelope_text.stated_time_quantities(
             text, stated_quantities, times, [stated_time] if stated_time is not None and isinstance(envelope.get('outcome'), dict) else [])
         read.extend(f'/scope/asserted/quantities/{len(stated_quantities) + i}' for i in range(len(time_quantities)))
