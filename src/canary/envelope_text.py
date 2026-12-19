@@ -677,6 +677,67 @@ def estimate(statement: str, result: Record, issues: list[Record]) -> Record | N
     return found
 
 
+SCALE_NUMBER = r'[0-9]+(?:\.[0-9]+)?'
+SCALE_RANGE = rf'(?P<low>{SCALE_NUMBER})\s*(?:[–—-]|to)\s*(?P<high>{SCALE_NUMBER})(?![0-9]|\.[0-9])'
+SCALE_WORDS = r'(?P<words>(?:[A-Za-z][A-Za-z\'-]*\s+){0,5}?)'
+OUTCOME_SCALES = (re.compile(rf'(?<![0-9.,–—-]){SCALE_RANGE}(?:[\s-]*points?)?\s+{SCALE_WORDS}(?P<kind>scale|score)s?\b',
+                     re.IGNORECASE),
+          re.compile(rf'{SCALE_WORDS}(?P<kind>scale|score)s?\s*\(\s*{SCALE_RANGE}', re.IGNORECASE))
+NOT_IN_A_NAME = {'and', 'or', 'but', 'with', 'without', 'excluding', 'including', 'in', 'for', 'at', 'of', 'from', 'to', 'than',
+                 'versus', 'vs', 'after', 'before', 'during', 'over', 'minute', 'minutes', 'hour', 'hours', 'day', 'days',
+                 'week', 'weeks', 'month', 'months', 'year', 'years', 'mg', 'kg', 'ml', 'percent'}
+NOT_A_NAME = {'a', 'an', 'the', 'on', 'of', 'by', 'with', 'using', 'average', 'mean', 'median', 'its', 'their', 'or',
+              'and', 'lower', 'higher'}
+
+
+def _scale_name(words: str, kind: str) -> str | None:
+    named = words.split()
+    while named and named[0].casefold() in NOT_A_NAME:
+        named = named[1:]
+    return ' '.join([*named, kind.casefold()]) if named else None
+
+
+def _states_range(text: str, low: str, high: str) -> bool:
+    return re.search(rf'(?<![0-9.]){re.escape(low)}\s*(?:[–—−-]|to)\s*{re.escape(high)}(?![0-9]|\.[0-9])',
+                     text) is not None
+
+
+def scales(statement: str, sources: list[str], issues: list[Record]) -> list[Record]:
+    """Each scale the statement says the outcome is measured on, as protocol 1.6 types it: a range written directly
+    before words ending in scale or score, as in 0–10 visual analogue pain scores, or after them in brackets, as in an
+    objective pain scale (0–10); its low and high with their spans, and its name when words other than articles and
+    averages precede scale or score; words that join or measure something else, such as and, years or after, end the
+    name: a name before a bracketed range starts after the last of them, and no range is read across them to the
+    words after it. A scale is kept only when one of `sources`, the outcome texts of the claim's study
+    results and the passages they cite, writes the same range; otherwise it is listed as scale_not_in_result. A range
+    whose low is not below its high is listed as scale_reversed, and the same scale is kept once."""
+    found: list[Record] = []
+    for before, pattern in zip((False, True), OUTCOME_SCALES):
+        for m in pattern.finditer(statement):
+            low, high = decimal(m['low']), decimal(m['high'])
+            words = m['words'].split()
+            breaks = [i for i, w in enumerate(words) if w.casefold() in NOT_IN_A_NAME]
+            if low is None or high is None or (breaks and not before):
+                continue
+            words = words[breaks[-1] + 1:] if breaks else words
+            if Fraction(low) >= Fraction(high):
+                issues.append({'kind': 'scale_reversed', 'low': low, 'high': high})
+                continue
+            if not any(isinstance(text, str) and _states_range(text, m['low'], m['high']) for text in sources):
+                issues.append({'kind': 'scale_not_in_result', 'low': low, 'high': high})
+                continue
+            scale: Record = {'low': {'decimal': low, 'span': {'start': m.start('low'), 'end': m.end('low'), 'text': m['low']}},
+                             'high': {'decimal': high, 'span': {'start': m.start('high'), 'end': m.end('high'),
+                                                                'text': m['high']}}}
+            name = _scale_name(' '.join(words), m['kind'])
+            if name is not None:
+                scale = {'name': name, **scale}
+            if not any(s['low']['span'] == scale['low']['span'] or
+                       (s.get('name'), s['low']['decimal'], s['high']['decimal']) == (name, low, high) for s in found):
+                found.append(scale)
+    return sorted(found, key=lambda s: s['low']['span']['start'])
+
+
 LEVEL_OUT_OF_RANGE = 'The recorded confidence level is not above 0 and at most 100.'
 
 
@@ -785,6 +846,11 @@ def _before(text: str, start: int) -> str:
     """The part of the sentence, line or table cell of `text` that comes before `start`."""
     ends = [m.start() for m in SENTENCE_END.finditer(text, 0, start)]
     return text[(ends[-1] + 1) if ends else 0:start]
+
+
+def cited_texts(result: Record | None, passages: dict[str, str]) -> list[str]:
+    """The text of each passage a study result cites, once each, in the order it cites them."""
+    return [passages[i] for i in dict.fromkeys(_cited_ids(result)) if isinstance(passages.get(i), str)]
 
 
 def _cited_test(result: Record | None, passages: dict[str, str], comparison: str, exact: Fraction) -> bool:

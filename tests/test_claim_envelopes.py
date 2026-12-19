@@ -73,7 +73,8 @@ def built(graph, *, null_applies=True, decided=None, **views):
             'study_results': [result()], 'studies': [study()], 'syntheses': []}
     rows, studies, unsent = envelopes.build(dict(base, **graph), null_applies=null_applies,
                                     bias=views.get('bias', {}), missing=views.get('missing', {}),
-                                    certainty=views.get('certainty', {}), decided=decided or {})
+                                    certainty=views.get('certainty', {}), decided=decided or {},
+                                    passage_text=views.get('passage_text'))
     for row in rows:
         if row['envelope'] is not None:
             assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope']), row['envelope']
@@ -1582,3 +1583,68 @@ def test_a_span_writes_a_decimal_only_as_resolvent_reads_it():
     assert not holds('16.8', '168') and not holds('.107', '107') and not holds('1,234', '12.34') and not holds('0.71', '-0.71')
     comma = 'A score of 1,23 points.'
     assert not claim_envelopes.check_span(comma, {'decimal': '123', 'span': {'start': 11, 'end': 15, 'text': '1,23'}})
+
+
+SCALED = ('Children had lower average 0–10 visual analogue pain scores with the synbiotic, using an objective pain '
+          'scale (0–10) or visual analogue scale (0–100).')
+
+
+def scaled(text=SCALED, units=None, cited=None, passages=None):
+    recorded = result()
+    if units is not None:
+        recorded['fields']['units'] = bound(units, *(cited or []))
+    rows, _ = built({'claims': [claim(text=text)], 'study_results': [recorded]}, passage_text=passages)
+    return rows[0]
+
+
+def test_an_outcome_carries_each_scale_the_claim_states_when_its_outcome_or_a_cited_passage_writes_the_range():
+    for row in (scaled(units='Pain, 0-10 VAS and 0 to 100 mm VAS'),
+                scaled(units='points', cited=['W1-p9'], passages={'W1-p9': 'Pain was rated 0–10 and on a 0–100 VAS.'})):
+        found = row['envelope']['outcome']['scale']
+        assert [(s.get('name'), s['low']['decimal'], s['high']['decimal']) for s in found] == [
+            ('visual analogue pain score', '0', '10'), ('objective pain scale', '0', '10'),
+            ('visual analogue scale', '0', '100')]
+        for scale in found:
+            for end in ('low', 'high'):
+                span = scale[end]['span']
+                assert SCALED[span['start']:span['end']] == span['text'] == scale[end]['decimal']
+        assert row['origins']['/outcome/scale/0/low'] == 'text_checked'
+        assert row['anchors']['values'] - row['anchors']['anchored'] == 0
+        assert not [i for i in row['issues'] if i['kind'].startswith('scale_')]
+
+
+def test_a_scale_the_outcome_and_its_passages_do_not_write_stays_unsent_and_listed():
+    row = scaled(units='0–10 points', cited=['W1-p9'], passages={'W1-p9': 'Pain was rated on a visual analogue scale.'})
+    assert [(s['low']['decimal'], s['high']['decimal']) for s in row['envelope']['outcome']['scale']] == [('0', '10'),
+                                                                                                         ('0', '10')]
+    assert {'kind': 'scale_not_in_result', 'low': '0', 'high': '100'} in row['issues']
+    row = scaled()
+    assert 'scale' not in row['envelope']['outcome']
+    assert [i for i in row['issues'] if i['kind'].startswith('scale_')] == [
+        {'kind': 'scale_not_in_result', 'low': low, 'high': high} for low, high in (('0', '10'), ('0', '10'), ('0', '100'))]
+    reversed_row = scaled('Pain fell on a 10–0 pain scale with the synbiotic.', units='10–0')
+    assert 'scale' not in reversed_row['envelope']['outcome']
+    assert {'kind': 'scale_reversed', 'low': '10', 'high': '0'} in reversed_row['issues']
+
+
+def test_ranges_that_are_ages_or_durations_are_not_read_as_scales():
+    text = ('Children aged 0.5–14 years with clinical dehydration scores below 6 improved over days 0–2 of the '
+            'pain score follow-up.')
+    row = scaled(text, units='0.5–14 years; days 0–2')
+    assert 'scale' not in row['envelope']['outcome']
+    assert not [i for i in row['issues'] if i['kind'].startswith('scale_')]
+
+
+def test_the_dashboard_shows_each_scale_with_its_ends_marked_and_the_scale_issues(tmp_path):
+    import json
+
+    from test_coverage_evidence_ui import run_dashboard
+    row = scaled(units='Pain, 0-10 VAS')
+    found = {'protocol': '1.6', 'edition': {'number': 2, 'sha256': 'ab' * 32}, 'claims': [row], 'studies': [],
+             'counts': {'claims': 1, 'with_envelope': 1, 'with_issues': 1, 'values': 4, 'values_without_span': 0}}
+    run_dashboard(tmp_path, {}, 'S.selected="k"; S.envelopes.k=' + json.dumps(found) + r''';
+const one=claimEnvelopeHtml('C1');
+assert.match(one,/H\. pylori eradication · on visual analogue pain score 0 to 10 · on objective pain scale 0 to 10/);
+assert.match(one,/average <mark>0<\/mark>–<mark>10<\/mark> visual analogue pain scores/);
+assert.match(one,/The claim names a scale from 0 to 100, which neither the study result’s outcome nor a passage it cites writes, so the scale is not sent/);
+''')

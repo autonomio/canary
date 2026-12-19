@@ -1501,3 +1501,21 @@ def test_a_stated_confidence_level_is_sent_with_its_span_and_an_unstated_or_repe
         assertion = {'uncertainty': dict(uncertainty)}
         envelope_text.stated_level('Vomiting fell (95% CI 0.23–0.71).', assertion, [])
         assert assertion == {'uncertainty': uncertainty}
+
+
+def test_each_scale_a_statement_names_is_read_once_with_its_name_and_the_spans_of_its_ends():
+    def read(statement, sources=('A 0–10 VAS and a 0-100 VAS',)):
+        issues = []
+        return [(s.get('name'), s['low']['span']['text'], s['high']['span']['text'])
+                for s in envelope_text.scales(statement, list(sources), issues)], issues
+
+    assert read('No week-long benefit on the 0–10 visual analogue scale.') == ([('visual analogue scale', '0', '10')], [])
+    assert read('Lower average 0–10 visual analogue pain scores over postoperative days 0–2.') == (
+        [('visual analogue pain score', '0', '10')], [])
+    assert read('Using an objective pain scale (0–10) or visual analogue scale (0–100).') == (
+        [('objective pain scale', '0', '10'), ('visual analogue scale', '0', '100')], [])
+    assert read('Pain on a 0–10 scale fell, and pain on the 0–10 scale stayed low.') == ([(None, '0', '10')], [])
+    assert read('Pain fell on a 0–10 pain scale.', ('Pain was scored from 0 to 10.',)) == ([('pain scale', '0', '10')], [])
+    assert read('Pain fell on a 0–10 pain scale.', ('Pain was scored from 0 to 100.', 'Ages 10–12.')) == (
+        [], [{'kind': 'scale_not_in_result', 'low': '0', 'high': '10'}])
+    assert read('Aged 2–12 years, pain scores fell; 6 to 16 weeks of pain score diaries.') == ([], [])

@@ -305,6 +305,14 @@ def outcome(results: list[Record], protocol: list[Record], synthesis: Record | N
     return {k: v for k, v in found.items() if v is not None}
 
 
+def _outcome_texts(result: Record, values: Values) -> list[str]:
+    """The words a study result records for its outcome: the outcome it links, and its outcome and units fields."""
+    link = result.get('outcome') if isinstance(result.get('outcome'), dict) else {}
+    fields = result.get('fields') if isinstance(result.get('fields'), dict) else {}
+    found = [_text(link.get('name')), values.text(fields.get('outcome')), values.text(fields.get('units'))]
+    return [text for text in found if isinstance(text, str)]
+
+
 def uncertainty(precision: Any, values: Values, issues: list[Record]) -> Any:
     """A result's precision as 1.6 statistical uncertainty, typed as reported."""
     if precision is None:
@@ -707,10 +715,12 @@ def _numbers(node: Any, path: str = '') -> Iterator[tuple[str, Record]]:
 
 
 def _stated_parts(envelope: Record) -> Iterator[tuple[str, Record]]:
-    """Each number of the parts an envelope says the statement states: its assertion, its asserted scope, and the
-    outcome's time point when it is the one the claim records, which carries its span in the statement."""
+    """Each number of the parts an envelope says the statement states: its assertion, its asserted scope, the ends of
+    each scale its outcome is measured on, and the outcome's time point when it is the one the claim records, which
+    carries its span in the statement."""
     yield from _numbers(envelope.get('assertion') or {}, '/assertion')
     yield from _numbers(((envelope.get('scope') or {}).get('asserted')) or {}, '/scope/asserted')
+    yield from _numbers(((envelope.get('outcome') or {}).get('scale')) or [], '/outcome/scale')
     time = ((envelope.get('outcome') or {}).get('time_point'))
     if isinstance(time, dict) and isinstance(time.get('value'), dict) and 'span' in time['value']:
         yield '/outcome/time_point/value', time['value']
@@ -1274,6 +1284,12 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         if stated_time is not None and isinstance(envelope.get('outcome'), dict):
             envelope['outcome']['time_point'] = stated_time
             claimed.append('/outcome/time_point')
+        if isinstance(envelope.get('outcome'), dict):
+            sources = [s for r in own for s in (*_outcome_texts(r, values), *envelope_text.cited_texts(r, passage_text or {}))]
+            found_scales = envelope_text.scales(text, sources, issues)
+            if found_scales:
+                envelope['outcome']['scale'] = found_scales
+                read.append('/outcome/scale')
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
         row['origins'] = origins(envelope, read, claimed)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
