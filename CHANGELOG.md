@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.36.0 on 19th of December, 2026
+
+- Take a claim's value from the own study result whose outcome numbers it writes when it rests on several of its own results, with no synthesis or one that records no statistics: the result whose estimate, interval, group values, counts, spreads or value fields the claim writes most, with their signs, gives the value, its interval and test as a single result does, and the claim lists `own_result_chosen`; a result competes only when the claim writes two or more places of its numbers, so one coincidental number such as "51 publications", "p < 0.05", a lone interval bound or an age never picks it, each place counts once, a dose, an age, a confidence level or a p-value never counts, a result whose estimate the claim writes on its own outside a range outweighs interval bounds, a tie or an unwritten sign picks none, and none is picked when people recorded the claim's assertion, so the value stays unknown as before.
+- Judge the measurement on the numbers the envelopes anchor: envelope and Values errors are both counted on anchored numbers, the margin is 1% of the anchored numbers, the agreeing anchored and unanchored rows are drawn and weighted apart, `agreeing_weights` replacing `agreeing_weight`, and coverage, `anchored` beside `values_covered`, is reported and no longer a pass condition; `values_check` says that a pass retires the Values check for the anchored numbers only and keeps it running on the rest, and estimates its errors on the unanchored numbers, which judge nothing; the dashboard says when the envelopes anchor no number and so judge nothing.
+- Show the new pass rule, the Values check's reach and the chosen own result on the dashboard.
+
 ## v0.35.0 on 19th of December, 2026
 
 - Send new contribution editions under Resolvent contribution protocol 1.6, pinned to Resolvent `d7b5c1f` (core 1.25.0), which CI also checks every contribution against; 1.4 and 1.5 editions keep the revisions they were recorded and sealed under, and a sealed 1.6 edition 1 is read as 1.6.

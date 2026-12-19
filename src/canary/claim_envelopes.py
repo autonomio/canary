@@ -393,6 +393,93 @@ def recorded_only(kind: str | None, recorded: Record, issues: list[Record]) -> A
     return unstated('unknown', f'The claim records a {kind} value that its study results do not give.')
 
 
+PRECISION_NUMBERS = ('low', 'high', 'number', 'text')
+GROUP_NUMBERS = ('value', 'events', 'denominator', 'standard_deviation', 'standard_error', 'size')
+RECORDED_NUMBER = re.compile(r'(?<![0-9.,])[-\u2212]?[0-9]+(?:\.[0-9]+)?(?![0-9]|\.[0-9])')
+
+
+def _written_numbers(node: Any) -> set[str]:
+    """Each number in a recorded value, a plain decimal or words alike, as signed decimal text."""
+    if isinstance(node, dict):
+        node = node.get('value')
+    if not isinstance(node, str):
+        return set()
+    return {found for m in RECORDED_NUMBER.finditer(node) if (found := envelope_text.signed_decimal(m.group())) is not None}
+
+
+def outcome_numbers(result: Record) -> set[str]:
+    """The numbers a study result records as its outcome's result: its estimate, its interval, each group's value,
+    events, total, spread and size, and its value and reported uncertainty fields. Numbers that describe who was studied
+    or what was given, such as ages, doses and years, are left out."""
+    found = result.get('outcome_result') if isinstance(result.get('outcome_result'), dict) else {}
+    fields = result.get('fields') if isinstance(result.get('fields'), dict) else {}
+    numbers = _written_numbers(found.get('estimate')) | _written_numbers(fields.get('value')) \
+        | _written_numbers(fields.get('reported_uncertainty'))
+    precision = found.get('precision') if isinstance(found.get('precision'), dict) else {}
+    numbers |= {n for key in PRECISION_NUMBERS for n in _written_numbers(precision.get(key))}
+    for group in found.get('groups') or []:
+        if isinstance(group, dict):
+            numbers |= {n for key in GROUP_NUMBERS for n in _written_numbers(group.get(key))}
+    return numbers
+
+
+_NUMBER, _DASH = envelope_text.NUMBER, envelope_text.DASH
+_SPAN = rf'({_NUMBER})(?:\s*(?:[{_DASH}]|to)\s*({_NUMBER}))?'
+INCIDENTAL = (
+    re.compile(rf'(?<![0-9.,]){_SPAN}[\s-]*(?:mg|g|µg|μg|mcg|ml|mL|IU|CFU)\b'),
+    re.compile(rf'\b(?:aged|ages?|(?:mean|median|average)\s+age)(?:\s+(?:was|were|of|is))?\s*[:=]?\s*'
+               rf'(?:(?:from|between)\s+)?({_NUMBER})'
+               rf'(?:\s*(?:[{_DASH}]|to|and)\s*({_NUMBER}))?', re.IGNORECASE),
+    re.compile(rf'(?<![0-9.,]){_SPAN}[\s-]*(?:years?|months?|weeks?)[\s-]+(?:old|of\s+age)\b', re.IGNORECASE),
+    re.compile(rf'(?<![0-9.,])({_NUMBER})\s*%\s*(?:CI\b|confidence|credible)', re.IGNORECASE),
+    re.compile(rf'\bp\s*(?:[<>=≤≥]|&lt;|&gt;)+\s*({_NUMBER}|\.[0-9]+)', re.IGNORECASE),
+)
+RANGE_AFTER = re.compile(rf'\s*(?:[{_DASH}]|to)\s*[0-9.]')
+RANGE_BEFORE = re.compile(rf'[0-9]\s*(?:[{_DASH}]|to)\s*$')
+
+
+def incidental_places(statement: str) -> set[tuple[int, int]]:
+    """The places a statement writes a number that is not an outcome's result: each dose and age the quantity reader
+    takes, a dose written alone, as a range or joined to its unit, as in "0.15–0.30 mg/kg" or "a 0.15-mg dose", an age
+    after "aged", "age", "age was" or "mean age", or before "years old" or "-year-old", a confidence level, as in "95% CI",
+    and a p-value, as in "p < 0.05"."""
+    places = {(n['span']['start'], n['span']['end']) for row in envelope_text.quantities(statement, spans=True)
+              if row['kind'] in ('dose', 'age') for n in (row.get('value'), row.get('low'), row.get('high'))
+              if isinstance(n, dict) and isinstance(n.get('span'), dict)}
+    return places | {m.span(i) for pattern in INCIDENTAL for m in pattern.finditer(statement)
+                     for i in range(1, (pattern.groups or 0) + 1) if m.group(i) is not None}
+
+
+def _in_range(statement: str, start: int, end: int) -> bool:
+    return bool(RANGE_AFTER.match(statement, end) or RANGE_BEFORE.search(statement[max(0, start - 12):start]))
+
+
+def stated_result(statement: str, mine: list[Record]) -> Record | None:
+    """Of a claim's several own study results, the one whose outcome numbers the statement writes at the most places,
+    with their signs, when it writes more places of that result's numbers than of any other's; None when it writes none
+    or ties. A result competes only when the statement writes two or more places of its numbers, so one number that
+    happens to equal a result's, such as a p-value threshold, a lone interval bound or an age, never picks it. When the
+    statement writes some result's estimate on its own, outside a range, only such results compete, so an interval
+    bound never outweighs the estimate written. A place counts once however many of a result's numbers it writes, as
+    1.20 writes both 1.2 and 1.20, and a place that writes a dose, an age, a confidence level or a p-value never
+    counts."""
+    incidental = incidental_places(statement)
+    counts, explicit = [], []
+    for result in mine:
+        places = {place for found in outcome_numbers(result) for place in written_places(statement, found)
+                  if not any(a < place[1] and place[0] < b for a, b in incidental)}
+        count = len(places) if len(places) > 1 else 0
+        counts.append(count)
+        estimate = _written_numbers((result.get('outcome_result') or {}).get('estimate')
+                                    if isinstance(result.get('outcome_result'), dict) else None)
+        explicit.append(count > 0 and any(place in places and not _in_range(statement, *place)
+                                          for found in estimate for place in written_places(statement, found)))
+    if any(explicit):
+        counts = [count if alone else 0 for count, alone in zip(counts, explicit)]
+    best = max(counts, default=0)
+    return mine[counts.index(best)] if best and counts.count(best) == 1 else None
+
+
 def imported_result(synthesis: Record | None, results: dict[Any, Record]) -> Record | None:
     """The one study result an imported synthesis without statistics reads its published estimate from, or None."""
     if not isinstance(synthesis, dict) or isinstance(synthesis.get('statistics'), dict) \
@@ -1191,10 +1278,16 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
         issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
         from_single = False
+        text = claim.get('text') if isinstance(claim.get('text'), str) else ''
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
-        basis = mine[0] if len(mine) == 1 else None if pooled_by else imported_result(synthesis, results)
         recorded_value = row['recorded_by']['assertion'] in ('person', 'people disagree')
+        chosen = stated_result(text, mine) if len(mine) > 1 and not pooled_by and not recorded_value else None
+        if chosen is not None:
+            issues.append({'kind': 'own_result_chosen', 'study_result_id': chosen['id'],
+                           'study_result_ids': [r['id'] for r in mine]})
+        basis = mine[0] if len(mine) == 1 else chosen if chosen is not None else \
+            None if pooled_by else imported_result(synthesis, results)
         if isinstance(claimed.get('value_type'), dict):
             assertion['value'] = claimed['value_type']
         elif synthesis is not None and (pooled_by or basis is None and not mine):
@@ -1223,7 +1316,6 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             assertion['value'] = recorded_only(claimed.get('value_type'), claimed, issues) \
                 if claimed.get('value_type') in ('directional', 'boolean') else \
                 unstated('not_applicable', 'The claim rests on no study result.')
-        text = claim.get('text') if isinstance(claim.get('text'), str) else ''
         stated_only(text, assertion, issues)
         envelope_text.stated_level(text, assertion, issues)
         single = mine[0] if len(mine) == 1 else None if pooled_by else basis

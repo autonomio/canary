@@ -442,10 +442,17 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
             'unreadable_passages': unreadable}
 
 
+def _agreeing(rows: list[Record]) -> dict[str, list[str]]:
+    return {group: sorted(r['id'] for r in rows
+                          if not r['disagree'] and (r['anchor'] is not None) == (group == 'anchored'))
+            for group in ('anchored', 'unanchored')}
+
+
 def sample(rows: list[Record], seed: int) -> list[str]:
-    """The rows to score: every disagreeing row, and a tenth of the agreeing rows, rounded up, drawn with the seed."""
-    agreeing = sorted(r['id'] for r in rows if not r['disagree'])
-    drawn = random.Random(seed).sample(agreeing, math.ceil(len(agreeing) * SAMPLE)) if agreeing else []
+    """The rows to score: every disagreeing row, a tenth of the agreeing rows an envelope anchors and a tenth of the
+    agreeing rows none anchors, each rounded up and drawn with the seed."""
+    drawn = [i for ids in _agreeing(rows).values() if ids
+             for i in random.Random(seed).sample(ids, math.ceil(len(ids) * SAMPLE))]
     return sorted([r['id'] for r in rows if r['disagree']] + drawn)
 
 
@@ -479,25 +486,32 @@ def _scorers(drawn: list[str], scorers: dict[str, Record]) -> Record:
 def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setup: Record, edition: Record,
            scorers: dict[str, Record] | None = None, latest_edition: int | None = None,
            review: Record | None = None) -> Record:
-    """The estimated error counts and whether the envelopes pass. The agreeing rows count by the share drawn of them.
-    A row scored invented counts against the envelopes under `invented` only when an envelope anchors it; one no
-    envelope carries is listed under `unanchored_invented`, as the Values check's concern."""
-    agreeing = [r for r in rows if not r['disagree']]
-    weight = Fraction(len(agreeing), sum(1 for r in agreeing if r['id'] in drawn)) if agreeing else Fraction(0)
+    """The estimated error counts and whether the envelopes pass, judged on the numbers they anchor. Both error counts
+    take only anchored rows, so the envelopes and the Values check answer for the same numbers, and the margin is 1%
+    of the anchored numbers. Coverage, the anchored numbers beside those Values covers, is reported and is no check.
+    A pass retires the Values check for the anchored numbers only; it keeps running on the rest. The agreeing rows
+    count by the share drawn of their own group, the anchored or the unanchored. A row scored invented counts against
+    the envelopes under `invented` only when an envelope anchors it; one no envelope carries is listed under `unanchored_invented`, as the Values check's concern,
+    and the Values check's errors on unanchored numbers are reported under `values_check` and judge nothing."""
+    weights = {group: Fraction(len(ids), sum(1 for i in ids if i in drawn)) if ids else Fraction(0)
+               for group, ids in _agreeing(rows).items()}
     by_id = {r['id']: r for r in rows}
-    envelope_errors, values_errors = Fraction(0), Fraction(0)
+    envelope_errors, values_errors, values_errors_elsewhere = Fraction(0), Fraction(0), Fraction(0)
     confirmed, invented, strengthened, unanchored_invented = [], [], [], []
     for row_id in drawn:
         score = scored.get(row_id)
         if score is None:
             continue
         row = by_id[row_id]
-        share = Fraction(1) if row['disagree'] else weight
+        share = Fraction(1) if row['disagree'] else weights['anchored' if row['anchor'] is not None else 'unanchored']
         if _envelope_error(row, score):
             envelope_errors += share
             confirmed.append(row_id)
         if _values_error(row, score):
-            values_errors += share
+            if row['anchor'] is not None:
+                values_errors += share
+            else:
+                values_errors_elsewhere += share
         if score['invented']:
             (invented if row['anchor'] is not None else unanchored_invented).append(row_id)
         if score['scope'] == 'strengthened':
@@ -507,16 +521,20 @@ def result(rows: list[Record], scored: dict[str, Record], drawn: list[str], setu
     covered = sum(r['values'] in ('pass', 'fail') for r in rows)
     unscored = [i for i in drawn if i not in scored]
     current = edition.get('sha256') == setup['edition_sha256'] and (latest_edition is None or latest_edition <= setup['edition_number'])
-    checks = {'errors_within_margin': envelope_errors <= values_errors + MARGIN * total, 'no_number_invented': not invented,
-              'no_scope_strengthened': not strengthened, 'anchors_cover_values': anchored >= covered}
+    checks = {'errors_within_margin': envelope_errors <= values_errors + MARGIN * anchored,
+              'no_number_invented': not invented, 'no_scope_strengthened': not strengthened}
     waiting = review is not None and review['state'] != 'complete'
     outcome = ('edition_changed' if not current else 'incomplete' if unscored or waiting else
                'pass' if all(checks.values()) else 'fail')
     origins = {origin: sum(1 for r in rows if (r['anchor'] or {}).get('origin') == origin) for origin in (FIELD, CLAIM, TEXT)}
     return {'outcome': outcome, 'checks': checks, 'numbers': total, 'anchored': anchored, 'anchored_by_origin': origins,
             'values_covered': covered,
-            'envelope_errors': _rate(envelope_errors, total), 'values_errors': _rate(values_errors, total),
-            'margin': str(MARGIN * total), 'agreeing_weight': str(weight), 'unscored': unscored,
+            'envelope_errors': _rate(envelope_errors, anchored), 'values_errors': _rate(values_errors, anchored),
+            'margin': str(MARGIN * anchored), 'agreeing_weights': {group: str(w) for group, w in weights.items()},
+            'unscored': unscored,
+            'values_check': {'retired_for': anchored if outcome == 'pass' else 0,
+                             'kept_for': total - anchored if outcome == 'pass' else total,
+                             'errors_on_unanchored': _rate(values_errors_elsewhere, total - anchored)},
             'confirmed_envelope_errors': confirmed, 'invented': invented, 'unanchored_invented': unanchored_invented,
             'strengthened': strengthened,
             'scored_by': _scorers(drawn, scorers or {}), 'review': review}
