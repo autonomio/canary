@@ -636,7 +636,8 @@ Some numbers are not rows: publication years, isotope labels, strain or product 
 figure labels, the number of a design name, as in N-of-1, and numbers that describe the run are listed in `dropped` with
 the reason. A registration code is a number inside a trial or review registration identifier written in its
 registry's own format (NCT and eight digits, EudraCT as 2020-000123-45, PROSPERO CRD and eleven digits, and so on),
-the name joined to the number or separated by a space, colon, hash or hyphen, as in CTRI/2023/12/ABC123, NCT01234567,
+the name joined to the number or separated by a space, colon, hash or hyphen (NTR, whose numbers are short, only
+joined or by a colon, hash or hyphen), as in CTRI/2023/12/ABC123, NCT01234567,
 "NCT:01234567", "EudraCT 2020-000123-45" or "ISRCTN: 12345678". A registry name inside another word, as in
 ALBUMIN-5%, or followed by numbers outside its format, as in "NCT 15/30", names no registry, and those numbers stay. A strain code is a number joined to letters, as in
 B94, or written after a culture-collection code, as in DSM 17938 or MTCC 5856, or, as a whole number of three or more
@@ -682,7 +683,9 @@ setup; a later edition counts even when it has no stored envelopes yet. `confirm
 fix. `invented` lists the anchored rows scored invented; `unanchored_invented` lists the rows scored invented that no
 envelope carries, which the Values check, not the envelopes, answers for. Each row's `score_entry` names the decision that scores it, which a new score replaces. The response's `last_entry` is the review
 history's last entry, which a new score sends as `expected_last_entry`. Measurement decisions that
-cannot be read are listed in `unreadable_decisions`. Decisions on one subject that stand side by side are listed in
+cannot be read are listed in `unreadable_decisions`, and so is a score on the setup's edition that names no
+measured row: a number the drop rules now drop, with the reason, a claim whose ID several claims share, or a number
+the claims do not write. Decisions on one subject that stand side by side are listed in
 `standing_conflicts`, and the latest of them counts. Passage lines that are not UTF-8, or not a passage with an ID
 and text, are listed in `unreadable_passages` by file and line. `built` repeats the envelopes' record of how they
 were built.

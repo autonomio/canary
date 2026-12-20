@@ -54,19 +54,21 @@ COLLECTION = re.compile(r"\b(?:ATCC(?:\s+PTA-?)?|BCRC|CECT|CGMCC|CNCM(?:\s+I-)?|
                         r"NRRL(?:\s+B-)?)\s*$")
 RUN_WORDS = r"(?:(?:relevant|full|full-text|selected|inspected|included|acquired|eligible|systematic|scoping|rapid|" \
             r"literature|evidence|recorded)\s+)*"
-THE_RUN = re.compile(r"\b(?:this|the recorded|the present|the coverage-guided)\s+" + RUN_WORDS
-                     + r"(?:review|inspection|search|selection|reading)\s+of\s+$", re.IGNORECASE)
-THE_RUN_JOINED = re.compile(r"\b(?:this|the recorded|the present)\s+$", re.IGNORECASE)
-RUN_COUNT_JOINED = re.compile(r"-" + RUN_WORDS.replace(r"\s+", "-") + r"(?:publication|paper|report|record)s?\s+"
-                              + RUN_WORDS + r"(?:review|inspection|search|selection|reading)\b", re.IGNORECASE)
+THE_RUN = re.compile(r'\b(?:this|the recorded|the present|the coverage-guided)\s+' + RUN_WORDS
+                     + r'(?:review|inspection|search|selection|reading)\s+of\s+$', re.IGNORECASE)
+THE_RUN_JOINED = re.compile(r'\b(?:this|the recorded|the present)\s+$', re.IGNORECASE)
+RUN_COUNT_JOINED = re.compile(r'-' + RUN_WORDS.replace(r'\s+', '-') + r'(?:publication|paper|report|record)s?\s+'
+                              + RUN_WORDS + r'(?:review|inspection|search|selection|reading)\b', re.IGNORECASE)
 REGISTRY_FORMATS = {'NCT': r'[0-9]{8}', 'ISRCTN': r'[0-9]{8}', 'ACTRN': r'[0-9]{14}', 'DRKS': r'[0-9]{8}',
                     'UMIN': r'[0-9]{9}', 'KCT': r'[0-9]{7}', 'PACTR': r'[0-9]{15}', 'TCTR': r'[0-9]{11}',
                     'CRD': r'[0-9]{11}', 'NTR': r'[0-9]{3,5}', 'EudraCT': r'[0-9]{4}-[0-9]{6}-[0-9]{2}',
                     'IRCT': r'[0-9]{8,14}N[0-9]+', 'jRCT': r'[a-z]?[0-9]{9,10}',
                     'ChiCTR': r'(?:-[A-Z]{2,4}-)?[0-9]{7,10}', 'JPRN': r'(?:UMIN[0-9]{9}|jRCT[a-z]?[0-9]{9,10}|[A-Za-z]+[0-9]+)',
                     'CTRI': r'[0-9]{4}/[0-9]{2,3}/[0-9A-Za-z]+'}
-REGISTRY_ID = re.compile(r"(?<![\w-])(?:" + "|".join(name + r"(?:\s*[:#]\s*|[\s/-])?" + form
-                                                   for name, form in REGISTRY_FORMATS.items()) + r")(?![\w/-])")
+JOINED_ONLY = frozenset({'NTR'})
+REGISTRY_ID = re.compile(r'(?<![\w-])(?:' + '|'.join(
+    name + (r'(?:[:#]|-)?' if name in JOINED_ONLY else r'(?:\s*[:#]\s*|[\s/-])?') + form
+    for name, form in REGISTRY_FORMATS.items()) + r')(?![\w/-])')
 RUN_COUNT = re.compile(r"\s+" + RUN_WORDS + r"(?:publications|papers|reports|records)\b", re.IGNORECASE)
 UNIT_AFTER = re.compile(r"\s*(?:%|(?:[\u2013\u2014-]|to\b)\s*[0-9]|(?:mg|g|µg|μg|mcg|kg|ml|mL|l|L|mmol|CFU|IU|times|"
                         r"(?:milli|micro|kilo)?grams?|(?:milli)?lit(?:er|re)s?|units?|minutes?|min|hours?|h|days?|weeks?|"
@@ -78,8 +80,8 @@ GENERA = ('Akkermansia', 'Bacillus', 'Bacteroides', 'Bifidobacterium', 'Clostrid
 NAMED_STRAIN = re.compile(r"\b(?:(?:" + '|'.join(GENERA) + r")|[A-Z]\.)\s+[a-z]{3,}\s+[A-Z][a-z]+\s+$")
 ONLINE = re.compile(r"(?:[(\[]|(?<![\w\u00c0-\u024f])[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019.-]*(?:['\u2019]s)?(?:\s*[(\[])?)"
                     r"\s*online\s+$")
-ONLINE_IN_CITATION = re.compile(r"[(\[][^()\[\]]*[;,]\s*online\s+$")
-PUBLISHED_ONLINE = re.compile(r"\bpublished\s+online(?:\s+in)?\s+$", re.IGNORECASE)
+ONLINE_IN_CITATION = re.compile(r'[(\[][^()\[\]]*[;,]\s*online\s+$')
+PUBLISHED_ONLINE = re.compile(r'\bpublished\s+online(?:\s+in)?\s+$', re.IGNORECASE)
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
              'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
              'Total', 'Under', 'Until', 'Up', 'With', 'Within', 'Since', 'Through', 'Throughout', 'Despite', 'Than',
@@ -298,9 +300,8 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     the publications of the run's own review, as in "this review of 54 full publications", "the coverage-guided
     inspection of 52 relevant full publications" or "this 52-publication review", describes the run; a number inside a
     trial or review registration identifier written in its registry's own format, the name joined to the number or
-    separated by a space, colon, hash or hyphen, as in CTRI/2023/12/ABC123, NCT01234567, NCT: 01234567 or EudraCT
-    2020-000123-45, is a registration code; a
-    four-digit year after "online" following a semicolon or comma inside a citation's brackets, as in "(2018; online
+    separated by a space, colon, hash or hyphen (NTR only joined, or by a colon, hash or hyphen), as in
+    CTRI/2023/12/ABC123, NCT01234567, NCT: 01234567 or EudraCT 2020-000123-45, is a registration code; a four-digit year after "online" following a semicolon or comma inside a citation's brackets, as in "(2018; online
     2017)", or after "published online", as in "(published online in 2024)", is a publication year; a number after a
     culture-collection code, as in DSM 17938, or a whole number of three or more digits after a microbial genus or its
     initial, a species and a strain's name and before no unit or range, as in Escherichia coli Nissle 1917, is a strain or
@@ -625,6 +626,16 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
         return False
 
     held, proposals, decided_rows = {}, {}, {}
+    not_measured = {row['id']: 'dropped as ' + row['reason'] for row in joined['dropped']}
+    shared_ids = {row['claim_id'] for row in joined['claims_sharing_id']}
+    for r in rows_of:
+        row_id = r['subject'].removeprefix('measurement:')
+        if (r['subject'] != SETUP and row_id not in anchored
+                and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']):
+            unreadable.append({'entry_id': r['id'], 'subject_id': r['subject'], 'problem': (
+                f'The score names a number that is not measured: it is {not_measured[row_id]}.'
+                if row_id in not_measured else 'The score names a claim whose ID several claims share.'
+                if row_id.split('/', 1)[0] in shared_ids else 'The score names no number the claims write.')})
     for subject in dict.fromkeys(r['subject'] for r in rows_of if r['subject'] != SETUP):
         row_id = subject.removeprefix('measurement:')
         history = [r for r in rows_of if r['subject'] == subject

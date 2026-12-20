@@ -800,6 +800,8 @@ def test_the_runs_own_counts_online_years_and_registration_codes_from_the_decisi
           '45': 'registration code', '17012345': 'registration code', '000012345': 'registration code'}),
         ('In NCT 15/30 patients improved, against 9 of NCT0123456789.',
          {'15': None, '30': None, '9': None, '0123456789': 'strain or product code'}),
+        ('NTR 150 cells rose, as registered under NTR1234 and NTR:5678.',
+         {'150': None, '1234': 'registration code', '5678': 'registration code'}),
     ]
     for statement, reasons in dropped:
         assert {n['text']: name_number(statement, n['start'], n['end']) for n in numbers(statement)} == reasons, statement
@@ -861,3 +863,23 @@ def test_scale_ends_stated_levels_and_reported_values_are_anchored_where_the_cla
             start = statement.index(number)
             found = measurement._anchor(row['envelope'], start, start + len(number), row['origins'])
             assert found is not None and found['path'].startswith(path) and found['origin'] == origin, number
+
+
+def test_a_score_on_a_number_no_longer_measured_is_listed_rather_than_lost(workspace):
+    statement = STATEMENT + ' Registered as NCT01234567.'
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:C1/01234567/1', score())},
+               {'id': 'e3', 'replaces': None, 'decision': decision('measurement:C1/999/1', score())},
+               {'id': 'e4', 'replaces': None, 'decision': decision('measurement:C1/1.04/1', score())},
+               {'id': 'e5', 'replaces': None,
+                'decision': decision('measurement:C1/01234567/1', dict(score(), edition_sha256='b' * 64))}]
+    read = measurement.read({'claims': [claim(statement=statement)], 'edition': {'number': 1, 'sha256': SHA}},
+                            workspace, entries)
+    assert {u['entry_id']: u['problem'] for u in read['unreadable_decisions']} == {
+        'e2': 'The score names a number that is not measured: it is dropped as registration code.',
+        'e3': 'The score names no number the claims write.'}
+    assert {r['id']: r['score_entry'] for r in read['rows']}['C1/1.04/1'] == 'e4'
+    shared = measurement.read({'claims': [dict(claim(), claim_occurrence=1), dict(claim(), claim_occurrence=2)],
+                               'edition': {'number': 1, 'sha256': SHA}}, workspace, entries[:4:3])
+    assert [u['problem'] for u in shared['unreadable_decisions']] == [
+        'The score names a claim whose ID several claims share.']
