@@ -80,6 +80,22 @@ def named_rule(audit):
     return isinstance(audit, dict) and audit.get('study_accounting_rule') == NAMED_CLAIMS
 
 
+def pooled_results(payload, *, every_synthesis=False):
+    """Study results each claim relies on through a synthesis: a combined synthesis passes its results to the
+    derived comparisons it lists, and every_synthesis passes any synthesis's results to every claim it lists."""
+    claims = {claim['id']: claim.get('kind') for claim in payload.get('claims') or []}
+    found = {}
+    for synthesis in payload.get('syntheses') or []:
+        grouping = synthesis.get('grouping')
+        pooled = isinstance(grouping, dict) and grouping.get('decision') == 'combined'
+        if not (pooled or every_synthesis):
+            continue
+        for claim_id in synthesis.get('claim_ids', []):
+            if claim_id in claims and (every_synthesis or claims[claim_id] == 'derived_comparison'):
+                found.setdefault(claim_id, set()).update(synthesis.get('study_result_ids', []))
+    return found
+
+
 def study_accounting_effects(payload, audit, *, every_synthesis=False, named=None):
     """Trace affected study records to evidence, study results and the claims that rely on them.
 
@@ -105,15 +121,8 @@ def study_accounting_effects(payload, audit, *, every_synthesis=False, named=Non
     for link in payload.get('claim_links', []):
         if link['kind'] == 'dependency' and link['to_claim_id'] in linked_evidence:
             linked_evidence[link['to_claim_id']].update(link.get('evidence_ids', []))
-    kinds = {claim['id']: claim.get('kind') for claim in claims}
-    for synthesis in payload.get('syntheses', []):
-        grouping = synthesis.get('grouping')
-        pooled = isinstance(grouping, dict) and grouping.get('decision') == 'combined'
-        if not (pooled or every_synthesis):
-            continue
-        for claim_id in synthesis.get('claim_ids', []):
-            if claim_id in linked_results and (every_synthesis or kinds[claim_id] == 'derived_comparison'):
-                linked_results[claim_id].update(synthesis.get('study_result_ids', []))
+    for claim_id, result_ids in pooled_results(payload, every_synthesis=every_synthesis).items():
+        linked_results[claim_id].update(result_ids)
 
     for reason, scope in scopes:
         references = set(scope.get('reference_ids', []))
@@ -183,8 +192,9 @@ def run_findings(payload, audit):
             if f.get('severity') == 'material' and not set(f.get('claim_ids') or []) & known]
 
 
-def withheld_only(payload, active, withdrawn=(), *, rule=PROJECTION):
-    """Evidence and study-result IDs that only withheld or withdrawn claims, or their dropped links, use."""
+def withheld_only(payload, active, withdrawn=(), *, rule=PROJECTION, pooled=False):
+    """Evidence and study-result IDs that only withheld or withdrawn claims, or their dropped links, use. With pooled,
+    an active claim also uses the results it relies on through a synthesis, the rule of audits bound from 0.36.2."""
     active = set(active)
     claims = payload.get('claims') or []
     links = payload.get('claim_links') or []
@@ -204,6 +214,8 @@ def withheld_only(payload, active, withdrawn=(), *, rule=PROJECTION):
     hidden.update(e for r in links if not kept(r) for e in r.get('evidence_ids', []))
     hidden.update(e for r in records if not live(r) for e in r.get('evidence_ids', []))
     results = {s for c in claims if c['id'] in active for s in c.get('study_result_ids', [])}
+    if pooled:
+        results.update(s for claim_id, found in pooled_results(payload).items() if claim_id in active for s in found)
     return hidden - used, {s for c in retired for s in c.get('study_result_ids', [])} - results
 
 
@@ -231,8 +243,8 @@ def projected_evidence(payload, active, withdrawn=(), rule=PROJECTION, *, premis
     return projected
 
 
-def projected_results(payload, active, withdrawn=(), *, excluded=()):
-    _, hidden = withheld_only(payload, active, withdrawn)
+def projected_results(payload, active, withdrawn=(), *, excluded=(), pooled=False):
+    _, hidden = withheld_only(payload, active, withdrawn, pooled=pooled)
     hidden.update(study_result_issues(payload), excluded)
     return [r for r in payload.get('study_results') or [] if r['id'] not in hidden]
 
@@ -752,7 +764,8 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     final['evidence'] = projected_evidence(payload, active, withdrawn, premise_checks=premise_checks, excluded=affected_evidence)
     active_evidence = {e['id'] for e in final['evidence']}
     final['withheld_evidence'] = [e for e in payload.get('evidence', []) if e['id'] not in active_evidence]
-    final['study_results'] = projected_results(payload, active, withdrawn, excluded=affected_results)
+    final['study_results'] = projected_results(payload, active, withdrawn, excluded=affected_results,
+                                               pooled=named_rule(audit))
     final['withheld_study_results'] = [r for r in payload.get('study_results', []) if r not in final['study_results']]
     summary, notes = project_summary(payload, audit, history, active)
     final['executive_summary'] = deepcopy(summary)
@@ -812,7 +825,8 @@ def audit_basis(payload):
             expected = projected_evidence(basis, active.keys(), withdrawn, rule, premise_checks=premise_checks,
                                           excluded=affected_evidence)
         elif field == 'study_results' and rule >= 2:
-            expected = projected_results(basis, active.keys(), withdrawn, excluded=affected_results)
+            expected = projected_results(basis, active.keys(), withdrawn, excluded=affected_results,
+                                         pooled=named_rule(audit))
         elif field in ('contradictions', 'gaps', 'residue') and isinstance(expected, list):
             for record in expected:
                 removed = [i for i in record.get('claim_ids', []) if i not in active]
@@ -907,7 +921,8 @@ def verify_final(payload):
         raise ValueError('Active evidence refers to a withheld premise')
     rule = projection(payload)
     hidden_evidence, hidden_results = withheld_only(basis, active,
-        [r for r in payload.get('withheld_claims', []) if r.get('status') == 'withdrawn'], rule=rule)
+        [r for r in payload.get('withheld_claims', []) if r.get('status') == 'withdrawn'], rule=rule,
+        pooled=named_rule(audit))
     if rule >= 2 and (hidden_evidence & evidence.keys() or hidden_results & results):
         raise ValueError('Active output keeps evidence or study results used only by withheld claims or dropped links')
     if rule >= 3:

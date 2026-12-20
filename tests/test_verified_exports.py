@@ -364,6 +364,26 @@ def test_a_study_table_finding_that_names_claims_withholds_only_those_claims(tmp
     assert [row['id'] for row in final['study_results']] == ['R1', 'R2']
     assert final['verification']['study_accounting_issues'] == ['Study table: material audit finding F1']
 
+    pooled_only = deepcopy(payload)
+    pooled_only['claims'][1]['study_result_ids'] = ['R2']
+    pooled_audit = audit_validation.bind(pooled_only, audit)
+    pooled_final = corrections.finalize(pooled_only, pooled_audit, [])
+    assert [claim['id'] for claim in pooled_final['claims']] == ['C2', 'C3', 'C4', 'C5', 'C6']
+    assert [row['id'] for row in pooled_final['study_results']] == ['R1', 'R2']
+    assert pooled_final['withheld_study_results'] == []
+    corrections.verify_final(pooled_final)
+    assert corrections.withheld_only(pooled_only, {'C2', 'C3', 'C4', 'C5', 'C6'})[1] == {'R1'}
+    dropped = deepcopy(pooled_final)
+    dropped['withheld_study_results'] = [row for row in dropped['study_results'] if row['id'] == 'R1']
+    dropped['study_results'] = [row for row in dropped['study_results'] if row['id'] != 'R1']
+    with pytest.raises(ValueError):
+        corrections.verify_final(dropped)
+    unpooled = deepcopy(pooled_only)
+    unpooled['syntheses'][2]['grouping'] = {'decision': 'kept_separate', 'reason': 'Different regimens.'}
+    unpooled_final = corrections.finalize(unpooled, audit_validation.bind(unpooled, audit), [])
+    assert [row['id'] for row in unpooled_final['study_results']] == ['R2']
+    corrections.verify_final(unpooled_final)
+
     assert bound['study_accounting_rule'] == 'named_claims'
     legacy = {key: value for key, value in bound.items() if key != 'study_accounting_rule'}
     assert corrections.targets(payload, legacy) == ['C1', 'C2', 'C4']
