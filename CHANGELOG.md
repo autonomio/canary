@@ -5,7 +5,7 @@
 - Have the scorer judge scope against the claim's own words: a score is `strengthened` only when the scope the envelope asserts states more than the claim's statement says, so a claim broader than its evidence is no longer marked as an envelope error; the scorer prompt and its SHA-256 change, so a setup naming the old prompt must be replaced.
 - Return `scoring_refused` from `GET /api/runs/{key}/measurement`, why the service would refuse to run the scorer a started setup names, such as an older prompt or a newer edition; the dashboard shows it, hides the scoring button and offers the form that records a new setup in place of the old one.
 - Drop, in the measurement, the run's own publication counts written as "the coverage-guided inspection of 52 relevant full publications" or "this 52-publication review" (`describes the run`), a year after "online" inside a citation's brackets or after "published online" (`publication year`), and a number inside a trial or review registration identifier written in its registry's own format, as `NCT01234567`, `NCT:01234567`, `EudraCT 2020-000123-45` or `CRD42020123456` (`registration code`); a registry name inside another word, as `ALBUMIN-5%`, or before numbers outside its format, as "NCT 15/30", drops nothing.
-- List in `unreadable_decisions` a score on a number the measurement no longer measures, with the reason it is dropped, instead of leaving it out unseen.
+- List in `unreadable_decisions` a score that names no measured row, instead of leaving it out unseen: a number the drop rules now drop, with the reason, a claim whose ID several claims share, or a number the claims do not write.
 
 ## v0.36.0 on 19th of December, 2026
 
