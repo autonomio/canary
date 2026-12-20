@@ -63,7 +63,8 @@ REGISTRY_FORMATS = {'NCT': r'[0-9]{8}', 'ISRCTN': r'[0-9]{8}', 'ACTRN': r'[0-9]{
                     'UMIN': r'[0-9]{9}', 'KCT': r'[0-9]{7}', 'PACTR': r'[0-9]{15}', 'TCTR': r'[0-9]{11}',
                     'CRD': r'[0-9]{11}', 'NTR': r'[0-9]{3,5}', 'EudraCT': r'[0-9]{4}-[0-9]{6}-[0-9]{2}',
                     'IRCT': r'[0-9]{8,14}N[0-9]+', 'jRCT': r'[a-z]?[0-9]{9,10}',
-                    'ChiCTR': r'(?:-[A-Z]{2,4}-)?[0-9]{7,10}', 'JPRN': r'(?:UMIN[0-9]{9}|jRCT[a-z]?[0-9]{9,10}|[A-Za-z]+[0-9]+)',
+                    'ChiCTR': r'(?:-[A-Z]{2,4}-)?[0-9]{7,10}',
+                    'JPRN': r'(?:UMIN[0-9]{9}|jRCT[a-z]?[0-9]{9,10}|[A-Za-z]+[0-9]+)',
                     'CTRI': r'[0-9]{4}/[0-9]{2,3}/[0-9A-Za-z]+'}
 JOINED_ONLY = frozenset({'NTR'})
 REGISTRY_ID = re.compile(r'(?<![\w-])(?:' + '|'.join(
@@ -301,7 +302,8 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     inspection of 52 relevant full publications" or "this 52-publication review", describes the run; a number inside a
     trial or review registration identifier written in its registry's own format, the name joined to the number or
     separated by a space, colon, hash or hyphen (NTR only joined, or by a colon, hash or hyphen), as in
-    CTRI/2023/12/ABC123, NCT01234567, NCT: 01234567 or EudraCT 2020-000123-45, is a registration code; a four-digit year after "online" following a semicolon or comma inside a citation's brackets, as in "(2018; online
+    CTRI/2023/12/ABC123, NCT01234567, NCT: 01234567 or EudraCT 2020-000123-45, is a registration code; a
+    four-digit year after "online" following a semicolon or comma inside a citation's brackets, as in "(2018; online
     2017)", or after "published online", as in "(published online in 2024)", is a publication year; a number after a
     culture-collection code, as in DSM 17938, or a whole number of three or more digits after a microbial genus or its
     initial, a species and a strain's name and before no unit or range, as in Escherichia coli Nissle 1917, is a strain or
@@ -638,6 +640,8 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
                 if row_id.split('/', 1)[0] in shared_ids else 'The score names no number the claims write.')})
     for subject in dict.fromkeys(r['subject'] for r in rows_of if r['subject'] != SETUP):
         row_id = subject.removeprefix('measurement:')
+        if row_id not in anchored:
+            continue
         history = [r for r in rows_of if r['subject'] == subject
                    and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']]
         conflicting(subject, history)
