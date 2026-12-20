@@ -795,6 +795,11 @@ def test_the_runs_own_counts_online_years_and_registration_codes_from_the_decisi
          {'2020': 'registration code', '000123': 'registration code', '45': 'registration code'}),
         ('Registered with ISRCTN: 12345678 (PROSPERO CRD42020123456; NCT 01234567).',
          {'12345678': 'registration code', '42020123456': 'registration code', '01234567': 'registration code'}),
+        ('Registered as NCT:01234567, EudraCT:2020-000123-45, ChiCTR-IOR-17012345 and UMIN#000012345.',
+         {'01234567': 'registration code', '2020': 'registration code', '000123': 'registration code',
+          '45': 'registration code', '17012345': 'registration code', '000012345': 'registration code'}),
+        ('In NCT 15/30 patients improved, against 9 of NCT0123456789.',
+         {'15': None, '30': None, '9': None, '0123456789': 'strain or product code'}),
     ]
     for statement, reasons in dropped:
         assert {n['text']: name_number(statement, n['start'], n['end']) for n in numbers(statement)} == reasons, statement

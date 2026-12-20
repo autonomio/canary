@@ -59,10 +59,14 @@ THE_RUN = re.compile(r"\b(?:this|the recorded|the present|the coverage-guided)\s
 THE_RUN_JOINED = re.compile(r"\b(?:this|the recorded|the present)\s+$", re.IGNORECASE)
 RUN_COUNT_JOINED = re.compile(r"-" + RUN_WORDS.replace(r"\s+", "-") + r"(?:publication|paper|report|record)s?\s+"
                               + RUN_WORDS + r"(?:review|inspection|search|selection|reading)\b", re.IGNORECASE)
-REGISTRIES = r"(?:CTRI|NCT|ISRCTN|ACTRN|ChiCTR|DRKS|EudraCT|IRCT|JPRN|jRCT|KCT|PACTR|TCTR|UMIN|NTR|CRD)"
-REGISTERED = re.compile(r"(?:^|[(\[])" + REGISTRIES + r"(?:[/-]?[0-9][\w/.-]*|[/-][\w/.-]*)?$")
-REGISTRY_NAME = re.compile(r"(?:^|[(\[])" + REGISTRIES + r":?$")
-REGISTERED_AFTER = re.compile(r"(?:[0-9][\w/.-]*)?$")
+REGISTRY_FORMATS = {'NCT': r'[0-9]{8}', 'ISRCTN': r'[0-9]{8}', 'ACTRN': r'[0-9]{14}', 'DRKS': r'[0-9]{8}',
+                    'UMIN': r'[0-9]{9}', 'KCT': r'[0-9]{7}', 'PACTR': r'[0-9]{15}', 'TCTR': r'[0-9]{11}',
+                    'CRD': r'[0-9]{11}', 'NTR': r'[0-9]{3,5}', 'EudraCT': r'[0-9]{4}-[0-9]{6}-[0-9]{2}',
+                    'IRCT': r'[0-9]{8,14}N[0-9]+', 'jRCT': r'[a-z]?[0-9]{9,10}',
+                    'ChiCTR': r'(?:-[A-Z]{2,4}-)?[0-9]{7,10}', 'JPRN': r'(?:UMIN[0-9]{9}|jRCT[a-z]?[0-9]{9,10}|[A-Za-z]+[0-9]+)',
+                    'CTRI': r'[0-9]{4}/[0-9]{2,3}/[0-9A-Za-z]+'}
+REGISTRY_ID = re.compile(r"(?<![\w-])(?:" + "|".join(name + r"(?:\s*[:#]\s*|[\s/-])?" + form
+                                                   for name, form in REGISTRY_FORMATS.items()) + r")(?![\w/-])")
 RUN_COUNT = re.compile(r"\s+" + RUN_WORDS + r"(?:publications|papers|reports|records)\b", re.IGNORECASE)
 UNIT_AFTER = re.compile(r"\s*(?:%|(?:[\u2013\u2014-]|to\b)\s*[0-9]|(?:mg|g|µg|μg|mcg|kg|ml|mL|l|L|mmol|CFU|IU|times|"
                         r"(?:milli|micro|kilo)?grams?|(?:milli)?lit(?:er|re)s?|units?|minutes?|min|hours?|h|days?|weeks?|"
@@ -293,8 +297,9 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     """Why a number in a statement names something rather than measuring it, or None. The rule: a number that counts
     the publications of the run's own review, as in "this review of 54 full publications", "the coverage-guided
     inspection of 52 relevant full publications" or "this 52-publication review", describes the run; a number inside a
-    trial or review registration identifier whose registry name starts its word, as in CTRI/2023/12/ABC123,
-    NCT01234567 or EudraCT 2020-000123-45, is a registration code; a
+    trial or review registration identifier written in its registry's own format, the name joined to the number or
+    separated by a space, colon, hash or hyphen, as in CTRI/2023/12/ABC123, NCT01234567, NCT: 01234567 or EudraCT
+    2020-000123-45, is a registration code; a
     four-digit year after "online" following a semicolon or comma inside a citation's brackets, as in "(2018; online
     2017)", or after "published online", as in "(published online in 2024)", is a publication year; a number after a
     culture-collection code, as in DSM 17938, or a whole number of three or more digits after a microbial genus or its
@@ -312,9 +317,7 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     if (THE_RUN.search(before) and RUN_COUNT.match(after)) or (THE_RUN_JOINED.search(before)
                                                                 and RUN_COUNT_JOINED.match(after)):
         return 'describes the run'
-    token = re.search(r'\S*$', before).group()
-    word = re.search(r'(\S+)\s+$', before[:len(before) - len(token)])
-    if REGISTERED.search(token) or (REGISTERED_AFTER.fullmatch(token) and word and REGISTRY_NAME.search(word.group(1))):
+    if any(m.start() <= start and end <= m.end() for m in REGISTRY_ID.finditer(statement)):
         return 'registration code'
     if COLLECTION.search(before) or (NAMED_STRAIN.search(before) and re.fullmatch(r'[0-9]{3,}', written)
                                      and not UNIT_AFTER.match(after)):
