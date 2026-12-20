@@ -318,7 +318,8 @@ def schemas():
             'study_accounting_rule':dict(protocol.enum('named_claims'),
                 description='named_claims: a study accounting finding that names current claims affects only those '
                     'claims, and keeps the evidence and study results any other claim links; one naming none is traced. '
-                    'Absent on payloads finalized before 0.36.2, which traced every finding.'),
+                    'Copied from the final audit, which records the rule it was bound under; absent when that audit was '
+                    'bound before 0.36.2 and traced every finding.'),
             'summary_notes':dict(arr(S),
                 description='Summary paragraph omissions by recorded position and audit round, the provenance of '
                     'restored paragraphs, or the reason the answer is pending.'),

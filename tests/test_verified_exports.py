@@ -364,17 +364,35 @@ def test_a_study_table_finding_that_names_claims_withholds_only_those_claims(tmp
     assert [row['id'] for row in final['study_results']] == ['R1', 'R2']
     assert final['verification']['study_accounting_issues'] == ['Study table: material audit finding F1']
 
+    assert bound['study_accounting_rule'] == 'named_claims'
+    legacy = {key: value for key, value in bound.items() if key != 'study_accounting_rule'}
+    assert corrections.targets(payload, legacy) == ['C1', 'C2', 'C4']
     effects = corrections.study_accounting_effects
 
     def finalized_under(rule, projection, premise_audits):
         with monkeypatch.context() as earlier:
             earlier.setattr(corrections, 'study_accounting_effects',
-                            lambda *args, **kwargs: effects(*args, **dict(kwargs, named=False, **rule)))
-            earlier.setattr(corrections, 'named_rule', lambda payload: False)
+                            lambda *args, **kwargs: effects(*args, **dict(kwargs, **rule)))
             earlier.setattr(corrections, 'SYNTHESIS_PROJECTION', projection)
-            made = corrections.finalize(payload, bound, [], premise_audits=premise_audits)
-        del made['verification']['study_accounting_rule']
-        return made
+            return corrections.finalize(payload, legacy, [], premise_audits=premise_audits)
+
+    stopped = corrections.finalize(payload, legacy, [], failure='Correction session failed',
+                                   stopped={'kind': 'correction', 'round': 4, 'status': 'failed', 'audit_round': 3,
+                                            'changed_inputs': []})
+    assert {row['claim']['id'] for row in stopped['withheld_claims']} == {'C1', 'C2', 'C4'}
+    assert 'study_accounting_rule' not in stopped['verification']
+    corrections.verify_final(stopped)
+
+    summarised = dict(payload, executive_summary=[{'text': 'The other trial reports its own result.', 'claim_ids': ['C2']}])
+    unsummarised = dict(payload, executive_summary=[])
+    later_audit = audit_validation.bind(unsummarised, audit)
+    for earlier_audit, expected in ((legacy, []), (audit_validation.bind(summarised, audit), summarised['executive_summary'])):
+        if earlier_audit is legacy:
+            earlier_audit = {k: v for k, v in audit_validation.bind(summarised, audit).items() if k != 'study_accounting_rule'}
+        history = [{'round': 0, 'kind': 'research', 'payload': summarised}, {'round': 0, 'kind': 'audit', 'audit': earlier_audit},
+                   {'round': 1, 'kind': 'correction', 'payload': unsummarised}, {'round': 1, 'kind': 'audit', 'audit': later_audit}]
+        paragraphs, _ = corrections.project_summary(unsummarised, later_audit, history, {'C2', 'C3', 'C4', 'C5', 'C6'})
+        assert paragraphs == expected
 
     recorded = finalized_under({'every_synthesis': True}, corrections.PREMISE_PROJECTION, [{'checks': []}])
     assert recorded['claims'] == [] and len(recorded['withheld_claims']) == 6
@@ -386,8 +404,13 @@ def test_a_study_table_finding_that_names_claims_withholds_only_those_claims(tmp
     corrections.verify_final(traced_run)
     relabelled = deepcopy(traced_run)
     relabelled['verification']['study_accounting_rule'] = 'named_claims'
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='recorded study accounting rule differs'):
         corrections.verify_final(relabelled)
+    rebound = deepcopy(traced_run)
+    rebound['independent_audit']['study_accounting_rule'] = 'named_claims'
+    rebound['verification']['study_accounting_rule'] = 'named_claims'
+    with pytest.raises(ValueError):
+        corrections.verify_final(rebound)
     current_run = corrections.finalize(payload, bound, [], premise_audits=[{'checks': []}])
     assert current_run['verification']['projection_version'] == corrections.SYNTHESIS_PROJECTION
     assert [claim['id'] for claim in current_run['claims']] == ['C2', 'C3', 'C4', 'C5', 'C6']
@@ -417,7 +440,8 @@ assert.match(traced, /traced to every claim relying on its records, the rule bef
     def checkpoint(claim_ids):
         saved = dict(final, verification=dict(final['verification'],
                      pending_correction={'round_limit': 3, 'audit_round': 3, 'claim_ids': claim_ids}))
-        files = {'payload.json': saved, 'rounds/003/subject.json': payload, 'rounds/003/audit-bound.json': bound}
+        files = {'payload.json': saved, 'rounds/003/subject.json': payload,
+                 'rounds/003/audit-bound.json': final['independent_audit']}
         for name, value in files.items():
             engine.write(tmp_path/name, value)
         records = [{'path': name, 'sha256': research_bundle.file_hash(tmp_path/name)} for name in files]

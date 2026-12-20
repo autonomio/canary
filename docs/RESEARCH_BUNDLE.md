@@ -487,8 +487,11 @@ keeps its recorded mismatches, and the dashboard says so beside each such report
 A finding that names current claims affects only the claims it names. Its report, study
 and passage IDs still say which evidence and study results it reaches; those are withheld
 unless another claim links them, so a claim the finding leaves out keeps the records it
-cites. Runs finalized from 0.36.2 record `verification.study_accounting_rule: named_claims`.
-A run finalized before then is checked under the rule it recorded, which traced the finding
+cites. Each audit bound from 0.36.2 records `study_accounting_rule: named_claims`, and a run's
+`verification.study_accounting_rule` copies its final audit's. Every projection follows the rule of the
+audit it replays: an audit bound before 0.36.2, a correction checkpoint resting on one, a continuation
+that stops before a fresh audit, and earlier audits whose summaries are reused all keep the rule that
+traced the finding
 to the claims that rely on those records: the claims it names, the claims linked
 directly to an affected study result or evidence item, and the derived comparisons that
 state a combined synthesis's pooled result when an affected result is pooled in it. Under
