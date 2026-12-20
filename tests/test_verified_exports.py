@@ -376,8 +376,14 @@ def test_a_study_table_finding_that_names_claims_withholds_only_those_claims(tmp
     dropped = deepcopy(pooled_final)
     dropped['withheld_study_results'] = [row for row in dropped['study_results'] if row['id'] == 'R1']
     dropped['study_results'] = [row for row in dropped['study_results'] if row['id'] != 'R1']
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='Active claim lacks a current supported audit: C2'):
         corrections.verify_final(dropped)
+    for owner, refusal in (('verification', 'recorded study accounting rule differs'),
+                           ('independent_audit', 'retains evidence or study results with unresolved study accounting')):
+        unruled = deepcopy(pooled_final)
+        del unruled[owner]['study_accounting_rule']
+        with pytest.raises(ValueError, match=refusal):
+            corrections.verify_final(unruled)
     unpooled = deepcopy(pooled_only)
     unpooled['syntheses'][2]['grouping'] = {'decision': 'kept_separate', 'reason': 'Different regimens.'}
     unpooled_final = corrections.finalize(unpooled, audit_validation.bind(unpooled, audit), [])
@@ -429,7 +435,7 @@ def test_a_study_table_finding_that_names_claims_withholds_only_those_claims(tmp
     rebound = deepcopy(traced_run)
     rebound['independent_audit']['study_accounting_rule'] = 'named_claims'
     rebound['verification']['study_accounting_rule'] = 'named_claims'
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='differ from their audited premise projection'):
         corrections.verify_final(rebound)
     current_run = corrections.finalize(payload, bound, [], premise_audits=[{'checks': []}])
     assert current_run['verification']['projection_version'] == corrections.SYNTHESIS_PROJECTION

@@ -73,14 +73,14 @@ def study_accounting_scopes(payload, audit):
         yield 'Study table: material audit finding ' + label, scope
 
 
-def named_rule(audit):
+def named_rule(audit: object) -> bool:
     """Whether an audit was bound under the rule that scopes a study-table finding to the claims it names. An audit
     bound before 0.36.2 governs its projections, and a continuation from it, under the traced rule until a fresh audit
     is bound."""
     return isinstance(audit, dict) and audit.get('study_accounting_rule') == NAMED_CLAIMS
 
 
-def pooled_results(payload, *, every_synthesis=False):
+def pooled_results(payload: dict, *, every_synthesis: bool = False) -> dict[str, set[str]]:
     """Study results each claim relies on through a synthesis: a combined synthesis passes its results to the
     derived comparisons it lists, and every_synthesis passes any synthesis's results to every claim it lists."""
     claims = {claim['id']: claim.get('kind') for claim in payload.get('claims') or []}
@@ -101,9 +101,9 @@ def study_accounting_effects(payload, audit, *, every_synthesis=False, named=Non
 
     A finding that names current claims affects only those claims, and keeps the evidence and study results any other
     claim links; a finding naming none is traced. Payloads finalized before 0.36.2 traced every finding, which
-    named=False reproduces; by default the audit's own rule applies (see named_rule). A combined synthesis passes its results to the derived comparisons stating its pooled
-    result. Before 0.34.2 a synthesis passed them to every claim it lists, which every_synthesis reproduces for
-    checkpoints recorded then.
+    named=False reproduces; by default the audit's own rule applies (see named_rule). A combined synthesis passes its
+    results to the derived comparisons stating its pooled result. Before 0.34.2 a synthesis passed them to every claim
+    it lists, which every_synthesis reproduces for checkpoints recorded then.
     """
     from .study_table import result_passage_ids
 
@@ -145,15 +145,14 @@ def study_accounting_effects(payload, audit, *, every_synthesis=False, named=Non
             others = [identifier for identifier in linked_evidence if identifier not in listed]
             evidence_ids -= {e for identifier in others for e in linked_evidence[identifier]}
             result_ids -= {r for identifier in others for r in linked_results[identifier]}
-            for claim in claims:
-                if claim['id'] in listed:
-                    affected_claims.setdefault(claim['id'], []).append(reason)
-        for claim in claims if not (named and listed & linked_evidence.keys()) else []:
-            identifier = claim['id']
-            if (identifier in listed or linked_evidence[identifier] & evidence_ids
-                    or linked_results[identifier] & result_ids
-                    or passages.intersection(claim_checks.get(identifier, {}).get('passage_ids', []))):
-                affected_claims.setdefault(identifier, []).append(reason)
+            hit = [claim['id'] for claim in claims if claim['id'] in listed]
+        else:
+            hit = [claim['id'] for claim in claims
+                   if claim['id'] in listed or linked_evidence[claim['id']] & evidence_ids
+                   or linked_results[claim['id']] & result_ids
+                   or passages.intersection(claim_checks.get(claim['id'], {}).get('passage_ids', []))]
+        for identifier in hit:
+            affected_claims.setdefault(identifier, []).append(reason)
         affected_evidence.update(evidence_ids)
         affected_results.update(result_ids)
     return affected_claims, affected_evidence, affected_results
@@ -865,8 +864,7 @@ def recorded_premise_projection(payload, basis):
     served = {c['id'] for c in payload.get('claims', [])}
     found = []
     for every_synthesis in (False, True)[:2 if projection(payload) == PREMISE_PROJECTION else 1]:
-        flagged = set(targets(basis, audit, every_synthesis=every_synthesis))
-        found.append(claim_projection(basis, checks, flagged, audit=audit,
+        found.append(claim_projection(basis, checks, set(targets(basis, audit, every_synthesis=every_synthesis)), audit=audit,
                                       blocked=blocked, premise_audits=verification.get('premise_audits', [])))
         if found[-1][0] == served:
             return found[-1]
