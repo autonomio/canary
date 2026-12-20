@@ -275,7 +275,7 @@ assert.doesNotMatch(html, /Admission held/);
 """)
 
 
-def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(tmp_path, monkeypatch):
+def test_a_study_table_finding_that_names_claims_withholds_only_those_claims(tmp_path, monkeypatch):
     from test_study_table import study
 
     initial, manifest = prepared(tmp_path)
@@ -295,7 +295,8 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
     first = raw['claims'][0]
     first.update(kind='reported_finding', study_result_ids=['R1'])
     raw['claims'].extend([
-        dict(first, id='C2', text='The other trial reports its own result.', evidence_ids=['E2'], study_result_ids=['R2']),
+        dict(first, id='C2', text='The other trial reports its own result beside the first.', evidence_ids=['E2'],
+             study_result_ids=['R2', 'R1']),
         dict(first, id='C3', text='Compares results kept separate.', kind='derived_comparison',
              evidence_ids=['E3'], study_result_ids=['R2']),
         dict(first, id='C4', text='States the pooled result.', kind='derived_comparison',
@@ -348,30 +349,48 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
     assert all(check['assessment'] == 'supported' for check in bound['claim_checks'])
 
     affected, _, results = corrections.study_accounting_effects(payload, bound)
-    assert sorted(affected) == ['C1', 'C4'] and results == {'R1'}
-    assert corrections.targets(payload, bound) == ['C1', 'C4']
-    assert corrections.targets(payload, bound, every_synthesis=True) == ['C1', 'C2', 'C3', 'C4', 'C5', 'C6']
+    assert sorted(affected) == ['C1'] and results == set()
+    assert corrections.targets(payload, bound) == ['C1']
+    assert corrections.targets(payload, bound, every_synthesis=True) == ['C1']
+    traced, _, traced_results = corrections.study_accounting_effects(payload, bound, named=False)
+    assert sorted(traced) == ['C1', 'C2', 'C4'] and traced_results == {'R1'}
+    assert corrections.targets(payload, bound, every_synthesis=True, named=False) == ['C1', 'C2', 'C3', 'C4', 'C5', 'C6']
     final = corrections.finalize(payload, bound, [])
-    assert [claim['id'] for claim in final['claims']] == ['C2', 'C3', 'C5', 'C6']
+    assert final['verification']['study_accounting_rule'] == 'named_claims'
+    assert [claim['id'] for claim in final['claims']] == ['C2', 'C3', 'C4', 'C5', 'C6']
     withheld = {row['claim']['id']: row['reason'] for row in final['withheld_claims']}
-    assert set(withheld) == {'C1', 'C4'}
-    assert all('Study table: material audit finding F1' in reason for reason in withheld.values())
-    assert [row['id'] for row in final['study_results']] == ['R2']
+    assert set(withheld) == {'C1'}
+    assert 'Study table: material audit finding F1' in withheld['C1']
+    assert [row['id'] for row in final['study_results']] == ['R1', 'R2']
     assert final['verification']['study_accounting_issues'] == ['Study table: material audit finding F1']
 
     effects = corrections.study_accounting_effects
-    with monkeypatch.context() as earlier:
-        earlier.setattr(corrections, 'study_accounting_effects',
-                        lambda *args, **kwargs: effects(*args, **dict(kwargs, every_synthesis=True)))
-        earlier.setattr(corrections, 'SYNTHESIS_PROJECTION', corrections.PREMISE_PROJECTION)
-        recorded = corrections.finalize(payload, bound, [], premise_audits=[{'checks': []}])
+
+    def finalized_under(rule, projection, premise_audits):
+        with monkeypatch.context() as earlier:
+            earlier.setattr(corrections, 'study_accounting_effects',
+                            lambda *args, **kwargs: effects(*args, **dict(kwargs, named=False, **rule)))
+            earlier.setattr(corrections, 'named_rule', lambda payload: False)
+            earlier.setattr(corrections, 'SYNTHESIS_PROJECTION', projection)
+            made = corrections.finalize(payload, bound, [], premise_audits=premise_audits)
+        del made['verification']['study_accounting_rule']
+        return made
+
+    recorded = finalized_under({'every_synthesis': True}, corrections.PREMISE_PROJECTION, [{'checks': []}])
     assert recorded['claims'] == [] and len(recorded['withheld_claims']) == 6
     corrections.verify_final(recorded)
     corrections.verify_final(final)
     assert recorded['verification']['projection_version'] == corrections.PREMISE_PROJECTION
+    traced_run = finalized_under({}, corrections.SYNTHESIS_PROJECTION, [{'checks': []}])
+    assert [claim['id'] for claim in traced_run['claims']] == ['C3', 'C5', 'C6']
+    corrections.verify_final(traced_run)
+    relabelled = deepcopy(traced_run)
+    relabelled['verification']['study_accounting_rule'] = 'named_claims'
+    with pytest.raises(ValueError):
+        corrections.verify_final(relabelled)
     current_run = corrections.finalize(payload, bound, [], premise_audits=[{'checks': []}])
     assert current_run['verification']['projection_version'] == corrections.SYNTHESIS_PROJECTION
-    assert [claim['id'] for claim in current_run['claims']] == ['C2', 'C3', 'C5', 'C6']
+    assert [claim['id'] for claim in current_run['claims']] == ['C2', 'C3', 'C4', 'C5', 'C6']
     corrections.verify_final(current_run)
     later = deepcopy(recorded)
     later['verification']['projection_version'] = corrections.SYNTHESIS_PROJECTION
@@ -379,7 +398,7 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
         corrections.verify_final(later)
     basis = recorded['verification']['audit_basis']
     assert corrections.recorded_premise_projection(recorded, basis)[0] == set()
-    current = {'C2', 'C3', 'C5', 'C6'}
+    current = {'C3', 'C5', 'C6'}
     for served in (current, {'C2'}, {'C2', 'C3', 'C5', 'C6', 'C4'}):
         mixed = dict(recorded, claims=[{'id': identifier} for identifier in sorted(served)])
         assert corrections.recorded_premise_projection(mixed, basis)[0] == current
@@ -387,6 +406,12 @@ def test_study_table_finding_reaches_a_synthesis_only_through_its_pooled_result(
     run_dashboard(tmp_path, final, """
 assert.match(withheldClaimsHtml(graph), /Study table: material audit finding F1/);
 assert.doesNotMatch(withheldClaimsHtml(graph), /The other trial reports its own result/);
+const named = contributionHtml({contribution: {bytes: 10, limit_bytes: 10485760, within_limit: true}}, graph.verification);
+assert.match(named, /withholds only the claims it names/);
+""")
+    run_dashboard(tmp_path, traced_run, """
+const traced = contributionHtml({contribution: {bytes: 10, limit_bytes: 10485760, within_limit: true}}, graph.verification);
+assert.match(traced, /traced to every claim relying on its records, the rule before 0.36.2/);
 """)
 
     def checkpoint(claim_ids):
@@ -399,9 +424,14 @@ assert.doesNotMatch(withheldClaimsHtml(graph), /The other trial reports its own 
         return research_bundle.correction_checkpoint(tmp_path, {'state': 'finished', 'artifacts': records,
             'specification': {'resolved': {'audit': {'max_correction_rounds': 3}}}})
 
-    for recorded in (['C1', 'C4'], ['C1', 'C2', 'C3', 'C4', 'C5', 'C6']):
+    assert checkpoint(['C1'])[1] == payload
+    for altered in (['C1', 'C4'], ['C1', 'C2', 'C3', 'C4', 'C5', 'C6'], ['C1', 'C2']):
+        with pytest.raises(ValueError, match='Correction checkpoint disagrees'):
+            checkpoint(altered)
+    final = traced_run
+    for recorded in (['C1', 'C2', 'C4'], ['C1', 'C2', 'C3', 'C4', 'C5', 'C6']):
         assert checkpoint(recorded)[1] == payload
-    for altered in (['C1'], ['C1', 'C2', 'C4'], ['C4', 'C1']):
+    for altered in (['C1'], ['C1', 'C4'], ['C4', 'C2', 'C1']):
         with pytest.raises(ValueError, match='Correction checkpoint disagrees'):
             checkpoint(altered)
 

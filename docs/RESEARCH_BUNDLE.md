@@ -484,12 +484,17 @@ studies without a disagreement, and the dashboard marks those reports as seconda
 whether or not Canary holds their text. A study that also records the review as any
 other kind of report must be one the review names. A run checked before this rule
 keeps its recorded mismatches, and the dashboard says so beside each such report.
-A finding that names claims is traced through report, study and passage IDs
+A finding that names current claims affects only the claims it names. Its report, study
+and passage IDs still say which evidence and study results it reaches; those are withheld
+unless another claim links them, so a claim the finding leaves out keeps the records it
+cites. Runs finalized from 0.36.2 record `verification.study_accounting_rule: named_claims`.
+A run finalized before then is checked under the rule it recorded, which traced the finding
 to the claims that rely on those records: the claims it names, the claims linked
 directly to an affected study result or evidence item, and the derived comparisons that
-state a combined synthesis's pooled result when an affected result is pooled in it. A claim
-about another study's own result is not affected because both sit in one synthesis.
-A run finalized before 0.34.2 keeps the answer it recorded under the earlier rule, which
+state a combined synthesis's pooled result when an affected result is pooled in it. Under
+that rule a claim about another study's own result is not affected because both sit in one
+synthesis. A study accounting issue with no named claims, from the mechanical audit, is
+still traced that way. A run finalized before 0.34.2 keeps the answer it recorded under the earlier rule, which
 withheld every claim of such a synthesis. Runs finalized with premise audits from 0.34.3
 record `verification.projection_version: 7` and are checked under the current rule only;
 a version 6 run is checked under whichever rule gives its served claims.

@@ -14,6 +14,7 @@ VERSION = 1
 PROJECTION = 5
 PREMISE_PROJECTION = 6
 SYNTHESIS_PROJECTION = 7
+NAMED_CLAIMS = 'named_claims'
 
 
 def schema(minimum_responses=1, investigation=None):
@@ -72,11 +73,19 @@ def study_accounting_scopes(payload, audit):
         yield 'Study table: material audit finding ' + label, scope
 
 
-def study_accounting_effects(payload, audit, *, every_synthesis=False):
+def named_rule(payload):
+    """Whether a finalized payload was projected with study-table findings scoped to the claims they name."""
+    return (payload.get('verification') or {}).get('study_accounting_rule') == NAMED_CLAIMS
+
+
+def study_accounting_effects(payload, audit, *, every_synthesis=False, named=True):
     """Trace affected study records to evidence, study results and the claims that rely on them.
 
-    A combined synthesis passes its results to the derived comparisons stating its pooled result. Before 0.34.2 a
-    synthesis passed them to every claim it lists, which every_synthesis reproduces for checkpoints recorded then.
+    A finding that names current claims affects only those claims, and keeps the evidence and study results any other
+    claim links; a finding naming none is traced. Payloads finalized before 0.36.2 traced every finding, which
+    named=False reproduces. A combined synthesis passes its results to the derived comparisons stating its pooled
+    result. Before 0.34.2 a synthesis passed them to every claim it lists, which every_synthesis reproduces for
+    checkpoints recorded then.
     """
     from .study_table import result_passage_ids
 
@@ -119,10 +128,17 @@ def study_accounting_effects(payload, audit, *, every_synthesis=False):
         result_ids = {row['id'] for row in payload.get('study_results', [])
                       if row.get('study_id') in studies or references.intersection(row.get('reference_ids', []))
                       or passages.intersection(result_passage_ids([row]))}
-        named = set(scope.get('claim_ids', []))
-        for claim in claims:
+        listed = set(scope.get('claim_ids', []))
+        if named and listed & linked_evidence.keys():
+            others = [identifier for identifier in linked_evidence if identifier not in listed]
+            evidence_ids -= {e for identifier in others for e in linked_evidence[identifier]}
+            result_ids -= {r for identifier in others for r in linked_results[identifier]}
+            for claim in claims:
+                if claim['id'] in listed:
+                    affected_claims.setdefault(claim['id'], []).append(reason)
+        for claim in claims if not (named and listed & linked_evidence.keys()) else []:
             identifier = claim['id']
-            if (identifier in named or linked_evidence[identifier] & evidence_ids
+            if (identifier in listed or linked_evidence[identifier] & evidence_ids
                     or linked_results[identifier] & result_ids
                     or passages.intersection(claim_checks.get(identifier, {}).get('passage_ids', []))):
                 affected_claims.setdefault(identifier, []).append(reason)
@@ -131,7 +147,7 @@ def study_accounting_effects(payload, audit, *, every_synthesis=False):
     return affected_claims, affected_evidence, affected_results
 
 
-def claim_issues(payload, audit, *, every_synthesis=False):
+def claim_issues(payload, audit, *, every_synthesis=False, named=True):
     """Source-binding and study-accounting failures that affect individual claims."""
     mechanical = payload.get("mechanical_audit") or {}
     found = {} if mechanical.get("pass") is True else deepcopy(mechanical.get("claim_issues") or {})
@@ -141,7 +157,7 @@ def claim_issues(payload, audit, *, every_synthesis=False):
             for passage_id in dict.fromkeys(check.get("passage_ids", [])):
                 if passage_id in mismatches:
                     found.setdefault(check["claim_id"], []).append("Audit cites a mismatched passage: " + passage_id)
-    accounting, _, _ = study_accounting_effects(payload, audit, every_synthesis=every_synthesis)
+    accounting, _, _ = study_accounting_effects(payload, audit, every_synthesis=every_synthesis, named=named)
     for identifier, issues in accounting.items():
         found.setdefault(identifier, []).extend(issues)
     return found
@@ -366,7 +382,7 @@ def relationship_omissions(payload, proposed, responses, audit):
                 yield f'premise {source} → {target} from evidence {", ".join(missing)}'
 
 
-def targets(payload, audit, *, every_synthesis=False):
+def targets(payload, audit, *, every_synthesis=False, named=True):
     known = {c['id'] for c in payload.get('claims', [])}
     selected = {c['claim_id'] for c in audit.get('claim_checks', []) if c.get('assessment') != 'supported'}
     selected.update(known - {c['claim_id'] for c in audit.get('claim_checks', [])})
@@ -376,8 +392,8 @@ def targets(payload, audit, *, every_synthesis=False):
             selected.update(set(finding.get('claim_ids') or []) & known)
     if blocking_issues(payload):
         selected.update(known)
-    selected.update(identifier for identifier, issues in claim_issues(payload, audit, every_synthesis=every_synthesis).items()
-                    if issues)
+    selected.update(identifier for identifier, issues in
+                    claim_issues(payload, audit, every_synthesis=every_synthesis, named=named).items() if issues)
     selected.update(i for r in (payload.get('claim_review_checks') or []) if r.get('blocking') for i in r['claim_ids'])
     return [c['id'] for c in payload.get('claims', []) if c['id'] in selected]
 
@@ -713,6 +729,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     final = deepcopy(payload)
     final.update(claims=accepted, withheld_claims=withheld, claim_revisions=deepcopy(history),
         independent_audit=deepcopy(audit), verification={'version': VERSION, 'projection_version': rule,
+            'study_accounting_rule': NAMED_CLAIMS,
             **({'premise_audits': deepcopy(premise_audits)} if premise_audits else {}),
             'audit_basis': {**{k: original.get(k) for k in audit_validation.SNAPSHOT_FIELDS},
                             **{k: original[k] for k in audit_validation.RECORDED_FIELDS if k in original},
@@ -771,7 +788,7 @@ def audit_basis(payload):
     rule = projection(payload)
     audit = payload.get('independent_audit', {})
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
-    _, affected_evidence, affected_results = study_accounting_effects(basis, audit)
+    _, affected_evidence, affected_results = study_accounting_effects(basis, audit, named=named_rule(payload))
     premise_checks = {}
     if rule >= PREMISE_PROJECTION:
         _, _, premise_checks, _ = recorded_premise_projection(payload, basis)
@@ -831,7 +848,8 @@ def recorded_premise_projection(payload, basis):
     served = {c['id'] for c in payload.get('claims', [])}
     found = []
     for every_synthesis in (False, True)[:2 if projection(payload) == PREMISE_PROJECTION else 1]:
-        found.append(claim_projection(basis, checks, set(targets(basis, audit, every_synthesis=every_synthesis)), audit=audit,
+        flagged = set(targets(basis, audit, every_synthesis=every_synthesis, named=named_rule(payload)))
+        found.append(claim_projection(basis, checks, flagged, audit=audit,
                                       blocked=blocked, premise_audits=verification.get('premise_audits', [])))
         if found[-1][0] == served:
             return found[-1]
@@ -850,7 +868,7 @@ def verify_final(payload):
     active = {c['id'] for c in claims}
     evidence = {e['id']: e for e in payload.get('evidence', [])}
     results = {r['id'] for r in payload.get('study_results', [])}
-    _, affected_evidence, affected_results = study_accounting_effects(basis, audit)
+    _, affected_evidence, affected_results = study_accounting_effects(basis, audit, named=named_rule(payload))
     if affected_evidence & evidence.keys() or affected_results & results:
         raise ValueError('Active output retains evidence or study results with unresolved study accounting')
     verification = payload['verification']
@@ -859,7 +877,7 @@ def verify_final(payload):
         if (not accounting or any(scope is None for _, scope in accounting)
                 or verification.get('study_accounting_issues') != [message for message, _ in accounting]):
             raise ValueError('Study accounting findings differ from their recorded scope')
-    flagged = set(targets(basis, audit))
+    flagged = set(targets(basis, audit, named=named_rule(payload)))
     originals = {c['id']: c for c in basis.get('claims', [])}
     if len(active) != len(claims) or len(evidence) != len(payload.get('evidence', [])):
         raise ValueError('Final claims and evidence require unique IDs')

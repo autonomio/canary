@@ -315,6 +315,10 @@ def schemas():
                 description='Unresolved report and study accounting defects retained with the research.'),
             'study_accounting_scoped':dict(B,
                 description='Study accounting findings were traced to the claims and evidence they affect.'),
+            'study_accounting_rule':dict(protocol.enum('named_claims'),
+                description='named_claims: a study accounting finding that names current claims affects only those '
+                    'claims, and keeps the evidence and study results any other claim links; one naming none is traced. '
+                    'Absent on payloads finalized before 0.36.2, which traced every finding.'),
             'summary_notes':dict(arr(S),
                 description='Summary paragraph omissions by recorded position and audit round, the provenance of '
                     'restored paragraphs, or the reason the answer is pending.'),
