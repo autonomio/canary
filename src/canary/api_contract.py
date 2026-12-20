@@ -607,6 +607,9 @@ def schemas():
                             'review':{'enum':['flagged','sampled','escalated','rejected',None]},'reviewed':B,'rejected':B,'changed':B},
                            ['id','claim_id','number','anchor','passages','values','disagree','sampled','score'],closed=False)),
             'scorer':{'anyOf':[ref('MeasurementScorer'),{'type':'null'}]},'offered_scorer':ref('MeasurementOfferedScorer'),
+            'scoring_refused':dict(nullable(S),description='Why the service refuses to run the scorer the setup names, '
+                'such as a scorer prompt it no longer runs or a newer edition; a new setup is the remedy. Null when the '
+                'scorer can run, or the setup names none.'),
             'scoring':arr(ref('MeasurementScoring')),
             'unmatched_verdicts':arr(O),'claims_sharing_id':arr(O),'sample':arr(S),'last_entry':S,
             'standing_conflicts':arr(obj({'subject_id':S,'entry_ids':arr(S)},['subject_id','entry_ids'])),

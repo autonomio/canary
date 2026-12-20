@@ -791,12 +791,18 @@ def test_the_runs_own_counts_online_years_and_registration_codes_from_the_decisi
                            '123': 'registration code'}),
         ('The trial was registered as NCT01234567 and ISRCTN12345678.',
          {'01234567': 'registration code', '12345678': 'registration code'}),
+        ('Trial registration EudraCT 2020-000123-45.',
+         {'2020': 'registration code', '000123': 'registration code', '45': 'registration code'}),
+        ('Registered with ISRCTN: 12345678 (PROSPERO CRD42020123456; NCT 01234567).',
+         {'12345678': 'registration code', '42020123456': 'registration code', '01234567': 'registration code'}),
     ]
     for statement, reasons in dropped:
         assert {n['text']: name_number(statement, n['start'], n['end']) for n in numbers(statement)} == reasons, statement
     for statement in ('This study cites a 52-publication review of other trials.', 'A 12-trial review found it.',
                       'The trial (2018; online 2017 patients) enrolled them.', 'They were published online 2017 mg later.',
-                      'Children received 4 mg twice; 12 of 40 improved.', 'Registration took 12 weeks.'):
+                      'Children received 4 mg twice; 12 of 40 improved.', 'Registration took 12 weeks.',
+                      'Patients received ALBUMIN-5% solution.', 'The UMINs 12 rose.',
+                      'An NCT-style 40 patients.', 'After EudraCT, 12 of 40 improved.'):
         assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
 
 
