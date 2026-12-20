@@ -54,8 +54,13 @@ COLLECTION = re.compile(r"\b(?:ATCC(?:\s+PTA-?)?|BCRC|CECT|CGMCC|CNCM(?:\s+I-)?|
                         r"NRRL(?:\s+B-)?)\s*$")
 RUN_WORDS = r"(?:(?:relevant|full|full-text|selected|inspected|included|acquired|eligible|systematic|scoping|rapid|" \
             r"literature|evidence|recorded)\s+)*"
-THE_RUN = re.compile(r"\b(?:this|the recorded|the present)\s+" + RUN_WORDS + r"(?:review|inspection|search|selection|reading)\s+of\s+$",
-                     re.IGNORECASE)
+THE_RUN = re.compile(r"\b(?:this|the recorded|the present|the coverage-guided)\s+" + RUN_WORDS
+                     + r"(?:review|inspection|search|selection|reading)\s+of\s+$", re.IGNORECASE)
+THE_RUN_JOINED = re.compile(r"\b(?:this|the recorded|the present)\s+$", re.IGNORECASE)
+RUN_COUNT_JOINED = re.compile(r"-" + RUN_WORDS.replace(r"\s+", "-") + r"(?:publication|paper|report|record)s?\s+"
+                              + RUN_WORDS + r"(?:review|inspection|search|selection|reading)\b", re.IGNORECASE)
+REGISTRY = re.compile(r"(?:CTRI|NCT|ISRCTN|ACTRN|ChiCTR|DRKS|EudraCT|IRCT|JPRN|jRCT|KCT|PACTR|TCTR|UMIN|NTR|CRD)"
+                      r"[\w/.-]*$")
 RUN_COUNT = re.compile(r"\s+" + RUN_WORDS + r"(?:publications|papers|reports|records)\b", re.IGNORECASE)
 UNIT_AFTER = re.compile(r"\s*(?:%|(?:[\u2013\u2014-]|to\b)\s*[0-9]|(?:mg|g|µg|μg|mcg|kg|ml|mL|l|L|mmol|CFU|IU|times|"
                         r"(?:milli|micro|kilo)?grams?|(?:milli)?lit(?:er|re)s?|units?|minutes?|min|hours?|h|days?|weeks?|"
@@ -67,6 +72,8 @@ GENERA = ('Akkermansia', 'Bacillus', 'Bacteroides', 'Bifidobacterium', 'Clostrid
 NAMED_STRAIN = re.compile(r"\b(?:(?:" + '|'.join(GENERA) + r")|[A-Z]\.)\s+[a-z]{3,}\s+[A-Z][a-z]+\s+$")
 ONLINE = re.compile(r"(?:[(\[]|(?<![\w\u00c0-\u024f])[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019.-]*(?:['\u2019]s)?(?:\s*[(\[])?)"
                     r"\s*online\s+$")
+ONLINE_IN_CITATION = re.compile(r"[(\[][^()\[\]]*[;,]\s*online\s+$")
+PUBLISHED_ONLINE = re.compile(r"\bpublished\s+online(?:\s+in)?\s+$", re.IGNORECASE)
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
              'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
              'Total', 'Under', 'Until', 'Up', 'With', 'Within', 'Since', 'Through', 'Throughout', 'Despite', 'Than',
@@ -282,7 +289,11 @@ NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*?)(?:['\u2019]s)?(?:\s+|\s*[(\[
 
 def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str, int]] = frozenset()) -> str | None:
     """Why a number in a statement names something rather than measuring it, or None. The rule: a number that counts
-    the publications of the run's own review, as in "this review of 54 full publications", describes the run; a number after a
+    the publications of the run's own review, as in "this review of 54 full publications", "the coverage-guided
+    inspection of 52 relevant full publications" or "this 52-publication review", describes the run; a number inside a
+    trial or review registration identifier, as in CTRI/2023/12/ABC123 or NCT01234567, is a registration code; a
+    four-digit year after "online" following a semicolon or comma inside a citation's brackets, as in "(2018; online
+    2017)", or after "published online", as in "(published online in 2024)", is a publication year; a number after a
     culture-collection code, as in DSM 17938, or a whole number of three or more digits after a microbial genus or its
     initial, a species and a strain's name and before no unit or range, as in Escherichia coli Nissle 1917, is a strain or
     product code; a four-digit year from 1900 to 2099 after
@@ -295,13 +306,20 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     a number joined to letters, as in the strain B94; a number after Table or Figure; the number of a design name, as in
     N-of-1."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
-    if THE_RUN.search(before) and RUN_COUNT.match(after):
+    if (THE_RUN.search(before) and RUN_COUNT.match(after)) or (THE_RUN_JOINED.search(before)
+                                                                and RUN_COUNT_JOINED.match(after)):
         return 'describes the run'
+    if REGISTRY.search(re.search(r'\S*$', before).group()):
+        return 'registration code'
     if COLLECTION.search(before) or (NAMED_STRAIN.search(before) and re.fullmatch(r'[0-9]{3,}', written)
                                      and not UNIT_AFTER.match(after)):
         return 'strain or product code'
     if re.fullmatch(r'(19|20)[0-9]{2}', written) and ONLINE.search(before) and not UNIT_AFTER.match(after) \
             and (not re.search(r'[(\[]\s*online\s+$', before) or CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)):
+        return 'publication year'
+    if re.fullmatch(r'(19|20)[0-9]{2}', written) and not UNIT_AFTER.match(after) and (
+            (ONLINE_IN_CITATION.search(before) and (CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)))
+            or PUBLISHED_ONLINE.search(before)):
         return 'publication year'
     for reason, preceding, shape, following in NAMES:
         if preceding.search(before) and (shape is None or shape.fullmatch(written)) \

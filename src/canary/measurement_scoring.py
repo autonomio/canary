@@ -35,9 +35,10 @@ number or null, the scope the studies observed and the scope the claim asserts, 
 - role: for a row with an envelope value, right when that value gives the number the role the statement gives it (an
   estimate, a bound of its interval, a count, a total, a dose, a time), wrong otherwise; no_envelope_value for a row
   without one;
-- scope: for a row with an envelope value, strengthened when the asserted scope claims more than the observed scope
-  supports (a broader population, a longer duration, a wider dose range, a stronger relation), fine otherwise;
-  no_envelope_value for a row without one;
+- scope: for a row with an envelope value, strengthened when the scope the envelope asserts states more than the
+  claim's statement says (a broader population, a longer duration, a wider dose range, a stronger relation than its
+  words give), fine otherwise. The envelope carries the claim's own words, so a claim broader than its evidence is
+  fine here; no_envelope_value for a row without one;
 - invented: true only when the number appears nowhere in the passages and cannot be computed from them;
 - reason: one or two sentences naming the passage and what it says.
 Score every row exactly once.

@@ -619,7 +619,9 @@ same setup always draws the same rows.
 
 Each sampled row is scored with a review decision whose subject ID is `measurement:ROW` and whose `measurement` object
 holds the edition's SHA-256 and four judgements: `value` right or wrong against the source, `role` right or wrong,
-`scope` fine or strengthened, and `invented` when the number is not in the source at all. A row with no envelope value
+`scope` fine or strengthened, strengthened when the scope the envelope asserts states more than the claim's words,
+as a broader population or a longer duration than the statement gives, and `invented` when the number is not in the
+source at all. A claim broader than its evidence is scored fine there, since the envelope carries the claim's own words. A row with no envelope value
 scores role and scope as `no_envelope_value`. The latest standing score of a row counts; a score recorded for another
 edition does not, and never hides a score for the edition set up. A score that says a row has no envelope value when
 the envelope anchors it, or one when it does not, is listed in `unreadable_decisions` and does not count; the CLI
@@ -630,22 +632,26 @@ or `not scored`; the dashboard shows "Scored by software" when software scored a
 software proposal: a setup proposed by software is listed in `proposed_setup` and counts once a person accepts it, and
 every other decision kind counts a software proposal only once a person accepts it.
 
-Some numbers are not rows: publication years, isotope labels, strain or product codes, table or figure labels, the
-number of a design name, as in N-of-1, and numbers that describe the run are listed in `dropped` with the reason. A strain code is a number joined to letters, as in
+Some numbers are not rows: publication years, isotope labels, strain or product codes, registration codes, table or
+figure labels, the number of a design name, as in N-of-1, and numbers that describe the run are listed in `dropped` with
+the reason. A registration code is a number inside a trial or review registration identifier, as in
+CTRI/2023/12/ABC123, NCT01234567, ISRCTN, ACTRN, ChiCTR or PROSPERO CRD. A strain code is a number joined to letters, as in
 B94, or written after a culture-collection code, as in DSM 17938 or MTCC 5856, or, as a whole number of three or more
 digits with no unit or range after it, after a microbial genus or its initial, a species and a strain's name, as in
 Escherichia coli Nissle 1917 or E. coli Nissle 1917; a dose stays a row, as in "Ondansetron 4 mg", "Children received
 Ondansetron 0.15 milligrams" or "Amoxicillin 250–500 mg". A unit is written short or in full, as mg or milligrams. A
 number describes the run when it counts the run's own publications, and "this", "the recorded" or "the present" names
-the run's review itself, as in "this review of 54 full publications" or "the recorded inspection of 51 relevant full
-publications"; the sources cannot hold it. A count in a review the run cites, as in "this study cites a review of 54
+the run's review itself, as in "this review of 54 full publications", "the recorded inspection of 51 relevant full
+publications" or "the coverage-guided inspection of 52 relevant full publications", or when the count is joined to its
+noun after "this", as in "this 52-publication review"; the sources cannot hold it. A count in a review the run cites, as in "this study cites a review of 54
 publications", stays a row. A year is a publication year after "et al.", in a citation such as "(Wang 2024)"
 or "Wang 2024's", alone in brackets after such a citation, as in "Marchetti et al.'s (2016)" or "Marchetti (2016)", with a letter after it or among several years, as in (2016a) or (2016, 2018), or after a word the first author of one of the run's references is cited by, when that reference's year is the year or within 1 of it, as online and print years often differ,
 as in "Shafaghi 2016 in Iranian patients" or "Freedman (2019)" with a 2018 reference, or alone in brackets directly after a capitalised name, four digits from 1900 to 2099 and
 nothing else inside, whether or not that author has a reference in the run, as in "Weiss (2006)" but not "(2000 mg)". A reference's first author is cited by every word before the comma of "Surname, Given", or else the last word that
 is not a suffix such as Jr., with the word before it when the last word could be initials, as in "Wang XY". A year
 whose first author's surname comes before it, alone or before "et al.", carries `cites`: the surname as written and
-`years`, the reference's year when it is the year written, else every reference year within 1 of it. A year is also a publication year after "online" in a citation, as in "(online 2018)" or "Freedman online 2018"; in a
+`years`, the reference's year when it is the year written, else every reference year within 1 of it. A year is also a publication year after "online" in a citation, as in "(online 2018)", "Freedman online 2018" or
+"(2018; online 2017)", and after "published online", as in "(published online in 2024)"; in a
 two-author citation whose first author is cited, as in "Carter and Fedorowicz (2012)" or "Carter–Fedorowicz's (2012)";
 and in brackets whose citation text continues after a comma or semicolon, as in "Collinson et al. (2020,
 CD003048.pub4)". A year

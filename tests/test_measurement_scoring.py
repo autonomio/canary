@@ -375,3 +375,10 @@ def test_only_a_rejection_or_a_person_score_retires_the_scorer_score_and_a_rejec
     turned = measurement.read(envelopes, workspace, history(scores, extra=[rejection]), research_model='gpt-6.1-sol')
     row = {r['id']: r for r in turned['rows']}['C1/1.04/1']
     assert row['review'] == 'flagged' and row['rejected'] and turned['result']['review']['rejected'] == ['C1/1.04/1']
+
+
+def test_the_scorer_judges_scope_against_the_claims_words_not_its_evidence():
+    prompt = ' '.join(measurement_scoring.PROMPT.split())
+    assert "strengthened when the scope the envelope asserts states more than the claim's statement says" in prompt
+    assert 'a claim broader than its evidence is fine here' in prompt
+    assert 'observed scope supports' not in prompt

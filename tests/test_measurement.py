@@ -771,6 +771,35 @@ def test_a_count_of_the_runs_own_publications_describes_the_run():
         assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
 
 
+def test_the_runs_own_counts_online_years_and_registration_codes_from_the_decision_runs_are_dropped():
+    from canary.measurement import name_number, numbers
+    dropped = [
+        ('For whether nebulised hypertonic saline reduces hospital admission versus nebulised 0.9% saline in infant acute '
+         'bronchiolitis, the coverage-guided inspection of 52 relevant full publications supports a possible modest benefit.',
+         {'0.9': None, '52': 'describes the run'}),
+        ('The coverage-guided inspection of 52 relevant full publications does not justify routinely selecting it.',
+         {'52': 'describes the run'}),
+        ('inspection of Briel et al.’s (2018; online 2017) individual-patient analysis and the STEP stability-method '
+         'report within this 52-publication review supports faster physiological clinical stability',
+         {'2018': 'publication year', '2017': 'publication year', '52': 'describes the run'}),
+        ('Briel et al. (2018; online 2017), using individual data from European randomised placebo-controlled trials',
+         {'2018': 'publication year', '2017': 'publication year'}),
+        ('In Paterson et al.’s ALLEGRO randomized trial (published online in 2024), adults undergoing elective colon '
+         'resection', {'2024': 'publication year'}),
+        ('Kumar et al.’s 2025 mixed abdominal-surgery trial report identifies CTRI/2023/12/ABC123 as its trial '
+         'registration.', {'2025': 'publication year', '2023': 'registration code', '12': 'registration code',
+                           '123': 'registration code'}),
+        ('The trial was registered as NCT01234567 and ISRCTN12345678.',
+         {'01234567': 'registration code', '12345678': 'registration code'}),
+    ]
+    for statement, reasons in dropped:
+        assert {n['text']: name_number(statement, n['start'], n['end']) for n in numbers(statement)} == reasons, statement
+    for statement in ('This study cites a 52-publication review of other trials.', 'A 12-trial review found it.',
+                      'The trial (2018; online 2017 patients) enrolled them.', 'They were published online 2017 mg later.',
+                      'Children received 4 mg twice; 12 of 40 improved.', 'Registration took 12 weeks.'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
+
+
 def test_only_a_number_the_envelope_carries_counts_as_invented():
     rows = rows_for(10, 1)
     drawn = ['A0/1/1', 'D0/1/1']
