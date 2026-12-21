@@ -1,5 +1,6 @@
 import copy
 import io
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -16,11 +17,27 @@ RESULT = 'itt_eradication-Islek'
 
 
 @pytest.fixture
-def drafting(tmp_path, monkeypatch):
-    registry, root = tmp_path / 'registry.json', tmp_path / 'service'
+def drafts(tmp_path):
+    root = tmp_path / 'service'
     root.mkdir()
-    supervisor = SimpleNamespace(registry=registry, root=root, export_cache=None, assessment_drafts=discussion_draft.Drafts(
-        root, None, 'assessment-drafts', assessment_drafts.draft, assessment_drafts.PROMPT_REFERENCE, assessment_drafts.FIELDS))
+    return discussion_draft.Drafts(root, None, 'assessment-drafts', assessment_drafts.draft,
+                                   assessment_drafts.PROMPT_REFERENCE, assessment_drafts.FIELDS)
+
+
+def held_open(drafts, monkeypatch):
+    gate, real = threading.Event(), drafts.work
+
+    def work(*args):
+        real(*args)
+        gate.wait(10)
+    monkeypatch.setattr(drafts, 'work', work)
+    return gate
+
+
+@pytest.fixture
+def drafting(tmp_path, monkeypatch, drafts):
+    registry, root = tmp_path / 'registry.json', tmp_path / 'service'
+    supervisor = SimpleNamespace(registry=registry, root=root, export_cache=None, assessment_drafts=drafts)
     sessions, replies = [], []
 
     def session(workspace, role, model, effort, prompt, shape, **kwargs):
@@ -328,6 +345,59 @@ def test_a_synthesis_draft_covers_the_studies_the_synthesis_names(tmp_path):
                                    for s in graph['syntheses']])
     assert assessment_drafts.material(named, 'certainty', 'itt_eradication', {})['studies'] == ['S1', 'S2', 'S3', 'S4', 'S5']
 
+
+
+def test_a_started_session_reads_pending_even_when_its_worker_finishes_before_the_start_returns(tmp_path, monkeypatch):
+    launched, finished = threading.Event(), threading.Event()
+    starter = threading.get_ident()
+
+    def done(read, execution, directory, save):
+        save(status='complete')
+        finished.set()
+
+    class Launching(threading.Thread):
+        def start(self):
+            super().start()
+            launched.set()
+
+    class FinishOnRelease:
+        def __init__(self):
+            self.lock = threading.Lock()
+
+        def __enter__(self):
+            self.lock.acquire()
+
+        def __exit__(self, *exc):
+            self.lock.release()
+            if threading.get_ident() == starter and launched.is_set():
+                launched.clear()
+                assert finished.wait(10)
+    monkeypatch.setattr(discussion_draft.threading, 'Thread', Launching)
+    sessions = discussion_draft.Drafts(tmp_path, None, 'eager-sessions', done)
+    sessions.lock = FinishOnRelease()
+    for _ in range(3):
+        finished.clear()
+        started = sessions.start('k', lambda: None, claim='k:one')
+        assert finished.is_set()
+        assert started['status'] == 'pending', started
+        assert sessions.receipt('k', started['id'])['status'] == 'complete'
+        assert sessions.pending('k') == []
+
+
+def test_a_draft_that_reads_finished_lets_the_same_draft_start_again_while_its_worker_still_runs(drafting, drafts,
+                                                                                                    monkeypatch):
+    client, key, workspace, replies, _ = drafting
+    gate = held_open(drafts, monkeypatch)
+    try:
+        replies.extend([{}, rob2(workspace)])
+        body = {'kind': 'bias', 'target': RESULT}
+        first = finish(client, key, client.post(f'/api/runs/{key}/assessment-drafts', json=body).json())
+        assert first['status'] == 'failed', first
+        again = client.post(f'/api/runs/{key}/assessment-drafts', json=body)
+        assert again.status_code == 202, again.json()
+        assert finish(client, key, again.json())['status'] == 'complete'
+    finally:
+        gate.set()
 
 
 def test_a_draft_is_not_recorded_when_its_material_changes_a_person_decides_or_the_edition_moves(drafting, monkeypatch):

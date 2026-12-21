@@ -1,11 +1,16 @@
 # Changelog
 
-## v0.36.2 on 20th of December, 2026
+## v0.36.2 on 21st of December, 2026
 
 - Fix a study-table finding that names claims withholding every claim that relies on its records: it now withholds only the claims it names, and keeps the evidence and study results any other claim links, including a study result a surviving derived comparison relies on through a combined synthesis; a finding that names no current claim is still traced to every claim relying on its records.
 - Record the rule on each audit as `study_accounting_rule: named_claims`, copied to the run's `verification.study_accounting_rule`; an audit bound before 0.36.2, a correction checkpoint or continuation resting on one, and earlier audits whose summaries are reused keep the rule that traced every finding, so recorded runs still verify, and a payload whose recorded rule differs from its final audit's is refused.
 - Fix a withheld claim taking a pooled study result out of the active output while a derived comparison stating the pooled result stays, for audits bound from 0.36.2.
 - Show on the dashboard which rule withheld claims for each run's study accounting findings.
+
+## v0.36.1 on 19th of December, 2026
+
+- Fix a restart refused right after a session finishes: a session now gives up its claim in the same step that writes its final status, so once a measurement scoring session or an assessment draft reads finished, starting the same one again no longer answers 409 `scoring_running` or `draft_running`; a draft whose proposal awaits a decision still answers `proposal_open`.
+- Fix a session's start response reading finished while its claim was still held: the response is now the receipt written at the start, so it always reads `pending`, and only the session's own receipt reports it finished.
 
 ## v0.36.0 on 19th of December, 2026
 
