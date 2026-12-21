@@ -1,7 +1,6 @@
 import copy
 import io
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -349,23 +348,40 @@ def test_a_synthesis_draft_covers_the_studies_the_synthesis_names(tmp_path):
 
 
 def test_a_started_session_reads_pending_even_when_its_worker_finishes_before_the_start_returns(tmp_path, monkeypatch):
+    launched, finished = threading.Event(), threading.Event()
+    starter = threading.get_ident()
+
     def done(read, execution, directory, save):
         save(status='complete')
+        finished.set()
 
-    class Eager(threading.Thread):
+    class Launching(threading.Thread):
         def start(self):
             super().start()
-            self.join(0.5)
-    monkeypatch.setattr(discussion_draft.threading, 'Thread', Eager)
+            launched.set()
+
+    class FinishOnRelease:
+        def __init__(self):
+            self.lock = threading.Lock()
+
+        def __enter__(self):
+            self.lock.acquire()
+
+        def __exit__(self, *exc):
+            self.lock.release()
+            if threading.get_ident() == starter and launched.is_set():
+                launched.clear()
+                assert finished.wait(10)
+    monkeypatch.setattr(discussion_draft.threading, 'Thread', Launching)
     sessions = discussion_draft.Drafts(tmp_path, None, 'eager-sessions', done)
+    sessions.lock = FinishOnRelease()
     for _ in range(3):
+        finished.clear()
         started = sessions.start('k', lambda: None, claim='k:one')
+        assert finished.is_set()
         assert started['status'] == 'pending', started
-        for _ in range(400):
-            if sessions.receipt('k', started['id'])['status'] != 'pending':
-                break
-            time.sleep(0.01)
         assert sessions.receipt('k', started['id'])['status'] == 'complete'
+        assert sessions.pending('k') == []
 
 
 def test_a_draft_that_reads_finished_lets_the_same_draft_start_again_while_its_worker_still_runs(drafting, drafts,
