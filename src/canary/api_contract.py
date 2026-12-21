@@ -317,7 +317,8 @@ def schemas():
                 description='Study accounting findings were traced to the claims and evidence they affect.'),
             'study_accounting_rule':dict(protocol.enum('named_claims'),
                 description='named_claims: a study accounting finding that names current claims affects only those '
-                    'claims, and keeps the evidence and study results any other claim links; one naming none is traced. '
+                    'claims, and keeps the evidence and study results any other claim links; a mechanical study accounting issue '
+                    'is traced, and an audit finding naming no current claim stays a run finding. '
                     'Copied from the final audit, which records the rule it was bound under; absent when that audit was '
                     'bound before 0.36.2 and traced every finding.'),
             'summary_notes':dict(arr(S),
