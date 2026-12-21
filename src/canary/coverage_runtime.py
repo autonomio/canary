@@ -958,13 +958,12 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
             faults.append(f"Study result {result['id']} cites mismatched passages: " + ", ".join(sorted(mismatched)))
         if faults:
             study_result_issues[result["id"]] = "; ".join(dict.fromkeys(faults))
-    link_ids = set()
+    link_ids = Counter(link["id"] for link in raw.get("claim_links", []))
     for index, link in enumerate(raw.get("claim_links", [])):
         faults = link_faults[index]
         start = len(issues)
-        if link["id"] in link_ids:
+        if link_ids[link["id"]] > 1:
             issues.append("Duplicate claim link ID: " + link["id"])
-        link_ids.add(link["id"])
         require([link.get("from_claim_id"), link.get("to_claim_id")], claims, "claim", link["id"])
         require(link.get("evidence_ids", []), evidence, "evidence", link["id"])
         uncertainty = link.get("uncertainty", {})

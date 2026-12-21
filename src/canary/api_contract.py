@@ -317,8 +317,10 @@ def schemas():
                 description='Study accounting findings were traced to the claims and evidence they affect.'),
             'changed_inputs_rule':dict(protocol.enum('dependent_claims'),
                 description='dependent_claims: protected inputs a stopped session changed without verified restoration '
-                    'withhold only the claims bound to the sources in papers/, texts/, passages/ or download-receipts/ they name, '
-                    'and every claim when a change names any other input. Absent on runs finalized before 0.36.4, where such '
+                    'withhold only the claims bound to the sources whose files they are (original, canonical text, '
+                    'passages/<id>.jsonl, download-receipts/<id>.json), through evidence, study results, dependency links, '
+                    'syntheses or audit checks that inspected them; evidence and study results read from those sources leave '
+                    'the active output. A change to any other path withholds every claim. Absent on runs finalized before 0.36.4, where such '
                     'changes withheld every claim.'),
             'changed_inputs_traced':dict(B,
                 description='True when every changed input named a source, so only the claims bound to those sources were withheld.'),

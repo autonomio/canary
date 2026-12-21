@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from canary import audit_validation, corrections, coverage_runtime as engine
+from canary import audit_validation, bundle_connectors, corrections, coverage_runtime as engine, research_bundle
 from test_corrections import audit_for, prepared
 
 
@@ -39,6 +39,16 @@ def two_sources(path):
     reviews.append(dict(reviews[0], work_id='W2', passage_ids_read=['W2-p0001'], related_study_ids=[]))
     engine.write(path / 'reviewed-papers.json', reviews)
     return raw, manifest
+
+
+def source_audit(payload):
+    """The fixture audit with C4's supporting check inspecting its own source, W2."""
+    raw = audit_for(payload)
+    for check in raw['claim_checks']:
+        if check['claim_id'] == 'C4':
+            check.update(passage_ids=['W2-p0001'], reference_ids=['W2'])
+    raw['source_reviewed_ids'] = ['W1', 'W2']
+    return raw
 
 
 def link(kind, **changes):
@@ -153,11 +163,13 @@ def test_a_failure_that_names_no_record_still_withholds_every_claim(tmp_path):
     (['passages/W1.jsonl', 'download-receipts/W1.json'], {'C1', 'C2', 'C3'}),
     (['papers/W2.txt', 'selection.json'], {'C1', 'C2', 'C3', 'C4'}),
     (['rounds/001/correction-work/notes.json'], {'C1', 'C2', 'C3', 'C4'}),
+    (['texts/W2.selection.json'], {'C1', 'C2', 'C3', 'C4'}),
+    (['passages/W2.jsonl.bak'], {'C1', 'C2', 'C3', 'C4'}),
 ])
 def test_changed_protected_inputs_withhold_the_claims_bound_to_them(tmp_path, changed, expected):
     two_sources(tmp_path)
     payload = engine.bind_payload(tmp_path)
-    audit = audit_validation.bind(payload, audit_for(payload))
+    audit = audit_validation.bind(payload, source_audit(payload))
     stopped = {'kind': 'correction', 'round': 1, 'status': 'failed', 'audit_round': 0, 'changed_inputs': changed}
     final = corrections.finalize(payload, audit, [], failure='synthetic failure', stopped=stopped)
     withheld = {row['claim']['id']: row['reason'] for row in final['withheld_claims']}
@@ -169,7 +181,8 @@ def test_changed_protected_inputs_withhold_the_claims_bound_to_them(tmp_path, ch
     text = corrections.stopped_text(verification)
     assert ('Claims bound to those sources were withheld' in text) is traced
     assert ('Every claim was withheld' in text) is not traced
-    assert corrections.changed_scope(verification, payload) == (expected if traced else None)
+    assert corrections.changed_scope(verification, payload, audit) == (expected if traced else None)
+    corrections.verify_final(final)
 
     legacy = {key: value for key, value in verification.items() if not key.startswith('changed_inputs_')}
     assert corrections.changed_scope(legacy, payload) is None
@@ -227,7 +240,7 @@ def test_a_payload_bound_under_the_old_rule_still_withholds_every_claim_and_veri
 def test_verification_refuses_a_changed_inputs_record_altered_after_finalizing(tmp_path):
     two_sources(tmp_path)
     payload = engine.bind_payload(tmp_path)
-    audit = audit_validation.bind(payload, audit_for(payload))
+    audit = audit_validation.bind(payload, source_audit(payload))
     stopped = {'kind': 'correction', 'round': 1, 'status': 'failed', 'audit_round': 0, 'changed_inputs': ['texts/W2.txt']}
     final = corrections.finalize(payload, audit, [], failure='synthetic failure', stopped=stopped)
     corrections.verify_final(final)
@@ -256,3 +269,88 @@ def test_verification_refuses_a_changed_inputs_record_altered_after_finalizing(t
     clean['verification'].update(changed_inputs_rule='dependent_claims', changed_inputs_traced=True)
     with pytest.raises(ValueError, match='changed-inputs rule differs'):
         corrections.verify_final(clean)
+
+
+def test_a_supporting_check_that_inspected_a_changed_source_withholds_its_claim(tmp_path):
+    two_sources(tmp_path)
+    payload = engine.bind_payload(tmp_path)
+    audit = audit_validation.bind(payload, audit_for(payload))
+    stopped = {'kind': 'correction', 'round': 1, 'status': 'failed', 'audit_round': 0, 'changed_inputs': ['texts/W1.txt']}
+    final = corrections.finalize(payload, audit, [], failure='synthetic failure', stopped=stopped)
+    assert not final['claims']
+    assert final['verification']['changed_inputs_traced'] is True
+    premise = [{'checks': [{'claim_id': 'C4', 'passage_ids': ['W1-p0001']}]}]
+    found = corrections.changed_records(payload, ['texts/W1.txt'], audit_validation.bind(payload, source_audit(payload)), premise)
+    assert found['claims'] == {'C1', 'C2', 'C3', 'C4'}
+    found = corrections.changed_records(payload, ['texts/W1.txt'], audit_validation.bind(payload, source_audit(payload)))
+    assert found['claims'] == {'C1', 'C2', 'C3'}
+
+
+@pytest.mark.parametrize('record', ['coupling', 'gap', 'result'])
+def test_records_read_from_a_changed_source_leave_the_active_output(tmp_path, record):
+    raw, _ = two_sources(tmp_path)
+    if record == 'coupling':
+        raw['claim_links'] = [link('coupling', evidence_ids=['E4'])]
+    elif record == 'gap':
+        raw['gaps'][0].update(claim_ids=['C1'], evidence_ids=['E4'])
+    else:
+        raw['study_results'].append({'id': 'R2', 'reference_ids': ['W2'], 'result_type': 'measured',
+                                     'fields': {'value': {'text': 'Other value', 'passage_ids': ['W2-p0001']}}})
+    engine.write(tmp_path / 'investigation.json', raw)
+    payload = engine.bind_payload(tmp_path)
+    assert payload['mechanical_audit']['pass']
+    audit = audit_validation.bind(payload, source_audit(payload))
+    stopped = {'kind': 'correction', 'round': 1, 'status': 'failed', 'audit_round': 0, 'changed_inputs': ['texts/W2.txt']}
+    final = corrections.finalize(payload, audit, [], failure='synthetic failure', stopped=stopped)
+    corrections.verify_final(final)
+    with (tmp_path / 'texts/W2.txt').open('a', encoding='utf-8') as source:
+        source.write(' Rewritten by the stopped session.')
+    engine.write(tmp_path / 'payload.json', final)
+    research_bundle.seal(tmp_path)
+    assert len(bundle_connectors.resolvent(tmp_path)['claims']) == 3
+    assert {claim['id'] for claim in final['claims']} == {'C1', 'C2', 'C3'}
+    assert 'E4' not in {e['id'] for e in final['evidence']}
+    assert 'E4' in {e['id'] for e in final['withheld_evidence']}
+    assert all(passage['reference_id'] == 'W1' for e in final['evidence'] for passage in e['verbatims'])
+    assert all(passage['reference_id'] == 'W1' for r in final['study_results']
+               for field in r['fields'].values() for passage in field.get('verbatims', []))
+    if record == 'coupling':
+        assert final['claim_links'] == []
+        assert final['verification']['claim_graph']['dropped_links'][0]['withheld_evidence_ids'] == ['E4']
+    elif record == 'gap':
+        gap = final['gaps'][0]
+        assert (gap['evidence_ids'], gap['withheld_evidence_ids']) == ([], ['E4'])
+    else:
+        assert 'R2' in {r['id'] for r in final['withheld_study_results']}
+        kept = deepcopy(final)
+        kept['study_results'].append(next(r for r in payload['study_results'] if r['id'] == 'R2'))
+        with pytest.raises(ValueError, match='bound to protected inputs changed'):
+            corrections.verify_final(kept)
+    kept = deepcopy(final)
+    kept['evidence'].append(next(e for e in payload['evidence'] if e['id'] == 'E4'))
+    with pytest.raises(ValueError, match='bound to protected inputs changed'):
+        corrections.verify_final(kept)
+
+
+def test_an_untraced_change_leaves_every_source_record_out_of_the_active_output(tmp_path):
+    raw, _ = two_sources(tmp_path)
+    raw['claim_links'] = [link('coupling', evidence_ids=['E4'])]
+    engine.write(tmp_path / 'investigation.json', raw)
+    payload = engine.bind_payload(tmp_path)
+    audit = audit_validation.bind(payload, source_audit(payload))
+    stopped = {'kind': 'correction', 'round': 1, 'status': 'failed', 'audit_round': 0, 'changed_inputs': ['selection.json']}
+    final = corrections.finalize(payload, audit, [], failure='synthetic failure', stopped=stopped)
+    corrections.verify_final(final)
+    assert (final['claims'], final['evidence'], final['study_results'], final['claim_links']) == ([], [], [], [])
+
+
+@pytest.mark.parametrize('order', [('C2', 'C3'), ('C3', 'C2')])
+def test_every_link_sharing_an_id_withholds_its_dependent_claim(tmp_path, order):
+    raw, _ = two_sources(tmp_path)
+    raw['claim_links'] = [link('dependency', to_claim_id=target) for target in order]
+    engine.write(tmp_path / 'investigation.json', raw)
+    payload = engine.bind_payload(tmp_path)
+    final = corrections.finalize(payload, audit_validation.bind(payload, audit_for(payload)), [])
+    withheld = {row['claim']['id']: row['reason'] for row in final['withheld_claims']}
+    assert set(withheld) == {'C2', 'C3'}
+    assert all('Duplicate claim link ID: L1' in reason for reason in withheld.values())
