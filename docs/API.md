@@ -634,12 +634,15 @@ every other decision kind counts a software proposal only once a person accepts 
 
 Some numbers are not rows: publication years, isotope labels, strain or product codes, registration codes, table or
 figure labels, the number of a design name, as in N-of-1, and numbers that describe the run are listed in `dropped` with
-the reason. A registration code is a number inside a trial or review registration identifier written in its
-registry's own format (NCT and eight digits, EudraCT as 2020-000123-45, PROSPERO CRD and eleven digits, and so on),
-the name joined to the number or separated by a space, colon, hash or hyphen (NTR, whose numbers are short, only
-joined or by a colon, hash or hyphen), as in CTRI/2023/12/ABC123, NCT01234567,
-"NCT:01234567", "EudraCT 2020-000123-45" or "ISRCTN: 12345678". A registry name inside another word, as in
-ALBUMIN-5%, or followed by numbers outside its format, as in "NCT 15/30", names no registry, and those numbers stay. A strain code is a number joined to letters, as in
+the reason. A registration code is a number inside a trial or review registration identifier written in a format the study
+table accepts for its registry (NCT and eight digits, EudraCT as 2020-000123-45, PROSPERO CRD and eleven or twelve
+digits, IRCT as 201601180261001N1, and so on), or in a looser form claims write for some, as CTRI/2023/12/ABC123,
+or for a registry the study table does not list (KCT, TCTR, NTR, JPRN). The name is joined to the number or
+separated by a space, colon, hash or hyphen (NTR, whose numbers are short, only joined or by a colon, hash or
+hyphen), as in NCT01234567, "NCT:01234567", "EudraCT 2020-000123-45", "PROSPERO CRD: 420251009838" or
+"ISRCTN: 12345678". A registry name inside another word, as in ALBUMIN-5%, or followed by numbers outside its
+format, as in "NCT 15/30", names no registry, and an identifier followed by a percent sign, a decimal or a unit is
+a measurement, as in "NTR:100%"; those numbers stay. A strain code is a number joined to letters, as in
 B94, or written after a culture-collection code, as in DSM 17938 or MTCC 5856, or, as a whole number of three or more
 digits with no unit or range after it, after a microbial genus or its initial, a species and a strain's name, as in
 Escherichia coli Nissle 1917 or E. coli Nissle 1917; a dose stays a row, as in "Ondansetron 4 mg", "Children received

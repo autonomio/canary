@@ -865,6 +865,30 @@ def test_scale_ends_stated_levels_and_reported_values_are_anchored_where_the_cla
             assert found is not None and found['path'].startswith(path) and found['origin'] == origin, number
 
 
+def test_every_registration_format_the_study_table_accepts_is_dropped_whole_and_a_labelled_value_is_kept():
+    import re
+
+    from canary.measurement import name_number, numbers
+    from canary.study_table import REGISTRY_NUMBERS
+    examples = {'nct': 'NCT01234567', 'isrctn': 'ISRCTN12345678', 'euctr': 'EudraCT 2020-000123-45',
+                'ctis': 'EU CT 2023-500123-45-00', 'actrn': 'ACTRN12620000123456',
+                'chictr': 'ChiCTR-IOR-17012345', 'drks': 'DRKS00012345', 'ctri': 'CTRI/2023/12/012345',
+                'jrct': 'jRCTs031180001', 'umin': 'UMIN000012345', 'pactr': 'PACTR202001123456789',
+                'irct': 'IRCT 201601180261001N1', 'prospero': 'PROSPERO CRD: 420251009838'}
+    assert examples.keys() == REGISTRY_NUMBERS.keys()
+    for key, written in examples.items():
+        identifier = re.search(REGISTRY_NUMBERS[key], written.replace('IRCT ', 'IRCT').replace('CRD: ', 'CRD'))
+        assert identifier is not None, key
+        statement = f'The trial was registered as {written}.'
+        found = {n['text']: name_number(statement, n['start'], n['end']) for n in numbers(statement)}
+        assert found and set(found.values()) == {'registration code'}, (key, found)
+    for statement, kept in (('Recovery (NTR:100% vs placebo:80%).', {'100', '80'}),
+                            ('Response NCT:12345678% and KCT 1234567 mg.', {'12345678', '1234567'}),
+                            ('A score of NCT: 12345678.5 was read.', {'12345678.5'})):
+        found = {n['text']: name_number(statement, n['start'], n['end']) for n in numbers(statement)}
+        assert {text for text, reason in found.items() if reason is None} >= kept, (statement, found)
+
+
 def test_a_score_on_a_number_no_longer_measured_is_listed_rather_than_lost(workspace):
     statement = STATEMENT + ' Registered as NCT01234567.'
     entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
@@ -879,6 +903,12 @@ def test_a_score_on_a_number_no_longer_measured_is_listed_rather_than_lost(works
         'e2': 'The score names a number that is not measured: it is dropped as registration code.',
         'e3': 'The score names no number the claims write.'}
     assert {r['id']: r['score_entry'] for r in read['rows']}['C1/1.04/1'] == 'e4'
+    again = {'id': 'e6', 'replaces': None, 'decision': decision('measurement:C1/01234567/1', score())}
+    twice = measurement.read({'claims': [claim(statement=statement)], 'edition': {'number': 1, 'sha256': SHA}},
+                             workspace, [*entries, again])
+    assert {'subject_id': 'measurement:C1/01234567/1', 'entry_ids': ['e2', 'e6']} in twice['standing_conflicts']
+    assert {u['entry_id'] for u in twice['unreadable_decisions']} == {'e2', 'e3', 'e6'}
+    assert 'C1/01234567/1' not in {r['id'] for r in twice['rows']}
     shared = measurement.read({'claims': [dict(claim(), claim_occurrence=1), dict(claim(), claim_occurrence=2)],
                                'edition': {'number': 1, 'sha256': SHA}}, workspace, entries[:4:3])
     assert [u['problem'] for u in shared['unreadable_decisions']] == [
