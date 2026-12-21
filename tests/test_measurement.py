@@ -771,6 +771,48 @@ def test_a_count_of_the_runs_own_publications_describes_the_run():
         assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
 
 
+def test_the_runs_own_counts_online_years_and_registration_codes_from_the_decision_runs_are_dropped():
+    from canary.measurement import name_number, numbers
+    dropped = [
+        ('For whether nebulised hypertonic saline reduces hospital admission versus nebulised 0.9% saline in infant acute '
+         'bronchiolitis, the coverage-guided inspection of 52 relevant full publications supports a possible modest benefit.',
+         {'0.9': None, '52': 'describes the run'}),
+        ('The coverage-guided inspection of 52 relevant full publications does not justify routinely selecting it.',
+         {'52': 'describes the run'}),
+        ('inspection of Briel et al.’s (2018; online 2017) individual-patient analysis and the STEP stability-method '
+         'report within this 52-publication review supports faster physiological clinical stability',
+         {'2018': 'publication year', '2017': 'publication year', '52': 'describes the run'}),
+        ('Briel et al. (2018; online 2017), using individual data from European randomised placebo-controlled trials',
+         {'2018': 'publication year', '2017': 'publication year'}),
+        ('In Paterson et al.’s ALLEGRO randomized trial (published online in 2024), adults undergoing elective colon '
+         'resection', {'2024': 'publication year'}),
+        ('Kumar et al.’s 2025 mixed abdominal-surgery trial report identifies CTRI/2023/12/ABC123 as its trial '
+         'registration.', {'2025': 'publication year', '2023': 'registration code', '12': 'registration code',
+                           '123': 'registration code'}),
+        ('The trial was registered as NCT01234567 and ISRCTN12345678.',
+         {'01234567': 'registration code', '12345678': 'registration code'}),
+        ('Trial registration EudraCT 2020-000123-45.',
+         {'2020': 'registration code', '000123': 'registration code', '45': 'registration code'}),
+        ('Registered with ISRCTN: 12345678 (PROSPERO CRD42020123456; NCT 01234567).',
+         {'12345678': 'registration code', '42020123456': 'registration code', '01234567': 'registration code'}),
+        ('Registered as NCT:01234567, EudraCT:2020-000123-45, ChiCTR-IOR-17012345 and UMIN#000012345.',
+         {'01234567': 'registration code', '2020': 'registration code', '000123': 'registration code',
+          '45': 'registration code', '17012345': 'registration code', '000012345': 'registration code'}),
+        ('In NCT 15/30 patients improved, against 9 of NCT0123456789.',
+         {'15': None, '30': None, '9': None, '0123456789': 'strain or product code'}),
+        ('NTR 150 cells rose, as registered under NTR1234 and NTR:5678.',
+         {'150': None, '1234': 'registration code', '5678': 'registration code'}),
+    ]
+    for statement, reasons in dropped:
+        assert {n['text']: name_number(statement, n['start'], n['end']) for n in numbers(statement)} == reasons, statement
+    for statement in ('This study cites a 52-publication review of other trials.', 'A 12-trial review found it.',
+                      'The trial (2018; online 2017 patients) enrolled them.', 'They were published online 2017 mg later.',
+                      'Children received 4 mg twice; 12 of 40 improved.', 'Registration took 12 weeks.',
+                      'Patients received ALBUMIN-5% solution.', 'The UMINs 12 rose.',
+                      'An NCT-style 40 patients.', 'After EudraCT, 12 of 40 improved.'):
+        assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
+
+
 def test_only_a_number_the_envelope_carries_counts_as_invented():
     rows = rows_for(10, 1)
     drawn = ['A0/1/1', 'D0/1/1']
@@ -821,3 +863,53 @@ def test_scale_ends_stated_levels_and_reported_values_are_anchored_where_the_cla
             start = statement.index(number)
             found = measurement._anchor(row['envelope'], start, start + len(number), row['origins'])
             assert found is not None and found['path'].startswith(path) and found['origin'] == origin, number
+
+
+def test_every_registration_format_the_study_table_accepts_is_dropped_whole_and_a_labelled_value_is_kept():
+    import re
+
+    from canary.measurement import name_number, numbers
+    from canary.study_table import REGISTRY_NUMBERS
+    examples = {'nct': 'NCT01234567', 'isrctn': 'ISRCTN12345678', 'euctr': 'EudraCT 2020-000123-45',
+                'ctis': 'EU CT 2023-500123-45-00', 'actrn': 'ACTRN12620000123456',
+                'chictr': 'ChiCTR-IOR-17012345', 'drks': 'DRKS00012345', 'ctri': 'CTRI/2023/12/012345',
+                'jrct': 'jRCTs031180001', 'umin': 'UMIN000012345', 'pactr': 'PACTR202001123456789',
+                'irct': 'IRCT 201601180261001N1', 'prospero': 'PROSPERO CRD: 420251009838'}
+    assert examples.keys() == REGISTRY_NUMBERS.keys()
+    for key, written in examples.items():
+        identifier = re.search(REGISTRY_NUMBERS[key], written.replace('IRCT ', 'IRCT').replace('CRD: ', 'CRD'))
+        assert identifier is not None, key
+        statement = f'The trial was registered as {written}.'
+        found = {n['text']: name_number(statement, n['start'], n['end']) for n in numbers(statement)}
+        assert found and set(found.values()) == {'registration code'}, (key, found)
+    for statement, kept in (('Recovery (NTR:100% vs placebo:80%).', {'100', '80'}),
+                            ('Response NCT:12345678% and KCT 1234567 mg.', {'12345678', '1234567'}),
+                            ('A score of NCT: 12345678.5 was read.', {'12345678.5'})):
+        found = {n['text']: name_number(statement, n['start'], n['end']) for n in numbers(statement)}
+        assert {text for text, reason in found.items() if reason is None} >= kept, (statement, found)
+
+
+def test_a_score_on_a_number_no_longer_measured_is_listed_rather_than_lost(workspace):
+    statement = STATEMENT + ' Registered as NCT01234567.'
+    entries = [{'id': 'e1', 'replaces': None, 'decision': decision('measurement:setup', setup([verdict('1.04')]))},
+               {'id': 'e2', 'replaces': None, 'decision': decision('measurement:C1/01234567/1', score())},
+               {'id': 'e3', 'replaces': None, 'decision': decision('measurement:C1/999/1', score())},
+               {'id': 'e4', 'replaces': None, 'decision': decision('measurement:C1/1.04/1', score())},
+               {'id': 'e5', 'replaces': None,
+                'decision': decision('measurement:C1/01234567/1', dict(score(), edition_sha256='b' * 64))}]
+    read = measurement.read({'claims': [claim(statement=statement)], 'edition': {'number': 1, 'sha256': SHA}},
+                            workspace, entries)
+    assert {u['entry_id']: u['problem'] for u in read['unreadable_decisions']} == {
+        'e2': 'The score names a number that is not measured: it is dropped as registration code.',
+        'e3': 'The score names no number the claims write.'}
+    assert {r['id']: r['score_entry'] for r in read['rows']}['C1/1.04/1'] == 'e4'
+    again = {'id': 'e6', 'replaces': None, 'decision': decision('measurement:C1/01234567/1', score())}
+    twice = measurement.read({'claims': [claim(statement=statement)], 'edition': {'number': 1, 'sha256': SHA}},
+                             workspace, [*entries, again])
+    assert {'subject_id': 'measurement:C1/01234567/1', 'entry_ids': ['e2', 'e6']} in twice['standing_conflicts']
+    assert {u['entry_id'] for u in twice['unreadable_decisions']} == {'e2', 'e3', 'e6'}
+    assert 'C1/01234567/1' not in {r['id'] for r in twice['rows']}
+    shared = measurement.read({'claims': [dict(claim(), claim_occurrence=1), dict(claim(), claim_occurrence=2)],
+                               'edition': {'number': 1, 'sha256': SHA}}, workspace, entries[:4:3])
+    assert [u['problem'] for u in shared['unreadable_decisions']] == [
+        'The score names a claim whose ID several claims share.']

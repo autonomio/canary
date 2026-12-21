@@ -200,6 +200,13 @@ def test_the_api_and_cli_name_the_scorer_run_it_and_record_its_scores_as_proposa
     capsys.readouterr()
     started = client.get(route + '/measurement').json()
     assert started['scorer'] == dict(SCORER) and started['sample'] == sorted(r['id'] for r in started['rows'])
+    assert started['scoring_refused'] is None
+    with monkeypatch.context() as upgraded:
+        upgraded.setattr(measurement_scoring, 'PROMPT_SHA256', 'f' * 64)
+        stale = client.get(route + '/measurement').json()
+        jsonschema.validate(stale, tools['canary_measurement']['tool'].outputSchema)
+        assert 'names a scorer prompt this service does not run' in stale['scoring_refused']
+        assert client.post(route + '/measurement/scoring', json={}).json()['code'] == 'scoring_unavailable'
     seen = []
 
     def session(workspace, role, model, effort, prompt, shape, **options):
@@ -276,6 +283,14 @@ assert.match(html,/Scorer and review · waiting for the scorer/);
 assert.match(html,/<code>gpt-6\.3-astra<\/code> version <code>gpt-6\.3-astra<\/code>, effort high/);
 assert.match(html,/neither the research model <code>gpt-6\.1-sol<\/code> nor the builder's <code>builder-model<\/code>/);
 assert.match(html,/data-run-scorer>Have the scorer score 1 number</);
+assert.doesNotMatch(html,/measure-new-setup/);
+S.measurement.k.scoring_refused='The setup names a scorer prompt this service does not run; record a setup naming the current prompt.';
+html=measurementHtml();
+assert.match(html,/data-qa="scoring-refused">The scorer cannot run on this setup: The setup names a scorer prompt this service does not run/);
+assert.doesNotMatch(html,/data-run-scorer/);
+assert.match(html,/<h4 class="measure-new-setup">Record a new setup<\/h4><form class="measure-setup"/);
+S.measurement.k.scoring_refused=null;
+html=measurementHtml();
 assert.match(html,/a tenth, at least five, is drawn once the scorer has scored every number/);
 assert.doesNotMatch(html,/Agreeing, sampled/);
 S.measurement.k=''' + json.dumps(reviewing) + r''';
@@ -384,3 +399,10 @@ def test_only_a_rejection_or_a_person_score_retires_the_scorer_score_and_a_rejec
     turned = measurement.read(envelopes, workspace, history(scores, extra=[rejection]), research_model='gpt-6.1-sol')
     row = {r['id']: r for r in turned['rows']}['C1/1.04/1']
     assert row['review'] == 'flagged' and row['rejected'] and turned['result']['review']['rejected'] == ['C1/1.04/1']
+
+
+def test_the_scorer_judges_scope_against_the_claims_words_not_its_evidence():
+    prompt = ' '.join(measurement_scoring.PROMPT.split())
+    assert "strengthened when the scope the envelope asserts states more than the claim's statement says" in prompt
+    assert 'a claim broader than its evidence is fine here' in prompt
+    assert 'observed scope supports' not in prompt

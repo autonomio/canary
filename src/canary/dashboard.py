@@ -1985,6 +1985,8 @@ class Handler(BaseHTTPRequestHandler):
                                      lambda: bundle_connectors.resolvent(workspace), seen[0], research_model)
             found['last_entry'] = edition['last_entry']
             found['offered_scorer'] = measurement_scoring.offered(research_model)
+            found['scoring_refused'] = (measurement_scoring.unscorable(found)
+                                        if found.get('state') == 'started' and found.get('scorer') else None)
             found['scoring'] = self.supervisor.scoring.pending(row['key'])
         return 200, dict(key=row['key'], **found)
 

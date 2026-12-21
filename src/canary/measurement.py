@@ -54,8 +54,38 @@ COLLECTION = re.compile(r"\b(?:ATCC(?:\s+PTA-?)?|BCRC|CECT|CGMCC|CNCM(?:\s+I-)?|
                         r"NRRL(?:\s+B-)?)\s*$")
 RUN_WORDS = r"(?:(?:relevant|full|full-text|selected|inspected|included|acquired|eligible|systematic|scoping|rapid|" \
             r"literature|evidence|recorded)\s+)*"
-THE_RUN = re.compile(r"\b(?:this|the recorded|the present)\s+" + RUN_WORDS + r"(?:review|inspection|search|selection|reading)\s+of\s+$",
-                     re.IGNORECASE)
+THE_RUN = re.compile(r'\b(?:this|the recorded|the present|the coverage-guided)\s+' + RUN_WORDS
+                     + r'(?:review|inspection|search|selection|reading)\s+of\s+$', re.IGNORECASE)
+THE_RUN_JOINED = re.compile(r'\b(?:this|the recorded|the present)\s+$', re.IGNORECASE)
+RUN_COUNT_JOINED = re.compile(r'-' + RUN_WORDS.replace(r'\s+', '-') + r'(?:publication|paper|report|record)s?\s+'
+                              + RUN_WORDS + r'(?:review|inspection|search|selection|reading)\b', re.IGNORECASE)
+UNPREFIXED_REGISTRIES = {'euctr': ('EudraCT', 'EUCTR'), 'ctis': ('EU CT', 'EU-CT', 'EUCT', 'CTIS')}
+MEASUREMENT_ONLY_REGISTRIES = (('KCT', r'[0-9]{7}'), ('TCTR', r'[0-9]{11}'), ('NTR', r'[0-9]{3,5}'),
+                               ('JPRN', r'-(?:UMIN[0-9]{9}|jRCT[0-9s][0-9]{9}|[A-Za-z]+[0-9]+)'),
+                               ('CTRI', r'/[0-9]{4}/[0-9]{2,3}/[0-9A-Za-z]+'), ('ChiCTR', r'(?:-[A-Z]{2,4}-)?[0-9]{7,10}'),
+                               ('IRCT', r'[0-9]{8,14}N[0-9]+'), ('jRCT', r'[a-z]?[0-9]{9,10}'))
+JOINED_ONLY = frozenset({'NTR'})
+
+
+def _registry_formats() -> list[tuple[str, str]]:
+    """Each registry name with the identifier that follows it: the study table's registration formats, split at the
+    name, then registries the study table does not list and the looser forms claims write for some it does, as a
+    CTRI number whose last part is not six digits."""
+    from .study_table import REGISTRY_NUMBERS
+    found = []
+    for key, pattern in REGISTRY_NUMBERS.items():
+        name = re.match(r'[A-Za-z]+', pattern)
+        if name is None:
+            found.extend((re.escape(alias), pattern) for alias in UNPREFIXED_REGISTRIES[key])
+        else:
+            found.append((name.group(), pattern[name.end():]))
+    found.extend(MEASUREMENT_ONLY_REGISTRIES)
+    return found
+
+
+REGISTRY_ID = re.compile(r'(?<![\w-])(?:' + '|'.join(
+    name + (r'(?:[:#]|-)?' if name in JOINED_ONLY else r'(?:\s*[:#]\s*|[\s/-])?') + '(?:' + form + ')'
+    for name, form in _registry_formats()) + r')(?![\w/-]|\.[0-9])')
 RUN_COUNT = re.compile(r"\s+" + RUN_WORDS + r"(?:publications|papers|reports|records)\b", re.IGNORECASE)
 UNIT_AFTER = re.compile(r"\s*(?:%|(?:[\u2013\u2014-]|to\b)\s*[0-9]|(?:mg|g|µg|μg|mcg|kg|ml|mL|l|L|mmol|CFU|IU|times|"
                         r"(?:milli|micro|kilo)?grams?|(?:milli)?lit(?:er|re)s?|units?|minutes?|min|hours?|h|days?|weeks?|"
@@ -67,6 +97,8 @@ GENERA = ('Akkermansia', 'Bacillus', 'Bacteroides', 'Bifidobacterium', 'Clostrid
 NAMED_STRAIN = re.compile(r"\b(?:(?:" + '|'.join(GENERA) + r")|[A-Z]\.)\s+[a-z]{3,}\s+[A-Z][a-z]+\s+$")
 ONLINE = re.compile(r"(?:[(\[]|(?<![\w\u00c0-\u024f])[A-Z\u00c0-\u024f][\w\u00c0-\u024f'\u2019.-]*(?:['\u2019]s)?(?:\s*[(\[])?)"
                     r"\s*online\s+$")
+ONLINE_IN_CITATION = re.compile(r'[(\[][^()\[\]]*[;,]\s*online\s+$')
+PUBLISHED_ONLINE = re.compile(r'\bpublished\s+online(?:\s+in)?\s+$', re.IGNORECASE)
 NOT_NAMES = ('About', 'After', 'All', 'Almost', 'Among', 'An', 'And', 'Approximately', 'Around', 'At', 'Before', 'Between',
              'By', 'During', 'Each', 'For', 'From', 'In', 'Nearly', 'Of', 'Only', 'Over', 'Overall', 'Some', 'The', 'To',
              'Total', 'Under', 'Until', 'Up', 'With', 'Within', 'Since', 'Through', 'Throughout', 'Despite', 'Than',
@@ -282,7 +314,13 @@ NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*?)(?:['\u2019]s)?(?:\s+|\s*[(\[
 
 def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str, int]] = frozenset()) -> str | None:
     """Why a number in a statement names something rather than measuring it, or None. The rule: a number that counts
-    the publications of the run's own review, as in "this review of 54 full publications", describes the run; a number after a
+    the publications of the run's own review, as in "this review of 54 full publications", "the coverage-guided
+    inspection of 52 relevant full publications" or "this 52-publication review", describes the run; a number inside a
+    trial or review registration identifier written in its registry's own format, the name joined to the number or
+    separated by a space, colon, hash or hyphen (NTR only joined, or by a colon, hash or hyphen), as in
+    CTRI/2023/12/ABC123, NCT01234567, NCT: 01234567 or EudraCT 2020-000123-45, is a registration code; a
+    four-digit year after "online" following a semicolon or comma inside a citation's brackets, as in "(2018; online
+    2017)", or after "published online", as in "(published online in 2024)", is a publication year; a number after a
     culture-collection code, as in DSM 17938, or a whole number of three or more digits after a microbial genus or its
     initial, a species and a strain's name and before no unit or range, as in Escherichia coli Nissle 1917, is a strain or
     product code; a four-digit year from 1900 to 2099 after
@@ -295,13 +333,21 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     a number joined to letters, as in the strain B94; a number after Table or Figure; the number of a design name, as in
     N-of-1."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
-    if THE_RUN.search(before) and RUN_COUNT.match(after):
+    if (THE_RUN.search(before) and RUN_COUNT.match(after)) or (THE_RUN_JOINED.search(before)
+                                                                and RUN_COUNT_JOINED.match(after)):
         return 'describes the run'
+    if any(m.start() <= start and end <= m.end() and not UNIT_AFTER.match(statement[m.end():])
+           for m in REGISTRY_ID.finditer(statement)):
+        return 'registration code'
     if COLLECTION.search(before) or (NAMED_STRAIN.search(before) and re.fullmatch(r'[0-9]{3,}', written)
                                      and not UNIT_AFTER.match(after)):
         return 'strain or product code'
     if re.fullmatch(r'(19|20)[0-9]{2}', written) and ONLINE.search(before) and not UNIT_AFTER.match(after) \
             and (not re.search(r'[(\[]\s*online\s+$', before) or CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)):
+        return 'publication year'
+    if re.fullmatch(r'(19|20)[0-9]{2}', written) and not UNIT_AFTER.match(after) and (
+            (ONLINE_IN_CITATION.search(before) and (CLOSED.match(after) or CLOSED_WITH_TEXT.match(after)))
+            or PUBLISHED_ONLINE.search(before)):
         return 'publication year'
     for reason, preceding, shape, following in NAMES:
         if preceding.search(before) and (shape is None or shape.fullmatch(written)) \
@@ -599,11 +645,23 @@ def read(envelopes: Record, workspace: Path, entries: list[Record], export: Expo
         return False
 
     held, proposals, decided_rows = {}, {}, {}
+    not_measured = {row['id']: 'dropped as ' + row['reason'] for row in joined['dropped']}
+    shared_ids = {row['claim_id'] for row in joined['claims_sharing_id']}
+    for r in rows_of:
+        row_id = r['subject'].removeprefix('measurement:')
+        if (r['subject'] != SETUP and row_id not in anchored
+                and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']):
+            unreadable.append({'entry_id': r['id'], 'subject_id': r['subject'], 'problem': (
+                f'The score names a number that is not measured: it is {not_measured[row_id]}.'
+                if row_id in not_measured else 'The score names a claim whose ID several claims share.'
+                if row_id.split('/', 1)[0] in shared_ids else 'The score names no number the claims write.')})
     for subject in dict.fromkeys(r['subject'] for r in rows_of if r['subject'] != SETUP):
         row_id = subject.removeprefix('measurement:')
         history = [r for r in rows_of if r['subject'] == subject
                    and r['decision']['measurement'].get('edition_sha256') == setup['edition_sha256']]
         conflicting(subject, history)
+        if row_id not in anchored:
+            continue
         if not scorer:
             found = standing_in(history, True)
             if found is not None and fits(row_id, found):
