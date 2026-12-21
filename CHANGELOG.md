@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.36.1 on 19th of December, 2026
+
+- Fix a restart refused right after a session finishes: a session now gives up its claim in the same step that writes its final status, so once a measurement scoring session or an assessment draft reads finished, starting the same one again no longer answers 409 `scoring_running` or `draft_running`; a draft whose proposal awaits a decision still answers `proposal_open`.
+- Fix a session's start response reading finished while its claim was still held: the response is now the receipt written at the start, so it always reads `pending`, and only the session's own receipt reports it finished.
+
 ## v0.36.0 on 19th of December, 2026
 
 - Take a claim's value from the own study result whose outcome numbers it writes when it rests on several of its own results, with no synthesis or one that records no statistics: the result whose estimate, interval, group values, counts, spreads or value fields the claim writes most, with their signs, gives the value, its interval and test as a single result does, and the claim lists `own_result_chosen`; a result competes only when the claim writes two or more places of its numbers, so one coincidental number such as "51 publications", "p < 0.05", a lone interval bound or an age never picks it, each place counts once, a dose, an age, a confidence level or a p-value never counts, a result whose estimate the claim writes on its own outside a range outweighs interval bounds, a tie or an unwritten sign picks none, and none is picked when people recorded the claim's assertion, so the value stays unknown as before.

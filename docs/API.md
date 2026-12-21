@@ -700,7 +700,8 @@ offered, twice, with role and scope `no_envelope_value` when the row has an enve
 has none, or without a reason is listed in the receipt's `left_out`, and the session is asked once to correct them.
 Each score is recorded on its own, so one that cannot be recorded is listed in `left_out` and the rest are kept; a
 session that ends with numbers unscored says how many in its `note`.
-Starting a session while one runs for the run answers 409 `scoring_running`; a setup without a scorer, or a scorer
+Starting a session while one runs for the run answers 409 `scoring_running`. The start's response always reads
+`pending`; once `GET .../measurement/scoring/{scoring_id}` reads the session finished, a new one can start. A setup without a scorer, or a scorer
 whose prompt this service does not run, answers 409 `scoring_unavailable`. Only the named scorer's proposals count; a
 software proposal from any other model, version or prompt is listed in `unreadable_decisions`.
 
@@ -1064,7 +1065,8 @@ nowhere until a person accepts, edits or rejects it. The call returns a receipt 
 target returns 404, a synthesis that names no studies 400, and a review that is not finished 409. While a draft for the
 same target is being written, or a proposal on its subject awaits a decision, another is refused with 409 (`draft_running`
 or `proposal_open`) before any session starts; starting a draft reserves its target, so simultaneous requests start one
-session. A draft that finishes after another proposal was recorded on its subject is not proposed. `GET /api/runs/{key}/assessment-drafts` (MCP `canary_assessment_drafts`) lists the drafts still being
+session. The start's response always reads `pending`; once `GET .../assessment-drafts/{draft_id}` reads a draft
+finished, its target is free of `draft_running`, though `proposal_open` still holds while its proposal awaits a decision. A draft that finishes after another proposal was recorded on its subject is not proposed. `GET /api/runs/{key}/assessment-drafts` (MCP `canary_assessment_drafts`) lists the drafts still being
 written, and the dashboard follows them after a reload.
 
 Drafts are made only on request. From the CLI, `canary assessments KEY --draft RESULT_ID`,
