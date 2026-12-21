@@ -437,6 +437,28 @@ def test_a_study_table_finding_that_names_claims_withholds_only_those_claims(tmp
     rebound['verification']['study_accounting_rule'] = 'named_claims'
     with pytest.raises(ValueError, match='differ from their audited premise projection'):
         corrections.verify_final(rebound)
+    traced_plain = corrections.finalize(payload, legacy, [])
+    assert traced_plain['verification']['projection_version'] == corrections.PROJECTION
+    assert {row['claim']['id'] for row in traced_plain['withheld_claims']} == {'C1', 'C2', 'C4'}
+    corrections.verify_final(traced_plain)
+    rebound_plain = deepcopy(traced_plain)
+    rebound_plain['independent_audit']['study_accounting_rule'] = 'named_claims'
+    rebound_plain['verification']['study_accounting_rule'] = 'named_claims'
+    with pytest.raises(ValueError, match='differ from their audited premise projection'):
+        corrections.verify_final(rebound_plain)
+    assert final['verification']['projection_version'] == corrections.PROJECTION
+    overheld = deepcopy(final)
+    moved = next(claim for claim in overheld['claims'] if claim['id'] == 'C3')
+    overheld['claims'].remove(moved)
+    original = next(claim for claim in payload['claims'] if claim['id'] == 'C3')
+    overheld['withheld_claims'].append(dict(overheld['withheld_claims'][0], claim=deepcopy(original),
+        final_check=next(check for check in bound['claim_checks'] if check['claim_id'] == 'C3'),
+        evidence=[row for row in payload['evidence'] if row['id'] in original['evidence_ids']]))
+    overheld['withheld_evidence'].extend(row for row in overheld['evidence'] if row['id'] == 'E3')
+    overheld['evidence'] = [row for row in overheld['evidence'] if row['id'] != 'E3']
+    overheld['verification'].update(supported_claims=4, withheld_claims=2)
+    with pytest.raises(ValueError, match='differ from their audited premise projection'):
+        corrections.verify_final(overheld)
     current_run = corrections.finalize(payload, bound, [], premise_audits=[{'checks': []}])
     assert current_run['verification']['projection_version'] == corrections.SYNTHESIS_PROJECTION
     assert [claim['id'] for claim in current_run['claims']] == ['C2', 'C3', 'C4', 'C5', 'C6']
@@ -457,6 +479,7 @@ assert.match(withheldClaimsHtml(graph), /Study table: material audit finding F1/
 assert.doesNotMatch(withheldClaimsHtml(graph), /The other trial reports its own result/);
 const named = contributionHtml({contribution: {bytes: 10, limit_bytes: 10485760, within_limit: true}}, graph.verification);
 assert.match(named, /withholds only the claims it names/);
+assert.match(named, /an audit finding that names no current claim stays a run-level finding/);
 """)
     run_dashboard(tmp_path, traced_run, """
 const traced = contributionHtml({contribution: {bytes: 10, limit_bytes: 10485760, within_limit: true}}, graph.verification);

@@ -100,7 +100,8 @@ def study_accounting_effects(payload, audit, *, every_synthesis=False, named=Non
     """Trace affected study records to evidence, study results and the claims that rely on them.
 
     A finding that names current claims affects only those claims, and keeps the evidence and study results any other
-    claim links; a finding naming none is traced. Payloads finalized before 0.36.2 traced every finding, which
+    claim links; a mechanical study accounting issue, which names no claim, is traced, and an audit finding naming no
+    current claim stays a run finding (see run_findings). Payloads finalized before 0.36.2 traced every finding, which
     named=False reproduces; by default the audit's own rule applies (see named_rule). A combined synthesis passes its
     results to the derived comparisons stating its pooled result. Before 0.34.2 a synthesis passed them to every claim
     it lists, which every_synthesis reproduces for checkpoints recorded then.
@@ -932,7 +933,7 @@ def verify_final(payload):
         if len(active) > 1 and not payload.get('claim_links') and not reason:
             raise ValueError('Final claim graph is empty without a recorded reason')
         premise_checks = {}
-        if rule >= PREMISE_PROJECTION:
+        if rule >= PREMISE_PROJECTION or named_rule(audit):
             expected_active, _, premise_checks, _ = recorded_premise_projection(payload, recorded)
             withdrawn = [r for r in payload.get('withheld_claims', []) if r.get('status') == 'withdrawn']
             if active != expected_active or payload['evidence'] != projected_evidence(
