@@ -315,6 +315,15 @@ def schemas():
                 description='Unresolved report and study accounting defects retained with the research.'),
             'study_accounting_scoped':dict(B,
                 description='Study accounting findings were traced to the claims and evidence they affect.'),
+            'changed_inputs_rule':dict(protocol.enum('dependent_claims'),
+                description='dependent_claims: protected inputs a stopped session changed without verified restoration '
+                    'withhold only the claims bound to the sources whose files they are (original, canonical text, '
+                    'passages/<id>.jsonl, download-receipts/<id>.json), through evidence, study results, dependency links, '
+                    'syntheses or audit checks that inspected them; evidence and study results read from those sources leave '
+                    'the active output. A change to any other path withholds every claim. Absent on runs finalized before 0.36.4, where such '
+                    'changes withheld every claim.'),
+            'changed_inputs_traced':dict(B,
+                description='True when every changed input named a source, so only the claims bound to those sources were withheld.'),
             'study_accounting_rule':dict(protocol.enum('named_claims'),
                 description='named_claims: a study accounting finding that names current claims affects only those '
                     'claims, and keeps the evidence and study results any other claim links; a mechanical study accounting issue '
@@ -337,7 +346,8 @@ def schemas():
                     'audit_round null means no audit completed, so every claim is withheld. changed_inputs lists protected '
                     'inputs rewritten, removed or added (workspace paths). The list does not identify a writer. inputs_restored is true '
                     'when Canary discarded the session and verified restoration of those inputs. Changes '
-                    'without verified restoration withhold every claim.'),
+                    'without verified restoration withhold the claims bound to the changed sources, or every claim when a change '
+                    'names no source (see changed_inputs_rule).'),
             'run_findings':dict(arr(obj({'id':S,'severity':S,'description':S,'claim_ids':arr(S),
                 'reference_ids':arr(S),'passage_ids':arr(S)},['severity','description'],closed=False)),
                 description='Material audit findings that name no current claim. They are disclosed for the run, '

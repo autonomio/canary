@@ -113,7 +113,10 @@ stay active. The same holds when a correction round fails; the claims the audit 
 A correction that changes protected inputs is rejected. Canary restores the pre-round inputs and
 records the affected paths in `verification.stopped.changed_inputs`. When `inputs_restored` is true,
 claims passed by the last completed audit stay active. Changes without verified restoration withhold
-every claim. Canary restores the research's `coverage-map.json` without stopping either kind of round
+the claims bound to the changed sources: a source's original, canonical text, `passages/<id>.jsonl` or
+`download-receipts/<id>.json`, read through the claim's evidence, study results, dependency links, syntheses or the
+audit checks that inspected it. Evidence and study results read from those sources leave the active output. Every claim
+is withheld when a change names any other path; `verification.changed_inputs_rule` records this rule. Canary restores the research's `coverage-map.json` without stopping either kind of round
 and records the restoration in `restored_inputs` in the round history.
 
 ## Scientific tools

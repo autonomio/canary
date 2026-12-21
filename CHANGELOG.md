@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.36.4 on 21st of December, 2026
+
+- Fix one faulty record withholding every claim of a run: a study result whose field cites a passage of an undeclared reference, cites an unknown passage or reference, or has no passage now withholds only the claims linking the result and those a synthesis using it lists, so the 19 audit-supported claims of a run like the sumatriptan decision run are served and only the claim on the faulty result is withheld.
+- Apply the same rule to every mechanical record check: an evidence item citing an unknown passage or premise claim, a source whose hash differs, a passage without a committed source, a duplicated claim, evidence, result or claim link ID (every record sharing it), and a faulty claim link withhold only the claims that depend on that record; a contradiction, gap, residue or next question naming an unknown record withholds nothing and is listed in `verification.run_issues`; a check that names no record still withholds every claim.
+- Withhold, when a stopped session changed protected inputs without verified restoration, only the claims bound to the changed sources, through their evidence, study results, dependency links, syntheses or an audit check that inspected the source, and leave the evidence and study results read from those sources out of the active output, so a coupling or gap citing them cannot break the Resolvent export; a source is changed only when its original, canonical text, `passages/<id>.jsonl` or `download-receipts/<id>.json` changed, and a change to any other path, such as `texts/W2.selection.json`, withholds every claim; record the rule as `verification.changed_inputs_rule: dependent_claims` with `changed_inputs_traced`, and keep the rule that withheld every claim for runs finalized before it; a payload that keeps a claim bound to a changed source active, or whose recorded rule or trace differs from its changed inputs, is refused.
+- Show on the dashboard and in exports whether changed inputs withheld the claims bound to them or every claim.
+
 ## v0.36.3 on 21st of December, 2026
 
 - Have the scorer judge scope against the claim's own words: a score is `strengthened` only when the scope the envelope asserts states more than the claim's statement says, so a claim broader than its evidence is no longer marked as an envelope error; the scorer prompt and its SHA-256 change, so a setup naming the old prompt must be replaced.

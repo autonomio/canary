@@ -7,6 +7,7 @@ module or scientific asset is a runtime dependency.
 from __future__ import annotations
 
 import argparse
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, ExitStack, nullcontext
 from datetime import datetime, timedelta, timezone
@@ -848,6 +849,7 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
         for row in jsonl.records(path):
             reference = references.get(row["reference_id"])
             if reference is None:
+                scoped.add(len(issues))
                 issues.append("Passage lacks committed source: " + row["id"]); continue
             text = texts[row["reference_id"]]
             start, end = row.get("start"), row.get("end")
@@ -859,23 +861,38 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
                 scoped.add(len(issues))
                 issues.append(issue)
             passages[row["id"]] = row
+    reference_issues = defaultdict(list)
     for identifier, reference in references.items():
         if hashlib.sha256((workspace / reference["file"]).read_bytes()).hexdigest() != reference["body_sha256"]:
-            issues.append("Original source hash mismatch: " + identifier)
+            reference_issues[identifier].append("Original source hash mismatch: " + identifier)
         if hashlib.sha256((workspace / reference["text_file"]).read_bytes()).hexdigest() != reference["text_sha256"]:
-            issues.append("Canonical source hash mismatch: " + identifier)
-    def require(ids, available, kind, owner):
+            reference_issues[identifier].append("Canonical source hash mismatch: " + identifier)
+        scoped.update(range(len(issues), len(issues) + len(reference_issues.get(identifier, []))))
+        issues.extend(reference_issues.get(identifier, []))
+    def require(ids, available, kind, owner, faults=None):
         for identifier in ids:
             if identifier not in available:
+                if faults is not None:
+                    scoped.add(len(issues))
+                    faults.append(f"{owner}: unknown {kind} {identifier}")
                 issues.append(f"{owner}: unknown {kind} {identifier}")
     claims = {c["id"]: c for c in raw.get("claims", [])}
     evidence = {e["id"]: e for e in raw.get("evidence", [])}
     results = {r["id"]: r for r in raw.get("study_results", [])}
-    for kind, rows, indexed in (("claim", raw.get("claims", []), claims), ("evidence", raw.get("evidence", []), evidence), ("result", raw.get("study_results", []), results)):
-        if len(rows) != len(indexed):
-            issues.append("Duplicate " + kind + " ID")
-    # A claim's own record failures withhold that claim only; shared failures withhold every claim.
-    claim_issues = {}
+    evidence_faults, result_faults, link_faults = defaultdict(list), defaultdict(list), defaultdict(list)
+    duplicated = {}
+    for kind, rows, faults in (("claim", raw.get("claims", []), None), ("evidence", raw.get("evidence", []), evidence_faults),
+                               ("result", raw.get("study_results", []), result_faults)):
+        counts = Counter(row["id"] for row in rows)
+        for identifier in sorted(i for i, n in counts.items() if n > 1):
+            issue = "Duplicate " + kind + " ID: " + identifier
+            scoped.add(len(issues))
+            issues.append(issue)
+            if faults is None:
+                duplicated[identifier] = issue
+            else:
+                faults[identifier].append(issue)
+    claim_issues = {identifier: [issue] for identifier, issue in duplicated.items()}
     for claim in raw.get("claims", []):
         start = len(issues)
         require(claim.get("evidence_ids", []), evidence, "evidence", claim["id"])
@@ -901,41 +918,52 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
         scoped.update(range(start, len(issues)))
     evidence_issues = {}
     for item in payload.get("evidence", []):
-        require(item.get("premise_claim_ids", []), claims, "premise claim", item["id"])
-        require(item.get("passage_ids", []), passages, "passage", item["id"])
+        faults = evidence_faults[item["id"]]
+        require(item.get("premise_claim_ids", []), claims, "premise claim", item["id"], faults)
+        require(item.get("passage_ids", []), passages, "passage", item["id"], faults)
         item["verbatims"] = [passages[p] for p in item.get("passage_ids", []) if p in passages]
         item["reference_ids"] = list(dict.fromkeys(p["reference_id"] for p in item["verbatims"]))
+        faults.extend(i for r in item["reference_ids"] for i in reference_issues.get(r, []))
         mismatched = passage_issues.keys() & item.get("passage_ids", [])
         if not item.get("passage_ids"):
             issue = "Evidence lacks verbatim: " + item["id"]
             scoped.add(len(issues))
             issues.append(issue)
-            evidence_issues[item["id"]] = issue
+            faults.append(issue)
         elif mismatched:
-            evidence_issues[item["id"]] = f"Evidence {item['id']} cites mismatched passages: " + ", ".join(sorted(mismatched))
+            faults.append(f"Evidence {item['id']} cites mismatched passages: " + ", ".join(sorted(mismatched)))
     from .study_table import result_passage_ids
     study_result_issues = {}
     for result in payload.get("study_results", []):
-        require(result.get("reference_ids", []), references, "reference", result["id"])
+        faults = result_faults[result["id"]]
+        require(result.get("reference_ids", []), references, "reference", result["id"], faults)
         cited = set(result_passage_ids([result]))
         for name, field in result.get("fields", {}).items():
             if field is not None:
                 cited.update(field.get("passage_ids", []))
                 field["verbatims"] = [passages[p] for p in field.get("passage_ids", []) if p in passages]
-                require(field.get("passage_ids", []), passages, "passage", result["id"] + "." + name)
+                require(field.get("passage_ids", []), passages, "passage", result["id"] + "." + name, faults)
+                found = []
                 if not field.get("passage_ids"):
-                    issues.append("Result field lacks passage: " + result["id"] + "." + name)
+                    found.append("Result field lacks passage: " + result["id"] + "." + name)
                 if any(passages.get(p, {}).get("reference_id") not in result.get("reference_ids", []) for p in field.get("passage_ids", [])):
-                    issues.append("Result field uses undeclared reference: " + result["id"] + "." + name)
+                    found.append("Result field uses undeclared reference: " + result["id"] + "." + name)
+                scoped.update(range(len(issues), len(issues) + len(found)))
+                issues.extend(found)
+                faults.extend(found)
+        owners = {passages[p]["reference_id"] for p in cited if p in passages} | set(result.get("reference_ids", []))
+        faults.extend(i for r in sorted(owners) for i in reference_issues.get(r, []))
         mismatched = passage_issues.keys() & cited
         if mismatched:
-            study_result_issues[result["id"]] = (
-                f"Study result {result['id']} cites mismatched passages: " + ", ".join(sorted(mismatched)))
-    link_ids = set()
-    for link in raw.get("claim_links", []):
-        if link["id"] in link_ids:
+            faults.append(f"Study result {result['id']} cites mismatched passages: " + ", ".join(sorted(mismatched)))
+        if faults:
+            study_result_issues[result["id"]] = "; ".join(dict.fromkeys(faults))
+    link_ids = Counter(link["id"] for link in raw.get("claim_links", []))
+    for index, link in enumerate(raw.get("claim_links", [])):
+        faults = link_faults[index]
+        start = len(issues)
+        if link_ids[link["id"]] > 1:
             issues.append("Duplicate claim link ID: " + link["id"])
-        link_ids.add(link["id"])
         require([link.get("from_claim_id"), link.get("to_claim_id")], claims, "claim", link["id"])
         require(link.get("evidence_ids", []), evidence, "evidence", link["id"])
         uncertainty = link.get("uncertainty", {})
@@ -943,13 +971,27 @@ def bind_payload(workspace, *, investigation=None, record_edition=False):
             issues.append("Claim link uncertainty class/score mismatch: " + link["id"])
         if not link.get("evidence_ids") or not link.get("reason", "").strip():
             issues.append("Claim link lacks evidence or reason: " + link["id"])
+        faults.extend(issues[start:])
+        scoped.update(range(start, len(issues)))
     for kind in ("contradictions", "gaps", "residue"):
         for record in raw.get(kind, []):
+            start = len(issues)
             require(record.get("claim_ids", []), claims, "claim", record["id"])
             require(record.get("evidence_ids", []), evidence, "evidence", record["id"])
+            scoped.update(range(start, len(issues)))
     for question in raw.get("next_questions", []):
+        start = len(issues)
         require(question.get("gap_ids", []), {r["id"] for r in raw.get("gaps", [])}, "gap", question["id"])
         require(question.get("residue_ids", []), {r["id"] for r in raw.get("residue", [])}, "residue", question["id"])
+        scoped.update(range(start, len(issues)))
+    evidence_issues.update((identifier, "; ".join(dict.fromkeys(found)))
+                           for identifier, found in evidence_faults.items() if found and identifier in evidence)
+    for index, link in enumerate(raw.get("claim_links", [])):
+        found = link_faults[index]
+        ends = [link.get("to_claim_id")] if link.get("kind") == "dependency" else [link.get("from_claim_id"), link.get("to_claim_id")]
+        for claim_id in dict.fromkeys(ends):
+            if claim_id in claims:
+                claim_issues.setdefault(claim_id, []).extend(i for i in dict.fromkeys(found) if i not in claim_issues[claim_id])
     if study_result_issues:
         for claim in claims.values():
             for identifier in dict.fromkeys(claim.get("study_result_ids", [])):
