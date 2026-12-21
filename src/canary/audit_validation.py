@@ -10,6 +10,7 @@ import jsonschema
 from .research_spec import digest
 
 STANDARD_VERSION = 2
+STUDY_ACCOUNTING_RULE = 'named_claims'
 # Deliberately broad: a shared record edit invalidates every dependent judgment.
 SNAPSHOT_FIELDS = ('claims', 'evidence', 'study_results', 'references', 'contradictions',
                    'gaps', 'residue', 'claim_links', 'question_plan', 'selection', 'reviewed_papers',
@@ -315,7 +316,7 @@ def bind(payload, raw, *, passages=()):
                 study_accounting_findings.append(dict(record, id=label))
         findings.append(record)
     audit.update(claim_checks=bound, evidence_checks=independence, findings=findings, validation_issues=errors,
-        study_accounting_findings=study_accounting_findings,
+        study_accounting_findings=study_accounting_findings, study_accounting_rule=STUDY_ACCOUNTING_RULE,
         snapshot_sha256=snapshot(payload), standard_version=STANDARD_VERSION,
         audit_complete=audit.get('audit_complete') is True and not errors and not missing_independence and
             all(c['assessment'] != 'not_checked' for c in bound))

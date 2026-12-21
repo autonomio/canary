@@ -164,6 +164,7 @@ def test_the_api_and_cli_name_the_scorer_run_it_and_record_its_scores_as_proposa
     from test_verified_exports import finish
 
     from canary import api_contract, cli, command_client, coverage_runtime, mcp_server, runs
+    from test_assessment_drafts import held_open
     client, registry, _, dispatch = review_client
     review = tmp_path / 'review'
     review.mkdir()
@@ -251,8 +252,16 @@ def test_the_api_and_cli_name_the_scorer_run_it_and_record_its_scores_as_proposa
     review = scored['result']['review']
     assert review['scored_by_scorer'] == rows and review['state'] == 'reviewing'
     assert len(review['flagged']) == 3 and scored['result']['scored_by']['models'] == ['gpt-6.3-astra']
-    again = client.post(route + '/measurement/scoring', json={}).json()
-    assert wait(client, f"{route}/measurement/scoring/{again['id']}")['note'] == 'The scorer has scored every number.'
+    gate = held_open(dispatch.scoring, monkeypatch)
+    try:
+        again = client.post(route + '/measurement/scoring', json={})
+        assert again.status_code == 202, again.json()
+        assert wait(client, f"{route}/measurement/scoring/{again.json()['id']}")['note'] == 'The scorer has scored every number.'
+        once_more = client.post(route + '/measurement/scoring', json={})
+        assert once_more.status_code == 202, once_more.json()
+        assert wait(client, f"{route}/measurement/scoring/{once_more.json()['id']}")['status'] == 'complete'
+    finally:
+        gate.set()
     assert client.post(route + '/measurement/scoring', json={'rows': 1}).status_code == 400
     assert client.get(route + '/measurement/scoring/' + 'f' * 32).status_code == 404
 

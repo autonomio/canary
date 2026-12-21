@@ -216,7 +216,10 @@ class Drafts:
 
     def start(self, key: str, read: Callable[[], Any], claim: str | None = None, **fields: Any) -> dict:
         """Start a session and return its receipt. A `claim` reserves what the session works on: while one session holds
-        it, starting another with the same claim raises Running with the holder's id and starts nothing."""
+        it, starting another with the same claim raises Running with the holder's id and starts nothing. The session
+        gives up its claim in the same step that writes its final status, so once its receipt reads finished, a new
+        session with the same claim can start. The receipt returned here is the one written at the start, so it always
+        reads pending."""
         with self.lock:
             holder = self.claims.get(claim) if claim is not None else None
             if holder is not None:
@@ -230,9 +233,20 @@ class Drafts:
         receipt = {'id': identifier, 'key': key, 'status': 'pending', 'created_at': engine.now(), **self.fields, **fields,
                    'error': None, 'model': model, 'reasoning_effort': effort, 'prompt_reference': self.prompt_reference}
 
+        def release() -> None:
+            self.active.discard(identifier)
+            if claim is not None and self.claims.get(claim) == identifier:
+                del self.claims[claim]
+
         def save(**fields):
-            receipt.update(fields, updated_at=engine.now())
-            research_bundle.write_json(directory / 'receipt.json', receipt)
+            if fields.get('status', receipt['status']) == 'pending':
+                receipt.update(fields, updated_at=engine.now())
+                research_bundle.write_json(directory / 'receipt.json', receipt)
+                return
+            with self.lock:
+                receipt.update(fields, updated_at=engine.now())
+                research_bundle.write_json(directory / 'receipt.json', receipt)
+                release()
 
         def work():
             try:
@@ -242,21 +256,18 @@ class Drafts:
                 save(status='failed', error='The service could not finish this session.')
             finally:
                 with self.lock:
-                    self.active.discard(identifier)
-                    if claim is not None and self.claims.get(claim) == identifier:
-                        del self.claims[claim]
+                    release()
 
         with self.lock:
             try:
                 save()
+                started = dict(receipt)
                 self.active.add(identifier)
                 threading.Thread(target=work, daemon=True).start()
             except BaseException:
-                self.active.discard(identifier)
-                if claim is not None and self.claims.get(claim) == identifier:
-                    del self.claims[claim]
+                release()
                 raise
-        return dict(receipt)
+        return started
 
     def running(self, identifier: str) -> bool:
         """Whether a session of this kind is running under this id, which is the key its model session runs under."""
