@@ -222,3 +222,37 @@ def test_a_payload_bound_under_the_old_rule_still_withholds_every_claim_and_veri
     final['claims'] = [payload['claims'][0]]
     with pytest.raises(ValueError, match='Active claim lacks a current supported audit: C1'):
         corrections.verify_final(final)
+
+
+def test_verification_refuses_a_changed_inputs_record_altered_after_finalizing(tmp_path):
+    two_sources(tmp_path)
+    payload = engine.bind_payload(tmp_path)
+    audit = audit_validation.bind(payload, audit_for(payload))
+    stopped = {'kind': 'correction', 'round': 1, 'status': 'failed', 'audit_round': 0, 'changed_inputs': ['texts/W2.txt']}
+    final = corrections.finalize(payload, audit, [], failure='synthetic failure', stopped=stopped)
+    corrections.verify_final(final)
+    touched = next(row['claim'] for row in final['withheld_claims'] if row['claim']['id'] == 'C4')
+
+    kept = deepcopy(final)
+    kept['claims'].append(audit_validation.projected_claim(touched, {}))
+    with pytest.raises(ValueError, match='Active output keeps a claim bound to protected inputs'):
+        corrections.verify_final(kept)
+    flipped = deepcopy(final)
+    flipped['verification']['changed_inputs_traced'] = False
+    with pytest.raises(ValueError, match='changed-inputs trace differs'):
+        corrections.verify_final(flipped)
+    relabelled = deepcopy(final)
+    for key in ('changed_inputs_rule', 'changed_inputs_traced'):
+        relabelled['verification'].pop(key)
+    with pytest.raises(ValueError, match='Active output keeps a claim bound to protected inputs'):
+        corrections.verify_final(relabelled)
+    unknown = deepcopy(final)
+    unknown['verification']['changed_inputs_rule'] = 'every_claim'
+    with pytest.raises(ValueError, match='changed-inputs rule differs'):
+        corrections.verify_final(unknown)
+
+    clean = corrections.finalize(payload, audit, [])
+    corrections.verify_final(clean)
+    clean['verification'].update(changed_inputs_rule='dependent_claims', changed_inputs_traced=True)
+    with pytest.raises(ValueError, match='changed-inputs rule differs'):
+        corrections.verify_final(clean)

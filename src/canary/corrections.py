@@ -931,6 +931,18 @@ def verify_final(payload):
     if affected_evidence & evidence.keys() or affected_results & results:
         raise ValueError('Active output retains evidence or study results with unresolved study accounting')
     verification = payload['verification']
+    stopped = verification.get('stopped') or {}
+    changed = stopped.get('changed_inputs') if verification.get('failure') and not stopped.get('inputs_restored') else None
+    snapshot = verification.get('audit_basis') if isinstance(verification.get('audit_basis'), dict) else basis
+    recorded = {k: verification[k] for k in ('changed_inputs_rule', 'changed_inputs_traced') if k in verification}
+    if recorded and (not changed or recorded.get('changed_inputs_rule') != CHANGED_INPUTS_RULE):
+        raise ValueError('The recorded changed-inputs rule differs from the stopped verification')
+    if verification.get('changed_inputs_rule') == CHANGED_INPUTS_RULE and (
+            verification.get('changed_inputs_traced') is not (changed_claims(snapshot, changed) is not None)):
+        raise ValueError('The recorded changed-inputs trace differs from the changed inputs')
+    touched = changed_scope(verification, snapshot)
+    if active and touched is None or active & (touched or set()):
+        raise ValueError('Active output keeps a claim bound to protected inputs changed after the last completed audit')
     if verification.get('study_accounting_rule') != (NAMED_CLAIMS if named_rule(audit) else None):
         raise ValueError('The recorded study accounting rule differs from the final audit')
     if verification.get('study_accounting_scoped'):

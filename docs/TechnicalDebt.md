@@ -22,3 +22,13 @@ Resolvent also checks a run's editions together in `check_editions`: each replac
 question keeps its wording, and each admitted edition keeps its closure. That check reads admission state (closures and
 canonical questions) that a contribution alone does not carry, so the replay does not run it. Canary's own tests cover
 the digest chain; no Canary test has ever checked it with Resolvent's code.
+
+## TD-003: a record naming an unknown claim lists that ID as a withheld claim
+
+Origin: Greybeard pre-PR review of #487.
+
+When a contradiction, gap or residue record names a claim ID that no claim carries, finalizing moves the ID to the
+record's `withheld_claim_ids`, as it does for a claim that was withheld, and the dashboard shows it under "Withheld
+claims". The ID never named a claim. The run issues list the unknown reference (`G1: unknown claim C9`), so the fault
+stays visible, but the record's label is wrong. This was so before #487, which made such records withhold nothing
+instead of every claim; changing the label changes the projection `verify_final` replays, so it needs its own rule.
