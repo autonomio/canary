@@ -15,6 +15,8 @@ PROJECTION = 5
 PREMISE_PROJECTION = 6
 SYNTHESIS_PROJECTION = 7
 NAMED_CLAIMS = audit_validation.STUDY_ACCOUNTING_RULE
+CHANGED_INPUTS_RULE = 'dependent_claims'
+SOURCE_TREES = ('papers', 'texts', 'passages', 'download-receipts')
 
 
 def schema(minimum_responses=1, investigation=None):
@@ -495,6 +497,40 @@ def pending_correction_text(pending):
             "They remain withheld with their last findings until cleared by an independent audit.")
 
 
+def changed_claims(payload, changed):
+    """Claim IDs bound to the references whose source files changed, or None when a change names no reference."""
+    references = {r.get('id') for r in payload.get('references') or [] if isinstance(r, dict)}
+    touched = set()
+    for path in changed:
+        folder, _, name = path.partition('/')
+        identifier = name.split('.', 1)[0]
+        if folder not in SOURCE_TREES or '/' in name or identifier not in references:
+            return None
+        touched.add(identifier)
+    evidence = {e['id'] for e in payload.get('evidence') or []
+                if touched & (set(e.get('reference_ids') or []) | {v.get('reference_id') for v in e.get('verbatims') or []})}
+    results = {r['id'] for r in payload.get('study_results') or []
+               if touched & (set(r.get('reference_ids') or []) | {v.get('reference_id') for f in (r.get('fields') or {}).values()
+                                                                  if isinstance(f, dict) for v in f.get('verbatims') or []})}
+    found = {c['id'] for c in payload.get('claims') or []
+             if evidence & set(c.get('evidence_ids') or []) or results & set(c.get('study_result_ids') or [])}
+    found.update(link.get('to_claim_id') for link in payload.get('claim_links') or []
+                 if link.get('kind') == 'dependency' and evidence & set(link.get('evidence_ids') or []))
+    found.update(identifier for record in payload.get('syntheses') or [] if results & set(record.get('study_result_ids') or [])
+                 for identifier in record.get('claim_ids') or [])
+    return found
+
+
+def changed_scope(verification, payload):
+    """Claims withheld for changed protected inputs: None when every claim is, under the rule the run was finalized with."""
+    stopped = verification.get('stopped') or {}
+    if not stopped.get('changed_inputs') or stopped.get('inputs_restored'):
+        return set()
+    if verification.get('changed_inputs_rule') != CHANGED_INPUTS_RULE:
+        return None
+    return changed_claims(payload, stopped['changed_inputs'])
+
+
 def stopped_text(verification):
     """How a stopped verification left the claims, as reports and exports state it."""
     stopped = verification.get('stopped')
@@ -507,6 +543,9 @@ def stopped_text(verification):
         if stopped.get('inputs_restored'):
             kept = (f"Protected inputs changed ({', '.join(changed)}). The writer is unverified. "
                     'Canary restored them and rejected the round. ' + kept)
+        elif verification.get('changed_inputs_rule') == CHANGED_INPUTS_RULE and verification.get('changed_inputs_traced'):
+            kept = (f"Protected inputs changed ({listed(changed)}). The writer is unverified. Claims bound to those sources "
+                    'were withheld. ' + kept)
         else:
             kept = f"Protected inputs changed ({listed(changed)}). The writer is unverified. Every claim was withheld."
     return (f"Verification stopped: {verification['failure']}. {stopped['kind'].capitalize()} round {stopped['round']} "
@@ -705,8 +744,10 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     mechanical_issues = blocking_issues(payload)
     scoped_issues = claim_issues(payload, audit)
     changed = stopped.get('changed_inputs') if failure and stopped and not stopped.get('inputs_restored') else None
+    touched = changed_claims(payload, changed) if changed else set()
     eligible_ids, dependencies, premise_checks, _ = claim_projection(
-        payload, checks, flagged, audit=audit, blocked=bool(mechanical_issues or changed), premise_audits=premise_audits)
+        payload, checks, flagged | (touched or set()), audit=audit, blocked=bool(mechanical_issues) or touched is None,
+        premise_audits=premise_audits)
     rule = SYNTHESIS_PROJECTION if premise_audits else PROJECTION
     pending_premises = {check['claim_id']: check['reason']
                         for check in (premise_audits[-1].get('pending_checks', []) if premise_audits else [])}
@@ -718,7 +759,8 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
         else:
             material = [f.get('description', '') for f in audit.get('findings', []) if f.get('severity') == 'material'
                 and claim['id'] in (f.get('claim_ids') or [])]
-            reason = (('Protected inputs changed after the last completed audit: ' + listed(changed) if changed else None)
+            reason = (('Protected inputs changed after the last completed audit: ' + listed(changed)
+                       if changed and (touched is None or claim['id'] in touched) else None)
                 or ('Source binding checks failed: ' + '; '.join(mechanical_issues) if mechanical_issues else None)
                 or ('Claim record checks failed: ' + '; '.join(scoped_issues[claim['id']]) if scoped_issues.get(claim['id']) else None)
                 or ('Material finding remains: ' + '; '.join(material) if material else None)
@@ -755,6 +797,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
             'correction_rounds': sum(h.get('kind') == 'correction' for h in history),
             'audit_complete': audit.get('audit_complete', False), 'failure': failure,
             **({'stopped': deepcopy(stopped)} if failure and stopped else {}),
+            **({'changed_inputs_rule': CHANGED_INPUTS_RULE, 'changed_inputs_traced': touched is not None} if changed else {}),
             'run_issues': [issue for issue in (payload.get('mechanical_audit') or {}).get('issues', [])
                            if issue not in mechanical_issues and issue not in scoped],
             'run_findings': run_findings(payload, audit),
@@ -858,14 +901,14 @@ def recorded_premise_projection(payload, basis):
     rule 6 payload neither rule matches, is replayed under the current rule.
     """
     verification = payload['verification']
-    stopped = verification.get('stopped') or {}
-    blocked = bool(stopped.get('changed_inputs') and not stopped.get('inputs_restored'))
+    touched = changed_scope(verification, basis)
+    blocked = touched is None
     audit = payload['independent_audit']
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
     served = {c['id'] for c in payload.get('claims', [])}
     found = []
     for every_synthesis in (False, True)[:2 if projection(payload) == PREMISE_PROJECTION else 1]:
-        found.append(claim_projection(basis, checks, set(targets(basis, audit, every_synthesis=every_synthesis)), audit=audit,
+        found.append(claim_projection(basis, checks, set(targets(basis, audit, every_synthesis=every_synthesis)) | (touched or set()), audit=audit,
                                       blocked=blocked, premise_audits=verification.get('premise_audits', [])))
         if found[-1][0] == served:
             return found[-1]

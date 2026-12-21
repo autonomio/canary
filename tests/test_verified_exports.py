@@ -1067,8 +1067,10 @@ assert.match(withheldClaimsHtml(graph), /W1-p0002/);
     replacement.replace(canonical)
     damaged_source = engine.bind_payload(workspace)
     audit = audit_validation.bind(damaged_source, review)
-    assert damaged_source['mechanical_audit']['claim_blocking_issues'] == ['Canonical source hash mismatch: W1']
-    assert not corrections.finalize(damaged_source, audit, [])['claims']
+    assert damaged_source['mechanical_audit']['claim_blocking_issues'] == []
+    damaged_final = corrections.finalize(damaged_source, audit, [])
+    assert not damaged_final['claims']
+    assert all('Canonical source hash mismatch: W1' in row['reason'] for row in damaged_final['withheld_claims'])
 
 
 def test_unreferenced_slice_mismatch_does_not_count_as_an_evidence_source(tmp_path):
@@ -1155,8 +1157,8 @@ def test_missing_passage_does_not_mask_shared_source_hash_failure(tmp_path):
     final = corrections.finalize(payload, audit, [])
     assert audit['claim_checks'][0]['assessment'] == 'supported'
     assert not final['claims']
-    assert payload['mechanical_audit']['claim_blocking_issues'] == ['Original source hash mismatch: W1']
-    assert final['withheld_claims'][0]['reason'] == 'Source binding checks failed: Original source hash mismatch: W1'
+    assert payload['mechanical_audit']['claim_blocking_issues'] == []
+    assert final['withheld_claims'][0]['reason'] == 'Claim record checks failed: Original source hash mismatch: W1'
 
 
 def test_dependency_and_premise_closure_withholds_supported_dependents(tmp_path):

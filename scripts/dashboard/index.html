@@ -4779,7 +4779,10 @@
     const changed=s.changed_inputs || [], listed=changed.slice(0,5).join(', ')+(changed.length>5 ? ` and ${changed.length-5} more` : '');
     let kept=s.audit_round===null ? 'No audit completed, so every claim was withheld.' : `Only claims audit round ${s.audit_round} passed, unchanged since, stay active; every other claim was withheld.`;
     if(changed.length) {
-      kept=s.inputs_restored ? `Protected inputs changed (${changed.join(', ')}). The writer is unverified. Canary restored them and rejected the round. ${kept}` : `Protected inputs changed (${listed}). The writer is unverified. Every claim was withheld.`;
+      const traced=v.changed_inputs_rule==='dependent_claims' && v.changed_inputs_traced;
+      kept=s.inputs_restored ? `Protected inputs changed (${changed.join(', ')}). The writer is unverified. Canary restored them and rejected the round. ${kept}`
+        : traced ? `Protected inputs changed (${listed}). The writer is unverified. Claims bound to those sources were withheld. ${kept}`
+        : `Protected inputs changed (${listed}). The writer is unverified. Every claim was withheld.`;
     }
     const receipt = s.kind === 'correction' && (revisions || []).find(r=>r.kind===s.kind && r.round===s.round)?.receipt;
     const failure = receipt?.startup_error ? `Correction could not start. ${receipt.startup_error.message}`

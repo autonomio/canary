@@ -466,7 +466,9 @@ def test_correction_can_complete_a_stored_link_without_evidence_ids(tmp_path):
         'kind': 'coupling', 'spec': 'structural:moderate:balanced', 'reason': 'Synthetic dependency.',
         'uncertainty': raw['claims'][0]['uncertainty']}]
     payload = engine.bind_payload(tmp_path, investigation=raw)
-    assert 'Claim link lacks evidence or reason: L1' in corrections.blocking_issues(payload)
+    assert corrections.blocking_issues(payload) == []
+    assert {identifier: 'Claim link lacks evidence or reason: L1' in found
+            for identifier, found in payload['mechanical_audit']['claim_issues'].items()} == {'C1': True, 'C2': True}
     revised = response(payload)
     revised['responses'].append(dict(revised['responses'][0], claim_id='C2', action='dispute',
                                      replacement_claim_ids=[]))
