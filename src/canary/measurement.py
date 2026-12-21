@@ -56,6 +56,7 @@ RUN_WORDS = r"(?:(?:relevant|full|full-text|selected|inspected|included|acquired
             r"literature|evidence|recorded)\s+)*"
 THE_RUN = re.compile(r'\b(?:this|the recorded|the present|the coverage-guided)\s+' + RUN_WORDS
                      + r'(?:review|inspection|search|selection|reading)\s+of\s+$', re.IGNORECASE)
+THE_RUN_UNNAMED = re.compile(r'(?:^|[,;:]\s+)' + RUN_WORDS + r'inspection\s+of\s+$', re.IGNORECASE)
 THE_RUN_JOINED = re.compile(r'\b(?:this|the recorded|the present)\s+$', re.IGNORECASE)
 RUN_COUNT_JOINED = re.compile(r'-' + RUN_WORDS.replace(r'\s+', '-') + r'(?:publication|paper|report|record)s?\s+'
                               + RUN_WORDS + r'(?:review|inspection|search|selection|reading)\b', re.IGNORECASE)
@@ -315,7 +316,8 @@ NAME_BEFORE = re.compile(r"([^\W\d_][\w'\u2019-]*?)(?:['\u2019]s)?(?:\s+|\s*[(\[
 def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str, int]] = frozenset()) -> str | None:
     """Why a number in a statement names something rather than measuring it, or None. The rule: a number that counts
     the publications of the run's own review, as in "this review of 54 full publications", "the coverage-guided
-    inspection of 52 relevant full publications" or "this 52-publication review", describes the run; a number inside a
+    inspection of 52 relevant full publications", an inspection opening the statement or a clause with no article, as
+    in ", inspection of 55 selected full publications supports", or "this 52-publication review", describes the run; a number inside a
     trial or review registration identifier written in its registry's own format, the name joined to the number or
     separated by a space, colon, hash or hyphen (NTR only joined, or by a colon, hash or hyphen), as in
     CTRI/2023/12/ABC123, NCT01234567, NCT: 01234567 or EudraCT 2020-000123-45, is a registration code; a
@@ -333,7 +335,7 @@ def name_number(statement: str, start: int, end: int, works: frozenset[tuple[str
     a number joined to letters, as in the strain B94; a number after Table or Figure; the number of a design name, as in
     N-of-1."""
     before, written, after = statement[:start], statement[start:end], statement[end:]
-    if (THE_RUN.search(before) and RUN_COUNT.match(after)) or (THE_RUN_JOINED.search(before)
+    if ((THE_RUN.search(before) or THE_RUN_UNNAMED.search(before)) and RUN_COUNT.match(after)) or (THE_RUN_JOINED.search(before)
                                                                 and RUN_COUNT_JOINED.match(after)):
         return 'describes the run'
     if any(m.start() <= start and end <= m.end() and not UNIT_AFTER.match(statement[m.end():])

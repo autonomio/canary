@@ -1317,14 +1317,14 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 if claimed.get('value_type') in ('directional', 'boolean') else \
                 unstated('not_applicable', 'The claim rests on no study result.')
         stated_only(text, assertion, issues)
-        envelope_text.stated_level(text, assertion, issues)
+        envelope_text.stated_level(text, assertion, issues, envelope_text.level_sources(basis, passage_text))
         single = mine[0] if len(mine) == 1 else None if pooled_by else basis
         read = []
         if single is not None:
             numbered = _states_a_number(assertion.get('value'))
             found_issues: list[Record] = []
             compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')),
-                                                                 found_issues)
+                                                                 found_issues, passage_text)
             estimated = compared is not None and from_single and ('estimate' in compared or any(
                 i['kind'] in envelope_text.ESTIMATE_LEFT_OUT for i in found_issues))
             if compared is not None and (not numbered or estimated):

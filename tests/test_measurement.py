@@ -762,12 +762,18 @@ def test_a_count_of_the_runs_own_publications_describes_the_run():
     from canary.measurement import name_number, numbers
     for statement in ('Findings within this selected full-text review of 54 relevant publications support it.',
                       'In children undergoing tonsillectomy, the recorded inspection of 51 relevant full publications found',
-                      'In children with acute gastroenteritis, this review of 54 full publications does not show'):
-        [count] = numbers(statement)
-        assert name_number(statement, count['start'], count['end']) == 'describes the run', statement
+                      'In children with acute gastroenteritis, this review of 54 full publications does not show',
+                      'For knee-pain relief at 4–6 weeks in adults with knee osteoarthritis, inspection of 55 selected full '
+                      'publications supports possible modest average benefit',
+                      'Inspection of 55 selected full publications supports it.'):
+        found = {n['text']: name_number(statement, n['start'], n['end']) for n in numbers(statement)}
+        assert {text for text, reason in found.items() if reason == 'describes the run'} == {'51', '54', '55'} & found.keys()
+        assert {reason for text, reason in found.items() if text not in ('51', '54', '55')} <= {None}, statement
     for statement in ('Collinson et al. pooled 82 publications.', 'This review of 54 children found it.',
                       'A review of 12 trials found it.', 'This study cites a review of 54 publications.',
-                      'The present trial followed a search of 40 records.'):
+                      'The present trial followed a search of 40 records.', 'An inspection of 40 publications found it.',
+                      'Smith’s inspection of 40 publications found it.', 'In adults, inspection of 40 patients found it.',
+                      'In adults, review of 40 publications found it.'):
         assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
 
 
