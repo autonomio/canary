@@ -197,18 +197,22 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             reason = 'The envelopes could not be mapped onto this contribution: ' + failure(error)
     graded = {}
+    relations: dict[str, str] = {}
     if reason is None:
         graded = {claim['id']: ungraded[claim['id']] for claim in document['claims']
                   if claim['id'] in ungraded and claim['uncertainty'] != ungraded[claim['id']]}
     elif kept is not None:
         held = {claim['id']: claim for claim in previous['claims'] if 'envelope' in claim}
         earlier = (previous['method_metadata'].get('claim_envelopes') or {}).get('graded') or {}
+        recorded = (previous['method_metadata'].get('claim_envelopes') or {}).get('relations') or {}
         for claim in document['claims']:
             if claim['id'] in held and claim['id'] not in (touched or set()):
                 claim['envelope'] = held[claim['id']]['envelope']
                 claim['uncertainty'] = held[claim['id']]['uncertainty']
                 if claim['id'] in earlier:
                     graded[claim['id']] = earlier[claim['id']]
+                if claim['id'] in recorded:
+                    relations[claim['id']] = recorded[claim['id']]
         named = {key for claim in document['claims'] if 'envelope' in claim for key in _named(claim['envelope'])}
         studies = [s for s in previous.get('studies') or [] if isinstance(s, dict) and isinstance(s.get('id'), str)]
         records = {s['id']: s for s in studies}
@@ -230,11 +234,13 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
     if reason is None:
         local = document['method_metadata'].get('id_map', {}).get('claims') or {}
         sent = {claim['id'] for claim in claims if 'envelope' in claim}
-        relations = {local[row['claim_id']]: issue['recorded'] for row in found.get('claims') or [] if isinstance(row, dict)
-                     for issue in row.get('issues') or [] if isinstance(issue, dict)
-                     and issue.get('kind') == 'relation_not_stated' and local.get(row.get('claim_id')) in sent}
-        if relations:
-            status['relations'] = relations
+        relations = {local[row['claim_id']]: issue['recorded'] for row in found.get('claims') or []
+                     if isinstance(row, dict) and isinstance(row.get('claim_id'), str) and local.get(row['claim_id']) in sent
+                     and isinstance(row.get('issues'), list)
+                     for issue in row['issues'] if isinstance(issue, dict) and issue.get('kind') == 'relation_not_stated'
+                     and isinstance(issue.get('recorded'), str)}
+    if relations:
+        status['relations'] = relations
     if reason is None and failed:
         local = document['method_metadata']['id_map']['claims']
         texts = {key: 'The envelope could not be mapped onto this contribution: '

@@ -901,3 +901,23 @@ def test_an_edition_keeps_the_relation_the_model_recorded_where_the_envelope_sen
     contribution, found = mapping_inputs(tmp_path / 'plain')
     sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
     assert 'relations' not in sent['method_metadata']['claim_envelopes']
+
+
+@pytest.mark.resolvent_refuses
+def test_a_kept_envelope_keeps_its_recorded_relation_and_a_malformed_row_is_left_out(tmp_path):
+    previous = {'schema_version': '1.4', 'result': {'limitations': []},
+                'method_metadata': {'claim_envelopes': {'relations': {'c1': 'causal', 'c2': 'causal'}}},
+                'claims': [{'id': 'c1', 'uncertainty': 'medium', 'envelope': {'design': {'study_ids': ['K1']}}},
+                           {'id': 'c2', 'uncertainty': 'medium', 'envelope': {'design': {'study_ids': ['K2']}}}],
+                'studies': [{'id': 'K1'}, {'id': 'K2'}]}
+    failure = {'protocol': '1.4', 'failure': {'error': 'RuntimeError: builder broke'}}
+    sent = sealed_envelopes.embed(previous, failure, contribution_editions.builder(), 'correction', kept=previous,
+                                  touched={'c2'})
+    assert sent['method_metadata']['claim_envelopes']['relations'] == {'c1': 'causal'}
+    contribution, found = mapping_inputs(tmp_path)
+    issue = {'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}
+    found['claims'] += [{'claim_id': ['C1'], 'envelope': None, 'issues': [issue]},
+                        {'claim_id': 'C1', 'envelope': None, 'issues': 'not a list'}]
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    assert sent['method_metadata']['claim_envelopes']['built'] is True
+    assert 'relations' not in sent['method_metadata']['claim_envelopes']
