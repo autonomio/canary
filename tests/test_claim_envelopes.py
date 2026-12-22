@@ -1936,12 +1936,11 @@ OTTAWA = ('In Le Saux et al.’s 2005 randomized double-blind Ottawa trial in ch
           'randomization (43/253 [17.0%] versus 53/246 [21.5%]; P=0.20).')
 
 
-def ottawa(text, relation='causal', **recorded):
+def ottawa(text, relation='causal'):
     graph = {'claims': [claim(text=text, asserted_scope=dict(SCOPE, comparators=['Placebo']),
                               assertion=dict(ASSERTION, relation=relation, value_type='quantitative'))],
              'study_results': [result(arms=[{'role': 'intervention', 'events': bound('43'), 'total': bound('253')},
-                                            {'role': 'comparator', 'events': bound('53'), 'total': bound('246')}],
-                                      **recorded)]}
+                                            {'role': 'comparator', 'events': bound('53'), 'total': bound('246')}])]}
     return graph
 
 
@@ -1953,8 +1952,14 @@ def test_a_causal_relation_for_a_comparison_the_claim_does_not_state_as_causal_i
                    'pain at 3 days with immediate amoxicillin than with watchful waiting (risk ratio 0.53, 95% CI 0.35–0.79).')
     rows, _ = built(ottawa(observation))
     assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
-    rows, _ = built(ottawa(OTTAWA.format(verb='showed a lower risk and a delay in').replace('amoxicillin (', 'amoxicillin (')))
-    assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+    for named in ('was associated with an increased risk of', 'showed a significantly reduced rate of', 'showed a lower risk and a delay in'):
+        rows, _ = built(ottawa(OTTAWA.format(verb=named)))
+        assert rows[0]['envelope']['assertion']['relation'] == 'comparative', named
+    for text in ('Immediate versus delayed antibiotic prescribing showed similar ear pain on day 3 (17.0% versus 21.5%).',
+                 'In children with reduced immunity, amoxicillin versus placebo showed less ear pain on day 3.',
+                 'Ibuprofen to relieve pain was given to both groups; amoxicillin versus placebo showed less ear pain.'):
+        rows, _ = built(ottawa(text))
+        assert rows[0]['envelope']['assertion']['relation'] == 'comparative', text
     for verb in ('reduced', 'did not reduce', 'shortened the duration of', 'led to less', 'may prevent', 'hastened relief of',
                  'alleviated', 'helped relieve', 'sped up recovery from'):
         rows, _ = built(ottawa(OTTAWA.format(verb=verb)))

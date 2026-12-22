@@ -9,6 +9,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .coverage_protocol import RELATIONS
+
 Record = dict[str, Any]
 
 NAME = 'claim-envelopes.json'
@@ -238,7 +240,7 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
                      if isinstance(row, dict) and isinstance(row.get('claim_id'), str) and local.get(row['claim_id']) in sent
                      and isinstance(row.get('issues'), list)
                      for issue in row['issues'] if isinstance(issue, dict) and issue.get('kind') == 'relation_not_stated'
-                     and isinstance(issue.get('recorded'), str)}
+                     and issue.get('recorded') in RELATIONS}
     if relations:
         status['relations'] = relations
     if reason is None and failed:

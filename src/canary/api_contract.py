@@ -596,7 +596,7 @@ def schemas():
                                 ['source','stored_as_of_edition','note']),
             'sent':{'anyOf':[obj({'edition':I,'protocol':{'enum':['1.4','1.5','1.6']},'built_at':{'enum':['sealing','correction','rebuild']},'built':B,
                                   'builder':obj({'version':nullable(S),'builder_sha256':nullable(S)}),
-                                  'claims':I,'with_envelope':I,'graded':obj({},closed=False),'relations':obj({},closed=False),'reason':S,
+                                  'claims':I,'with_envelope':I,'graded':obj({},closed=False),'relations':{'type':'object','additionalProperties':{'enum':list(protocol.RELATIONS)}},'reason':S,
                                   'not_sent':arr(obj({'claim_id':S,'reason':S},['claim_id','reason'])),
                                   'unmapped':arr(obj({'canary_claim_id':S,'reason':S},['canary_claim_id','reason'])),
                                   'studies_left_out':arr(obj({'study_id':S,'reason':S},['study_id','reason'])),

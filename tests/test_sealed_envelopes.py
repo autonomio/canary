@@ -917,7 +917,8 @@ def test_a_kept_envelope_keeps_its_recorded_relation_and_a_malformed_row_is_left
     contribution, found = mapping_inputs(tmp_path)
     issue = {'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}
     found['claims'] += [{'claim_id': ['C1'], 'envelope': None, 'issues': [issue]},
-                        {'claim_id': 'C1', 'envelope': None, 'issues': 'not a list'}]
+                        {'claim_id': 'C1', 'envelope': None, 'issues': 'not a list'},
+                        {'claim_id': 'C1', 'envelope': None, 'issues': [dict(issue, recorded='correlational')]}]
     sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
     assert sent['method_metadata']['claim_envelopes']['built'] is True
     assert 'relations' not in sent['method_metadata']['claim_envelopes']

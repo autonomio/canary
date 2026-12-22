@@ -751,30 +751,44 @@ def _derivation(result: Record) -> Any:
 CAUSAL_VERBS = ('cause', 'reduce', 'increase', 'decrease', 'improve', 'shorten', 'lengthen', 'prevent', 'lower', 'raise',
                 'relieve', 'worsen', 'protect', 'eliminate', 'induce', 'halve', 'double', 'alleviate', 'hasten', 'accelerate',
                 'attenuate', 'enhance', 'mitigate', 'abolish', 'boost', 'help', 'speed', 'delay', 'avert')
-CAUSAL_WORDS = re.compile(r'(?i)\b(?:causal(?:ly)?|caus(?:es|ed|ing)|(?:reduc|increas|decreas|improv|rais|reliev|induc|eliminat|halv|doubl'
+CAUSAL_PHRASES = re.compile(r'(?i)\b(?:causal(?:ly)?|sped\s+up|speed(?:s|ed)?\s+up|(?:led|leads?|leading)\s+to'
+                            r'|result(?:s|ed|ing)?\s+in|effects?\s+of|attributable\s+to|because\s+of'
+                            r'|(?:may|might|can|could|will|would|did|does|do|must|should)\s+(?:not\s+)?(?:'
+                            + '|'.join(CAUSAL_VERBS) + r'))\b')
+CAUSAL_FORMS = re.compile(r'(?i)\b(?:caus(?:es|ed|ing)|(?:reduc|increas|decreas|improv|rais|reliev|induc|eliminat|halv|doubl'
                           r'|alleviat|accelerat|attenuat|enhanc|mitigat)(?:es|ed|ing)|(?:shorten|lengthen|prevent|lower|worsen'
-                          r'|protect|hasten|abolish|boost|help|delay|avert)(?:s|ed|ing|es)?(?<!lower)(?<!help)(?<!delay)'
-                          r'|sped\s+up|speed(?:s|ed)?\s+up|(?:led|leads?|leading)\s+to'
-                          r'|result(?:s|ed|ing)?\s+in|effects?\s+of|attributable\s+to|because\s+of'
-                          r'|(?:to|may|might|can|could|will|would|did|does|do|must|should)\s+(?:not\s+)?(?:' + '|'.join(CAUSAL_VERBS)
-                          + r'))\b')
+                          r'|protect|hasten|abolish|boost|help|delay|avert)(?:s|ed|ing|es)?(?<!lower)(?<!help)(?<!delay))\b')
+NOT_A_VERB_AFTER = re.compile(r'(?i)(?:^|[(;:]|\b(?:a|an|the|with|of|for|in|by|versus|vs\.?|than|and|or|without|to|its|their'
+                              r'|whose))\s*(?:\w+ly\s+)*$')
+
+
+def states_causation(statement: str) -> bool:
+    """Whether a claim's words state causation: a phrase such as led to, resulted in or did not reduce, or a causal verb
+    such as reduced or shortened used as a verb. A form after an article, a preposition, a conjunction or the start of
+    the statement names a thing, as in an increased risk, versus delayed prescribing, children with reduced immunity or
+    ibuprofen to relieve pain, and states none."""
+    if CAUSAL_PHRASES.search(statement):
+        return True
+    return any(not NOT_A_VERB_AFTER.search(statement[max(0, found.start() - 80):found.start()])
+               for found in CAUSAL_FORMS.finditer(statement))
+
+
 RELATION_NOT_STATED = 'relation_not_stated'
 
 
 def stated_relation(statement: str, assertion: Record, scope: Record | None, recorded_by: str | None,
                     issues: list[Record]) -> None:
     """Send a model's causal relation for a reported comparison of groups as comparative when the claim's own words state
-    no causation: no causal verb such as reduced, shortened or did not prevent, and no phrase such as led to, resulted in
-    or effect of. A comparison of groups is a group-comparison value or a scope that names a comparator. The relation the
-    model recorded is listed as `relation_not_stated`, and the edition keeps it in `claim_envelopes.relations`. A
-    relation a person recorded is sent as recorded."""
+    no causation, by `states_causation`. A comparison of groups is a group-comparison value or a scope that names a
+    comparator. The relation the model recorded is listed as `relation_not_stated`, and the edition keeps it in
+    `claim_envelopes.relations`. A relation a person recorded is sent as recorded."""
     if assertion.get('relation') != 'causal' or recorded_by != 'model':
         return
     value = assertion.get('value')
     grouped = isinstance(value, dict) and value.get('type') == 'group_comparison'
     named = isinstance(scope, dict) and any(isinstance(scope.get(part), dict) and isinstance(scope[part].get('comparators'), list)
                                             and scope[part]['comparators'] for part in ('observed', 'asserted'))
-    if (grouped or named) and not CAUSAL_WORDS.search(statement or ''):
+    if (grouped or named) and not states_causation(statement or ''):
         assertion['relation'] = 'comparative'
         issues.append({'kind': RELATION_NOT_STATED, 'recorded': 'causal', 'sent': 'comparative'})
 
