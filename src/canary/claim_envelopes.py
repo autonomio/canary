@@ -758,13 +758,13 @@ CAUSAL_PHRASES = re.compile(r'(?i)\b(?:causal(?:ly)?|sped\s+up|speed(?:s|ed)?\s+
 CAUSAL_FORMS = re.compile(r'(?i)\b(?:caus(?:es|ed|ing)|(?:reduc|increas|decreas|improv|rais|reliev|induc|eliminat|halv|doubl'
                           r'|alleviat|accelerat|attenuat|enhanc|mitigat)(?:es|ed|ing)|(?:shorten|lengthen|prevent|lower|worsen'
                           r'|protect|hasten|abolish|boost|help|delay|avert)(?:s|ed|ing|es)?(?<!lower)(?<!help)(?<!delay))\b')
-NOT_A_VERB_AFTER = re.compile(r'(?i)(?:^|[(;:]|\b(?:a|an|the|with|of|for|in|by|versus|vs\.?|than|and|or|without|to|its|their'
+NOT_A_VERB_AFTER = re.compile(r'(?i)(?:^|[(;:]|\b(?:a|an|the|with|of|for|in|by|versus|vs\.?|than|without|to|its|their'
                               r'|whose))\s*(?:\w+ly\s+)*$')
 
 
 def states_causation(statement: str) -> bool:
     """Whether a claim's words state causation: a phrase such as led to, resulted in or did not reduce, or a causal verb
-    such as reduced or shortened used as a verb. A form after an article, a preposition, a conjunction or the start of
+    such as reduced or shortened used as a verb. A form after an article, a preposition, a possessive or the start of
     the statement names a thing, as in an increased risk, versus delayed prescribing, children with reduced immunity or
     ibuprofen to relieve pain, and states none."""
     if CAUSAL_PHRASES.search(statement):

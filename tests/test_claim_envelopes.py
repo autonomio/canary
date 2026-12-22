@@ -1961,7 +1961,8 @@ def test_a_causal_relation_for_a_comparison_the_claim_does_not_state_as_causal_i
         rows, _ = built(ottawa(text))
         assert rows[0]['envelope']['assertion']['relation'] == 'comparative', text
     for verb in ('reduced', 'did not reduce', 'shortened the duration of', 'led to less', 'may prevent', 'hastened relief of',
-                 'alleviated', 'helped relieve', 'sped up recovery from'):
+                 'alleviated', 'helped relieve', 'sped up recovery from', 'was well tolerated and reduced',
+                 'showed a significantly lower rate of fever and shortened'):
         rows, _ = built(ottawa(OTTAWA.format(verb=verb)))
         assert rows[0]['envelope']['assertion']['relation'] == 'causal', verb
         assert not [i for i in rows[0]['issues'] if i['kind'] == 'relation_not_stated']
