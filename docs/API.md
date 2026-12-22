@@ -417,9 +417,9 @@ study's population is unknown, and the study is not named.
 
 The relation and value type come from that record. A causal relation the model recorded for a comparison of groups, a group-comparison value or a scope naming a
 comparator, is sent as `comparative` when the claim's own words state no causation: no causal verb such as reduced,
-shortened or did not prevent, and no phrase such as led to, resulted in or effect of. "Did not show a statistically
-significant reduction" states none, and neither does a form that names a thing, as in an increased risk, versus
-delayed prescribing or ibuprofen to relieve pain. The claim lists `relation_not_stated` with the `recorded` and `sent` relation, and the
+shortened, did not prevent or was shown to reduce, and no phrase such as led to, resulted in or effect of. "Did not show
+a statistically significant reduction" states none, and neither does a form that names a thing, as in an increased
+risk, versus delayed prescribing, ibuprofen to relieve pain or the side or adverse effects of a treatment. The claim lists `relation_not_stated` with the `recorded` and `sent` relation, and the
 edition keeps the recorded one in `method_metadata.claim_envelopes.relations` by contribution claim ID. A relation a person
 recorded is sent as recorded. The value type picks the value: the estimate for `quantitative`,
 the effect measure and estimate for `distributional`, the reported range for `interval`, the result in words for
