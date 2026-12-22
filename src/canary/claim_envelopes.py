@@ -748,6 +748,34 @@ def _derivation(result: Record) -> Any:
             'inputs': list(dict.fromkeys(inputs)) or unstated('unknown')}
 
 
+CAUSAL_VERBS = ('cause', 'reduce', 'increase', 'decrease', 'improve', 'shorten', 'lengthen', 'prevent', 'lower', 'raise',
+                'relieve', 'worsen', 'protect', 'eliminate', 'induce', 'halve', 'double')
+CAUSAL_WORDS = re.compile(r'(?i)\b(?:causal(?:ly)?|caus(?:es|ed|ing)|(?:reduc|increas|decreas|improv|rais|reliev|induc|eliminat|halv|doubl)'
+                          r'(?:es|ed|ing)|(?:shorten|lengthen|prevent|lower|worsen|protect)(?:s|ed|ing)|(?:led|leads?|leading)\s+to'
+                          r'|result(?:s|ed|ing)?\s+in|effects?\s+of|attributable\s+to|because\s+of'
+                          r'|(?:to|may|might|can|could|will|would|did|does|do|must|should)\s+(?:not\s+)?(?:' + '|'.join(CAUSAL_VERBS)
+                          + r'))\b')
+RELATION_NOT_STATED = 'relation_not_stated'
+
+
+def stated_relation(statement: str, assertion: Record, scope: Record | None, recorded_by: str | None,
+                    issues: list[Record]) -> None:
+    """Send a model's causal relation for a reported comparison of groups as comparative when the claim's own words state
+    no causation: no causal verb such as reduced, shortened or did not prevent, and no phrase such as led to, resulted in
+    or effect of. A comparison of groups is a group-comparison value or a scope that names a comparator. The relation the
+    model recorded is listed as `relation_not_stated`, and the edition keeps it in `claim_envelopes.relations`. A
+    relation a person recorded is sent as recorded."""
+    if assertion.get('relation') != 'causal' or recorded_by != 'model':
+        return
+    value = assertion.get('value')
+    grouped = isinstance(value, dict) and value.get('type') == 'group_comparison'
+    named = isinstance(scope, dict) and any(isinstance(scope.get(part), dict) and isinstance(scope[part].get('comparators'), list)
+                                            and scope[part]['comparators'] for part in ('observed', 'asserted'))
+    if (grouped or named) and not CAUSAL_WORDS.search(statement or ''):
+        assertion['relation'] = 'comparative'
+        issues.append({'kind': RELATION_NOT_STATED, 'recorded': 'causal', 'sent': 'comparative'})
+
+
 def provenance(claim: Record, results: list[Record], synthesis: Record | None, valued_by: Record | None = None) -> Record:
     """Where the envelope comes from: the claim's evidence, the reports its results cite and how its value was got: from
     `valued_by`, the one study result the value was taken from, when there is one, as for an imported estimate or a
@@ -1342,6 +1370,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             assertion['test'] = tested
             if 'state' not in tested:
                 read.append('/assertion/test')
+        stated_relation(text, assertion, envelope.get('scope'), row['recorded_by']['assertion'], issues)
         envelope['assertion'] = assertion
         observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues)
         if observed_quantities and 'observed' in envelope.get('scope', {}):

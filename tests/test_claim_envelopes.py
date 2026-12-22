@@ -489,7 +489,8 @@ def test_a_person_records_a_claims_asserted_scope_and_assertion_which_replace_th
     entries = [{'id': 'e1', 'decision': envelope_decision({'asserted_scope': SCOPE})},
                {'id': 'e2', 'decision': envelope_decision({'assertion': ASSERTION}, status='proposed')},
                {'id': 'e3', 'decision': envelope_decision({'assertion': ASSERTION}, claim_id='C9')}]
-    graph = {'claims': [claim(asserted_scope=model, assertion=dict(ASSERTION, relation='causal'))]}
+    graph = {'claims': [claim(text='The synbiotic improved eradication.', asserted_scope=model,
+                              assertion=dict(ASSERTION, relation='causal'))]}
     rows, _ = built(graph, decided=envelopes.decided_envelopes(entries))
     assert rows[0]['envelope']['scope']['asserted'] == {'population': 'Children with H. pylori infection',
                                                         'interventions': ['Synbiotic with triple therapy'],
@@ -1549,6 +1550,7 @@ assert.match(envelopeEstimate({measure:'odds_ratio',value:at('2',0),interval:{le
     for kind in ('estimate_not_in_result', 'estimate_not_reproduced', 'estimate_measure_not_recorded',
                  'estimate_not_above_zero', 'estimate_interval_reversed', 'estimate_level_out_of_range',
                  'estimate_interval_partly_stated', 'estimate_level_not_in_source', 'level_not_in_source',
+                 'relation_not_stated',
                  'test_unreadable'):
         assert kind + ':`' in script
 
@@ -1926,3 +1928,48 @@ def test_a_confidence_level_is_sent_only_where_the_result_or_a_passage_it_cites_
     rows, _ = built(graph, passage_text={'W1-p1': 'CI = conﬁdence interval.', 'W1-p7': 'CI = conﬁdence interval.',
                                          'W1-p9': 'LSM difference (95% CI) at week 4.'})
     assert rows[0]['envelope']['assertion']['uncertainty']['level'] == unstated
+
+
+OTTAWA = ('In Le Saux et al.’s 2005 randomized double-blind Ottawa trial in children aged at least 6 months and younger than 6 '
+          'years with clinically diagnosed acute otitis media, amoxicillin (60 mg/kg/day for 10 days) versus placebo, with '
+          'as-needed ibuprofen and short-term codeine supplied to both groups, {verb} parent-reported ear pain on day 3 after '
+          'randomization (43/253 [17.0%] versus 53/246 [21.5%]; P=0.20).')
+
+
+def ottawa(text, relation='causal', **recorded):
+    graph = {'claims': [claim(text=text, asserted_scope=dict(SCOPE, comparators=['Placebo']),
+                              assertion=dict(ASSERTION, relation=relation, value_type='quantitative'))],
+             'study_results': [result(arms=[{'role': 'intervention', 'events': bound('43'), 'total': bound('253')},
+                                            {'role': 'comparator', 'events': bound('53'), 'total': bound('246')}],
+                                      **recorded)]}
+    return graph
+
+
+def test_a_causal_relation_for_a_comparison_the_claim_does_not_state_as_causal_is_sent_as_comparative():
+    rows, _ = built(ottawa(OTTAWA.format(verb='did not show a statistically significant reduction in')))
+    assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+    assert {'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'} in rows[0]['issues']
+    observation = ('In Venekamp et al.’s 2023 review, the Shahbaznejad et al. (2021) open randomized trial suggested less ear '
+                   'pain at 3 days with immediate amoxicillin than with watchful waiting (risk ratio 0.53, 95% CI 0.35–0.79).')
+    rows, _ = built(ottawa(observation))
+    assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+    for verb in ('reduced', 'did not reduce', 'shortened the duration of', 'led to less', 'may prevent'):
+        rows, _ = built(ottawa(OTTAWA.format(verb=verb)))
+        assert rows[0]['envelope']['assertion']['relation'] == 'causal', verb
+        assert not [i for i in rows[0]['issues'] if i['kind'] == 'relation_not_stated']
+    for relation in ('associative', 'comparative', 'descriptive'):
+        rows, _ = built(ottawa(observation, relation=relation))
+        assert rows[0]['envelope']['assertion']['relation'] == relation
+
+
+def test_a_relation_a_person_records_or_one_without_a_comparison_is_sent_as_recorded():
+    text = OTTAWA.format(verb='did not show a statistically significant reduction in')
+    assertion = dict(ASSERTION, relation='causal', value_type='quantitative')
+    decided = {'C1': {'entry_id': 'E1', 'entry_ids': ['E1'], 'decided_by': {'kind': 'person'}, 'assertion': assertion}}
+    rows, _ = built(ottawa(text), decided=decided)
+    assert rows[0]['envelope']['assertion']['relation'] == 'causal'
+    alone = {'claims': [claim(text=text, study_result_ids=[], asserted_scope=dict(SCOPE, comparators=[]),
+                              assertion=dict(ASSERTION, relation='causal', value_type='directional', direction='decrease'))]}
+    rows, _ = built(alone)
+    assert rows[0]['envelope']['assertion']['relation'] == 'causal'
+    assert not [i for i in rows[0]['issues'] if i['kind'] == 'relation_not_stated']

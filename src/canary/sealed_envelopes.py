@@ -227,6 +227,14 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
               'claims': len(claims), 'with_envelope': sum('envelope' in claim for claim in claims)}
     if graded:
         status['graded'] = graded
+    if reason is None:
+        local = document['method_metadata'].get('id_map', {}).get('claims') or {}
+        sent = {claim['id'] for claim in claims if 'envelope' in claim}
+        relations = {local[row['claim_id']]: issue['recorded'] for row in found.get('claims') or [] if isinstance(row, dict)
+                     for issue in row.get('issues') or [] if isinstance(issue, dict)
+                     and issue.get('kind') == 'relation_not_stated' and local.get(row.get('claim_id')) in sent}
+        if relations:
+            status['relations'] = relations
     if reason is None and failed:
         local = document['method_metadata']['id_map']['claims']
         texts = {key: 'The envelope could not be mapped onto this contribution: '

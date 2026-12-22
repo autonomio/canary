@@ -415,7 +415,12 @@ so it is not applied and each such claim lists `claim_id_ambiguous`. A study res
 no one record, so it is never resolved to one: the claim lists `ambiguous_study_result` or `ambiguous_study`, a shared
 study's population is unknown, and the study is not named.
 
-The relation and value type come from that record. The value type picks the value: the estimate for `quantitative`,
+The relation and value type come from that record. A causal relation the model recorded for a comparison of groups, a group-comparison value or a scope naming a
+comparator, is sent as `comparative` when the claim's own words state no causation: no causal verb such as reduced,
+shortened or did not prevent, and no phrase such as led to, resulted in or effect of. "Did not show a statistically
+significant reduction" states none. The claim lists `relation_not_stated` with the `recorded` and `sent` relation, and the
+edition keeps the recorded one in `method_metadata.claim_envelopes.relations` by contribution claim ID. A relation a person
+recorded is sent as recorded. The value type picks the value: the estimate for `quantitative`,
 the effect measure and estimate for `distributional`, the reported range for `interval`, the result in words for
 `qualitative`, and the claim's own record for `directional` and `boolean`. With no type recorded, an estimate gives
 `quantitative` and a result in words `qualitative`. A synthesis that records no statistics, such as a narrative, SWiM
@@ -558,7 +563,8 @@ mapped onto the contribution make no edition, and the rebuild returns 409 `envel
 
 `method_metadata.claim_envelopes` says what an edition sends: `built_at` (`sealing`, `correction` or `rebuild`),
 `built`, the `builder` by Canary version and fingerprint, the number of `claims` and of those `with_envelope`, and in
-`graded` the uncertainty each claim had before worth grading lowered it. When the builder that made an edition's
+`graded` the uncertainty each claim had before worth grading lowered it. `relations` names, by claim, the relation the model recorded where the
+envelope sends `comparative` instead. When the builder that made an edition's
 envelopes differs from the one that made the previous edition's, the edition's `provenance` names both reasons,
 `value corrections recorded` and `envelope builder changed`, the correction entries in `entry_ids`, the builder in
 `recorded_by`, and both fingerprints in `builder_sha256`, so a difference the new builder makes is not read as part of

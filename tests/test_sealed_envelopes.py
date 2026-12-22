@@ -886,3 +886,18 @@ def test_the_receiver_proof_refuses_an_earlier_receiver_for_a_1_6_export_before_
     with pytest.raises(AssertionError, match=sealed_envelopes.RESOLVENT_REVISION):
         verifier.verify('http://api', 'run', receiver, tmp_path / 'decisions.json', output)
     assert not output.exists() and not list(receiver.iterdir())
+
+
+def test_an_edition_keeps_the_relation_the_model_recorded_where_the_envelope_sends_comparative(tmp_path):
+    contribution, found = mapping_inputs(tmp_path)
+    found['claims'][0]['issues'] = [*found['claims'][0].get('issues', []),
+                                    {'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}]
+    found['claims'].append({'claim_id': 'C9', 'envelope': None, 'reason': 'x',
+                            'issues': [{'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}]})
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    local = contribution['method_metadata']['id_map']['claims'][found['claims'][0]['claim_id']]
+    assert sent['method_metadata']['claim_envelopes']['relations'] == {local: 'causal'}
+    (tmp_path / 'plain').mkdir()
+    contribution, found = mapping_inputs(tmp_path / 'plain')
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    assert 'relations' not in sent['method_metadata']['claim_envelopes']
