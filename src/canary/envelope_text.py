@@ -568,9 +568,11 @@ WRITTEN_ESTIMATES = (_written(list(RATIOS), rf'(?!{UNIT_AFTER})'),
 NO_LEVEL = 'The claim states the interval without its confidence level.'
 LEVEL_NOT_IN_SOURCE = 'Neither the study result nor a passage it cites states this confidence level.'
 PERCENT = r'\s*(?:%|(?i:per\s*cent)\b)'
-SOURCE_LEVEL = PERCENT + r'[\s-]*(?i:CIs?\b|C\.I\.|confidence\s+(?:intervals?|limits?|levels?))'
-LEVEL_AFTER_INTERVAL = re.compile(r'(?i:\bCIs?|\bC\.I\.|\bconfidence\s+(?:intervals?|limits?|levels?))'
-                                  r'\s*(?:[(\[:=]\s*|(?i:of|at)\s+)?$')
+INTERVAL_NAME = r'(?i:\bCIs?\b|\bC\.I\.|\bconfidence\s+(?:intervals?|limits?|levels?))'
+SOURCE_LEVEL = re.compile(PERCENT + r'[\s-]*' + INTERVAL_NAME)
+LEVEL_AFTER_INTERVAL = re.compile(INTERVAL_NAME + r'\s*(?:[(\[:=]\s*|(?i:of|at)\s+)?$')
+NAMED_LEVEL = re.compile(r'[0-9]' + PERCENT + r'[\s-]*$')
+PERCENT_BOUND = re.compile(PERCENT + r'\s*(?:(?i:to)\b|[-\u2010-\u2014,;])\s*[0-9]+(?:\.[0-9]+)?' + PERCENT)
 LEVEL = r'\s*%(?=\s*(?:CI\b|C\.I\.|confidence (?:interval|limit)))'
 NOT_A_MEASURE = re.compile(r'(?i)(?:not[ _](?:reported|applicable|stated|recorded)|unknown|unreported|none|n/?a)')
 FLATTENED_POWER = re.compile(r'\s*[×x·*]\s*10(?![0-9]*\s*[\^⁰¹²³⁴⁵⁶⁷⁸⁹⁻eE])[-\u2212\u2010\u2013]?[0-9]*|\^[-\u2212\u2010\u2013]?[0-9]*')
@@ -636,12 +638,20 @@ def level_sources(result: Record | None, passage_text: dict[str, str] | None) ->
 
 def level_in_sources(level: str, sources: list[str]) -> bool:
     """Whether one of `sources` writes `level` as a confidence level, before the interval's name, as 95% CI, 95 % CIs,
-    95 percent confidence interval do, or after it, as CI 95%, CI (95%) and confidence interval of 95% do, reading the
-    fi ligature PDF text keeps as fi."""
+    95%-CI or 95 percent confidence interval do, or after a name that gives no level of its own, as CI 95%, CI (95%) and
+    confidence interval of 95% do, and never as an interval bound, as the 95% in 90% CI 95% to 99% or CI 95%-99% is. A
+    level is matched by its value, so 95.0 is written by 95%, and the fi ligature PDF text keeps is read as fi."""
+    whole, dot, fraction = level.partition('.')
+    level = whole + (dot + fraction.rstrip('0') if fraction.rstrip('0') else '')
     for text in (t.replace('\ufb01', 'fi') for t in sources):
-        if places(text, level, SOURCE_LEVEL) or any(LEVEL_AFTER_INTERVAL.search(text[:m.start()])
-                                                     for m in places(text, level, PERCENT)):
-            return True
+        for m in places(text, level):
+            after, before = text[m.end():], text[:m.start()]
+            if SOURCE_LEVEL.match(after):
+                return True
+            named = LEVEL_AFTER_INTERVAL.search(before)
+            if (named is not None and re.match(PERCENT, after) and not PERCENT_BOUND.match(after)
+                    and not NAMED_LEVEL.search(before[:named.start()])):
+                return True
     return False
 
 
@@ -999,11 +1009,15 @@ STATED_TEST = re.compile(rf'(?:(?<=\b[Pp])|(?<![\w.<>=≤≥]))(<=|>=|=|<|>|≤|
 P_LABEL = re.compile(r'(?:\b[Pp](?:[\s-]*values?)?|^[\s(\[]*)\s*$')
 
 
+CORRECTION_MARKS = ('corrected', 'corrected_fields')
+
+
 def _cited_ids(found: Any) -> list[str]:
+    """The passage IDs a record cites now, leaving out those a correction replaced, which its marks keep."""
     if isinstance(found, dict):
         return [i for key, value in found.items() for i in (
             [v for v in value if isinstance(v, str)] if key in ('passage_ids', 'paragraph_ids') and isinstance(value, list)
-            else _cited_ids(value))]
+            else [] if key in CORRECTION_MARKS else _cited_ids(value))]
     if isinstance(found, list):
         return [i for value in found for i in _cited_ids(value)]
     return []

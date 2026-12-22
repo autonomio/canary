@@ -773,7 +773,9 @@ def test_a_count_of_the_runs_own_publications_describes_the_run():
                       'A review of 12 trials found it.', 'This study cites a review of 54 publications.',
                       'The present trial followed a search of 40 records.', 'An inspection of 40 publications found it.',
                       'Smith’s inspection of 40 publications found it.', 'In adults, inspection of 40 patients found it.',
-                      'In adults, review of 40 publications found it.'):
+                      'In adults, review of 40 publications found it.',
+                      'In their chart audit, inspection of 40 records revealed 3 errors.',
+                      'In their audit, inspection of 40 publications revealed 3 errors.'):
         assert {name_number(statement, n['start'], n['end']) for n in numbers(statement)} == {None}, statement
 
 

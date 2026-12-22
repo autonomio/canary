@@ -1920,3 +1920,9 @@ def test_a_confidence_level_is_sent_only_where_the_result_or_a_passage_it_cites_
         level = rows[0]['envelope']['assertion']['uncertainty']['level']
         assert level == {'decimal': '95', 'span': {'start': text.index('95%'), 'end': text.index('95%') + 2, 'text': '95'}}
         assert not [i for i in rows[0]['issues'] if i['kind'] == 'level_not_in_source']
+    corrected = dict(precision, level=dict(bound('95', 'W1-p7'), corrected={
+        'entry_id': 'E1', 'old': bound('95', 'W1-p9'), 'reason': 'Cited the wrong table.', 'decided_by': 'person'}))
+    graph['study_results'][0]['outcome_result']['precision'] = corrected
+    rows, _ = built(graph, passage_text={'W1-p1': 'CI = conﬁdence interval.', 'W1-p7': 'CI = conﬁdence interval.',
+                                         'W1-p9': 'LSM difference (95% CI) at week 4.'})
+    assert rows[0]['envelope']['assertion']['uncertainty']['level'] == unstated
