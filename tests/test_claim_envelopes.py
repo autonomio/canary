@@ -45,6 +45,7 @@ def test_the_research_prompt_asks_for_the_asserted_scope_and_assertion():
 from canary import claim_envelopes as envelopes
 
 EMPTY = {'studies': [], 'syntheses': []}
+LEVELS = 'Table 2 gives each risk ratio with its 95% CI, and the interim analysis with its 98.6% CI.'
 
 
 def bound(text, *ids):
@@ -75,7 +76,7 @@ def built(graph, *, null_applies=True, decided=None, **views):
     rows, studies, unsent = envelopes.build(dict(base, **graph), null_applies=null_applies,
                                     bias=views.get('bias', {}), missing=views.get('missing', {}),
                                     certainty=views.get('certainty', {}), decided=decided or {},
-                                    passage_text=views.get('passage_text'))
+                                    passage_text={'W1-p1': LEVELS, **(views.get('passage_text') or {})})
     for row in rows:
         if row['envelope'] is not None:
             assert Draft202012Validator(envelopes.definition('envelope')).is_valid(row['envelope']), row['envelope']
@@ -1547,7 +1548,8 @@ assert.match(envelopeEstimate({measure:'odds_ratio',value:at('2',0),interval:{le
     assert result.returncode == 0, result.stderr
     for kind in ('estimate_not_in_result', 'estimate_not_reproduced', 'estimate_measure_not_recorded',
                  'estimate_not_above_zero', 'estimate_interval_reversed', 'estimate_level_out_of_range',
-                 'estimate_interval_partly_stated', 'test_unreadable'):
+                 'estimate_interval_partly_stated', 'estimate_level_not_in_source', 'level_not_in_source',
+                 'test_unreadable'):
         assert kind + ':`' in script
 
 
@@ -1675,7 +1677,7 @@ def test_an_imported_synthesis_without_statistics_gives_the_published_estimate_o
     text = 'Pecold et al. (2022) reported a pooled odds ratio of 0.16 (95% confidence interval 0.11 to 0.22).'
     graph = dict(synthesis_graph(statistics=None, method={'kind': 'imported'}, study_result_ids=['R2']),
                  claims=[claim(text=text, study_result_ids=['R1', 'R2'])], study_results=[result(), review])
-    rows, _ = built(graph)
+    rows, _ = built(graph, passage_text={'W1-p2': LEVELS})
     assertion = rows[0]['envelope']['assertion']
     assert assertion['value']['number']['span']['text'] == '0.16'
     assert assertion['uncertainty']['level'] == {'decimal': '95', 'span': {'start': text.index('95%'),
@@ -1895,3 +1897,32 @@ def test_reported_values_never_replace_a_pooled_value():
     assert rows[0]['envelope']['assertion']['value'] == {'state': 'unreported', 'note': envelopes.NOT_STATED}
     assert {'kind': 'value_not_stated', 'where': '/assertion/value/number', 'decimal': '1.18'} in rows[0]['issues']
     assert not [i for i in rows[0]['issues'] if 'reported_value' in i['kind']]
+
+
+def test_a_confidence_level_is_sent_only_where_the_result_or_a_passage_it_cites_states_it():
+    precision = {'kind': 'confidence_interval', 'level': bound('95', 'W1-p7'), 'low': bound('-0.76', 'W1-p7'),
+                 'high': bound('-0.44', 'W1-p7')}
+    text = ('The trial found a WOMAC pain change difference of -0.60 points at 4 weeks versus saline '
+            '(95% confidence interval -0.76 to -0.44).')
+    graph = {'claims': [claim(text=text)], 'study_results': [result(
+        estimate=dict(bound('-0.60', 'W1-p7'), origin='reported'), effect_measure=bound('Mean difference'), precision=precision)]}
+    unstated = {'state': 'unreported', 'note': envelope_text.LEVEL_NOT_IN_SOURCE}
+    for passage in ('Week 4 WOMAC-A pain 20.60 (20.76, 20.44). CI = conﬁdence interval, LSM = least-squares mean.',
+                    'Pain fell by +11.3 [2.2-20.4] points; 95% of participants completed follow-up.'):
+        rows, _ = built(graph, passage_text={'W1-p1': passage, 'W1-p7': passage})
+        assertion = rows[0]['envelope']['assertion']
+        assert assertion['uncertainty']['level'] == unstated
+        assert [assertion['uncertainty'][end]['decimal'] for end in ('low', 'high')] == ['-0.76', '-0.44']
+        assert {'kind': 'level_not_in_source', 'level': '95'} in rows[0]['issues']
+        assert '/assertion/uncertainty/level' not in rows[0]['origins']
+    for passage in ('LSM difference (95% CI) at week 4: −0.60 (−0.76, −0.44).', 'Data are mean (95% conﬁdence interval).'):
+        rows, _ = built(graph, passage_text={'W1-p1': passage, 'W1-p7': passage})
+        level = rows[0]['envelope']['assertion']['uncertainty']['level']
+        assert level == {'decimal': '95', 'span': {'start': text.index('95%'), 'end': text.index('95%') + 2, 'text': '95'}}
+        assert not [i for i in rows[0]['issues'] if i['kind'] == 'level_not_in_source']
+    corrected = dict(precision, level=dict(bound('95', 'W1-p7'), corrected={
+        'entry_id': 'E1', 'old': bound('95', 'W1-p9'), 'reason': 'Cited the wrong table.', 'decided_by': 'person'}))
+    graph['study_results'][0]['outcome_result']['precision'] = corrected
+    rows, _ = built(graph, passage_text={'W1-p1': 'CI = conﬁdence interval.', 'W1-p7': 'CI = conﬁdence interval.',
+                                         'W1-p9': 'LSM difference (95% CI) at week 4.'})
+    assert rows[0]['envelope']['assertion']['uncertainty']['level'] == unstated

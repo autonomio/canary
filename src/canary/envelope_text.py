@@ -424,7 +424,7 @@ def _unreadable(result: Record, row: Record, read: dict[str, str | None], issues
 
 
 def group_comparison(statement: str, result: Record, study: Record | None,
-                     issues: list[Record]) -> tuple[Record | None, list[str]]:
+                     issues: list[Record], passage_text: dict[str, str] | None = None) -> tuple[Record | None, list[str]]:
     """The groups' results the statement states, each number taken from the study result's recorded group and kept
     where the statement writes it, and the paths of the numbers the text reader supplied because the result does not
     record them. A binary group's events come from the reader only when the result records none: the count the
@@ -540,7 +540,7 @@ def group_comparison(statement: str, result: Record, study: Record | None,
     found = {'type': 'group_comparison', 'outcome_kind': kind, 'groups': groups}
     if any('proportion' in g for g in groups):
         found['proportion_scale'] = 'percent'
-    stated_estimate = estimate(statement, result, issues)
+    stated_estimate = estimate(statement, result, issues, passage_text)
     if stated_estimate is not None:
         found['estimate'] = stated_estimate
     return found, read
@@ -566,6 +566,13 @@ def _written(names: list[str], after: str) -> re.Pattern:
 WRITTEN_ESTIMATES = (_written(list(RATIOS), rf'(?!{UNIT_AFTER})'),
                      _written([n for n in MEASURES if n not in RATIOS], ''))
 NO_LEVEL = 'The claim states the interval without its confidence level.'
+LEVEL_NOT_IN_SOURCE = 'Neither the study result nor a passage it cites states this confidence level.'
+PERCENT = r'\s*(?:%|(?i:per\s*cent)\b)'
+INTERVAL_NAME = r'(?i:\bCIs?\b|\bC\.I\.|\bconfidence\s+(?:intervals?|limits?|levels?))'
+SOURCE_LEVEL = re.compile(PERCENT + r'[\s-]*' + INTERVAL_NAME)
+LEVEL_AFTER_INTERVAL = re.compile(INTERVAL_NAME + r'\s*(?:[(\[:=]\s*|(?i:of|at)\s+)?$')
+NAMED_LEVEL = re.compile(r'[0-9]' + PERCENT + r'[\s-]*$')
+PERCENT_BOUND = re.compile(PERCENT + r'\s*(?:(?i:to)\b|[-\u2010-\u2014,;])\s*[0-9]+(?:\.[0-9]+)?' + PERCENT)
 LEVEL = r'\s*%(?=\s*(?:CI\b|C\.I\.|confidence (?:interval|limit)))'
 NOT_A_MEASURE = re.compile(r'(?i)(?:not[ _](?:reported|applicable|stated|recorded)|unknown|unreported|none|n/?a)')
 FLATTENED_POWER = re.compile(r'\s*[×x·*]\s*10(?![0-9]*\s*[\^⁰¹²³⁴⁵⁶⁷⁸⁹⁻eE])[-\u2212\u2010\u2013]?[0-9]*|\^[-\u2212\u2010\u2013]?[0-9]*')
@@ -621,10 +628,38 @@ def _bounds(statement: str, low: str, high: str) -> list[Record] | None:
                                         'text': found[0].group(group)}} for group, value in ((1, low), (2, high))]
 
 
-def estimate(statement: str, result: Record, issues: list[Record]) -> Record | None:
+def level_sources(result: Record | None, passage_text: dict[str, str] | None) -> list[str]:
+    """The texts that may state a study result's confidence level: its own recorded outcome and precision text, then
+    each passage it cites."""
+    recorded = result.get('outcome_result') if isinstance(result, dict) and isinstance(result.get('outcome_result'), dict) else {}
+    own = [t for t in (_text(recorded.get('qualitative')), _text(recorded.get('precision'))) if t]
+    return [*own, *cited_texts(result, passage_text or {})]
+
+
+def level_in_sources(level: str, sources: list[str]) -> bool:
+    """Whether one of `sources` writes `level` as a confidence level, before the interval's name, as 95% CI, 95 % CIs,
+    95%-CI or 95 percent confidence interval do, or after a name that gives no level of its own, as CI 95%, CI (95%) and
+    confidence interval of 95% do, and never as an interval bound, as the 95% in 90% CI 95% to 99% or CI 95%-99% is. A
+    level is matched by its value, so 95.0 is written by 95%, and the fi ligature PDF text keeps is read as fi."""
+    whole, dot, fraction = level.partition('.')
+    level = whole + (dot + fraction.rstrip('0') if fraction.rstrip('0') else '')
+    for text in (t.replace('\ufb01', 'fi') for t in sources):
+        for m in places(text, level):
+            after, before = text[m.end():], text[:m.start()]
+            if SOURCE_LEVEL.match(after):
+                return True
+            named = LEVEL_AFTER_INTERVAL.search(before)
+            if (named is not None and re.match(PERCENT, after) and not PERCENT_BOUND.match(after)
+                    and not NAMED_LEVEL.search(before[:named.start()])):
+                return True
+    return False
+
+
+def estimate(statement: str, result: Record, issues: list[Record], passage_text: dict[str, str] | None = None) -> Record | None:
     """The effect estimate the statement states, taken from the study result's recorded estimate, measure and
     confidence interval and kept where the statement writes them: the interval only when it writes both bounds, its
-    level only when it writes that too. A calculated estimate the result's own calculation does not reproduce is not
+    level only when it writes that too and the result or a passage it cites states that level, listed as
+    `estimate_level_not_in_source` when neither does. A calculated estimate the result's own calculation does not reproduce is not
     sent. An estimate Resolvent would refuse, a ratio at or below 0, an interval running high to low or a level
     outside 0 to 100, is left out and listed, and the rest of the envelope is still sent."""
     from .study_table import calculation_check
@@ -677,6 +712,9 @@ def estimate(statement: str, result: Record, issues: list[Record]) -> Record | N
     if 'decimal' in level and not 0 < Fraction(level['decimal']) <= 100:
         issues.append({'kind': 'estimate_level_out_of_range', **where, 'level': level['decimal']})
         return None
+    if 'decimal' in level and not level_in_sources(level['decimal'], level_sources(result, passage_text)):
+        issues.append({'kind': 'estimate_level_not_in_source', **where, 'level': level['decimal']})
+        interval['level'] = _unstated('unreported', LEVEL_NOT_IN_SOURCE)
     return found
 
 
@@ -886,10 +924,12 @@ def reported_values(statement: str, cited: list[str], issues: list[Record]) -> R
 LEVEL_OUT_OF_RANGE = 'The recorded confidence level is not above 0 and at most 100.'
 
 
-def stated_level(statement: str, assertion: Record, issues: list[Record]) -> None:
+def stated_level(statement: str, assertion: Record, issues: list[Record], sources: list[str]) -> None:
     """Give the assertion's confidence interval its recorded level as a number with its span where the statement writes
     that level before % CI or % confidence interval, once, as protocol 1.6 allows; a level the statement does not write
-    stays a plain decimal. A recorded level not above 0 and at most 100 is listed and sent as unknown."""
+    stays a plain decimal. A recorded level not above 0 and at most 100 is listed and sent as unknown. A level none of
+    `sources`, the study result's text and the passages it cites, states is listed as `level_not_in_source` and sent as
+    unreported, like any number the source does not give."""
     found = assertion.get('uncertainty')
     if not isinstance(found, dict) or found.get('kind') != 'confidence_interval' or not isinstance(found.get('level'), str):
         return
@@ -897,6 +937,10 @@ def stated_level(statement: str, assertion: Record, issues: list[Record]) -> Non
     if decimal(level) is None or not 0 < Fraction(level) <= 100:
         issues.append({'kind': 'level_out_of_range', 'level': level})
         found['level'] = _unstated('unknown', LEVEL_OUT_OF_RANGE)
+        return
+    if not level_in_sources(level, sources):
+        issues.append({'kind': 'level_not_in_source', 'level': level})
+        found['level'] = _unstated('unreported', LEVEL_NOT_IN_SOURCE)
         return
     placed = _placed(statement, level, LEVEL)
     if placed is not None and 'span' in placed:
@@ -965,11 +1009,15 @@ STATED_TEST = re.compile(rf'(?:(?<=\b[Pp])|(?<![\w.<>=≤≥]))(<=|>=|=|<|>|≤|
 P_LABEL = re.compile(r'(?:\b[Pp](?:[\s-]*values?)?|^[\s(\[]*)\s*$')
 
 
+CORRECTION_MARKS = ('corrected', 'corrected_fields')
+
+
 def _cited_ids(found: Any) -> list[str]:
+    """The passage IDs a record cites now, leaving out those a correction replaced, which its marks keep."""
     if isinstance(found, dict):
         return [i for key, value in found.items() for i in (
             [v for v in value if isinstance(v, str)] if key in ('passage_ids', 'paragraph_ids') and isinstance(value, list)
-            else _cited_ids(value))]
+            else [] if key in CORRECTION_MARKS else _cited_ids(value))]
     if isinstance(found, list):
         return [i for value in found for i in _cited_ids(value)]
     return []

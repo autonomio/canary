@@ -237,10 +237,10 @@ def quoted_rows():
 
     precision = {'kind': 'confidence_interval', 'level': bound('98.6'), 'low': bound('0.23'), 'high': bound('0.71')}
     leveled, _ = built({'claims': [claim(text=LEVELED)],
-                        'study_results': [result(precision=precision, estimate=dict(bound('0.41'), origin='reported'))]})
+                        'study_results': [result(precision=precision, estimate=dict(bound('0.41', 'W1-p1'), origin='reported'))]})
     zeroed, _ = built({'claims': [claim(text=ZEROED)],
                        'study_results': [result(precision=dict(precision, level=bound('95')),
-                                                estimate=dict(bound('0.41'), origin='reported'))]})
+                                                estimate=dict(bound('0.41', 'W1-p1'), origin='reported'))]})
     rows = {'kang': (scaled(KANG, units='Pain, 0–10 VAS'), ['0', '10']),
             'yousef': (scaled(YOUSEF, units='OPS 0–10; VAS 0–100'), ['0', '10', '100']),
             'likert': (scaled(LIKERT, units='Mood, −3 to 3'), ['−3', '+3']),

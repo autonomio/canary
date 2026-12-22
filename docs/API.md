@@ -496,7 +496,14 @@ checked against the statement before it is served. `counts.values_without_span` 
 Under protocol 1.6 a study result's confidence interval in the assertion's uncertainty carries its `level` as a number
 with its span when the claim writes it once before `% CI` or `% confidence interval`, as in `98.6% CI`; a level the claim
 does not write stays a plain decimal, and a recorded level not above 0 and at most 100 is sent as `unknown` and listed
-as `level_out_of_range`. The outcome carries each `scale` the claim names: a range written before words ending in scale
+as `level_out_of_range`. A level is sent only when the study result's own outcome or precision text, or a passage it
+cites, states it as a confidence level: the number before `% CI`, `% CIs`, `% C.I.` or `% confidence interval`, limit or
+level, with `percent` for `%`, as in "LSM difference (95% CI)", or after the interval's name, as in "CI 95%", "CI (95%)" or
+"confidence interval of 95%", when that name gives no level of its own. A bound is never the level, as the 95% in
+"90% CI 95% to 99%" or "CI 95%–99%" is not; a recorded 95.0 is written by 95%. Only the passages the result cites now
+are read, never one a correction replaced. Otherwise it is sent as `unreported` and listed as `level_not_in_source`,
+like any number the source does not give; "CI = confidence interval" or "95% of participants" states no level. An effect
+estimate's interval level is read the same way and listed as `estimate_level_not_in_source`. The outcome carries each `scale` the claim names: a range written before words ending in scale
 or score, as in "0–10 visual analogue pain scores", or in brackets after them, as in "an objective pain scale (0–10)",
 with its ends' signed values and spans, as −3 to +3, and its `name` when words other than articles precede scale or score. A range joined to those
 words by and, of, years, days or the like is no scale. A scale is sent only when a linked study result's outcome, units

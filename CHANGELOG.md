@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.36.5 on 22nd of December, 2026
+
+- Fix a confidence interval's level being sent when no source states it: a study result's recorded level is sent only when the result's own outcome or precision text, or a passage it cites, writes it as a confidence level, as in "LSM difference (95% CI)", "95 percent confidence interval" or "CI (95%)"; otherwise it is sent as `unreported` and listed as `level_not_in_source`, and an effect estimate's interval level likewise as `estimate_level_not_in_source`. A bound is never read as the level, as in "90% CI 95% to 99%"; a recorded 95.0 is written by 95%; a passage a correction replaced no longer vouches for a result, for the level, p-value, scale and reported-value checks alike. "CI = confidence interval" or "95% of participants" states no level, and the fi ligature PDF text keeps is read as fi.
+- Drop the run's own publication count from the measurement when the claim names the inspection without an article at the start of the statement or a clause, as in ", inspection of 55 selected full publications supports" (`describes the run`); the count must be of selected, full, included or like publications, so "inspection of 40 records revealed 3 errors" still counts.
+
 ## v0.36.4 on 21st of December, 2026
 
 - Fix one faulty record withholding every claim of a run: a study result whose field cites a passage of an undeclared reference, cites an unknown passage or reference, or has no passage now withholds only the claims linking the result and those a synthesis using it lists, so the 19 audit-supported claims of a run like the sumatriptan decision run are served and only the claim on the faulty result is withheld.

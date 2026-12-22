@@ -11,11 +11,14 @@ SYNBIOTIC = 'Inulin 900 mg daily for 14 days with triple therapy'
 CONTROL = 'Triple therapy alone'
 
 
+QUALITATIVE = 'Authors report p = 0.16; the table gives each risk ratio with its 95% CI.'
+
+
 def groups(*rows):
     return [{'group_id': g, 'value': bound(v), 'standard_deviation': None, 'denominator': bound(n)} for g, v, n in rows]
 
 
-def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=None, qualitative='Authors report p = 0.16.',
+def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=None, qualitative=QUALITATIVE,
              units='%', population='Children aged 6–16 years', time='4–6 weeks after treatment', recorded=None,
              assertion=ASSERTION, graph=None, scope=None):
     found = result(estimate=dict(bound('1.31'), origin='calculated'), groups=rows or groups(('G1', '77.1', '35'), ('G2', '58.8', '34')),
@@ -1130,6 +1133,17 @@ def test_an_asserted_quantity_matches_by_value_not_wording_and_a_group_size_only
 ESTIMATED = STATEMENT.replace('(p = 0.16)', '(RR 1.31, 95% CI 0.94 to 1.83)')
 
 
+def test_an_estimate_s_level_no_source_states_is_sent_as_unreported_and_listed():
+    for qualitative in ('Authors report p = 0.16.', 'Authors report p = 0.16 in 95% of children.',
+                        'Response rate 97% (90% CI 95% to 99%).', 'Response rate 97% (CI 95%–99%).'):
+        row = compared(ESTIMATED, qualitative=qualitative)
+        interval = row['envelope']['assertion']['value']['estimate']['interval']
+        assert interval['level'] == {'state': 'unreported', 'note': envelope_text.LEVEL_NOT_IN_SOURCE}
+        assert interval['low'] == {'decimal': '0.94', 'span': stated(ESTIMATED, '0.94')}
+        assert {'kind': 'estimate_level_not_in_source', 'study_result_id': 'R1', 'level': '95'} in row['issues']
+        jsonschema.validate(row['envelope'], envelopes.definition('envelope'))
+
+
 def stated(statement, written, after=0):
     start = statement.index(written, after)
     return {'start': start, 'end': start + len(written), 'text': written}
@@ -1238,7 +1252,7 @@ def test_a_recorded_measure_is_named_by_protocol_1_5_or_kept_in_its_own_words():
 @pytest.mark.parametrize('written', ['(RR 1.31, 98.6% CI 0.94–1.83)', '(RR 1.31, 98.6% CI 0.94-1.83)'])
 def test_an_interval_written_as_a_range_is_tied_to_both_bounds(written):
     statement = STATEMENT.replace('(p = 0.16)', written)
-    row = compared(statement, recorded={
+    row = compared(statement, qualitative='Authors report p = 0.16 with 98.6% CIs.', recorded={
         'precision': {'kind': 'confidence_interval', 'level': bound('98.6'), 'low': bound('0.94'), 'high': bound('1.83')}})
     interval = row['envelope']['assertion']['value']['estimate']['interval']
     assert interval == {'level': {'decimal': '98.6', 'span': stated(statement, '98.6')},
@@ -1478,11 +1492,11 @@ def test_a_percentage_the_statement_writes_is_a_groups_proportion_only_when_its_
 
 
 def test_a_stated_confidence_level_is_sent_with_its_span_and_an_unstated_or_repeated_one_stays_plain():
-    def leveled(statement, level):
+    def leveled(statement, level, sources=('Table 2. RR (98.6% CI) and RR (95% confidence interval).',)):
         assertion = {'uncertainty': {'kind': 'confidence_interval', 'level': level, 'low': {'decimal': '0.23'},
                                      'high': {'decimal': '0.71'}}}
         issues = []
-        envelope_text.stated_level(statement, assertion, issues)
+        envelope_text.stated_level(statement, assertion, issues, list(sources))
         return assertion['uncertainty']['level'], issues
 
     statement = 'Vomiting fell (RR 0.41; 98.6% CI 0.23–0.71).'
@@ -1493,13 +1507,27 @@ def test_a_stated_confidence_level_is_sent_with_its_span_and_an_unstated_or_repe
     assert leveled('Vomiting fell (RR 0.41; 0.23–0.71).', '95') == ('95', [])
     assert leveled('Vomiting fell (95% CI 0.23–0.71; 95% CI 0.2–0.8).', '95') == ('95', [])
     assert leveled('Vomiting fell (RR 0.41; 90% CI 0.23–0.71).', '95') == ('95', [])
+    unreported = envelope_text._unstated('unreported', envelope_text.LEVEL_NOT_IN_SOURCE)
+    for sources in ([], ['In 95% of children the RR was 0.41.', '95 % CI'.replace('CI', 'children')],
+                    ['The 98.6% CI was used.', 'Nominal 95%.'], ['0.95% CI'], ['195% CI'],
+                    ['CI = confidence interval; 95% of children'], ['CI, 95% of children'], ['CI 0.95 to 1.2'],
+                    ['Response rate 97% (90% CI 95% to 99%).'], ['Response rate 97% (CI 95%–99%).'],
+                    ['Response rate 97% (CI 95% to 99%).']):
+        assert leveled(statement, '95', sources) == (unreported, [{'kind': 'level_not_in_source', 'level': '95'}])
+    for written in ('95% CI', '95 % CIs', '95%-CI', '95% conﬁdence interval', '95% Confidence Limits', '95.0% C.I.',
+                    '95 percent confidence interval', 'CI 95%', 'CI (95%)', 'CI: 95 %', 'confidence interval of 95%',
+                    'Confidence Interval at 95 per cent', 'RR 1.31 (95% CI,0.94–1.83', 'OR 1.5, CI 95% 1.1–2.0',
+                    'CI (95%): 1.1 to 2.0', '95.0% CI'):
+        assert leveled(statement, '95', [f'Table 3 ({written}).'])[1] == []
+    for recorded in ('95.0', '95.00'):
+        assert leveled(statement, recorded, ['Table 3 (95% CI).'])[1] == []
     for level in ('150', '0', 'ninety'):
         assert leveled('Vomiting fell (RR 0.41; 150% CI 0.23–0.71).', level) == (
             envelope_text._unstated('unknown', envelope_text.LEVEL_OUT_OF_RANGE), [{'kind': 'level_out_of_range', 'level': level}])
     for uncertainty in ({'kind': 'standard_deviation', 'number': {'decimal': '95'}},
                         {'kind': 'confidence_interval', 'level': {'state': 'unreported', 'note': 'x'}}):
         assertion = {'uncertainty': dict(uncertainty)}
-        envelope_text.stated_level('Vomiting fell (95% CI 0.23–0.71).', assertion, [])
+        envelope_text.stated_level('Vomiting fell (95% CI 0.23–0.71).', assertion, [], [])
         assert assertion == {'uncertainty': uncertainty}
 
 
@@ -1621,3 +1649,13 @@ def test_a_scale_keeps_its_signs_and_its_range_is_corroborated_by_value():
         [], [{'kind': 'scale_not_in_result', 'low': '-3', 'high': '3'}])
     assert read('Pain fell on a 0–10 pain scale.', 'VAS 0.0-10.0') == ([('0', '10')], [])
     assert read('Pain fell on a 0–10 pain scale.', 'ages 10-100') == ([], [{'kind': 'scale_not_in_result', 'low': '0', 'high': '10'}])
+
+
+def test_a_passage_a_correction_replaced_no_longer_vouches_for_the_result():
+    old = {'value': '95', 'paragraph_ids': ['W1-p9']}
+    result = {'outcome_result': {'precision': {'kind': 'confidence_interval', 'level': {
+        'value': '95', 'paragraph_ids': ['W1-p7'], 'corrected': {'entry_id': 'E1', 'old': old, 'reason': 'x'}}},
+        'qualitative': 'Pain fell.', 'corrected_fields': {'qualitative': {'entry_id': 'E2', 'old': {'paragraph_ids': ['W1-p8']}}}}}
+    passages = {'W1-p7': 'CI = confidence interval.', 'W1-p8': 'p = 0.16 (95% CI).', 'W1-p9': 'LSM difference (95% CI).'}
+    assert envelope_text.cited_texts(result, passages) == ['CI = confidence interval.']
+    assert not envelope_text.level_in_sources('95', envelope_text.level_sources(result, passages))
