@@ -922,3 +922,65 @@ def test_a_kept_envelope_keeps_its_recorded_relation_and_a_malformed_row_is_left
     sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
     assert sent['method_metadata']['claim_envelopes']['built'] is True
     assert 'relations' not in sent['method_metadata']['claim_envelopes']
+
+
+def related(tmp_path):
+    contribution, found = mapping_inputs(tmp_path)
+    found['claims'][0]['issues'] = [*found['claims'][0].get('issues', []),
+                                    {'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}]
+    found['claims'][0]['envelope']['assertion']['relation'] = 'comparative'
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    local = contribution['method_metadata']['id_map']['claims'][found['claims'][0]['claim_id']]
+    return sent, found, local
+
+
+def test_every_alteration_of_the_relations_an_edition_records_is_refused(tmp_path):
+    sent, found, local = related(tmp_path)
+    assert sent['method_metadata']['claim_envelopes']['relations'] == {local: 'causal'}
+    assert sealed_envelopes.relation_problems(sent, found) == []
+    other = next(c['id'] for c in sent['claims'] if c['id'] != local) if len(sent['claims']) > 1 else 'c99'
+
+    def relations(value):
+        return lambda edition, _: edition['method_metadata']['claim_envelopes'].__setitem__('relations', value)
+
+    def envelope(relation):
+        def change(edition, _):
+            claim = next(c for c in edition['claims'] if c['id'] == local)
+            claim['envelope']['assertion']['relation'] = relation
+        return change
+
+    def unlisted(_, found):
+        found['claims'][0]['issues'] = [i for i in found['claims'][0]['issues'] if i['kind'] != 'relation_not_stated']
+    mutations = {'an unknown relation': relations({local: 'correlational'}), 'a number': relations({local: 1}),
+                 'comparative': relations({local: 'comparative'}), 'a list': relations([local]),
+                 'a claim the edition lacks': relations({local: 'causal', other: 'causal'}),
+                 'no relations': relations({}), 'an envelope sending causal': envelope('causal'),
+                 'a set that lists none': unlisted}
+    for name, mutate in mutations.items():
+        edition, listed = json.loads(json.dumps(sent)), json.loads(json.dumps(found))
+        mutate(edition, listed)
+        assert sealed_envelopes.relation_problems(edition, listed), name
+
+
+def test_a_stored_set_whose_edition_records_other_relations_is_refused_and_the_edition_kept(tmp_path):
+    import hashlib
+    import sqlite3
+    sent, found, local = related(tmp_path)
+    for relations, refused in (({local: 'causal'}, False), ({}, True), (None, True)):
+        edition = json.loads(json.dumps(sent))
+        edition['method_metadata']['claim_envelopes']['relations'] = relations
+        body = json.dumps(edition).encode() if relations is not None else b'not json'
+        sha = hashlib.sha256(body).hexdigest()
+        db = sqlite3.connect(':memory:')
+        db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+                   'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+        db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (sha, body))
+        value = dict(found, edition={'number': 1, 'sha256': sha}, last_entry=None)
+        contribution_editions.keep_envelopes(db, 1, None, {'builder_sha256': 'b' * 64}, contribution_editions.envelope_bytes(value))
+        if refused:
+            with pytest.raises(contribution_editions.EditionRefused, match='relations its envelopes do not send|cannot be read'):
+                contribution_editions.envelope_set(db, 1)
+            row = contribution_editions.stored(db)[0]
+            assert row['envelopes_sha256'] is None and row['envelopes_refused']
+        else:
+            assert contribution_editions.envelope_set(db, 1)['number'] == 1

@@ -1134,10 +1134,15 @@ def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(t
     body = contribution_editions.envelope_bytes({k: v for k, v in first.items() if k not in ('key', 'built', 'sent', 'decision_text')} |
                                                 {'edition': {k: first['edition'][k] for k in ('number', 'sha256')}})
     assert hashlib.sha256(body).hexdigest() == first['edition']['envelopes_sha256']
+    from canary import review_history
+    stores = list(tmp_path.rglob(review_history.NAME))
+    with sqlite3.connect(stores[0]) as held:
+        sealed = contribution_editions.stored(held, [1])[0]['body']
+    assert len(stores) == 1 and hashlib.sha256(sealed).hexdigest() == first['edition']['sha256']
     db = sqlite3.connect(':memory:')
     db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
                'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
-    db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (first['edition']['sha256'], b''))
+    db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (first['edition']['sha256'], sealed))
     contribution_editions.keep_envelopes(db, 1, None, contribution_editions.builder(), body)
     try:
         contribution_editions.keep_envelopes(db, 1, None, contribution_editions.builder(), b'{}')
