@@ -1990,3 +1990,15 @@ def test_a_relation_a_person_records_or_one_without_a_comparison_is_sent_as_reco
     rows, _ = built(alone)
     assert rows[0]['envelope']['assertion']['relation'] == 'causal'
     assert not [i for i in rows[0]['issues'] if i['kind'] == 'relation_not_stated']
+
+
+def test_a_persons_causal_relation_withdrawn_returns_the_claim_to_comparative():
+    text = OTTAWA.format(verb='did not show a statistically significant reduction in')
+    causal = dict(ASSERTION, relation='causal', value_type='quantitative')
+    decided = [{'id': 'e1', 'decision': envelope_decision({'assertion': causal})}]
+    withdrawn = [*decided, {'id': 'e2', 'replaces': 'e1', 'decision': envelope_decision({'assertion': causal}, status='rejected')}]
+    restated = [*withdrawn, {'id': 'e3', 'replaces': 'e2', 'decision': envelope_decision({'assertion': causal})}]
+    for entries, relation in ((decided, 'causal'), (withdrawn, 'comparative'), (restated, 'causal')):
+        rows, _ = built(ottawa(text), decided=envelopes.decided_envelopes(entries))
+        assert rows[0]['envelope']['assertion']['relation'] == relation, entries[-1]['id']
+        assert bool([i for i in rows[0]['issues'] if i['kind'] == 'relation_not_stated']) is (relation == 'comparative')

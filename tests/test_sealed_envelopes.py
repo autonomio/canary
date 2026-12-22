@@ -892,6 +892,9 @@ def test_an_edition_keeps_the_relation_the_model_recorded_where_the_envelope_sen
     contribution, found = mapping_inputs(tmp_path)
     found['claims'][0]['issues'] = [*found['claims'][0].get('issues', []),
                                     {'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}]
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    assert 'relations' not in sent['method_metadata']['claim_envelopes']
+    found['claims'][0]['envelope']['assertion']['relation'] = 'comparative'
     found['claims'].append({'claim_id': 'C9', 'envelope': None, 'reason': 'x',
                             'issues': [{'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}]})
     sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
@@ -907,13 +910,16 @@ def test_an_edition_keeps_the_relation_the_model_recorded_where_the_envelope_sen
 def test_a_kept_envelope_keeps_its_recorded_relation_and_a_malformed_row_is_left_out(tmp_path):
     previous = {'schema_version': '1.4', 'result': {'limitations': []},
                 'method_metadata': {'claim_envelopes': {'relations': {'c1': 'causal', 'c2': 'causal'}}},
-                'claims': [{'id': 'c1', 'uncertainty': 'medium', 'envelope': {'design': {'study_ids': ['K1']}}},
-                           {'id': 'c2', 'uncertainty': 'medium', 'envelope': {'design': {'study_ids': ['K2']}}}],
-                'studies': [{'id': 'K1'}, {'id': 'K2'}]}
+                'claims': [{'id': c, 'uncertainty': 'medium',
+                            'envelope': {'design': {'study_ids': ['K1']}, 'assertion': {'relation': relation}}}
+                           for c, relation in (('c1', 'comparative'), ('c2', 'comparative'), ('c3', 'causal'))],
+                'studies': [{'id': 'K1'}]}
+    previous['method_metadata']['claim_envelopes']['relations']['c3'] = 'causal'
     failure = {'protocol': '1.4', 'failure': {'error': 'RuntimeError: builder broke'}}
     sent = sealed_envelopes.embed(previous, failure, contribution_editions.builder(), 'correction', kept=previous,
                                   touched={'c2'})
     assert sent['method_metadata']['claim_envelopes']['relations'] == {'c1': 'causal'}
+    assert sealed_envelopes.relation_problems(sent, failure) == []
     contribution, found = mapping_inputs(tmp_path)
     issue = {'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}
     found['claims'] += [{'claim_id': ['C1'], 'envelope': None, 'issues': [issue]},
@@ -984,3 +990,17 @@ def test_a_stored_set_whose_edition_records_other_relations_is_refused_and_the_e
             assert row['envelopes_sha256'] is None and row['envelopes_refused']
         else:
             assert contribution_editions.envelope_set(db, 1)['number'] == 1
+
+
+def test_three_editions_record_built_kept_and_rebuilt_relations_each_as_its_set_lists(tmp_path):
+    first, found, local = related(tmp_path)
+    failure = {'protocol': '1.4', 'failure': {'error': 'RuntimeError: builder broke'}}
+    second = sealed_envelopes.embed(first, failure, contribution_editions.builder(), 'correction', kept=first,
+                                    touched=set())
+    plain = json.loads(json.dumps(found))
+    plain['claims'][0]['issues'] = [i for i in plain['claims'][0]['issues'] if i['kind'] != 'relation_not_stated']
+    third = sealed_envelopes.embed(second, plain, contribution_editions.builder(), 'rebuild')
+    recorded = [(e['method_metadata']['claim_envelopes'].get('relations'), sealed_envelopes.relation_problems(e, f))
+                for e, f in ((first, found), (second, failure), (third, plain))]
+    assert recorded == [({local: 'causal'}, []), ({local: 'causal'}, []), (None, [])]
+    assert sealed_envelopes.relation_problems(third, found) == ['the relations differ from those the envelope set lists']

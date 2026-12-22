@@ -213,7 +213,7 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
                 claim['uncertainty'] = held[claim['id']]['uncertainty']
                 if claim['id'] in earlier:
                     graded[claim['id']] = earlier[claim['id']]
-                if claim['id'] in recorded:
+                if claim['id'] in recorded and comparative(claim):
                     relations[claim['id']] = recorded[claim['id']]
         named = {key for claim in document['claims'] if 'envelope' in claim for key in _named(claim['envelope'])}
         studies = [s for s in previous.get('studies') or [] if isinstance(s, dict) and isinstance(s.get('id'), str)]
@@ -263,11 +263,18 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
     return document
 
 
+def comparative(claim: Any) -> bool:
+    """Whether a contribution claim carries an envelope that sends the relation `comparative`."""
+    envelope = claim.get('envelope') if isinstance(claim, dict) else None
+    assertion = envelope.get('assertion') if isinstance(envelope, dict) else None
+    return isinstance(assertion, dict) and assertion.get('relation') == 'comparative'
+
+
 def recorded_relations(document: Record, found: Record) -> dict[str, str]:
-    """The relation the model recorded for each claim of `document` that carries an envelope from the set `found` whose
-    row lists `relation_not_stated`, by contribution claim ID."""
+    """The relation the model recorded for each claim of `document` whose envelope sends `comparative` and whose row in
+    the set `found` lists `relation_not_stated`, by contribution claim ID."""
     local = document['method_metadata'].get('id_map', {}).get('claims') or {}
-    sent = {claim['id'] for claim in document['claims'] if 'envelope' in claim}
+    sent = {claim['id'] for claim in document['claims'] if comparative(claim)}
     return {local[row['claim_id']]: issue['recorded'] for row in found.get('claims') or []
             if isinstance(row, dict) and isinstance(row.get('claim_id'), str) and local.get(row['claim_id']) in sent
             and isinstance(row.get('issues'), list)
@@ -285,9 +292,8 @@ def relation_problems(document: Record, found: Record) -> list[str]:
         return ['claim_envelopes.relations is not an object']
     if not relations and held.get('built') is not True:
         return []
-    sending = {claim['id']: (claim['envelope'].get('assertion') or {}).get('relation')
-               for claim in document.get('claims') or [] if isinstance(claim, dict) and isinstance(claim.get('envelope'), dict)}
-    problems = [f'{key} names no claim that sends comparative' for key in relations if sending.get(key) != 'comparative']
+    sending = {claim['id'] for claim in document.get('claims') or [] if comparative(claim)}
+    problems = [f'{key} names no claim that sends comparative' for key in relations if key not in sending]
     problems += [f'{key} records {value!r}, which is not a relation other than comparative'
                  for key, value in relations.items() if value not in RELATIONS or value == 'comparative']
     if held.get('built') is True and relations != recorded_relations(document, found):
