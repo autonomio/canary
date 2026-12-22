@@ -457,6 +457,32 @@ def test_a_first_import_refuses_an_envelope_set_filed_under_another_edition(tmp_
         review_history.import_history(workspace, store)
 
 
+
+def test_a_first_import_refuses_an_envelope_set_whose_edition_records_other_relations(tmp_path):
+    from test_sealed_envelopes import related
+
+    from canary import contribution_editions
+    (tmp_path / 'built').mkdir()
+    sent, found, _ = related(tmp_path / 'built')
+    sent['method_metadata']['claim_envelopes'].pop('relations')
+    body = json.dumps(sent).encode()
+    sha = hashlib.sha256(body).hexdigest()
+    workspace = tmp_path / 'review'
+    workspace.mkdir()
+    prepared(workspace)
+    record(workspace, decision())
+    listed = contribution_editions.envelope_bytes(dict(found, edition={'number': 1, 'sha256': sha}, last_entry=None))
+    with sqlite3.connect(workspace / review_history.NAME) as db:
+        db.execute(f'CREATE TABLE IF NOT EXISTS {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, '
+                   'last_entry TEXT, sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+        db.execute(f'INSERT OR REPLACE INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (sha, body))
+        contribution_editions._create_envelope_tables(db)
+        db.execute(f'INSERT INTO {contribution_editions.ENVELOPES} VALUES (1, NULL, ?, ?, ?)',
+                   (json.dumps({'builder_sha256': 'b' * 64}), hashlib.sha256(listed).hexdigest(), listed))
+    store = tmp_path / 'service'
+    with pytest.raises(review_history.ReviewStorageError, match='records relations its envelopes do not send'):
+        review_history.import_history(workspace, store)
+
 @pytest.mark.parametrize('malformed', [['not', 'a', 'decision'], {'subject': 'envelope:C1'}, {'status': 'accepted'}])
 def test_an_import_refuses_a_decision_without_a_subject_or_status(tmp_path, malformed):
     from canary.research_spec import digest

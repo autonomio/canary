@@ -997,6 +997,8 @@ def test_a_set_whose_edition_records_other_relations_is_refused_when_stored_or_i
     contribution_editions._create_envelope_tables(incoming)
     incoming.execute(f'INSERT INTO {contribution_editions.ENVELOPES} VALUES (1, NULL, ?, ?, ?)',
                      (json.dumps({'builder_sha256': 'b' * 64}), hashlib.sha256(body).hexdigest(), body))
+    with pytest.raises(contribution_editions.EditionRefused, match='records relations its envelopes do not send'):
+        contribution_editions.check_sets(incoming)
     stored, _ = database({})
     contribution_editions._create_envelope_tables(stored)
     with pytest.raises(review_history.ReviewStorageError, match='records relations its envelopes do not send'):
@@ -1004,6 +1006,7 @@ def test_a_set_whose_edition_records_other_relations_is_refused_when_stored_or_i
     assert stored.execute(f'SELECT COUNT(*) FROM {contribution_editions.ENVELOPES}').fetchone() == (0,)
     good, body = database({local: 'causal'})
     contribution_editions.keep_envelopes(good, 1, None, {'builder_sha256': 'b' * 64}, body)
+    contribution_editions.check_sets(good)
     calls = []
     real = contribution_editions.check_relations
     monkeypatch.setattr(contribution_editions, 'check_relations', lambda *args: calls.append(args) or real(*args))
