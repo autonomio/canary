@@ -968,7 +968,7 @@ def test_every_alteration_of_the_relations_an_edition_records_is_refused(tmp_pat
         assert sealed_envelopes.relation_problems(edition, listed), name
 
 
-def test_a_set_whose_edition_records_other_relations_is_refused_when_stored_or_imported(tmp_path):
+def test_a_set_whose_edition_records_other_relations_is_refused_when_stored_or_imported(tmp_path, monkeypatch):
     import hashlib
     import sqlite3
 
@@ -998,9 +998,19 @@ def test_a_set_whose_edition_records_other_relations_is_refused_when_stored_or_i
     incoming.execute(f'INSERT INTO {contribution_editions.ENVELOPES} VALUES (1, NULL, ?, ?, ?)',
                      (json.dumps({'builder_sha256': 'b' * 64}), hashlib.sha256(body).hexdigest(), body))
     stored, _ = database({})
+    contribution_editions._create_envelope_tables(stored)
     with pytest.raises(review_history.ReviewStorageError, match='records relations its envelopes do not send'):
         review_history._merge_envelopes(stored, incoming, [1])
-    assert contribution_editions.envelope_set(stored, 1) is None
+    assert stored.execute(f'SELECT COUNT(*) FROM {contribution_editions.ENVELOPES}').fetchone() == (0,)
+    good, body = database({local: 'causal'})
+    contribution_editions.keep_envelopes(good, 1, None, {'builder_sha256': 'b' * 64}, body)
+    calls = []
+    real = contribution_editions.check_relations
+    monkeypatch.setattr(contribution_editions, 'check_relations', lambda *args: calls.append(args) or real(*args))
+    review_history._merge_envelopes(good, good, [1])
+    target, _ = database({local: 'causal'})
+    review_history._merge_envelopes(target, good, [1])
+    assert len(calls) == 1 and contribution_editions.envelope_set(target, 1)['body'] == body
 
 
 def test_three_editions_record_built_kept_and_rebuilt_relations_each_as_its_set_lists(tmp_path):

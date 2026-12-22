@@ -262,13 +262,15 @@ def check_relations(db: sqlite3.Connection, number: int, body: bytes) -> None:
         raise EditionRefused(f'Edition {number} records relations its envelopes do not send: ' + '; '.join(problems))
 
 
-def keep_envelopes(db: sqlite3.Connection, number: int, last_entry: str | None, made_by: Record, body: bytes) -> str:
-    """Store edition `number`'s envelope set once, after `check_relations`; an edition that already has one refuses
-    another."""
-    check_relations(db, number, body)
+def keep_envelopes(db: sqlite3.Connection, number: int, last_entry: str | None, made_by: Record, body: bytes, *,
+                   relations_checked: bool = False) -> str:
+    """Store edition `number`'s envelope set once, after `check_relations` unless the caller has run it on the same
+    bytes; an edition that already has one refuses another."""
     _create_envelope_tables(db)
     if db.execute(f'SELECT 1 FROM {ENVELOPES} WHERE number=?', (number,)).fetchone() is not None:
         raise EditionRefused('This contribution edition already has its envelope set')
+    if not relations_checked:
+        check_relations(db, number, body)
     db.execute(f'INSERT INTO {ENVELOPES} VALUES (?, ?, ?, ?, ?)',
                (number, last_entry, json.dumps(made_by, sort_keys=True), _sha(body), body))
     checked(db, number, last_entry, made_by)
