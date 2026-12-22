@@ -1,8 +1,11 @@
 # Changelog
 
-## v0.36.6 on 22nd of December, 2026
+## v0.37.0 on 23rd of December, 2026
 
-- Fix a causal relation being sent for a comparison of groups whose claim states no causation: a model's `causal` relation for a group-comparison value, or a claim whose scope names a comparator, is sent as `comparative` unless the claim's words state causation, as "reduced" or "shortened" do and "did not show a statistically significant reduction", "an increased risk" and "versus delayed prescribing" do not. The claim lists `relation_not_stated`, the dashboard shows it on the claim and names each such claim with its recorded relation where it says what the edition sends, and the edition keeps the recorded relation in `method_metadata.claim_envelopes.relations`, including for an envelope kept from the previous edition; an envelope set is refused when it is stored or imported if its edition records other relations than the set lists. A person's relation is sent as recorded.
+- Add `method_metadata.claim_envelopes.relations` to each 1.4 or later contribution edition and to `sent` in the API contract: by contribution claim ID, the relation the model recorded where the envelope sends `comparative` instead, kept for an envelope carried from the previous edition.
+- Add the claims an edition sends as comparative, each with the relation the model recorded, to the dashboard's statement of what the edition sends.
+- Fix a causal relation being sent for a comparison of groups whose claim states no causation: a model's `causal` relation for a group-comparison value, or a claim whose scope names a comparator, is sent as `comparative` unless the claim's words state causation, as "reduced", "shortened" or "was shown to reduce" do and "did not show a statistically significant reduction", "an increased risk", "versus delayed prescribing" and "adverse effects of" do not. The claim lists `relation_not_stated` with the recorded and sent relation, and the dashboard shows it on the claim. A person's relation is sent as recorded.
+- Fix an envelope set being stored or imported when its edition records other relations than the set lists: `keep_envelopes` and an import's `check_sets` refuse it, and edition 1 is then stored without its sealed set.
 
 ## v0.36.5 on 22nd of December, 2026
 

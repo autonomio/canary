@@ -1028,3 +1028,20 @@ def test_three_editions_record_built_kept_and_rebuilt_relations_each_as_its_set_
                 for e, f in ((first, found), (second, failure), (third, plain))]
     assert recorded == [({local: 'causal'}, []), ({local: 'causal'}, []), (None, [])]
     assert sealed_envelopes.relation_problems(third, found) == ['the relations differ from those the envelope set lists']
+
+
+def test_a_sealed_set_the_relations_check_refuses_leaves_edition_1_stored_without_it(tmp_path, monkeypatch):
+    import sqlite3
+    workspace = sealed_run(tmp_path / 'run')
+    db = sqlite3.connect(':memory:')
+
+    def refused(*args):
+        raise contribution_editions.EditionRefused('Edition 1 records relations its envelopes do not send')
+    monkeypatch.setattr(contribution_editions, 'check_relations', refused)
+    [edition] = contribution_editions.first(workspace, db)
+    assert edition['number'] == 1 and edition['envelopes_sha256'] is None
+    assert contribution_editions.envelope_set(db, 1) is None
+    monkeypatch.undo()
+    other = sqlite3.connect(':memory:')
+    [kept] = contribution_editions.first(workspace, other)
+    assert kept['sha256'] == edition['sha256'] and kept['envelopes_sha256'] is not None

@@ -504,7 +504,8 @@ def record(workspace: Path, db: sqlite3.Connection, entries: list[Record], head:
 
 
 def first(workspace: Path, db: sqlite3.Connection) -> list[Record]:
-    """The first and latest stored editions, storing edition 1, the sealed export, when none is stored yet."""
+    """The first and latest stored editions, storing edition 1, the sealed export, when none is stored yet, with the
+    envelope set built at sealing unless `keep_envelopes` refuses it, so edition 1 is then listed without one."""
     editions = stored(db, [1, -1])
     if not editions:
         sealed = sealed_bytes(workspace)
@@ -513,7 +514,10 @@ def first(workspace: Path, db: sqlite3.Connection) -> list[Record]:
         db.execute(f'INSERT INTO {TABLE} VALUES (1, NULL, ?, ?)', (_sha(sealed), sealed))
         found = sealed_set(workspace, sealed)
         if found is not None:
-            keep_envelopes(db, 1, None, found['builder'], found['body'])
+            try:
+                keep_envelopes(db, 1, None, found['builder'], found['body'])
+            except EditionRefused:
+                pass
         editions = stored(db, [1])
     return editions
 
