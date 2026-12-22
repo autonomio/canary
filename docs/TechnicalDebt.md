@@ -32,3 +32,14 @@ record's `withheld_claim_ids`, as it does for a claim that was withheld, and the
 claims". The ID never named a claim. The run issues list the unknown reference (`G1: unknown claim C9`), so the fault
 stays visible, but the record's label is wrong. This was so before #487, which made such records withhold nothing
 instead of every claim; changing the label changes the projection `verify_final` replays, so it needs its own rule.
+
+## TD-004: no check re-derives a sealed envelope's confidence level from its sources
+
+Origin: pr-prep integrity review of #490.
+
+An envelope's confidence level is read from the study result and the passages it cites when the envelope is built
+(`envelope_text.level_in_sources`). Nothing that reads a sealed edition later rebuilds that decision: a stored level
+with a span is checked against the claim's statement (`claim_envelopes.check_span`), but a plain decimal level, or an
+edition with its `level_not_in_source` issue removed, is accepted as stored. This was so before #490, which sent every
+recorded level whether a source stated it or not. Closing it needs the edition check to rebuild envelopes from the
+sealed bundle and compare them.
