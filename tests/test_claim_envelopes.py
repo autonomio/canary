@@ -2002,3 +2002,28 @@ def test_a_persons_causal_relation_withdrawn_returns_the_claim_to_comparative():
         rows, _ = built(ottawa(text), decided=envelopes.decided_envelopes(entries))
         assert rows[0]['envelope']['assertion']['relation'] == relation, entries[-1]['id']
         assert bool([i for i in rows[0]['issues'] if i['kind'] == 'relation_not_stated']) is (relation == 'comparative')
+
+
+def test_the_dashboard_names_each_claim_an_edition_sends_as_comparative_with_the_relation_the_model_recorded(tmp_path):
+    import re
+    import subprocess
+
+    from canary import dashboard
+    script = dashboard.UI_PATH.read_text()
+    functions = []
+    for name in ('relationsSent', 'envelopesSentHtml'):
+        match = re.search(r'(?:^|\n)\s*function ' + name + r'\([^\n]*', script)
+        end = re.search(r'\n\s*function ', script[match.end():])
+        functions.append(script[match.start():match.end() + end.start()])
+    probe = tmp_path / 'relations.js'
+    probe.write_text('\n'.join(functions) + """
+const assert=require('node:assert/strict');
+const esc=String;
+const sent={edition:2,protocol:'1.6',built_at:'rebuild',built:true,builder:{},claims:8,with_envelope:8};
+assert.match(envelopesSentHtml({...sent,relations:{c5:'causal'}}, 2, ''), /One claim is sent as comparative where the model recorded .*<code>c5<\\/code> \\(causal\\)/);
+assert.match(envelopesSentHtml({...sent,relations:{c2:'causal',c5:'causal'}}, 2, ''), /2 claims are sent as comparative/);
+assert.doesNotMatch(envelopesSentHtml(sent, 2, ''), /sent as comparative/);
+assert.match(envelopesSentHtml({...sent,built:false,not_sent:[{claim_id:'c1'}],reason:'Broke',relations:{c5:'causal'}}, 2, ''), /One claim is sent as comparative/);
+""")
+    result = subprocess.run(['node', str(probe)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
