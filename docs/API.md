@@ -365,9 +365,9 @@ entries than the history now does the claim also gives them as `stored_decision`
 the edition the stored set belongs to, and the dashboard shows the decision under **Person's decision** with that
 note. The response adds `rebuild`, whose `outcome` is `new_edition`,
 `stored` or `unchanged`, with its `reasons`. A stored or imported envelope set is refused unless it names the edition it is filed under and its builder, and
-the edition records in `claim_envelopes.relations` exactly the relations the set lists, each for a claim that sends
-`comparative`; and
-an import keeps the other side's rebuild checks. The contribution editions list gives each edition's envelope set
+an import keeps the other side's rebuild checks. When a set is stored or imported, it is also refused unless the
+edition records in `claim_envelopes.relations` exactly the relations the set lists, each for a claim that sends
+`comparative`. The contribution editions list gives each edition's envelope set
 SHA-256 only after the same check; a set that fails it is listed with `envelopes_sha256` null and the reason in
 `envelopes_refused`, and the other editions are listed as usual. An import is refused when any of its decisions has no
 subject or status. Rebuilding, and recording a decision that makes an edition, return 409

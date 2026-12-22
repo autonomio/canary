@@ -184,8 +184,7 @@ def check_sets(db: sqlite3.Connection) -> None:
 
 def envelope_set(db: sqlite3.Connection, number: int) -> Record | None:
     """The envelope set stored with edition `number`, or None when it has none. It is refused unless it matches its
-    SHA-256, names that edition by number and SHA-256, names its builder, and the edition records the relations the set
-    lists (`sealed_envelopes.relation_problems`)."""
+    SHA-256, names that edition by number and SHA-256, and names its builder."""
     if not _has(db, ENVELOPES):
         return None
     row = db.execute(f'SELECT last_entry, builder, sha256, body FROM {ENVELOPES} WHERE number=?', (number,)).fetchone()
@@ -203,15 +202,6 @@ def envelope_set(db: sqlite3.Connection, number: int) -> Record | None:
         raise EditionRefused(f'The envelope set stored with edition {number} names another edition')
     if not isinstance(made_by, dict) or not isinstance(made_by.get('builder_sha256'), str):
         raise EditionRefused(f'The envelope set stored with edition {number} names no builder')
-    from . import sealed_envelopes
-    body = db.execute(f'SELECT body FROM {TABLE} WHERE number=?', (number,)).fetchone()[0]
-    try:
-        document = _expanded(body)
-    except (ValueError, TypeError, KeyError) as error:
-        raise EditionRefused(f'Edition {number}, which the envelope set is stored with, cannot be read') from error
-    problems = sealed_envelopes.relation_problems(document, value) if isinstance(document, dict) else ['not an edition']
-    if problems:
-        raise EditionRefused(f'Edition {number} records relations its envelopes do not send: ' + '; '.join(problems))
     return {'number': number, 'last_entry': row[0], 'builder': made_by, 'sha256': row[2], 'body': bytes(row[3])}
 
 
@@ -252,8 +242,30 @@ def envelope_bytes(found: Record) -> bytes:
     return json.dumps(found, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
 
 
+def check_relations(db: sqlite3.Connection, number: int, body: bytes) -> None:
+    """Refuse the envelope set `body` for edition `number` unless the edition records in `claim_envelopes.relations`
+    exactly the relations the set lists (`sealed_envelopes.relation_problems`). A set that is not JSON is left to
+    `envelope_set`, which refuses it when read."""
+    from . import sealed_envelopes
+    try:
+        value = json.loads(body)
+    except ValueError:
+        return
+    row = db.execute(f'SELECT body FROM {TABLE} WHERE number=?', (number,)).fetchone() if _table(db) else None
+    try:
+        document = _expanded(row[0]) if row is not None else None
+        problems = (sealed_envelopes.relation_problems(document, value) if isinstance(document, dict)
+                    and isinstance(value, dict) else [])
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise EditionRefused(f'Edition {number}, which the envelope set is stored with, cannot be read') from error
+    if problems:
+        raise EditionRefused(f'Edition {number} records relations its envelopes do not send: ' + '; '.join(problems))
+
+
 def keep_envelopes(db: sqlite3.Connection, number: int, last_entry: str | None, made_by: Record, body: bytes) -> str:
-    """Store edition `number`'s envelope set once; an edition that already has one refuses another."""
+    """Store edition `number`'s envelope set once, after `check_relations`; an edition that already has one refuses
+    another."""
+    check_relations(db, number, body)
     _create_envelope_tables(db)
     if db.execute(f'SELECT 1 FROM {ENVELOPES} WHERE number=?', (number,)).fetchone() is not None:
         raise EditionRefused('This contribution edition already has its envelope set')

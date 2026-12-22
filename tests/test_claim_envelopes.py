@@ -1957,7 +1957,8 @@ def test_a_causal_relation_for_a_comparison_the_claim_does_not_state_as_causal_i
                    'pain at 3 days with immediate amoxicillin than with watchful waiting (risk ratio 0.53, 95% CI 0.35–0.79).')
     rows, _ = built(ottawa(observation))
     assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
-    for named in ('was associated with an increased risk of', 'showed a significantly reduced rate of', 'showed a lower risk and a delay in'):
+    for named in ('was associated with an increased risk of', 'showed a significantly reduced rate of', 'showed a lower risk and a delay in',
+                  'showed an increased risk of relapse and reduced', 'showed an increased risk or significantly reduced'):
         rows, _ = built(ottawa(OTTAWA.format(verb=named)))
         assert rows[0]['envelope']['assertion']['relation'] == 'comparative', named
     for text in ('Immediate versus delayed antibiotic prescribing showed similar ear pain on day 3 (17.0% versus 21.5%).',

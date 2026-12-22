@@ -968,11 +968,14 @@ def test_every_alteration_of_the_relations_an_edition_records_is_refused(tmp_pat
         assert sealed_envelopes.relation_problems(edition, listed), name
 
 
-def test_a_stored_set_whose_edition_records_other_relations_is_refused_and_the_edition_kept(tmp_path):
+def test_a_set_whose_edition_records_other_relations_is_refused_when_stored_or_imported(tmp_path):
     import hashlib
     import sqlite3
+
+    from canary import review_history
     sent, found, local = related(tmp_path)
-    for relations, refused in (({local: 'causal'}, False), ({}, True), (None, True)):
+
+    def database(relations):
         edition = json.loads(json.dumps(sent))
         edition['method_metadata']['claim_envelopes']['relations'] = relations
         body = json.dumps(edition).encode() if relations is not None else b'not json'
@@ -981,15 +984,23 @@ def test_a_stored_set_whose_edition_records_other_relations_is_refused_and_the_e
         db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
                    'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
         db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (sha, body))
-        value = dict(found, edition={'number': 1, 'sha256': sha}, last_entry=None)
-        contribution_editions.keep_envelopes(db, 1, None, {'builder_sha256': 'b' * 64}, contribution_editions.envelope_bytes(value))
-        if refused:
-            with pytest.raises(contribution_editions.EditionRefused, match='relations its envelopes do not send|cannot be read'):
-                contribution_editions.envelope_set(db, 1)
-            row = contribution_editions.stored(db)[0]
-            assert row['envelopes_sha256'] is None and row['envelopes_refused']
-        else:
-            assert contribution_editions.envelope_set(db, 1)['number'] == 1
+        return db, contribution_editions.envelope_bytes(dict(found, edition={'number': 1, 'sha256': sha}, last_entry=None))
+    db, body = database({local: 'causal'})
+    contribution_editions.keep_envelopes(db, 1, None, {'builder_sha256': 'b' * 64}, body)
+    assert contribution_editions.envelope_set(db, 1)['body'] == body
+    for relations, problem in (({}, 'records relations its envelopes do not send'), (None, 'cannot be read')):
+        db, body = database(relations)
+        with pytest.raises(contribution_editions.EditionRefused, match=problem):
+            contribution_editions.keep_envelopes(db, 1, None, {'builder_sha256': 'b' * 64}, body)
+        assert contribution_editions.envelope_set(db, 1) is None
+    incoming, body = database({})
+    contribution_editions._create_envelope_tables(incoming)
+    incoming.execute(f'INSERT INTO {contribution_editions.ENVELOPES} VALUES (1, NULL, ?, ?, ?)',
+                     (json.dumps({'builder_sha256': 'b' * 64}), hashlib.sha256(body).hexdigest(), body))
+    stored, _ = database({})
+    with pytest.raises(review_history.ReviewStorageError, match='records relations its envelopes do not send'):
+        review_history._merge_envelopes(stored, incoming, [1])
+    assert contribution_editions.envelope_set(stored, 1) is None
 
 
 def test_three_editions_record_built_kept_and_rebuilt_relations_each_as_its_set_lists(tmp_path):

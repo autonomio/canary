@@ -762,6 +762,7 @@ CAUSAL_FORMS = re.compile(r'(?i)\b(?:caus(?:es|ed|ing)|(?:reduc|increas|decreas|
                           r'|protect|hasten|abolish|boost|help|delay|avert)(?:s|ed|ing|es)?(?<!lower)(?<!help)(?<!delay))\b')
 NOT_A_VERB_AFTER = re.compile(r'(?i)(?:^|[(;:]|\b(?:a|an|the|with|of|for|in|by|versus|vs\.?|than|without|to|its|their'
                               r'|whose))\s*(?:\w+ly\s+)*$')
+JOINED = re.compile(r'(?i)\b(?:and|or)\s+(?:\w+ly\s+)*$')
 
 
 def states_causation(statement: str) -> bool:
@@ -769,11 +770,17 @@ def states_causation(statement: str) -> bool:
     shorten, or a causal verb such as reduced or shortened used as a verb. A form after an article, a preposition, a
     possessive or the start of the statement names a thing, as in an increased risk, versus delayed prescribing,
     children with reduced immunity or ibuprofen to relieve pain, and so do side and adverse effects of a treatment; none
-    states causation."""
+    states causation. A form joined by and or or to one that names a thing names one too, as reduced does in an
+    increased risk and reduced survival."""
     if CAUSAL_PHRASES.search(statement):
         return True
-    return any(not NOT_A_VERB_AFTER.search(statement[max(0, found.start() - 80):found.start()])
-               for found in CAUSAL_FORMS.finditer(statement))
+    named = False
+    for found in CAUSAL_FORMS.finditer(statement):
+        before = statement[max(0, found.start() - 80):found.start()]
+        named = bool(NOT_A_VERB_AFTER.search(before)) or (named and bool(JOINED.search(before)))
+        if not named:
+            return True
+    return False
 
 
 RELATION_NOT_STATED = 'relation_not_stated'

@@ -226,6 +226,7 @@ def _merge_envelopes(stored: sqlite3.Connection, incoming: sqlite3.Connection, n
             theirs = contribution_editions.envelope_set(incoming, number)
             if theirs is None:
                 continue
+            contribution_editions.check_relations(incoming, number, theirs['body'])
             ours = contribution_editions.envelope_set(stored, number)
             if ours is not None and ours['sha256'] != theirs['sha256']:
                 raise ReviewConflict('The imported and saved envelope sets differ')
