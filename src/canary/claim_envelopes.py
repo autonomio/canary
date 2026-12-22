@@ -752,8 +752,10 @@ CAUSAL_VERBS = ('cause', 'reduce', 'increase', 'decrease', 'improve', 'shorten',
                 'relieve', 'worsen', 'protect', 'eliminate', 'induce', 'halve', 'double', 'alleviate', 'hasten', 'accelerate',
                 'attenuate', 'enhance', 'mitigate', 'abolish', 'boost', 'help', 'speed', 'delay', 'avert')
 CAUSAL_PHRASES = re.compile(r'(?i)\b(?:causal(?:ly)?|sped\s+up|speed(?:s|ed)?\s+up|(?:led|leads?|leading)\s+to'
-                            r'|result(?:s|ed|ing)?\s+in|effects?\s+of|attributable\s+to|because\s+of'
-                            r'|(?:may|might|can|could|will|would|did|does|do|must|should)\s+(?:not\s+)?(?:'
+                            r'|result(?:s|ed|ing)?\s+in|(?<!side\s)(?<!adverse\s)(?<!harmful\s)(?<!toxic\s)effects?\s+of'
+                            r'|attributable\s+to|because\s+of'
+                            r'|(?:may|might|can|could|will|would|did|does|do|must|should'
+                            r'|(?:shown|found|failed|fails?|appears?|appeared|seems?|seemed|likely|able)\s+to)\s+(?:not\s+)?(?:'
                             + '|'.join(CAUSAL_VERBS) + r'))\b')
 CAUSAL_FORMS = re.compile(r'(?i)\b(?:caus(?:es|ed|ing)|(?:reduc|increas|decreas|improv|rais|reliev|induc|eliminat|halv|doubl'
                           r'|alleviat|accelerat|attenuat|enhanc|mitigat)(?:es|ed|ing)|(?:shorten|lengthen|prevent|lower|worsen'
@@ -763,10 +765,11 @@ NOT_A_VERB_AFTER = re.compile(r'(?i)(?:^|[(;:]|\b(?:a|an|the|with|of|for|in|by|v
 
 
 def states_causation(statement: str) -> bool:
-    """Whether a claim's words state causation: a phrase such as led to, resulted in or did not reduce, or a causal verb
-    such as reduced or shortened used as a verb. A form after an article, a preposition, a possessive or the start of
-    the statement names a thing, as in an increased risk, versus delayed prescribing, children with reduced immunity or
-    ibuprofen to relieve pain, and states none."""
+    """Whether a claim's words state causation: a phrase such as led to, resulted in, did not reduce or was shown to
+    shorten, or a causal verb such as reduced or shortened used as a verb. A form after an article, a preposition, a
+    possessive or the start of the statement names a thing, as in an increased risk, versus delayed prescribing,
+    children with reduced immunity or ibuprofen to relieve pain, and so do side and adverse effects of a treatment; none
+    states causation."""
     if CAUSAL_PHRASES.search(statement):
         return True
     return any(not NOT_A_VERB_AFTER.search(statement[max(0, found.start() - 80):found.start()])

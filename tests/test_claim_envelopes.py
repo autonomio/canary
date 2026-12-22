@@ -1957,12 +1957,15 @@ def test_a_causal_relation_for_a_comparison_the_claim_does_not_state_as_causal_i
         assert rows[0]['envelope']['assertion']['relation'] == 'comparative', named
     for text in ('Immediate versus delayed antibiotic prescribing showed similar ear pain on day 3 (17.0% versus 21.5%).',
                  'In children with reduced immunity, amoxicillin versus placebo showed less ear pain on day 3.',
-                 'Ibuprofen to relieve pain was given to both groups; amoxicillin versus placebo showed less ear pain.'):
+                 'Ibuprofen to relieve pain was given to both groups; amoxicillin versus placebo showed less ear pain.',
+                 'Side effects of amoxicillin versus placebo were more frequent (risk ratio 1.38).',
+                 'Adverse effects of amoxicillin were more frequent than with placebo.'):
         rows, _ = built(ottawa(text))
         assert rows[0]['envelope']['assertion']['relation'] == 'comparative', text
     for verb in ('reduced', 'did not reduce', 'shortened the duration of', 'led to less', 'may prevent', 'hastened relief of',
                  'alleviated', 'helped relieve', 'sped up recovery from', 'was well tolerated and reduced',
-                 'showed a significantly lower rate of fever and shortened'):
+                 'showed a significantly lower rate of fever and shortened', 'was not shown to reduce',
+                 'failed to reduce', 'was found to shorten'):
         rows, _ = built(ottawa(OTTAWA.format(verb=verb)))
         assert rows[0]['envelope']['assertion']['relation'] == 'causal', verb
         assert not [i for i in rows[0]['issues'] if i['kind'] == 'relation_not_stated']
