@@ -498,7 +498,8 @@ with its span when the claim writes it once before `% CI` or `% confidence inter
 does not write stays a plain decimal, and a recorded level not above 0 and at most 100 is sent as `unknown` and listed
 as `level_out_of_range`. A level is sent only when the study result's own outcome or precision text, or a passage it
 cites, states it as a confidence level: the number before `% CI`, `% CIs`, `% C.I.` or `% confidence interval`, limit or
-level, as in "LSM difference (95% CI)". Otherwise it is sent as `unreported` and listed as `level_not_in_source`, like any
+level, with `percent` for `%`, as in "LSM difference (95% CI)", or after the interval's name, as in "CI 95%", "CI (95%)" or
+"confidence interval of 95%". Otherwise it is sent as `unreported` and listed as `level_not_in_source`, like any
 number the source does not give; "CI = confidence interval" or "95% of participants" states no level. An effect
 estimate's interval level is read the same way and listed as `estimate_level_not_in_source`. The outcome carries each `scale` the claim names: a range written before words ending in scale
 or score, as in "0–10 visual analogue pain scores", or in brackets after them, as in "an objective pain scale (0–10)",

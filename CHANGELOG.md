@@ -2,7 +2,7 @@
 
 ## v0.36.5 on 22nd of December, 2026
 
-- Fix a confidence interval's level being sent when no source states it: a study result's recorded level is sent only when the result's own outcome or precision text, or a passage it cites, writes it as a confidence level, as in "LSM difference (95% CI)"; otherwise it is sent as `unreported` and listed as `level_not_in_source`, and an effect estimate's interval level likewise as `estimate_level_not_in_source`. "CI = confidence interval" or "95% of participants" states no level, and the fi ligature PDF text keeps is read as fi.
+- Fix a confidence interval's level being sent when no source states it: a study result's recorded level is sent only when the result's own outcome or precision text, or a passage it cites, writes it as a confidence level, as in "LSM difference (95% CI)", "95 percent confidence interval" or "CI (95%)"; otherwise it is sent as `unreported` and listed as `level_not_in_source`, and an effect estimate's interval level likewise as `estimate_level_not_in_source`. "CI = confidence interval" or "95% of participants" states no level, and the fi ligature PDF text keeps is read as fi.
 - Drop the run's own publication count from the measurement when the claim names the inspection without an article at the start of the statement or a clause, as in ", inspection of 55 selected full publications supports" (`describes the run`).
 
 ## v0.36.4 on 21st of December, 2026

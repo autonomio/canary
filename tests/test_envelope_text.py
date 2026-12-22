@@ -1508,9 +1508,12 @@ def test_a_stated_confidence_level_is_sent_with_its_span_and_an_unstated_or_repe
     assert leveled('Vomiting fell (RR 0.41; 90% CI 0.23–0.71).', '95') == ('95', [])
     unreported = envelope_text._unstated('unreported', envelope_text.LEVEL_NOT_IN_SOURCE)
     for sources in ([], ['In 95% of children the RR was 0.41.', '95 % CI'.replace('CI', 'children')],
-                    ['The 98.6% CI was used.', 'Nominal 95%.'], ['0.95% CI'], ['195% CI']):
+                    ['The 98.6% CI was used.', 'Nominal 95%.'], ['0.95% CI'], ['195% CI'],
+                    ['CI = confidence interval; 95% of children'], ['CI, 95% of children'], ['CI 0.95 to 1.2']):
         assert leveled(statement, '95', sources) == (unreported, [{'kind': 'level_not_in_source', 'level': '95'}])
-    for written in ('95% CI', '95 % CIs', '95%-CI', '95% conﬁdence interval', '95% Confidence Limits', '95.0% C.I.'):
+    for written in ('95% CI', '95 % CIs', '95%-CI', '95% conﬁdence interval', '95% Confidence Limits', '95.0% C.I.',
+                    '95 percent confidence interval', 'CI 95%', 'CI (95%)', 'CI: 95 %', 'confidence interval of 95%',
+                    'Confidence Interval at 95 per cent'):
         assert leveled(statement, '95', [f'Table 3 ({written}).'])[1] == []
     for level in ('150', '0', 'ninety'):
         assert leveled('Vomiting fell (RR 0.41; 150% CI 0.23–0.71).', level) == (

@@ -567,7 +567,10 @@ WRITTEN_ESTIMATES = (_written(list(RATIOS), rf'(?!{UNIT_AFTER})'),
                      _written([n for n in MEASURES if n not in RATIOS], ''))
 NO_LEVEL = 'The claim states the interval without its confidence level.'
 LEVEL_NOT_IN_SOURCE = 'Neither the study result nor a passage it cites states this confidence level.'
-SOURCE_LEVEL = r'\s*%[\s-]*(?i:CIs?\b|C\.I\.|confidence\s+(?:intervals?|limits?|levels?))'
+PERCENT = r'\s*(?:%|(?i:per\s*cent)\b)'
+SOURCE_LEVEL = PERCENT + r'[\s-]*(?i:CIs?\b|C\.I\.|confidence\s+(?:intervals?|limits?|levels?))'
+LEVEL_AFTER_INTERVAL = re.compile(r'(?i:\bCIs?|\bC\.I\.|\bconfidence\s+(?:intervals?|limits?|levels?))'
+                                  r'\s*(?:[(\[:=]\s*|(?i:of|at)\s+)?$')
 LEVEL = r'\s*%(?=\s*(?:CI\b|C\.I\.|confidence (?:interval|limit)))'
 NOT_A_MEASURE = re.compile(r'(?i)(?:not[ _](?:reported|applicable|stated|recorded)|unknown|unreported|none|n/?a)')
 FLATTENED_POWER = re.compile(r'\s*[×x·*]\s*10(?![0-9]*\s*[\^⁰¹²³⁴⁵⁶⁷⁸⁹⁻eE])[-\u2212\u2010\u2013]?[0-9]*|\^[-\u2212\u2010\u2013]?[0-9]*')
@@ -632,9 +635,14 @@ def level_sources(result: Record | None, passage_text: dict[str, str] | None) ->
 
 
 def level_in_sources(level: str, sources: list[str]) -> bool:
-    """Whether one of `sources` writes `level` as a confidence level, as 95% CI, 95 % CIs or 95% confidence interval do,
-    reading the fi ligature PDF text keeps as fi."""
-    return any(places(text.replace('\ufb01', 'fi'), level, SOURCE_LEVEL) for text in sources)
+    """Whether one of `sources` writes `level` as a confidence level, before the interval's name, as 95% CI, 95 % CIs,
+    95 percent confidence interval do, or after it, as CI 95%, CI (95%) and confidence interval of 95% do, reading the
+    fi ligature PDF text keeps as fi."""
+    for text in (t.replace('\ufb01', 'fi') for t in sources):
+        if places(text, level, SOURCE_LEVEL) or any(LEVEL_AFTER_INTERVAL.search(text[:m.start()])
+                                                     for m in places(text, level, PERCENT)):
+            return True
+    return False
 
 
 def estimate(statement: str, result: Record, issues: list[Record], passage_text: dict[str, str] | None = None) -> Record | None:
