@@ -749,9 +749,12 @@ def _derivation(result: Record) -> Any:
 
 
 CAUSAL_VERBS = ('cause', 'reduce', 'increase', 'decrease', 'improve', 'shorten', 'lengthen', 'prevent', 'lower', 'raise',
-                'relieve', 'worsen', 'protect', 'eliminate', 'induce', 'halve', 'double')
-CAUSAL_WORDS = re.compile(r'(?i)\b(?:causal(?:ly)?|caus(?:es|ed|ing)|(?:reduc|increas|decreas|improv|rais|reliev|induc|eliminat|halv|doubl)'
-                          r'(?:es|ed|ing)|(?:shorten|lengthen|prevent|lower|worsen|protect)(?:s|ed|ing)|(?:led|leads?|leading)\s+to'
+                'relieve', 'worsen', 'protect', 'eliminate', 'induce', 'halve', 'double', 'alleviate', 'hasten', 'accelerate',
+                'attenuate', 'enhance', 'mitigate', 'abolish', 'boost', 'help', 'speed', 'delay', 'avert')
+CAUSAL_WORDS = re.compile(r'(?i)\b(?:causal(?:ly)?|caus(?:es|ed|ing)|(?:reduc|increas|decreas|improv|rais|reliev|induc|eliminat|halv|doubl'
+                          r'|alleviat|accelerat|attenuat|enhanc|mitigat)(?:es|ed|ing)|(?:shorten|lengthen|prevent|lower|worsen'
+                          r'|protect|hasten|abolish|boost|help|delay|avert)(?:s|ed|ing|es)?(?<!lower)(?<!help)(?<!delay)'
+                          r'|sped\s+up|speed(?:s|ed)?\s+up|(?:led|leads?|leading)\s+to'
                           r'|result(?:s|ed|ing)?\s+in|effects?\s+of|attributable\s+to|because\s+of'
                           r'|(?:to|may|might|can|could|will|would|did|does|do|must|should)\s+(?:not\s+)?(?:' + '|'.join(CAUSAL_VERBS)
                           + r'))\b')
