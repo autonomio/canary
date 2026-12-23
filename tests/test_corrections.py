@@ -49,7 +49,7 @@ def prepared(path, rounds=3):
 def response(payload, action='revise', split=False):
     raw = {k: deepcopy(payload.get(k, [])) for k in engine.protocol.investigation_schema()['required']}
     for result in raw['study_results']:
-        for key in ('study_id', 'outcome', 'outcome_result'):
+        for key in ('study_id', 'compares_randomised_arms', 'outcome', 'outcome_result'):
             result.setdefault(key, None)
         for field in result.get('fields', {}).values():
             if isinstance(field, dict): field.pop('verbatims', None)
@@ -1153,7 +1153,7 @@ def test_research_completion_preserves_the_committed_investigation(tmp_path, mon
             'id': 'SR1', 'reference_ids': ['W1'], 'result_type': 'qualitative',
             'fields': dict.fromkeys(('system', 'intervention', 'comparator', 'conditions', 'endpoint',
                                      'value', 'units', 'sample_size', 'reported_uncertainty')),
-            'version_or_cohort_note': 'Synthetic cohort.', 'study_id': None, 'outcome': None, 'outcome_result': None,
+            'version_or_cohort_note': 'Synthetic cohort.', 'study_id': None, 'compares_randomised_arms': None, 'outcome': None, 'outcome_result': None,
         }]
         saved['claims'][0]['study_result_ids'] = ['SR1']
     engine.write(path, saved)
@@ -1409,7 +1409,8 @@ def test_one_claim_record_failure_withholds_only_that_claim(tmp_path, monkeypatc
 def legacy_study():
     return {'id': 'S1', 'citation': 'Synthetic 2026 study', 'subject': 'participants', 'subject_count': None,
             'reports': [{'reference_id': 'W1', 'status': 'confirmed', 'basis': 'Single report.', 'passage_ids': []}],
-            'characteristics': {name: None for name in ('design', 'setting', 'population', 'sample_size', 'follow_up', 'funding')},
+            'characteristics': {**{name: None for name in ('design', 'setting', 'population', 'sample_size', 'follow_up', 'funding')},
+                                'allocation': {'value': 'unclear', 'basis': 'The report does not say.', 'passage_ids': []}},
             'groups': [], 'planned_variables': [], 'shared_with': [], 'registrations': []}
 
 

@@ -333,3 +333,23 @@ def test_shared_counts_are_part_of_the_edition_only_when_recorded(tmp_path):
     study_editions.record(tmp_path, dict(investigation(), studies=[dict(study, shared_with=[typed])]), REFERENCES, {'R1-p1': 'R1'})
     third = study_editions.history(tmp_path)[2]
     assert third['studies']['S1']['shared with S2 (specimens)']['outcomes'][0]['analysis_population'] == 'per_protocol'
+
+
+def test_an_edition_keeps_each_studys_allocation_and_whether_each_result_compares_randomised_arms(tmp_path):
+    allocation = {'value': 'randomised', 'basis': 'Sealed envelopes.', 'passage_ids': ['R1-p1']}
+    recorded = investigation()
+    recorded['studies'][0]['characteristics'] = {'allocation': allocation}
+    recorded['study_results'][0]['compares_randomised_arms'] = 'yes'
+    study_editions.record(tmp_path, recorded, REFERENCES)
+    first = study_editions.history(tmp_path)[0]
+    assert first['studies']['S1']['allocation'] == {'value': 'randomised', 'basis': 'Sealed envelopes.', 'passages': ['R1-p1']}
+    assert first['results']['SR1']['compares randomised arms'] == 'yes'
+    (tmp_path / 'older').mkdir()
+    study_editions.record(tmp_path / 'older', investigation(), REFERENCES)
+    older = study_editions.history(tmp_path / 'older')[0]
+    assert 'allocation' not in older['studies']['S1'] and 'compares randomised arms' not in older['results']['SR1']
+    changed = investigation()
+    changed['studies'][0]['characteristics'] = {'allocation': dict(allocation, value='non_randomised')}
+    changed['study_results'][0]['compares_randomised_arms'] = 'no'
+    second = study_editions.record(tmp_path, changed, REFERENCES)
+    assert second['number'] == 2

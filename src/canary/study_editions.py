@@ -60,6 +60,8 @@ def _details(result, owners, references):
     fields = result.get('fields') if isinstance(result.get('fields'), dict) else {}
     details.update({name: _value(field, owners, references) for name, field in fields.items() if name != 'units'})
     details.update(_labels(recorded))
+    if 'compares_randomised_arms' in result:
+        details['compares randomised arms'] = result['compares_randomised_arms']
     return details
 
 
@@ -88,6 +90,8 @@ def _study(study, owners, references):
     if 'registrations' in study:
         record['registrations'] = [_cited(r, ('registry', 'registry_name', 'number')) for r in _rows(study.get('registrations'))]
     record.update({name: _value(characteristics.get(name), owners, references) for name in CHARACTERISTICS})
+    if 'allocation' in characteristics:
+        record['allocation'] = _cited(characteristics['allocation'], ('value', 'basis'))
     groups = _rows(study.get('groups'))
     repeated = {key for key, count in Counter(g.get('id') for g in groups).items() if count > 1}
     single = [g for g in groups if g.get('id') not in repeated]

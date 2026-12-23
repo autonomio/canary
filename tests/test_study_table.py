@@ -15,7 +15,9 @@ def study(**changes):
                           {'reference_id': 'R2', 'kind': 'follow_up', 'status': 'uncertain', 'basis': 'Same site and enrolment years.',
                            'passage_ids': ['R2-p1']}],
               'characteristics': {'design': field('R1-p1'), 'setting': None, 'population': field('R2-p1'),
-                                  'sample_size': field('R1-p1'), 'follow_up': field('R2-p1'), 'funding': None},
+                                  'sample_size': field('R1-p1'), 'follow_up': field('R2-p1'), 'funding': None,
+                                  'allocation': {'value': 'randomised', 'basis': 'Assigned by sealed envelopes.',
+                                                 'passage_ids': ['R1-p1']}},
               'groups': [{'id': 'G1', 'description': field('R1-p1'), 'sample_size': field('R1-p1')}],
               'planned_variables': [{'name': 'Age', 'value': None}], 'shared_with': [], 'registrations': []}
     record.update(changes)
@@ -256,7 +258,8 @@ VERSIONS = [{'sha256': 'V1', 'number': 1, 'outcomes': [
 
 
 def result(**changes):
-    record = {'id': 'SR1', 'reference_ids': ['R1'], 'study_id': 'S1', 'outcome': {'id': 'O1', 'protocol_version': 'V1'},
+    record = {'id': 'SR1', 'reference_ids': ['R1'], 'study_id': 'S1', 'compares_randomised_arms': 'yes',
+              'outcome': {'id': 'O1', 'protocol_version': 'V1'},
               'fields': {'units': {'text': 'N', 'passage_ids': ['R1-p1']}},
               'outcome_result': {'time_point': field('R1-p1') | {'text': '24  Hours'},
                                  'effect_measure': field('R1-p1') | {'text': 'Mean difference'},
@@ -1085,3 +1088,11 @@ assert.match(studyTableHtml({...graph, studies: graph.studies.map(s=>({...s, sha
 assert.equal(studyIssueText({kind:'shared_counts_disagree',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_population:'per_protocol'}),'Studies S1 and S2 give different shared counts or sizes of participants for Pain (per protocol).');
 assert.equal(studyIssueText({kind:'shared_count_exceeds_size',study_id:'S1',shared_study_id:'S2',outcome:'Pain',shared:45,size:40,other_size:50}),'Study S1 shares 45 subjects with study S2 for Pain, more than its own 40.');
 ''')
+
+
+def test_a_studys_allocation_is_exported_with_its_basis_and_passages():
+    [exported] = study_table.export([study()])
+    assert exported['characteristics']['allocation'] == {'value': 'randomised', 'basis': 'Assigned by sealed envelopes.',
+                                                         'paragraph_ids': ['R1-p1']}
+    older = study(characteristics={k: v for k, v in study()['characteristics'].items() if k != 'allocation'})
+    assert 'allocation' not in study_table.export([older])[0]['characteristics']

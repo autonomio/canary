@@ -578,6 +578,17 @@ def schemas():
                                                    'recorded_at':nullable(S)},['entry_id','entry_ids','decided_by'],closed=False),
                                               description='The standing person decision on this claim, read from the '
                                                           'review history, so its reason has its current wording'),
+                              'design':dict(obj({'studies':arr(obj({'study_id':S,'allocation':{'enum':list(protocol.ALLOCATIONS)},
+                                                                    'from':{'enum':['allocation','design','no_study_record']}},
+                                                                   ['study_id','allocation','from'])),
+                                                 'results':arr(obj({'study_result_id':nullable(S),
+                                                                    'compares_randomised_arms':{'enum':[*protocol.RANDOMISED_ARMS,'not_recorded',None]}},
+                                                                   ['study_result_id','compares_randomised_arms']))},
+                                                ['studies','results']),
+                                            description='The studies the claim names, each with how it assigned what it compares '
+                                                        'and where Canary read that (its allocation, or its design text for a '
+                                                        'study recorded before allocation), and each result the claim rests on '
+                                                        'with whether it compares randomised arms (not_recorded before that was asked)'),
                               'stored_decision':dict(O,description='The decision the stored set names when it names other '
                                                                    'entries than the review history now does')},
                              ['claim_id','statement','envelope','reason','issues','passages'],closed=False)),
@@ -667,7 +678,7 @@ def schemas():
                                  ['id','key','status','created_at','edition','rows','scored','entries','left_out','note','error',
                                   'model','reasoning_effort','prompt_reference']),
         'ValueCorrectionForm':obj({'subject_id':S,'record':{'enum':['result','study']},'id':S,'field':S,
-            'kind':{'enum':['value','count','registration','label','shares','population','precision_kind']},
+            'kind':{'enum':['value','count','registration','label','shares','population','precision_kind','allocation','arms']},
             'schema':O,'current':{},'edition':dict(I,minimum=1),
             'claims':arr(obj({'claim_id':S,'text':nullable(S)},['claim_id','text'])),
             'summary':arr(obj({'index':dict(I,minimum=1),'text':nullable(S)},['index','text'])),

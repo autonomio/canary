@@ -780,7 +780,7 @@ def annotate(answer: Record, workspace: Path, *, store: Path | None = None, rows
         try:
             parent, place = value_corrections._locate(
                 row, _shown(record, field).split('/'),
-                adding=record == 'result' and bool(re.fullmatch(value_corrections.ADDABLE, field)))
+                adding=bool(re.fullmatch(value_corrections.ADDABLE, field)))
         except ValueError:
             continue
         new = _exported(change['new'])

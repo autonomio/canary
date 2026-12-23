@@ -1693,7 +1693,7 @@ def test_actual_api_worker_selects_complete_research_for_audit(native, monkeypat
         fields = dict.fromkeys(result_schema['properties']['fields']['properties'])
         fields['value'] = {'text': 'Synthetic result.', 'passage_ids': ['W1-p0001']}
         draft['study_results'] = [{'id': 'SR1', 'reference_ids': ['W1'], 'result_type': 'qualitative',
-                                  'fields': fields, 'version_or_cohort_note': '', 'study_id': None,
+                                  'fields': fields, 'version_or_cohort_note': '', 'study_id': None, 'compares_randomised_arms': None,
                                   'outcome': None, 'outcome_result': None}]
         draft['claims'][0]['study_result_ids'] = ['SR1']
         final = deepcopy(draft)
@@ -1704,7 +1704,7 @@ def test_actual_api_worker_selects_complete_research_for_audit(native, monkeypat
         elif completion == 'dropped_result_field':
             final['study_results'][0]['fields']['value'] = None
         if record_omission:
-            draft['studies'] = [study(citation='Synthetic study', characteristics=dict.fromkeys(study()['characteristics']),
+            draft['studies'] = [study(citation='Synthetic study', characteristics=dict(dict.fromkeys(study()['characteristics']), allocation=study()['characteristics']['allocation']),
                 groups=[], planned_variables=[], reports=[{'reference_id': 'W1', 'kind': 'primary', 'status': 'confirmed',
                                                            'basis': 'Synthetic report.', 'passage_ids': ['W1-p0001']}])]
             draft['study_results'][0]['study_id'] = 'S1'
@@ -1839,7 +1839,7 @@ def test_uncited_summary_preserves_claims_for_audit(native, monkeypatch, capsys,
     raw = engine.read(workspace / 'investigation.json')
     kept = raw['executive_summary'][0]
     raw['executive_summary'].append({'text': 'Uncited synthetic paragraph.', 'claim_ids': []})
-    raw['studies'] = [study(characteristics=dict.fromkeys(study()['characteristics']),
+    raw['studies'] = [study(characteristics=dict(dict.fromkeys(study()['characteristics']), allocation=study()['characteristics']['allocation']),
         groups=[], planned_variables=[], reports=[{'reference_id': 'W1', 'kind': 'primary',
             'status': 'confirmed', 'basis': 'Synthetic report.', 'passage_ids': ['W1-p0001']}])]
     unbound = scenario == 'resumed-unbound-run'

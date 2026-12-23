@@ -763,7 +763,12 @@ def export(studies, references=None):
     exported = []
     for study in _rows(studies):
         characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
-        exported.append(dict(study, characteristics={name: bound(characteristics.get(name)) for name in CHARACTERISTICS},
+        allocation = characteristics.get('allocation')
+        allocated = {'allocation': {'value': allocation.get('value'), 'basis': allocation.get('basis'),
+                                    'paragraph_ids': list(allocation.get('passage_ids') or [])}} \
+            if isinstance(allocation, dict) else {}
+        exported.append(dict(study, characteristics={**{name: bound(characteristics.get(name)) for name in CHARACTERISTICS},
+                                                     **allocated},
                              registrations=[dict(r, paragraph_ids=list(r.get('passage_ids', [])),
                                                  number_fits=registration_number_fits(r.get('registry'), r.get('number')))
                                             for r in _rows(study.get('registrations'))],

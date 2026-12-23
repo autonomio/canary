@@ -391,3 +391,23 @@ def test_correct_each_unreported_population_without_changing_the_other_study() -
     updated, _ = value_corrections.apply(partial, two, HELD)
     assert all(s['shared_with'][0]['outcomes'][0]['analysis_population'] == 'per_protocol'
                for s in updated['studies'])
+
+
+def test_a_studys_allocation_and_whether_a_result_compares_randomised_arms_are_corrected_and_added():
+    claims = [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]
+    allocation = {'value': 'non_randomised', 'basis': 'Assigned by clinic.', 'passage_ids': ['R1-p2']}
+    corrected, change = value_corrections.apply(payload(), correction('value:study:S1/characteristics/allocation',
+                                                                        allocation, claims), HELD)
+    assert corrected['studies'][0]['characteristics']['allocation'] == allocation and change['new'] == allocation
+    with pytest.raises(ValueError, match='shape of this field'):
+        value_corrections.apply(payload(), correction('value:study:S1/characteristics/allocation',
+                                                      dict(allocation, value='random'), claims), HELD)
+    corrected, change = value_corrections.apply(payload(), correction('value:result:SR1/compares_randomised_arms', 'no',
+                                                                        claims), HELD)
+    assert corrected['study_results'][0]['compares_randomised_arms'] == 'no' and change['old'] is None
+    with pytest.raises(ValueError, match='must cite a passage'):
+        value_corrections.apply(payload(), dict(correction('value:result:SR1/compares_randomised_arms', 'no', claims),
+                                                evidence=[]), HELD)
+    form = value_corrections.field_form(payload(), 'value:result:SR1/compares_randomised_arms', HELD)
+    assert form['kind'] == 'arms' and form['schema'] == {'anyOf': [{'type': 'string', 'enum': ['yes', 'no', 'unclear']},
+                                                                   {'type': 'null'}]}

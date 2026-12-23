@@ -89,12 +89,16 @@ def _session(node):
         if key in _SKIPPED:
             continue
         found['passage_ids' if key == 'paragraph_ids' else key] = _session(value)
-    if 'value' in found and 'passage_ids' in found and 'state' not in found and 'name' not in found:
+    if 'value' in found and 'passage_ids' in found and 'state' not in found and 'name' not in found and 'basis' not in found:
         found['text'] = found.pop('value')
     return found
 
 
 def _kind(record: str, path: str) -> str | None:
+    if record == 'study' and path == 'characteristics/allocation':
+        return 'allocation'
+    if record == 'result' and path == 'compares_randomised_arms':
+        return 'arms'
     for kind, table in (('value', _VALUES), ('count', _COUNTS), ('registration', _REGISTRATIONS), ('label', _LABELS)):
         if any(re.fullmatch(pattern, path) for pattern in table.get(record, [])):
             return kind
@@ -126,7 +130,7 @@ def _label_schema(path: str) -> dict:
 
 def _field_schema(record: str, kind: str, path: str) -> dict:
     """The shape the extraction gives this field; a result value may also be a cited text saved before calculations."""
-    from .coverage_protocol import _precision_schema, _state_schema, _value_schema
+    from .coverage_protocol import ALLOCATIONS, RANDOMISED_ARMS, _precision_schema, _state_schema, _value_schema
     from .study_table import ANALYSIS_POPULATIONS, PRECISION_KINDS, REGISTRIES, SUBJECTS
     field = obj({'text': {'type': 'string'}, 'passage_ids': arr({'type': 'string'})})
     if kind == 'count':
@@ -139,6 +143,10 @@ def _field_schema(record: str, kind: str, path: str) -> dict:
         return enum(*PRECISION_KINDS)
     if kind == 'label':
         return _label_schema(path)
+    if kind == 'allocation':
+        return obj({'value': enum(*ALLOCATIONS), 'basis': {'type': 'string'}, 'passage_ids': arr({'type': 'string'})})
+    if kind == 'arms':
+        return {'anyOf': [enum(*RANDOMISED_ARMS), {'type': 'null'}]}
     if kind == 'registration':
         return {'registry': enum(*REGISTRIES), 'registry_name': {'type': ['string', 'null']},
                 'number': {'type': 'string', 'pattern': r'\S'}}[path.rsplit('/', 1)[1]]
@@ -176,7 +184,7 @@ def _calculations(node: Any) -> list[dict]:
     return own + [found for value in node.values() for found in _calculations(value)]
 
 
-ADDABLE = rf'outcome_result/(outcome_kind|timing|quantities|groups/{_INDEX}/(role|events))'
+ADDABLE = rf'outcome_result/(outcome_kind|timing|quantities|groups/{_INDEX}/(role|events))|compares_randomised_arms|characteristics/allocation'
 
 
 def _locate(record: dict, path: list[str], *, adding: bool = False) -> tuple[Any, str | int]:
@@ -350,6 +358,8 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
         raise ValueError('The corrected value cites passages the run does not hold: ' + ', '.join(missing))
     if kind in ('population', 'shares') and not decision.get('evidence'):
         raise ValueError('A correction to shared studies must cite a passage the run holds')
+    if kind == 'arms' and not decision.get('evidence'):
+        raise ValueError('A correction to whether a result compares randomised arms must cite a passage the run holds')
     if kind == 'label' and not decision.get('evidence'):
         raise ValueError('A correction to how a result is classified must cite a passage the run holds')
     unheld = [str(pid) for pid in decision.get('evidence') or [] if not isinstance(pid, str) or pid not in known]
@@ -369,7 +379,7 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
             raise ValueError(f"The corrected calculation does not reproduce its value; Canary computes {check['computed']}")
     corrected = deepcopy(payload)
     row = next(r for r in corrected[collection] if isinstance(r, dict) and r.get('id') == identifier)
-    parent, key = _locate(row, path, adding=bool(re.fullmatch(ADDABLE, joined)) and record == 'result')
+    parent, key = _locate(row, path, adding=bool(re.fullmatch(ADDABLE, joined)))
     old = deepcopy(parent.get(key)) if isinstance(parent, dict) else deepcopy(parent[key])
     if _session(old) == new:
         raise ValueError('The corrected value is the value already sent')
@@ -438,7 +448,7 @@ def field_form(payload: dict, subject: str, held: dict[str, dict]) -> dict:
     if len(rows) != 1:
         raise ValueError(f'No single sent {"study result" if record == "result" else "study"} {identifier}')
     row = deepcopy(rows[0])
-    parent, key = _locate(row, path, adding=bool(re.fullmatch(ADDABLE, joined)) and record == 'result')
+    parent, key = _locate(row, path, adding=bool(re.fullmatch(ADDABLE, joined)))
     current = parent.get(key) if isinstance(parent, dict) else parent[key]
     affected, paired = [identifier], None
     if path[0] == 'shared_with' and (match := _reciprocal(payload.get(collection, []), rows[0], path)):
