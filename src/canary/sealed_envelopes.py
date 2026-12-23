@@ -272,13 +272,13 @@ def comparative(claim: Any) -> bool:
 
 def recorded_relations(document: Record, found: Record) -> dict[str, str]:
     """The relation the model recorded for each claim of `document` whose envelope sends `comparative` and whose row in
-    the set `found` lists `relation_not_stated`, by contribution claim ID."""
+    the set `found` lists `relation_not_randomised`, by contribution claim ID."""
     local = document['method_metadata'].get('id_map', {}).get('claims') or {}
     sent = {claim['id'] for claim in document['claims'] if comparative(claim)}
     return {local[row['claim_id']]: issue['recorded'] for row in found.get('claims') or []
             if isinstance(row, dict) and isinstance(row.get('claim_id'), str) and local.get(row['claim_id']) in sent
             and isinstance(row.get('issues'), list)
-            for issue in row['issues'] if isinstance(issue, dict) and issue.get('kind') == 'relation_not_stated'
+            for issue in row['issues'] if isinstance(issue, dict) and issue.get('kind') == 'relation_not_randomised'
             and issue.get('recorded') in RELATIONS}
 
 

@@ -891,12 +891,12 @@ def test_the_receiver_proof_refuses_an_earlier_receiver_for_a_1_6_export_before_
 def test_an_edition_keeps_the_relation_the_model_recorded_where_the_envelope_sends_comparative(tmp_path):
     contribution, found = mapping_inputs(tmp_path)
     found['claims'][0]['issues'] = [*found['claims'][0].get('issues', []),
-                                    {'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}]
+                                    {'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative', 'studies': [], 'results': []}]
     sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
     assert 'relations' not in sent['method_metadata']['claim_envelopes']
     found['claims'][0]['envelope']['assertion']['relation'] = 'comparative'
     found['claims'].append({'claim_id': 'C9', 'envelope': None, 'reason': 'x',
-                            'issues': [{'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}]})
+                            'issues': [{'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative', 'studies': [], 'results': []}]})
     sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
     local = contribution['method_metadata']['id_map']['claims'][found['claims'][0]['claim_id']]
     assert sent['method_metadata']['claim_envelopes']['relations'] == {local: 'causal'}
@@ -921,7 +921,7 @@ def test_a_kept_envelope_keeps_its_recorded_relation_and_a_malformed_row_is_left
     assert sent['method_metadata']['claim_envelopes']['relations'] == {'c1': 'causal'}
     assert sealed_envelopes.relation_problems(sent, failure) == []
     contribution, found = mapping_inputs(tmp_path)
-    issue = {'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}
+    issue = {'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative', 'studies': [], 'results': []}
     found['claims'] += [{'claim_id': ['C1'], 'envelope': None, 'issues': [issue]},
                         {'claim_id': 'C1', 'envelope': None, 'issues': 'not a list'},
                         {'claim_id': 'C1', 'envelope': None, 'issues': [dict(issue, recorded='correlational')]}]
@@ -933,7 +933,7 @@ def test_a_kept_envelope_keeps_its_recorded_relation_and_a_malformed_row_is_left
 def related(tmp_path):
     contribution, found = mapping_inputs(tmp_path)
     found['claims'][0]['issues'] = [*found['claims'][0].get('issues', []),
-                                    {'kind': 'relation_not_stated', 'recorded': 'causal', 'sent': 'comparative'}]
+                                    {'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative', 'studies': [], 'results': []}]
     found['claims'][0]['envelope']['assertion']['relation'] = 'comparative'
     sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
     local = contribution['method_metadata']['id_map']['claims'][found['claims'][0]['claim_id']]
@@ -956,7 +956,7 @@ def test_every_alteration_of_the_relations_an_edition_records_is_refused(tmp_pat
         return change
 
     def unlisted(_, found):
-        found['claims'][0]['issues'] = [i for i in found['claims'][0]['issues'] if i['kind'] != 'relation_not_stated']
+        found['claims'][0]['issues'] = [i for i in found['claims'][0]['issues'] if i['kind'] != 'relation_not_randomised']
     mutations = {'an unknown relation': relations({local: 'correlational'}), 'a number': relations({local: 1}),
                  'comparative': relations({local: 'comparative'}), 'a list': relations([local]),
                  'a claim the edition lacks': relations({local: 'causal', other: 'causal'}),
@@ -1022,7 +1022,7 @@ def test_three_editions_record_built_kept_and_rebuilt_relations_each_as_its_set_
     second = sealed_envelopes.embed(first, failure, contribution_editions.builder(), 'correction', kept=first,
                                     touched=set())
     plain = json.loads(json.dumps(found))
-    plain['claims'][0]['issues'] = [i for i in plain['claims'][0]['issues'] if i['kind'] != 'relation_not_stated']
+    plain['claims'][0]['issues'] = [i for i in plain['claims'][0]['issues'] if i['kind'] != 'relation_not_randomised']
     third = sealed_envelopes.embed(second, plain, contribution_editions.builder(), 'rebuild')
     recorded = [(e['method_metadata']['claim_envelopes'].get('relations'), sealed_envelopes.relation_problems(e, f))
                 for e, f in ((first, found), (second, failure), (third, plain))]

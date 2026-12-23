@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import envelope_text, study_table
 from .envelope_text import DECIMAL_LENGTH, POWER, power_value
-from .coverage_protocol import SCOPE_LISTS, SCOPE_TEXTS, TIME_UNITS
+from .coverage_protocol import ALLOCATIONS, RANDOMISED_ARMS, SCOPE_LISTS, SCOPE_TEXTS, TIME_UNITS
 from .coverage_protocol import TIME_ORIGINS as PROTOCOL_ORIGINS
 
 if TYPE_CHECKING:
@@ -748,49 +748,57 @@ def _derivation(result: Record) -> Any:
             'inputs': list(dict.fromkeys(inputs)) or unstated('unknown')}
 
 
-CAUSAL_VERBS = ('cause', 'reduce', 'increase', 'decrease', 'improve', 'shorten', 'lengthen', 'prevent', 'lower', 'raise',
-                'relieve', 'worsen', 'protect', 'eliminate', 'induce', 'halve', 'double', 'alleviate', 'hasten', 'accelerate',
-                'attenuate', 'enhance', 'mitigate', 'abolish', 'boost', 'help', 'speed', 'delay', 'avert')
-CAUSAL_PHRASES = re.compile(r'(?i)\b(?:causal(?:ly)?|sped\s+up|speed(?:s|ed)?\s+up|(?:led|leads?|leading)\s+to'
-                            r'|result(?:s|ed|ing)?\s+in|(?<!side\s)(?<!adverse\s)(?<!harmful\s)(?<!toxic\s)effects?\s+of'
-                            r'|attributable\s+to|because\s+of'
-                            r'|(?:may|might|can|could|will|would|did|does|do|must|should'
-                            r'|(?:shown|found|failed|fails?|appears?|appeared|seems?|seemed|likely|able)\s+to)\s+(?:not\s+)?(?:'
-                            + '|'.join(CAUSAL_VERBS) + r'))\b')
-CAUSAL_FORMS = re.compile(r'(?i)\b(?:caus(?:es|ed|ing)|(?:reduc|increas|decreas|improv|rais|reliev|induc|eliminat|halv|doubl'
-                          r'|alleviat|accelerat|attenuat|enhanc|mitigat)(?:es|ed|ing)|(?:shorten|lengthen|prevent|lower|worsen'
-                          r'|protect|hasten|abolish|boost|help|delay|avert)(?:s|ed|ing|es)?(?<!lower)(?<!help)(?<!delay))\b')
-NOT_A_VERB_AFTER = re.compile(r'(?i)(?:^|[(;:]|\b(?:a|an|the|with|of|for|in|by|versus|vs\.?|than|without|to|its|their'
-                              r'|whose))\s*(?:\w+ly\s+)*$')
-JOINED = re.compile(r'(?i)\b(?:and|or)\s+(?:\w+ly\s+)*$')
+RANDOMISED_DESIGNS = ('randomised', 'randomised_trials_only')
+RANDOMISED_TEXT = re.compile(r'(?i)\b(?:randomi[sz]ed|randomi[sz]ation|RCTs?)\b')
+NOT_RANDOMISED_TEXT = re.compile(r'(?i)(?:\b(?:non|un|quasi|pseudo)[\s-]*randomi[sz]|\bnot\s+(?:\w+\s+)?randomi[sz]'
+                                 r'|\bunresolved\b|\bconflicting\b)')
+REVIEW_TEXT = re.compile(r'(?i)\b(?:review|meta[\s-]*analys[ie]s|synthesis|pooled)\b')
+REVIEW_OF_TRIALS = re.compile(r'(?i)\b(?:of|from|including)\s+(?:[\w-]+\s+){0,4}randomi[sz]ed\b')
+RELATION_NOT_RANDOMISED = 'relation_not_randomised'
 
 
-def states_causation(statement: str) -> bool:
-    """Whether a claim's words state causation: a phrase such as led to, resulted in, did not reduce or was shown to
-    shorten, or a causal verb such as reduced or shortened used as a verb. A form after an article, a preposition, a
-    possessive or the start of the statement names a thing, as in an increased risk, versus delayed prescribing,
-    children with reduced immunity or ibuprofen to relieve pain, and so do side and adverse effects of a treatment; none
-    states causation. A form joined by and or or to one that names a thing names one too, as reduced does in an
-    increased risk and reduced survival."""
-    if CAUSAL_PHRASES.search(statement):
-        return True
-    named = False
-    for found in CAUSAL_FORMS.finditer(statement):
-        before = statement[max(0, found.start() - 80):found.start()]
-        named = bool(NOT_A_VERB_AFTER.search(before)) or (named and bool(JOINED.search(before)))
-        if not named:
-            return True
-    return False
+def allocation(study: Record | None, values: Values) -> Record:
+    """How a study assigned what it compares, with where Canary read it: the study's recorded allocation, or, for a study
+    recorded before allocation was, its design text. A design text counts as randomised when it says randomised,
+    randomized or RCT and says none of non-, un-, quasi- or not randomised, unresolved or conflicting; a review or
+    meta-analysis counts as randomised trials only when it says it is of randomised studies. Any other text, or none,
+    is unclear, and a nonrandomised one is non_randomised."""
+    characteristics = (study or {}).get('characteristics') if isinstance((study or {}).get('characteristics'), dict) else {}
+    if 'allocation' in characteristics:
+        found = characteristics['allocation']
+        value = found.get('value') if isinstance(found, dict) else None
+        return {'allocation': value if value in ALLOCATIONS else 'unclear', 'from': 'allocation'}
+    text = values.text(characteristics.get('design')) if characteristics.get('design') is not None else None
+    if not isinstance(text, str):
+        return {'allocation': 'unclear', 'from': 'design'}
+    if NOT_RANDOMISED_TEXT.search(text):
+        found = 'non_randomised' if re.search(r'(?i)\b(?:non|un)[\s-]*randomi[sz]', text) else 'unclear'
+    elif REVIEW_TEXT.search(text):
+        found = 'randomised_trials_only' if REVIEW_OF_TRIALS.search(text) else 'unclear'
+    else:
+        found = 'randomised' if RANDOMISED_TEXT.search(text) else 'unclear'
+    return {'allocation': found, 'from': 'design'}
 
 
-RELATION_NOT_STATED = 'relation_not_stated'
+def design_of(study_ids: list[str], studies: Record, results: list[Record], values: Values) -> Record:
+    """The design a claim's comparison rests on: each study it names with its allocation, and each study result with
+    whether it compares randomised arms; a result recorded before that was asked is listed as not_recorded."""
+    return {'studies': [{'study_id': s, **(allocation(studies[s], values) if s in studies else
+                                           {'allocation': 'unclear', 'from': 'no_study_record'})} for s in study_ids],
+            'results': [{'study_result_id': r.get('id'),
+                         'compares_randomised_arms': r['compares_randomised_arms']
+                         if r.get('compares_randomised_arms') in (*RANDOMISED_ARMS, None) else 'unclear'}
+                        if 'compares_randomised_arms' in r else
+                        {'study_result_id': r.get('id'), 'compares_randomised_arms': 'not_recorded'} for r in results]}
 
 
-def stated_relation(statement: str, assertion: Record, scope: Record | None, recorded_by: str | None,
-                    issues: list[Record]) -> None:
-    """Send a model's causal relation for a reported comparison of groups as comparative when the claim's own words state
-    no causation, by `states_causation`. A comparison of groups is a group-comparison value or a scope that names a
-    comparator. The relation the model recorded is listed as `relation_not_stated`, and the edition keeps it in
+def randomised_relation(assertion: Record, scope: Record | None, recorded_by: str | None, design: Record,
+                        issues: list[Record]) -> None:
+    """Send a model's causal relation for a comparison only when the comparison is randomised: every study it names is
+    randomised, or a review of randomised trials only, and every result it rests on compares randomised arms (a result
+    recorded before that was asked is judged by its study alone). A comparison is a group-comparison value or a scope
+    that names a comparator. Otherwise the relation is sent as comparative, listed as `relation_not_randomised` with the
+    studies and results that are not randomised, and the edition keeps the model's relation in
     `claim_envelopes.relations`. A relation a person recorded is sent as recorded."""
     if assertion.get('relation') != 'causal' or recorded_by != 'model':
         return
@@ -798,9 +806,14 @@ def stated_relation(statement: str, assertion: Record, scope: Record | None, rec
     grouped = isinstance(value, dict) and value.get('type') == 'group_comparison'
     named = isinstance(scope, dict) and any(isinstance(scope.get(part), dict) and isinstance(scope[part].get('comparators'), list)
                                             and scope[part]['comparators'] for part in ('observed', 'asserted'))
-    if (grouped or named) and not states_causation(statement or ''):
+    if not (grouped or named):
+        return
+    studies = [s for s in design['studies'] if s['allocation'] not in RANDOMISED_DESIGNS]
+    results = [r for r in design['results'] if r['compares_randomised_arms'] not in ('yes', 'not_recorded')]
+    if studies or results or not design['studies']:
         assertion['relation'] = 'comparative'
-        issues.append({'kind': RELATION_NOT_STATED, 'recorded': 'causal', 'sent': 'comparative'})
+        issues.append({'kind': RELATION_NOT_RANDOMISED, 'recorded': 'causal', 'sent': 'comparative',
+                       'studies': studies, 'results': results})
 
 
 def provenance(claim: Record, results: list[Record], synthesis: Record | None, valued_by: Record | None = None) -> Record:
@@ -1397,7 +1410,11 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             assertion['test'] = tested
             if 'state' not in tested:
                 read.append('/assertion/test')
-        stated_relation(text, assertion, envelope.get('scope'), row['recorded_by']['assertion'], issues)
+        named_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
+        design = design_of(named_ids, studies, own, values)
+        if named_ids or own:
+            row['design'] = design
+        randomised_relation(assertion, envelope.get('scope'), row['recorded_by']['assertion'], design, issues)
         envelope['assertion'] = assertion
         observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues)
         if observed_quantities and 'observed' in envelope.get('scope', {}):
