@@ -419,26 +419,36 @@ study's population is unknown, and the study is not named.
 
 The relation and value type come from that record. A causal relation the model recorded for a comparison, a
 group-comparison value or a scope naming a comparator, is sent only when the comparison is randomised, whatever its
-result: every study the claim names is `randomised`, or a review that is `randomised_trials_only`, and every study result
-it rests on has `compares_randomised_arms` `yes`. Otherwise it is sent as `comparative`; the claim lists
+result: every study the claim names is `randomised`, or a review that is `randomised_trials_only`, and every study
+result it rests on has `compares_randomised_arms` `yes`. Otherwise it is sent as `comparative`; the claim lists
 `relation_not_randomised` with the `recorded` and `sent` relation and the `studies` and `results` that are not
 randomised, and the edition keeps the recorded one in `method_metadata.claim_envelopes.relations` by contribution claim
 ID. The claim names every study of the syntheses it belongs to and of the results it cites, and a cited result Canary
 cannot find counts as unclear. A study's allocation is read from `characteristics.allocation`, whose passages are
-checked like any characteristic's; a malformed one (not an allocation value with a text basis and a list of passage IDs) is exported without its value, read as `unclear` and listed as `malformed_allocation`. For a
-study recorded before Canary asked for it, allocation is read from its design text, with Unicode hyphens and spaces read
-as plain ones. A text that negates the assignment (non-, un-, not or without randomised, no randomisation, or
-randomisation was not performed) is `non_randomised`; one that says quasi-, pseudo- or semi-randomised, unresolved,
-conflicting or inconsistent, or names an observational design beside it (case-control, cross-sectional, before-after,
-historical control, interrupted time series; for a review also cohort, registry or nonrandomised studies), is
-`unclear`. A review (a systematic, narrative, literature, scoping or umbrella review, a meta-analysis, a synthesis of
-studies, or pooled or reviewed trials) is `randomised_trials_only` only when it says it is of randomised studies or RCTs.
-The text is read by clause: a clause that names randomisation or allocation and doubts it (not
-established, unclear, unknown, unverified, predictable) makes it `unclear`, and a clause that says it was not described
-or reported does not count as stating it. Any other text is `randomised` when a clause says randomised, RCT, randomly
-assigned or random allocation; random sampling is not assignment. A result recorded before `compares_randomised_arms` was asked is judged by its study alone. Each claim row's
-`design` lists the studies with their `allocation` and where it was read (`allocation`, `design` or `no_study_record`), and
-the results with `compares_randomised_arms` (`not_recorded` before it was asked). A relation a person
+checked like any characteristic's; a malformed one (not an allocation value with a text basis and a list of passage IDs)
+is exported without its value, read as `unclear` and listed as `malformed_allocation`. For a study recorded before
+Canary asked for it, allocation is read from its design text, with Unicode hyphens and spaces read as plain ones. A
+mention of the assignment is randomised, randomisation, RCT, randomly or at random assigned or allocated, random
+assignment or allocation, or an allocation that was random. A mention does not count when a description of it follows
+(not described, reported, stated, specified or documented), when a negation and at most one word precede it (not, no,
+without, never, lack of), or when it names another study (a planned, future, prior or parent trial, or a pilot or
+feasibility study for one). A doubt makes the text `unclear`, unless it is not a review and negates the assignment: one
+after a mention of randomisation, allocation, assignment or the random sequence, or their details, procedure, method,
+process, schedule, sequence or status (not established, unclear, unknown, unverified, unresolved, questionable,
+disputed, predictable, conflicting, inconsistent), with any punctuation between, or one directly before a mention, as
+unclear whether or not clearly randomised. A review (a systematic, narrative, literature, scoping, umbrella or Cochrane
+review, a review of trials or studies, a meta-analysis, a synthesis of studies, or pooled or reviewed trials) is
+`randomised_trials_only` when it says it is of randomised studies or RCTs and names no other design, negation or doubt,
+and `unclear` otherwise. Any other study is `non_randomised` when it negates the assignment (non- or un-randomised,
+nonrandom, not randomised, without formal randomisation, randomisation was not performed, randomisation: no); `unclear`
+when it is quasi-, pseudo- or semi-randomised, allocates by alternation, date of birth, record number, day of the week
+or admission date, carries a doubt, names an observational design (observational, case-control, cross-sectional,
+before-after, historical control, interrupted time series), or compares groups formed after randomisation (adherent and
+non-adherent participants, compliers, responders or completers, by treatment received, as treated); `randomised` when a
+mention counts; and `unclear` otherwise. A result recorded before `compares_randomised_arms` was asked is judged by its
+study alone. Each claim row's `design` lists the studies with their `allocation` and where it was read (`allocation`,
+`design` or `no_study_record`), and the results with `compares_randomised_arms` (`not_recorded` before it was asked). A
+relation a person
 recorded is sent as recorded. The value type picks the value: the estimate for `quantitative`,
 the effect measure and estimate for `distributional`, the reported range for `interval`, the result in words for
 `qualitative`, and the claim's own record for `directional` and `boolean`. With no type recorded, an estimate gives
