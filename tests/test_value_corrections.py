@@ -411,3 +411,16 @@ def test_a_studys_allocation_and_whether_a_result_compares_randomised_arms_are_c
     form = value_corrections.field_form(payload(), 'value:result:SR1/compares_randomised_arms', HELD)
     assert form['kind'] == 'arms' and form['schema'] == {'anyOf': [{'type': 'string', 'enum': ['yes', 'no', 'unclear']},
                                                                    {'type': 'null'}]}
+
+
+def test_an_absent_randomised_arms_flag_can_be_corrected_to_null_and_an_unheld_allocation_passage_is_refused():
+    claims = [{'claim_id': 'C1', 'outcome': 'unchanged', 'text': None}]
+    corrected, change = value_corrections.apply(payload(), correction('value:result:SR1/compares_randomised_arms', None,
+                                                                        claims), HELD)
+    assert 'compares_randomised_arms' in corrected['study_results'][0] and corrected['study_results'][0]['compares_randomised_arms'] is None
+    with pytest.raises(ValueError, match='already sent'):
+        value_corrections.apply(corrected, correction('value:result:SR1/compares_randomised_arms', None, claims), HELD)
+    with pytest.raises(ValueError, match='undeclared_study_report'):
+        value_corrections.apply(payload(), correction('value:study:S1/characteristics/allocation',
+                                                      {'value': 'randomised', 'basis': 'b', 'passage_ids': ['R9-p1']}, claims),
+                                dict(HELD, **{'R9-p1': {'id': 'R9-p1', 'reference_id': 'R9'}}))

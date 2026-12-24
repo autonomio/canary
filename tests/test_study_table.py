@@ -97,7 +97,8 @@ def test_study_defects_are_reported_without_withholding_claims(tmp_path):
                            reports=[{'reference_id': 'W1', 'status': 'confirmed', 'basis': 'Single report.',
                                      'passage_ids': [passage]}],
                            characteristics=dict(study()['characteristics'], design=field(passage), population=None,
-                                                sample_size=None, follow_up=field('W1-missing')),
+                                                sample_size=None, follow_up=field('W1-missing'),
+                                                allocation=dict(study()['characteristics']['allocation'], passage_ids=[passage])),
                            groups=[])]
     engine.write(tmp_path / 'investigation.json', raw)
     payload = engine.bind_payload(tmp_path)
@@ -1096,3 +1097,23 @@ def test_a_studys_allocation_is_exported_with_its_basis_and_passages():
                                                          'paragraph_ids': ['R1-p1']}
     older = study(characteristics={k: v for k, v in study()['characteristics'].items() if k != 'allocation'})
     assert 'allocation' not in study_table.export([older])[0]['characteristics']
+
+
+def test_an_allocation_s_passages_are_checked_and_listed_with_the_study_s_passages():
+    from canary.study_table import issues, passage_ids
+    passages = {'R1-p1': {'reference_id': 'R1'}, 'R3-p1': {'reference_id': 'R3'}}
+
+    def checked(allocation):
+        recorded = study(characteristics=dict(study()['characteristics'], allocation=allocation))
+        return [i for i in issues([recorded], references={'R1': {}}, passages=passages, reviews=[], plan=None)
+                if i.get('field') == 'allocation'], list(passage_ids([recorded]))
+    found, ids = checked({'value': 'randomised', 'basis': 'Envelopes.', 'passage_ids': ['R1-p999']})
+    assert [i['kind'] for i in found] == ['missing_study_passage'] and 'R1-p999' in ids
+    found, _ = checked({'value': 'randomised', 'basis': 'Envelopes.', 'passage_ids': ['R3-p1']})
+    assert [i['kind'] for i in found] == ['undeclared_study_report']
+    found, _ = checked({'value': 'randomised', 'basis': 'Envelopes.', 'passage_ids': []})
+    assert [i['kind'] for i in found] == ['lacks_study_passage']
+    assert checked({'value': 'unclear', 'basis': 'Not stated.', 'passage_ids': []})[0] == []
+    assert checked('randomised')[0] == []
+    found, ids = checked({'value': 'randomised', 'passage_ids': 'R9-p9'})
+    assert found == [] and 'R9-p9' not in ids and 'R' not in ids

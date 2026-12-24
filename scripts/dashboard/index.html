@@ -5336,7 +5336,7 @@
   function allocationCell(st,sources) {
     const a=st.characteristics?.allocation, fix=fixButton('study',st.id,'characteristics/allocation','Allocation');
     if (!a || typeof a!=='object') return `<p class="muted">Not recorded; Canary reads the design text instead</p>${fix}`;
-    return `<p>${esc(ALLOCATION_LABELS[a.value] || a.value || 'no value')}</p>${a.basis ? `<p class="hint">${esc(a.basis)}</p>` : ''}<div class="source-actions">${sources(a.paragraph_ids)}</div>${correctedHtml(st.characteristics?.corrected_fields?.allocation)}${fix}`;
+    return `<p>${esc(ALLOCATION_LABELS[a.value] || a.value || 'no value')}</p>${a.basis ? `<p class="hint">${esc(a.basis)}</p>` : ''}<div class="source-actions">${sources(a.paragraph_ids)}</div>${correctedHtml(a.corrected || st.characteristics?.corrected_fields?.allocation)}${fix}`;
   }
   function studyTableHtml(g) {
     if(!Array.isArray(g?.studies)) return '';
@@ -5656,7 +5656,7 @@
     return `${esc(kind)}${level} · ${amount}`;
   }
   const ALLOCATION_LABELS={randomised:'randomised',non_randomised:'not randomised',unclear:'allocation unclear',randomised_trials_only:'review of randomised trials only'};
-  const ARMS_LABELS={yes:'compares randomised arms',no:'compares groups formed after randomisation',unclear:'unclear whether its arms are randomised',not_recorded:'recorded before arms were asked',null:'compares no groups'};
+  const ARMS_LABELS={yes:'compares randomised arms',no:'does not compare randomised arms',unclear:'unclear whether its arms are randomised',not_recorded:'recorded before arms were asked',null:'compares no groups'};
   function allocationText(s) {
     return `<code>${esc(s.study_id)}</code> ${esc(ALLOCATION_LABELS[s.allocation] || s.allocation)}${s.from==='design' ? ' (read from its design text)' : s.from==='no_study_record' ? ' (no study record)' : ''}`;
   }
@@ -6257,7 +6257,7 @@ ${measureSetupHtml(m)}</details>`;
     const precision=!x ? '' : typed ? `<dt>Precision</dt><dd><p>${esc(kinds[x.precision.kind] || x.precision.kind)}</p>${correctedHtml(x.precision.corrected)}${correctedHtml(x.precision.corrected_fields?.kind)}${correctedHtml(x.corrected_fields?.precision)}${fix('precision/kind','Precision kind','Correct kind')} ${fix('precision','Precision','Correct the whole precision')}</dd>${(parts[x.precision.kind] || []).map(([k,l])=>value(x.precision[k],`Precision ${l.toLowerCase()}`,x.precision.corrected_fields?.[k],`precision/${k}`)).join('')}` : value(x.precision,'Precision',x.corrected_fields?.precision,'precision');
     const bases={independent_groups:'Independent groups, unadjusted',within_participants:'The same participants: paired, crossover or repeated measures',adjusted:'Adjusted for baseline or other covariates',other:'Another comparison',not_reported:'Not reported'};
     const basis=x?.estimate_basis ? `<dt>Estimate compares</dt><dd><p>${esc(bases[x.estimate_basis] || x.estimate_basis)}</p></dd>` : '';
-    const arms='compares_randomised_arms' in r ? `<dt>Randomised arms</dt><dd data-qa="result-randomised-arms"><p>${esc(ARMS_LABELS[r.compares_randomised_arms ?? 'null'] || r.compares_randomised_arms)}</p>${correctedHtml(r.corrected_fields?.compares_randomised_arms)}${fixButton('result',r.id,'compares_randomised_arms','Randomised arms')}</dd>` : '';
+    const arms=`<dt>Randomised arms</dt><dd data-qa="result-randomised-arms"><p>${'compares_randomised_arms' in r ? esc(ARMS_LABELS[r.compares_randomised_arms ?? 'null'] || r.compares_randomised_arms) : '<span class="muted">Not recorded; Canary judges this result by its study\'s allocation</span>'}</p>${correctedHtml(r.corrected_fields?.compares_randomised_arms)}${fixButton('result',r.id,'compares_randomised_arms','Randomised arms')}</dd>`;
     const favours=x?.larger_value_favours ? `<dt>A larger value favours</dt><dd><p>${esc(x.larger_value_favours.group_id ?? 'No specific group')}</p><p class="hint">${esc(x.larger_value_favours.basis || '')}</p><div class="source-actions">${studyPassageLinks(g,r,x.larger_value_favours.paragraph_ids,'A larger value favours')}</div></dd>` : '';
     const availability=x?.availability ? `<dt>Result</dt><dd><p>${esc({reported:'Reported',not_measured:'Not measured',measured_not_reported:'Measured but not reported',unclear:'Unclear whether measured or reported'}[x.availability.status] || x.availability.status)}</p><p class="hint">${esc(x.availability.basis || '')}</p><div class="source-actions">${studyPassageLinks(g,r,x.availability.paragraph_ids,'Result availability')}</div></dd>` : '';
     const agreement=x?.protocol_agreement || {}, label=k=>k.replace('_',' ');

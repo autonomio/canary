@@ -44,6 +44,13 @@ def _fields(study):
         yield 'variable ' + str(variable.get('name')), variable.get('value')
 
 
+def _allocation(study):
+    """The study's recorded allocation, or None for a study recorded before it was asked or with a malformed one."""
+    characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
+    found = characteristics.get('allocation')
+    return found if isinstance(found, dict) and isinstance(found.get('passage_ids') or [], list) else None
+
+
 def _cited(owner, name, ids, passages, allowed, outside='undeclared_study_report'):
     if not isinstance(owner, dict):
         owner = {'study_id': owner}
@@ -107,6 +114,11 @@ def issues(studies, *, references, passages, reviews, plan):
                 found.append({'kind': 'registration_number_format', **place})
             if entry.get('registry') == 'other' and not str(entry.get('registry_name') or '').strip():
                 found.append({'kind': 'registry_not_named', **place})
+        allocation = _allocation(study)
+        if allocation is not None:
+            cited = list(allocation.get('passage_ids') or [])
+            found.extend(issue for issue in _cited(identifier, 'allocation', cited, passages, reports)
+                         if issue['kind'] != 'lacks_study_passage' or allocation.get('value') != 'unclear')
         for name, field in _fields(study):
             if isinstance(field, dict) and not field_state(field):
                 found.extend(_cited(identifier, name, field.get('passage_ids', []), passages, reports))
@@ -661,7 +673,8 @@ def result_passage_ids(results):
 
 
 def passage_ids(studies):
-    """Every passage the recorded studies cite for their reports, registrations, shared subjects and characteristics."""
+    """Every passage the recorded studies cite for their reports, registrations, shared subjects, characteristics and
+    allocation."""
     for study in _rows(studies):
         for report in _rows(study.get('reports')):
             yield from report.get('passage_ids', [])
@@ -674,6 +687,7 @@ def passage_ids(studies):
         for _, field in _fields(study):
             if isinstance(field, dict):
                 yield from field.get('passage_ids', [])
+        yield from (_allocation(study) or {}).get('passage_ids') or []
 
 
 def summary(studies):

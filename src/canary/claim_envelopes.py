@@ -749,20 +749,25 @@ def _derivation(result: Record) -> Any:
 
 
 RANDOMISED_DESIGNS = ('randomised', 'randomised_trials_only')
-RANDOMISED_TEXT = re.compile(r'(?i)\b(?:randomi[sz]ed|randomi[sz]ation|RCTs?)\b')
-NOT_RANDOMISED_TEXT = re.compile(r'(?i)(?:\b(?:non|un|quasi|pseudo)[\s-]*randomi[sz]|\bnot\s+(?:\w+\s+)?randomi[sz]'
-                                 r'|\bunresolved\b|\bconflicting\b)')
+RANDOMISED_TEXT = re.compile(r'(?i)\b(?:randomi[sz]ed|randomi[sz]ation|randomly|RCTs?)\b')
+NEGATED_TEXT = re.compile(r'(?i)(?:\b(?:non|un)[\s-]*randomi[sz]|\b(?:not|without|no|never|lack\s+of|absence\s+of)\s+(?:\w+\s+)?'
+                          r'(?:randomi[sz]|randomly)|\brandomi[sz]\w*\s+(?:was|were|is|are|has\s+been|had\s+been)\s+(?:not|never)\b)')
+UNCLEAR_TEXT = re.compile(r'(?i)\b(?:quasi|pseudo)[\s-]*randomi[sz]|\bunresolved\b|\bconflicting\b')
+MIXED_TEXT = re.compile(r'(?i)\b(?:observational|cohorts?|case[\s-]*control|cross[\s-]*sectional|before[\s-]*(?:and[\s-]*)?after'
+                        r'|historical(?:ly)?[\s-]*controll?(?:ed|s)?|registry|registries|interrupted\s+time[\s-]*series)\b')
 REVIEW_TEXT = re.compile(r'(?i)\b(?:review|meta[\s-]*analys[ie]s|synthesis|pooled)\b')
-REVIEW_OF_TRIALS = re.compile(r'(?i)\b(?:of|from|including)\s+(?:[\w-]+\s+){0,4}randomi[sz]ed\b')
+REVIEW_OF_TRIALS = re.compile(r'(?i)\b(?:of|from|including|pooling)\s+(?:[\w-]+\s+){0,4}(?:randomi[sz]ed|RCTs?)\b')
 RELATION_NOT_RANDOMISED = 'relation_not_randomised'
 
 
 def allocation(study: Record | None, values: Values) -> Record:
     """How a study assigned what it compares, with where Canary read it: the study's recorded allocation, or, for a study
-    recorded before allocation was, its design text. A design text counts as randomised when it says randomised,
-    randomized or RCT and says none of non-, un-, quasi- or not randomised, unresolved or conflicting; a review or
-    meta-analysis counts as randomised trials only when it says it is of randomised studies. Any other text, or none,
-    is unclear, and a nonrandomised one is non_randomised."""
+    recorded before allocation was, its design text. A text that negates randomisation, as non-, un-, not, without or
+    no randomisation, or randomisation was not performed, is non_randomised. One that says quasi- or pseudo-randomised,
+    unresolved or conflicting, or names an observational design beside it (cohort, case-control, cross-sectional,
+    before-after, historical control, registry, interrupted time series), is unclear. A review or meta-analysis counts as
+    randomised trials only when it says it is of randomised studies or RCTs; any other text counts as randomised when it
+    says randomised, randomized, randomly or RCT, and is unclear otherwise."""
     characteristics = (study or {}).get('characteristics') if isinstance((study or {}).get('characteristics'), dict) else {}
     if 'allocation' in characteristics:
         found = characteristics['allocation']
@@ -771,8 +776,10 @@ def allocation(study: Record | None, values: Values) -> Record:
     text = values.text(characteristics.get('design')) if characteristics.get('design') is not None else None
     if not isinstance(text, str):
         return {'allocation': 'unclear', 'from': 'design'}
-    if NOT_RANDOMISED_TEXT.search(text):
-        found = 'non_randomised' if re.search(r'(?i)\b(?:non|un)[\s-]*randomi[sz]', text) else 'unclear'
+    if NEGATED_TEXT.search(text):
+        found = 'non_randomised'
+    elif UNCLEAR_TEXT.search(text) or MIXED_TEXT.search(text):
+        found = 'unclear'
     elif REVIEW_TEXT.search(text):
         found = 'randomised_trials_only' if REVIEW_OF_TRIALS.search(text) else 'unclear'
     else:
@@ -1410,9 +1417,15 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             assertion['test'] = tested
             if 'state' not in tested:
                 read.append('/assertion/test')
-        named_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
-        design = design_of(named_ids, studies, own, values)
-        if named_ids or own:
+        pooled_ids = [i for s in using for i in s.get('study_result_ids') or [] if isinstance(i, str)]
+        rested = list({r['id']: r for r in [*own, *(results[i] for i in pooled_ids if i in results)]}.values())
+        named_ids = list(dict.fromkeys([*(i for s in using for i in s.get('study_ids') or [] if isinstance(i, str)),
+                                        *(r['study_id'] for r in rested if isinstance(r.get('study_id'), str))]))
+        unresolved = [i for i in dict.fromkeys([*(claim.get('study_result_ids') or []), *pooled_ids])
+                      if isinstance(i, str) and i not in results]
+        design = design_of(named_ids, studies, rested, values)
+        design['results'] += [{'study_result_id': i, 'compares_randomised_arms': 'unclear'} for i in unresolved]
+        if named_ids or rested or unresolved:
             row['design'] = design
         randomised_relation(assertion, envelope.get('scope'), row['recorded_by']['assertion'], design, issues)
         envelope['assertion'] = assertion

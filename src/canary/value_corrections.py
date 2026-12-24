@@ -381,7 +381,7 @@ def apply(payload: dict, decision: dict, held: dict[str, dict] | None = None) ->
     row = next(r for r in corrected[collection] if isinstance(r, dict) and r.get('id') == identifier)
     parent, key = _locate(row, path, adding=bool(re.fullmatch(ADDABLE, joined)))
     old = deepcopy(parent.get(key)) if isinstance(parent, dict) else deepcopy(parent[key])
-    if _session(old) == new:
+    if (not isinstance(parent, dict) or key in parent) and _session(old) == new:
         raise ValueError('The corrected value is the value already sent')
     affected = [identifier]
     paired = None
