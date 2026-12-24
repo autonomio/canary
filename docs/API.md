@@ -423,10 +423,14 @@ result: every study the claim names is `randomised`, or a review that is `random
 it rests on has `compares_randomised_arms` `yes`. Otherwise it is sent as `comparative`; the claim lists
 `relation_not_randomised` with the `recorded` and `sent` relation and the `studies` and `results` that are not
 randomised, and the edition keeps the recorded one in `method_metadata.claim_envelopes.relations` by contribution claim
-ID. A study's allocation is read from `characteristics.allocation`; for a study recorded before Canary asked for it, from
-its design text, which counts as randomised when it says randomised, randomized or RCT and none of non-, un-, quasi- or
-not randomised, unresolved or conflicting, and, for a review or meta-analysis, only when it says it is of randomised
-studies. A result recorded before `compares_randomised_arms` was asked is judged by its study alone. Each claim row's
+ID. The claim names every study of the syntheses it belongs to and of the results it cites, and a cited result Canary
+cannot find counts as unclear. A study's allocation is read from `characteristics.allocation`, whose passages are
+checked like any characteristic's; for a study recorded before Canary asked for it, from its design text. A text that
+negates randomisation (non-, un-, not, without or no randomisation, or randomisation was not performed) is
+`non_randomised`; one that says quasi- or pseudo-randomised, unresolved or conflicting, or names an observational
+design beside it (cohort, case-control, cross-sectional, before-after, historical control, registry), is `unclear`; a
+review counts as `randomised_trials_only` only when it says it is of randomised studies or RCTs; any other text is
+`randomised` when it says randomised, randomized, randomly or RCT. A result recorded before `compares_randomised_arms` was asked is judged by its study alone. Each claim row's
 `design` lists the studies with their `allocation` and where it was read (`allocation`, `design` or `no_study_record`), and
 the results with `compares_randomised_arms` (`not_recorded` before it was asked). A relation a person
 recorded is sent as recorded. The value type picks the value: the estimate for `quantitative`,
