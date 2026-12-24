@@ -750,49 +750,96 @@ def _derivation(result: Record) -> Any:
 
 RANDOMISED_DESIGNS = ('randomised', 'randomised_trials_only')
 ASSIGNED_TEXT = re.compile(r'(?i)\b(?:randomi[sz]ed|randomi[sz]ation|RCTs?|randomly\s+(?:assigned|allocated)'
-                           r'|random\s+(?:assignment|allocation))\b')
-NEGATED_TEXT = re.compile(r'(?i)\b(?:non|un)-?\s?randomi[sz]|\bnot\s+(?:\w+\s+)?randomi[sz]ed\b|\bnot\s+randomly\s+(?:assigned|allocated)'
-                          r'|\b(?:without|no|lack\s+of|absence\s+of)\s+(?:\w+\s+)?(?:randomi[sz]|random\s+(?:assignment|allocation))'
+                           r'|random\s+(?:assignment|allocation)|(?:assigned|allocated)\s+(?:at\s+)?random(?:ly)?'
+                           r'|(?:allocation|assignment)[^\w.;]+(?:(?:was|were|is)\s+)?random\b(?!-))\b')
+HEDGING_ADVERBS = r'(?:clearly|explicitly|adequately|properly|reliably|fully)'
+ASSIGNMENT_NOUN = (r'(?:randomi[sz]ation|allocation|assignment|random\s+sequence|allocation\s+sequence)'
+                   r'(?:[^\w.;]+(?:and|or)[^\w]+\w+)?'
+                   r'(?:[^\w]+(?:details|procedures?|methods?|process|schedule|sequence|status))?'
+                   r'(?:[^\w]+(?:is|was|were|are|has\s+been|had\s+been|remains|remained))?[^\w]+')
+NEGATED_TEXT = re.compile(r'(?i)\b(?:non|un)-?\s?randomi[sz]|\bnon-?\s?random(?:ly)?\b|\bnot\s+(?:been\s+|being\s+|formally\s+|actually\s+)?'
+                          r'randomi[sz]ed\b|\bnot\s+randomly\s+(?:assigned|allocated)\b|\bnot\s+(?:at\s+)?random\b'
+                          r'|\b(?:without|no|lack\s+of|absence\s+of)\s+(?:formal\s+|any\s+|prior\s+|true\s+|actual\s+)?'
+                          r'(?:randomi[sz]|random\s+(?:assignment|allocation))'
                           r'|\brandomi[sz]ation\s+(?:was|were|is|has\s+been|had\s+been)\s+(?:not|never)\s+'
-                          r'(?:performed|done|used|undertaken|conducted|applied|carried\s+out)\b')
-UNCLEAR_TEXT = re.compile(r'(?i)\b(?:quasi|pseudo|semi)-?\s?randomi[sz]|\bunresolved\b|\bconflicting\b|\binconsistent(?:ly)?\b')
+                          r'(?:performed|done|used|undertaken|conducted|applied|carried\s+out)\b'
+                          r'|\b' + ASSIGNMENT_NOUN + r'(?:no|none|absent)\b')
+UNCLEAR_TEXT = re.compile(r'(?i)\b(?:quasi|pseudo|semi)-?\s?randomi[sz]|\balternat(?:e|ed|ing|ion)\b[^.;]{0,30}\b(?:allocat|assign)\w*'
+                          r'|\b(?:allocat|assign)\w*\s+(?:\w+\s+){0,2}(?:by|on|according\s+to)\s+(?:the\s+)?(?:date\s+of\s+birth|birth\s+date'
+                          r'|(?:medical\s+|hospital\s+)?record\s+number|hospital\s+number|day\s+of\s+(?:the\s+)?week|admission\s+(?:date|day)'
+                          r'|alternation|odd\s+or\s+even|even\s+or\s+odd)')
 MIXED_TEXT = re.compile(r'(?i)\b(?:observational|case-?\s?control|cross-?\s?sectional|before\s?(?:-|/|and)\s?after'
-                        r'|historical(?:ly)?-?\s?controll?(?:ed|s)?|interrupted\s+time-?\s?series)\b')
-MIXED_REVIEW_TEXT = re.compile(r'(?i)\b(?:cohorts?|registry|registries|non-?\s?randomi[sz]ed)\b')
-REVIEW_TEXT = re.compile(r'(?i)\b(?:(?:systematic|narrative|literature|scoping|umbrella)\s+review|meta-?\s?analys[ie]s'
+                        r'|historical(?:ly)?-?\s?controll?(?:ed|s)?|interrupted\s+time-?\s?series'
+                        r'|(?:adherent|compliant|compliers|responders?|completers?)\s+(?:and|or|versus|vs\.?)\s+(?:non-?\s?)?'
+                        r'(?:adherent|compliant|compliers|responders?|completers?)'
+                        r'|compar\w*\s+(?:\w+\s+){0,2}by\s+(?:treatment\s+received|adherence|compliance|response)'
+                        r'|as-?\s?treated\s+compar\w+|analys[ie]s\s+of\s+(?:[\w-]+\s+){0,3}completers|completers?\s+only)\b')
+MIXED_REVIEW_TEXT = re.compile(r'(?i)\b(?:cohorts?|registry|registries|non-?\s?randomi[sz]ed|retrospective|uncontrolled|single-?\s?arm'
+                               r'|case\s+series|(?<!randomised\s)(?<!randomized\s)controlled\s+clinical\s+trials|CCTs|mixed\s+(?:study\s+)?(?:designs?|methods)'
+                               r'|(?:any|all|other)\s+(?:study\s+)?designs?)\b'
+                               r'|\brandomi[sz]ed(?:\s*[,/&]\s*|\s+(?:and|or)\s+)(?!(?:placebo-?\s?)?controlled\b|double-?\s?blind|blinded\b|clinical\b)\w+'
+                               r'|(?<!randomised\s)(?<!randomized\s)\b(?:comparative|prospective|controlled|other)\s+'
+                               r'(?:studies|comparisons|reports|series)\b')
+REVIEW_TEXT = re.compile(r'(?i)\b(?:(?:systematic|narrative|literature|scoping|umbrella|cochrane)\s+review|meta-?\s?analys[ie]s'
+                         r'|review\s+of\s+(?:[\w-]+\s+){0,3}(?:randomi[sz]ed|RCTs?|trials|studies)'
                          r'|overview\s+of\s+(?:\w+\s+)?reviews|(?:evidence|systematic)\s+synthesis|synthesis\s+of|pooled\s+analys[ie]s'
                          r'|(?:pooled|reviewed)\s+(?:[\w-]+\s+){0,6}(?:trials|studies))\b')
 REVIEW_OF_TRIALS = re.compile(r'(?i)\b(?:of|from|including|pooling|pooled|reviewed)\s+(?:[\w-]+\s+){0,4}(?:randomi[sz]ed|RCTs?)\b')
-CLAUSE_BREAK = re.compile(r'[.;:](?:\s+|$)|,\s+but\s+')
-RANDOM_WORD = re.compile(r'(?i)\brandom\w*|\bRCTs?\b|\ballocat\w*')
-DOUBTED_TEXT = re.compile(r'(?i)\bnot\s+(?:been\s+)?(?:clearly\s+)?(?:established|confirmed|verified)\b|\bunclear\b|\buncertain\b'
-                          r'|\bunknown\b|\bunverified\b|\bquestionable\b|\bdoubt\w*|\bdisputed\b|\bpredictable\b')
-UNDESCRIBED_TEXT = re.compile(r'(?i)\bnot\s+(?:\w+\s+)?(?:described|reported|stated|specified|documented|given)\b|\bunreported\b'
-                              r'|\bunspecified\b')
+DOUBTS = r'(?:unclear|uncertain|unknown|unverified|unresolved|questionable|doubtful|disputed|predictable|conflicting|inconsistent(?:ly)?)'
+DOUBT_AFTER = re.compile(r'(?i)\b' + ASSIGNMENT_NOUN + r'(?:not\s+(?:been\s+)?(?:clearly\s+)?(?:established|confirmed|verified)|'
+                         + DOUBTS + r'|(?:described|reported|asserted|stated)\s+' + DOUBTS + r')\b')
+UNDESCRIBED_AFTER = re.compile(r'(?i)\b' + ASSIGNMENT_NOUN + r'(?:not\s+(?:\w+\s+)?(?:described|reported|stated|specified|documented)'
+                               r'|unreported|unspecified)\b')
+MENTION = r'(?:randomi[sz]\w*|random\s+(?:sequence|allocation|assignment)|allocation|assignment|RCTs?)\b'
+DOUBT_BEFORE = re.compile(r'(?i)\b(?:(?:unclear|uncertain|unknown)\s+(?:whether|if)\s+(?:\w+\s+){0,3}' + MENTION
+                          + r'|' + DOUBTS + r'(?:\s+[\w-]+)?\s+' + MENTION
+                          + r'|not\s+' + HEDGING_ADVERBS + r'\s+randomi[sz]'
+                          + r'|not\s+(?:described|reported|stated)\s+as\s+randomi[sz])')
+ELSEWHERE = re.compile(r'(?i)(?:\b(?:planned|proposed|future|forthcoming|subsequent|upcoming|later|prior|previous|earlier|parent'
+                       r'|preceding|ahead\s+of|prior\s+to)\s+(?:an?\s+|the\s+|its\s+)?(?:[\w-]+\s+)?'
+                       r'|\b(?:pilot|feasibility|preparatory|planning)\s+(?:study\s+|work\s+|phase\s+)?(?:for|toward|towards|before)\s+'
+                       r'(?:an?\s+|the\s+)?(?:[\w-]+\s+)?'
+                       r'|\b(?:not|no|without|never|lack\s+of|absence\s+of)\s+(?:[\w-]+\s+)?)$')
 DASHES = re.compile('[‐‑‒–—−­]')
 SPACES = re.compile('[    ]')
 RELATION_NOT_RANDOMISED = 'relation_not_randomised'
 
 
 def allocation(study: Record | None, values: Values) -> Record:
-    """How a study assigned what it compares, with where Canary read it: the study's recorded allocation, or, for a study
-    recorded before allocation was, its design text, with Unicode hyphens and spaces read as plain ones. A text that
-    negates the assignment, as non-, un-, not or without randomised, no randomisation, or randomisation was not
-    performed, is non_randomised. One that says quasi-, pseudo- or semi-randomised, unresolved, conflicting or
-    inconsistent, or names an observational design beside it (case-control, cross-sectional, before-after, historical
-    control, interrupted time series; for a review also cohort, registry or nonrandomised studies), is unclear. A review,
-    named as a systematic, narrative, literature, scoping or umbrella review, a meta-analysis, an overview of reviews, a
-    synthesis of studies, or pooled or reviewed trials, counts as randomised trials only when it says it is of randomised studies or
-    RCTs. Any other text counts as randomised when one of its clauses says randomised, RCT, randomly assigned or random
-    allocation without saying it is not described or reported, and is unclear otherwise; random sampling is not
-    assignment. A clause that names randomisation or allocation and doubts it, as not established, unclear, unknown or
-    predictable, makes the text unclear. A recorded allocation that is not an allocation value with a text basis and a
-    list of passage IDs is unclear."""
+    """How a study assigned what it compares, with where Canary read it: the study's recorded allocation, or, for a
+    study recorded before allocation was, its design text. A recorded allocation that is not an allocation value with
+    a text basis and a list of text passage IDs is unclear.
+
+    The design text is read with Unicode hyphens and spaces as plain ones. A mention of the assignment is randomised,
+    randomisation, RCT, randomly or at random assigned or allocated, random assignment or allocation, or an allocation
+    that was random. A mention does not count when a description of it follows (not described, reported, stated,
+    specified or documented; unreported; unspecified), when a negation and at most one word precede it (not, no,
+    without, never, lack of, absence of), or when it names another study (planned, proposed, future, prior, previous,
+    parent or preceding, or a pilot or feasibility study for it). A doubt makes the text unclear, unless it is not a
+    review and negates the assignment: one after a mention of randomisation, allocation, assignment or the random
+    sequence, or their details, procedure, method, process, schedule, sequence or status (not established, confirmed or
+    verified; unclear, uncertain, unknown, unverified, unresolved, questionable, doubtful, disputed, predictable,
+    conflicting, inconsistent), with any punctuation between, or one directly before a mention, as unclear whether or
+    not clearly randomised. Punctuation never separates a mention from what follows it.
+
+    A review (a systematic, narrative, literature, scoping, umbrella or Cochrane review, a review of trials or studies,
+    a meta-analysis, an overview of reviews, a synthesis of studies, or pooled or reviewed trials) is
+    randomised_trials_only when it says it is of randomised studies or RCTs and names no other design, negation or
+    doubt: no cohort, registry, nonrandomised, retrospective, uncontrolled, single-arm, case series, controlled clinical
+    trials, mixed or other designs, and no comparative, prospective, controlled or other studies besides the randomised
+    ones. Otherwise it is unclear. Any other study is non_randomised when it negates the assignment (non- or
+    un-randomised, nonrandom, not randomised, not random, without, no, lack of or absence of formal, any, prior, true or
+    actual randomisation, randomisation was not performed, or randomisation: no); unclear when it is quasi-, pseudo- or
+    semi-randomised, allocates by alternation, date of birth, record number, day of the week or admission date, carries
+    a doubt, names an observational design (observational, case-control, cross-sectional, before-after, historical
+    control, interrupted time series), or compares groups formed after randomisation (adherent and non-adherent,
+    compliers, responders or completers, by treatment received, adherence or response, as treated, or completers only);
+    randomised when a mention counts; and unclear otherwise."""
     characteristics = (study or {}).get('characteristics') if isinstance((study or {}).get('characteristics'), dict) else {}
     if 'allocation' in characteristics:
         found = characteristics['allocation'] if isinstance(characteristics['allocation'], dict) else {}
         cited = found.get('passage_ids', found.get('paragraph_ids'))
-        whole = (found.get('value') in ALLOCATIONS and isinstance(found.get('basis'), (str, type(None)))
+        whole = (found.get('value') in ALLOCATIONS and isinstance(found.get('basis'), str)
                  and isinstance(cited, list) and all(isinstance(pid, str) for pid in cited))
         return {'allocation': found['value'] if whole else 'unclear', 'from': 'allocation'}
     text = values.text(characteristics.get('design')) if characteristics.get('design') is not None else None
@@ -800,17 +847,19 @@ def allocation(study: Record | None, values: Values) -> Record:
         return {'allocation': 'unclear', 'from': 'design'}
     text = SPACES.sub(' ', DASHES.sub('-', text))
     review = REVIEW_TEXT.search(text)
-    clauses = CLAUSE_BREAK.split(text)
-    doubted = any(RANDOM_WORD.search(c) and DOUBTED_TEXT.search(c) for c in clauses)
-    stated = [c for c in clauses if not UNDESCRIBED_TEXT.search(c)]
-    if NEGATED_TEXT.search(text):
+    doubted = DOUBT_AFTER.search(text) or DOUBT_BEFORE.search(text)
+    undescribed = [m.start() for m in UNDESCRIBED_AFTER.finditer(text)]
+    stated = [m for m in ASSIGNED_TEXT.finditer(text) if not any(m.start() <= u <= m.end() for u in undescribed)
+              and not ELSEWHERE.search(text[:m.start()])]
+    if review:
+        mixed = NEGATED_TEXT.search(text) or doubted or UNCLEAR_TEXT.search(text) or MIXED_TEXT.search(text) or MIXED_REVIEW_TEXT.search(text)
+        found = 'randomised_trials_only' if stated and not mixed and REVIEW_OF_TRIALS.search(text) else 'unclear'
+    elif NEGATED_TEXT.search(text):
         found = 'non_randomised'
-    elif doubted or UNCLEAR_TEXT.search(text) or MIXED_TEXT.search(text) or (review and MIXED_REVIEW_TEXT.search(text)):
+    elif doubted or UNCLEAR_TEXT.search(text) or MIXED_TEXT.search(text):
         found = 'unclear'
-    elif review:
-        found = 'randomised_trials_only' if any(REVIEW_OF_TRIALS.search(c) for c in stated) else 'unclear'
     else:
-        found = 'randomised' if any(ASSIGNED_TEXT.search(c) for c in stated) else 'unclear'
+        found = 'randomised' if stated else 'unclear'
     return {'allocation': found, 'from': 'design'}
 
 

@@ -2150,10 +2150,83 @@ assert.match(allocationCell({id:'S1',characteristics:{allocation:{value:'non_ran
      'randomised'),
     ('Randomized substudy; an inert placebo infusion is not established by the acquired substudy methods', 'randomised'),
     ('Randomized two-group comparison; blinding not established.', 'randomised'),
+    ('Systematic review and meta-analysis of randomized and retrospective comparisons', 'unclear'),
+    ('Systematic review of randomised or non-randomised trials', 'unclear'),
+    ('Meta-analysis of randomised trials and comparative cohort studies', 'unclear'),
+    ('Meta-analysis of randomised trials and other study designs', 'unclear'),
+    ('Systematic review and meta-analysis of randomized oral comparisons', 'randomised_trials_only'),
+    ('Individual-patient-data meta-analysis of eight randomised placebo-controlled trials; mixed-effects regression',
+     'randomised_trials_only'),
+    ('Systematic review of randomised, placebo-controlled trials', 'randomised_trials_only'),
+    ('Randomization: not reported', 'unclear'),
+    ('Comparative trial; randomisation not reported', 'unclear'),
+    ('Randomized controlled trial, blinding not reported', 'randomised'),
+    ('Randomized controlled trial; blinding not reported', 'randomised'),
+    ('Randomised trial. Randomisation details: unclear', 'unclear'),
+    ('Randomised. Unknown outcome assessor', 'randomised'),
+    ('Unclear whether participants were randomised', 'unclear'),
+    ('Participants not clearly randomised', 'unclear'),
+    ('Trial not described as randomised', 'unclear'),
+    ('Two-arm trial with random allocation; allocation sequence not reported', 'randomised'),
+    ('Systematic review and meta-analysis of nonrandomized comparative studies', 'unclear'),
+    ('Cluster-randomised trial; participants were not individually randomised', 'randomised'),
+    ('Institution-assigned comparison; no individual randomisation', 'unclear'),
+    ('Randomised trial; no stratified randomisation', 'randomised'),
+    ('Cohort study without formal randomisation', 'non_randomised'),
+    ('Pilot study for a randomised trial', 'unclear'),
+    ('Feasibility work ahead of a planned RCT', 'unclear'),
+    ('Protocol for a triple-blind randomised trial', 'randomised'),
+    ('Secondary analysis within the training arm of a prior randomised experiment', 'unclear'),
+    ('Randomised trial; inconsistent outcome reporting', 'randomised'),
+    ('Randomised trial; conflicting results across sites', 'randomised'),
+    ('Comparative trial; randomisation described inconsistently', 'unclear'),
+    ('Randomised pre/post controlled course evaluation', 'randomised'),
+    ('Nonrandom two-group pretest/posttest comparison', 'non_randomised'),
+    ('Allocation: not random', 'non_randomised'),
+    ('Randomisation: no', 'non_randomised'),
+    ('Randomisation: yes', 'randomised'),
+    ('Participants were allocated at random', 'randomised'),
+    ('Allocation was random', 'randomised'),
+    ('Random-effects meta-analysis', 'unclear'),
+    ('Randomized-order crossover, two experimental conditions', 'randomised'),
+    ('Trial described as randomised but allocation was by date of birth', 'unclear'),
+    ('Controlled clinical trial with alternate allocation', 'unclear'),
+    ('Secondary analysis of RCT data comparing adherent and non-adherent participants', 'unclear'),
+    ('Randomised trial; outcomes compared by treatment received', 'unclear'),
+    ('Secondary network analysis of randomised training completers', 'unclear'),
+    ('Randomised trial of an adherence intervention', 'randomised'),
+    ('Randomised trial in non-responders to first-line therapy', 'randomised'),
+    ('Randomised trial; allocation concealment unclear', 'randomised'),
+    ('Randomised trial; risk of bias unclear', 'randomised'),
+    ('Cochrane review of randomised trials', 'randomised_trials_only'),
+    ('Systematic review of randomised controlled clinical trials', 'randomised_trials_only'),
+    ('Systematic review of randomised controlled trials and controlled clinical trials', 'unclear'),
+    ('Systematic review of randomised trials and comparative studies', 'unclear'),
+    ('Meta-analysis of six randomized trials: four double-blind placebo trials and two single-blind no-treatment trials',
+     'randomised_trials_only'),
 ])
 def test_a_study_recorded_before_allocation_is_read_from_its_design_text(text, found):
     from canary.claim_envelopes import Values, allocation
     assert allocation({'characteristics': {'design': {'value': text}}}, Values(True)) == {'allocation': found, 'from': 'design'}
+
+
+SEPARATORS = (': ', ', ', '; ', '. ', ' - ', ' (')
+
+
+@pytest.mark.parametrize('template, found', [
+    ('Comparative trial{sep}randomization{sep}not reported', 'unclear'),
+    ('Comparative trial{sep}random allocation{sep}not established', 'unclear'),
+    ('Comparative trial{sep}randomisation details{sep}unclear', 'unclear'),
+    ('Randomized controlled trial{sep}blinding not reported', 'randomised'),
+    ('Randomized controlled trial{sep}blinding not established', 'randomised'),
+    ('Randomized controlled trial{sep}randomisation was not stratified', 'randomised'),
+    ('Randomised trial{sep}allocation concealment not described', 'randomised'),
+])
+def test_punctuation_never_changes_how_a_design_text_is_read(template, found):
+    from canary.claim_envelopes import Values, allocation
+    read = {sep: allocation({'characteristics': {'design': {'value': template.format(sep=sep)}}}, Values(True))['allocation']
+            for sep in SEPARATORS}
+    assert set(read.values()) == {found}, read
 
 
 def test_every_study_and_result_a_claim_rests_on_must_be_randomised_for_causal():
@@ -2193,7 +2266,8 @@ def test_a_malformed_allocation_is_read_as_unclear_and_never_falls_back_to_the_d
     from canary.claim_envelopes import Values, allocation
     for malformed in ('randomised', 3, None, {'value': 'random'}, {'value': 'randomised', 'passage_ids': 3},
                       {'value': 'randomised', 'basis': 4, 'passage_ids': []}, {'value': 'randomised', 'passage_ids': ['p1', 7]},
-                      {'value': 'randomised'}):
+                      {'value': 'randomised'}, {'value': 'randomised', 'basis': None, 'passage_ids': ['p1']},
+                      {'value': 'randomised', 'passage_ids': ['p1']}):
         recorded = {'id': 'S1', 'characteristics': {'design': {'text': 'Randomised trial', 'passage_ids': []}, 'allocation': malformed}}
         assert allocation(recorded, Values(True)) == {'allocation': 'unclear', 'from': 'allocation'}, malformed
         [exported] = study_table.export([recorded])

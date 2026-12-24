@@ -60,10 +60,11 @@ def allocation_record(study):
 
 
 def _malformed_allocation(study):
-    """Whether the study records an allocation that is not an allocation value with its basis and a list of passage IDs."""
+    """Whether the study records an allocation that is not an allocation value with a text basis and a list of text
+    passage IDs."""
     found = (study.get('characteristics') or {}).get('allocation') if isinstance(study.get('characteristics'), dict) else None
     read = allocation_record(study)
-    return read is not None and (read['value'] is None or not isinstance(found, dict) or found.get('basis') != read['basis']
+    return read is not None and (read['value'] is None or read['basis'] is None or not isinstance(found, dict)
                                  or found.get('passage_ids') != read['passage_ids'])
 
 

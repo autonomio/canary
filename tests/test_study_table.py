@@ -1125,7 +1125,9 @@ def test_a_malformed_allocation_is_reported_exported_as_unread_and_kept_in_the_s
     passages = {'R1-p1': {'reference_id': 'R1'}}
     for malformed, value, ids in (('randomised', None, []), (3, None, []), ({'value': 'random', 'passage_ids': ['R1-p1']}, None, ['R1-p1']),
                                   ({'value': 'randomised', 'basis': 'b', 'passage_ids': 3}, None, []),
-                                  ({'value': 'randomised', 'basis': 'b', 'passage_ids': ['R1-p1', 7]}, None, ['R1-p1'])):
+                                  ({'value': 'randomised', 'basis': 'b', 'passage_ids': ['R1-p1', 7]}, None, ['R1-p1']),
+                                  ({'value': 'randomised', 'basis': None, 'passage_ids': ['R1-p1']}, None, ['R1-p1']),
+                                  ({'value': 'randomised', 'passage_ids': ['R1-p1']}, None, ['R1-p1'])):
         recorded = study(characteristics=dict(study()['characteristics'], allocation=malformed))
         [exported] = study_table.export([recorded])
         assert exported['characteristics']['allocation']['value'] == value and \
