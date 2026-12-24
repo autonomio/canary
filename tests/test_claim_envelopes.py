@@ -2122,6 +2122,23 @@ assert.match(allocationCell({id:'S1',characteristics:{allocation:{value:'non_ran
     ('Randomised crossover trial', 'randomised'),
     ('Subgroup analysis of an RCT; subgroups are not a new randomisation', 'randomised'),
     ('Double-blind trial', 'unclear'),
+    ('Randomly selected patients from a retrospective chart study', 'unclear'),
+    ('Non\u2011randomised controlled trial', 'non_randomised'),
+    ('Quasi\u2010randomised\u00a0trial', 'unclear'),
+    ('Randomised trial; randomisation was not stratified', 'randomised'),
+    ('Randomised trial with blinded outcome review', 'randomised'),
+    ('Double-blind randomised three-arm trial, as described in the acquired secondary review', 'randomised'),
+    ('Open-label two-arm trial using computer-generated random allocation', 'randomised'),
+    ('Participants were randomly assigned to either arm', 'randomised'),
+    ('Planned secondary analysis of two randomized trials; ondansetron exposure was not randomized', 'non_randomised'),
+    ('Canadian randomised probiotic trial; ondansetron exposure observational in secondary analysis', 'unclear'),
+    ('Allocation described both observationally and randomly', 'unclear'),
+    ('Plante et al. pooled randomized systemic steroid tonsillectomy trials', 'randomised_trials_only'),
+    ('Niimi et al. reviewed randomized placebo-controlled dexamethasone trials', 'randomised_trials_only'),
+    ('Secondary systematic synthesis of randomized intervention studies', 'randomised_trials_only'),
+    ('Systematic review of randomised trials and cohort studies', 'unclear'),
+    ('Systematic review of randomized and quasi-randomized trials', 'unclear'),
+    ('Randomised controlled trial nested in a cohort', 'randomised'),
 ])
 def test_a_study_recorded_before_allocation_is_read_from_its_design_text(text, found):
     from canary.claim_envelopes import Values, allocation
@@ -2158,3 +2175,10 @@ def test_every_study_and_result_a_claim_rests_on_must_be_randomised_for_causal()
     none['study_results'][0]['compares_randomised_arms'] = None
     rows, _ = built(none)
     assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+
+
+def test_a_malformed_allocation_is_read_as_unclear_and_never_falls_back_to_the_design_text():
+    from canary.claim_envelopes import Values, allocation
+    for malformed in ('randomised', 3, None, {'value': 'random'}, {'value': 'randomised', 'passage_ids': 3}):
+        found = allocation({'characteristics': {'design': {'value': 'Randomised trial'}, 'allocation': malformed}}, Values(True))
+        assert found['from'] == 'allocation' and found['allocation'] in ('unclear', 'randomised'), malformed

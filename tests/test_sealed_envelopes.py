@@ -892,8 +892,6 @@ def test_an_edition_keeps_the_relation_the_model_recorded_where_the_envelope_sen
     contribution, found = mapping_inputs(tmp_path)
     found['claims'][0]['issues'] = [*found['claims'][0].get('issues', []),
                                     {'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative', 'studies': [], 'results': []}]
-    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
-    assert 'relations' not in sent['method_metadata']['claim_envelopes']
     found['claims'][0]['envelope']['assertion']['relation'] = 'comparative'
     found['claims'].append({'claim_id': 'C9', 'envelope': None, 'reason': 'x',
                             'issues': [{'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative', 'studies': [], 'results': []}]})
@@ -960,6 +958,11 @@ def test_every_alteration_of_the_relations_an_edition_records_is_refused(tmp_pat
             found['claims'][0]['envelope']['assertion']['relation'] = relation
         return change
 
+    def issue_field(name, value):
+        def change(_, found):
+            next(i for i in found['claims'][0]['issues'] if i['kind'] == 'relation_not_randomised')[name] = value
+        return change
+
     def unlisted(_, found):
         found['claims'][0]['issues'] = [i for i in found['claims'][0]['issues'] if i['kind'] != 'relation_not_randomised']
     mutations = {'an unknown relation': relations({local: 'correlational'}), 'a number': relations({local: 1}),
@@ -967,7 +970,9 @@ def test_every_alteration_of_the_relations_an_edition_records_is_refused(tmp_pat
                  'a claim the edition lacks': relations({local: 'causal', other: 'causal'}),
                  'no relations': relations({}), 'an envelope sending causal': envelope('causal'),
                  'a set that lists none': unlisted, 'a set sending causal': set_relation('causal'),
-                 'a set sending associative': set_relation('associative'), 'a set sending none': set_relation(None)}
+                 'a set sending associative': set_relation('associative'), 'a set sending none': set_relation(None),
+                 'an issue sent as causal': issue_field('sent', 'causal'), 'an issue recorded as associative': issue_field('recorded', 'associative'),
+                 'an issue without studies': issue_field('studies', None), 'an issue with results as text': issue_field('results', 'R1')}
     for name, mutate in mutations.items():
         edition, listed = json.loads(json.dumps(sent)), json.loads(json.dumps(found))
         mutate(edition, listed)

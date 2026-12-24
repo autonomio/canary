@@ -749,25 +749,36 @@ def _derivation(result: Record) -> Any:
 
 
 RANDOMISED_DESIGNS = ('randomised', 'randomised_trials_only')
-RANDOMISED_TEXT = re.compile(r'(?i)\b(?:randomi[sz]ed|randomi[sz]ation|randomly|RCTs?)\b')
-NEGATED_TEXT = re.compile(r'(?i)(?:\b(?:non|un)[\s-]*randomi[sz]|\b(?:not|without|no|never|lack\s+of|absence\s+of)\s+(?:\w+\s+)?'
-                          r'(?:randomi[sz]|randomly)|\brandomi[sz]\w*\s+(?:was|were|is|are|has\s+been|had\s+been)\s+(?:not|never)\b)')
-UNCLEAR_TEXT = re.compile(r'(?i)\b(?:quasi|pseudo)[\s-]*randomi[sz]|\bunresolved\b|\bconflicting\b')
-MIXED_TEXT = re.compile(r'(?i)\b(?:observational|cohorts?|case[\s-]*control|cross[\s-]*sectional|before[\s-]*(?:and[\s-]*)?after'
-                        r'|historical(?:ly)?[\s-]*controll?(?:ed|s)?|registry|registries|interrupted\s+time[\s-]*series)\b')
-REVIEW_TEXT = re.compile(r'(?i)\b(?:review|meta[\s-]*analys[ie]s|synthesis|pooled)\b')
-REVIEW_OF_TRIALS = re.compile(r'(?i)\b(?:of|from|including|pooling)\s+(?:[\w-]+\s+){0,4}(?:randomi[sz]ed|RCTs?)\b')
+ASSIGNED_TEXT = re.compile(r'(?i)\b(?:randomi[sz]ed|randomi[sz]ation|RCTs?|randomly\s+(?:assigned|allocated)'
+                           r'|random\s+(?:assignment|allocation))\b')
+NEGATED_TEXT = re.compile(r'(?i)\b(?:non|un)-?\s?randomi[sz]|\bnot\s+(?:\w+\s+)?randomi[sz]ed\b|\bnot\s+randomly\s+(?:assigned|allocated)'
+                          r'|\b(?:without|no|lack\s+of|absence\s+of)\s+(?:\w+\s+)?(?:randomi[sz]|random\s+(?:assignment|allocation))'
+                          r'|\brandomi[sz]ation\s+(?:was|were|is|has\s+been|had\s+been)\s+(?:not|never)\s+'
+                          r'(?:performed|done|used|undertaken|conducted|applied|carried\s+out)\b')
+UNCLEAR_TEXT = re.compile(r'(?i)\b(?:quasi|pseudo|semi)-?\s?randomi[sz]|\bunresolved\b|\bconflicting\b|\binconsistent(?:ly)?\b')
+MIXED_TEXT = re.compile(r'(?i)\b(?:observational|case-?\s?control|cross-?\s?sectional|before\s?(?:-|/|and)\s?after'
+                        r'|historical(?:ly)?-?\s?controll?(?:ed|s)?|interrupted\s+time-?\s?series)\b')
+MIXED_REVIEW_TEXT = re.compile(r'(?i)\b(?:cohorts?|registry|registries|non-?\s?randomi[sz]ed)\b')
+REVIEW_TEXT = re.compile(r'(?i)\b(?:(?:systematic|narrative|literature|scoping|umbrella)\s+review|meta-?\s?analys[ie]s'
+                         r'|overview\s+of\s+(?:\w+\s+)?reviews|(?:evidence|systematic)\s+synthesis|synthesis\s+of|pooled\s+analys[ie]s'
+                         r'|(?:pooled|reviewed)\s+(?:[\w-]+\s+){0,6}(?:trials|studies))\b')
+REVIEW_OF_TRIALS = re.compile(r'(?i)\b(?:of|from|including|pooling|pooled|reviewed)\s+(?:[\w-]+\s+){0,4}(?:randomi[sz]ed|RCTs?)\b')
+DASHES = re.compile('[‐‑‒–—−­]')
+SPACES = re.compile('[    ]')
 RELATION_NOT_RANDOMISED = 'relation_not_randomised'
 
 
 def allocation(study: Record | None, values: Values) -> Record:
     """How a study assigned what it compares, with where Canary read it: the study's recorded allocation, or, for a study
-    recorded before allocation was, its design text. A text that negates randomisation, as non-, un-, not, without or
-    no randomisation, or randomisation was not performed, is non_randomised. One that says quasi- or pseudo-randomised,
-    unresolved or conflicting, or names an observational design beside it (cohort, case-control, cross-sectional,
-    before-after, historical control, registry, interrupted time series), is unclear. A review or meta-analysis counts as
-    randomised trials only when it says it is of randomised studies or RCTs; any other text counts as randomised when it
-    says randomised, randomized, randomly or RCT, and is unclear otherwise."""
+    recorded before allocation was, its design text, with Unicode hyphens and spaces read as plain ones. A text that
+    negates the assignment, as non-, un-, not or without randomised, no randomisation, or randomisation was not
+    performed, is non_randomised. One that says quasi-, pseudo- or semi-randomised, unresolved, conflicting or
+    inconsistent, or names an observational design beside it (case-control, cross-sectional, before-after, historical
+    control, interrupted time series; for a review also cohort, registry or nonrandomised studies), is unclear. A review,
+    named as a systematic, narrative, literature, scoping or umbrella review, a meta-analysis, an overview of reviews, a
+    synthesis of studies, or pooled or reviewed trials, counts as randomised trials only when it says it is of randomised studies or
+    RCTs. Any other text counts as randomised when it says randomised, RCT, randomly assigned or random allocation, and is
+    unclear otherwise; random sampling is not assignment."""
     characteristics = (study or {}).get('characteristics') if isinstance((study or {}).get('characteristics'), dict) else {}
     if 'allocation' in characteristics:
         found = characteristics['allocation']
@@ -776,14 +787,16 @@ def allocation(study: Record | None, values: Values) -> Record:
     text = values.text(characteristics.get('design')) if characteristics.get('design') is not None else None
     if not isinstance(text, str):
         return {'allocation': 'unclear', 'from': 'design'}
+    text = SPACES.sub(' ', DASHES.sub('-', text))
+    review = REVIEW_TEXT.search(text)
     if NEGATED_TEXT.search(text):
         found = 'non_randomised'
-    elif UNCLEAR_TEXT.search(text) or MIXED_TEXT.search(text):
+    elif UNCLEAR_TEXT.search(text) or MIXED_TEXT.search(text) or (review and MIXED_REVIEW_TEXT.search(text)):
         found = 'unclear'
-    elif REVIEW_TEXT.search(text):
+    elif review:
         found = 'randomised_trials_only' if REVIEW_OF_TRIALS.search(text) else 'unclear'
     else:
-        found = 'randomised' if RANDOMISED_TEXT.search(text) else 'unclear'
+        found = 'randomised' if ASSIGNED_TEXT.search(text) else 'unclear'
     return {'allocation': found, 'from': 'design'}
 
 

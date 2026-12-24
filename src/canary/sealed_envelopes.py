@@ -290,7 +290,8 @@ def relation_problems(document: Record, found: Record) -> list[str]:
     """What is wrong with the relations a 1.4 or later edition records in `claim_envelopes.relations`: each must name a
     claim whose envelope sends `comparative`, by a relation other than comparative, and an edition whose envelopes were
     built from the set `found` records exactly the relations that set lists and sends, for each claim, the relation the
-    set's envelope for it asserts."""
+    set's envelope for it asserts, and each relation_not_randomised the set lists says causal was sent as that envelope's
+    comparative, with its studies and results."""
     held = (status(document) if isinstance(document.get('method_metadata'), dict) else None) or {}
     relations = held.get('relations', {})
     if not isinstance(relations, dict):
@@ -312,6 +313,12 @@ def relation_problems(document: Record, found: Record) -> list[str]:
                     or local.get(row['claim_id']) not in sent:
                 continue
             listed = _relation(row)
+            for issue in row['issues'] if isinstance(row.get('issues'), list) else []:
+                if isinstance(issue, dict) and issue.get('kind') == 'relation_not_randomised' and (
+                        issue.get('recorded') != 'causal' or issue.get('sent') != 'comparative' or issue.get('sent') != listed
+                        or not isinstance(issue.get('studies'), list) or not isinstance(issue.get('results'), list)):
+                    problems.append(f"{local[row['claim_id']]} lists relation_not_randomised as {issue.get('recorded')!r} "
+                                    f"sent as {issue.get('sent')!r} where its envelope sends {listed!r}")
             if listed != sent[local[row['claim_id']]]:
                 problems.append(f"{local[row['claim_id']]} sends {sent[local[row['claim_id']]]!r} where the envelope set "
                                 f"lists {listed!r}")

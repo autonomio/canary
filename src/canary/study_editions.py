@@ -6,8 +6,8 @@ from pathlib import Path
 
 from .coverage_runtime import now, read, write
 from .research_spec import digest
-from .study_table import (CHARACTERISTICS, PRECISION_PARTS, _rows, _values, document_versions, field_state, typed_precision,
-                          value_documents)
+from .study_table import (CHARACTERISTICS, PRECISION_PARTS, _rows, _values, allocation_record, document_versions, field_state,
+                          typed_precision, value_documents)
 
 FILE = 'study-table-editions.json'
 
@@ -90,8 +90,9 @@ def _study(study, owners, references):
     if 'registrations' in study:
         record['registrations'] = [_cited(r, ('registry', 'registry_name', 'number')) for r in _rows(study.get('registrations'))]
     record.update({name: _value(characteristics.get(name), owners, references) for name in CHARACTERISTICS})
-    if 'allocation' in characteristics:
-        record['allocation'] = _cited(characteristics['allocation'], ('value', 'basis'))
+    allocation = allocation_record(study)
+    if allocation is not None:
+        record['allocation'] = _cited(allocation, ('value', 'basis'))
     groups = _rows(study.get('groups'))
     repeated = {key for key, count in Counter(g.get('id') for g in groups).items() if count > 1}
     single = [g for g in groups if g.get('id') not in repeated]

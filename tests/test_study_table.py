@@ -1117,3 +1117,22 @@ def test_an_allocation_s_passages_are_checked_and_listed_with_the_study_s_passag
     assert checked('randomised')[0] == []
     found, ids = checked({'value': 'randomised', 'passage_ids': 'R9-p9'})
     assert found == [] and 'R9-p9' not in ids and 'R' not in ids
+
+
+def test_a_malformed_allocation_is_reported_exported_as_unread_and_kept_in_the_study_edition(tmp_path):
+    from canary import study_editions
+    from canary.study_table import issues
+    passages = {'R1-p1': {'reference_id': 'R1'}}
+    for malformed, value, ids in (('randomised', None, []), (3, None, []), ({'value': 'random', 'passage_ids': ['R1-p1']}, None, ['R1-p1']),
+                                  ({'value': 'randomised', 'basis': 'b', 'passage_ids': 3}, 'randomised', []),
+                                  ({'value': 'randomised', 'basis': 'b', 'passage_ids': ['R1-p1', 7]}, 'randomised', ['R1-p1'])):
+        recorded = study(characteristics=dict(study()['characteristics'], allocation=malformed))
+        [exported] = study_table.export([recorded])
+        assert exported['characteristics']['allocation']['value'] == value and \
+            exported['characteristics']['allocation']['paragraph_ids'] == ids, malformed
+        found = issues([recorded], references={'R1': {}}, passages=passages, reviews=[], plan=None)
+        assert {'kind': 'malformed_allocation', 'study_id': 'S1'} in found, malformed
+    assert {'kind': 'malformed_allocation', 'study_id': 'S1'} not in issues([study()], references={'R1': {}}, passages=passages,
+                                                                            reviews=[], plan=None)
+    held = study_editions._study(study(characteristics=dict(study()['characteristics'], allocation={'passage_ids': 3})), {}, {})
+    assert held['allocation'] == {'value': None, 'basis': None, 'passages': []}

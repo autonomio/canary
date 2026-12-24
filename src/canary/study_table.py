@@ -44,11 +44,27 @@ def _fields(study):
         yield 'variable ' + str(variable.get('name')), variable.get('value')
 
 
-def _allocation(study):
-    """The study's recorded allocation, or None for a study recorded before it was asked or with a malformed one."""
-    characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
-    found = characteristics.get('allocation')
-    return found if isinstance(found, dict) and isinstance(found.get('passage_ids') or [], list) else None
+def allocation_record(study):
+    """The study's recorded allocation as Canary reads it, or None for a study recorded before it was asked: the value
+    when it is one of the allocation values, else None, the basis when it is text, and the passage IDs that are text.
+    A malformed allocation is kept with what can be read of it, so a reader never falls back to the design text."""
+    from .coverage_protocol import ALLOCATIONS
+    characteristics = study.get('characteristics') if isinstance(study, dict) and isinstance(study.get('characteristics'), dict) else {}
+    if 'allocation' not in characteristics:
+        return None
+    found = characteristics['allocation'] if isinstance(characteristics['allocation'], dict) else {}
+    passages = found.get('passage_ids')
+    return {'value': found.get('value') if found.get('value') in ALLOCATIONS else None,
+            'basis': found.get('basis') if isinstance(found.get('basis'), str) else None,
+            'passage_ids': [pid for pid in passages if isinstance(pid, str)] if isinstance(passages, list) else []}
+
+
+def _malformed_allocation(study):
+    """Whether the study records an allocation that is not an allocation value with its basis and a list of passage IDs."""
+    found = (study.get('characteristics') or {}).get('allocation') if isinstance(study.get('characteristics'), dict) else None
+    read = allocation_record(study)
+    return read is not None and (read['value'] is None or not isinstance(found, dict) or found.get('basis') != read['basis']
+                                 or found.get('passage_ids') != read['passage_ids'])
 
 
 def _cited(owner, name, ids, passages, allowed, outside='undeclared_study_report'):
@@ -114,11 +130,13 @@ def issues(studies, *, references, passages, reviews, plan):
                 found.append({'kind': 'registration_number_format', **place})
             if entry.get('registry') == 'other' and not str(entry.get('registry_name') or '').strip():
                 found.append({'kind': 'registry_not_named', **place})
-        allocation = _allocation(study)
+        allocation = allocation_record(study)
         if allocation is not None:
-            cited = list(allocation.get('passage_ids') or [])
-            found.extend(issue for issue in _cited(identifier, 'allocation', cited, passages, reports)
-                         if issue['kind'] != 'lacks_study_passage' or allocation.get('value') != 'unclear')
+            malformed = _malformed_allocation(study)
+            if malformed:
+                found.append({'kind': 'malformed_allocation', 'study_id': identifier})
+            found.extend(issue for issue in _cited(identifier, 'allocation', allocation['passage_ids'], passages, reports)
+                         if issue['kind'] != 'lacks_study_passage' or not (malformed or allocation['value'] == 'unclear'))
         for name, field in _fields(study):
             if isinstance(field, dict) and not field_state(field):
                 found.extend(_cited(identifier, name, field.get('passage_ids', []), passages, reports))
@@ -687,7 +705,7 @@ def passage_ids(studies):
         for _, field in _fields(study):
             if isinstance(field, dict):
                 yield from field.get('passage_ids', [])
-        yield from (_allocation(study) or {}).get('passage_ids') or []
+        yield from (allocation_record(study) or {}).get('passage_ids') or []
 
 
 def summary(studies):
@@ -777,10 +795,9 @@ def export(studies, references=None):
     exported = []
     for study in _rows(studies):
         characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
-        allocation = characteristics.get('allocation')
-        allocated = {'allocation': {'value': allocation.get('value'), 'basis': allocation.get('basis'),
-                                    'paragraph_ids': list(allocation.get('passage_ids') or [])}} \
-            if isinstance(allocation, dict) else {}
+        allocation = allocation_record(study)
+        allocated = {'allocation': {'value': allocation['value'], 'basis': allocation['basis'],
+                                    'paragraph_ids': allocation['passage_ids']}} if allocation is not None else {}
         exported.append(dict(study, characteristics={**{name: bound(characteristics.get(name)) for name in CHARACTERISTICS},
                                                      **allocated},
                              registrations=[dict(r, paragraph_ids=list(r.get('passage_ids', [])),
