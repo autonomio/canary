@@ -763,6 +763,12 @@ REVIEW_TEXT = re.compile(r'(?i)\b(?:(?:systematic|narrative|literature|scoping|u
                          r'|overview\s+of\s+(?:\w+\s+)?reviews|(?:evidence|systematic)\s+synthesis|synthesis\s+of|pooled\s+analys[ie]s'
                          r'|(?:pooled|reviewed)\s+(?:[\w-]+\s+){0,6}(?:trials|studies))\b')
 REVIEW_OF_TRIALS = re.compile(r'(?i)\b(?:of|from|including|pooling|pooled|reviewed)\s+(?:[\w-]+\s+){0,4}(?:randomi[sz]ed|RCTs?)\b')
+CLAUSE_BREAK = re.compile(r'[.;:](?:\s+|$)|,\s+but\s+')
+RANDOM_WORD = re.compile(r'(?i)\brandom\w*|\bRCTs?\b|\ballocat\w*')
+DOUBTED_TEXT = re.compile(r'(?i)\bnot\s+(?:been\s+)?(?:clearly\s+)?(?:established|confirmed|verified)\b|\bunclear\b|\buncertain\b'
+                          r'|\bunknown\b|\bunverified\b|\bquestionable\b|\bdoubt\w*|\bdisputed\b|\bpredictable\b')
+UNDESCRIBED_TEXT = re.compile(r'(?i)\bnot\s+(?:\w+\s+)?(?:described|reported|stated|specified|documented|given)\b|\bunreported\b'
+                              r'|\bunspecified\b')
 DASHES = re.compile('[‐‑‒–—−­]')
 SPACES = re.compile('[    ]')
 RELATION_NOT_RANDOMISED = 'relation_not_randomised'
@@ -777,26 +783,34 @@ def allocation(study: Record | None, values: Values) -> Record:
     control, interrupted time series; for a review also cohort, registry or nonrandomised studies), is unclear. A review,
     named as a systematic, narrative, literature, scoping or umbrella review, a meta-analysis, an overview of reviews, a
     synthesis of studies, or pooled or reviewed trials, counts as randomised trials only when it says it is of randomised studies or
-    RCTs. Any other text counts as randomised when it says randomised, RCT, randomly assigned or random allocation, and is
-    unclear otherwise; random sampling is not assignment."""
+    RCTs. Any other text counts as randomised when one of its clauses says randomised, RCT, randomly assigned or random
+    allocation without saying it is not described or reported, and is unclear otherwise; random sampling is not
+    assignment. A clause that names randomisation or allocation and doubts it, as not established, unclear, unknown or
+    predictable, makes the text unclear. A recorded allocation that is not an allocation value with a text basis and a
+    list of passage IDs is unclear."""
     characteristics = (study or {}).get('characteristics') if isinstance((study or {}).get('characteristics'), dict) else {}
     if 'allocation' in characteristics:
-        found = characteristics['allocation']
-        value = found.get('value') if isinstance(found, dict) else None
-        return {'allocation': value if value in ALLOCATIONS else 'unclear', 'from': 'allocation'}
+        found = characteristics['allocation'] if isinstance(characteristics['allocation'], dict) else {}
+        cited = found.get('passage_ids', found.get('paragraph_ids'))
+        whole = (found.get('value') in ALLOCATIONS and isinstance(found.get('basis'), (str, type(None)))
+                 and isinstance(cited, list) and all(isinstance(pid, str) for pid in cited))
+        return {'allocation': found['value'] if whole else 'unclear', 'from': 'allocation'}
     text = values.text(characteristics.get('design')) if characteristics.get('design') is not None else None
     if not isinstance(text, str):
         return {'allocation': 'unclear', 'from': 'design'}
     text = SPACES.sub(' ', DASHES.sub('-', text))
     review = REVIEW_TEXT.search(text)
+    clauses = CLAUSE_BREAK.split(text)
+    doubted = any(RANDOM_WORD.search(c) and DOUBTED_TEXT.search(c) for c in clauses)
+    stated = [c for c in clauses if not UNDESCRIBED_TEXT.search(c)]
     if NEGATED_TEXT.search(text):
         found = 'non_randomised'
-    elif UNCLEAR_TEXT.search(text) or MIXED_TEXT.search(text) or (review and MIXED_REVIEW_TEXT.search(text)):
+    elif doubted or UNCLEAR_TEXT.search(text) or MIXED_TEXT.search(text) or (review and MIXED_REVIEW_TEXT.search(text)):
         found = 'unclear'
     elif review:
-        found = 'randomised_trials_only' if REVIEW_OF_TRIALS.search(text) else 'unclear'
+        found = 'randomised_trials_only' if any(REVIEW_OF_TRIALS.search(c) for c in stated) else 'unclear'
     else:
-        found = 'randomised' if ASSIGNED_TEXT.search(text) else 'unclear'
+        found = 'randomised' if any(ASSIGNED_TEXT.search(c) for c in stated) else 'unclear'
     return {'allocation': found, 'from': 'design'}
 
 

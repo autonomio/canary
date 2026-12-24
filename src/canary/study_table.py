@@ -796,8 +796,9 @@ def export(studies, references=None):
     for study in _rows(studies):
         characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
         allocation = allocation_record(study)
-        allocated = {'allocation': {'value': allocation['value'], 'basis': allocation['basis'],
-                                    'paragraph_ids': allocation['passage_ids']}} if allocation is not None else {}
+        allocated = {'allocation': {'value': None if _malformed_allocation(study) else allocation['value'],
+                                    'basis': allocation['basis'], 'paragraph_ids': allocation['passage_ids']}} \
+            if allocation is not None else {}
         exported.append(dict(study, characteristics={**{name: bound(characteristics.get(name)) for name in CHARACTERISTICS},
                                                      **allocated},
                              registrations=[dict(r, paragraph_ids=list(r.get('passage_ids', [])),
