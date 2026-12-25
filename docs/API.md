@@ -541,8 +541,8 @@ with its span when the claim writes it once before `% CI` or `% confidence inter
 does not write stays a plain decimal, and a recorded level not above 0 and at most 100 is sent as `unknown` and listed
 as `level_out_of_range`. A level is sent only when a passage the study result cites, or its own outcome or precision
 text where that field cites a passage that can be read, states it as a confidence level: the number before `% CI`,
-`% CIs`, `% C.I.` or `% confidence interval`, limit or level, with `percent` for `%`, as in "LSM difference (95% CI)", or
-after the interval's name, as in "CI 95%", "CI (95%)" or "confidence interval of 95%", when that name gives no level of
+`% CIs`, `% C.I.` or `% confidence interval`, limit or level, with `percent` for `%`, as in "LSM difference (95% CI)",
+or after the interval's name, as in "CI 95%", "CI (95%)" or "confidence interval of 95%", when that name gives no level of
 its own. A bound is never the level, as the 95% in "90% CI 95% to 99%" or "CI 95%–99%" is not; a recorded 95.0 is
 written by 95%. Only the passages the result cites now are read, never one a correction replaced. Otherwise it is sent
 as `unreported` and listed as `level_not_in_source`,
