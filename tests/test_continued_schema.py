@@ -1,5 +1,7 @@
 """A run continued on a later release keeps accepting the records it wrote under the schema it started with."""
 from copy import deepcopy
+import hashlib
+import json
 
 from jsonschema import Draft202012Validator
 import pytest
@@ -138,3 +140,14 @@ def test_compatible_schema_keeps_list_types_and_differently_typed_enums_whole():
                                                              {'type': 'string', 'enum': ['low']}))
     assert scores.is_valid(2) and scores.is_valid('low')
     assert not scores.is_valid('2') and not scores.is_valid(3)
+
+
+def test_the_current_schema_file_is_listed_and_records_why_a_field_has_no_value(tmp_path):
+    current = protocol.investigation_schema()
+    write(tmp_path / 'investigation-schema.json', current)
+    sha256 = hashlib.sha256((tmp_path / 'investigation-schema.json').read_bytes()).hexdigest()
+    assert protocol.INVESTIGATION_SCHEMA_FILES.get(sha256) == protocol.schema_digest(current), (
+        f'investigation_schema() changed: add "{sha256}" with its digest to INVESTIGATION_SCHEMA_FILES, so a retained '
+        'run started on this release rebuilds its envelopes.')
+    assert 'measured_not_reported' in json.dumps(current)
+    assert set(protocol.INVESTIGATION_SCHEMAS) <= set(protocol.INVESTIGATION_SCHEMA_FILES.values())

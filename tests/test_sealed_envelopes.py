@@ -1072,3 +1072,218 @@ def test_a_failed_build_keeps_envelopes_whatever_shape_the_previous_relations_ta
         assert all('envelope' in c for c in sent['claims']), metadata
         assert held.get('relations', {}) == ({'c3': 'causal'} if isinstance(metadata, dict) and isinstance(metadata.get('relations'), dict) else {})
         assert sealed_envelopes.relation_problems(sent, failure) == []
+
+
+def schema_run(workspace, *, indent=2, recorded=True):
+    from canary import compact_bundle, coverage_protocol
+    workspace.mkdir()
+    (workspace / 'investigation-schema.json').write_text(
+        json.dumps(coverage_protocol.investigation_schema(), ensure_ascii=False, indent=indent) + '\n', encoding='utf-8')
+    finish(workspace)
+    sealed_envelopes.attach(workspace)
+    if not recorded:
+        manifest = json.loads((workspace / 'bundle.json').read_text(encoding='utf-8'))
+        del manifest['null_applies']
+        (workspace / 'bundle.json').write_text(json.dumps(manifest), encoding='utf-8')
+    sealed = sealed_envelopes.sealed(workspace)
+    (workspace / '.run-reservation').touch()
+    compact_bundle.retain(workspace)
+    return workspace, sealed
+
+
+def same_envelopes(built, sealed):
+    def kept(found):
+        return {k: v for k, v in found.items() if k not in ('edition', 'builder', 'destination_contract_revision')}
+    return kept(built) == kept(sealed)
+
+
+@pytest.mark.parametrize('recorded', [True, False])
+def test_a_retained_run_rebuilds_the_envelopes_it_sealed(tmp_path, recorded):
+    from canary import compact_bundle
+    workspace, sealed = schema_run(tmp_path / 'run', recorded=recorded)
+    assert not (workspace / 'investigation-schema.json').exists()
+    assert ('null_applies' in compact_bundle.sealed_manifest(workspace)) is recorded
+    assert claim_envelopes.null_applies(workspace) is True
+    assert any(n.get('state') == 'not_applicable' for c in sealed['claims'] if c['envelope']
+               for n in c['envelope']['outcome'].values())
+    assert same_envelopes(sealed_envelopes.build(workspace), sealed)
+
+
+def test_sealing_records_how_null_fields_read_and_later_builds_keep_it(tmp_path):
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    from canary import coverage_protocol, coverage_runtime
+    coverage_runtime.write(workspace / 'investigation-schema.json', coverage_protocol.investigation_schema())
+    finish(workspace)
+    assert research_bundle.read(workspace)['null_applies'] is True
+    (workspace / 'investigation-schema.json').unlink()
+    assert claim_envelopes.null_applies(workspace) is True
+    plain = tmp_path / 'plain'
+    sealed_run(plain)
+    assert research_bundle.read(plain)['null_applies'] is False
+    assert claim_envelopes.null_applies(plain) is False
+
+
+def test_a_retained_run_whose_schema_no_release_wrote_is_refused_a_rebuild_with_the_reason(tmp_path, review_client):
+    from canary import runs
+    workspace, _ = schema_run(tmp_path / 'run', indent=4, recorded=False)
+    with pytest.raises(claim_envelopes.SchemaUnknown, match='matches no schema file Canary has written'):
+        claim_envelopes.null_applies(workspace)
+    assert 'SchemaUnknown' in sealed_envelopes.build(workspace)['failure']['error']
+    client, registry, _, _ = review_client
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    refused = client.post('/api/runs/' + key + '/claim-envelopes/rebuild', json={})
+    assert refused.status_code == 409 and refused.json()['code'] == 'investigation_schema_unknown'
+    assert 'matches no schema file Canary has written' in refused.json()['error']
+    assert [e['number'] for e in client.get('/api/runs/' + key + '/contribution-editions').json()['editions']] == [1]
+
+
+def test_a_retained_run_sealed_without_a_schema_file_reads_null_as_not_recorded(tmp_path):
+    from canary import compact_bundle
+    workspace = sealed_run(tmp_path / 'run')
+    manifest = json.loads((workspace / 'bundle.json').read_text(encoding='utf-8'))
+    del manifest['null_applies']
+    (workspace / 'bundle.json').write_text(json.dumps(manifest), encoding='utf-8')
+    (workspace / '.run-reservation').touch()
+    compact_bundle.retain(workspace)
+    assert claim_envelopes.null_applies(workspace) is False
+
+
+@pytest.mark.parametrize('recorded', ['yes', None, 1])
+def test_a_malformed_recorded_answer_falls_back_to_the_schema(tmp_path, recorded):
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    from canary import coverage_protocol, coverage_runtime
+    coverage_runtime.write(workspace / 'investigation-schema.json', coverage_protocol.investigation_schema())
+    finish(workspace)
+    manifest = json.loads((workspace / 'bundle.json').read_text(encoding='utf-8'))
+    manifest['null_applies'] = recorded
+    (workspace / 'bundle.json').write_text(json.dumps(manifest), encoding='utf-8')
+    assert claim_envelopes.null_applies(workspace) is True
+
+
+def test_a_retained_run_started_on_an_unreleased_schema_reads_null_as_not_recorded(tmp_path, monkeypatch):
+    from canary import compact_bundle, coverage_protocol
+    workspace, _ = schema_run(tmp_path / 'run', indent=4, recorded=False)
+    record = next(a for a in compact_bundle.sealed_manifest(workspace)['artifacts']
+                  if a['path'] == 'investigation-schema.json')
+    monkeypatch.setitem(coverage_protocol.INVESTIGATION_SCHEMA_FILES, record['sha256'], '0' * 64)
+    assert claim_envelopes.null_applies(workspace) is False
+
+
+@pytest.mark.parametrize('sha256', [[], {}, 5, None])
+def test_a_retained_schema_hash_that_is_not_text_is_refused_as_unknown(tmp_path, monkeypatch, sha256):
+    from canary import compact_bundle
+    workspace, _ = schema_run(tmp_path / 'run', recorded=False)
+    manifest = compact_bundle.sealed_manifest(workspace)
+    for record in manifest['artifacts']:
+        if record['path'] == 'investigation-schema.json':
+            record['sha256'] = sha256
+    monkeypatch.setattr(compact_bundle, 'sealed_manifest_text', lambda _: json.dumps(manifest))
+    with pytest.raises(claim_envelopes.SchemaUnknown, match='matches no schema file Canary has written'):
+        claim_envelopes.null_applies(workspace)
+    assert 'SchemaUnknown' in sealed_envelopes.build(workspace)['failure']['error']
+
+
+@pytest.mark.parametrize('content', ['', '[', 5, None])
+def test_a_retained_bundle_manifest_that_cannot_be_read_is_refused_as_unknown(tmp_path, monkeypatch, content):
+    from canary import compact_bundle
+    workspace, _ = schema_run(tmp_path / 'run', recorded=False)
+    read = compact_bundle.read
+
+    def unreadable(path, *, expanded=False):
+        found = read(path, expanded=expanded)
+        if expanded:
+            for artifact in found['result']['artifacts']:
+                if artifact['name'] == 'canary-bundle.json':
+                    artifact['content'] = content
+        return found
+    monkeypatch.setattr(compact_bundle, 'read', unreadable)
+    with pytest.raises(claim_envelopes.SchemaUnknown, match='no readable sealed bundle manifest'):
+        claim_envelopes.null_applies(workspace)
+
+
+@pytest.mark.parametrize('artifacts', [None, {}, 'investigation-schema.json'])
+def test_a_retained_inventory_that_is_not_a_list_is_refused_as_unknown(tmp_path, monkeypatch, artifacts):
+    from canary import compact_bundle
+    workspace, _ = schema_run(tmp_path / 'run', recorded=False)
+    manifest = dict(compact_bundle.sealed_manifest(workspace), artifacts=artifacts)
+    monkeypatch.setattr(compact_bundle, 'sealed_manifest_text', lambda _: json.dumps(manifest))
+    with pytest.raises(claim_envelopes.SchemaUnknown, match='readable sealed bundle manifest and inventory'):
+        claim_envelopes.null_applies(workspace)
+    monkeypatch.setattr(compact_bundle, 'sealed_manifest_text', lambda _: json.dumps(dict(manifest, null_applies=True)))
+    assert claim_envelopes.null_applies(workspace) is True
+
+
+def test_a_retained_schema_hash_that_is_not_text_is_a_409_at_the_rebuild(tmp_path, monkeypatch, review_client):
+    from canary import compact_bundle, runs
+    workspace, _ = schema_run(tmp_path / 'run', recorded=False)
+    manifest = compact_bundle.sealed_manifest(workspace)
+    for record in manifest['artifacts']:
+        if record['path'] == 'investigation-schema.json':
+            record['sha256'] = []
+    monkeypatch.setattr(compact_bundle, 'sealed_manifest_text', lambda _: json.dumps(manifest))
+    client, registry, _, _ = review_client
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    refused = client.post('/api/runs/' + key + '/claim-envelopes/rebuild', json={})
+    assert refused.status_code == 409 and refused.json()['code'] == 'investigation_schema_unknown'
+
+
+@pytest.mark.parametrize('recorded', ['false', 1, None, [], False])
+def test_a_recorded_answer_that_is_not_a_bool_is_never_served(tmp_path, review_client, recorded):
+    import jsonschema
+
+    from canary import api_contract, mcp_server, runs
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    from canary import coverage_protocol, coverage_runtime
+    coverage_runtime.write(workspace / 'investigation-schema.json', coverage_protocol.investigation_schema())
+    finish(workspace)
+    manifest = json.loads((workspace / 'bundle.json').read_text(encoding='utf-8'))
+    manifest['null_applies'] = recorded
+    (workspace / 'bundle.json').write_text(json.dumps(manifest), encoding='utf-8')
+    assert research_bundle.read(workspace).get('null_applies', 'absent') == (recorded if recorded is False else 'absent')
+    assert claim_envelopes.null_applies(workspace) is (recorded is not False)
+    client, registry, _, _ = review_client
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    served = client.get('/api/runs/' + key + '/bundle').json()
+    jsonschema.validate(served, mcp_server.tool_catalog(api_contract.document())['canary_bundle']['tool'].outputSchema)
+    assert ('"null_applies": false' in json.dumps(served)) is (recorded is False)
+    assert ('"null_applies"' in json.dumps(served)) is (recorded is False)
+
+
+def test_the_retained_manifest_serves_only_a_bool_answer():
+    from canary import research_bundle as bundle_store
+    assert bundle_store.typed_options({'a': 1, 'null_applies': 'false'}) == {'a': 1}
+    assert bundle_store.typed_options({'a': 1, 'null_applies': False}) == {'a': 1, 'null_applies': False}
+    assert bundle_store.typed_options({'a': 1}) == {'a': 1}
+
+
+
+def not_applicable(document):
+    return sorted((claim['id'], name) for claim in document['claims'] if isinstance(claim.get('envelope'), dict)
+                  for name, field in claim['envelope'].get('outcome', {}).items()
+                  if isinstance(field, dict) and field.get('state') == 'not_applicable')
+
+
+@pytest.mark.parametrize('recorded', [True, False])
+def test_three_editions_of_a_retained_run_keep_the_fields_sealed_as_not_applying(tmp_path, recorded):
+    from test_contribution_editions import correction, document, record, revised
+
+    from canary import review_history
+    workspace, _ = schema_run(tmp_path / 'run', recorded=recorded)
+    record(workspace, correction('Corrected value', revised()), request='r1')
+    record(workspace, correction('Corrected again', revised('Revised again.')), request='r2')
+    sent = [document(row['body']) for row in review_history.contribution_rows(workspace)]
+    assert [d['edition']['number'] for d in sent] == [1, 2, 3]
+    assert [d['method_metadata']['claim_envelopes']['built_at'] for d in sent] == ['sealing', 'correction', 'correction']
+    assert not_applicable(sent[0])
+    assert not_applicable(sent[1]) == not_applicable(sent[2]) == not_applicable(sent[0])
+
+
+def test_a_retained_bundle_changed_since_completion_is_not_read_as_a_missing_manifest(tmp_path):
+    workspace, _ = schema_run(tmp_path / 'run', recorded=False)
+    (workspace / '.resolvent.sha256').write_text('0' * 64 + '\n')
+    with pytest.raises(ValueError, match='changed since completion') as raised:
+        claim_envelopes.null_applies(workspace)
+    assert not isinstance(raised.value, claim_envelopes.SchemaUnknown)

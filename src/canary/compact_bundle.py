@@ -37,6 +37,20 @@ def read(workspace, *, expanded=False):
     return bundle_encoding.expand(result) if expanded else result
 
 
+def sealed_manifest_text(workspace: Path) -> str | None:
+    """The research bundle manifest as it was sealed before retention, as the retained contribution keeps it, or None
+    when it keeps none. A changed or unsupported retained bundle raises ValueError."""
+    expanded = read(workspace, expanded=True)
+    return next((a['content'] for a in expanded['result']['artifacts'] if a['name'] == 'canary-bundle.json'), None)
+
+
+def sealed_manifest(workspace: Path) -> dict | None:
+    """The research bundle manifest as it was sealed before retention, with every artifact it inventoried, or None when
+    the retained contribution carries none."""
+    kept = sealed_manifest_text(workspace)
+    return None if kept is None else json.loads(kept)
+
+
 def verify_checksum(workspace, sha256):
     if sha256 != (workspace / CHECKSUM).read_text().strip():
         raise ValueError('Retained research bundle changed since completion')
@@ -54,6 +68,7 @@ def manifest(workspace):
 
 def _manifest(workspace, result):
     from .bundle_connectors import compact, contribution
+    from .research_bundle import typed_options
     from .research_spec import verify_recorded
     decoded = bundle_encoding.expand(result)
     value = json.loads(next(a['content'] for a in decoded['result']['artifacts']
@@ -81,7 +96,7 @@ def _manifest(workspace, result):
         contribution_privacy.check(portable)
     except ValueError as error:
         value['contribution']['delivery_error'] = str(error)
-    return value
+    return typed_options(value)
 
 
 def projection(workspace):

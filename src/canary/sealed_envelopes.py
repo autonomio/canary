@@ -422,11 +422,10 @@ def sealed(workspace: Path) -> Record | None:
     from . import research_bundle as bundle_store
     workspace = Path(workspace).resolve()
     if compact_bundle.exists(workspace):
-        expanded = compact_bundle.read(workspace, expanded=True)
-        kept = next((a['content'] for a in expanded['result']['artifacts'] if a['name'] == 'canary-bundle.json'), None)
+        kept = compact_bundle.sealed_manifest(workspace)
         if kept is None:
             return None
-        inventory = json.loads(kept)['artifacts']
+        inventory = kept['artifacts']
     else:
         inventory = bundle_store.read(workspace)['artifacts']
     record = next((a for a in inventory if a['path'] == NAME), None)
