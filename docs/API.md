@@ -564,15 +564,16 @@ null is sent as `not_applicable` only when the run started on a released investi
 has no value; otherwise it is not recorded. Sealing records that answer in the bundle manifest as `null_applies`, so
 every later build of the run reads it there after retention removes `investigation-schema.json`. A recorded value that
 is not a boolean is not served and does not count. A retained run sealed before the record is read from the SHA-256 its
-sealed inventory holds for that file, matched against every schema file Canary has written; one that matches none, is
-not text, or whose sealed manifest or inventory cannot be read is refused a rebuild with 409
-`investigation_schema_unknown`, and an edition built for it carries the builder failure with that reason. Study results
-that record different values or states for one field send `unknown` with each in the note; a list field is their union
-only when every result that records it names values. Each result keeps the unit it reports; the protocol's unit is sent
-only when the result reports none, and a result reporting another unit is listed as `unit_differs_from_protocol`. A
-risk-of-bias, missing-results or certainty assessment that is only proposed or disputed is sent as not assessed with the
-reason. The passages and report copies behind each value travel beside the envelope in `passages`, and anything Canary
-could not send is listed in the claim's `issues`. The Resolvent export is unchanged; the envelopes are served beside it.
+sealed inventory holds for that file, matched against every schema file Canary has written; one whose hash matches none
+or is not text, or whose sealed inventory is not a list, is refused a rebuild with 409 `investigation_schema_unknown`. A
+retained run whose sealed manifest is missing or unreadable fails when the run is read, as before. An edition built for
+either carries the builder failure with its reason. Study results that record different values or states for one field
+send `unknown` with each in the note; a list field is their union only when every result that records it names values.
+Each result keeps the unit it reports; the protocol's unit is sent only when the result reports none, and a result
+reporting another unit is listed as `unit_differs_from_protocol`. A risk-of-bias, missing-results or certainty
+assessment that is only proposed or disputed is sent as not assessed with the reason. The passages and report copies
+behind each value travel beside the envelope in `passages`, and anything Canary could not send is listed in the claim's
+`issues`. The Resolvent export is unchanged; the envelopes are served beside it.
 
 ## Envelopes in the edition
 

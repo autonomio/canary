@@ -898,9 +898,9 @@ def document():
                                 ('409', 'The research bundle has not finished, Canary\'s installed version differs from its '
                                         'source, decisions kept arriving during the rebuild, the rebuilt envelopes '
                                         'cannot be mapped onto the contribution, or a retained run\'s null '
-                                        'fields cannot be read: its sealed manifest is missing or unreadable, or '
-                                        'records no answer while its investigation schema\'s SHA-256 matches no '
-                                        'schema file Canary has written'),
+                                        'fields cannot be read: its sealed manifest records no answer while its '
+                                        'inventory is not a list or its investigation schema\'s SHA-256 is not '
+                                        'text or matches no schema file Canary has written'),
                                 ('500', 'The recorded review history or a stored contribution edition could not be read')):
         result['paths']['/api/runs/{key}/claim-envelopes/rebuild']['post']['responses'][status] = {
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}
