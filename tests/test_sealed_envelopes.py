@@ -1179,7 +1179,7 @@ def test_a_retained_schema_hash_that_is_not_text_is_refused_as_unknown(tmp_path,
     for record in manifest['artifacts']:
         if record['path'] == 'investigation-schema.json':
             record['sha256'] = sha256
-    monkeypatch.setattr(compact_bundle, 'sealed_manifest', lambda _: manifest)
+    monkeypatch.setattr(compact_bundle, 'sealed_manifest_text', lambda _: json.dumps(manifest))
     with pytest.raises(claim_envelopes.SchemaUnknown, match='matches no schema file Canary has written'):
         claim_envelopes.null_applies(workspace)
     assert 'SchemaUnknown' in sealed_envelopes.build(workspace)['failure']['error']
@@ -1210,7 +1210,7 @@ def test_a_retained_schema_hash_that_is_not_text_is_a_409_at_the_rebuild(tmp_pat
     for record in manifest['artifacts']:
         if record['path'] == 'investigation-schema.json':
             record['sha256'] = []
-    monkeypatch.setattr(compact_bundle, 'sealed_manifest', lambda _: manifest)
+    monkeypatch.setattr(compact_bundle, 'sealed_manifest_text', lambda _: json.dumps(manifest))
     client, registry, _, _ = review_client
     key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
     refused = client.post('/api/runs/' + key + '/claim-envelopes/rebuild', json={})
@@ -1245,3 +1245,33 @@ def test_the_retained_manifest_serves_only_a_bool_answer():
     assert bundle_store.typed_options({'a': 1, 'null_applies': 'false'}) == {'a': 1}
     assert bundle_store.typed_options({'a': 1, 'null_applies': False}) == {'a': 1, 'null_applies': False}
     assert bundle_store.typed_options({'a': 1}) == {'a': 1}
+
+
+
+def not_applicable(document):
+    return sorted((claim['id'], name) for claim in document['claims'] if isinstance(claim.get('envelope'), dict)
+                  for name, field in claim['envelope'].get('outcome', {}).items()
+                  if isinstance(field, dict) and field.get('state') == 'not_applicable')
+
+
+@pytest.mark.parametrize('recorded', [True, False])
+def test_three_editions_of_a_retained_run_keep_the_fields_sealed_as_not_applying(tmp_path, recorded):
+    from test_contribution_editions import correction, document, record, revised
+
+    from canary import review_history
+    workspace, _ = schema_run(tmp_path / 'run', recorded=recorded)
+    record(workspace, correction('Corrected value', revised()), request='r1')
+    record(workspace, correction('Corrected again', revised('Revised again.')), request='r2')
+    sent = [document(row['body']) for row in review_history.contribution_rows(workspace)]
+    assert [d['edition']['number'] for d in sent] == [1, 2, 3]
+    assert [d['method_metadata']['claim_envelopes']['built_at'] for d in sent] == ['sealing', 'correction', 'correction']
+    assert not_applicable(sent[0])
+    assert not_applicable(sent[1]) == not_applicable(sent[2]) == not_applicable(sent[0])
+
+
+def test_a_retained_bundle_changed_since_completion_is_not_read_as_a_missing_manifest(tmp_path):
+    workspace, _ = schema_run(tmp_path / 'run', recorded=False)
+    (workspace / '.resolvent.sha256').write_text('0' * 64 + '\n')
+    with pytest.raises(ValueError, match='changed since completion') as raised:
+        claim_envelopes.null_applies(workspace)
+    assert not isinstance(raised.value, claim_envelopes.SchemaUnknown)

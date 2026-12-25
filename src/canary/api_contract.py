@@ -897,8 +897,9 @@ def document():
     for status, description in (('404', 'Unknown research bundle'),
                                 ('409', 'The research bundle has not finished, Canary\'s installed version differs from its '
                                         'source, decisions kept arriving during the rebuild, the rebuilt envelopes '
-                                        'cannot be mapped onto the contribution, or a retained run\'s investigation schema '
-                                        'matches no released one, so how its null fields read is unknown'),
+                                        'cannot be mapped onto the contribution, or a retained run\'s null fields cannot be read: its '
+                                        'sealed manifest is missing or unreadable, or records no answer while its '
+                                        'investigation schema\'s SHA-256 matches no schema file Canary has written'),
                                 ('500', 'The recorded review history or a stored contribution edition could not be read')):
         result['paths']['/api/runs/{key}/claim-envelopes/rebuild']['post']['responses'][status] = {
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}

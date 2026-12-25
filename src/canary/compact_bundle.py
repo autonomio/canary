@@ -37,11 +37,17 @@ def read(workspace, *, expanded=False):
     return bundle_encoding.expand(result) if expanded else result
 
 
-def sealed_manifest(workspace):
+def sealed_manifest_text(workspace: Path) -> str | None:
+    """The research bundle manifest as it was sealed before retention, as the retained contribution keeps it, or None
+    when it keeps none. A changed or unsupported retained bundle raises ValueError."""
+    expanded = read(workspace, expanded=True)
+    return next((a['content'] for a in expanded['result']['artifacts'] if a['name'] == 'canary-bundle.json'), None)
+
+
+def sealed_manifest(workspace: Path) -> dict | None:
     """The research bundle manifest as it was sealed before retention, with every artifact it inventoried, or None when
     the retained contribution carries none."""
-    expanded = read(workspace, expanded=True)
-    kept = next((a['content'] for a in expanded['result']['artifacts'] if a['name'] == 'canary-bundle.json'), None)
+    kept = sealed_manifest_text(workspace)
     return None if kept is None else json.loads(kept)
 
 

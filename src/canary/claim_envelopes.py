@@ -1613,11 +1613,12 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
 
 
 class SchemaUnknown(ValueError):
-    """A retained run's sealed bundle does not say how its null fields read, and its investigation schema matches no
-    schema a release wrote."""
+    """A retained run whose null fields cannot be read: its sealed manifest is missing or unreadable, or records no
+    answer while the SHA-256 of its investigation-schema.json is not text or matches no schema file Canary has
+    written."""
 
 
-def null_applies(workspace) -> bool:
+def null_applies(workspace: Path) -> bool:
     """Whether a null field of the run means it does not apply, as sealing recorded it in the bundle. A bundle sealed
     before the record reads it from the run's investigation-schema.json, or, once retention removed that file, from
     the SHA-256 its sealed inventory holds, matched against every schema file Canary has written: a released schema
@@ -1625,7 +1626,7 @@ def null_applies(workspace) -> bool:
     SchemaUnknown rather than guess."""
     from . import compact_bundle
     from .coverage_protocol import INVESTIGATION_SCHEMA_FILES, INVESTIGATION_SCHEMAS
-    from .research_bundle import null_applies as started_with_states
+    from .research_bundle import started_with_field_states
     workspace = Path(workspace)
     if not compact_bundle.exists(workspace):
         try:
@@ -1633,9 +1634,10 @@ def null_applies(workspace) -> bool:
         except (OSError, ValueError):
             sealed = None
         recorded = sealed.get('null_applies') if isinstance(sealed, dict) else None
-        return recorded if isinstance(recorded, bool) else started_with_states(workspace)
+        return recorded if isinstance(recorded, bool) else started_with_field_states(workspace)
+    kept = compact_bundle.sealed_manifest_text(workspace)
     try:
-        sealed = compact_bundle.sealed_manifest(workspace)
+        sealed = None if kept is None else json.loads(kept)
     except (TypeError, ValueError):
         sealed = None
     if not isinstance(sealed, dict):

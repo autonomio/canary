@@ -176,7 +176,7 @@ def _seal(workspace, state):
                   'audit_complete': run.get('audit_complete')}, 'specification': {'source_yaml': (workspace / 'research.yaml').read_text(encoding='utf-8'),
                   'resolved': spec, 'spec_sha256': report['spec_sha256'], 'compiler_version': report['compiler_version'],
                   'checks': report['checks'], 'engine': report['engine']},
-              'artifacts': artifacts, 'null_applies': null_applies(workspace),
+              'artifacts': artifacts, 'null_applies': started_with_field_states(workspace),
               'limitations': ['Compiled settings do not certify scientific interpretation, source completeness or search recall.',
                              'The saved specification repeats settings; live models, discovery and engine versions can change.']}
     write_json(workspace / 'bundle.json', result)
@@ -210,7 +210,7 @@ def read(workspace) -> ResearchBundle:
     return value
 
 
-def null_applies(workspace) -> bool:
+def started_with_field_states(workspace: Path) -> bool:
     """Whether a field the run leaves null reads as not applying: true when the run started on a released investigation
     schema that records why a field has no value (`measured_not_reported`). Sealing records the answer in the bundle,
     because retention removes the schema file it is read from."""
@@ -241,7 +241,7 @@ def validate_manifest(value):
     return typed_options(value)
 
 
-def typed_options(value):
+def typed_options(value: dict) -> dict:
     """The manifest without a recorded `null_applies` that is not a bool, so a malformed record is never served and every
     build falls back to the schema the run started with."""
     if 'null_applies' in value and not isinstance(value['null_applies'], bool):
