@@ -1257,10 +1257,13 @@ def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | N
     return False
 
 
-def stated_in_sources(quantities: list[Record], sources: list[str], issues: list[Record]) -> list[Record]:
-    """The quantities the claim states, each number kept only where a passage the claim's study results cite writes it,
-    as `_part_in_text` reads it: in the quantity's unit or one it converts to, a sample size as a count of people. Any
-    other is sent as `unreported` and listed as `quantity_not_in_source`, like any number no source gives."""
+def stated_in_sources(quantities: list[Record], sources: list[str], issues: list[Record],
+                      recorded: int = 0) -> list[Record]:
+    """The quantities the claim states, each number kept only where a passage the claim's study results, or their
+    studies' population, setting and groups, cite writes it, as `_part_in_text` reads it: in the quantity's unit or one
+    it converts to, a sample size as a count of people. Any other is sent as `unreported` and listed as
+    `quantity_not_in_source`, like any number no source gives. The first `recorded` quantities, those a person recorded,
+    are sent as recorded and still listed, with `sent` as `as_recorded`."""
     found = []
     for index, quantity in enumerate(quantities):
         row = dict(quantity)
@@ -1270,10 +1273,13 @@ def stated_in_sources(quantities: list[Record], sources: list[str], issues: list
                 continue
             written = (held.get('span') or {}).get('text')
             if not any(_part_in_text(row['kind'], held['decimal'], row.get('unit'), text, written) for text in sources):
-                row[part] = unstated('unreported', QUANTITY_NOT_IN_SOURCE)
+                kept = index < recorded
+                if not kept:
+                    row[part] = unstated('unreported', QUANTITY_NOT_IN_SOURCE)
                 issues.append({'kind': 'quantity_not_in_source', 'quantity': index + 1, 'quantity_kind': row['kind'],
                                **({'subject': row['subject']} if row.get('subject') else {}),
-                               'decimal': held['decimal'], 'unit': row.get('unit')})
+                               'decimal': held['decimal'], 'unit': row.get('unit'),
+                               **({'sent': 'as_recorded'} if kept else {})})
         found.append(row)
     return found
 
@@ -1617,6 +1623,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         listed = len(issues)
         times = envelope_text.time_points(own) | envelope_text.claimed_time_point(text, numbers.get('time_point'), own, issues)
         claimed = []
+        by_person = 0
         stated_time = None if any(i['kind'] in ('asserted_time_point_malformed', 'time_point_not_in_result')
                                   for i in issues[listed:]) else envelope_text.asserted_time_point(text, numbers.get('time_point'))
         if isinstance(numbers.get('quantities'), list):
@@ -1625,6 +1632,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 envelope_text.group_totals(own, studies), envelope_text.stated_roles(assertion.get('value')))
             envelope_text.unrecorded_quantities(text, stated_quantities, times, issues)
             claimed = [f'/scope/asserted/quantities/{i}' for i in range(len(stated_quantities))]
+            by_person = len(stated_quantities) if row['recorded_by']['asserted_scope'] == 'person' else 0
         else:
             if numbers.get('quantities') is not None:
                 issues.append({'kind': 'asserted_quantity_malformed', 'quantity': None, 'fields': ['quantities']})
@@ -1644,8 +1652,10 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         time_quantities = envelope_text.stated_time_quantities(
             text, stated_quantities, times, [stated_time] if stated_time is not None and isinstance(envelope.get('outcome'), dict) else [])
         read.extend(f'/scope/asserted/quantities/{len(stated_quantities) + i}' for i in range(len(time_quantities)))
-        cited_passages = [s for r in own for s in envelope_text.cited_texts(r, passage_text or {})]
-        stated_quantities = stated_in_sources([*stated_quantities, *time_quantities], cited_passages, issues)
+        cited_passages = [s for r in own for s in (*envelope_text.cited_texts(r, passage_text or {}),
+                                                   *envelope_text.scope_cited_texts(studies.get(r.get('study_id')),
+                                                                                    passage_text or {}))]
+        stated_quantities = stated_in_sources([*stated_quantities, *time_quantities], cited_passages, issues, by_person)
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)

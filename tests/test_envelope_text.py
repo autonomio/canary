@@ -33,7 +33,7 @@ def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=
              units='%', population='Children aged 6–16 years', time='4–6 weeks after treatment', recorded=None,
              assertion=ASSERTION, graph=None, scope=None):
     found = result(estimate=dict(bound('1.31'), origin='calculated'), groups=rows or groups(('G1', '77.1', '35'), ('G2', '58.8', '34')),
-                   qualitative=bound(qualitative), time_point=bound(time),
+                   qualitative=bound(qualitative, 'W1-p8'), time_point=bound(time),
                    precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('0.94'), 'high': bound('1.83')})
     found['outcome_result'].update(recorded or {})
     found['fields'].update(intervention=bound(SYNBIOTIC), comparator=bound(CONTROL), setup=bound('Children', 'W1-p5'),
@@ -44,7 +44,8 @@ def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=
     rows, _ = built({'claims': [claim(text=statement, assertion=assertion, **scoped)], 'study_results': [found],
                      'studies': [described],
                      **(graph or {})},
-                    passage_text={'W1-p5': quantity_words(statement, recorded=(scope or {}).get('quantities'))})
+                    passage_text={'W1-p5': quantity_words(statement, recorded=(scope or {}).get('quantities')),
+                                  'W1-p8': 'Table 2.'})
     return rows[0]
 
 
@@ -1668,6 +1669,23 @@ def test_a_scale_keeps_its_signs_and_its_range_is_corroborated_by_value():
     assert read('Pain fell on a 0–10 pain scale.', 'ages 10-100') == ([], [{'kind': 'scale_not_in_result', 'low': '0', 'high': '10'}])
 
 
+def test_a_result_field_vouches_for_a_level_only_where_it_cites_a_passage_that_can_be_read():
+    qualitative = 'The table gives each risk ratio with its 95% CI.'
+    passages = {'W1-p8': 'Table 2.'}
+    for field, found in ((bound(qualitative, 'W1-p8'), True), (bound(qualitative), False), (qualitative, False),
+                         (bound(qualitative, 'W1-p9'), False)):
+        result = {'outcome_result': {'qualitative': field}}
+        assert envelope_text.level_in_sources('95', envelope_text.level_sources(result, passages)) is found
+    precision = {'kind': 'confidence_interval', 'level': bound('95'), 'text': '95% CI 0.94 to 1.83'}
+    assert not envelope_text.level_in_sources('95', envelope_text.level_sources(
+        {'outcome_result': {'precision': precision}}, passages))
+    assert envelope_text.level_sources({'outcome_result': {'qualitative': bound(qualitative, 'W1-p8')}}, None) == []
+    row = compared(ESTIMATED, recorded={'qualitative': bound(QUALITATIVE)})
+    assert row['envelope']['assertion']['value']['estimate']['interval']['level'] == {
+        'state': 'unreported', 'note': envelope_text.LEVEL_NOT_IN_SOURCE}
+    assert {'kind': 'estimate_level_not_in_source', 'study_result_id': 'R1', 'level': '95'} in row['issues']
+
+
 def test_a_passage_a_correction_replaced_no_longer_vouches_for_the_result():
     old = {'value': '95', 'paragraph_ids': ['W1-p9']}
     result = {'outcome_result': {'precision': {'kind': 'confidence_interval', 'level': {
@@ -1708,6 +1726,55 @@ def test_a_claimed_quantity_is_sent_only_where_a_passage_its_results_cite_states
     assert quantity['value'] == {'decimal': '0.9', 'span': {'start': at, 'end': at + 3, 'text': '0.9'}}
     assert row['origins']['/scope/asserted/quantities/0/value'] == envelope_text.CLAIM
     assert not [i for i in row['issues'] if i['kind'] == 'quantity_not_in_source']
+
+
+def test_a_claimed_quantity_counts_a_passage_its_study_s_population_or_groups_cite():
+    statement = 'In children aged 6–16 years, the synbiotic raised eradication (risk ratio 1.31).'
+    age = asked('age', '6–16 years', 'years', low='6', high='16', subject='Children')
+    described = study(groups=[{'id': 'G1', 'description': bound('Synbiotic', 'W1-p7')}])
+    described['characteristics']['population'] = bound('Children aged 6-16 years', 'W1-p6')
+
+    def sent(passages, shared=None):
+        cited = result('R1', 'S1')
+        cited['fields']['setup'] = bound('Children', 'W1-p5')
+        if shared is not None:
+            described['shared_with'] = [{'study_id': 'S2', 'passage_ids': [shared]}]
+        first = claim(text=statement, assertion=ASSERTION, asserted_scope=dict(SCOPE, quantities=[age]))
+        rows, _ = built({'claims': [first],
+                         'study_results': [cited], 'studies': [described]},
+                        passage_text={'W1-p5': 'Children were enrolled.', **passages})
+        return rows[0]
+
+    for passages in ({'W1-p6': 'Children aged 6–16 years.'}, {'W1-p7': 'Synbiotic for children aged 6–16 years.'}):
+        row = sent(passages)
+        [quantity] = row['envelope']['scope']['asserted']['quantities']
+        assert quantity['low']['decimal'] == '6' and quantity['high']['decimal'] == '16'
+        assert not [i for i in row['issues'] if i['kind'] == 'quantity_not_in_source']
+    described['characteristics']['population'] = bound('Children aged 6-16 years')
+    described['groups'] = []
+    row = sent({'W1-p9': 'Children aged 6–16 years.'}, shared='W1-p9')
+    [quantity] = row['envelope']['scope']['asserted']['quantities']
+    assert quantity['low'] == {'state': 'unreported', 'note': envelopes.QUANTITY_NOT_IN_SOURCE}
+    assert [i['decimal'] for i in row['issues'] if i['kind'] == 'quantity_not_in_source'] == ['6', '16']
+
+
+def test_a_quantity_a_person_recorded_is_sent_as_recorded_and_listed_when_no_passage_states_it():
+    statement = ('Hypertonic saline versus nebulised 0.9% saline lowered hospital admission in infants with acute '
+                 'bronchiolitis (risk ratio 0.87).')
+    dose = asked('dose', '0.9% saline', '%', value='0.9', subject='Comparator sodium chloride concentration')
+    cited = result('R1', 'S1')
+    cited['fields']['comparator'] = bound('Nebulised normal saline', 'W1-p5')
+    scope = dict(SCOPE, quantities=[dose])
+    decided = {'C1': {'entry_id': 'E1', 'entry_ids': ['E1'], 'decided_by': {'kind': 'person'}, 'asserted_scope': scope}}
+    rows, _ = built({'claims': [claim(text=statement, assertion=ASSERTION)], 'study_results': [cited],
+                     'studies': [study()]}, decided=decided, passage_text={'W1-p5': 'Nebulised normal saline.'})
+    assert rows[0]['recorded_by']['asserted_scope'] == 'person'
+    [quantity] = rows[0]['envelope']['scope']['asserted']['quantities']
+    assert quantity['value']['decimal'] == '0.9'
+    assert {'kind': 'quantity_not_in_source', 'quantity': 1, 'quantity_kind': 'dose',
+            'subject': 'Comparator sodium chloride concentration', 'decimal': '0.9', 'unit': '%',
+            'sent': 'as_recorded'} in rows[0]['issues']
+    jsonschema.validate(rows[0]['envelope'], envelopes.definition('envelope'))
 
 
 def test_a_quantity_is_stated_by_a_passage_in_its_unit_or_one_it_converts_to():
