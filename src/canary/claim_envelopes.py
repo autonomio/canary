@@ -1634,17 +1634,20 @@ def null_applies(workspace) -> bool:
             sealed = None
         recorded = sealed.get('null_applies') if isinstance(sealed, dict) else None
         return recorded if isinstance(recorded, bool) else started_with_states(workspace)
-    sealed = compact_bundle.sealed_manifest(workspace)
+    try:
+        sealed = compact_bundle.sealed_manifest(workspace)
+    except (TypeError, ValueError):
+        sealed = None
     if not isinstance(sealed, dict):
-        raise SchemaUnknown('The retained contribution carries no sealed bundle manifest, so Canary cannot tell whether '
-                            'its null fields mean the field does not apply.')
+        raise SchemaUnknown('The retained contribution carries no readable sealed bundle manifest, so Canary cannot tell '
+                            'whether its null fields mean the field does not apply.')
     if isinstance(sealed.get('null_applies'), bool):
         return sealed['null_applies']
     inventory = sealed.get('artifacts') if isinstance(sealed.get('artifacts'), list) else []
     record = next((a for a in inventory if isinstance(a, dict) and a.get('path') == 'investigation-schema.json'), None)
     if record is None:
         return False
-    if record.get('sha256') not in INVESTIGATION_SCHEMA_FILES:
+    if not isinstance(record.get('sha256'), str) or record['sha256'] not in INVESTIGATION_SCHEMA_FILES:
         raise SchemaUnknown(f"The run's investigation-schema.json (SHA-256 {str(record.get('sha256'))[:64]}) matches no "
                             'schema file Canary has written, so Canary cannot tell whether its null fields mean the field '
                             'does not apply.')

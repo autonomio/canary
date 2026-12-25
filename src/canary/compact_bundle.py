@@ -62,6 +62,7 @@ def manifest(workspace):
 
 def _manifest(workspace, result):
     from .bundle_connectors import compact, contribution
+    from .research_bundle import typed_options
     from .research_spec import verify_recorded
     decoded = bundle_encoding.expand(result)
     value = json.loads(next(a['content'] for a in decoded['result']['artifacts']
@@ -89,7 +90,7 @@ def _manifest(workspace, result):
         contribution_privacy.check(portable)
     except ValueError as error:
         value['contribution']['delivery_error'] = str(error)
-    return value
+    return typed_options(value)
 
 
 def projection(workspace):

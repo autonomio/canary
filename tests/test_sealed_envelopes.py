@@ -1169,3 +1169,79 @@ def test_a_retained_run_started_on_an_unreleased_schema_reads_null_as_not_record
                   if a['path'] == 'investigation-schema.json')
     monkeypatch.setitem(coverage_protocol.INVESTIGATION_SCHEMA_FILES, record['sha256'], '0' * 64)
     assert claim_envelopes.null_applies(workspace) is False
+
+
+@pytest.mark.parametrize('sha256', [[], {}, 5, None])
+def test_a_retained_schema_hash_that_is_not_text_is_refused_as_unknown(tmp_path, monkeypatch, sha256):
+    from canary import compact_bundle
+    workspace, _ = schema_run(tmp_path / 'run', recorded=False)
+    manifest = compact_bundle.sealed_manifest(workspace)
+    for record in manifest['artifacts']:
+        if record['path'] == 'investigation-schema.json':
+            record['sha256'] = sha256
+    monkeypatch.setattr(compact_bundle, 'sealed_manifest', lambda _: manifest)
+    with pytest.raises(claim_envelopes.SchemaUnknown, match='matches no schema file Canary has written'):
+        claim_envelopes.null_applies(workspace)
+    assert 'SchemaUnknown' in sealed_envelopes.build(workspace)['failure']['error']
+
+
+@pytest.mark.parametrize('content', ['', '[', 5, None])
+def test_a_retained_bundle_manifest_that_cannot_be_read_is_refused_as_unknown(tmp_path, monkeypatch, content):
+    from canary import compact_bundle
+    workspace, _ = schema_run(tmp_path / 'run', recorded=False)
+    read = compact_bundle.read
+
+    def unreadable(path, *, expanded=False):
+        found = read(path, expanded=expanded)
+        if expanded:
+            for artifact in found['result']['artifacts']:
+                if artifact['name'] == 'canary-bundle.json':
+                    artifact['content'] = content
+        return found
+    monkeypatch.setattr(compact_bundle, 'read', unreadable)
+    with pytest.raises(claim_envelopes.SchemaUnknown, match='no readable sealed bundle manifest'):
+        claim_envelopes.null_applies(workspace)
+
+
+def test_a_retained_schema_hash_that_is_not_text_is_a_409_at_the_rebuild(tmp_path, monkeypatch, review_client):
+    from canary import compact_bundle, runs
+    workspace, _ = schema_run(tmp_path / 'run', recorded=False)
+    manifest = compact_bundle.sealed_manifest(workspace)
+    for record in manifest['artifacts']:
+        if record['path'] == 'investigation-schema.json':
+            record['sha256'] = []
+    monkeypatch.setattr(compact_bundle, 'sealed_manifest', lambda _: manifest)
+    client, registry, _, _ = review_client
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    refused = client.post('/api/runs/' + key + '/claim-envelopes/rebuild', json={})
+    assert refused.status_code == 409 and refused.json()['code'] == 'investigation_schema_unknown'
+
+
+@pytest.mark.parametrize('recorded', ['false', 1, None, [], False])
+def test_a_recorded_answer_that_is_not_a_bool_is_never_served(tmp_path, review_client, recorded):
+    import jsonschema
+
+    from canary import api_contract, mcp_server, runs
+    workspace = tmp_path / 'run'
+    workspace.mkdir()
+    from canary import coverage_protocol, coverage_runtime
+    coverage_runtime.write(workspace / 'investigation-schema.json', coverage_protocol.investigation_schema())
+    finish(workspace)
+    manifest = json.loads((workspace / 'bundle.json').read_text(encoding='utf-8'))
+    manifest['null_applies'] = recorded
+    (workspace / 'bundle.json').write_text(json.dumps(manifest), encoding='utf-8')
+    assert research_bundle.read(workspace).get('null_applies', 'absent') == (recorded if recorded is False else 'absent')
+    assert claim_envelopes.null_applies(workspace) is (recorded is not False)
+    client, registry, _, _ = review_client
+    key = runs.adopt_bundle(workspace, 'Saved review', '', registry)['key']
+    served = client.get('/api/runs/' + key + '/bundle').json()
+    jsonschema.validate(served, mcp_server.tool_catalog(api_contract.document())['canary_bundle']['tool'].outputSchema)
+    assert ('"null_applies": false' in json.dumps(served)) is (recorded is False)
+    assert ('"null_applies"' in json.dumps(served)) is (recorded is False)
+
+
+def test_the_retained_manifest_serves_only_a_bool_answer():
+    from canary import research_bundle as bundle_store
+    assert bundle_store.typed_options({'a': 1, 'null_applies': 'false'}) == {'a': 1}
+    assert bundle_store.typed_options({'a': 1, 'null_applies': False}) == {'a': 1, 'null_applies': False}
+    assert bundle_store.typed_options({'a': 1}) == {'a': 1}
