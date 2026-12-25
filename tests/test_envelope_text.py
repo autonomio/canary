@@ -1777,6 +1777,23 @@ def test_a_quantity_a_person_recorded_is_sent_as_recorded_and_listed_when_no_pas
     jsonschema.validate(rows[0]['envelope'], envelopes.definition('envelope'))
 
 
+def test_a_dose_is_stated_in_another_mass_unit_and_with_its_rate_and_how_often_it_is_given():
+    for number, unit, text, found in (
+            ('500', 'mcg/kg', 'Dexamethasone 0.5 mg/kg.', True), ('500', 'mcg/kg/day', 'Given 0.5 mg/kg/day.', True),
+            ('500', 'mcg/kg/day', 'Given 0.5 mg/kg once daily.', True), ('0.5', 'g', 'Given 500 mg.', True),
+            ('500', 'mcg/kg', 'Given 0.5 mg.', False), ('500', 'mcg', 'Given 0.5 mg/kg.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg daily.', True), ('5', 'mg/kg/day', 'Given 5 mg/kg once daily.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg once a day.', True), ('5', 'mg/kg/day', 'Given 5 mg/kg every day.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg twice daily.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg three times a day.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg weekly.', False), ('5', 'mg/kg/day', 'Given 5 mg/kg.', False),
+            ('5', 'mg/kg', 'Given 5 mg/kg daily.', True), ('5', 'mg/kg', 'Given 5 mg/kg once daily.', True),
+            ('5', 'mg/kg', 'Given 5 mg/kg twice daily.', True), ('5', 'mg', 'Given 5 mg/kg daily.', False)):
+        assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
+    assert envelopes._rate(' twice daily', 0) == ['day\u00d72'] and envelopes._rate('/kg 3 times a day', 0) == [
+        'kg', 'day\u00d73']
+
+
 def test_a_quantity_counts_as_a_person_s_only_where_every_decision_records_the_same_quantities():
     statement = ('Hypertonic saline versus nebulised 0.9% saline lowered hospital admission in infants with acute '
                  'bronchiolitis (risk ratio 0.87).')

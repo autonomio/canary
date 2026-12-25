@@ -1143,6 +1143,11 @@ UNIT_OF = {form: name for name, forms in UNIT_NAMES.items() for form in forms}
 WRITTEN_UNIT = re.compile(r'[\s-]*(%|(?i:per\s*cent)\b|[^\W\d_]+)', re.UNICODE)
 RATE_PART = re.compile(r'\s*(?:/|(?i:\bper\b))\s*([^\W\d_]+)', re.UNICODE)
 RATE_WORDS = {'daily': 'day', 'weekly': 'week', 'hourly': 'hour', 'monthly': 'month'}
+TIMES = {'once': 1, 'one': 1, 'twice': 2, 'two': 2, 'thrice': 3, 'three': 3, 'four': 4}
+FREQUENCY = re.compile(r'\s*(?:(?P<times>once|twice|thrice|one|two|three|four|[0-9]+)(?:\s+times?)?\s+)?'
+                       r'(?:(?P<adverb>daily|weekly|hourly|monthly)\b'
+                       r'|(?:a|an|per|each|every)\s+(?P<noun>day|week|hour|month)\b)',
+                       re.IGNORECASE)
 RATE_TIMES = ('hour', 'minute', 'day', 'week', 'month', 'year')
 RANGE_REST = re.compile(r'\s*(?:[\u2013\u2014-]|to)\s*[0-9][0-9.,]*')
 
@@ -1240,27 +1245,45 @@ def _counts_unit(text: str, end: int, unit: str) -> bool:
 
 def _rate(text: str, end: int) -> list[str]:
     """The rate written after a unit, each part as the unit it names, so mg/kg/day gives kg and day, as do mg per kg
-    per day and mg/kg daily, and mg daily gives day."""
+    per day, mg/kg daily, mg/kg once daily and mg/kg once a day; a dose given more than once in the period keeps the
+    count, so twice daily gives day×2."""
     parts = []
     while (found := RATE_PART.match(text, end)) is not None:
         word = found.group(1).lower()
         parts.append(UNIT_OF.get(word, word))
         end = found.end()
-    daily = re.match(r'\s+([^\W\d_]+)', text[end:])
-    if daily and daily.group(1).lower() in RATE_WORDS:
-        parts.append(RATE_WORDS[daily.group(1).lower()])
+    often = FREQUENCY.match(text, end)
+    if often is not None:
+        written = (often.group('times') or 'once').lower()
+        count = TIMES.get(written, int(written) if written.isdigit() else 1)
+        period = RATE_WORDS.get((often.group('adverb') or '').lower()) or (often.group('noun') or '').lower()
+        parts.append(period if count == 1 else f'{period}\u00d7{count}')
     return parts
 
 
 def _same_rate(text: str, end: int, unit: Any) -> bool:
-    """Whether the passage writes the quantity's rate after the unit word that ends at `end`: the same parts, or, for
-    a quantity with none, none or only how often it is given, so 900 mg daily writes 900 mg while 5 mg/mL never
-    writes 5 mg/kg/day and 5 mg/kg never writes 5 mg."""
+    """Whether the passage writes the quantity's rate after the unit word that ends at `end`: the same parts per
+    weight or volume, as kg in mg/kg, and the same period, or any period for a quantity that gives none, so 5 mg/kg
+    daily writes 5 mg/kg and 5 mg/kg once daily writes 5 mg/kg/day, while 5 mg/mL never writes 5 mg/kg/day, 5 mg/kg
+    never writes 5 mg and 5 mg/kg twice daily never writes 5 mg/kg/day."""
     if not isinstance(unit, str):
         return True
     head = WRITTEN_UNIT.match(unit)
     theirs, mine = _rate(text, unit_words(text, end)[0]), _rate(unit, head.end()) if head else []
-    return theirs == mine or not mine and all(part in RATE_TIMES for part in theirs)
+    def timed(part: str) -> bool:
+        return part.split('\u00d7')[0] in RATE_TIMES
+    if [p for p in theirs if not timed(p)] != [p for p in mine if not timed(p)]:
+        return False
+    periods = [p for p in mine if timed(p)]
+    return not periods or periods == [p for p in theirs if timed(p)]
+
+
+def _head(unit: Any) -> Any:
+    """A recorded unit without its rate, as mcg for mcg/kg/day."""
+    if not isinstance(unit, str):
+        return unit
+    found = WRITTEN_UNIT.match(unit)
+    return re.sub(r'\s+', ' ', found.group(1)) if found else unit
 
 
 def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | None = None) -> bool:
@@ -1274,11 +1297,11 @@ def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | N
     where the words after the number name that thing.
     A range's upper end counts after its dash, as 16 in 6–16 years, and a number the claim writes in other notation,
     as 5 × 10^9, counts where a passage writes it the same way."""
-    counted, scale = envelope_text._scale(kind, unit)
+    counted, scale = envelope_text._scale(kind, _head(unit))
     amount = envelope_text._fraction(number)
     if amount is not None and counted is not None:
         for row in envelope_text.quantities(text, spans=True):
-            theirs, factor = envelope_text._scale(row['kind'], row.get('unit'))
+            theirs, factor = envelope_text._scale(row['kind'], _head(row.get('unit')))
             parts = [row[k] for k in ('value', 'low', 'high') if isinstance(row.get(k), dict)]
             amounts = [envelope_text._fraction(part.get('decimal')) for part in parts]
             written_amounts = [a * factor for a in amounts if a is not None]
