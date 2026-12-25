@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.37.2 on 25th of December, 2026
+
+- Fix a quantity taken from the claim's wording being anchored when no passage the claim cites states it: each dose, duration, age or sample size the claim states is sent only where a passage cited by the claim's study results writes it in its unit or one it converts to, as 14 days writes 2 weeks, a sample size after a word for people or a slash; otherwise it is sent as `unreported` and listed as `quantity_not_in_source`, like any number no source gives. A passage only another claim cites never counts, as "0.9% saline" is unstated for a claim whose passages say only "normal saline".
+
 ## v0.37.1 on 25th of December, 2026
 
 - Fix a retained run's rebuilt envelopes sending a field left null as not recorded where edition 1 sent it as `not_applicable`: retention removes `investigation-schema.json`, which every build read the answer from. Sealing now records it in the bundle manifest as `null_applies`, and every build reads it there. A retained run sealed before the record is read from the SHA-256 its sealed inventory holds for that file, matched against every schema file Canary has written in `INVESTIGATION_SCHEMA_FILES`: a released schema means null applies, any other does not. A run whose hash matches none or is not text, or whose sealed inventory is not a list, is refused a rebuild with 409 `investigation_schema_unknown` and the reason; a retained run whose sealed manifest is missing or unreadable fails when the run is read, as before. An edition built for either carries the builder failure. A recorded `null_applies` that is not a boolean is not served and does not count.
