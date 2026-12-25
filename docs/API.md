@@ -365,7 +365,9 @@ entries than the history now does the claim also gives them as `stored_decision`
 the edition the stored set belongs to, and the dashboard shows the decision under **Person's decision** with that
 note. The response adds `rebuild`, whose `outcome` is `new_edition`,
 `stored` or `unchanged`, with its `reasons`. A stored or imported envelope set is refused unless it names the edition it is filed under and its builder, and
-an import keeps the other side's rebuild checks. The contribution editions list gives each edition's envelope set
+an import keeps the other side's rebuild checks. When a set is stored or imported, it is also refused unless the
+edition records in `claim_envelopes.relations` exactly the relations the set lists, each for a claim that sends
+`comparative`. The contribution editions list gives each edition's envelope set
 SHA-256 only after the same check; a set that fails it is listed with `envelopes_sha256` null and the reason in
 `envelopes_refused`, and the other editions are listed as usual. An import is refused when any of its decisions has no
 subject or status. Rebuilding, and recording a decision that makes an edition, return 409
@@ -415,7 +417,39 @@ so it is not applied and each such claim lists `claim_id_ambiguous`. A study res
 no one record, so it is never resolved to one: the claim lists `ambiguous_study_result` or `ambiguous_study`, a shared
 study's population is unknown, and the study is not named.
 
-The relation and value type come from that record. The value type picks the value: the estimate for `quantitative`,
+The relation and value type come from that record. A causal relation the model recorded for a comparison, a
+group-comparison value or a scope naming a comparator, is sent only when the comparison is randomised, whatever its
+result: every study the claim names is `randomised`, or a review that is `randomised_trials_only`, and every study
+result it rests on has `compares_randomised_arms` `yes`. Otherwise it is sent as `comparative`; the claim lists
+`relation_not_randomised` with the `recorded` and `sent` relation and the `studies` and `results` that are not
+randomised, and the edition keeps the recorded one in `method_metadata.claim_envelopes.relations` by contribution claim
+ID. The claim names every study of the syntheses it belongs to and of the results it cites, and a cited result Canary
+cannot find counts as unclear. A study's allocation is read from `characteristics.allocation`, whose passages are
+checked like any characteristic's; a malformed one (not an allocation value with a text basis and a list of passage IDs)
+is exported without its value, read as `unclear` and listed as `malformed_allocation`. For a study recorded before
+Canary asked for it, allocation is read from its design text, with Unicode hyphens and spaces read as plain ones. A
+mention of the assignment is randomised, randomisation, RCT, randomly or at random assigned or allocated, random
+assignment or allocation, or an allocation that was random. A mention does not count when a description of it follows
+(not described, reported, stated, specified or documented), when a negation and at most one word precede it (not, no,
+without, never, lack of), or when it names another study (a planned, future, prior or parent trial, or a pilot or
+feasibility study for one). A doubt makes the text `unclear`, unless it is not a review and negates the assignment: one
+after a mention of randomisation, allocation, assignment or the random sequence, or their details, procedure, method,
+process, schedule, sequence or status (not established, unclear, unknown, unverified, unresolved, questionable,
+disputed, predictable, conflicting, inconsistent), with any punctuation between, or one directly before a mention, as
+unclear whether or not clearly randomised. A review (a systematic, narrative, literature, scoping, umbrella or Cochrane
+review, a review of trials or studies, a meta-analysis, a synthesis of studies, or pooled or reviewed trials) is
+`randomised_trials_only` when it says it is of randomised studies or RCTs and names no other design, negation or doubt,
+and `unclear` otherwise. Any other study is `non_randomised` when it negates the assignment (non- or un-randomised,
+nonrandom, not randomised, without formal randomisation, randomisation was not performed, randomisation: no); `unclear`
+when it is quasi-, pseudo- or semi-randomised, allocates by alternation, date of birth, record number, day of the week
+or admission date, carries a doubt, names an observational design (observational, case-control, cross-sectional,
+before-after, historical control, interrupted time series), or compares groups formed after randomisation (adherent and
+non-adherent participants, compliers, responders or completers, by treatment received, as treated); `randomised` when a
+mention counts; and `unclear` otherwise. A result recorded before `compares_randomised_arms` was asked is judged by its
+study alone. Each claim row's `design` lists the studies with their `allocation` and where it was read (`allocation`,
+`design` or `no_study_record`), and the results with `compares_randomised_arms` (`not_recorded` before it was asked). A
+relation a person
+recorded is sent as recorded. The value type picks the value: the estimate for `quantitative`,
 the effect measure and estimate for `distributional`, the reported range for `interval`, the result in words for
 `qualitative`, and the claim's own record for `directional` and `boolean`. With no type recorded, an estimate gives
 `quantitative` and a result in words `qualitative`. A synthesis that records no statistics, such as a narrative, SWiM
@@ -558,7 +592,8 @@ mapped onto the contribution make no edition, and the rebuild returns 409 `envel
 
 `method_metadata.claim_envelopes` says what an edition sends: `built_at` (`sealing`, `correction` or `rebuild`),
 `built`, the `builder` by Canary version and fingerprint, the number of `claims` and of those `with_envelope`, and in
-`graded` the uncertainty each claim had before worth grading lowered it. When the builder that made an edition's
+`graded` the uncertainty each claim had before worth grading lowered it. `relations` names, by claim, the relation the model recorded where the
+envelope sends `comparative` instead. When the builder that made an edition's
 envelopes differs from the one that made the previous edition's, the edition's `provenance` names both reasons,
 `value corrections recorded` and `envelope builder changed`, the correction entries in `entry_ids`, the builder in
 `recorded_by`, and both fingerprints in `builder_sha256`, so a difference the new builder makes is not read as part of

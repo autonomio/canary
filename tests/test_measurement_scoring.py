@@ -63,9 +63,14 @@ def test_a_setup_names_a_scorer_other_than_the_research_model_and_the_builders()
 
 
 def test_the_scorer_reads_the_row_form_without_the_values_verdict(workspace):
-    rows = measurement.join({'claims': [claim()]}, workspace, setup([verdict('1.04', result='fail')]))['rows']
+    design = {'studies': [{'study_id': 'S1', 'allocation': 'randomised', 'from': 'allocation'}],
+              'results': [{'study_result_id': 'R1', 'compares_randomised_arms': 'yes'}]}
+    rows = measurement.join({'claims': [dict(claim(), design=design)]}, workspace, setup([verdict('1.04', result='fail')]))['rows']
     found = measurement.form(next(r for r in rows if r['id'] == 'C1/1.04/1'))
-    assert set(found) == {'row', 'claim_id', 'statement', 'number', 'envelope_value', 'scope', 'passages'}
+    assert set(found) == {'row', 'claim_id', 'statement', 'number', 'envelope_value', 'scope', 'design', 'passages'}
+    assert found['design'] == design
+    assert measurement.form(next(r for r in rows if r['id'] == 'C1/446/1'))['design'] is None
+    assert 'against the design' in measurement_scoring.PROMPT
     assert '(95% CI ⟦1.04⟧ to 1.34)' in found['statement']
     assert found['envelope_value']['decimal'] == '1.04' and 'fail' not in json.dumps(found)
     assert [p['text'] for p in found['passages']] == ['95% CI 1.04-1.34', 'RR 1.18']

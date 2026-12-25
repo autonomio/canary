@@ -9,6 +9,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .coverage_protocol import RELATIONS
+
 Record = dict[str, Any]
 
 NAME = 'claim-envelopes.json'
@@ -157,11 +159,11 @@ def contribution(result: Record, sealed: Record) -> Record:
 def bare(document: Record) -> Record:
     """A 1.4 or later edition without its envelopes and studies, each claim at the uncertainty it had before worth grading."""
     document = copy.deepcopy(document)
-    status = document['method_metadata'].pop('claim_envelopes', None) or {}
-    graded = status.get('graded') or {}
+    status = document['method_metadata'].pop('claim_envelopes', None)
+    graded = status.get('graded') if isinstance(status, dict) and isinstance(status.get('graded'), dict) else {}
     for claim in document['claims']:
         claim.pop('envelope', None)
-        if claim['id'] in graded:
+        if isinstance(graded.get(claim['id']), str):
             claim['uncertainty'] = graded[claim['id']]
     document.pop('studies', None)
     document['result']['limitations'] = [line for line in document['result']['limitations']
@@ -197,18 +199,26 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             reason = 'The envelopes could not be mapped onto this contribution: ' + failure(error)
     graded = {}
+    relations: dict[str, str] = {}
     if reason is None:
         graded = {claim['id']: ungraded[claim['id']] for claim in document['claims']
                   if claim['id'] in ungraded and claim['uncertainty'] != ungraded[claim['id']]}
     elif kept is not None:
         held = {claim['id']: claim for claim in previous['claims'] if 'envelope' in claim}
-        earlier = (previous['method_metadata'].get('claim_envelopes') or {}).get('graded') or {}
+        before = previous['method_metadata'].get('claim_envelopes')
+        before = before if isinstance(before, dict) else {}
+        earlier = {key: value for key, value in before['graded'].items() if isinstance(value, str)} \
+            if isinstance(before.get('graded'), dict) else {}
+        recorded = {key: value for key, value in before['relations'].items() if value in RELATIONS and value != 'comparative'} \
+            if isinstance(before.get('relations'), dict) else {}
         for claim in document['claims']:
             if claim['id'] in held and claim['id'] not in (touched or set()):
                 claim['envelope'] = held[claim['id']]['envelope']
                 claim['uncertainty'] = held[claim['id']]['uncertainty']
                 if claim['id'] in earlier:
                     graded[claim['id']] = earlier[claim['id']]
+                if claim['id'] in recorded and comparative(claim):
+                    relations[claim['id']] = recorded[claim['id']]
         named = {key for claim in document['claims'] if 'envelope' in claim for key in _named(claim['envelope'])}
         studies = [s for s in previous.get('studies') or [] if isinstance(s, dict) and isinstance(s.get('id'), str)]
         records = {s['id']: s for s in studies}
@@ -227,6 +237,10 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
               'claims': len(claims), 'with_envelope': sum('envelope' in claim for claim in claims)}
     if graded:
         status['graded'] = graded
+    if reason is None:
+        relations = recorded_relations(document, found)
+    if relations:
+        status['relations'] = relations
     if reason is None and failed:
         local = document['method_metadata']['id_map']['claims']
         texts = {key: 'The envelope could not be mapped onto this contribution: '
@@ -251,6 +265,71 @@ def embed(document: Record, found: Record, made_by: Record, built_at: str, *,
         document['result']['limitations'] = [*document['result']['limitations'], NOT_BUILT]
     document['method_metadata'] = dict(document['method_metadata'], claim_envelopes=status)
     return document
+
+
+def comparative(claim: Any) -> bool:
+    """Whether a contribution claim carries an envelope that sends the relation `comparative`."""
+    envelope = claim.get('envelope') if isinstance(claim, dict) else None
+    assertion = envelope.get('assertion') if isinstance(envelope, dict) else None
+    return isinstance(assertion, dict) and assertion.get('relation') == 'comparative'
+
+
+def recorded_relations(document: Record, found: Record) -> dict[str, str]:
+    """The relation the model recorded for each claim of `document` whose envelope sends `comparative` and whose row in
+    the set `found` lists `relation_not_randomised`, by contribution claim ID."""
+    local = document['method_metadata'].get('id_map', {}).get('claims') or {}
+    sent = {claim['id'] for claim in document['claims'] if comparative(claim)}
+    return {local[row['claim_id']]: issue['recorded'] for row in found.get('claims') or []
+            if isinstance(row, dict) and isinstance(row.get('claim_id'), str) and local.get(row['claim_id']) in sent
+            and isinstance(row.get('issues'), list)
+            for issue in row['issues'] if isinstance(issue, dict) and issue.get('kind') == 'relation_not_randomised'
+            and issue.get('recorded') in RELATIONS}
+
+
+def relation_problems(document: Record, found: Record) -> list[str]:
+    """What is wrong with the relations a 1.4 or later edition records in `claim_envelopes.relations`: each must name a
+    claim whose envelope sends `comparative`, by a relation other than comparative, and an edition whose envelopes were
+    built from the set `found` records exactly the relations that set lists and sends, for each claim, the relation the
+    set's envelope for it asserts, and each relation_not_randomised the set lists says causal was sent as that envelope's
+    comparative, with its studies and results."""
+    held = (status(document) if isinstance(document.get('method_metadata'), dict) else None) or {}
+    relations = held.get('relations', {})
+    if not isinstance(relations, dict):
+        return ['claim_envelopes.relations is not an object']
+    if not relations and held.get('built') is not True:
+        return []
+    sending = {claim['id'] for claim in document.get('claims') or [] if comparative(claim)}
+    problems = [f'{key} names no claim that sends comparative' for key in relations if key not in sending]
+    problems += [f'{key} records {value!r}, which is not a relation other than comparative'
+                 for key, value in relations.items() if value not in RELATIONS or value == 'comparative']
+    if held.get('built') is True and relations != recorded_relations(document, found):
+        problems.append('the relations differ from those the envelope set lists')
+    if held.get('built') is True:
+        local = document['method_metadata'].get('id_map', {}).get('claims') or {}
+        sent = {claim['id']: _relation(claim) for claim in document.get('claims') or [] if isinstance(claim, dict)
+                and 'envelope' in claim}
+        for row in found.get('claims') or []:
+            if not isinstance(row, dict) or not isinstance(row.get('envelope'), dict) or not isinstance(row.get('claim_id'), str) \
+                    or local.get(row['claim_id']) not in sent:
+                continue
+            listed = _relation(row)
+            for issue in row['issues'] if isinstance(row.get('issues'), list) else []:
+                if isinstance(issue, dict) and issue.get('kind') == 'relation_not_randomised' and (
+                        issue.get('recorded') != 'causal' or issue.get('sent') != 'comparative' or issue.get('sent') != listed
+                        or not isinstance(issue.get('studies'), list) or not isinstance(issue.get('results'), list)):
+                    problems.append(f"{local[row['claim_id']]} lists relation_not_randomised as {issue.get('recorded')!r} "
+                                    f"sent as {issue.get('sent')!r} where its envelope sends {listed!r}")
+            if listed != sent[local[row['claim_id']]]:
+                problems.append(f"{local[row['claim_id']]} sends {sent[local[row['claim_id']]]!r} where the envelope set "
+                                f"lists {listed!r}")
+    return problems
+
+
+def _relation(claim: Record) -> Any:
+    """The relation a claim's or a set row's envelope asserts, or None when it has none."""
+    envelope = claim.get('envelope')
+    assertion = envelope.get('assertion') if isinstance(envelope, dict) else None
+    return assertion.get('relation') if isinstance(assertion, dict) else None
 
 
 def affected(prior: Record, research: Record) -> set[str] | None:

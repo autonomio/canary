@@ -1,6 +1,7 @@
 import json
 import re
 
+import pytest
 from jsonschema import Draft202012Validator
 
 from canary import claim_envelopes
@@ -489,7 +490,9 @@ def test_a_person_records_a_claims_asserted_scope_and_assertion_which_replace_th
     entries = [{'id': 'e1', 'decision': envelope_decision({'asserted_scope': SCOPE})},
                {'id': 'e2', 'decision': envelope_decision({'assertion': ASSERTION}, status='proposed')},
                {'id': 'e3', 'decision': envelope_decision({'assertion': ASSERTION}, claim_id='C9')}]
-    graph = {'claims': [claim(asserted_scope=model, assertion=dict(ASSERTION, relation='causal'))]}
+    graph = {'claims': [claim(asserted_scope=model, assertion=dict(ASSERTION, relation='causal'))],
+             'studies': [study(characteristics={'population': bound('Children aged 6 to 16'), 'setting': None,
+                                                'design': bound('Randomised controlled trial')})]}
     rows, _ = built(graph, decided=envelopes.decided_envelopes(entries))
     assert rows[0]['envelope']['scope']['asserted'] == {'population': 'Children with H. pylori infection',
                                                         'interventions': ['Synbiotic with triple therapy'],
@@ -1133,10 +1136,15 @@ def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(t
     body = contribution_editions.envelope_bytes({k: v for k, v in first.items() if k not in ('key', 'built', 'sent', 'decision_text')} |
                                                 {'edition': {k: first['edition'][k] for k in ('number', 'sha256')}})
     assert hashlib.sha256(body).hexdigest() == first['edition']['envelopes_sha256']
+    from canary import review_history
+    stores = list(tmp_path.rglob(review_history.NAME))
+    with sqlite3.connect(stores[0]) as held:
+        sealed = contribution_editions.stored(held, [1])[0]['body']
+    assert len(stores) == 1 and hashlib.sha256(sealed).hexdigest() == first['edition']['sha256']
     db = sqlite3.connect(':memory:')
     db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
                'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
-    db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (first['edition']['sha256'], b''))
+    db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (first['edition']['sha256'], sealed))
     contribution_editions.keep_envelopes(db, 1, None, contribution_editions.builder(), body)
     try:
         contribution_editions.keep_envelopes(db, 1, None, contribution_editions.builder(), b'{}')
@@ -1549,6 +1557,7 @@ assert.match(envelopeEstimate({measure:'odds_ratio',value:at('2',0),interval:{le
     for kind in ('estimate_not_in_result', 'estimate_not_reproduced', 'estimate_measure_not_recorded',
                  'estimate_not_above_zero', 'estimate_interval_reversed', 'estimate_level_out_of_range',
                  'estimate_interval_partly_stated', 'estimate_level_not_in_source', 'level_not_in_source',
+                 'relation_not_randomised',
                  'test_unreadable'):
         assert kind + ':`' in script
 
@@ -1926,3 +1935,349 @@ def test_a_confidence_level_is_sent_only_where_the_result_or_a_passage_it_cites_
     rows, _ = built(graph, passage_text={'W1-p1': 'CI = conﬁdence interval.', 'W1-p7': 'CI = conﬁdence interval.',
                                          'W1-p9': 'LSM difference (95% CI) at week 4.'})
     assert rows[0]['envelope']['assertion']['uncertainty']['level'] == unstated
+
+
+OTTAWA = ('In Le Saux et al.’s 2005 randomized double-blind Ottawa trial in children aged at least 6 months and younger than 6 '
+          'years with clinically diagnosed acute otitis media, amoxicillin (60 mg/kg/day for 10 days) versus placebo, with '
+          'as-needed ibuprofen and short-term codeine supplied to both groups, {verb} parent-reported ear pain on day 3 after '
+          'randomization (43/253 [17.0%] versus 53/246 [21.5%]; P=0.20).')
+
+
+def ottawa(text, relation='causal', design='Randomized double-blind placebo-controlled trial', allocation=None, arms=None):
+    characteristics = {'population': bound('Children aged 6 months to 6 years'), 'setting': None, 'design': bound(design)}
+    if allocation is not None:
+        characteristics['allocation'] = {'value': allocation, 'basis': 'Methods', 'passage_ids': ['W1-p1']}
+    recorded = {'arms': [{'role': 'intervention', 'events': bound('43'), 'total': bound('253')},
+                         {'role': 'comparator', 'events': bound('53'), 'total': bound('246')}]}
+    found = result(**recorded)
+    if arms != 'absent':
+        found['compares_randomised_arms'] = arms if arms is not None else ('yes' if allocation is not None else None)
+        if arms is None and allocation is None:
+            del found['compares_randomised_arms']
+    graph = {'claims': [claim(text=text, asserted_scope=dict(SCOPE, comparators=['Placebo']),
+                              assertion=dict(ASSERTION, relation=relation, value_type='quantitative'))],
+             'study_results': [found], 'studies': [study(characteristics=characteristics)]}
+    return graph
+
+
+def not_randomised(row):
+    return [i for i in row['issues'] if i['kind'] == 'relation_not_randomised']
+
+
+def test_a_randomised_comparison_keeps_a_causal_relation_whatever_its_result():
+    for verb in ('did not show a statistically significant reduction in', 'reduced', 'did not reduce',
+                 'was associated with an increased risk of'):
+        rows, _ = built(ottawa(OTTAWA.format(verb=verb)))
+        assert rows[0]['envelope']['assertion']['relation'] == 'causal', verb
+        assert not not_randomised(rows[0])
+        assert rows[0]['design'] == {'studies': [{'study_id': 'S1', 'allocation': 'randomised', 'from': 'design'}],
+                                     'results': [{'study_result_id': 'R1', 'compares_randomised_arms': 'not_recorded'}]}
+    rows, _ = built(ottawa(OTTAWA.format(verb='reduced'), design='Cohort', allocation='randomised', arms='yes'))
+    assert rows[0]['envelope']['assertion']['relation'] == 'causal'
+    assert rows[0]['design']['studies'] == [{'study_id': 'S1', 'allocation': 'randomised', 'from': 'allocation'}]
+
+
+def test_a_comparison_that_is_not_randomised_is_sent_as_comparative_with_what_is_not_randomised():
+    text = OTTAWA.format(verb='reduced')
+    cases = [(dict(design='Prospective nonrandomized comparative cohort'), [{'study_id': 'S1', 'allocation': 'non_randomised', 'from': 'design'}], []),
+             (dict(design='Systematic review and meta-analysis'), [{'study_id': 'S1', 'allocation': 'unclear', 'from': 'design'}], []),
+             (dict(design='Prospective comparison with conflicting randomized-allocation methods; design unresolved'),
+              [{'study_id': 'S1', 'allocation': 'unclear', 'from': 'design'}], []),
+             (dict(allocation='non_randomised'), [{'study_id': 'S1', 'allocation': 'non_randomised', 'from': 'allocation'}], []),
+             (dict(allocation='unclear'), [{'study_id': 'S1', 'allocation': 'unclear', 'from': 'allocation'}], []),
+             (dict(allocation='randomised', arms='no'), [], [{'study_result_id': 'R1', 'compares_randomised_arms': 'no'}]),
+             (dict(allocation='randomised', arms='unclear'), [], [{'study_result_id': 'R1', 'compares_randomised_arms': 'unclear'}]),
+             (dict(allocation='randomised', arms=None), [], [{'study_result_id': 'R1', 'compares_randomised_arms': 'yes'}])]
+    for options, studies, results in cases[:-1]:
+        rows, _ = built(ottawa(text, **options))
+        assert rows[0]['envelope']['assertion']['relation'] == 'comparative', options
+        assert not_randomised(rows[0]) == [{'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative',
+                                            'studies': studies, 'results': results}], options
+    rows, _ = built(ottawa(text, allocation='randomised_trials_only', arms='yes'))
+    assert rows[0]['envelope']['assertion']['relation'] == 'causal'
+    graph = ottawa(text, allocation='randomised', arms='yes')
+    graph['studies'][0]['characteristics']['allocation'] = 'randomised'
+    rows, _ = built(graph)
+    assert not_randomised(rows[0])[0]['studies'] == [{'study_id': 'S1', 'allocation': 'unclear', 'from': 'allocation'}]
+    graph = ottawa(text)
+    graph['study_results'][0]['study_id'] = 'S9'
+    rows, _ = built(graph)
+    assert not_randomised(rows[0])[0]['studies'] == [{'study_id': 'S9', 'allocation': 'unclear', 'from': 'no_study_record'}]
+
+
+def test_an_observational_comparison_labelled_causal_is_sent_as_comparative():
+    observation = ('In a 2019 cohort of 1,200 children, immediate amoxicillin was associated with less ear pain at 3 days than '
+                   'watchful waiting (risk ratio 0.53, 95% CI 0.35–0.79).')
+    rows, _ = built(ottawa(observation, design='Retrospective cohort', allocation='non_randomised', arms='no'))
+    assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+    assert not_randomised(rows[0])[0]['studies'] == [{'study_id': 'S1', 'allocation': 'non_randomised', 'from': 'allocation'}]
+    for relation in ('associative', 'comparative', 'descriptive'):
+        rows, _ = built(ottawa(observation, relation=relation, design='Retrospective cohort'))
+        assert rows[0]['envelope']['assertion']['relation'] == relation
+        assert not not_randomised(rows[0])
+
+
+def test_a_relation_a_person_records_or_one_without_a_comparison_is_sent_as_recorded():
+    text = OTTAWA.format(verb='reduced')
+    assertion = dict(ASSERTION, relation='causal', value_type='quantitative')
+    decided = {'C1': {'entry_id': 'E1', 'entry_ids': ['E1'], 'decided_by': {'kind': 'person'}, 'assertion': assertion}}
+    rows, _ = built(ottawa(text, design='Retrospective cohort'), decided=decided)
+    assert rows[0]['envelope']['assertion']['relation'] == 'causal'
+    alone = {'claims': [claim(text=text, study_result_ids=[], asserted_scope=dict(SCOPE, comparators=[]),
+                              assertion=dict(ASSERTION, relation='causal', value_type='directional', direction='decrease'))]}
+    rows, _ = built(alone)
+    assert rows[0]['envelope']['assertion']['relation'] == 'causal'
+    assert not not_randomised(rows[0]) and 'design' not in rows[0]
+    compared = {'claims': [claim(text=text, study_result_ids=[], asserted_scope=dict(SCOPE, comparators=['Placebo']),
+                                 assertion=dict(ASSERTION, relation='causal', value_type='directional', direction='decrease'))]}
+    rows, _ = built(compared)
+    assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+    assert not_randomised(rows[0])[0]['studies'] == [] and 'design' not in rows[0]
+
+
+def test_a_persons_causal_relation_withdrawn_returns_the_claim_to_comparative():
+    text = OTTAWA.format(verb='reduced')
+    causal = dict(ASSERTION, relation='causal', value_type='quantitative')
+    decided = [{'id': 'e1', 'decision': envelope_decision({'assertion': causal})}]
+    withdrawn = [*decided, {'id': 'e2', 'replaces': 'e1', 'decision': envelope_decision({'assertion': causal}, status='rejected')}]
+    restated = [*withdrawn, {'id': 'e3', 'replaces': 'e2', 'decision': envelope_decision({'assertion': causal})}]
+    for entries, relation in ((decided, 'causal'), (withdrawn, 'comparative'), (restated, 'causal')):
+        rows, _ = built(ottawa(text, design='Retrospective cohort'), decided=envelopes.decided_envelopes(entries))
+        assert rows[0]['envelope']['assertion']['relation'] == relation, entries[-1]['id']
+        assert bool(not_randomised(rows[0])) is (relation == 'comparative')
+
+
+def test_the_dashboard_names_each_claim_an_edition_sends_as_comparative_with_the_relation_the_model_recorded(tmp_path):
+    import re
+    import subprocess
+
+    from canary import dashboard
+    script = dashboard.UI_PATH.read_text()
+    functions = []
+    for name in ('relationsSent', 'envelopesSentHtml'):
+        match = re.search(r'(?:^|\n)\s*function ' + name + r'\([^\n]*', script)
+        end = re.search(r'\n\s*function ', script[match.end():])
+        functions.append(script[match.start():match.end() + end.start()])
+    probe = tmp_path / 'relations.js'
+    probe.write_text('\n'.join(functions) + """
+const assert=require('node:assert/strict');
+const esc=String;
+const sent={edition:2,protocol:'1.6',built_at:'rebuild',built:true,builder:{},claims:8,with_envelope:8};
+assert.match(envelopesSentHtml({...sent,relations:{c5:'causal'}}, 2, ''), /One claim is sent as comparative because the comparison is not of randomised arms in randomised studies, where the model recorded another relation: <code>c5<\\/code> \\(causal\\)/);
+assert.match(envelopesSentHtml({...sent,relations:{c2:'causal',c5:'causal'}}, 2, ''), /2 claims are sent as comparative/);
+assert.doesNotMatch(envelopesSentHtml(sent, 2, ''), /sent as comparative/);
+assert.match(envelopesSentHtml({...sent,built:false,not_sent:[{claim_id:'c1'}],reason:'Broke',relations:{c5:'causal'}}, 2, ''), /One claim is sent as comparative/);
+""")
+    result = subprocess.run(['node', str(probe)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_dashboard_shows_each_claims_randomisation_and_why_a_causal_relation_is_sent_as_comparative(tmp_path):
+    import re
+    import subprocess
+
+    from canary import dashboard
+    script = dashboard.UI_PATH.read_text()
+    parts = [re.search(r'\n\s*const ALLOCATION_LABELS=[^\n]*', script).group(), re.search(r'\n\s*const ARMS_LABELS=[^\n]*', script).group()]
+    for name in ('allocationText', 'armsText', 'randomisationGaps', 'randomisationHtml', 'allocationCell'):
+        match = re.search(r'(?:^|\n)\s*function ' + name + r'\([^\n]*', script)
+        end = re.search(r'\n\s*function ', script[match.end():])
+        parts.append(script[match.start():match.end() + end.start()])
+    label = re.search(r'relation_not_randomised:`[^`]*`', script).group()
+    probe = tmp_path / 'randomisation.js'
+    probe.write_text('\n'.join(parts) + """
+const assert=require('node:assert/strict');
+const esc=String, fixButton=()=>'<fix>', correctedHtml=m=>m ? `<corrected ${m.entry_id}>` : '', sources=ids=>(ids || []).join(',');
+const issue=i=>({""" + label + """});
+const row={design:{studies:[{study_id:'S1',allocation:'randomised',from:'allocation'},{study_id:'S2',allocation:'unclear',from:'design'}],
+  results:[{study_result_id:'R1',compares_randomised_arms:'no'},{study_result_id:'R2',compares_randomised_arms:'not_recorded'}]}};
+const shown=randomisationHtml(row);
+assert.match(shown, /<code>S1<\\/code> randomised/);
+assert.match(shown, /<code>S2<\\/code> allocation unclear \\(read from its design text\\)/);
+assert.match(shown, /<code>R1<\\/code> does not compare randomised arms/);
+assert.match(shown, /<code>R2<\\/code> recorded before arms were asked/);
+assert.equal(randomisationHtml({}), '');
+const i={recorded:'causal',sent:'comparative',studies:[{study_id:'S2',allocation:'non_randomised',from:'allocation'}],results:[]};
+assert.match(issue(i).relation_not_randomised, /not of randomised arms in randomised studies: <code>S2<\\/code> not randomised, so it is sent as comparative/);
+assert.match(allocationCell({id:'S1',characteristics:{allocation:{value:'randomised_trials_only',basis:'All pooled trials randomised.',paragraph_ids:['p1']}}},sources), /review of randomised trials only.*All pooled trials randomised.*p1.*<fix>/);
+assert.match(allocationCell({id:'S1',characteristics:{}},sources), /Not recorded; Canary reads the design text instead/);
+assert.match(allocationCell({id:'S1',characteristics:{allocation:{value:'non_randomised',paragraph_ids:[],corrected:{entry_id:'e1'}}}},sources), /<corrected e1>/);
+""")
+    result = subprocess.run(['node', str(probe)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize('text, found', [
+    ('Retrospective cohort without randomisation', 'non_randomised'),
+    ('Randomisation was not performed; clinics chose the arm', 'non_randomised'),
+    ('Patients were not randomly assigned', 'non_randomised'),
+    ('No randomization; consecutive allocation', 'non_randomised'),
+    ('Prospective nonrandomized comparative cohort', 'non_randomised'),
+    ('Quasi-randomised by date of birth', 'unclear'),
+    ('Observational follow-up of a randomised trial', 'unclear'),
+    ('Meta-analysis of randomized trials and observational studies', 'unclear'),
+    ('Systematic review and meta-analysis', 'unclear'),
+    ('Systematic review of RCTs', 'randomised_trials_only'),
+    ('Meta-analysis pooling randomised controlled trials', 'randomised_trials_only'),
+    ('Randomised crossover trial', 'randomised'),
+    ('Subgroup analysis of an RCT; subgroups are not a new randomisation', 'randomised'),
+    ('Double-blind trial', 'unclear'),
+    ('Randomly selected patients from a retrospective chart study', 'unclear'),
+    ('Non\u2011randomised controlled trial', 'non_randomised'),
+    ('Quasi\u2010randomised\u00a0trial', 'unclear'),
+    ('Randomised trial; randomisation was not stratified', 'randomised'),
+    ('Randomised trial with blinded outcome review', 'randomised'),
+    ('Double-blind randomised three-arm trial, as described in the acquired secondary review', 'randomised'),
+    ('Open-label two-arm trial using computer-generated random allocation', 'randomised'),
+    ('Participants were randomly assigned to either arm', 'randomised'),
+    ('Planned secondary analysis of two randomized trials; ondansetron exposure was not randomized', 'non_randomised'),
+    ('Canadian randomised probiotic trial; ondansetron exposure observational in secondary analysis', 'unclear'),
+    ('Allocation described both observationally and randomly', 'unclear'),
+    ('Plante et al. pooled randomized systemic steroid tonsillectomy trials', 'randomised_trials_only'),
+    ('Niimi et al. reviewed randomized placebo-controlled dexamethasone trials', 'randomised_trials_only'),
+    ('Secondary systematic synthesis of randomized intervention studies', 'randomised_trials_only'),
+    ('Systematic review of randomised trials and cohort studies', 'unclear'),
+    ('Systematic review of randomized and quasi-randomized trials', 'unclear'),
+    ('Randomised controlled trial nested in a cohort', 'randomised'),
+    ('Screened controlled pretest/posttest comparison; random allocation not established in inspected methods.', 'unclear'),
+    ('comparative study; randomization details unclear', 'unclear'),
+    ('Three-condition comparison; randomization and blinding are not described in the acquired abstract.', 'unclear'),
+    ('Study described as randomized by its authors; this is a predictable allocation schedule; a random sequence is not established.',
+     'unclear'),
+    ('Reported randomized trial; title claims double blinding, but allocation and masking procedures are not established.', 'unclear'),
+    ('Double-blind randomised placebo-controlled trial; randomisation procedure not described', 'randomised'),
+    ('Single-center randomized parallel trial; computer-generated blocks of two. Allocation concealment is not described clearly.',
+     'randomised'),
+    ('Randomized substudy; an inert placebo infusion is not established by the acquired substudy methods', 'randomised'),
+    ('Randomized two-group comparison; blinding not established.', 'randomised'),
+    ('Systematic review and meta-analysis of randomized and retrospective comparisons', 'unclear'),
+    ('Systematic review of randomised or non-randomised trials', 'unclear'),
+    ('Meta-analysis of randomised trials and comparative cohort studies', 'unclear'),
+    ('Meta-analysis of randomised trials and other study designs', 'unclear'),
+    ('Systematic review and meta-analysis of randomized oral comparisons', 'randomised_trials_only'),
+    ('Individual-patient-data meta-analysis of eight randomised placebo-controlled trials; mixed-effects regression',
+     'randomised_trials_only'),
+    ('Systematic review of randomised, placebo-controlled trials', 'randomised_trials_only'),
+    ('Randomization: not reported', 'unclear'),
+    ('Comparative trial; randomisation not reported', 'unclear'),
+    ('Randomized controlled trial, blinding not reported', 'randomised'),
+    ('Randomized controlled trial; blinding not reported', 'randomised'),
+    ('Randomised trial. Randomisation details: unclear', 'unclear'),
+    ('Randomised. Unknown outcome assessor', 'randomised'),
+    ('Unclear whether participants were randomised', 'unclear'),
+    ('Participants not clearly randomised', 'unclear'),
+    ('Trial not described as randomised', 'unclear'),
+    ('Two-arm trial with random allocation; allocation sequence not reported', 'randomised'),
+    ('Systematic review and meta-analysis of nonrandomized comparative studies', 'unclear'),
+    ('Cluster-randomised trial; participants were not individually randomised', 'randomised'),
+    ('Institution-assigned comparison; no individual randomisation', 'unclear'),
+    ('Randomised trial; no stratified randomisation', 'randomised'),
+    ('Cohort study without formal randomisation', 'non_randomised'),
+    ('Pilot study for a randomised trial', 'unclear'),
+    ('Feasibility work ahead of a planned RCT', 'unclear'),
+    ('Protocol for a triple-blind randomised trial', 'randomised'),
+    ('Secondary analysis within the training arm of a prior randomised experiment', 'unclear'),
+    ('Randomised trial; inconsistent outcome reporting', 'randomised'),
+    ('Randomised trial; conflicting results across sites', 'randomised'),
+    ('Comparative trial; randomisation described inconsistently', 'unclear'),
+    ('Randomised pre/post controlled course evaluation', 'randomised'),
+    ('Nonrandom two-group pretest/posttest comparison', 'non_randomised'),
+    ('Allocation: not random', 'non_randomised'),
+    ('Randomisation: no', 'non_randomised'),
+    ('Randomisation: yes', 'randomised'),
+    ('Participants were allocated at random', 'randomised'),
+    ('Allocation was random', 'randomised'),
+    ('Random-effects meta-analysis', 'unclear'),
+    ('Randomized-order crossover, two experimental conditions', 'randomised'),
+    ('Trial described as randomised but allocation was by date of birth', 'unclear'),
+    ('Controlled clinical trial with alternate allocation', 'unclear'),
+    ('Secondary analysis of RCT data comparing adherent and non-adherent participants', 'unclear'),
+    ('Randomised trial; outcomes compared by treatment received', 'unclear'),
+    ('Secondary network analysis of randomised training completers', 'unclear'),
+    ('Randomised trial of an adherence intervention', 'randomised'),
+    ('Randomised trial in non-responders to first-line therapy', 'randomised'),
+    ('Randomised trial; allocation concealment unclear', 'randomised'),
+    ('Randomised trial; risk of bias unclear', 'randomised'),
+    ('Cochrane review of randomised trials', 'randomised_trials_only'),
+    ('Systematic review of randomised controlled clinical trials', 'randomised_trials_only'),
+    ('Systematic review of randomised controlled trials and controlled clinical trials', 'unclear'),
+    ('Systematic review of randomised trials and comparative studies', 'unclear'),
+    ('Meta-analysis of six randomized trials: four double-blind placebo trials and two single-blind no-treatment trials',
+     'randomised_trials_only'),
+])
+def test_a_study_recorded_before_allocation_is_read_from_its_design_text(text, found):
+    from canary.claim_envelopes import Values, allocation
+    assert allocation({'characteristics': {'design': {'value': text}}}, Values(True)) == {'allocation': found, 'from': 'design'}
+
+
+SEPARATORS = (': ', ', ', '; ', '. ', ' - ', ' (')
+
+
+@pytest.mark.parametrize('template, found', [
+    ('Comparative trial{sep}randomization{sep}not reported', 'unclear'),
+    ('Comparative trial{sep}random allocation{sep}not established', 'unclear'),
+    ('Comparative trial{sep}randomisation details{sep}unclear', 'unclear'),
+    ('Randomized controlled trial{sep}blinding not reported', 'randomised'),
+    ('Randomized controlled trial{sep}blinding not established', 'randomised'),
+    ('Randomized controlled trial{sep}randomisation was not stratified', 'randomised'),
+    ('Randomised trial{sep}allocation concealment not described', 'randomised'),
+])
+def test_punctuation_never_changes_how_a_design_text_is_read(template, found):
+    from canary.claim_envelopes import Values, allocation
+    read = {sep: allocation({'characteristics': {'design': {'value': template.format(sep=sep)}}}, Values(True))['allocation']
+            for sep in SEPARATORS}
+    assert set(read.values()) == {found}, read
+
+
+def test_every_study_and_result_a_claim_rests_on_must_be_randomised_for_causal():
+    text = OTTAWA.format(verb='reduced')
+    graph = ottawa(text)
+    graph['study_results'].append(dict(result('R2', 'S2'), compares_randomised_arms='no'))
+    graph['studies'].append(study('S2', characteristics={'design': bound('Retrospective cohort')}))
+    graph['claims'][0]['study_result_ids'] = ['R2']
+    graph['syntheses'] = [{'id': 'Y1', 'claim_ids': ['C1'], 'study_result_ids': ['R1'], 'study_ids': ['S1'],
+                           'method': {'kind': 'narrative', 'description': 'One trial.'}}]
+    rows, _ = built(graph)
+    assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+    assert [s['study_id'] for s in rows[0]['design']['studies']] == ['S1', 'S2']
+    assert not_randomised(rows[0])[0]['studies'] == [{'study_id': 'S2', 'allocation': 'unclear', 'from': 'design'}]
+    two = ottawa(text)
+    two['study_results'].append(result('R2', 'S2'))
+    two['studies'].append(study('S2', characteristics={'design': bound('Cohort without randomisation')}))
+    two['syntheses'] = [{'id': y, 'claim_ids': ['C1'], 'study_result_ids': [r], 'study_ids': [s],
+                         'method': {'kind': 'narrative', 'description': 'One.'}} for y, r, s in (('Y1', 'R1', 'S1'), ('Y2', 'R2', 'S2'))]
+    two['claims'][0]['study_result_ids'] = []
+    rows, _ = built(two)
+    assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+    assert [s['study_id'] for s in not_randomised(rows[0])[0]['studies']] == ['S2']
+    unknown = ottawa(text)
+    unknown['claims'][0]['study_result_ids'] = ['R1', 'R9']
+    rows, _ = built(unknown)
+    assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+    assert not_randomised(rows[0])[0]['results'] == [{'study_result_id': 'R9', 'compares_randomised_arms': 'unclear'}]
+    none = ottawa(text, allocation='randomised', arms=None)
+    none['study_results'][0]['compares_randomised_arms'] = None
+    rows, _ = built(none)
+    assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+
+
+def test_a_malformed_allocation_is_read_as_unclear_and_never_falls_back_to_the_design_text():
+    from canary import study_table
+    from canary.claim_envelopes import Values, allocation
+    for malformed in ('randomised', 3, None, {'value': 'random'}, {'value': 'randomised', 'passage_ids': 3},
+                      {'value': 'randomised', 'basis': 4, 'passage_ids': []}, {'value': 'randomised', 'passage_ids': ['p1', 7]},
+                      {'value': 'randomised'}, {'value': 'randomised', 'basis': None, 'passage_ids': ['p1']},
+                      {'value': 'randomised', 'passage_ids': ['p1']}):
+        recorded = {'id': 'S1', 'characteristics': {'design': {'text': 'Randomised trial', 'passage_ids': []}, 'allocation': malformed}}
+        assert allocation(recorded, Values(True)) == {'allocation': 'unclear', 'from': 'allocation'}, malformed
+        [exported] = study_table.export([recorded])
+        assert allocation(exported, Values(True)) == {'allocation': 'unclear', 'from': 'allocation'}, malformed
+    whole = {'id': 'S1', 'characteristics': {'allocation': {'value': 'randomised', 'basis': 'b', 'passage_ids': ['p1']}}}
+    assert allocation(whole, Values(True))['allocation'] == 'randomised'
+    assert allocation(study_table.export([whole])[0], Values(True))['allocation'] == 'randomised'
+    rows, _ = built(ottawa(OTTAWA.format(verb='reduced'), allocation='randomised', arms='yes'))
+    assert rows[0]['envelope']['assertion']['relation'] == 'causal'
+    malformed = ottawa(OTTAWA.format(verb='reduced'), allocation='randomised', arms='yes')
+    malformed['studies'][0]['characteristics']['allocation']['passage_ids'] = 3
+    rows, _ = built(malformed)
+    assert rows[0]['envelope']['assertion']['relation'] == 'comparative'

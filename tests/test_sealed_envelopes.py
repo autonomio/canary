@@ -886,3 +886,189 @@ def test_the_receiver_proof_refuses_an_earlier_receiver_for_a_1_6_export_before_
     with pytest.raises(AssertionError, match=sealed_envelopes.RESOLVENT_REVISION):
         verifier.verify('http://api', 'run', receiver, tmp_path / 'decisions.json', output)
     assert not output.exists() and not list(receiver.iterdir())
+
+
+def test_an_edition_keeps_the_relation_the_model_recorded_where_the_envelope_sends_comparative(tmp_path):
+    contribution, found = mapping_inputs(tmp_path)
+    found['claims'][0]['issues'] = [*found['claims'][0].get('issues', []),
+                                    {'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative', 'studies': [], 'results': []}]
+    found['claims'][0]['envelope']['assertion']['relation'] = 'comparative'
+    found['claims'].append({'claim_id': 'C9', 'envelope': None, 'reason': 'x',
+                            'issues': [{'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative', 'studies': [], 'results': []}]})
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    local = contribution['method_metadata']['id_map']['claims'][found['claims'][0]['claim_id']]
+    assert sent['method_metadata']['claim_envelopes']['relations'] == {local: 'causal'}
+    (tmp_path / 'plain').mkdir()
+    contribution, found = mapping_inputs(tmp_path / 'plain')
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    assert 'relations' not in sent['method_metadata']['claim_envelopes']
+
+
+@pytest.mark.resolvent_refuses
+def test_a_kept_envelope_keeps_its_recorded_relation_and_a_malformed_row_is_left_out(tmp_path):
+    previous = {'schema_version': '1.4', 'result': {'limitations': []},
+                'method_metadata': {'claim_envelopes': {'relations': {'c1': 'causal', 'c2': 'causal'}}},
+                'claims': [{'id': c, 'uncertainty': 'medium',
+                            'envelope': {'design': {'study_ids': ['K1']}, 'assertion': {'relation': relation}}}
+                           for c, relation in (('c1', 'comparative'), ('c2', 'comparative'), ('c3', 'causal'))],
+                'studies': [{'id': 'K1'}]}
+    previous['method_metadata']['claim_envelopes']['relations']['c3'] = 'causal'
+    failure = {'protocol': '1.4', 'failure': {'error': 'RuntimeError: builder broke'}}
+    sent = sealed_envelopes.embed(previous, failure, contribution_editions.builder(), 'correction', kept=previous,
+                                  touched={'c2'})
+    assert sent['method_metadata']['claim_envelopes']['relations'] == {'c1': 'causal'}
+    assert sealed_envelopes.relation_problems(sent, failure) == []
+    contribution, found = mapping_inputs(tmp_path)
+    issue = {'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative', 'studies': [], 'results': []}
+    found['claims'] += [{'claim_id': ['C1'], 'envelope': None, 'issues': [issue]},
+                        {'claim_id': 'C1', 'envelope': None, 'issues': 'not a list'},
+                        {'claim_id': 'C1', 'envelope': None, 'issues': [dict(issue, recorded='correlational')]}]
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    assert sent['method_metadata']['claim_envelopes']['built'] is True
+    assert 'relations' not in sent['method_metadata']['claim_envelopes']
+
+
+def related(tmp_path):
+    contribution, found = mapping_inputs(tmp_path)
+    found['claims'][0]['issues'] = [*found['claims'][0].get('issues', []),
+                                    {'kind': 'relation_not_randomised', 'recorded': 'causal', 'sent': 'comparative', 'studies': [], 'results': []}]
+    found['claims'][0]['envelope']['assertion']['relation'] = 'comparative'
+    sent = sealed_envelopes.embed(contribution, found, contribution_editions.builder(), 'rebuild')
+    local = contribution['method_metadata']['id_map']['claims'][found['claims'][0]['claim_id']]
+    return sent, found, local
+
+
+def test_every_alteration_of_the_relations_an_edition_records_is_refused(tmp_path):
+    sent, found, local = related(tmp_path)
+    assert sent['method_metadata']['claim_envelopes']['relations'] == {local: 'causal'}
+    assert sealed_envelopes.relation_problems(sent, found) == []
+    other = next(c['id'] for c in sent['claims'] if c['id'] != local) if len(sent['claims']) > 1 else 'c99'
+
+    def relations(value):
+        return lambda edition, _: edition['method_metadata']['claim_envelopes'].__setitem__('relations', value)
+
+    def envelope(relation):
+        def change(edition, _):
+            claim = next(c for c in edition['claims'] if c['id'] == local)
+            claim['envelope']['assertion']['relation'] = relation
+        return change
+
+    def set_relation(relation):
+        def change(_, found):
+            found['claims'][0]['envelope']['assertion']['relation'] = relation
+        return change
+
+    def issue_field(name, value):
+        def change(_, found):
+            next(i for i in found['claims'][0]['issues'] if i['kind'] == 'relation_not_randomised')[name] = value
+        return change
+
+    def unlisted(_, found):
+        found['claims'][0]['issues'] = [i for i in found['claims'][0]['issues'] if i['kind'] != 'relation_not_randomised']
+    mutations = {'an unknown relation': relations({local: 'correlational'}), 'a number': relations({local: 1}),
+                 'comparative': relations({local: 'comparative'}), 'a list': relations([local]),
+                 'a claim the edition lacks': relations({local: 'causal', other: 'causal'}),
+                 'no relations': relations({}), 'an envelope sending causal': envelope('causal'),
+                 'a set that lists none': unlisted, 'a set sending causal': set_relation('causal'),
+                 'a set sending associative': set_relation('associative'), 'a set sending none': set_relation(None),
+                 'an issue sent as causal': issue_field('sent', 'causal'), 'an issue recorded as associative': issue_field('recorded', 'associative'),
+                 'an issue without studies': issue_field('studies', None), 'an issue with results as text': issue_field('results', 'R1')}
+    for name, mutate in mutations.items():
+        edition, listed = json.loads(json.dumps(sent)), json.loads(json.dumps(found))
+        mutate(edition, listed)
+        assert sealed_envelopes.relation_problems(edition, listed), name
+
+
+def test_a_set_whose_edition_records_other_relations_is_refused_when_stored_or_imported(tmp_path, monkeypatch):
+    import hashlib
+    import sqlite3
+
+    from canary import review_history
+    sent, found, local = related(tmp_path)
+
+    def database(relations):
+        edition = json.loads(json.dumps(sent))
+        edition['method_metadata']['claim_envelopes']['relations'] = relations
+        body = json.dumps(edition).encode() if relations is not None else b'not json'
+        sha = hashlib.sha256(body).hexdigest()
+        db = sqlite3.connect(':memory:')
+        db.execute(f'CREATE TABLE {contribution_editions.TABLE}(number INTEGER PRIMARY KEY, last_entry TEXT, '
+                   'sha256 TEXT NOT NULL, body BLOB NOT NULL)')
+        db.execute(f'INSERT INTO {contribution_editions.TABLE} VALUES (1, NULL, ?, ?)', (sha, body))
+        return db, contribution_editions.envelope_bytes(dict(found, edition={'number': 1, 'sha256': sha}, last_entry=None))
+    db, body = database({local: 'causal'})
+    contribution_editions.keep_envelopes(db, 1, None, {'builder_sha256': 'b' * 64}, body)
+    assert contribution_editions.envelope_set(db, 1)['body'] == body
+    for relations, problem in (({}, 'records relations its envelopes do not send'), (None, 'cannot be read')):
+        db, body = database(relations)
+        with pytest.raises(contribution_editions.EditionRefused, match=problem):
+            contribution_editions.keep_envelopes(db, 1, None, {'builder_sha256': 'b' * 64}, body)
+        assert contribution_editions.envelope_set(db, 1) is None
+    incoming, body = database({})
+    contribution_editions._create_envelope_tables(incoming)
+    incoming.execute(f'INSERT INTO {contribution_editions.ENVELOPES} VALUES (1, NULL, ?, ?, ?)',
+                     (json.dumps({'builder_sha256': 'b' * 64}), hashlib.sha256(body).hexdigest(), body))
+    with pytest.raises(contribution_editions.EditionRefused, match='records relations its envelopes do not send'):
+        contribution_editions.check_sets(incoming)
+    stored, _ = database({})
+    contribution_editions._create_envelope_tables(stored)
+    with pytest.raises(review_history.ReviewStorageError, match='records relations its envelopes do not send'):
+        review_history._merge_envelopes(stored, incoming, [1])
+    assert stored.execute(f'SELECT COUNT(*) FROM {contribution_editions.ENVELOPES}').fetchone() == (0,)
+    good, body = database({local: 'causal'})
+    contribution_editions.keep_envelopes(good, 1, None, {'builder_sha256': 'b' * 64}, body)
+    contribution_editions.check_sets(good)
+    calls = []
+    real = contribution_editions.check_relations
+    monkeypatch.setattr(contribution_editions, 'check_relations', lambda *args: calls.append(args) or real(*args))
+    review_history._merge_envelopes(good, good, [1])
+    target, _ = database({local: 'causal'})
+    review_history._merge_envelopes(target, good, [1])
+    assert len(calls) == 1 and contribution_editions.envelope_set(target, 1)['body'] == body
+
+
+def test_three_editions_record_built_kept_and_rebuilt_relations_each_as_its_set_lists(tmp_path):
+    first, found, local = related(tmp_path)
+    failure = {'protocol': '1.4', 'failure': {'error': 'RuntimeError: builder broke'}}
+    second = sealed_envelopes.embed(first, failure, contribution_editions.builder(), 'correction', kept=first,
+                                    touched=set())
+    plain = json.loads(json.dumps(found))
+    plain['claims'][0]['issues'] = [i for i in plain['claims'][0]['issues'] if i['kind'] != 'relation_not_randomised']
+    third = sealed_envelopes.embed(second, plain, contribution_editions.builder(), 'rebuild')
+    recorded = [(e['method_metadata']['claim_envelopes'].get('relations'), sealed_envelopes.relation_problems(e, f))
+                for e, f in ((first, found), (second, failure), (third, plain))]
+    assert recorded == [({local: 'causal'}, []), ({local: 'causal'}, []), (None, [])]
+    assert sealed_envelopes.relation_problems(third, found) == ['the relations differ from those the envelope set lists']
+
+
+def test_a_sealed_set_the_relations_check_refuses_leaves_edition_1_stored_without_it(tmp_path, monkeypatch):
+    import sqlite3
+    workspace = sealed_run(tmp_path / 'run')
+    db = sqlite3.connect(':memory:')
+
+    def refused(*args):
+        raise contribution_editions.EditionRefused('Edition 1 records relations its envelopes do not send')
+    monkeypatch.setattr(contribution_editions, 'check_relations', refused)
+    [edition] = contribution_editions.first(workspace, db)
+    assert edition['number'] == 1 and edition['envelopes_sha256'] is None
+    assert contribution_editions.envelope_set(db, 1) is None
+    monkeypatch.undo()
+    other = sqlite3.connect(':memory:')
+    [kept] = contribution_editions.first(workspace, other)
+    assert kept['sha256'] == edition['sha256'] and kept['envelopes_sha256'] is not None
+
+
+@pytest.mark.resolvent_refuses
+def test_a_failed_build_keeps_envelopes_whatever_shape_the_previous_relations_take():
+    for metadata in ({'relations': 42, 'graded': 42}, {'relations': ['c1'], 'graded': 'x'}, [], 42,
+                     {'relations': {'c1': 7, 'c2': 'comparative', 'c3': 'causal'}}):
+        previous = {'schema_version': '1.4', 'result': {'limitations': []}, 'method_metadata': {'claim_envelopes': metadata},
+                    'claims': [{'id': c, 'uncertainty': 'medium',
+                                'envelope': {'design': {'study_ids': ['K1']}, 'assertion': {'relation': 'comparative'}}}
+                               for c in ('c1', 'c2', 'c3')], 'studies': [{'id': 'K1'}]}
+        failure = {'protocol': '1.4', 'failure': {'error': 'RuntimeError: builder broke'}}
+        sent = sealed_envelopes.embed(previous, failure, contribution_editions.builder(), 'correction', kept=previous)
+        held = sent['method_metadata']['claim_envelopes']
+        assert all('envelope' in c for c in sent['claims']), metadata
+        assert held.get('relations', {}) == ({'c3': 'causal'} if isinstance(metadata, dict) and isinstance(metadata.get('relations'), dict) else {})
+        assert sealed_envelopes.relation_problems(sent, failure) == []

@@ -176,10 +176,10 @@ def _create_envelope_tables(db: sqlite3.Connection) -> None:
 
 
 def check_sets(db: sqlite3.Connection) -> None:
-    """Refuse a history any of whose stored envelope sets `envelope_set` would refuse."""
+    """Refuse a history any of whose stored envelope sets `envelope_set` or `check_relations` would refuse."""
     if _has(db, ENVELOPES):
         for (number,) in db.execute(f'SELECT number FROM {ENVELOPES} ORDER BY number').fetchall():
-            envelope_set(db, number)
+            check_relations(db, number, envelope_set(db, number)['body'])
 
 
 def envelope_set(db: sqlite3.Connection, number: int) -> Record | None:
@@ -242,11 +242,33 @@ def envelope_bytes(found: Record) -> bytes:
     return json.dumps(found, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
 
 
+def check_relations(db: sqlite3.Connection, number: int, body: bytes) -> None:
+    """Refuse the envelope set `body` for edition `number` unless the edition records in `claim_envelopes.relations`
+    exactly the relations the set lists (`sealed_envelopes.relation_problems`). A set that is not JSON is left to
+    `envelope_set`, which refuses it when read."""
+    from . import sealed_envelopes
+    try:
+        value = json.loads(body)
+    except ValueError:
+        return
+    row = db.execute(f'SELECT body FROM {TABLE} WHERE number=?', (number,)).fetchone() if _table(db) else None
+    try:
+        document = _expanded(row[0]) if row is not None else None
+        problems = (sealed_envelopes.relation_problems(document, value) if isinstance(document, dict)
+                    and isinstance(value, dict) else [])
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise EditionRefused(f'Edition {number}, which the envelope set is stored with, cannot be read') from error
+    if problems:
+        raise EditionRefused(f'Edition {number} records relations its envelopes do not send: ' + '; '.join(problems))
+
+
 def keep_envelopes(db: sqlite3.Connection, number: int, last_entry: str | None, made_by: Record, body: bytes) -> str:
-    """Store edition `number`'s envelope set once; an edition that already has one refuses another."""
+    """Store edition `number`'s envelope set once, after `check_relations`; an edition that already has one refuses
+    another."""
     _create_envelope_tables(db)
     if db.execute(f'SELECT 1 FROM {ENVELOPES} WHERE number=?', (number,)).fetchone() is not None:
         raise EditionRefused('This contribution edition already has its envelope set')
+    check_relations(db, number, body)
     db.execute(f'INSERT INTO {ENVELOPES} VALUES (?, ?, ?, ?, ?)',
                (number, last_entry, json.dumps(made_by, sort_keys=True), _sha(body), body))
     checked(db, number, last_entry, made_by)
@@ -482,7 +504,8 @@ def record(workspace: Path, db: sqlite3.Connection, entries: list[Record], head:
 
 
 def first(workspace: Path, db: sqlite3.Connection) -> list[Record]:
-    """The first and latest stored editions, storing edition 1, the sealed export, when none is stored yet."""
+    """The first and latest stored editions, storing edition 1, the sealed export, when none is stored yet, with the
+    envelope set built at sealing unless `keep_envelopes` refuses it, so edition 1 is then listed without one."""
     editions = stored(db, [1, -1])
     if not editions:
         sealed = sealed_bytes(workspace)
@@ -491,7 +514,10 @@ def first(workspace: Path, db: sqlite3.Connection) -> list[Record]:
         db.execute(f'INSERT INTO {TABLE} VALUES (1, NULL, ?, ?)', (_sha(sealed), sealed))
         found = sealed_set(workspace, sealed)
         if found is not None:
-            keep_envelopes(db, 1, None, found['builder'], found['body'])
+            try:
+                keep_envelopes(db, 1, None, found['builder'], found['body'])
+            except EditionRefused:
+                pass
         editions = stored(db, [1])
     return editions
 
@@ -754,7 +780,7 @@ def annotate(answer: Record, workspace: Path, *, store: Path | None = None, rows
         try:
             parent, place = value_corrections._locate(
                 row, _shown(record, field).split('/'),
-                adding=record == 'result' and bool(re.fullmatch(value_corrections.ADDABLE, field)))
+                adding=bool(re.fullmatch(value_corrections.ADDABLE, field)))
         except ValueError:
             continue
         new = _exported(change['new'])

@@ -427,14 +427,14 @@ def _passages(claim: Record, texts: dict[str, Record], anchor: Record | None) ->
 
 def form(row: Record) -> Record:
     """What the scorer reads for one row, the form a person fills in without the Values verdict: the statement with
-    the number marked, the envelope value that anchors it, the scope and the source passages."""
+    the number marked, the envelope value that anchors it, the scope, the design and the source passages."""
     statement, number = row['statement'], row['number']
     marked = statement[:number['start']] + '\u27e6' + statement[number['start']:number['end']] + '\u27e7' + statement[number['end']:]
     anchor = row['anchor']
     return {'row': row['id'], 'claim_id': row['claim_id'], 'statement': marked, 'number': number['text'],
             'envelope_value': None if anchor is None else {k: anchor[k] for k in ('decimal', 'path', 'relation',
                                                                                   'value_type', 'uncertainty_kind')},
-            'scope': row['scope'], 'passages': [{'id': p['id'], 'field': p['field'], 'page': p['page'], 'text': p['text']}
+            'scope': row['scope'], 'design': row.get('design'), 'passages': [{'id': p['id'], 'field': p['field'], 'page': p['page'], 'text': p['text']}
                                                 for p in row['passages'] if p['found']]}
 
 
@@ -486,6 +486,7 @@ def join(envelopes: Record, workspace: Path, setup: Record | None, export: Expor
             row = {'id': f"{claim['claim_id']}/{number['text']}/{number['occurrence']}", 'claim_id': claim['claim_id'],
                    'statement': statement, 'number': number, 'anchor': anchor,
                    'scope': {'observed': scope.get('observed'), 'asserted': scope.get('asserted')} if anchor else None,
+                   'design': claim.get('design') if anchor and isinstance(claim.get('design'), dict) else None,
                    'passages': _passages(claim, texts, anchor), 'values': verdict['verdict'] if verdict else None}
             row['disagree'] = (anchor is not None) != (row['values'] == 'pass')
             rows.append(row)

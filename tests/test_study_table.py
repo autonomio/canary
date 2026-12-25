@@ -15,7 +15,9 @@ def study(**changes):
                           {'reference_id': 'R2', 'kind': 'follow_up', 'status': 'uncertain', 'basis': 'Same site and enrolment years.',
                            'passage_ids': ['R2-p1']}],
               'characteristics': {'design': field('R1-p1'), 'setting': None, 'population': field('R2-p1'),
-                                  'sample_size': field('R1-p1'), 'follow_up': field('R2-p1'), 'funding': None},
+                                  'sample_size': field('R1-p1'), 'follow_up': field('R2-p1'), 'funding': None,
+                                  'allocation': {'value': 'randomised', 'basis': 'Assigned by sealed envelopes.',
+                                                 'passage_ids': ['R1-p1']}},
               'groups': [{'id': 'G1', 'description': field('R1-p1'), 'sample_size': field('R1-p1')}],
               'planned_variables': [{'name': 'Age', 'value': None}], 'shared_with': [], 'registrations': []}
     record.update(changes)
@@ -95,7 +97,8 @@ def test_study_defects_are_reported_without_withholding_claims(tmp_path):
                            reports=[{'reference_id': 'W1', 'status': 'confirmed', 'basis': 'Single report.',
                                      'passage_ids': [passage]}],
                            characteristics=dict(study()['characteristics'], design=field(passage), population=None,
-                                                sample_size=None, follow_up=field('W1-missing')),
+                                                sample_size=None, follow_up=field('W1-missing'),
+                                                allocation=dict(study()['characteristics']['allocation'], passage_ids=[passage])),
                            groups=[])]
     engine.write(tmp_path / 'investigation.json', raw)
     payload = engine.bind_payload(tmp_path)
@@ -256,7 +259,8 @@ VERSIONS = [{'sha256': 'V1', 'number': 1, 'outcomes': [
 
 
 def result(**changes):
-    record = {'id': 'SR1', 'reference_ids': ['R1'], 'study_id': 'S1', 'outcome': {'id': 'O1', 'protocol_version': 'V1'},
+    record = {'id': 'SR1', 'reference_ids': ['R1'], 'study_id': 'S1', 'compares_randomised_arms': 'yes',
+              'outcome': {'id': 'O1', 'protocol_version': 'V1'},
               'fields': {'units': {'text': 'N', 'passage_ids': ['R1-p1']}},
               'outcome_result': {'time_point': field('R1-p1') | {'text': '24  Hours'},
                                  'effect_measure': field('R1-p1') | {'text': 'Mean difference'},
@@ -1085,3 +1089,52 @@ assert.match(studyTableHtml({...graph, studies: graph.studies.map(s=>({...s, sha
 assert.equal(studyIssueText({kind:'shared_counts_disagree',study_ids:['S1','S2'],shares:'participants',outcome:'Pain',analysis_population:'per_protocol'}),'Studies S1 and S2 give different shared counts or sizes of participants for Pain (per protocol).');
 assert.equal(studyIssueText({kind:'shared_count_exceeds_size',study_id:'S1',shared_study_id:'S2',outcome:'Pain',shared:45,size:40,other_size:50}),'Study S1 shares 45 subjects with study S2 for Pain, more than its own 40.');
 ''')
+
+
+def test_a_studys_allocation_is_exported_with_its_basis_and_passages():
+    [exported] = study_table.export([study()])
+    assert exported['characteristics']['allocation'] == {'value': 'randomised', 'basis': 'Assigned by sealed envelopes.',
+                                                         'paragraph_ids': ['R1-p1']}
+    older = study(characteristics={k: v for k, v in study()['characteristics'].items() if k != 'allocation'})
+    assert 'allocation' not in study_table.export([older])[0]['characteristics']
+
+
+def test_an_allocation_s_passages_are_checked_and_listed_with_the_study_s_passages():
+    from canary.study_table import issues, passage_ids
+    passages = {'R1-p1': {'reference_id': 'R1'}, 'R3-p1': {'reference_id': 'R3'}}
+
+    def checked(allocation):
+        recorded = study(characteristics=dict(study()['characteristics'], allocation=allocation))
+        return [i for i in issues([recorded], references={'R1': {}}, passages=passages, reviews=[], plan=None)
+                if i.get('field') == 'allocation'], list(passage_ids([recorded]))
+    found, ids = checked({'value': 'randomised', 'basis': 'Envelopes.', 'passage_ids': ['R1-p999']})
+    assert [i['kind'] for i in found] == ['missing_study_passage'] and 'R1-p999' in ids
+    found, _ = checked({'value': 'randomised', 'basis': 'Envelopes.', 'passage_ids': ['R3-p1']})
+    assert [i['kind'] for i in found] == ['undeclared_study_report']
+    found, _ = checked({'value': 'randomised', 'basis': 'Envelopes.', 'passage_ids': []})
+    assert [i['kind'] for i in found] == ['lacks_study_passage']
+    assert checked({'value': 'unclear', 'basis': 'Not stated.', 'passage_ids': []})[0] == []
+    assert checked('randomised')[0] == []
+    found, ids = checked({'value': 'randomised', 'passage_ids': 'R9-p9'})
+    assert found == [] and 'R9-p9' not in ids and 'R' not in ids
+
+
+def test_a_malformed_allocation_is_reported_exported_as_unread_and_kept_in_the_study_edition(tmp_path):
+    from canary import study_editions
+    from canary.study_table import issues
+    passages = {'R1-p1': {'reference_id': 'R1'}}
+    for malformed, value, ids in (('randomised', None, []), (3, None, []), ({'value': 'random', 'passage_ids': ['R1-p1']}, None, ['R1-p1']),
+                                  ({'value': 'randomised', 'basis': 'b', 'passage_ids': 3}, None, []),
+                                  ({'value': 'randomised', 'basis': 'b', 'passage_ids': ['R1-p1', 7]}, None, ['R1-p1']),
+                                  ({'value': 'randomised', 'basis': None, 'passage_ids': ['R1-p1']}, None, ['R1-p1']),
+                                  ({'value': 'randomised', 'passage_ids': ['R1-p1']}, None, ['R1-p1'])):
+        recorded = study(characteristics=dict(study()['characteristics'], allocation=malformed))
+        [exported] = study_table.export([recorded])
+        assert exported['characteristics']['allocation']['value'] == value and \
+            exported['characteristics']['allocation']['paragraph_ids'] == ids, malformed
+        found = issues([recorded], references={'R1': {}}, passages=passages, reviews=[], plan=None)
+        assert {'kind': 'malformed_allocation', 'study_id': 'S1'} in found, malformed
+    assert {'kind': 'malformed_allocation', 'study_id': 'S1'} not in issues([study()], references={'R1': {}}, passages=passages,
+                                                                            reviews=[], plan=None)
+    held = study_editions._study(study(characteristics=dict(study()['characteristics'], allocation={'passage_ids': 3})), {}, {})
+    assert held['allocation'] == {'value': None, 'basis': None, 'passages': []}

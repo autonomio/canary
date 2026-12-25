@@ -968,3 +968,17 @@ setUpValueCorrections();
   assert.equal(fresh.disabled,false);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """)
+
+
+def test_a_corrected_allocation_or_randomised_arms_is_added_to_a_record_saved_before_them(monkeypatch):
+    allocation = {'value': 'non_randomised', 'basis': 'Assigned by clinic.', 'passage_ids': ['W1-p0002']}
+    answer = {'studies': [{'id': 'S1', 'characteristics': {'design': {'value': 'Randomised trial', 'paragraph_ids': []}}}],
+              'study_results': [{'id': 'R1', 'study_id': 'S1'}], 'claims': [], 'syntheses': []}
+    shown = shown_with(monkeypatch, [change('e1', 'study', 'S1', 'characteristics/allocation', None, allocation),
+                                     change('e2', 'result', 'R1', 'compares_randomised_arms', None, 'no')], answer)
+    found = shown['studies'][0]['characteristics']['allocation']
+    assert (found['value'], found['paragraph_ids'], found['corrected']['entry_id']) == ('non_randomised', ['W1-p0002'], 'e1')
+    assert shown['study_results'][0]['compares_randomised_arms'] == 'no'
+    assert shown['study_results'][0]['corrected_fields']['compares_randomised_arms']['entry_id'] == 'e2'
+    from canary.claim_envelopes import Values, allocation as read
+    assert read(shown['studies'][0], Values(True)) == {'allocation': 'non_randomised', 'from': 'allocation'}
