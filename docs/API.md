@@ -386,13 +386,15 @@ statement's text only for a claim that records none; a quantity the text reader 
 listed as `text_disagrees_with_field`. A recorded quantity that reaches beyond what the linked results observed, such
 as a wider age range or a longer duration, is listed as `scope_strengthened`, and one no result observes as
 `asserted_quantity_not_observed`; both are sent as the claim records them. Each number of an asserted quantity, read
-from the claim's words or recorded by the claim, is sent only where a passage cited by the claim's study results writes
-it in the quantity's unit or one it converts to, as 14 days writes 2 weeks, 0.9% saline writes 0.9 % and 25/75 mg writes
-25 mg and 75 mg; a sample size counts wherever the whole number is written without a unit or a count of something other
-than people after it, as in n = 279, 27/35, 185 of the 385 infants or 52 trial participants, never in 52 full
-publications; one counted in trials counts only where the passage writes that many trials. Otherwise it is sent as
-`unreported` and listed as `quantity_not_in_source` with the quantity's kind, subject, number and unit, so it anchors
-nothing; a passage only another claim cites never counts. A quantity matches one observed by kind,
+from the claim's words or recorded by the claim, is sent only where a passage cited by the claim's study results, or by
+their studies' population, setting or groups, writes it in the quantity's unit or one it converts to, as 14 days writes
+2 weeks, 0.9% saline writes 0.9 % and 25/75 mg writes 25 mg and 75 mg; a sample size counts wherever the whole number is
+written without a unit or a count of something other than people after it, as in n = 279, 27/35, 185 of the 385 infants
+or 52 trial participants, never in 52 full publications; one counted in trials counts only where the passage writes that
+many trials. Otherwise it is sent as `unreported` and listed as `quantity_not_in_source` with the quantity's kind,
+subject, number and unit, so it anchors nothing; a passage only another claim cites never counts, nor does a result's
+text field. A quantity a person recorded is sent as recorded and still listed, with `sent` as `as_recorded`. A quantity
+matches one observed by kind,
 unit and value; how its subject is worded does not decide. A sample size the statement writes as a group's total in
 the group comparison matches only that group's recorded total, by role, or the results' whole total, so it cannot
 pass on the other arm's; a group that records no role takes the one its description gives, as in the group comparison.
@@ -537,12 +539,13 @@ checked against the statement before it is served. `counts.values_without_span` 
 Under protocol 1.6 a study result's confidence interval in the assertion's uncertainty carries its `level` as a number
 with its span when the claim writes it once before `% CI` or `% confidence interval`, as in `98.6% CI`; a level the claim
 does not write stays a plain decimal, and a recorded level not above 0 and at most 100 is sent as `unknown` and listed
-as `level_out_of_range`. A level is sent only when the study result's own outcome or precision text, or a passage it
-cites, states it as a confidence level: the number before `% CI`, `% CIs`, `% C.I.` or `% confidence interval`, limit or
-level, with `percent` for `%`, as in "LSM difference (95% CI)", or after the interval's name, as in "CI 95%", "CI (95%)" or
-"confidence interval of 95%", when that name gives no level of its own. A bound is never the level, as the 95% in
-"90% CI 95% to 99%" or "CI 95%–99%" is not; a recorded 95.0 is written by 95%. Only the passages the result cites now
-are read, never one a correction replaced. Otherwise it is sent as `unreported` and listed as `level_not_in_source`,
+as `level_out_of_range`. A level is sent only when a passage the study result cites, or its own outcome or precision
+text where that field cites a passage that can be read, states it as a confidence level: the number before `% CI`,
+`% CIs`, `% C.I.` or `% confidence interval`, limit or level, with `percent` for `%`, as in "LSM difference (95% CI)", or
+after the interval's name, as in "CI 95%", "CI (95%)" or "confidence interval of 95%", when that name gives no level of
+its own. A bound is never the level, as the 95% in "90% CI 95% to 99%" or "CI 95%–99%" is not; a recorded 95.0 is
+written by 95%. Only the passages the result cites now are read, never one a correction replaced. Otherwise it is sent
+as `unreported` and listed as `level_not_in_source`,
 like any number the source does not give; "CI = confidence interval" or "95% of participants" states no level. An effect
 estimate's interval level is read the same way and listed as `estimate_level_not_in_source`. The outcome carries each `scale` the claim names: a range written before words ending in scale
 or score, as in "0–10 visual analogue pain scores", or in brackets after them, as in "an objective pain scale (0–10)",
