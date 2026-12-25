@@ -185,7 +185,7 @@ While a request is active, and in historical full-workspace bundles, these paths
 remain the working format:
 
 ```text
-bundle.json                  Version, persistent bundle ID, snapshot state, settings, artifact inventory
+bundle.json                  Version, persistent bundle ID, snapshot state, settings, artifact inventory, null_applies
 research.yaml                Exact submitted YAML (generated YAML for JSON/question callers)
 run-spec.json                Fully resolved settings; stable SHA-256 identity
 compile-report.json          Compiler version/checks, bundle identity/time and engine fingerprints
