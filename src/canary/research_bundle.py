@@ -242,8 +242,8 @@ def validate_manifest(value):
 
 
 def typed_options(value: dict) -> dict:
-    """The manifest without a recorded `null_applies` that is not a bool, so a malformed record is never served and every
-    build falls back to the schema the run started with."""
+    """The manifest without a recorded `null_applies` that is not a bool, so a malformed record is never served and
+    every build reads the run as if nothing were recorded."""
     if 'null_applies' in value and not isinstance(value['null_applies'], bool):
         return {key: item for key, item in value.items() if key != 'null_applies'}
     return value

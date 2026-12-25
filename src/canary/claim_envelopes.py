@@ -1622,8 +1622,8 @@ def null_applies(workspace: Path) -> bool:
     """Whether a null field of the run means it does not apply, as sealing recorded it in the bundle. A bundle sealed
     before the record reads it from the run's investigation-schema.json, or, once retention removed that file, from
     the SHA-256 its sealed inventory holds, matched against every schema file Canary has written: a released schema
-    records why a field has no value, and any other does not count. A retained run whose hash matches none raises
-    SchemaUnknown rather than guess."""
+    records why a field has no value, and any other does not count. A retained run whose sealed manifest cannot be
+    read, or whose hash is not text or matches none, raises SchemaUnknown rather than guess."""
     from . import compact_bundle
     from .coverage_protocol import INVESTIGATION_SCHEMA_FILES, INVESTIGATION_SCHEMAS
     from .research_bundle import started_with_field_states
@@ -1641,8 +1641,8 @@ def null_applies(workspace: Path) -> bool:
     except (TypeError, ValueError):
         sealed = None
     if not isinstance(sealed, dict):
-        raise SchemaUnknown('The retained contribution carries no readable sealed bundle manifest, so Canary cannot tell '
-                            'whether its null fields mean the field does not apply.')
+        raise SchemaUnknown('The retained contribution carries no readable sealed bundle manifest, so Canary '
+                            'cannot tell whether its null fields mean the field does not apply.')
     if isinstance(sealed.get('null_applies'), bool):
         return sealed['null_applies']
     inventory = sealed.get('artifacts') if isinstance(sealed.get('artifacts'), list) else []
@@ -1650,9 +1650,9 @@ def null_applies(workspace: Path) -> bool:
     if record is None:
         return False
     if not isinstance(record.get('sha256'), str) or record['sha256'] not in INVESTIGATION_SCHEMA_FILES:
-        raise SchemaUnknown(f"The run's investigation-schema.json (SHA-256 {str(record.get('sha256'))[:64]}) matches no "
-                            'schema file Canary has written, so Canary cannot tell whether its null fields mean the field '
-                            'does not apply.')
+        found = str(record.get('sha256'))[:64]
+        raise SchemaUnknown(f"The run's investigation-schema.json (SHA-256 {found}) matches no schema file Canary "
+                            'has written, so Canary cannot tell whether its null fields mean the field does not apply.')
     return INVESTIGATION_SCHEMA_FILES[record['sha256']] in INVESTIGATION_SCHEMAS
 
 
