@@ -1725,3 +1725,8 @@ def test_a_quantity_is_stated_by_a_passage_in_its_unit_or_one_it_converts_to():
     assert envelopes._part_in_text('dose', '75', 'mg', 'Groups: DKP/TRAM 25/75 mg; tramadol 100 mg.')
     assert not envelopes._part_in_text('sample_size', '30', 'participants', 'Ketorolac 30 mg as needed; 30% responded.')
     assert not envelopes._part_in_text('sample_size', '30', 'participants', "Cohen's d = 2.30.")
+    assert not envelopes._part_in_text('sample_size', '52', 'participants', 'Inspection of 52 full publications.')
+    assert not envelopes._part_in_text('sample_size', '14', 'infants', 'Subgroup of 14 trials published after 2013.')
+    assert envelopes._part_in_text('sample_size', '110', 'children', 'A total of 220 children (110 in each group).')
+    for unit in (None, {'state': 'unknown', 'note': 'x'}, ' '):
+        assert not envelopes._part_in_text('dose', '0.9', unit, 'Normal (0.9%) saline.')
