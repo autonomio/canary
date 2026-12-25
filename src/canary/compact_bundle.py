@@ -37,6 +37,14 @@ def read(workspace, *, expanded=False):
     return bundle_encoding.expand(result) if expanded else result
 
 
+def sealed_manifest(workspace):
+    """The research bundle manifest as it was sealed before retention, with every artifact it inventoried, or None when
+    the retained contribution carries none."""
+    expanded = read(workspace, expanded=True)
+    kept = next((a['content'] for a in expanded['result']['artifacts'] if a['name'] == 'canary-bundle.json'), None)
+    return None if kept is None else json.loads(kept)
+
+
 def verify_checksum(workspace, sha256):
     if sha256 != (workspace / CHECKSUM).read_text().strip():
         raise ValueError('Retained research bundle changed since completion')

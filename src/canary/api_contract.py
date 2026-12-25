@@ -896,8 +896,9 @@ def document():
        'ClaimEnvelopes',params=[key],body='EnvelopeRebuildRequest',mcp=True)
     for status, description in (('404', 'Unknown research bundle'),
                                 ('409', 'The research bundle has not finished, Canary\'s installed version differs from its '
-                                        'source, decisions kept arriving during the rebuild, or the rebuilt envelopes '
-                                        'cannot be mapped onto the contribution'),
+                                        'source, decisions kept arriving during the rebuild, the rebuilt envelopes '
+                                        'cannot be mapped onto the contribution, or a retained run\'s investigation schema '
+                                        'matches no released one, so how its null fields read is unknown'),
                                 ('500', 'The recorded review history or a stored contribution edition could not be read')):
         result['paths']['/api/runs/{key}/claim-envelopes/rebuild']['post']['responses'][status] = {
             'description':description, 'content':{'application/json':{'schema':ref('Error')}}}

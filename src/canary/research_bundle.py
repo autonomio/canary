@@ -48,6 +48,7 @@ class _BundleOptions(TypedDict, total=False):
     retention: BundleRetention
     encoding: BundleEncoding
     contribution: ContributionSize
+    null_applies: bool
 
 
 class ResearchBundle(_BundleOptions):
@@ -175,7 +176,7 @@ def _seal(workspace, state):
                   'audit_complete': run.get('audit_complete')}, 'specification': {'source_yaml': (workspace / 'research.yaml').read_text(encoding='utf-8'),
                   'resolved': spec, 'spec_sha256': report['spec_sha256'], 'compiler_version': report['compiler_version'],
                   'checks': report['checks'], 'engine': report['engine']},
-              'artifacts': artifacts,
+              'artifacts': artifacts, 'null_applies': null_applies(workspace),
               'limitations': ['Compiled settings do not certify scientific interpretation, source completeness or search recall.',
                              'The saved specification repeats settings; live models, discovery and engine versions can change.']}
     write_json(workspace / 'bundle.json', result)
@@ -207,6 +208,15 @@ def read(workspace) -> ResearchBundle:
             (Path(workspace) / 'research.yaml').read_text(encoding='utf-8') != spec['source_yaml']):
         raise ValueError('Bundle specification disagrees with the saved inputs')
     return value
+
+
+def null_applies(workspace) -> bool:
+    """Whether a field the run leaves null reads as not applying: true when the run started on a released investigation
+    schema that records why a field has no value (`measured_not_reported`). Sealing records the answer in the bundle,
+    because retention removes the schema file it is read from."""
+    from .coverage_protocol import started_investigation_schema
+    started = started_investigation_schema(workspace)
+    return started is not None and 'measured_not_reported' in json.dumps(started)
 
 
 def validate_manifest(value):

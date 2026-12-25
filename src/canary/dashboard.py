@@ -2085,6 +2085,9 @@ class Handler(BaseHTTPRequestHandler):
         except contribution_editions.EnvelopesNotMapped as error:
             self._send(409, {'error': str(error)[:600], 'code': 'envelopes_not_mapped'})
             return
+        except claim_envelopes.SchemaUnknown as error:
+            self._send(409, {'error': str(error), 'code': 'investigation_schema_unknown'})
+            return
         except contribution_editions.EditionRefused:
             self._send(500, {'error': 'Could not read the stored contribution editions', 'code': 'edition_storage_error'})
             return
