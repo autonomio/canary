@@ -1557,7 +1557,7 @@ assert.match(envelopeEstimate({measure:'odds_ratio',value:at('2',0),interval:{le
     for kind in ('estimate_not_in_result', 'estimate_not_reproduced', 'estimate_measure_not_recorded',
                  'estimate_not_above_zero', 'estimate_interval_reversed', 'estimate_level_out_of_range',
                  'estimate_interval_partly_stated', 'estimate_level_not_in_source', 'level_not_in_source',
-                 'relation_not_randomised',
+                 'relation_not_randomised', 'quantity_not_in_source',
                  'test_unreadable'):
         assert kind + ':`' in script
 

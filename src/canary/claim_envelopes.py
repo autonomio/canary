@@ -1177,6 +1177,67 @@ def unit_named(text: str, end: int, unit: Any) -> bool:
     return named is not None and named in _recorded_units(unit)
 
 
+QUANTITY_NOT_IN_SOURCE = 'No passage the claim cites states this number with its unit.'
+COMBINED_REST = re.compile(r'(?:\s*/\s*[0-9][0-9.,]*)*')
+
+
+def _part_in_text(kind: str, number: str, unit: str, text: str, written: str | None = None) -> bool:
+    """Whether a passage writes one number of a quantity with its unit: read by the text reader as the same kind and
+    amount, counted in the same unit, so 2 weeks is written by 14 days; or written followed by a word naming its unit,
+    as 0.9% saline writes 0.9 % and 25/75 mg writes 25 mg and 75 mg. A sample size counts wherever the passage writes
+    the whole number without a unit of another kind after it, as in n = 279 or 185 of the 385 infants, never as 30 mg
+    or 30%.
+    A range's upper end counts after its dash, as 16 in 6–16 years, and a number the claim writes in other notation,
+    as 5 × 10^9, counts where a passage writes it the same way."""
+    counted, scale = envelope_text._scale(kind, unit)
+    amount = envelope_text._fraction(number)
+    if amount is not None and counted is not None:
+        for row in envelope_text.quantities(text, spans=False):
+            theirs, factor = envelope_text._scale(row['kind'], row.get('unit'))
+            amounts = [envelope_text._fraction(row[k].get('decimal')) for k in ('value', 'low', 'high')
+                       if isinstance(row.get(k), dict)]
+            written_amounts = [a * factor for a in amounts if a is not None]
+            if row['kind'] == kind and theirs == counted and amount * scale in written_amounts:
+                return True
+    matches = list(envelope_text.places(re.sub(f'[{envelope_text.DASH}]', ' ', text), number))
+    if written and written != number:
+        matches += list(re.finditer(rf'(?<![0-9.,]){re.escape(written)}(?![0-9]|[.,][0-9])', text))
+    for match in matches:
+        if kind == 'sample_size':
+            if written_unit(text, match.end()) is None:
+                return True
+            continue
+        end = COMBINED_REST.match(text, match.end()).end()
+        if unit_named(text, end, unit):
+            return True
+        elif not _recorded_units(unit):
+            word = unit_words(text, match.end())[1]
+            if word is not None and word.casefold().rstrip('s') == unit.strip().split()[0].casefold().rstrip('s'):
+                return True
+    return False
+
+
+def stated_in_sources(quantities: list[Record], sources: list[str], issues: list[Record]) -> list[Record]:
+    """The quantities the claim states, each number kept only where a passage the claim's study results cite writes it
+    with the quantity's unit; any other is sent as `unreported` and listed as `quantity_not_in_source`, like any number
+    no source gives."""
+    found = []
+    for index, quantity in enumerate(quantities):
+        row = dict(quantity)
+        for part in ('value', 'low', 'high'):
+            held = row.get(part)
+            if not isinstance(held, dict) or not isinstance(held.get('decimal'), str):
+                continue
+            written = (held.get('span') or {}).get('text')
+            if not any(_part_in_text(row['kind'], held['decimal'], row.get('unit'), text, written) for text in sources):
+                row[part] = unstated('unreported', QUANTITY_NOT_IN_SOURCE)
+                issues.append({'kind': 'quantity_not_in_source', 'quantity': index + 1, 'quantity_kind': row['kind'],
+                               **({'subject': row['subject']} if row.get('subject') else {}),
+                               'decimal': held['decimal'], 'unit': row.get('unit')})
+        found.append(row)
+    return found
+
+
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     """Tie each value in the assertion and the asserted scope to its words in the claim: the span the text reader
     found it at, else the one place the claim writes its exact decimal text. A dose, duration or age placed that way
@@ -1543,7 +1604,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         time_quantities = envelope_text.stated_time_quantities(
             text, stated_quantities, times, [stated_time] if stated_time is not None and isinstance(envelope.get('outcome'), dict) else [])
         read.extend(f'/scope/asserted/quantities/{len(stated_quantities) + i}' for i in range(len(time_quantities)))
-        stated_quantities = [*stated_quantities, *time_quantities]
+        cited_passages = [s for r in own for s in envelope_text.cited_texts(r, passage_text or {})]
+        stated_quantities = stated_in_sources([*stated_quantities, *time_quantities], cited_passages, issues)
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
