@@ -1185,16 +1185,36 @@ COUNT_STOPS = ('in', 'of', 'per', 'each', 'with', 'at', 'for', 'and', 'or', 'fro
                'who')
 
 
-def _counts_other(text: str, end: int) -> bool:
-    """Whether the words after a number count something other than people, as trials, studies or publications do,
-    among the next three words before a word such as in, of or with, so 52 full publications or 14 included trials
-    count no participants, while 110 in each group does."""
+def _counted_words(text: str, end: int) -> list[str]:
+    """The words after a number that name what it counts: up to three, ending before a word such as in, of or with,
+    folded to lower case."""
     words = []
     for word in re.findall(r'[^\W\d_]+', text[end:end + 60])[:3]:
         if word.casefold() in COUNT_STOPS:
             break
         words.append(word.casefold())
+    return words
+
+
+def _names_people(word: str) -> bool:
+    """Whether a word names people, in the singular or the plural, as infant and infants do."""
+    return word.casefold().rstrip('s') in {w.rstrip('s') for w in envelope_text.PEOPLE}
+
+
+def _counts_other(text: str, end: int) -> bool:
+    """Whether the words after a number count something other than people, as trials, studies or publications do,
+    so 52 full publications or 14 included trials count no participants, while 110 in each group, 52 trial
+    participants and 100 control group patients do."""
+    words = _counted_words(text, end)
+    if any(_names_people(w) for w in words):
+        return False
     return any(w in OTHER_COUNTS or w.rstrip('s') in OTHER_COUNTS for w in words)
+
+
+def _counts_unit(text: str, end: int, unit: str) -> bool:
+    """Whether the words after a number count the thing a sample size is recorded in, as 8 trials counts trials."""
+    head = unit.split()[0].casefold().rstrip('s')
+    return any(w.rstrip('s') == head for w in _counted_words(text, end))
 
 
 def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | None = None) -> bool:
@@ -1202,7 +1222,8 @@ def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | N
     amount, counted in the same unit, so 2 weeks is written by 14 days; or written followed by a word naming its unit,
     as 0.9% saline writes 0.9 % and 25/75 mg writes 25 mg and 75 mg. A sample size counts wherever the passage writes
     the whole number without a unit or a counted thing other than people after it, as in n = 279 or 185 of the 385
-    infants, never as 30 mg, 30% or 52 full publications.
+    infants, never as 30 mg, 30% or 52 full publications; one recorded in a counted thing other than people, as 8
+    trials, counts only where the words after the number name that thing.
     A range's upper end counts after its dash, as 16 in 6–16 years, and a number the claim writes in other notation,
     as 5 × 10^9, counts where a passage writes it the same way."""
     counted, scale = envelope_text._scale(kind, unit)
@@ -1220,7 +1241,10 @@ def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | N
         matches += list(re.finditer(rf'(?<![0-9.,]){re.escape(written)}(?![0-9]|[.,][0-9])', text))
     for match in matches:
         if kind == 'sample_size':
-            if written_unit(text, match.end()) is None and not _counts_other(text, match.end()):
+            if isinstance(unit, str) and unit.split() and not _names_people(unit.split()[0]):
+                if _counts_unit(text, match.end(), unit):
+                    return True
+            elif written_unit(text, match.end()) is None and not _counts_other(text, match.end()):
                 return True
             continue
         end = COMBINED_REST.match(text, match.end()).end()

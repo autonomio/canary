@@ -1728,5 +1728,13 @@ def test_a_quantity_is_stated_by_a_passage_in_its_unit_or_one_it_converts_to():
     assert not envelopes._part_in_text('sample_size', '52', 'participants', 'Inspection of 52 full publications.')
     assert not envelopes._part_in_text('sample_size', '14', 'infants', 'Subgroup of 14 trials published after 2013.')
     assert envelopes._part_in_text('sample_size', '110', 'children', 'A total of 220 children (110 in each group).')
+    assert envelopes._part_in_text('sample_size', '52', 'participants', 'We enrolled 52 trial participants.')
+    assert envelopes._part_in_text('sample_size', '100', 'patients', 'We randomised 100 control group patients.')
+    assert envelopes._part_in_text('sample_size', '8', 'trials', 'Eight reviews pooled 8 trials, 1760 infants.')
+    assert envelopes._part_in_text('sample_size', '1902', 'infant', 'Data from 1902 infants were pooled.')
+    assert envelopes._part_in_text('sample_size', '40', 'patients', 'Of 40 trial patient records, all were read.')
+    assert envelopes._part_in_text('sample_size', '1', 'trial', 'Only 1 included trial reported it.')
+    assert not envelopes._part_in_text('sample_size', '8', 'trials', 'In total 8 infants were followed.')
+    assert not envelopes._part_in_text('sample_size', '8', 'trials', 'A dose of 8 mg was given.')
     for unit in (None, {'state': 'unknown', 'note': 'x'}, ' '):
         assert not envelopes._part_in_text('dose', '0.9', unit, 'Normal (0.9%) saline.')
