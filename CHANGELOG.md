@@ -2,7 +2,7 @@
 
 ## v0.37.2 on 25th of December, 2026
 
-- Fix a quantity taken from the claim's wording being anchored when no passage the claim cites states it: each dose, duration, age or sample size the claim states is sent only where a passage cited by the claim's study results writes it in its unit or one it converts to, as 14 days writes 2 weeks, a sample size after a word for people or a slash; otherwise it is sent as `unreported` and listed as `quantity_not_in_source`, like any number no source gives. A passage only another claim cites never counts, as "0.9% saline" is unstated for a claim whose passages say only "normal saline".
+- Fix a quantity taken from the claim's wording being anchored when no passage the claim cites states it: each dose, duration, age or sample size the claim states is sent only where a passage cited by the claim's study results writes it in its unit or one it converts to, as 14 days writes 2 weeks and 25/75 mg writes 25 mg and 75 mg, a sample size wherever the whole number is written without a unit or a count of something other than people after it, as in n = 279 but not 52 full publications; otherwise it is sent as `unreported` and listed as `quantity_not_in_source`, like any number no source gives. A passage only another claim cites never counts, as "0.9% saline" is unstated for a claim whose passages say only "normal saline".
 
 ## v0.37.1 on 25th of December, 2026
 

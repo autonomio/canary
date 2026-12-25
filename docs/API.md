@@ -387,10 +387,11 @@ listed as `text_disagrees_with_field`. A recorded quantity that reaches beyond w
 as a wider age range or a longer duration, is listed as `scope_strengthened`, and one no result observes as
 `asserted_quantity_not_observed`; both are sent as the claim records them. Each number of an asserted quantity, read
 from the claim's words or recorded by the claim, is sent only where a passage cited by the claim's study results writes
-it in the quantity's unit or one it converts to, as 14 days writes 2 weeks and 0.9% saline writes 0.9 %; a sample size
-counts after a word for people, as 1760 infants, or after a slash, as 27/35. Otherwise it is sent as `unreported` and
-listed as `quantity_not_in_source` with the quantity's kind, subject, number and unit, so it anchors nothing; a passage
-only another claim cites never counts. A quantity matches one observed by kind,
+it in the quantity's unit or one it converts to, as 14 days writes 2 weeks, 0.9% saline writes 0.9 % and 25/75 mg writes
+25 mg and 75 mg; a sample size counts wherever the whole number is written without a unit or a count of something other
+than people after it, as in n = 279, 27/35 or 185 of the 385 infants, never in 52 full publications. Otherwise it is
+sent as `unreported` and listed as `quantity_not_in_source` with the quantity's kind, subject, number and unit, so it
+anchors nothing; a passage only another claim cites never counts. A quantity matches one observed by kind,
 unit and value; how its subject is worded does not decide. A sample size the statement writes as a group's total in
 the group comparison matches only that group's recorded total, by role, or the results' whole total, so it cannot
 pass on the other arm's; a group that records no role takes the one its description gives, as in the group comparison.

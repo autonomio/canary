@@ -43,3 +43,10 @@ with a span is checked against the claim's statement (`claim_envelopes.check_spa
 edition with its `level_not_in_source` issue removed, is accepted as stored. This was so before #490, which sent every
 recorded level whether a source stated it or not. Closing it needs the edition check to rebuild envelopes from the
 sealed bundle and compare them.
+
+## TD-005: an outcome time point from the claim's words is not checked against the passages it cites
+
+Origin: Greybeard pre-PR review of #497. A claim's own time point, sent at `/outcome/time_point` with origin
+`claim_field`, is kept when a linked study result records the same typed time point, and never checked against the
+passages the claim cites. The quantity rule of #497 covers doses, durations, ages and sample sizes in the asserted scope
+only. This was so on main before #497.
