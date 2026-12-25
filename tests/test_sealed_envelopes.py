@@ -1203,6 +1203,18 @@ def test_a_retained_bundle_manifest_that_cannot_be_read_is_refused_as_unknown(tm
         claim_envelopes.null_applies(workspace)
 
 
+@pytest.mark.parametrize('artifacts', [None, {}, 'investigation-schema.json'])
+def test_a_retained_inventory_that_is_not_a_list_is_refused_as_unknown(tmp_path, monkeypatch, artifacts):
+    from canary import compact_bundle
+    workspace, _ = schema_run(tmp_path / 'run', recorded=False)
+    manifest = dict(compact_bundle.sealed_manifest(workspace), artifacts=artifacts)
+    monkeypatch.setattr(compact_bundle, 'sealed_manifest_text', lambda _: json.dumps(manifest))
+    with pytest.raises(claim_envelopes.SchemaUnknown, match='readable sealed bundle manifest and inventory'):
+        claim_envelopes.null_applies(workspace)
+    monkeypatch.setattr(compact_bundle, 'sealed_manifest_text', lambda _: json.dumps(dict(manifest, null_applies=True)))
+    assert claim_envelopes.null_applies(workspace) is True
+
+
 def test_a_retained_schema_hash_that_is_not_text_is_a_409_at_the_rebuild(tmp_path, monkeypatch, review_client):
     from canary import compact_bundle, runs
     workspace, _ = schema_run(tmp_path / 'run', recorded=False)
