@@ -1790,8 +1790,65 @@ def test_a_dose_is_stated_in_another_mass_unit_and_with_its_rate_and_how_often_i
             ('5', 'mg/kg', 'Given 5 mg/kg daily.', True), ('5', 'mg/kg', 'Given 5 mg/kg once daily.', True),
             ('5', 'mg/kg', 'Given 5 mg/kg twice daily.', True), ('5', 'mg', 'Given 5 mg/kg daily.', False)):
         assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
+    for number, unit, text, found in (
+            ('5', 'mg per kg per day', 'Each vial held 5 mg/mL.', False),
+            ('5', 'mg per kg', 'Each vial held 5 mg/mL.', False),
+            ('5', 'mg per kg per day', 'Given 5 mg/kg/day.', True),
+            ('5', 'milligrams per kilogram', 'Given 5 mg/kg.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg orally once daily.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg by mouth twice daily.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg and then 10 mg/kg twice daily.', False),
+            ('5', 'mg', 'Given 5 mg per dose.', True), ('5', 'mg/kg', 'Given 5 mg/kg per dose.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg per dose.', False), ('5', 'mg/kg/day', 'Given 5 mg/kg/d.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg q.d.', True), ('5', 'mg/kg/day', 'Given 5 mg/kg od.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg bid.', False), ('5', 'mg/day', 'Given 5 mg nightly.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg every 24 hours.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg every 12 hours.', False), ('5', 'mg/kg', 'Given 5 mg/kg q12h.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg every 48 hours.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg/day divided twice daily.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg on day 1.', False), ('5', 'mg/kg', 'Given 5 mg/kg body weight.', True)):
+        assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
     assert envelopes._rate(' twice daily', 0) == ['day\u00d72'] and envelopes._rate('/kg 3 times a day', 0) == [
         'kg', 'day\u00d73']
+
+
+def test_a_quantity_is_stated_in_the_notations_passages_use():
+    for kind, number, unit, text, rate, found in (
+            ('dose', '6', 'mg', 'Caffeine capsules were 6 mg\u2219kg\u22121 body mass.', ['kg'], True),
+            ('dose', '5', 'mg', 'One capsule containing 5 mg.kg\u22121 body mass.', ['kg'], True),
+            ('dose', '0.33', 'mg', 'A maintenance dose of 0.33 mg \u00b7 kg\u20131.', ['kg'], True),
+            ('dose', '5', 'mg', 'A capsule of 5 mg\uf0d7kg\uf02d1 of caffeine.', ['kg'], True),
+            ('dose', '5', 'mg', 'Drinks of caffeine (5 mg      CAF/kg BW).', ['kg'], True),
+            ('dose', '5', 'mg/kg/day', 'Given 5 mg kg\u22121 day\u22121.', None, True),
+            ('dose', '6', 'mg', 'Given 6 mg\u2219mL\u22121 caffeine.', ['kg'], False),
+            ('dose', '6', 'mg', 'Subjects consumed 6 mg of caffeine.', ['kg'], False),
+            ('dose', '5', 'mg', 'He took 5 mg. Kg were lost.', ['kg'], False),
+            ('duration', '121.4', 'hour', 'The total duration (121.4 \u00b1 13.7 h) was shorter.', None, True),
+            ('duration', '10', 'week', 'Pain at week 10 fell.', None, True),
+            ('duration', '10', 'weeks', 'Assessed at 10 days.', None, False),
+            ('duration', '1', 'month', 'After one month of treatment.', None, True),
+            ('dose', '2', 'doses', 'Patients received two doses of tranexamic acid.', None, True),
+            ('dose', '1', 'dose', 'A single dose of ondansetron.', None, True),
+            ('sample_size', '12', 'children', 'Twelve children took part.', None, True),
+            ('duration', '2', 'weeks', 'One week later and 2 days on.', None, False),
+            ('dose', '2', 'tablets per day', 'Patients took 2 tablets per day.', None, True),
+            ('dose', '2', 'tablets per day', 'Patients took 2 tablets per week.', None, False),
+            ('dose', '2', 'tablets per day', 'Patients took 2 tablets/mL.', None, False)):
+        assert envelopes._part_in_text(kind, number, unit, text, None, rate) is found, (number, unit, text)
+
+
+def test_a_claimed_dose_is_held_to_the_rate_the_claim_writes_after_it():
+    issues = []
+    quantity = {'kind': 'dose', 'value': {'decimal': '6', 'span': {'start': 6, 'end': 7, 'text': '6'}}, 'unit': 'mg'}
+    statement = 'Acute 6 mg/kg caffeine improved time-trial power.'
+    passage = 'Capsules were 6 mg\u2219kg\u22121 body mass.'
+    kept = envelopes.stated_in_sources([quantity], [passage], issues, 0, statement)
+    assert kept[0]['value']['decimal'] == '6' and issues == []
+    lost = envelopes.stated_in_sources([quantity], ['Capsules held 6 mg/mL.'], issues, 0, statement)
+    assert lost[0]['value'] == {'state': 'unreported', 'note': envelopes.QUANTITY_NOT_IN_SOURCE}
+    daily = dict(quantity, value={'decimal': '6', 'span': {'start': 7, 'end': 8, 'text': '6'}})
+    assert envelopes.stated_in_sources([daily], ['Inulin 6 mg.'], [], 0, 'Inulin 6 mg daily lowered it.')[0][
+        'value']['decimal'] == '6'
 
 
 def test_a_quantity_counts_as_a_person_s_only_where_every_decision_records_the_same_quantities():

@@ -1141,13 +1141,24 @@ UNIT_NAMES = {'hour': ('h', 'hr', 'hrs', 'hour', 'hours'), 'minute': ('min', 'mi
               'iu': ('iu',), 'cfu': ('cfu',), 'dose': ('dose', 'doses'), 'percent': ('%', 'percent', 'per cent')}
 UNIT_OF = {form: name for name, forms in UNIT_NAMES.items() for form in forms}
 WRITTEN_UNIT = re.compile(r'[\s-]*(%|(?i:per\s*cent)\b|[^\W\d_]+)', re.UNICODE)
-RATE_PART = re.compile(r'\s*(?:/|(?i:\bper\b))\s*([^\W\d_]+)', re.UNICODE)
-RATE_WORDS = {'daily': 'day', 'weekly': 'week', 'hourly': 'hour', 'monthly': 'month'}
+RATE_PART = re.compile(r'(?:\s*[^\W\d_]+(?=\s*/))?\s*(?:/|(?i:\bper\b))\s*([^\W\d_]+)'
+                       r'|\s*[\u00b7\u22c5\u2219.\uf0d7]?\s*([^\W\d_]+)'
+                       r'\s*\^?\s*[-\u2212\u2013\uf02d\u207b]\s*[1\u00b9](?![0-9])',
+                       re.UNICODE)
+RATE_WORDS = {'daily': 'day', 'nightly': 'day', 'weekly': 'week', 'hourly': 'hour', 'monthly': 'month'}
 TIMES = {'once': 1, 'one': 1, 'twice': 2, 'two': 2, 'thrice': 3, 'three': 3, 'four': 4}
-FREQUENCY = re.compile(r'\s*(?:(?P<times>once|twice|thrice|one|two|three|four|[0-9]+)(?:\s+times?)?\s+)?'
-                       r'(?:(?P<adverb>daily|weekly|hourly|monthly)\b'
-                       r'|(?:a|an|per|each|every)\s+(?P<noun>day|week|hour|month)\b)',
+FREQUENCY = re.compile(r'(?:\s+(?!(?:and|or|then|to|followed|plus|versus|vs)\b)[^\W\d_]+){0,3}?\s*'
+                       r'(?:(?:(?P<times>once|twice|thrice|one|two|three|four|[0-9]+)(?:\s+times?)?\s+)?'
+                       r'(?:(?P<adverb>daily|nightly|weekly|hourly|monthly)\b'
+                       r'|(?:a|an|per|each|every)\s+(?P<noun>day|week|hour|month)\b)'
+                       r'|(?:every|q)\s*(?P<hours>[0-9]+)\s*(?:hours?|hrs?|h)\b'
+                       r'|(?P<abbr>q\.?d|o\.?d|b\.?i\.?d|t\.?i\.?d|q\.?i\.?d)\b\.?)',
                        re.IGNORECASE)
+ABBREVIATED = {'qd': 1, 'od': 1, 'bid': 2, 'tid': 3, 'qid': 4}
+SPREAD = re.compile(r'\s*(?:\u00b1|\+/-|\+-)\s*[0-9][0-9.,]*')
+NUMBER_WORDS = {'one': 1, 'single': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8,
+                'nine': 9, 'ten': 10, 'eleven': 11, 'twelve': 12}
+PER_DOSE = ('dose',)
 RATE_TIMES = ('hour', 'minute', 'day', 'week', 'month', 'year')
 RANGE_REST = re.compile(r'\s*(?:[\u2013\u2014-]|to)\s*[0-9][0-9.,]*')
 
@@ -1179,11 +1190,14 @@ def written_unit(text: str, end: int) -> str | None:
 
 
 def _recorded_units(unit: Any) -> set[str]:
-    """The units a recorded unit can be written as: itself, and the first unit of a rate such as mg/kg."""
+    """The units a recorded unit can be written as: itself, and the first unit of a rate, written as mg/kg or as
+    milligrams per kilogram."""
     if not isinstance(unit, str) or not unit.strip():
         return set()
     word = unit.strip().lower()
-    return {name for name in (UNIT_OF.get(word), UNIT_OF.get(word.split('/')[0].strip())) if name}
+    head = _head(word)
+    return {name for name in (UNIT_OF.get(word), UNIT_OF.get(word.split('/')[0].strip()),
+                              UNIT_OF.get(head) if isinstance(head, str) else None) if name}
 
 
 def unit_differs(text: str, end: int, unit: Any) -> bool:
@@ -1245,37 +1259,59 @@ def _counts_unit(text: str, end: int, unit: str) -> bool:
 
 def _rate(text: str, end: int) -> list[str]:
     """The rate written after a unit, each part as the unit it names, so mg/kg/day gives kg and day, as do mg per kg
-    per day, mg/kg daily, mg/kg once daily and mg/kg once a day; a dose given more than once in the period keeps the
-    count, so twice daily gives day×2."""
+    per day, mg/kg daily, mg/kg orally once daily, mg/kg once a day, mg/kg qd and mg/kg every 24 hours. A dose given
+    more than once in the period keeps the count, so twice daily, bid and every 12 hours give day×2. Per dose restates
+    the dose and gives nothing, and a period already written is not given again by a later one, as in mg/kg/day
+    divided twice daily."""
     parts = []
     while (found := RATE_PART.match(text, end)) is not None:
-        word = found.group(1).lower()
-        parts.append(UNIT_OF.get(word, word))
+        word = (found.group(1) or found.group(2)).lower()
+        if UNIT_OF.get(word, word) not in PER_DOSE:
+            parts.append(UNIT_OF.get(word, word))
         end = found.end()
     often = FREQUENCY.match(text, end)
-    if often is not None:
-        written = (often.group('times') or 'once').lower()
-        count = TIMES.get(written, int(written) if written.isdigit() else 1)
-        period = RATE_WORDS.get((often.group('adverb') or '').lower()) or (often.group('noun') or '').lower()
-        parts.append(period if count == 1 else f'{period}\u00d7{count}')
+    if often is not None and not any(_timed(part) for part in parts):
+        parts.append(_period(often))
     return parts
 
 
-def _same_rate(text: str, end: int, unit: Any) -> bool:
+def _period(often: re.Match) -> str:
+    """The period a written dosing frequency gives, with its count when the dose is given more than once in it."""
+    if often.group('abbr'):
+        count, period = ABBREVIATED[often.group('abbr').replace('.', '').lower()], 'day'
+    elif often.group('hours'):
+        hours = int(often.group('hours'))
+        if hours == 0 or 24 % hours:
+            return f'hour/{hours}'
+        count, period = 24 // hours, 'day'
+    else:
+        written = (often.group('times') or 'once').lower()
+        count = TIMES.get(written, int(written) if written.isdigit() else 1)
+        period = RATE_WORDS.get((often.group('adverb') or '').lower()) or (often.group('noun') or '').lower()
+    return period if count == 1 else f'{period}\u00d7{count}'
+
+
+def _timed(part: str) -> bool:
+    """Whether a rate part is a period, as day, day×2 or hour/48 are."""
+    return re.split('[\u00d7/]', part)[0] in RATE_TIMES
+
+
+def _same_rate(text: str, end: int, unit: Any, rate: list[str] | None = None) -> bool:
     """Whether the passage writes the quantity's rate after the unit word that ends at `end`: the same parts per
     weight or volume, as kg in mg/kg, and the same period, or any period for a quantity that gives none, so 5 mg/kg
     daily writes 5 mg/kg and 5 mg/kg once daily writes 5 mg/kg/day, while 5 mg/mL never writes 5 mg/kg/day, 5 mg/kg
-    never writes 5 mg and 5 mg/kg twice daily never writes 5 mg/kg/day."""
+    never writes 5 mg and 5 mg/kg twice daily never writes 5 mg/kg/day. `rate` is the rate the claim writes after the
+    number, used when the recorded unit gives none, as the claim's 6 mg/kg does for a quantity read as 6 mg."""
     if not isinstance(unit, str):
         return True
     head = WRITTEN_UNIT.match(unit)
     theirs, mine = _rate(text, unit_words(text, end)[0]), _rate(unit, head.end()) if head else []
-    def timed(part: str) -> bool:
-        return part.split('\u00d7')[0] in RATE_TIMES
-    if [p for p in theirs if not timed(p)] != [p for p in mine if not timed(p)]:
+    if not mine and rate:
+        mine = rate
+    if [p for p in theirs if not _timed(p)] != [p for p in mine if not _timed(p)]:
         return False
-    periods = [p for p in mine if timed(p)]
-    return not periods or periods == [p for p in theirs if timed(p)]
+    periods = [p for p in mine if _timed(p)]
+    return not periods or periods == [p for p in theirs if _timed(p)]
 
 
 def _head(unit: Any) -> Any:
@@ -1286,7 +1322,8 @@ def _head(unit: Any) -> Any:
     return re.sub(r'\s+', ' ', found.group(1)) if found else unit
 
 
-def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | None = None) -> bool:
+def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | None = None,
+                  rate: list[str] | None = None) -> bool:
     """Whether a passage writes one number of a quantity with its unit: read by the text reader as the same kind and
     amount, counted in the same unit, so 2 weeks is written by 14 days; or written followed by a word naming its unit,
     as 0.9% saline or 0.9 per cent saline writes 0.9 % and 25/75 mg writes 25 mg and 75 mg, either way with the
@@ -1308,12 +1345,18 @@ def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | N
             ends = [part['span']['end'] for part in parts if isinstance(part.get('span'), dict)]
             alike = row['kind'] == kind or {row['kind'], kind} == {'age', 'duration'}
             if alike and theirs == counted and amount * scale in written_amounts and \
-                    (not ends or _same_rate(text, max(ends), unit)):
+                    (not ends or _same_rate(text, max(ends), unit, rate)):
                 return True
     matches = list(envelope_text.places(re.sub(f'[{envelope_text.DASH}]', ' ', text), number))
     if written and written != number:
         matches += list(re.finditer(rf'(?<![0-9.,]){re.escape(written)}(?![0-9]|[.,][0-9])', text))
+    words = [w for w, n in NUMBER_WORDS.items() if amount is not None and amount == n]
+    if words:
+        matches += list(re.finditer(rf'(?i)\b(?:{"|".join(words)})\b', text))
     for match in matches:
+        before = re.search(r'([^\W\d_]+)\s*$', text[:match.start()])
+        if kind == 'duration' and before and UNIT_OF.get(before.group(1).lower()) in _recorded_units(unit) - {None}:
+            return True
         if kind == 'sample_size':
             if isinstance(unit, str) and unit.split() and not _names_people(unit.split()[0]):
                 if _counts_unit(text, match.end(), unit):
@@ -1322,22 +1365,25 @@ def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | N
                 return True
             continue
         end = COMBINED_REST.match(text, match.end()).end()
-        if unit_named(text, end, unit) and _same_rate(text, end, unit):
+        end = SPREAD.match(text, end).end() if SPREAD.match(text, end) else end
+        if unit_named(text, end, unit) and _same_rate(text, end, unit, rate):
             return True
         elif not _recorded_units(unit) and isinstance(unit, str) and unit.split():
-            word = unit_words(text, match.end())[1]
-            if word is not None and word.casefold().rstrip('s') == unit.split()[0].casefold().rstrip('s'):
+            word = unit_words(text, end)[1]
+            if word is not None and word.casefold().rstrip('s') == unit.split()[0].casefold().rstrip('s') and \
+                    _same_rate(text, end, unit, rate):
                 return True
     return False
 
 
 def stated_in_sources(quantities: list[Record], sources: list[str], issues: list[Record],
-                      recorded: int = 0) -> list[Record]:
+                      recorded: int = 0, statement: str = '') -> list[Record]:
     """The quantities the claim states, each number kept only where a passage the claim's study results, or their
     studies' population, setting and groups, cite writes it, as `_part_in_text` reads it: in the quantity's unit or one
     it converts to, a sample size as a count of people. Any other is sent as `unreported` and listed as
     `quantity_not_in_source`, like any number no source gives. The first `recorded` quantities, those a person recorded,
-    are sent as recorded and still listed, with `sent` as `as_recorded`."""
+    are sent as recorded and still listed, with `sent` as `as_recorded`. A number the claim writes is held to the rate
+    the claim writes after it when its unit gives none."""
     found = []
     for index, quantity in enumerate(quantities):
         row = dict(quantity)
@@ -1345,8 +1391,12 @@ def stated_in_sources(quantities: list[Record], sources: list[str], issues: list
             held = row.get(part)
             if not isinstance(held, dict) or not isinstance(held.get('decimal'), str):
                 continue
-            written = (held.get('span') or {}).get('text')
-            if not any(_part_in_text(row['kind'], held['decimal'], row.get('unit'), text, written) for text in sources):
+            span = held.get('span') if isinstance(held.get('span'), dict) else {}
+            written = span.get('text')
+            rate = [part for part in _rate(statement, unit_words(statement, span['end'])[0]) if not _timed(part)] \
+                if statement and isinstance(span.get('end'), int) else None
+            if not any(_part_in_text(row['kind'], held['decimal'], row.get('unit'), text, written, rate)
+                       for text in sources):
                 kept = index < recorded
                 if not kept:
                     row[part] = unstated('unreported', QUANTITY_NOT_IN_SOURCE)
@@ -1729,7 +1779,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         cited_passages = [s for r in own for s in (*envelope_text.cited_texts(r, passage_text or {}),
                                                    *envelope_text.scope_cited_texts(studies.get(r.get('study_id')),
                                                                                     passage_text or {}))]
-        stated_quantities = stated_in_sources([*stated_quantities, *time_quantities], cited_passages, issues, by_person)
+        stated_quantities = stated_in_sources([*stated_quantities, *time_quantities], cited_passages, issues, by_person,
+                                              text)
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
