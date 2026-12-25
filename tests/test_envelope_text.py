@@ -1777,6 +1777,47 @@ def test_a_quantity_a_person_recorded_is_sent_as_recorded_and_listed_when_no_pas
     jsonschema.validate(rows[0]['envelope'], envelopes.definition('envelope'))
 
 
+def test_a_quantity_counts_as_a_person_s_only_where_every_decision_records_the_same_quantities():
+    statement = ('Hypertonic saline versus nebulised 0.9% saline lowered hospital admission in infants with acute '
+                 'bronchiolitis (risk ratio 0.87).')
+    dose = asked('dose', '0.9% saline', '%', value='0.9', subject='Comparator sodium chloride concentration')
+    cited = result('R1', 'S1')
+    cited['fields']['comparator'] = bound('Nebulised normal saline', 'W1-p5')
+    model = claim(text=statement, assertion=ASSERTION, asserted_scope=dict(SCOPE, quantities=[dose]))
+
+    def sent(decided):
+        rows, _ = built({'claims': [model], 'study_results': [cited], 'studies': [study()]}, decided=decided,
+                        passage_text={'W1-p5': 'Nebulised normal saline.'})
+        [quantity] = rows[0]['envelope']['scope']['asserted']['quantities']
+        listed = [i for i in rows[0]['issues'] if i['kind'] == 'quantity_not_in_source']
+        return rows[0]['recorded_by']['asserted_scope'], quantity['value'], [i.get('sent') for i in listed]
+
+    population = {k: v for k, v in SCOPE.items() if k != 'quantities'}
+    population['population'] = 'Infants under two'
+    only = {'C1': {'entry_id': 'E1', 'entry_ids': ['E1'], 'decided_by': {'kind': 'person'},
+                   'asserted_scope': population}}
+    assert sent(only) == ('person', {'state': 'unreported', 'note': envelopes.QUANTITY_NOT_IN_SOURCE}, [None])
+    first = dict(SCOPE, quantities=[dose], population='Infants')
+    second = dict(SCOPE, quantities=[dose], population='Babies')
+    differ = {'C1': {'entry_id': 'E2', 'entry_ids': ['E1', 'E2'], 'decided_by': {'kind': 'person'},
+                     'disagreements': {'asserted_scope': [('E1', first), ('E2', second)]}}}
+    recorded_by, value, marks = sent(differ)
+    assert recorded_by == 'people disagree' and value['decimal'] == '0.9' and marks == ['as_recorded']
+    assert 'quantities' not in envelopes.person_numbers({}, {'asserted_scope': [('E1', first),
+                                                                ('E2', dict(first, quantities=[]))]})
+    assert 'quantities' in envelopes.person_numbers({}, {'asserted_scope': [('E1', first), ('E2', second)]})
+    assert envelopes.person_numbers({'asserted_scope': 'x'}, {}) == set()
+
+
+def test_a_recorded_time_point_in_a_unit_the_protocol_does_not_record_is_listed_and_left_to_its_words():
+    issues = []
+    for unit in ('hour', 'minute'):
+        timing = {'value': {'value': '6', 'paragraph_ids': ['W1-p1']}, 'unit': unit, 'from': 'randomization'}
+        assert envelopes.typed_time_point(timing, envelopes.Values(True), issues, 'R1') is None
+    assert issues == [{'kind': 'timing_malformed', 'study_result_id': 'R1', 'fields': ['unit']}] * 2
+    assert envelopes.TIME_UNITS == ('day', 'week', 'month', 'year')
+
+
 def test_a_quantity_is_stated_by_a_passage_in_its_unit_or_one_it_converts_to():
     assert envelopes._part_in_text('duration', '2', 'weeks', 'Treatment lasted 14 days.')
     assert envelopes._part_in_text('age', '16', 'years', 'Children aged 6–16 years were enrolled.')
@@ -1803,5 +1844,22 @@ def test_a_quantity_is_stated_by_a_passage_in_its_unit_or_one_it_converts_to():
     assert envelopes._part_in_text('sample_size', '1', 'trial', 'Only 1 included trial reported it.')
     assert not envelopes._part_in_text('sample_size', '8', 'trials', 'In total 8 infants were followed.')
     assert not envelopes._part_in_text('sample_size', '8', 'trials', 'A dose of 8 mg was given.')
+    assert envelopes._part_in_text('sample_size', '279', 'participants', 'The cohort (n=279) across 10 centres.')
+    assert envelopes._part_in_text('sample_size', '279', 'participants', 'A cohort of 279 across 10 centres.')
+    assert envelopes._part_in_text('sample_size', '279', 'participants',
+                                   'A sample (n = 279); trials ran in 10 centres.')
+    assert not envelopes._part_in_text('sample_size', '8', 'participants', '8 trials, 1760 infants.')
+    assert not envelopes._part_in_text('sample_size', '8', 'infants', '8 trials, 1760 infants.')
+    assert envelopes._part_in_text('sample_size', '8', 'trials', '8 trials, 1760 infants.')
+    assert envelopes._part_in_text('age', '2', 'years', 'Children aged 24 months were enrolled.')
+    assert envelopes._part_in_text('dose', '0.9', '%', 'Nebulised 0.9 per cent saline.')
+    for unit, text, found in (
+            ('mg/kg/day', 'Each vial held 5 mg/mL.', False), ('mg/kg', 'Each vial held 5 mg/mL.', False),
+            ('mg', 'Each vial held 5 mg/mL.', False), ('mg', 'Each vial held 5 mg/kg.', False),
+            ('mg/kg/day', 'Given 5 mg orally.', False), ('mg/kg/day', 'Given 5 mg/kg/day orally.', True),
+            ('mg/kg/day', 'Given 5 mg/kg per day orally.', True), ('mg/day', 'Inulin 5 mg daily.', True),
+            ('mg/kg/day', 'Amoxicillin (5 mg/kg\ndaily) or placebo.', True),
+            ('mg', 'Inulin 5 mg daily.', True), ('mg', 'Inulin 5 mg/day.', True)):
+        assert envelopes._part_in_text('dose', '5', unit, text) is found, (unit, text)
     for unit in (None, {'state': 'unknown', 'note': 'x'}, ' '):
         assert not envelopes._part_in_text('dose', '0.9', unit, 'Normal (0.9%) saline.')
