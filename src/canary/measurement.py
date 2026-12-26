@@ -371,7 +371,8 @@ def _anchor(envelope: Record | None, start: int, end: int, origins: Record | Non
     assertion = envelope.get('assertion') or {}
     for path, found in _stated_parts(envelope):
         span = found.get('span')
-        if isinstance(span, dict) and span['start'] <= start and end <= span['end']:
+        if isinstance(span, dict) and type(span.get('start')) is int and type(span.get('end')) is int \
+                and span['start'] <= start and end <= span['end']:
             value = assertion.get('value') if isinstance(assertion.get('value'), dict) else {}
             precision = assertion.get('uncertainty') if isinstance(assertion.get('uncertainty'), dict) else {}
             return {'path': path, 'decimal': found['decimal'], 'span': span, 'relation': assertion.get('relation'),

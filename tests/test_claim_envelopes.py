@@ -2392,3 +2392,43 @@ def test_a_rebuild_and_a_read_serve_the_number_check_and_never_store_it_or_make_
     with sqlite3.connect(next(tmp_path.rglob(review_history.NAME))) as db:
         body = stored(db, 1)['body']
     assert b'number_not_in_evidence' not in (body if isinstance(body, bytes) else body.encode())
+
+
+def test_the_served_count_of_claims_with_issues_includes_the_number_check_and_keeps_the_stored_count():
+    import pathlib
+    graph = {'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.')],
+             'evidence': [{'id': 'E1', 'quote': 'No grade.'}]}
+    rows, _ = built(graph)
+    rows[0] = dict(rows[0], issues=[])
+    served = envelopes.number_checks({'claims': rows, 'counts': {'with_issues': 0}}, graph)
+    assert served['counts'] == {'with_issues': 0} and served['served_issues']['with_issues'] == 1
+    script = pathlib.Path('scripts/dashboard/index.html').read_text()
+    assert '${esc(found.served_issues?.with_issues ?? n.with_issues)} with issues' in script
+
+
+def test_a_malformed_stored_row_is_passed_over_and_never_fails_the_served_set():
+    graph = {'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.'),
+                        claim(id='C2', text='Eradication in grade 4.'),
+                        claim(id='C3', text='Eradication in grade 4.'),
+                        claim(id='C4', text='Eradication in grade 4.')],
+             'evidence': [{'id': 'E1', 'quote': 'No grade.'}]}
+    rows, _ = built(graph)
+    good = rows[0]['envelope']
+    rows[0] = dict(rows[0], issues=[None, 'text'])
+    rows[1] = dict(rows[1], envelope={'assertion': {'value': {'number': {'decimal': '4', 'span': {}}}}})
+    loose = {'number': {'decimal': '4', 'span': {'start': '0', 'end': 3}}}
+    rows[2] = dict(rows[2], envelope={'assertion': {'value': loose}, 'scope': 'x', 'outcome': ['y']})
+    rows[3] = dict(rows[3], envelope=dict(good, scope={'asserted': 'x'}, outcome={'scale': 'y', 'time_point': 'z'}))
+    served = envelopes.number_checks({'claims': [*rows, None], 'counts': {}}, graph)
+    numbers = [[i['number'] for i in r['issues'] if isinstance(i, dict) and i.get('kind') == 'number_not_in_evidence']
+               for r in served['claims'][:4]]
+    assert numbers == [['4'], ['4'], ['4'], ['4']]
+    assert served['claims'][0]['issues'][:2] == [None, 'text'] and served['claims'][4] is None
+    assert served['served_issues']['listed'] == 4
+
+
+def test_the_measurement_treats_a_malformed_stored_span_as_no_anchor():
+    from canary import measurement
+    envelope = {'assertion': {'value': {'number': {'decimal': '4', 'span': {}}},
+                              'uncertainty': {'low': {'decimal': '1', 'span': {'start': '0', 'end': 1}}}}}
+    assert measurement._anchor(envelope, 0, 1) is None

@@ -971,10 +971,13 @@ def _stated_parts(envelope: Record) -> Iterator[tuple[str, Record]]:
     """Each number of the parts an envelope says the statement states: its assertion, its asserted scope, the ends of
     each scale its outcome is measured on, and the outcome's time point when it is the one the claim records, which
     carries its span in the statement."""
-    yield from _numbers(envelope.get('assertion') or {}, '/assertion')
-    yield from _numbers(((envelope.get('scope') or {}).get('asserted')) or {}, '/scope/asserted')
-    yield from _numbers(((envelope.get('outcome') or {}).get('scale')) or [], '/outcome/scale')
-    time = ((envelope.get('outcome') or {}).get('time_point'))
+    def part(node: Any, key: str) -> Any:
+        return node.get(key) if isinstance(node, dict) else None
+
+    yield from _numbers(part(envelope, 'assertion') or {}, '/assertion')
+    yield from _numbers(part(part(envelope, 'scope'), 'asserted') or {}, '/scope/asserted')
+    yield from _numbers(part(part(envelope, 'outcome'), 'scale') or [], '/outcome/scale')
+    time = part(part(envelope, 'outcome'), 'time_point')
     if isinstance(time, dict) and isinstance(time.get('value'), dict) and 'span' in time['value']:
         yield '/outcome/time_point/value', time['value']
 
@@ -1498,7 +1501,8 @@ def unanchored_not_in_evidence(statement: Any, claim_id: Any, envelope: Record, 
     cited = {i for m in _CITE_RE.finditer(text) for i in range(m.start(), m.end())}
     kept = [i for i in range(len(text)) if i not in cited]
     stripped = ''.join(text[i] for i in kept)
-    spans = [found['span'] for _, found in _stated_parts(envelope) if isinstance(found.get('span'), dict)]
+    spans = [found['span'] for _, found in _stated_parts(envelope) if isinstance(found.get('span'), dict)
+             and type(found['span'].get('start')) is int and type(found['span'].get('end')) is int]
     quoted = set(_NUM_RE.findall(' '.join(q for q in quotes if isinstance(q, str))))
     listed: list[str] = []
     for match in _NUM_RE.finditer(stripped):
@@ -1520,8 +1524,9 @@ def number_checks(value: Record, answer: Any) -> Record:
     """The envelope set `value` as served, with `unanchored_not_in_evidence` run on each claim's statement and envelope
     against the evidence quotes and references of the run's `answer`, each failure added to the claim's issues. The
     check is read at each request and never stored, so it changes no stored set, edition or rebuild; `served_issues`
-    names it, with how many it lists, as left out of the set's bytes, counts and SHA-256. A withdrawn claim is not
-    checked."""
+    names it, with how many it lists and how many served claims have any issue, as left out of the set's bytes, counts
+    and SHA-256. A withdrawn claim is not checked, and a stored issue, envelope part or span in a shape Canary cannot
+    read is kept as stored and passed over, so one malformed row never fails the response."""
     from .measurement import cited_works
 
     answer = answer if isinstance(answer, dict) else {}
@@ -1546,9 +1551,11 @@ def number_checks(value: Record, answer: Any) -> Record:
                                        row['envelope'] if isinstance(row.get('envelope'), dict) else {},
                                        [quotes.get(i) for i in ids if isinstance(i, str)], issues, works)
         rows.append(dict(row, issues=issues))
-    listed = sum(1 for r in rows if isinstance(r, dict) for i in r['issues'] if i.get('kind') == NUMBER_CHECK)
+    served = [r for r in rows if isinstance(r, dict)]
+    listed = sum(1 for r in served for i in r['issues'] if isinstance(i, dict) and i.get('kind') == NUMBER_CHECK)
     return dict(value, claims=rows,
                 served_issues={'kinds': [NUMBER_CHECK], 'listed': listed,
+                               'with_issues': sum(1 for r in served if r['issues']),
                                'note': 'Read at each request from the claim and its cited evidence; not part of the '
                                        'stored envelope set, its bytes, its counts or its SHA-256.'})
 
