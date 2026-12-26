@@ -393,17 +393,18 @@ their studies' population, setting or groups, writes it in the quantity's unit o
 5 mg/kg/day is written by 5 mg/kg daily, once daily, once a day or per day, never by twice daily; a quantity that gives
 no period, as 5 mg/kg or 900 mg, is written with any; a rate may be written as /kg, per kg, CAF/kg or kg⁻¹ (·kg−1,
 .kg–1), a frequency after route words such as orally, or as qd, bid, tid, qid or every 12 hours, per dose restates the
-dose, and a claim that writes 6 mg/kg holds a quantity read as 6 mg to that rate; a number counts after ± its spread or
-a bracketed one, as in 216 (105–434) days, after its unit, as in week 10, and in words, as in one month or two doses; a
-sample size counts wherever the whole number is written without a unit or a count of something other than people in the
-words joined to it, as in n = 279, 27/35, 185 of the 385 infants or 52 trial participants, never in 52 full publications
-or for the 8 in "8 trials, 1760 infants"; one counted in trials counts only where the passage writes that many trials.
-Otherwise it is sent as `unreported` and listed as `quantity_not_in_source` with the quantity's kind, subject, number
-and unit, so it anchors nothing, or as `quantity_sources_unreadable` with the same fields when no passage the claim
-cites has text; a passage only another claim cites never counts, nor does a result's text field. A quantity every
-standing decision on the claim records alike is sent as recorded, even where the decisions differ on another field, and
-still listed, with `sent` as `as_recorded`; one a decision leaves out stays the research model's. A quantity matches one
-observed by kind, unit and value; how its subject is worded does not decide. A sample size the statement writes as a
+dose, a word naming no unit ends the rate, as in 2 weeks per protocol, and a claim that writes 6 mg/kg holds a quantity
+read as 6 mg to that rate; a number counts after ± its spread or a bracketed one, as in 216 (105–434) days, after its
+unit, as in week 10, and in words, as in one month or two doses; a sample size counts wherever the whole number is
+written without a unit or a count of something other than people in the words joined to it, as in n = 279, 27/35, 185 of
+the 385 infants or 52 trial participants, never in 52 full publications or for the 8 in "8 trials, 1760 infants"; one
+counted in trials counts only where the passage writes that many trials. Otherwise it is sent as `unreported` and listed
+as `quantity_not_in_source` with the quantity's kind, subject, number and unit, so it anchors nothing, or as
+`quantity_sources_unreadable` with the same fields when no passage the claim cites has text; a passage only another
+claim cites never counts, nor does a result's text field. A quantity every standing decision on the claim records alike
+is sent as recorded, even where the decisions differ on another field, and still listed, with `sent` as `as_recorded`;
+one a decision leaves out stays the research model's. A quantity matches one observed by kind, unit and value; how its
+subject is worded does not decide. A sample size the statement writes as a
 group's total in
 the group comparison matches only that group's recorded total, by role, or the results' whole total, so it cannot
 pass on the other arm's; a group that records no role takes the one its description gives, as in the group comparison.
