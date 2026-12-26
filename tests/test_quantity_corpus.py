@@ -12,8 +12,11 @@ pin's `readers`: a change to any of them fails the suite until the corpus test p
 import hashlib
 import inspect
 import json
+import numbers
 import os
 import re
+import subprocess
+import sys
 import types
 from pathlib import Path
 from typing import Any
@@ -31,16 +34,21 @@ ROOTS = (claim_envelopes.stated_in_sources, envelope_text.cited_texts, envelope_
 LISTED = ('quantity_not_in_source', 'quantity_sources_unreadable')
 
 
-def _canonical(value: Any) -> str:
+def _canonical(value: Any, reached: list[Any]) -> str:
+    if isinstance(value, (types.FunctionType, type)):
+        reached.append(value)
+        return f'{value.__module__}.{value.__qualname__}'
     if isinstance(value, re.Pattern):
         return f're({value.pattern!r},{value.flags})'
     if isinstance(value, (set, frozenset)):
-        return '{' + ','.join(sorted(_canonical(v) for v in value)) + '}'
+        return '{' + ','.join(sorted(_canonical(v, reached) for v in value)) + '}'
     if isinstance(value, dict):
-        return '{' + ','.join(f'{_canonical(k)}:{_canonical(v)}' for k, v in value.items()) + '}'
+        return '{' + ','.join(f'{_canonical(k, reached)}:{_canonical(v, reached)}' for k, v in value.items()) + '}'
     if isinstance(value, (list, tuple)):
-        return '[' + ','.join(_canonical(v) for v in value) + ']'
-    return repr(value)
+        return '[' + ','.join(_canonical(v, reached) for v in value) + ']'
+    if isinstance(value, (str, bytes, numbers.Number)) or value is None:
+        return repr(value)
+    raise TypeError(f'the fingerprint cannot read a {type(value).__name__}')
 
 
 def _names(code: types.CodeType) -> set[str]:
@@ -51,26 +59,42 @@ def _names(code: types.CodeType) -> set[str]:
     return found
 
 
+def _ours(value: Any) -> bool:
+    return getattr(value, '__name__', '').startswith('canary') if isinstance(value, types.ModuleType) else \
+        getattr(value, '__module__', '').startswith('canary')
+
+
 def readers() -> str:
-    """The SHA-256 of the source of every function the source check reaches from `ROOTS`, within Canary, and of every
-    table, pattern and constant those functions read."""
+    """The SHA-256 of the source of every Canary function and class the source check reaches from `ROOTS`, by name or
+    as an attribute of a Canary module, and of every table, pattern and constant they read, the functions held in
+    those tables included."""
     parts: dict[str, str] = {}
-    pending = list(ROOTS)
+    pending: list[Any] = list(ROOTS)
     while pending:
-        function = pending.pop()
-        key = f'{function.__module__}.{function.__qualname__}'
+        reader = pending.pop()
+        key = f'{reader.__module__}.{reader.__qualname__}'
         if key in parts:
             continue
-        parts[key] = inspect.getsource(function)
-        for name in sorted(_names(function.__code__)):
-            if name not in function.__globals__:
-                continue
-            value = function.__globals__[name]
-            if isinstance(value, types.FunctionType):
-                if value.__module__.startswith('canary'):
-                    pending.append(value)
-            elif not isinstance(value, (types.ModuleType, type)) and not callable(value):
-                parts[f'{function.__module__}.{name}'] = _canonical(value)
+        parts[key] = inspect.getsource(reader)
+        if isinstance(reader, type):
+            continue
+        scope = reader.__globals__
+        modules = [value for value in scope.values() if isinstance(value, types.ModuleType) and _ours(value)]
+        for name in sorted(_names(reader.__code__)):
+            places = ([(reader.__module__, scope[name])] if name in scope else []) + \
+                [(module.__name__, getattr(module, name)) for module in modules if hasattr(module, name)]
+            for home, value in places:
+                if isinstance(value, (types.ModuleType, types.GenericAlias)) or type(value).__module__ == 'typing':
+                    continue
+                if isinstance(value, (types.FunctionType, type)):
+                    if _ours(value):
+                        pending.append(value)
+                elif not callable(value) or isinstance(value, re.Pattern):
+                    reached: list[Any] = []
+                    parts[f'{home}.{name}'] = _canonical(value, reached)
+                    pending.extend(found for found in reached if _ours(found))
+                else:
+                    raise TypeError(f'the fingerprint cannot read {home}.{name}')
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
@@ -90,6 +114,26 @@ def unstated(run: Path) -> list[list[str]]:
                                  editions=editions)
     return sorted([claim['claim_id'], issue['kind'], issue['quantity_kind'], issue['decimal'], str(issue['unit'])]
                   for claim in built['claims'] for issue in claim['issues'] if issue['kind'] in LISTED)
+
+
+def test_the_fingerprint_reads_the_readers_and_tables_reached_through_another_module(monkeypatch):
+    before = readers()
+    monkeypatch.setitem(envelope_text.MASSES, 'mcg', 1)
+    assert readers() != before
+    monkeypatch.undo()
+    assert readers() == before
+    reached = {f'{f.__module__}.{f.__qualname__}' for f in ROOTS}
+    assert len(reached) == 3
+    source = inspect.getsource
+    monkeypatch.setattr(inspect, 'getsource', lambda f: source(f) + ('#' if f.__name__ == 'quantities' else ''))
+    assert readers() != before
+
+
+def test_the_fingerprint_is_the_same_in_another_process():
+    script = 'import sys; sys.path.insert(0, "tests"); import test_quantity_corpus as t; print(t.readers())'
+    seen = {subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, check=True,
+                           env={**os.environ, 'PYTHONHASHSEED': seed}).stdout.strip() for seed in ('1', '2')}
+    assert seen == {readers()}
 
 
 def test_the_text_readers_are_the_ones_the_corpus_was_checked_with():

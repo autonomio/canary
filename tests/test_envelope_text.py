@@ -1840,6 +1840,23 @@ def test_a_quantity_is_stated_in_the_notations_passages_use():
         assert envelopes._part_in_text(kind, number, unit, text, None, rate) is found, (number, unit, text)
 
 
+def test_a_word_after_the_unit_that_names_no_unit_is_not_read_as_a_rate():
+    for kind, number, unit, text, rate, found in (
+            ('duration', '2', 'weeks', 'Patients were treated for 2 weeks per protocol.', None, True),
+            ('dose', '5', 'mg', 'Given 5 mg per protocol.', None, True),
+            ('dose', '5', 'mg', 'Given 5 mg per os.', None, True),
+            ('duration', '2', 'weeks', 'For 2 weeks and/or until discharge.', None, True),
+            ('duration', '12', 'weeks', 'For 12 weeks type-1 patients.', None, True),
+            ('dose', '5', 'mg/kg', 'Given 5 mg per protocol.', None, False),
+            ('dose', '5', 'mg/kg/day', 'Given 5 mg/kg per protocol once daily.', None, True),
+            ('dose', '6', 'mg', 'Given 6 mg per protocol.', ['kg'], False)):
+        assert envelopes._part_in_text(kind, number, unit, text, None, rate) is found, (number, unit, text)
+    quantity = {'kind': 'dose', 'value': {'decimal': '6', 'span': {'start': 6, 'end': 7, 'text': '6'}}, 'unit': 'mg'}
+    issues = []
+    kept = envelopes.stated_in_sources([quantity], ['Capsules were 6 mg.'], issues, 0, 'Acute 6 mg per protocol.')
+    assert kept[0]['value']['decimal'] == '6' and issues == []
+
+
 def test_a_quantity_whose_cited_passages_have_no_text_is_listed_as_unchecked():
     quantity = {'kind': 'dose', 'value': {'decimal': '6', 'span': {'start': 6, 'end': 7, 'text': '6'}}, 'unit': 'mg'}
     for sources in ([], ['', '  ']):

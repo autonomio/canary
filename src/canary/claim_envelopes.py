@@ -1264,12 +1264,12 @@ def _rate(text: str, end: int) -> list[str]:
     per day, mg/kg daily, mg/kg orally once daily, mg/kg once a day, mg/kg qd and mg/kg every 24 hours. A dose given
     more than once in the period keeps the count, so twice daily, bid and every 12 hours give day×2. Per dose restates
     the dose and gives nothing, and a period already written is not given again by a later one, as in mg/kg/day
-    divided twice daily."""
+    divided twice daily. Reading stops at a word that names no unit, as protocol in per protocol does."""
     parts = []
-    while (found := RATE_PART.match(text, end)) is not None:
-        word = (found.group(1) or found.group(2)).lower()
-        if UNIT_OF.get(word, word) not in PER_DOSE:
-            parts.append(UNIT_OF.get(word, word))
+    while (found := RATE_PART.match(text, end)) is not None and \
+            (named := UNIT_OF.get((found.group(1) or found.group(2)).lower())) is not None:
+        if named not in PER_DOSE:
+            parts.append(named)
         end = found.end()
     often = FREQUENCY.match(text, end)
     if often is not None and not any(_timed(part) for part in parts):
