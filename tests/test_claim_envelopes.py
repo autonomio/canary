@@ -67,7 +67,8 @@ def study(identifier='S1', **fields):
 
 
 def value_issues(row):
-    return [i for i in row['issues'] if not i['kind'].endswith('_not_recorded')]
+    return [i for i in row['issues']
+            if not i['kind'].endswith('_not_recorded') and i['kind'] != 'number_not_in_evidence']
 
 
 def built(graph, *, null_applies=True, decided=None, **views):
@@ -598,7 +599,8 @@ def test_each_value_type_takes_its_value_from_the_result_or_the_claims_record():
     assert typed('boolean', present=True)['envelope']['assertion']['value'] == {'type': 'boolean', 'present': True}
     assert typed('quantitative')['envelope']['assertion']['relation'] == 'comparative'
     quantitative = typed('quantitative')
-    assert quantitative['issues'] == []
+    assert quantitative['issues'] == [{'kind': 'number_not_in_evidence', 'number': n, 'claim_id': 'C1'}
+                                      for n in ('0.9', '1.5')]
     assert quantitative['envelope']['assertion']['uncertainty'] == {
         'state': 'unknown', 'note': 'The study reports a range. Canary keeps this precision in the study result and omits it from the envelope.'}
 
@@ -1558,7 +1560,7 @@ assert.match(envelopeEstimate({measure:'odds_ratio',value:at('2',0),interval:{le
                  'estimate_not_above_zero', 'estimate_interval_reversed', 'estimate_level_out_of_range',
                  'estimate_interval_partly_stated', 'estimate_level_not_in_source', 'level_not_in_source',
                  'relation_not_randomised', 'quantity_not_in_source', 'quantity_sources_unreadable',
-                 'test_unreadable'):
+                 'test_unreadable', 'number_not_in_evidence'):
         assert kind + ':`' in script
 
 
@@ -2281,3 +2283,64 @@ def test_a_malformed_allocation_is_read_as_unclear_and_never_falls_back_to_the_d
     malformed['studies'][0]['characteristics']['allocation']['passage_ids'] = 3
     rows, _ = built(malformed)
     assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+
+
+def _unchecked(text, *quotes, evidence_ids=('E1',)):
+    graph = {'claims': [claim(text=text, evidence_ids=list(evidence_ids))],
+             'evidence': [{'id': f'E{n}', 'quote': quote} for n, quote in enumerate(quotes, 1)]}
+    rows, _ = built(graph)
+    return rows[0], [i for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence']
+
+
+def test_a_number_an_envelope_anchors_is_not_checked_against_the_evidence():
+    row, listed = _unchecked('Eradication was 1.22 times as likely with the synbiotic.', 'Eradication was more likely.')
+    assert row['anchors'] == {'values': 1, 'anchored': 1}
+    assert listed == []
+
+
+def test_an_unanchored_number_missing_from_the_evidence_quotes_is_listed_once_with_the_claim():
+    row, listed = _unchecked('Eradication was 1.22 times as likely with 0.9% saline, 0.9% again [3].', 'normal saline')
+    assert listed == [{'kind': 'number_not_in_evidence', 'number': '0.9%', 'claim_id': 'C1'}]
+    assert row['statement'] == 'Eradication was 1.22 times as likely with 0.9% saline, 0.9% again [3].'
+    assert row['envelope']['assertion']['value']['number']['decimal'] == '1.22'
+
+
+def test_an_unanchored_number_written_in_a_cited_quote_passes():
+    _, listed = _unchecked('Eradication was 1.22 times as likely with 0.9% saline in grade 4.', 'Grade 4',
+                           '0.9% saline', evidence_ids=('E1', 'E2'))
+    assert listed == []
+
+
+def test_only_the_quotes_the_claim_cites_count_and_a_malformed_one_is_skipped():
+    _, listed = _unchecked('Eradication was 1.22 times as likely in grade 4.', 'Grade 4', evidence_ids=('E2',))
+    assert [i['number'] for i in listed] == ['4']
+    rows, _ = built({'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.')],
+                     'evidence': [{'id': 'E1', 'quote': None}, 'not evidence']})
+    assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == ['4']
+
+
+def test_the_check_is_the_write_time_rule_on_unanchored_numbers():
+    from canary.papers import Paper
+    from canary.synthesize import validate_claims
+    text = 'Eradication was 1.22 times as likely in grade 4 and 12 sites.'
+    paper = Paper(ref='W1', title='T', abstract='Eradication in grade 4.', evidence='abstract')
+    _, validation = validate_claims([{'id': 'C1', 'text': text, 'support': 'supported',
+                                      'evidence': [{'paper': 1, 'span': 'Eradication in grade 4.'}]}], [paper])
+    written = next(r for r in validation['rejected'] if 'not present' in r)
+    _, listed = _unchecked(text, 'Eradication in grade 4.')
+    assert written.endswith("numbers ['1.22', '12'] not present in evidence spans")
+    assert [i['number'] for i in listed] == ['12']
+
+
+def test_a_number_the_measurement_drops_as_naming_something_is_not_checked():
+    text = ('In this review of 54 full publications, Smith et al. 2018 found eradication 1.22 times as likely '
+            'in grade 4.')
+    graph = {'claims': [claim(text=text)], 'evidence': [{'id': 'E1', 'quote': 'Eradication was more likely.'}],
+             'references': [{'paper': {'authors': ['John Smith'], 'year': 2018}}]}
+    rows, _ = built(graph)
+    assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == ['4']
+    cited = {'claims': [claim(text='Smith 2018 found eradication 1.22 times as likely in grade 4.')],
+             'evidence': graph['evidence']}
+    for references, listed in (([], ['2018', '4']), (graph['references'], ['4'])):
+        rows, _ = built(dict(cited, references=references))
+        assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == listed

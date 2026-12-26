@@ -12,6 +12,7 @@ from . import envelope_text, study_table
 from .envelope_text import DECIMAL_LENGTH, POWER, power_value
 from .coverage_protocol import ALLOCATIONS, RANDOMISED_ARMS, SCOPE_LISTS, SCOPE_TEXTS, TIME_UNITS
 from .coverage_protocol import TIME_ORIGINS as PROTOCOL_ORIGINS
+from .synthesize import _CITE_RE, _NUM_RE
 
 if TYPE_CHECKING:
     from jsonschema import Draft202012Validator
@@ -1484,6 +1485,32 @@ def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
     return counted
 
 
+def unanchored_not_in_evidence(statement: Any, claim_id: Any, envelope: Record, quotes: list[Any],
+                               issues: list[Record], works: frozenset[tuple[str, int]] = frozenset()) -> None:
+    """The number check `synthesize.validate_claims` runs when a claim is written, run on the numbers no envelope value
+    carries: with citation markers taken out, each number the statement writes that is not written in the quotes of
+    the evidence the claim cites is listed once as `number_not_in_evidence`, with the claim. A number an envelope
+    value's span covers is not checked, nor one `measurement.name_number` says names something, such as a publication
+    year of the run's `works`, so the check judges the numbers the measurement judges. Nothing else changes."""
+    from .measurement import name_number
+
+    text = statement if isinstance(statement, str) else ''
+    kept = [i for i in range(len(text)) if not any(m.start() <= i < m.end() for m in _CITE_RE.finditer(text))]
+    stripped = ''.join(text[i] for i in kept)
+    spans = [found['span'] for _, found in _stated_parts(envelope) if isinstance(found.get('span'), dict)]
+    quoted = set(_NUM_RE.findall(' '.join(q for q in quotes if isinstance(q, str))))
+    listed: list[str] = []
+    for match in _NUM_RE.finditer(stripped):
+        number = match.group()
+        start, end = kept[match.start()], kept[match.end() - 1 - number.endswith('%')] + 1
+        if any(span['start'] <= start and end <= span['end'] for span in spans) \
+                or name_number(text, start, end, works) is not None:
+            continue
+        if number not in quoted and number not in listed:
+            listed.append(number)
+    issues.extend({'kind': 'number_not_in_evidence', 'number': number, 'claim_id': claim_id} for number in listed)
+
+
 def successors(everything: list[Record]) -> dict[str, Record]:
     """The entry that replaces each entry, by the ID it replaces, among every recorded entry that carries a decision."""
     return {row['replaces']: row for row in everything
@@ -1631,6 +1658,9 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
     claims = _rows(graph.get('claims'))
     shared_ids = {i for i in (c.get('id') for c in claims) if [c.get('id') for c in claims].count(i) > 1}
     seen: dict[Any, int] = {}
+    quotes = {e.get('id'): e.get('quote') for e in _rows(graph.get('evidence')) if isinstance(e.get('id'), str)}
+    from .measurement import cited_works
+    works = cited_works({'answer': graph})
 
     def occurrence(claim: Record) -> Record:
         if claim.get('id') not in shared_ids:
@@ -1823,6 +1853,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 envelope['outcome']['scale'] = found_scales
                 read.append('/outcome/scale')
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
+        unanchored_not_in_evidence(claim.get('text'), claim.get('id'), envelope, [
+            quotes.get(i) for i in claim.get('evidence_ids') or [] if isinstance(i, str)], issues, works)
         row['origins'] = origins(envelope, read, claimed)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
         cited.update(study_ids)
