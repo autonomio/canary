@@ -18,20 +18,34 @@ def groups(*rows):
     return [{'group_id': g, 'value': bound(v), 'standard_deviation': None, 'denominator': bound(n)} for g, v, n in rows]
 
 
+def quantity_words(statement, recorded=None, time_point=None):
+    pieces = [q['words'] for q in [*(recorded or []), time_point]
+              if isinstance(q, dict) and isinstance(q.get('words'), str)]
+    for row in envelope_text.quantities(statement, spans=True):
+        ends = [row[k]['span'] for k in ('value', 'low', 'high') if isinstance(row.get(k), dict) and 'span' in row[k]]
+        if ends:
+            last = envelopes.unit_words(statement, max(e['end'] for e in ends))[0]
+            pieces.append(statement[min(e['start'] for e in ends):last])
+    return '; '.join(pieces)
+
+
 def compared(statement=STATEMENT, *, synbiotic=SYNBIOTIC, control=CONTROL, rows=None, qualitative=QUALITATIVE,
              units='%', population='Children aged 6–16 years', time='4–6 weeks after treatment', recorded=None,
              assertion=ASSERTION, graph=None, scope=None):
     found = result(estimate=dict(bound('1.31'), origin='calculated'), groups=rows or groups(('G1', '77.1', '35'), ('G2', '58.8', '34')),
-                   qualitative=bound(qualitative), time_point=bound(time),
+                   qualitative=bound(qualitative, 'W1-p8'), time_point=bound(time),
                    precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('0.94'), 'high': bound('1.83')})
     found['outcome_result'].update(recorded or {})
-    found['fields'].update(intervention=bound(SYNBIOTIC), comparator=bound(CONTROL), units=bound(units))
+    found['fields'].update(intervention=bound(SYNBIOTIC), comparator=bound(CONTROL), setup=bound('Children', 'W1-p5'),
+                           units=bound(units))
     described = study(groups=[{'id': 'G1', 'description': bound(synbiotic)}, {'id': 'G2', 'description': bound(control)}])
     described['characteristics']['population'] = bound(population)
     scoped = {'asserted_scope': scope} if scope is not None else {}
     rows, _ = built({'claims': [claim(text=statement, assertion=assertion, **scoped)], 'study_results': [found],
                      'studies': [described],
-                     **(graph or {})})
+                     **(graph or {})},
+                    passage_text={'W1-p5': quantity_words(statement, recorded=(scope or {}).get('quantities')),
+                                  'W1-p8': 'Table 2.'})
     return rows[0]
 
 
@@ -271,14 +285,15 @@ def from_fields(statement=STATEMENT, *, rows=None, kind='binary', quantities=(),
                                                   ('G2', 'comparator', '58.8', '20', '34')),
                    qualitative=bound('Authors report p = 0.16.'), time_point=bound('4–6 weeks after treatment'),
                    timing=timing, **changes)
-    found['fields'].update(intervention=bound('Synbiotic'), comparator=bound('Control'), units=bound(units))
+    found['fields'].update(intervention=bound('Synbiotic'), comparator=bound('Control'),
+                           setup=bound('Children', 'W1-p5'), units=bound(units))
     if older:
         for name in ('outcome_kind', 'timing', 'quantities'):
             found['outcome_result'].pop(name)
     described = study(groups=[{'id': 'G1', 'description': bound('Arm A')}, {'id': 'G2', 'description': bound('Arm B')}])
     described['characteristics']['population'] = bound('Children aged 6–16 years')
     rows_built, _ = built({'claims': [claim(text=statement, assertion=ASSERTION)], 'study_results': [found],
-                           'studies': [described]})
+                           'studies': [described]}, passage_text={'W1-p5': quantity_words(statement)})
     return rows_built[0]
 
 
@@ -932,12 +947,14 @@ def claimed(statement, recorded=(), time_point=None, quantities_observed=(), tim
                    quantities=list(quantities_observed),
                    groups=recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34')),
                    time_point=bound('6 weeks after randomization'), timing=timing)
-    found['fields'].update(intervention=bound('Synbiotic'), comparator=bound('Control'), units=bound('%'))
+    found['fields'].update(intervention=bound('Synbiotic'), comparator=bound('Control'),
+                           setup=bound('Children', 'W1-p5'), units=bound('%'))
     scope = dict(SCOPE, quantities=None if recorded is None else list(recorded), time_point=time_point)
     if older:
         scope = {k: v for k, v in scope.items() if k not in ('quantities', 'time_point')}
     rows, _ = built({'claims': [claim(text=statement, assertion=ASSERTION, asserted_scope=scope, **changes)],
-                     'study_results': [found], 'studies': [study()]})
+                     'study_results': [found], 'studies': [study()]},
+                    passage_text={'W1-p5': quantity_words(statement, recorded, time_point)})
     return rows[0]
 
 
@@ -1047,9 +1064,10 @@ def test_claim_quantities_that_are_not_a_list_are_listed_and_the_text_reader_use
     from test_claim_envelopes import SCOPE
     found = result(quantities=[quantity('dose', 'mg', '900')], outcome_kind='binary', timing=None,
                    groups=recorded_groups(('G1', 'intervention', '77.1', '27', '35'), ('G2', 'comparator', '58.8', '20', '34')))
+    found['fields']['setup'] = bound('Children', 'W1-p5')
     rows, _ = built({'claims': [claim(text='Inulin 900 mg raised eradication.', assertion=ASSERTION,
                                       asserted_scope=dict(SCOPE, quantities={'kind': 'dose'}, time_point='6 weeks'))],
-                     'study_results': [found], 'studies': [study()]})
+                     'study_results': [found], 'studies': [study()]}, passage_text={'W1-p5': 'Inulin 900 mg'})
     row = rows[0]
     assert {'kind': 'asserted_quantity_malformed', 'quantity': None, 'fields': ['quantities']} in row['issues']
     assert {'kind': 'asserted_time_point_malformed', 'fields': ['time_point']} in row['issues']
@@ -1651,6 +1669,23 @@ def test_a_scale_keeps_its_signs_and_its_range_is_corroborated_by_value():
     assert read('Pain fell on a 0–10 pain scale.', 'ages 10-100') == ([], [{'kind': 'scale_not_in_result', 'low': '0', 'high': '10'}])
 
 
+def test_a_result_field_vouches_for_a_level_only_where_it_cites_a_passage_that_can_be_read():
+    qualitative = 'The table gives each risk ratio with its 95% CI.'
+    passages = {'W1-p8': 'Table 2.'}
+    for field, found in ((bound(qualitative, 'W1-p8'), True), (bound(qualitative), False), (qualitative, False),
+                         (bound(qualitative, 'W1-p9'), False)):
+        result = {'outcome_result': {'qualitative': field}}
+        assert envelope_text.level_in_sources('95', envelope_text.level_sources(result, passages)) is found
+    precision = {'kind': 'confidence_interval', 'level': bound('95'), 'text': '95% CI 0.94 to 1.83'}
+    assert not envelope_text.level_in_sources('95', envelope_text.level_sources(
+        {'outcome_result': {'precision': precision}}, passages))
+    assert envelope_text.level_sources({'outcome_result': {'qualitative': bound(qualitative, 'W1-p8')}}, None) == []
+    row = compared(ESTIMATED, recorded={'qualitative': bound(QUALITATIVE)})
+    assert row['envelope']['assertion']['value']['estimate']['interval']['level'] == {
+        'state': 'unreported', 'note': envelope_text.LEVEL_NOT_IN_SOURCE}
+    assert {'kind': 'estimate_level_not_in_source', 'study_result_id': 'R1', 'level': '95'} in row['issues']
+
+
 def test_a_passage_a_correction_replaced_no_longer_vouches_for_the_result():
     old = {'value': '95', 'paragraph_ids': ['W1-p9']}
     result = {'outcome_result': {'precision': {'kind': 'confidence_interval', 'level': {
@@ -1659,3 +1694,310 @@ def test_a_passage_a_correction_replaced_no_longer_vouches_for_the_result():
     passages = {'W1-p7': 'CI = confidence interval.', 'W1-p8': 'p = 0.16 (95% CI).', 'W1-p9': 'LSM difference (95% CI).'}
     assert envelope_text.cited_texts(result, passages) == ['CI = confidence interval.']
     assert not envelope_text.level_in_sources('95', envelope_text.level_sources(result, passages))
+
+
+def test_a_claimed_quantity_is_sent_only_where_a_passage_its_results_cite_states_it():
+    statement = ('Hypertonic saline versus nebulised 0.9% saline lowered hospital admission in infants with acute '
+                 'bronchiolitis (risk ratio 0.87).')
+    dose = asked('dose', '0.9% saline', '%', value='0.9', subject='Comparator sodium chloride concentration')
+    at = statement.index('0.9%')
+    cited = result('R1', 'S1')
+    cited['fields']['comparator'] = bound('Nebulised normal saline', 'W1-p5')
+    other = result('R2', 'S1')
+    other['fields']['comparator'] = bound('Nebulised normal (0.9%) saline', 'W1-p6')
+
+    def sent(passage):
+        first = claim(text=statement, assertion=ASSERTION, asserted_scope=dict(SCOPE, quantities=[dose]))
+        second = claim(id='C2', text='Hypertonic saline shortened hospital stay.', study_result_ids=['R2'])
+        rows, _ = built({'claims': [first, second],
+                         'study_results': [cited, other], 'studies': [study()]},
+                        passage_text={'W1-p5': passage, 'W1-p6': 'Nebulised normal (0.9%) saline.'})
+        return rows[0]
+
+    row = sent('Infants treated with nebulised normal saline (risk ratio (RR) of 0.87, 95% CI 0.78 to 0.97).')
+    [quantity] = row['envelope']['scope']['asserted']['quantities']
+    assert quantity['value'] == {'state': 'unreported', 'note': envelopes.QUANTITY_NOT_IN_SOURCE}
+    assert {'kind': 'quantity_not_in_source', 'quantity': 1, 'quantity_kind': 'dose',
+            'subject': 'Comparator sodium chloride concentration', 'decimal': '0.9', 'unit': '%'} in row['issues']
+    assert '/scope/asserted/quantities/0/value' not in row['origins']
+    jsonschema.validate(row['envelope'], envelopes.definition('envelope'))
+    row = sent('Infants treated with nebulised normal (0.9%) saline (risk ratio (RR) of 0.87).')
+    [quantity] = row['envelope']['scope']['asserted']['quantities']
+    assert quantity['value'] == {'decimal': '0.9', 'span': {'start': at, 'end': at + 3, 'text': '0.9'}}
+    assert row['origins']['/scope/asserted/quantities/0/value'] == envelope_text.CLAIM
+    assert not [i for i in row['issues'] if i['kind'] == 'quantity_not_in_source']
+
+
+def test_a_claimed_quantity_counts_a_passage_its_study_s_population_or_groups_cite():
+    statement = 'In children aged 6–16 years, the synbiotic raised eradication (risk ratio 1.31).'
+    age = asked('age', '6–16 years', 'years', low='6', high='16', subject='Children')
+    described = study(groups=[{'id': 'G1', 'description': bound('Synbiotic', 'W1-p7')}])
+    described['characteristics']['population'] = bound('Children aged 6-16 years', 'W1-p6')
+
+    def sent(passages, shared=None):
+        cited = result('R1', 'S1')
+        cited['fields']['setup'] = bound('Children', 'W1-p5')
+        if shared is not None:
+            described['shared_with'] = [{'study_id': 'S2', 'passage_ids': [shared]}]
+        first = claim(text=statement, assertion=ASSERTION, asserted_scope=dict(SCOPE, quantities=[age]))
+        rows, _ = built({'claims': [first],
+                         'study_results': [cited], 'studies': [described]},
+                        passage_text={'W1-p5': 'Children were enrolled.', **passages})
+        return rows[0]
+
+    for passages in ({'W1-p6': 'Children aged 6–16 years.'}, {'W1-p7': 'Synbiotic for children aged 6–16 years.'}):
+        row = sent(passages)
+        [quantity] = row['envelope']['scope']['asserted']['quantities']
+        assert quantity['low']['decimal'] == '6' and quantity['high']['decimal'] == '16'
+        assert not [i for i in row['issues'] if i['kind'] == 'quantity_not_in_source']
+    described['characteristics']['population'] = bound('Children aged 6-16 years')
+    described['groups'] = []
+    row = sent({'W1-p9': 'Children aged 6–16 years.'}, shared='W1-p9')
+    [quantity] = row['envelope']['scope']['asserted']['quantities']
+    assert quantity['low'] == {'state': 'unreported', 'note': envelopes.QUANTITY_NOT_IN_SOURCE}
+    assert [i['decimal'] for i in row['issues'] if i['kind'] == 'quantity_not_in_source'] == ['6', '16']
+
+
+def test_a_quantity_a_person_recorded_is_sent_as_recorded_and_listed_when_no_passage_states_it():
+    statement = ('Hypertonic saline versus nebulised 0.9% saline lowered hospital admission in infants with acute '
+                 'bronchiolitis (risk ratio 0.87).')
+    dose = asked('dose', '0.9% saline', '%', value='0.9', subject='Comparator sodium chloride concentration')
+    cited = result('R1', 'S1')
+    cited['fields']['comparator'] = bound('Nebulised normal saline', 'W1-p5')
+    scope = dict(SCOPE, quantities=[dose])
+    decided = {'C1': {'entry_id': 'E1', 'entry_ids': ['E1'], 'decided_by': {'kind': 'person'}, 'asserted_scope': scope}}
+    rows, _ = built({'claims': [claim(text=statement, assertion=ASSERTION)], 'study_results': [cited],
+                     'studies': [study()]}, decided=decided, passage_text={'W1-p5': 'Nebulised normal saline.'})
+    assert rows[0]['recorded_by']['asserted_scope'] == 'person'
+    [quantity] = rows[0]['envelope']['scope']['asserted']['quantities']
+    assert quantity['value']['decimal'] == '0.9'
+    assert {'kind': 'quantity_not_in_source', 'quantity': 1, 'quantity_kind': 'dose',
+            'subject': 'Comparator sodium chloride concentration', 'decimal': '0.9', 'unit': '%',
+            'sent': 'as_recorded'} in rows[0]['issues']
+    jsonschema.validate(rows[0]['envelope'], envelopes.definition('envelope'))
+
+
+def test_a_dose_is_stated_in_another_mass_unit_and_with_its_rate_and_how_often_it_is_given():
+    for number, unit, text, found in (
+            ('500', 'mcg/kg', 'Dexamethasone 0.5 mg/kg.', True), ('500', 'mcg/kg/day', 'Given 0.5 mg/kg/day.', True),
+            ('500', 'mcg/kg/day', 'Given 0.5 mg/kg once daily.', True), ('0.5', 'g', 'Given 500 mg.', True),
+            ('500', 'mcg/kg', 'Given 0.5 mg.', False), ('500', 'mcg', 'Given 0.5 mg/kg.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg daily.', True), ('5', 'mg/kg/day', 'Given 5 mg/kg once daily.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg once a day.', True), ('5', 'mg/kg/day', 'Given 5 mg/kg every day.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg twice daily.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg three times a day.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg weekly.', False), ('5', 'mg/kg/day', 'Given 5 mg/kg.', True),
+            ('5', 'mg/kg', 'Given 5 mg/kg daily.', True), ('5', 'mg/kg', 'Given 5 mg/kg once daily.', True),
+            ('5', 'mg/kg', 'Given 5 mg/kg twice daily.', True), ('5', 'mg', 'Given 5 mg/kg daily.', False)):
+        assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
+    for number, unit, text, found in (
+            ('5', 'mg per kg per day', 'Each vial held 5 mg/mL.', False),
+            ('5', 'mg per kg', 'Each vial held 5 mg/mL.', False),
+            ('5', 'mg per kg per day', 'Given 5 mg/kg/day.', True),
+            ('5', 'milligrams per kilogram', 'Given 5 mg/kg.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg orally once daily.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg by mouth twice daily.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg and then 10 mg/kg twice daily.', True),
+            ('10', 'mg/kg/day', 'Given 5 mg/kg and then 10 mg/kg twice daily.', False),
+            ('5', 'mg', 'Given 5 mg per dose.', True), ('5', 'mg/kg', 'Given 5 mg/kg per dose.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg per dose.', True), ('5', 'mg/kg/day', 'Given 5 mg/kg/d.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg q.d.', True), ('5', 'mg/kg/day', 'Given 5 mg/kg od.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg bid.', False), ('5', 'mg/day', 'Given 5 mg nightly.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg every 24 hours.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg every 12 hours.', False), ('5', 'mg/kg', 'Given 5 mg/kg q12h.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg every 48 hours.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg/day divided twice daily.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg on day 1.', True), ('5', 'mg/kg', 'Given 5 mg/kg body weight.', True)):
+        assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
+    assert envelopes._rate(' twice daily', 0) == ['day\u00d72'] and envelopes._rate('/kg 3 times a day', 0) == [
+        'kg', 'day\u00d73']
+
+
+def test_a_quantity_is_stated_in_the_notations_passages_use():
+    for kind, number, unit, text, rate, found in (
+            ('dose', '6', 'mg', 'Caffeine capsules were 6 mg\u2219kg\u22121 body mass.', ['kg'], True),
+            ('dose', '5', 'mg', 'One capsule containing 5 mg.kg\u22121 body mass.', ['kg'], True),
+            ('dose', '0.33', 'mg', 'A maintenance dose of 0.33 mg \u00b7 kg\u20131.', ['kg'], True),
+            ('dose', '5', 'mg', 'A capsule of 5 mg\uf0d7kg\uf02d1 of caffeine.', ['kg'], True),
+            ('dose', '5', 'mg', 'Drinks of caffeine (5 mg      CAF/kg BW).', ['kg'], True),
+            ('dose', '5', 'mg/kg/day', 'Given 5 mg kg\u22121 day\u22121.', None, True),
+            ('dose', '6', 'mg', 'Given 6 mg\u2219mL\u22121 caffeine.', ['kg'], False),
+            ('dose', '6', 'mg', 'Subjects consumed 6 mg of caffeine.', ['kg'], False),
+            ('dose', '5', 'mg', 'He took 5 mg. Kg were lost.', ['kg'], False),
+            ('duration', '121.4', 'hour', 'The total duration (121.4 \u00b1 13.7 h) was shorter.', None, True),
+            ('duration', '10', 'week', 'Pain at week 10 fell.', None, True),
+            ('duration', '216', 'days', 'A median follow up of 216 (105\u2013434) days.', None, True),
+            ('duration', '216', 'days', 'A median follow up of 216 (105\u2013434) weeks.', None, False),
+            ('duration', '33', 'days', 'Cases were 33 (82.5) days apart.', None, True),
+            ('duration', '10', 'weeks', 'Assessed at 10 days.', None, False),
+            ('duration', '1', 'month', 'After one month of treatment.', None, True),
+            ('dose', '2', 'doses', 'Patients received two doses of tranexamic acid.', None, True),
+            ('dose', '1', 'dose', 'A single dose of ondansetron.', None, True),
+            ('sample_size', '12', 'children', 'Twelve children took part.', None, True),
+            ('duration', '2', 'weeks', 'One week later and 2 days on.', None, False),
+            ('dose', '2', 'tablets per day', 'Patients took 2 tablets per day.', None, True),
+            ('dose', '2', 'tablets per day', 'Patients took 2 tablets per week.', None, False),
+            ('dose', '2', 'tablets per day', 'Patients took 2 tablets/mL.', None, False)):
+        assert envelopes._part_in_text(kind, number, unit, text, None, rate) is found, (number, unit, text)
+
+
+def test_a_word_after_the_unit_that_names_no_unit_is_not_read_as_a_rate():
+    for kind, number, unit, text, rate, found in (
+            ('duration', '2', 'weeks', 'Patients were treated for 2 weeks per protocol.', None, True),
+            ('dose', '5', 'mg', 'Given 5 mg per protocol.', None, True),
+            ('dose', '5', 'mg', 'Given 5 mg per os.', None, True),
+            ('duration', '2', 'weeks', 'For 2 weeks and/or until discharge.', None, True),
+            ('duration', '12', 'weeks', 'For 12 weeks type-1 patients.', None, True),
+            ('dose', '5', 'mg/kg', 'Given 5 mg per protocol.', None, False),
+            ('dose', '5', 'mg/kg/day', 'Given 5 mg/kg per protocol once daily.', None, True),
+            ('dose', '6', 'mg', 'Given 6 mg per protocol.', ['kg'], False)):
+        assert envelopes._part_in_text(kind, number, unit, text, None, rate) is found, (number, unit, text)
+    quantity = {'kind': 'dose', 'value': {'decimal': '6', 'span': {'start': 6, 'end': 7, 'text': '6'}}, 'unit': 'mg'}
+    issues = []
+    kept = envelopes.stated_in_sources([quantity], ['Capsules were 6 mg.'], issues, 0, 'Acute 6 mg per protocol.')
+    assert kept[0]['value']['decimal'] == '6' and issues == []
+
+
+def test_a_period_written_around_the_number_counts_and_a_missing_one_does_not_count_against_it():
+    for number, unit, text, found in (
+            ('5', 'mg/day', 'The daily dose was 5 mg.', True), ('5', 'mg/day', 'Given 5 mg (once daily).', True),
+            ('5', 'mg/day', 'Given 5 mg (twice daily).', False), ('5', 'mg/day', 'A twice-daily dose of 5 mg.', False),
+            ('5', 'mg/kg/day', 'A daily dose of 5 mg/kg.', True),
+            ('5', 'mg/kg/day', 'A twice daily dose of 5 mg/kg.', False),
+            ('5', 'mg/day', 'Weekly visits. The dose was 5 mg.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg per dose once daily.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg per dose twice daily.', False)):
+        assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
+
+
+def test_a_rate_is_read_in_litres_and_per_body_surface_and_ends_at_a_word_naming_no_unit():
+    for number, unit, text, found in (
+            ('5', 'mg', 'Plasma held 5 mg/L.', False), ('5', 'mg', 'Plasma held 5 mg L\u22121.', False),
+            ('5', 'mg', 'Plasma held 5 mg/dL.', False), ('5', 'mg', 'Given 5 mg/m2.', False),
+            ('5', 'mg', 'Given 5 mg/vial.', True), ('5', 'mg/L', 'Plasma held 5 mg/L.', True),
+            ('5', 'mg/L', 'Plasma held 5 mg per litre.', True), ('5', 'mg/m2', 'Given 5 mg/m\u00b2.', True),
+            ('5', 'mg/dL', 'Plasma held 5 mg/L.', False), ('5', 'mg/m2', 'Given 5 mg/m2.', True),
+            ('5', 'mg/m2', 'Air held 5 mg/m3.', False),
+            ('5', 'mg', 'Capsules of 5 mg CAF/kg BW.', False)):
+        assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
+    assert envelopes._part_in_text('duration', '2', 'weeks', 'For 2 weeks and/or until discharge.')
+    assert envelopes._part_in_text('duration', '2', 'weeks', 'For 2 weeks/cycle.')
+    assert envelopes._part_in_text('dose', '900', 'mg/day', 'Inulin, 900 mg, taken daily.')
+
+
+def test_a_quantity_whose_cited_passages_have_no_text_is_listed_as_unchecked():
+    quantity = {'kind': 'dose', 'value': {'decimal': '6', 'span': {'start': 6, 'end': 7, 'text': '6'}}, 'unit': 'mg'}
+    for sources in ([], ['', '  ']):
+        issues = []
+        sent = envelopes.stated_in_sources([quantity], sources, issues, 0, 'Acute 6 mg caffeine.')
+        assert sent[0]['value'] == {'state': 'unreported', 'note': envelopes.QUANTITY_SOURCES_UNREADABLE}
+        assert issues == [{'kind': 'quantity_sources_unreadable', 'quantity': 1, 'quantity_kind': 'dose',
+                           'decimal': '6', 'unit': 'mg'}]
+    issues = []
+    kept = envelopes.stated_in_sources([quantity], [], issues, 1, 'Acute 6 mg caffeine.')
+    assert kept[0]['value']['decimal'] == '6' and issues[0]['sent'] == 'as_recorded'
+    issues = []
+    envelopes.stated_in_sources([quantity], ['', 'Subjects took 7 mg.'], issues, 0, 'Acute 6 mg caffeine.')
+    assert issues[0]['kind'] == 'quantity_not_in_source'
+
+
+def test_a_claimed_dose_is_held_to_the_rate_the_claim_writes_after_it():
+    issues = []
+    quantity = {'kind': 'dose', 'value': {'decimal': '6', 'span': {'start': 6, 'end': 7, 'text': '6'}}, 'unit': 'mg'}
+    statement = 'Acute 6 mg/kg caffeine improved time-trial power.'
+    passage = 'Capsules were 6 mg\u2219kg\u22121 body mass.'
+    kept = envelopes.stated_in_sources([quantity], [passage], issues, 0, statement)
+    assert kept[0]['value']['decimal'] == '6' and issues == []
+    lost = envelopes.stated_in_sources([quantity], ['Capsules held 6 mg/mL.'], issues, 0, statement)
+    assert lost[0]['value'] == {'state': 'unreported', 'note': envelopes.QUANTITY_NOT_IN_SOURCE}
+    daily = dict(quantity, value={'decimal': '6', 'span': {'start': 7, 'end': 8, 'text': '6'}})
+    assert envelopes.stated_in_sources([daily], ['Inulin 6 mg.'], [], 0, 'Inulin 6 mg daily lowered it.')[0][
+        'value']['decimal'] == '6'
+
+
+def test_a_quantity_counts_as_a_person_s_only_where_every_decision_records_the_same_quantities():
+    statement = ('Hypertonic saline versus nebulised 0.9% saline lowered hospital admission in infants with acute '
+                 'bronchiolitis (risk ratio 0.87).')
+    dose = asked('dose', '0.9% saline', '%', value='0.9', subject='Comparator sodium chloride concentration')
+    cited = result('R1', 'S1')
+    cited['fields']['comparator'] = bound('Nebulised normal saline', 'W1-p5')
+    model = claim(text=statement, assertion=ASSERTION, asserted_scope=dict(SCOPE, quantities=[dose]))
+
+    def sent(decided):
+        rows, _ = built({'claims': [model], 'study_results': [cited], 'studies': [study()]}, decided=decided,
+                        passage_text={'W1-p5': 'Nebulised normal saline.'})
+        [quantity] = rows[0]['envelope']['scope']['asserted']['quantities']
+        listed = [i for i in rows[0]['issues'] if i['kind'] == 'quantity_not_in_source']
+        return rows[0]['recorded_by']['asserted_scope'], quantity['value'], [i.get('sent') for i in listed]
+
+    population = {k: v for k, v in SCOPE.items() if k != 'quantities'}
+    population['population'] = 'Infants under two'
+    only = {'C1': {'entry_id': 'E1', 'entry_ids': ['E1'], 'decided_by': {'kind': 'person'},
+                   'asserted_scope': population}}
+    assert sent(only) == ('person', {'state': 'unreported', 'note': envelopes.QUANTITY_NOT_IN_SOURCE}, [None])
+    first = dict(SCOPE, quantities=[dose], population='Infants')
+    second = dict(SCOPE, quantities=[dose], population='Babies')
+    differ = {'C1': {'entry_id': 'E2', 'entry_ids': ['E1', 'E2'], 'decided_by': {'kind': 'person'},
+                     'disagreements': {'asserted_scope': [('E1', first), ('E2', second)]}}}
+    recorded_by, value, marks = sent(differ)
+    assert recorded_by == 'people disagree' and value['decimal'] == '0.9' and marks == ['as_recorded']
+    assert 'quantities' not in envelopes.person_numbers({}, {'asserted_scope': [('E1', first),
+                                                                ('E2', dict(first, quantities=[]))]})
+    assert 'quantities' in envelopes.person_numbers({}, {'asserted_scope': [('E1', first), ('E2', second)]})
+    assert envelopes.person_numbers({'asserted_scope': 'x'}, {}) == set()
+
+
+def test_a_recorded_time_point_in_a_unit_the_protocol_does_not_record_is_listed_and_left_to_its_words():
+    issues = []
+    for unit in ('hour', 'minute'):
+        timing = {'value': {'value': '6', 'paragraph_ids': ['W1-p1']}, 'unit': unit, 'from': 'randomization'}
+        assert envelopes.typed_time_point(timing, envelopes.Values(True), issues, 'R1') is None
+    assert issues == [{'kind': 'timing_malformed', 'study_result_id': 'R1', 'fields': ['unit']}] * 2
+    assert envelopes.TIME_UNITS == ('day', 'week', 'month', 'year')
+
+
+def test_a_quantity_is_stated_by_a_passage_in_its_unit_or_one_it_converts_to():
+    assert envelopes._part_in_text('duration', '2', 'weeks', 'Treatment lasted 14 days.')
+    assert envelopes._part_in_text('age', '16', 'years', 'Children aged 6–16 years were enrolled.')
+    assert envelopes._part_in_text('sample_size', '35', 'participants', 'Eradicated in 27/35 (77%).')
+    assert envelopes._part_in_text('sample_size', '1760', 'infants', '8 trials, 1760 infants.')
+    assert envelopes._part_in_text('dose', '0.15', 'mg/kg', 'Dexamethasone 0.15 mg/kg once.')
+    assert not envelopes._part_in_text('dose', '0.9', '%', 'RR 0.87, 95% CI 0.78 to 0.97.')
+    assert not envelopes._part_in_text('dose', '0.9', '%', 'Nebulised normal saline.')
+    assert not envelopes._part_in_text('duration', '14', 'days', 'Followed for 14 weeks.')
+    assert envelopes._part_in_text('sample_size', '279', 'participants', 'IV lidocaine (n = 279) | Placebo (n = 278)')
+    assert envelopes._part_in_text('sample_size', '385', 'infants', 'By 24 hours, 185 of the 385 in- fants (48.1%).')
+    assert envelopes._part_in_text('dose', '25', 'mg', 'Groups: DKP/TRAM 25/75 mg; tramadol 100 mg.')
+    assert envelopes._part_in_text('dose', '75', 'mg', 'Groups: DKP/TRAM 25/75 mg; tramadol 100 mg.')
+    assert not envelopes._part_in_text('sample_size', '30', 'participants', 'Ketorolac 30 mg as needed; 30% responded.')
+    assert not envelopes._part_in_text('sample_size', '30', 'participants', "Cohen's d = 2.30.")
+    assert not envelopes._part_in_text('sample_size', '52', 'participants', 'Inspection of 52 full publications.')
+    assert not envelopes._part_in_text('sample_size', '14', 'infants', 'Subgroup of 14 trials published after 2013.')
+    assert envelopes._part_in_text('sample_size', '110', 'children', 'A total of 220 children (110 in each group).')
+    assert envelopes._part_in_text('sample_size', '52', 'participants', 'We enrolled 52 trial participants.')
+    assert envelopes._part_in_text('sample_size', '100', 'patients', 'We randomised 100 control group patients.')
+    assert envelopes._part_in_text('sample_size', '8', 'trials', 'Eight reviews pooled 8 trials, 1760 infants.')
+    assert envelopes._part_in_text('sample_size', '1902', 'infant', 'Data from 1902 infants were pooled.')
+    assert envelopes._part_in_text('sample_size', '40', 'patients', 'Of 40 trial patient records, all were read.')
+    assert envelopes._part_in_text('sample_size', '1', 'trial', 'Only 1 included trial reported it.')
+    assert not envelopes._part_in_text('sample_size', '8', 'trials', 'In total 8 infants were followed.')
+    assert not envelopes._part_in_text('sample_size', '8', 'trials', 'A dose of 8 mg was given.')
+    assert envelopes._part_in_text('sample_size', '279', 'participants', 'The cohort (n=279) across 10 centres.')
+    assert envelopes._part_in_text('sample_size', '279', 'participants', 'A cohort of 279 across 10 centres.')
+    assert envelopes._part_in_text('sample_size', '279', 'participants',
+                                   'A sample (n = 279); trials ran in 10 centres.')
+    assert not envelopes._part_in_text('sample_size', '8', 'participants', '8 trials, 1760 infants.')
+    assert not envelopes._part_in_text('sample_size', '8', 'infants', '8 trials, 1760 infants.')
+    assert envelopes._part_in_text('sample_size', '8', 'trials', '8 trials, 1760 infants.')
+    assert envelopes._part_in_text('age', '2', 'years', 'Children aged 24 months were enrolled.')
+    assert envelopes._part_in_text('dose', '0.9', '%', 'Nebulised 0.9 per cent saline.')
+    for unit, text, found in (
+            ('mg/kg/day', 'Each vial held 5 mg/mL.', False), ('mg/kg', 'Each vial held 5 mg/mL.', False),
+            ('mg', 'Each vial held 5 mg/mL.', False), ('mg', 'Each vial held 5 mg/kg.', False),
+            ('mg/kg/day', 'Given 5 mg orally.', False), ('mg/kg/day', 'Given 5 mg/kg/day orally.', True),
+            ('mg/kg/day', 'Given 5 mg/kg per day orally.', True), ('mg/day', 'Inulin 5 mg daily.', True),
+            ('mg/kg/day', 'Amoxicillin (5 mg/kg\ndaily) or placebo.', True),
+            ('mg', 'Inulin 5 mg daily.', True), ('mg', 'Inulin 5 mg/day.', True)):
+        assert envelopes._part_in_text('dose', '5', unit, text) is found, (unit, text)
+    for unit in (None, {'state': 'unknown', 'note': 'x'}, ' '):
+        assert not envelopes._part_in_text('dose', '0.9', unit, 'Normal (0.9%) saline.')

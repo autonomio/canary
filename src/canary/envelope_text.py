@@ -629,11 +629,13 @@ def _bounds(statement: str, low: str, high: str) -> list[Record] | None:
 
 
 def level_sources(result: Record | None, passage_text: dict[str, str] | None) -> list[str]:
-    """The texts that may state a study result's confidence level: its own recorded outcome and precision text, then
-    each passage it cites."""
+    """The texts that may state a study result's confidence level: its own recorded outcome and precision text, each
+    only where that field cites a passage that can be read, then each passage the result cites. A field with no
+    passage of its own vouches for nothing."""
     recorded = result.get('outcome_result') if isinstance(result, dict) and isinstance(result.get('outcome_result'), dict) else {}
-    own = [t for t in (_text(recorded.get('qualitative')), _text(recorded.get('precision'))) if t]
-    return [*own, *cited_texts(result, passage_text or {})]
+    passages = passage_text or {}
+    own = [_text(recorded.get(k)) for k in ('qualitative', 'precision') if cited_texts(recorded.get(k), passages)]
+    return [*(t for t in own if t), *cited_texts(result, passages)]
 
 
 def level_in_sources(level: str, sources: list[str]) -> bool:
@@ -658,7 +660,8 @@ def level_in_sources(level: str, sources: list[str]) -> bool:
 def estimate(statement: str, result: Record, issues: list[Record], passage_text: dict[str, str] | None = None) -> Record | None:
     """The effect estimate the statement states, taken from the study result's recorded estimate, measure and
     confidence interval and kept where the statement writes them: the interval only when it writes both bounds, its
-    level only when it writes that too and the result or a passage it cites states that level, listed as
+    level only when it writes that too and a passage the result cites, or a field of its own that cites one, states
+    that level, listed as
     `estimate_level_not_in_source` when neither does. A calculated estimate the result's own calculation does not reproduce is not
     sent. An estimate Resolvent would refuse, a ratio at or below 0, an interval running high to low or a level
     outside 0 to 100, is left out and listed, and the rest of the envelope is still sent."""
@@ -928,7 +931,8 @@ def stated_level(statement: str, assertion: Record, issues: list[Record], source
     """Give the assertion's confidence interval its recorded level as a number with its span where the statement writes
     that level before % CI or % confidence interval, once, as protocol 1.6 allows; a level the statement does not write
     stays a plain decimal. A recorded level not above 0 and at most 100 is listed and sent as unknown. A level none of
-    `sources`, the study result's text and the passages it cites, states is listed as `level_not_in_source` and sent as
+    `sources`, the passages the study result cites and its own text fields that cite one, states is listed as
+    `level_not_in_source` and sent as
     unreported, like any number the source does not give."""
     found = assertion.get('uncertainty')
     if not isinstance(found, dict) or found.get('kind') != 'confidence_interval' or not isinstance(found.get('level'), str):
@@ -1044,6 +1048,16 @@ def _before(text: str, start: int) -> str:
 def cited_texts(result: Record | None, passages: dict[str, str]) -> list[str]:
     """The text of each passage a study result cites, once each, in the order it cites them."""
     return [passages[i] for i in dict.fromkeys(_cited_ids(result)) if isinstance(passages.get(i), str)]
+
+
+def scope_cited_texts(study: Record | None, passages: dict[str, str]) -> list[str]:
+    """The text of each passage a study's population, setting and group descriptions cite, once each: the fields the
+    observed scope is read from."""
+    study = study if isinstance(study, dict) else {}
+    characteristics = study.get('characteristics') if isinstance(study.get('characteristics'), dict) else {}
+    fields = {'population': characteristics.get('population'), 'setting': characteristics.get('setting'),
+              'groups': [g.get('description') for g in _list(study.get('groups')) if isinstance(g, dict)]}
+    return cited_texts(fields, passages)
 
 
 def _cited_test(result: Record | None, passages: dict[str, str], comparison: str, exact: Fraction) -> bool:

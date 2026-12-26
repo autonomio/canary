@@ -214,6 +214,19 @@ def asserted_numbers(claim: Record, person: Record, disputed: Record) -> Record:
     return found
 
 
+def person_numbers(person: Record, disputed: Record) -> set[str]:
+    """The asserted numbers people decided: those every standing decision on the claim records, the same in each. A
+    field a decision leaves out stays the research model's, even where the decisions differ on another field."""
+    from .coverage_protocol import ASSERTED_NUMBERS
+    scopes = [value for _, value in disputed.get('asserted_scope') or []]
+    if not scopes and isinstance(person.get('asserted_scope'), dict):
+        scopes = [person['asserted_scope']]
+    if not scopes or not all(isinstance(s, dict) for s in scopes):
+        return set()
+    return {name for name in ASSERTED_NUMBERS if all(name in s for s in scopes)
+            and len({json.dumps(s[name], sort_keys=True) for s in scopes}) == 1}
+
+
 def asserted_scope(recorded: Any) -> Record | None:
     """The scope a claim asserts, as recorded; a field the statement does not name is left out."""
     if not isinstance(recorded, dict):
@@ -1125,9 +1138,35 @@ UNIT_NAMES = {'hour': ('h', 'hr', 'hrs', 'hour', 'hours'), 'minute': ('min', 'mi
               'year': ('y', 'yr', 'yrs', 'year', 'years'), 'mg': ('mg', 'milligram', 'milligrams'),
               'g': ('g', 'gram', 'grams'), 'microgram': ('\u00b5g', '\u03bcg', 'mcg', 'microgram', 'micrograms'),
               'kg': ('kg', 'kilogram', 'kilograms'), 'ml': ('ml', 'millilitre', 'milliliter', 'millilitres', 'milliliters'),
-              'iu': ('iu',), 'cfu': ('cfu',), 'dose': ('dose', 'doses'), 'percent': ('%', 'percent')}
+              'iu': ('iu',), 'cfu': ('cfu',), 'dose': ('dose', 'doses'), 'percent': ('%', 'percent', 'per cent')}
 UNIT_OF = {form: name for name, forms in UNIT_NAMES.items() for form in forms}
-WRITTEN_UNIT = re.compile(r'[\s-]*(%|[^\W\d_]+)', re.UNICODE)
+WRITTEN_UNIT = re.compile(r'[\s-]*(%|(?i:per\s*cent)\b|[^\W\d_]+)', re.UNICODE)
+RATE_WORD = r'[^\W\d_]+[23\u00b2\u00b3]?'
+RATE_PART = re.compile(rf'\s*/\s*(?P<slash>{RATE_WORD})|\s+[^\W\d_]+\s*/\s*(?P<substance>{RATE_WORD})'
+                       rf'|\s*(?i:\bper\b)\s*(?P<per>{RATE_WORD})'
+                       rf'|\s*[\u00b7\u22c5\u2219.\uf0d7]?\s*(?P<inverse>{RATE_WORD})'
+                       r'\s*\^?\s*[-\u2212\u2013\uf02d\u207b]\s*[1\u00b9](?![0-9])',
+                       re.UNICODE)
+RATE_UNITS = {'l': 'l', 'litre': 'l', 'liter': 'l', 'litres': 'l', 'liters': 'l', 'dl': 'dl', 'µl': 'µl',
+              'μl': 'µl', 'ul': 'µl', 'm2': 'm2', 'm\u00b2': 'm2'}
+RATE_WORDS = {'daily': 'day', 'nightly': 'day', 'weekly': 'week', 'hourly': 'hour', 'monthly': 'month'}
+TIMES = {'once': 1, 'one': 1, 'twice': 2, 'two': 2, 'thrice': 3, 'three': 3, 'four': 4}
+OFTEN = (r'(?:(?:(?P<times>once|twice|thrice|one|two|three|four|[0-9]+)(?:\s+times?)?[\s-]+)?'
+         r'(?:(?P<adverb>daily|nightly|weekly|hourly|monthly)\b'
+         r'|(?:a|an|per|each|every)\s+(?P<noun>day|week|hour|month)\b)'
+         r'|(?:every|q)\s*(?P<hours>[0-9]+)\s*(?:hours?|hrs?|h)\b'
+         r'|(?P<abbr>q\.?d|o\.?d|b\.?i\.?d|t\.?i\.?d|q\.?i\.?d)\b\.?)')
+FREQUENCY = re.compile(r'(?:\s+(?!(?:and|or|then|to|followed|plus|versus|vs)\b)[^\W\d_]+){0,3}?\s*\(?\s*' + OFTEN,
+                       re.IGNORECASE)
+FREQUENCY_BEFORE = re.compile(r'\b' + OFTEN, re.IGNORECASE)
+CLAUSE_END = re.compile(r'[.;:!?](?=\s)')
+ABBREVIATED = {'qd': 1, 'od': 1, 'bid': 2, 'tid': 3, 'qid': 4}
+SPREAD = re.compile(r'\s*(?:\u00b1|\+/-|\+-)\s*[0-9][0-9.,]*'
+                    r'|\s*\(\s*[0-9][0-9.,]*(?:\s*(?:[-\u2013\u2014]|to)\s*[0-9][0-9.,]*)?\s*\)')
+NUMBER_WORDS = {'one': 1, 'single': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8,
+                'nine': 9, 'ten': 10, 'eleven': 11, 'twelve': 12}
+PER_DOSE = ('dose',)
+RATE_TIMES = ('hour', 'minute', 'day', 'week', 'month', 'year')
 RANGE_REST = re.compile(r'\s*(?:[\u2013\u2014-]|to)\s*[0-9][0-9.,]*')
 
 
@@ -1154,15 +1193,18 @@ def written_unit(text: str, end: int) -> str | None:
     """The unit the words after a number name, after the second number of a range it opens, as in 1\u20136 years, or
     None when they name none Canary knows."""
     word = unit_words(text, end)[1]
-    return UNIT_OF.get(word.lower()) if word else None
+    return UNIT_OF.get(re.sub(r'\s+', ' ', word.lower())) if word else None
 
 
 def _recorded_units(unit: Any) -> set[str]:
-    """The units a recorded unit can be written as: itself, and the first unit of a rate such as mg/kg."""
+    """The units a recorded unit can be written as: itself, and the first unit of a rate, written as mg/kg or as
+    milligrams per kilogram."""
     if not isinstance(unit, str) or not unit.strip():
         return set()
     word = unit.strip().lower()
-    return {name for name in (UNIT_OF.get(word), UNIT_OF.get(word.split('/')[0].strip())) if name}
+    head = _head(word)
+    return {name for name in (UNIT_OF.get(word), UNIT_OF.get(word.split('/')[0].strip()),
+                              UNIT_OF.get(head) if isinstance(head, str) else None) if name}
 
 
 def unit_differs(text: str, end: int, unit: Any) -> bool:
@@ -1175,6 +1217,224 @@ def unit_named(text: str, end: int, unit: Any) -> bool:
     """Whether the words after a number name the quantity's recorded unit."""
     named = written_unit(text, end)
     return named is not None and named in _recorded_units(unit)
+
+
+QUANTITY_NOT_IN_SOURCE = 'No passage the claim cites states this number with its unit.'
+QUANTITY_SOURCES_UNREADABLE = 'No passage the claim cites has readable text, so this number was not checked.'
+COMBINED_REST = re.compile(r'(?:\s*/\s*[0-9][0-9.,]*)*')
+OTHER_COUNTS = ('trial', 'study', 'studies', 'publication', 'paper', 'report', 'record', 'article', 'site', 'centre',
+                'center', 'hospital', 'country', 'countries', 'cohort', 'arm', 'group', 'review', 'database', 'item', 'event')
+COUNT_STOPS = ('in', 'of', 'per', 'each', 'with', 'at', 'for', 'and', 'or', 'from', 'to', 'were', 'was',
+               'who', 'across', 'among', 'within', 'into', 'over', 'by', 'on', 'that', 'which', 'than', 'versus', 'vs',
+               'after', 'before', 'during', 'under', 'between', 'is', 'are', 'had', 'have')
+COUNTED_WORD = re.compile(r'[\s-]+([^\W\d_]+)', re.UNICODE)
+
+
+def _counted_words(text: str, end: int) -> list[str]:
+    """The words after a number that name what it counts: up to three, each joined to the one before by spaces or a
+    hyphen, ending at any other mark, as the bracket in (n=279) across 10 centres or the comma in 8 trials, 1760
+    infants does, and before a word such as in, of, across or with; folded to lower case."""
+    words: list[str] = []
+    while len(words) < 3:
+        found = COUNTED_WORD.match(text, end)
+        if found is None or found.group(1).casefold() in COUNT_STOPS:
+            break
+        words.append(found.group(1).casefold())
+        end = found.end()
+    return words
+
+
+def _names_people(word: str) -> bool:
+    """Whether a word names people, in the singular or the plural, as infant and infants do."""
+    return word.casefold().rstrip('s') in {w.rstrip('s') for w in envelope_text.PEOPLE}
+
+
+def _counts_other(text: str, end: int) -> bool:
+    """Whether the words after a number count something other than people, as trials, studies or publications do,
+    so 52 full publications or 14 included trials count no participants, while 110 in each group, 52 trial
+    participants and 100 control group patients do."""
+    words = _counted_words(text, end)
+    if any(_names_people(w) for w in words):
+        return False
+    return any(w in OTHER_COUNTS or w.rstrip('s') in OTHER_COUNTS for w in words)
+
+
+def _counts_unit(text: str, end: int, unit: str) -> bool:
+    """Whether the words after a number count the thing a sample size is recorded in, as 8 trials counts trials."""
+    head = unit.split()[0].casefold().rstrip('s')
+    return any(w.rstrip('s') == head for w in _counted_words(text, end))
+
+
+def _rate(text: str, end: int) -> list[str]:
+    """The rate written after a unit, each part as the unit it names, so mg/kg/day gives kg and day, as do mg per kg
+    per day, mg/kg daily, mg/kg orally once daily, mg/kg once a day, mg/kg qd and mg/kg every 24 hours. A dose given
+    more than once in the period keeps the count, so twice daily, bid and every 12 hours give day×2. Per dose restates
+    the dose and gives nothing, and a period already written is not given again by a later one, as in mg/kg/day
+    divided twice daily. A part is a word naming a unit, litres and m2 included, as L in mg/L; reading stops at one
+    that names none, as at protocol in per protocol and cycle in weeks/cycle."""
+    parts = []
+    while (found := RATE_PART.match(text, end)) is not None:
+        word = next(w for w in found.groups() if w).lower()
+        named = UNIT_OF.get(word) or RATE_UNITS.get(word)
+        if named is None:
+            break
+        if named not in PER_DOSE:
+            parts.append(named)
+        end = found.end()
+    often = FREQUENCY.match(text, end)
+    if often is not None and not any(_timed(part) for part in parts):
+        parts.append(_period(often))
+    return parts
+
+
+def _period(often: re.Match) -> str:
+    """The period a written dosing frequency gives, with its count when the dose is given more than once in it."""
+    if often.group('abbr'):
+        count, period = ABBREVIATED[often.group('abbr').replace('.', '').lower()], 'day'
+    elif often.group('hours'):
+        hours = int(often.group('hours'))
+        if hours == 0 or 24 % hours:
+            return f'hour/{hours}'
+        count, period = 24 // hours, 'day'
+    else:
+        written = (often.group('times') or 'once').lower()
+        count = TIMES.get(written, int(written) if written.isdigit() else 1)
+        period = RATE_WORDS.get((often.group('adverb') or '').lower()) or (often.group('noun') or '').lower()
+    return period if count == 1 else f'{period}\u00d7{count}'
+
+
+def _timed(part: str) -> bool:
+    """Whether a rate part is a period, as day, day×2 or hour/48 are."""
+    return re.split('[\u00d7/]', part)[0] in RATE_TIMES
+
+
+def _period_before(text: str, start: int) -> list[str]:
+    """The period a dosing frequency written before a number in its clause gives, as daily in the daily dose was
+    5 mg and twice daily in a twice-daily dose of 5 mg, the nearest one counted."""
+    clause = text[:start]
+    begin = max((m.end() for m in CLAUSE_END.finditer(clause)), default=0)
+    often = list(FREQUENCY_BEFORE.finditer(clause, begin))
+    return [_period(often[-1])] if often else []
+
+
+def _same_rate(text: str, end: int, unit: Any, rate: list[str] | None = None, start: int | None = None) -> bool:
+    """Whether the passage writes the quantity's rate after the unit word that ends at `end`: the same parts per
+    weight or volume, as kg in mg/kg, and the same period, or any period for a quantity that gives none, so 5 mg/kg
+    daily writes 5 mg/kg and 5 mg/kg once daily writes 5 mg/kg/day, while 5 mg/mL never writes 5 mg/kg/day, 5 mg/kg
+    never writes 5 mg and 5 mg/kg twice daily never writes 5 mg/kg/day. `rate` is the rate the claim writes after the
+    number, used when the recorded unit gives none, as the claim's 6 mg/kg does for a quantity read as 6 mg. A period
+    the passage writes nowhere around the number, after the unit or before the number from `start` in its clause,
+    does not count against it, as 5 mg (once daily) and the daily dose was 5 mg write 5 mg/day."""
+    if not isinstance(unit, str):
+        return True
+    head = WRITTEN_UNIT.match(unit)
+    theirs, mine = _rate(text, unit_words(text, end)[0]), _rate(unit, head.end()) if head else []
+    if not mine and rate:
+        mine = rate
+    if [p for p in theirs if not _timed(p)] != [p for p in mine if not _timed(p)]:
+        return False
+    periods = [p for p in mine if _timed(p)]
+    written = [p for p in theirs if _timed(p)] or (_period_before(text, start) if start is not None else [])
+    return not periods or not written or periods == written
+
+
+def _head(unit: Any) -> Any:
+    """A recorded unit without its rate, as mcg for mcg/kg/day."""
+    if not isinstance(unit, str):
+        return unit
+    found = WRITTEN_UNIT.match(unit)
+    return re.sub(r'\s+', ' ', found.group(1)) if found else unit
+
+
+def _part_in_text(kind: str, number: str, unit: Any, text: str, written: str | None = None,
+                  rate: list[str] | None = None) -> bool:
+    """Whether a passage writes one number of a quantity with its unit: read by the text reader as the same kind and
+    amount, counted in the same unit, so 2 weeks is written by 14 days; or written followed by a word naming its unit,
+    as 0.9% saline or 0.9 per cent saline writes 0.9 % and 25/75 mg writes 25 mg and 75 mg, either way with the
+    quantity's rate, so 5 mg/mL never writes 5 mg/kg/day or 5 mg, while 900 mg daily writes 900 mg; an age and a
+    duration read alike, as aged 24 months writes 2 years. A sample size counts wherever the passage writes the whole
+    number without a unit or a counted thing other than people after it, as in n = 279 or 185 of the 385 infants, never
+    as 30 mg, 30% or 52 full publications; one recorded in a counted thing other than people, as 8 trials, counts only
+    where the words after the number name that thing.
+    A range's upper end counts after its dash, as 16 in 6–16 years, and a number the claim writes in other notation,
+    as 5 × 10^9, counts where a passage writes it the same way."""
+    counted, scale = envelope_text._scale(kind, _head(unit))
+    amount = envelope_text._fraction(number)
+    if amount is not None and counted is not None:
+        for row in envelope_text.quantities(text, spans=True):
+            theirs, factor = envelope_text._scale(row['kind'], _head(row.get('unit')))
+            parts = [row[k] for k in ('value', 'low', 'high') if isinstance(row.get(k), dict)]
+            amounts = [envelope_text._fraction(part.get('decimal')) for part in parts]
+            written_amounts = [a * factor for a in amounts if a is not None]
+            ends = [part['span']['end'] for part in parts if isinstance(part.get('span'), dict)]
+            starts = [part['span']['start'] for part in parts if isinstance(part.get('span'), dict)]
+            alike = row['kind'] == kind or {row['kind'], kind} == {'age', 'duration'}
+            if alike and theirs == counted and amount * scale in written_amounts and \
+                    (not ends or _same_rate(text, max(ends), unit, rate, min(starts))):
+                return True
+    matches = list(envelope_text.places(re.sub(f'[{envelope_text.DASH}]', ' ', text), number))
+    if written and written != number:
+        matches += list(re.finditer(rf'(?<![0-9.,]){re.escape(written)}(?![0-9]|[.,][0-9])', text))
+    words = [w for w, n in NUMBER_WORDS.items() if amount is not None and amount == n]
+    if words:
+        matches += list(re.finditer(rf'(?i)\b(?:{"|".join(words)})\b', text))
+    for match in matches:
+        before = re.search(r'([^\W\d_]+)\s*$', text[:match.start()])
+        if kind == 'duration' and before and UNIT_OF.get(before.group(1).lower()) in _recorded_units(unit) - {None}:
+            return True
+        if kind == 'sample_size':
+            if isinstance(unit, str) and unit.split() and not _names_people(unit.split()[0]):
+                if _counts_unit(text, match.end(), unit):
+                    return True
+            elif written_unit(text, match.end()) is None and not _counts_other(text, match.end()):
+                return True
+            continue
+        end = COMBINED_REST.match(text, match.end()).end()
+        end = SPREAD.match(text, end).end() if SPREAD.match(text, end) else end
+        if unit_named(text, end, unit) and _same_rate(text, end, unit, rate, match.start()):
+            return True
+        elif not _recorded_units(unit) and isinstance(unit, str) and unit.split():
+            word = unit_words(text, end)[1]
+            if word is not None and word.casefold().rstrip('s') == unit.split()[0].casefold().rstrip('s') and \
+                    _same_rate(text, end, unit, rate, match.start()):
+                return True
+    return False
+
+
+def stated_in_sources(quantities: list[Record], sources: list[str], issues: list[Record],
+                      recorded: int = 0, statement: str = '') -> list[Record]:
+    """The quantities the claim states, each number kept only where a passage the claim's study results, or their
+    studies' population, setting and groups, cite writes it, as `_part_in_text` reads it: in the quantity's unit or one
+    it converts to, a sample size as a count of people. Any other is sent as `unreported` and listed as
+    `quantity_not_in_source`, like any number no source gives; when no cited passage has text, it is sent as
+    `unreported` and listed as `quantity_sources_unreadable`. The first `recorded` quantities, those a person recorded,
+    are sent as recorded and still listed, with `sent` as `as_recorded`. A number the claim writes is held to the rate
+    the claim writes after it when its unit gives none."""
+    readable = any(isinstance(text, str) and text.strip() for text in sources)
+    note = QUANTITY_NOT_IN_SOURCE if readable else QUANTITY_SOURCES_UNREADABLE
+    found = []
+    for index, quantity in enumerate(quantities):
+        row = dict(quantity)
+        for part in ('value', 'low', 'high'):
+            held = row.get(part)
+            if not isinstance(held, dict) or not isinstance(held.get('decimal'), str):
+                continue
+            span = held.get('span') if isinstance(held.get('span'), dict) else {}
+            written = span.get('text')
+            rate = [part for part in _rate(statement, unit_words(statement, span['end'])[0]) if not _timed(part)] \
+                if statement and isinstance(span.get('end'), int) else None
+            if not any(_part_in_text(row['kind'], held['decimal'], row.get('unit'), text, written, rate)
+                       for text in sources):
+                kept = index < recorded
+                if not kept:
+                    row[part] = unstated('unreported', note)
+                issues.append({'kind': 'quantity_not_in_source' if readable else 'quantity_sources_unreadable',
+                               'quantity': index + 1, 'quantity_kind': row['kind'],
+                               **({'subject': row['subject']} if row.get('subject') else {}),
+                               'decimal': held['decimal'], 'unit': row.get('unit'),
+                               **({'sent': 'as_recorded'} if kept else {})})
+        found.append(row)
+    return found
 
 
 def anchor(statement: Any, envelope: Record, issues: list[Record]) -> Record:
@@ -1516,6 +1776,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         listed = len(issues)
         times = envelope_text.time_points(own) | envelope_text.claimed_time_point(text, numbers.get('time_point'), own, issues)
         claimed = []
+        by_person = 0
         stated_time = None if any(i['kind'] in ('asserted_time_point_malformed', 'time_point_not_in_result')
                                   for i in issues[listed:]) else envelope_text.asserted_time_point(text, numbers.get('time_point'))
         if isinstance(numbers.get('quantities'), list):
@@ -1524,6 +1785,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 envelope_text.group_totals(own, studies), envelope_text.stated_roles(assertion.get('value')))
             envelope_text.unrecorded_quantities(text, stated_quantities, times, issues)
             claimed = [f'/scope/asserted/quantities/{i}' for i in range(len(stated_quantities))]
+            by_person = len(stated_quantities) if 'quantities' in person_numbers(person, disputed) else 0
         else:
             if numbers.get('quantities') is not None:
                 issues.append({'kind': 'asserted_quantity_malformed', 'quantity': None, 'fields': ['quantities']})
@@ -1543,7 +1805,11 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         time_quantities = envelope_text.stated_time_quantities(
             text, stated_quantities, times, [stated_time] if stated_time is not None and isinstance(envelope.get('outcome'), dict) else [])
         read.extend(f'/scope/asserted/quantities/{len(stated_quantities) + i}' for i in range(len(time_quantities)))
-        stated_quantities = [*stated_quantities, *time_quantities]
+        cited_passages = [s for r in own for s in (*envelope_text.cited_texts(r, passage_text or {}),
+                                                   *envelope_text.scope_cited_texts(studies.get(r.get('study_id')),
+                                                                                    passage_text or {}))]
+        stated_quantities = stated_in_sources([*stated_quantities, *time_quantities], cited_passages, issues, by_person,
+                                              text)
         if stated_quantities:
             scope = envelope.setdefault('scope', {})
             scope['asserted'] = dict(scope.get('asserted') or {}, quantities=stated_quantities)
