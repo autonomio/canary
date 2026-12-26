@@ -1270,13 +1270,12 @@ def _rate(text: str, end: int) -> list[str]:
     per day, mg/kg daily, mg/kg orally once daily, mg/kg once a day, mg/kg qd and mg/kg every 24 hours. A dose given
     more than once in the period keeps the count, so twice daily, bid and every 12 hours give day×2. Per dose restates
     the dose and gives nothing, and a period already written is not given again by a later one, as in mg/kg/day
-    divided twice daily. Any word written straight after a slash is a part, as vial in mg/vial and L in mg/L are;
-    after per, after another word and a slash, or before -1, only a word naming a unit is, and reading stops at
-    one that names none, as protocol in per protocol does."""
+    divided twice daily. A part is a word naming a unit, litres and m2 included, as L in mg/L; reading stops at one
+    that names none, as at protocol in per protocol and cycle in weeks/cycle."""
     parts = []
     while (found := RATE_PART.match(text, end)) is not None:
         word = next(w for w in found.groups() if w).lower()
-        named = UNIT_OF.get(word) or RATE_UNITS.get(word) or (word if found.group('slash') else None)
+        named = UNIT_OF.get(word) or RATE_UNITS.get(word)
         if named is None:
             break
         if named not in PER_DOSE:

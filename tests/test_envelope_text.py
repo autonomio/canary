@@ -1870,17 +1870,19 @@ def test_a_period_written_around_the_number_counts_and_a_missing_one_does_not_co
         assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
 
 
-def test_a_rate_is_read_in_litres_per_body_surface_and_any_word_after_a_slash():
+def test_a_rate_is_read_in_litres_and_per_body_surface_and_ends_at_a_word_naming_no_unit():
     for number, unit, text, found in (
             ('5', 'mg', 'Plasma held 5 mg/L.', False), ('5', 'mg', 'Plasma held 5 mg L\u22121.', False),
             ('5', 'mg', 'Plasma held 5 mg/dL.', False), ('5', 'mg', 'Given 5 mg/m2.', False),
-            ('5', 'mg', 'Given 5 mg/vial.', False), ('5', 'mg/L', 'Plasma held 5 mg/L.', True),
+            ('5', 'mg', 'Given 5 mg/vial.', True), ('5', 'mg/L', 'Plasma held 5 mg/L.', True),
             ('5', 'mg/L', 'Plasma held 5 mg per litre.', True), ('5', 'mg/m2', 'Given 5 mg/m\u00b2.', True),
-            ('5', 'mg/dL', 'Plasma held 5 mg/L.', False), ('5', 'mg/vial', 'Given 5 mg/vial.', True),
+            ('5', 'mg/dL', 'Plasma held 5 mg/L.', False), ('5', 'mg/m2', 'Given 5 mg/m2.', True),
             ('5', 'mg/m2', 'Air held 5 mg/m3.', False),
             ('5', 'mg', 'Capsules of 5 mg CAF/kg BW.', False)):
         assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
     assert envelopes._part_in_text('duration', '2', 'weeks', 'For 2 weeks and/or until discharge.')
+    assert envelopes._part_in_text('duration', '2', 'weeks', 'For 2 weeks/cycle.')
+    assert envelopes._part_in_text('dose', '900', 'mg/day', 'Inulin, 900 mg, taken daily.')
 
 
 def test_a_quantity_whose_cited_passages_have_no_text_is_listed_as_unchecked():
