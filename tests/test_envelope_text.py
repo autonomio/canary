@@ -1786,7 +1786,7 @@ def test_a_dose_is_stated_in_another_mass_unit_and_with_its_rate_and_how_often_i
             ('5', 'mg/kg/day', 'Given 5 mg/kg once a day.', True), ('5', 'mg/kg/day', 'Given 5 mg/kg every day.', True),
             ('5', 'mg/kg/day', 'Given 5 mg/kg twice daily.', False),
             ('5', 'mg/kg/day', 'Given 5 mg/kg three times a day.', False),
-            ('5', 'mg/kg/day', 'Given 5 mg/kg weekly.', False), ('5', 'mg/kg/day', 'Given 5 mg/kg.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg weekly.', False), ('5', 'mg/kg/day', 'Given 5 mg/kg.', True),
             ('5', 'mg/kg', 'Given 5 mg/kg daily.', True), ('5', 'mg/kg', 'Given 5 mg/kg once daily.', True),
             ('5', 'mg/kg', 'Given 5 mg/kg twice daily.', True), ('5', 'mg', 'Given 5 mg/kg daily.', False)):
         assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
@@ -1797,16 +1797,17 @@ def test_a_dose_is_stated_in_another_mass_unit_and_with_its_rate_and_how_often_i
             ('5', 'milligrams per kilogram', 'Given 5 mg/kg.', True),
             ('5', 'mg/kg/day', 'Given 5 mg/kg orally once daily.', True),
             ('5', 'mg/kg/day', 'Given 5 mg/kg by mouth twice daily.', False),
-            ('5', 'mg/kg/day', 'Given 5 mg/kg and then 10 mg/kg twice daily.', False),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg and then 10 mg/kg twice daily.', True),
+            ('10', 'mg/kg/day', 'Given 5 mg/kg and then 10 mg/kg twice daily.', False),
             ('5', 'mg', 'Given 5 mg per dose.', True), ('5', 'mg/kg', 'Given 5 mg/kg per dose.', True),
-            ('5', 'mg/kg/day', 'Given 5 mg/kg per dose.', False), ('5', 'mg/kg/day', 'Given 5 mg/kg/d.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg per dose.', True), ('5', 'mg/kg/day', 'Given 5 mg/kg/d.', True),
             ('5', 'mg/kg/day', 'Given 5 mg/kg q.d.', True), ('5', 'mg/kg/day', 'Given 5 mg/kg od.', True),
             ('5', 'mg/kg/day', 'Given 5 mg/kg bid.', False), ('5', 'mg/day', 'Given 5 mg nightly.', True),
             ('5', 'mg/kg/day', 'Given 5 mg/kg every 24 hours.', True),
             ('5', 'mg/kg/day', 'Given 5 mg/kg every 12 hours.', False), ('5', 'mg/kg', 'Given 5 mg/kg q12h.', True),
             ('5', 'mg/kg/day', 'Given 5 mg/kg every 48 hours.', False),
             ('5', 'mg/kg/day', 'Given 5 mg/kg/day divided twice daily.', True),
-            ('5', 'mg/kg/day', 'Given 5 mg/kg on day 1.', False), ('5', 'mg/kg', 'Given 5 mg/kg body weight.', True)):
+            ('5', 'mg/kg/day', 'Given 5 mg/kg on day 1.', True), ('5', 'mg/kg', 'Given 5 mg/kg body weight.', True)):
         assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
     assert envelopes._rate(' twice daily', 0) == ['day\u00d72'] and envelopes._rate('/kg 3 times a day', 0) == [
         'kg', 'day\u00d73']
@@ -1855,6 +1856,31 @@ def test_a_word_after_the_unit_that_names_no_unit_is_not_read_as_a_rate():
     issues = []
     kept = envelopes.stated_in_sources([quantity], ['Capsules were 6 mg.'], issues, 0, 'Acute 6 mg per protocol.')
     assert kept[0]['value']['decimal'] == '6' and issues == []
+
+
+def test_a_period_written_around_the_number_counts_and_a_missing_one_does_not_count_against_it():
+    for number, unit, text, found in (
+            ('5', 'mg/day', 'The daily dose was 5 mg.', True), ('5', 'mg/day', 'Given 5 mg (once daily).', True),
+            ('5', 'mg/day', 'Given 5 mg (twice daily).', False), ('5', 'mg/day', 'A twice-daily dose of 5 mg.', False),
+            ('5', 'mg/kg/day', 'A daily dose of 5 mg/kg.', True),
+            ('5', 'mg/kg/day', 'A twice daily dose of 5 mg/kg.', False),
+            ('5', 'mg/day', 'Weekly visits. The dose was 5 mg.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg per dose once daily.', True),
+            ('5', 'mg/kg/day', 'Given 5 mg/kg per dose twice daily.', False)):
+        assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
+
+
+def test_a_rate_is_read_in_litres_per_body_surface_and_any_word_after_a_slash():
+    for number, unit, text, found in (
+            ('5', 'mg', 'Plasma held 5 mg/L.', False), ('5', 'mg', 'Plasma held 5 mg L\u22121.', False),
+            ('5', 'mg', 'Plasma held 5 mg/dL.', False), ('5', 'mg', 'Given 5 mg/m2.', False),
+            ('5', 'mg', 'Given 5 mg/vial.', False), ('5', 'mg/L', 'Plasma held 5 mg/L.', True),
+            ('5', 'mg/L', 'Plasma held 5 mg per litre.', True), ('5', 'mg/m2', 'Given 5 mg/m\u00b2.', True),
+            ('5', 'mg/dL', 'Plasma held 5 mg/L.', False), ('5', 'mg/vial', 'Given 5 mg/vial.', True),
+            ('5', 'mg/m2', 'Air held 5 mg/m3.', False),
+            ('5', 'mg', 'Capsules of 5 mg CAF/kg BW.', False)):
+        assert envelopes._part_in_text('dose', number, unit, text) is found, (number, unit, text)
+    assert envelopes._part_in_text('duration', '2', 'weeks', 'For 2 weeks and/or until discharge.')
 
 
 def test_a_quantity_whose_cited_passages_have_no_text_is_listed_as_unchecked():
