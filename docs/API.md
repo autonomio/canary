@@ -669,8 +669,10 @@ than measuring it, such as a publication year, a count of the run's own publicat
 check judges the numbers the measurement judges, and a withdrawn claim is not checked. The check is read at each request
 and never stored: it is not part of an envelope set, its bytes, its counts or its SHA-256, so it never makes a
 contribution edition or changes a rebuild's outcome, and an envelope set stored before it is served with it. The
-response's `served_issues` names the kind and how many it lists. The claim, its support and the sealed contribution
-edition stay as they are, and the check when a claim is written is unchanged.
+response's `served_issues` names the kind, how many it lists and how many served claims have any issue, which the
+dashboard shows as the claims with issues; the stored `counts` stay as stored. A stored issue, envelope part or span
+Canary cannot read is kept as stored and passed over, so one malformed claim never fails the response. The claim, its
+support and the sealed contribution edition stay as they are, and the check when a claim is written is unchanged.
 
 ## Measurement
 
