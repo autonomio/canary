@@ -2344,3 +2344,13 @@ def test_a_number_the_measurement_drops_as_naming_something_is_not_checked():
     for references, listed in (([], ['2018', '4']), (graph['references'], ['4'])):
         rows, _ = built(dict(cited, references=references))
         assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == listed
+
+
+def test_the_number_check_changes_nothing_but_the_issue_and_reads_no_malformed_evidence_list():
+    text = 'Eradication was 1.22 times as likely in grade 4.'
+    listed, clean = (built({'claims': [claim(text=text)], 'evidence': [{'id': 'E1', 'quote': quote}]})[0][0]
+                     for quote in ('No grade.', 'Grade 4.'))
+    assert [i['kind'] for i in listed['issues'] if i not in clean['issues']] == ['number_not_in_evidence']
+    assert {k: v for k, v in listed.items() if k != 'issues'} == {k: v for k, v in clean.items() if k != 'issues'}
+    rows, _ = built({'claims': [claim(text=text, evidence_ids='E1')], 'evidence': [{'id': 'E', 'quote': 'Grade 4.'}]})
+    assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == ['4']

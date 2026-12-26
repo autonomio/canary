@@ -1495,7 +1495,8 @@ def unanchored_not_in_evidence(statement: Any, claim_id: Any, envelope: Record, 
     from .measurement import name_number
 
     text = statement if isinstance(statement, str) else ''
-    kept = [i for i in range(len(text)) if not any(m.start() <= i < m.end() for m in _CITE_RE.finditer(text))]
+    cited = {i for m in _CITE_RE.finditer(text) for i in range(m.start(), m.end())}
+    kept = [i for i in range(len(text)) if i not in cited]
     stripped = ''.join(text[i] for i in kept)
     spans = [found['span'] for _, found in _stated_parts(envelope) if isinstance(found.get('span'), dict)]
     quoted = set(_NUM_RE.findall(' '.join(q for q in quotes if isinstance(q, str))))
@@ -1614,6 +1615,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
           decided: dict[str, Record], passage_text: dict[str, str] | None = None) -> tuple[list[Record], list[Record], list[Record]]:
     """One record per claim: its 1.6 envelope or why it has none, the passages beside it and its issues; the 1.6 study
     records the envelopes name; and any study record that does not meet the 1.6 schema, with why."""
+    from .measurement import cited_works
+
     values = Values(null_applies)
     counted = {name: [r.get('id') for r in _rows(graph.get(name))] for name in ('study_results', 'studies')}
     shared_results = frozenset(i for i in counted['study_results'] if counted['study_results'].count(i) > 1)
@@ -1659,7 +1662,6 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
     shared_ids = {i for i in (c.get('id') for c in claims) if [c.get('id') for c in claims].count(i) > 1}
     seen: dict[Any, int] = {}
     quotes = {e.get('id'): e.get('quote') for e in _rows(graph.get('evidence')) if isinstance(e.get('id'), str)}
-    from .measurement import cited_works
     works = cited_works({'answer': graph})
 
     def occurrence(claim: Record) -> Record:
@@ -1853,8 +1855,9 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 envelope['outcome']['scale'] = found_scales
                 read.append('/outcome/scale')
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
+        evidence_ids = claim.get('evidence_ids') if isinstance(claim.get('evidence_ids'), list) else []
         unanchored_not_in_evidence(claim.get('text'), claim.get('id'), envelope, [
-            quotes.get(i) for i in claim.get('evidence_ids') or [] if isinstance(i, str)], issues, works)
+            quotes.get(i) for i in evidence_ids if isinstance(i, str)], issues, works)
         row['origins'] = origins(envelope, read, claimed)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
         cited.update(study_ids)
