@@ -564,6 +564,8 @@ def schemas():
             'edition':obj({'number':nullable(I),'sha256':nullable(S),'reason':S,'envelopes_sha256':S},
                           ['number','sha256','envelopes_sha256'],closed=False),
             'last_entry':nullable(S),
+            'served_issues':obj({'kinds':arr({'enum':['number_not_in_evidence']}),'listed':I,'with_issues':I,'note':S},
+                                ['kinds','listed','with_issues','note']),
             'claims':arr(obj({'claim_id':S,'statement':nullable(S),'envelope':{'anyOf':[O,{'type':'null'}],
                                  'description':'The claim envelope in Resolvent contribution protocol 1.6, or in 1.5 or 1.4 for a set built before it, or null'},
                               'reason':nullable(S),'issues':arr(O),'passages':O,'anchors':O,'recorded_by':O,

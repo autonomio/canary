@@ -1979,6 +1979,8 @@ class Handler(BaseHTTPRequestHandler):
                 error = (f"Contribution edition {latest['number']} was sent without claim envelopes. "
                          f"{sent['reason'].rstrip('.')}. Rebuild them to send them with a new edition.")
             return 409, {'error': error[:900], 'code': 'envelopes_not_built', 'sent': sent}
+        from . import claim_envelopes
+        found = claim_envelopes.number_checks(found, (seen[0] or {}).get('answer'))
         if measured:
             research_model = row.get('model') if isinstance(row.get('model'), str) and row['model'] not in ('', '?') else None
             found = measurement.read(found, workspace, edition['entries'],
@@ -2094,6 +2096,7 @@ class Handler(BaseHTTPRequestHandler):
         except (review_history.ReviewStorageError, OSError):
             self._send(500, {'error': 'Could not read or save the recorded review history', 'code': 'review_storage_error'})
             return
+        found = claim_envelopes.number_checks(found, (view or {}).get('answer'))
         self._send(200, dict(key=row['key'], **found), headers={'Cache-Control': 'no-store'})
 
     def _value_correction(self, path: str, subject: str) -> None:

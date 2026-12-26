@@ -660,6 +660,21 @@ with their envelopes, the studies, the limitations or the envelope status other 
 was built. When the builder fails in any way, a correction still makes its
 edition; its envelopes travel in the bytes and are not stored as a set.
 
+Each read of the claim envelopes, `GET /api/runs/{key}/claim-envelopes` and the rebuild's response, also runs the number
+check that marks a claim unsupported when it is written, with citation markers taken out, on the numbers of the claim's
+statement that no envelope value carries: a number no quote of the evidence the claim cites writes is listed once among
+the claim's issues as `number_not_in_evidence` with the number and the claim ID. A number an envelope value's span
+covers is not checked, since the envelope answers for it, nor is one the measurement drops as naming something rather
+than measuring it, such as a publication year, a count of the run's own publications or a registration code, so the
+check judges the numbers the measurement judges, and a withdrawn claim is not checked. The check is read at each request
+and never stored: it is not part of an envelope set, its bytes, its counts or its SHA-256, so it never makes a
+contribution edition or changes a rebuild's outcome, and an envelope set stored before it is served with it. The
+response's `served_issues` names the kind, how many it lists and how many served claims have any issue, which the
+dashboard shows as the claims with issues, saying the numbers it lists are read by the current code and not by the code
+that built the set; the stored `counts` stay as stored. A stored issue, envelope part or span Canary cannot read is kept
+as stored and passed over, so one malformed claim never fails the response. The claim, its support and the sealed
+contribution edition stay as they are, and the check when a claim is written is unchanged.
+
 ## Measurement
 
 A measurement is a person's check of the numbers in a finished run's claims against the source papers, scored beside

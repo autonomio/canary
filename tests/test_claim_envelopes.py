@@ -765,6 +765,14 @@ assert.match(two,/<dt>Value<\/dt><dd><span class="muted">The statement does not 
 assert.match(gone,/none sent<\/span><\/summary><p>The claim was withdrawn by a value correction\.<\/p>/);
 assert.match(envelopesHtml(),/2 of 3 claims · 4 of 6 values tied to the claim’s words · 1 with issues · from contribution edition 2 <code>abababababab<\/code>/);
 assert.equal(claimEnvelopeHtml('C9'),'');
+assert.doesNotMatch(envelopesHtml(),/read now by the current code/);
+S.envelopes.k.served_issues={kinds:['number_not_in_evidence'],listed:2,with_issues:3,note:'x'};
+Object.assign(S.envelopes.k.built,{builder_sha256:'cd'.repeat(32),current_builder_sha256:'cd'.repeat(32),set_builder_sha256:'ef'.repeat(32)});
+const panel=envelopesHtml();
+assert.match(panel,/3 with issues · from contribution edition 2/);
+assert.match(panel,/2 numbers not in the cited evidence are read now by the current code <code>cdcdcdcdcdcd<\/code>, not by the code that built this set; they are not part of the stored set\./);
+assert.match(panel,/The stored issues, anchors and passages shown are as the code that built this set found them <code>efefefefefef<\/code>/);
+delete S.envelopes.k.served_issues;
 S.envelopes.k.claims[0].envelope.design={state:'unknown'};
 S.envelopes.k.built.export.claims.C1.worth.studies=[];
 assert.match(claimEnvelopeHtml('C1'),/Low uncertainty requires known studies/);
@@ -1133,7 +1141,10 @@ def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(t
         raise AssertionError('the envelopes were built again at read time')
     monkeypatch.setattr(claim_envelopes, 'read', built_again)
     assert client.get(route + '/claim-envelopes').json() == first
-    body = contribution_editions.envelope_bytes({k: v for k, v in first.items() if k not in ('key', 'built', 'sent', 'decision_text')} |
+    stored = dict(first, claims=[dict(c, issues=[i for i in c['issues'] if i['kind'] != 'number_not_in_evidence'])
+                                 for c in first['claims']])
+    body = contribution_editions.envelope_bytes({k: v for k, v in stored.items()
+                                                 if k not in ('key', 'built', 'sent', 'decision_text', 'served_issues')} |
                                                 {'edition': {k: first['edition'][k] for k in ('number', 'sha256')}})
     assert hashlib.sha256(body).hexdigest() == first['edition']['envelopes_sha256']
     from canary import review_history
@@ -1558,7 +1569,7 @@ assert.match(envelopeEstimate({measure:'odds_ratio',value:at('2',0),interval:{le
                  'estimate_not_above_zero', 'estimate_interval_reversed', 'estimate_level_out_of_range',
                  'estimate_interval_partly_stated', 'estimate_level_not_in_source', 'level_not_in_source',
                  'relation_not_randomised', 'quantity_not_in_source', 'quantity_sources_unreadable',
-                 'test_unreadable'):
+                 'test_unreadable', 'number_not_in_evidence'):
         assert kind + ':`' in script
 
 
@@ -2281,3 +2292,151 @@ def test_a_malformed_allocation_is_read_as_unclear_and_never_falls_back_to_the_d
     malformed['studies'][0]['characteristics']['allocation']['passage_ids'] = 3
     rows, _ = built(malformed)
     assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
+
+
+
+def checked(graph):
+    rows, _ = built(graph)
+    return envelopes.number_checks({'claims': rows, 'counts': {'with_issues': 0}}, graph)['claims']
+
+
+def _unchecked(text, *quotes, evidence_ids=('E1',)):
+    graph = {'claims': [claim(text=text, evidence_ids=list(evidence_ids))],
+             'evidence': [{'id': f'E{n}', 'quote': quote} for n, quote in enumerate(quotes, 1)]}
+    row = checked(graph)[0]
+    return row, [i for i in row['issues'] if i['kind'] == 'number_not_in_evidence']
+
+
+def test_a_number_an_envelope_anchors_is_not_checked_against_the_evidence():
+    row, listed = _unchecked('Eradication was 1.22 times as likely with the synbiotic.', 'Eradication was more likely.')
+    assert row['anchors'] == {'values': 1, 'anchored': 1}
+    assert listed == []
+
+
+def test_an_unanchored_number_missing_from_the_evidence_quotes_is_listed_once_with_the_claim():
+    row, listed = _unchecked('Eradication was 1.22 times as likely with 0.9% saline, 0.9% again [3].', 'normal saline')
+    assert listed == [{'kind': 'number_not_in_evidence', 'number': '0.9%', 'claim_id': 'C1'}]
+    assert row['envelope']['assertion']['value']['number']['decimal'] == '1.22'
+
+
+def test_an_unanchored_number_written_in_a_cited_quote_passes():
+    _, listed = _unchecked('Eradication was 1.22 times as likely with 0.9% saline in grade 4.', 'Grade 4',
+                           '0.9% saline', evidence_ids=('E1', 'E2'))
+    assert listed == []
+
+
+def test_only_the_quotes_the_claim_cites_count_and_a_malformed_one_is_skipped():
+    _, listed = _unchecked('Eradication was 1.22 times as likely in grade 4.', 'Grade 4', evidence_ids=('E2',))
+    assert [i['number'] for i in listed] == ['4']
+    rows = checked({'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.')],
+                    'evidence': [{'id': 'E1', 'quote': None}, 'not evidence']})
+    assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == ['4']
+    rows = checked({'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.', evidence_ids='E1')],
+                    'evidence': [{'id': 'E', 'quote': 'Grade 4.'}]})
+    assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == ['4']
+
+
+def test_the_check_is_the_write_time_rule_on_unanchored_numbers():
+    from canary.papers import Paper
+    from canary.synthesize import validate_claims
+    text = 'Eradication was 1.22 times as likely in grade 4 and 12 sites.'
+    paper = Paper(ref='W1', title='T', abstract='Eradication in grade 4.', evidence='abstract')
+    _, validation = validate_claims([{'id': 'C1', 'text': text, 'support': 'supported',
+                                      'evidence': [{'paper': 1, 'span': 'Eradication in grade 4.'}]}], [paper])
+    written = next(r for r in validation['rejected'] if 'not present' in r)
+    _, listed = _unchecked(text, 'Eradication in grade 4.')
+    assert written.endswith("numbers ['1.22', '12'] not present in evidence spans")
+    assert [i['number'] for i in listed] == ['12']
+
+
+def test_a_number_the_measurement_drops_as_naming_something_is_not_checked():
+    text = ('In this review of 54 full publications, Smith et al. 2018 found eradication 1.22 times as likely '
+            'in grade 4.')
+    evidence = [{'id': 'E1', 'quote': 'Eradication was more likely.'}]
+    references = [{'paper': {'authors': ['John Smith'], 'year': 2018}}]
+    rows = checked({'claims': [claim(text=text)], 'evidence': evidence, 'references': references})
+    assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == ['4']
+    cited = 'Smith 2018 found eradication 1.22 times as likely in grade 4.'
+    for found, listed in (([], ['2018', '4']), (references, ['4'])):
+        rows = checked({'claims': [claim(text=cited)], 'evidence': evidence, 'references': found})
+        assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == listed
+
+
+def test_the_number_check_is_never_built_into_an_envelope_set_and_is_served_beside_it():
+    graph = {'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.'),
+                        claim(id='C2', text='Withdrawn in grade 4.')],
+             'evidence': [{'id': 'E1', 'quote': 'No grade.'}]}
+    rows, _ = built(graph)
+    assert not any(i['kind'] == 'number_not_in_evidence' for r in rows for i in r['issues'])
+    rows[1] = dict(rows[1], envelope=None, reason=envelopes.WITHDRAWN)
+    served = envelopes.number_checks({'claims': rows, 'counts': {'with_issues': 0, 'claims': 2}}, graph)
+    assert [[i['number'] for i in r['issues'] if i['kind'] == 'number_not_in_evidence'] for r in served['claims']] == [['4'], []]
+    assert served['counts'] == {'with_issues': 0, 'claims': 2}
+    assert served['served_issues']['kinds'] == ['number_not_in_evidence'] and served['served_issues']['listed'] == 1
+    again = envelopes.number_checks(served, graph)
+    assert again['claims'] == served['claims']
+    assert {k: v for k, v in served['claims'][0].items() if k != 'issues'} == \
+        {k: v for k, v in rows[0].items() if k != 'issues'}
+
+
+def test_a_rebuild_and_a_read_serve_the_number_check_and_never_store_it_or_make_an_edition(
+        tmp_path, review_client, monkeypatch):
+    import sqlite3
+
+    from canary import contribution_editions, review_history
+    client, _, route = adopted(tmp_path, review_client)
+    first = rebuilt(client, route)
+    stored = contribution_editions.envelope_set
+    def listing(statement, claim_id, envelope, quotes, issues, works=frozenset()):
+        issues.append({'kind': 'number_not_in_evidence', 'number': '42', 'claim_id': claim_id})
+    monkeypatch.setattr(envelopes, 'unanchored_not_in_evidence', listing)
+    claims = len(first['claims'])
+    for found in (rebuilt(client, route), client.get(route + '/claim-envelopes').json()):
+        assert found.get('rebuild', {'outcome': 'unchanged', 'reasons': []}) == {'outcome': 'unchanged', 'reasons': []}
+        assert found['edition'] == first['edition'] and found['served_issues']['listed'] == claims
+        assert all({'kind': 'number_not_in_evidence', 'number': '42', 'claim_id': c['claim_id']} in c['issues']
+                   for c in found['claims'])
+    assert [e['number'] for e in client.get(route + '/contribution-editions').json()['editions']] == [1]
+    with sqlite3.connect(next(tmp_path.rglob(review_history.NAME))) as db:
+        body = stored(db, 1)['body']
+    assert b'number_not_in_evidence' not in (body if isinstance(body, bytes) else body.encode())
+
+
+def test_the_served_count_of_claims_with_issues_includes_the_number_check_and_keeps_the_stored_count():
+    import pathlib
+    graph = {'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.')],
+             'evidence': [{'id': 'E1', 'quote': 'No grade.'}]}
+    rows, _ = built(graph)
+    rows[0] = dict(rows[0], issues=[])
+    served = envelopes.number_checks({'claims': rows, 'counts': {'with_issues': 0}}, graph)
+    assert served['counts'] == {'with_issues': 0} and served['served_issues']['with_issues'] == 1
+    script = pathlib.Path('scripts/dashboard/index.html').read_text()
+    assert '${esc(found.served_issues?.with_issues ?? n.with_issues)} with issues' in script
+
+
+def test_a_malformed_stored_row_is_passed_over_and_never_fails_the_served_set():
+    graph = {'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.'),
+                        claim(id='C2', text='Eradication in grade 4.'),
+                        claim(id='C3', text='Eradication in grade 4.'),
+                        claim(id='C4', text='Eradication in grade 4.')],
+             'evidence': [{'id': 'E1', 'quote': 'No grade.'}]}
+    rows, _ = built(graph)
+    good = rows[0]['envelope']
+    rows[0] = dict(rows[0], issues=[None, 'text'])
+    rows[1] = dict(rows[1], envelope={'assertion': {'value': {'number': {'decimal': '4', 'span': {}}}}})
+    loose = {'number': {'decimal': '4', 'span': {'start': '0', 'end': 3}}}
+    rows[2] = dict(rows[2], envelope={'assertion': {'value': loose}, 'scope': 'x', 'outcome': ['y']})
+    rows[3] = dict(rows[3], envelope=dict(good, scope={'asserted': 'x'}, outcome={'scale': 'y', 'time_point': 'z'}))
+    served = envelopes.number_checks({'claims': [*rows, None], 'counts': {}}, graph)
+    numbers = [[i['number'] for i in r['issues'] if isinstance(i, dict) and i.get('kind') == 'number_not_in_evidence']
+               for r in served['claims'][:4]]
+    assert numbers == [['4'], ['4'], ['4'], ['4']]
+    assert served['claims'][0]['issues'][:2] == [None, 'text'] and served['claims'][4] is None
+    assert served['served_issues']['listed'] == 4
+
+
+def test_the_measurement_treats_a_malformed_stored_span_as_no_anchor():
+    from canary import measurement
+    envelope = {'assertion': {'value': {'number': {'decimal': '4', 'span': {}}},
+                              'uncertainty': {'low': {'decimal': '1', 'span': {'start': '0', 'end': 1}}}}}
+    assert measurement._anchor(envelope, 0, 1) is None
