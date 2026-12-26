@@ -660,6 +660,14 @@ with their envelopes, the studies, the limitations or the envelope status other 
 was built. When the builder fails in any way, a correction still makes its
 edition; its envelopes travel in the bytes and are not stored as a set.
 
+Each build also runs the number check that marks a claim unsupported when it is written, with citation markers taken
+out, on the numbers of the claim's statement that no envelope value carries: a number no quote of the evidence the claim
+cites writes is listed once as `number_not_in_evidence` with the number and the claim ID. A number an envelope value's
+span covers is not checked, since the envelope answers for it, nor is one the measurement drops as naming something
+rather than measuring it, such as a publication year, a count of the run's own publications or a registration code, so
+the check judges the numbers the measurement judges. The issue changes nothing else: the claim, its support and the
+sealed contribution edition stay as they are. The check when a claim is written is unchanged.
+
 ## Measurement
 
 A measurement is a person's check of the numbers in a finished run's claims against the source papers, scored beside
