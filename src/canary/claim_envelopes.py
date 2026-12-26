@@ -1512,6 +1512,47 @@ def unanchored_not_in_evidence(statement: Any, claim_id: Any, envelope: Record, 
     issues.extend({'kind': 'number_not_in_evidence', 'number': number, 'claim_id': claim_id} for number in listed)
 
 
+NUMBER_CHECK = 'number_not_in_evidence'
+WITHDRAWN = 'The claim was withdrawn by a value correction.'
+
+
+def number_checks(value: Record, answer: Any) -> Record:
+    """The envelope set `value` as served, with `unanchored_not_in_evidence` run on each claim's statement and envelope
+    against the evidence quotes and references of the run's `answer`, each failure added to the claim's issues. The
+    check is read at each request and never stored, so it changes no stored set, edition or rebuild; `served_issues`
+    names it, with how many it lists, as left out of the set's bytes, counts and SHA-256. A withdrawn claim is not
+    checked."""
+    from .measurement import cited_works
+
+    answer = answer if isinstance(answer, dict) else {}
+    claims: dict[Any, list[Record]] = {}
+    for claim in _rows(answer.get('claims')):
+        claims.setdefault(claim.get('id'), []).append(claim)
+    quotes = {e.get('id'): e.get('quote') for e in _rows(answer.get('evidence')) if isinstance(e.get('id'), str)}
+    works = cited_works({'answer': answer})
+    rows = []
+    for row in value.get('claims') if isinstance(value.get('claims'), list) else []:
+        if not isinstance(row, dict):
+            rows.append(row)
+            continue
+        issues = [i for i in row.get('issues') if not (isinstance(i, dict) and i.get('kind') == NUMBER_CHECK)] \
+            if isinstance(row.get('issues'), list) else []
+        same = claims.get(row.get('claim_id')) or []
+        place = row.get('claim_occurrence') if type(row.get('claim_occurrence')) is int else 1
+        claim = same[place - 1] if 0 < place <= len(same) else None
+        if claim is not None and row.get('reason') != WITHDRAWN:
+            ids = claim.get('evidence_ids') if isinstance(claim.get('evidence_ids'), list) else []
+            unanchored_not_in_evidence(row.get('statement'), row.get('claim_id'),
+                                       row['envelope'] if isinstance(row.get('envelope'), dict) else {},
+                                       [quotes.get(i) for i in ids if isinstance(i, str)], issues, works)
+        rows.append(dict(row, issues=issues))
+    listed = sum(1 for r in rows if isinstance(r, dict) for i in r['issues'] if i.get('kind') == NUMBER_CHECK)
+    return dict(value, claims=rows,
+                served_issues={'kinds': [NUMBER_CHECK], 'listed': listed,
+                               'note': 'Read at each request from the claim and its cited evidence; not part of the '
+                                       'stored envelope set, its bytes, its counts or its SHA-256.'})
+
+
 def successors(everything: list[Record]) -> dict[str, Record]:
     """The entry that replaces each entry, by the ID it replaces, among every recorded entry that carries a decision."""
     return {row['replaces']: row for row in everything
@@ -1615,8 +1656,6 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
           decided: dict[str, Record], passage_text: dict[str, str] | None = None) -> tuple[list[Record], list[Record], list[Record]]:
     """One record per claim: its 1.6 envelope or why it has none, the passages beside it and its issues; the 1.6 study
     records the envelopes name; and any study record that does not meet the 1.6 schema, with why."""
-    from .measurement import cited_works
-
     values = Values(null_applies)
     counted = {name: [r.get('id') for r in _rows(graph.get(name))] for name in ('study_results', 'studies')}
     shared_results = frozenset(i for i in counted['study_results'] if counted['study_results'].count(i) > 1)
@@ -1661,8 +1700,6 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
     claims = _rows(graph.get('claims'))
     shared_ids = {i for i in (c.get('id') for c in claims) if [c.get('id') for c in claims].count(i) > 1}
     seen: dict[Any, int] = {}
-    quotes = {e.get('id'): e.get('quote') for e in _rows(graph.get('evidence')) if isinstance(e.get('id'), str)}
-    works = cited_works({'answer': graph})
 
     def occurrence(claim: Record) -> Record:
         if claim.get('id') not in shared_ids:
@@ -1689,7 +1726,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                        'fields': {name: note['note'] for name, note in merged[part][1].items()}}
                       for part, found in disputed.items())
         if (claim.get('corrected') or {}).get('outcome') == 'withdrawn':
-            return dict(row, envelope=None, reason='The claim was withdrawn by a value correction.', issues=issues, passages={})
+            return dict(row, envelope=None, reason=WITHDRAWN, issues=issues, passages={})
         def linked(ids: list[Any]) -> list[Record]:
             for i in ids:
                 if i in shared_results:
@@ -1855,9 +1892,6 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 envelope['outcome']['scale'] = found_scales
                 read.append('/outcome/scale')
         row['anchors'] = anchor(claim.get('text'), envelope, issues)
-        evidence_ids = claim.get('evidence_ids') if isinstance(claim.get('evidence_ids'), list) else []
-        unanchored_not_in_evidence(claim.get('text'), claim.get('id'), envelope, [
-            quotes.get(i) for i in evidence_ids if isinstance(i, str)], issues, works)
         row['origins'] = origins(envelope, read, claimed)
         study_ids = list(dict.fromkeys((synthesis or {}).get('study_ids') or [r.get('study_id') for r in own if r.get('study_id')]))
         cited.update(study_ids)

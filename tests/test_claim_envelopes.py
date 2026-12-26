@@ -67,8 +67,7 @@ def study(identifier='S1', **fields):
 
 
 def value_issues(row):
-    return [i for i in row['issues']
-            if not i['kind'].endswith('_not_recorded') and i['kind'] != 'number_not_in_evidence']
+    return [i for i in row['issues'] if not i['kind'].endswith('_not_recorded')]
 
 
 def built(graph, *, null_applies=True, decided=None, **views):
@@ -599,8 +598,7 @@ def test_each_value_type_takes_its_value_from_the_result_or_the_claims_record():
     assert typed('boolean', present=True)['envelope']['assertion']['value'] == {'type': 'boolean', 'present': True}
     assert typed('quantitative')['envelope']['assertion']['relation'] == 'comparative'
     quantitative = typed('quantitative')
-    assert quantitative['issues'] == [{'kind': 'number_not_in_evidence', 'number': n, 'claim_id': 'C1'}
-                                      for n in ('0.9', '1.5')]
+    assert quantitative['issues'] == []
     assert quantitative['envelope']['assertion']['uncertainty'] == {
         'state': 'unknown', 'note': 'The study reports a range. Canary keeps this precision in the study result and omits it from the envelope.'}
 
@@ -1135,7 +1133,10 @@ def test_an_editions_envelopes_are_built_once_stored_and_served_from_the_store(t
         raise AssertionError('the envelopes were built again at read time')
     monkeypatch.setattr(claim_envelopes, 'read', built_again)
     assert client.get(route + '/claim-envelopes').json() == first
-    body = contribution_editions.envelope_bytes({k: v for k, v in first.items() if k not in ('key', 'built', 'sent', 'decision_text')} |
+    stored = dict(first, claims=[dict(c, issues=[i for i in c['issues'] if i['kind'] != 'number_not_in_evidence'])
+                                 for c in first['claims']])
+    body = contribution_editions.envelope_bytes({k: v for k, v in stored.items()
+                                                 if k not in ('key', 'built', 'sent', 'decision_text', 'served_issues')} |
                                                 {'edition': {k: first['edition'][k] for k in ('number', 'sha256')}})
     assert hashlib.sha256(body).hexdigest() == first['edition']['envelopes_sha256']
     from canary import review_history
@@ -2285,11 +2286,17 @@ def test_a_malformed_allocation_is_read_as_unclear_and_never_falls_back_to_the_d
     assert rows[0]['envelope']['assertion']['relation'] == 'comparative'
 
 
+
+def checked(graph):
+    rows, _ = built(graph)
+    return envelopes.number_checks({'claims': rows, 'counts': {'with_issues': 0}}, graph)['claims']
+
+
 def _unchecked(text, *quotes, evidence_ids=('E1',)):
     graph = {'claims': [claim(text=text, evidence_ids=list(evidence_ids))],
              'evidence': [{'id': f'E{n}', 'quote': quote} for n, quote in enumerate(quotes, 1)]}
-    rows, _ = built(graph)
-    return rows[0], [i for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence']
+    row = checked(graph)[0]
+    return row, [i for i in row['issues'] if i['kind'] == 'number_not_in_evidence']
 
 
 def test_a_number_an_envelope_anchors_is_not_checked_against_the_evidence():
@@ -2301,7 +2308,6 @@ def test_a_number_an_envelope_anchors_is_not_checked_against_the_evidence():
 def test_an_unanchored_number_missing_from_the_evidence_quotes_is_listed_once_with_the_claim():
     row, listed = _unchecked('Eradication was 1.22 times as likely with 0.9% saline, 0.9% again [3].', 'normal saline')
     assert listed == [{'kind': 'number_not_in_evidence', 'number': '0.9%', 'claim_id': 'C1'}]
-    assert row['statement'] == 'Eradication was 1.22 times as likely with 0.9% saline, 0.9% again [3].'
     assert row['envelope']['assertion']['value']['number']['decimal'] == '1.22'
 
 
@@ -2314,8 +2320,11 @@ def test_an_unanchored_number_written_in_a_cited_quote_passes():
 def test_only_the_quotes_the_claim_cites_count_and_a_malformed_one_is_skipped():
     _, listed = _unchecked('Eradication was 1.22 times as likely in grade 4.', 'Grade 4', evidence_ids=('E2',))
     assert [i['number'] for i in listed] == ['4']
-    rows, _ = built({'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.')],
-                     'evidence': [{'id': 'E1', 'quote': None}, 'not evidence']})
+    rows = checked({'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.')],
+                    'evidence': [{'id': 'E1', 'quote': None}, 'not evidence']})
+    assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == ['4']
+    rows = checked({'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.', evidence_ids='E1')],
+                    'evidence': [{'id': 'E', 'quote': 'Grade 4.'}]})
     assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == ['4']
 
 
@@ -2335,22 +2344,51 @@ def test_the_check_is_the_write_time_rule_on_unanchored_numbers():
 def test_a_number_the_measurement_drops_as_naming_something_is_not_checked():
     text = ('In this review of 54 full publications, Smith et al. 2018 found eradication 1.22 times as likely '
             'in grade 4.')
-    graph = {'claims': [claim(text=text)], 'evidence': [{'id': 'E1', 'quote': 'Eradication was more likely.'}],
-             'references': [{'paper': {'authors': ['John Smith'], 'year': 2018}}]}
-    rows, _ = built(graph)
+    evidence = [{'id': 'E1', 'quote': 'Eradication was more likely.'}]
+    references = [{'paper': {'authors': ['John Smith'], 'year': 2018}}]
+    rows = checked({'claims': [claim(text=text)], 'evidence': evidence, 'references': references})
     assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == ['4']
-    cited = {'claims': [claim(text='Smith 2018 found eradication 1.22 times as likely in grade 4.')],
-             'evidence': graph['evidence']}
-    for references, listed in (([], ['2018', '4']), (graph['references'], ['4'])):
-        rows, _ = built(dict(cited, references=references))
+    cited = 'Smith 2018 found eradication 1.22 times as likely in grade 4.'
+    for found, listed in (([], ['2018', '4']), (references, ['4'])):
+        rows = checked({'claims': [claim(text=cited)], 'evidence': evidence, 'references': found})
         assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == listed
 
 
-def test_the_number_check_changes_nothing_but_the_issue_and_reads_no_malformed_evidence_list():
-    text = 'Eradication was 1.22 times as likely in grade 4.'
-    listed, clean = (built({'claims': [claim(text=text)], 'evidence': [{'id': 'E1', 'quote': quote}]})[0][0]
-                     for quote in ('No grade.', 'Grade 4.'))
-    assert [i['kind'] for i in listed['issues'] if i not in clean['issues']] == ['number_not_in_evidence']
-    assert {k: v for k, v in listed.items() if k != 'issues'} == {k: v for k, v in clean.items() if k != 'issues'}
-    rows, _ = built({'claims': [claim(text=text, evidence_ids='E1')], 'evidence': [{'id': 'E', 'quote': 'Grade 4.'}]})
-    assert [i['number'] for i in rows[0]['issues'] if i['kind'] == 'number_not_in_evidence'] == ['4']
+def test_the_number_check_is_never_built_into_an_envelope_set_and_is_served_beside_it():
+    graph = {'claims': [claim(text='Eradication was 1.22 times as likely in grade 4.'),
+                        claim(id='C2', text='Withdrawn in grade 4.')],
+             'evidence': [{'id': 'E1', 'quote': 'No grade.'}]}
+    rows, _ = built(graph)
+    assert not any(i['kind'] == 'number_not_in_evidence' for r in rows for i in r['issues'])
+    rows[1] = dict(rows[1], envelope=None, reason=envelopes.WITHDRAWN)
+    served = envelopes.number_checks({'claims': rows, 'counts': {'with_issues': 0, 'claims': 2}}, graph)
+    assert [[i['number'] for i in r['issues'] if i['kind'] == 'number_not_in_evidence'] for r in served['claims']] == [['4'], []]
+    assert served['counts'] == {'with_issues': 0, 'claims': 2}
+    assert served['served_issues']['kinds'] == ['number_not_in_evidence'] and served['served_issues']['listed'] == 1
+    again = envelopes.number_checks(served, graph)
+    assert again['claims'] == served['claims']
+    assert {k: v for k, v in served['claims'][0].items() if k != 'issues'} == \
+        {k: v for k, v in rows[0].items() if k != 'issues'}
+
+
+def test_a_rebuild_and_a_read_serve_the_number_check_and_never_store_it_or_make_an_edition(
+        tmp_path, review_client, monkeypatch):
+    import sqlite3
+
+    from canary import contribution_editions, review_history
+    client, _, route = adopted(tmp_path, review_client)
+    first = rebuilt(client, route)
+    stored = contribution_editions.envelope_set
+    def listing(statement, claim_id, envelope, quotes, issues, works=frozenset()):
+        issues.append({'kind': 'number_not_in_evidence', 'number': '42', 'claim_id': claim_id})
+    monkeypatch.setattr(envelopes, 'unanchored_not_in_evidence', listing)
+    claims = len(first['claims'])
+    for found in (rebuilt(client, route), client.get(route + '/claim-envelopes').json()):
+        assert found.get('rebuild', {'outcome': 'unchanged', 'reasons': []}) == {'outcome': 'unchanged', 'reasons': []}
+        assert found['edition'] == first['edition'] and found['served_issues']['listed'] == claims
+        assert all({'kind': 'number_not_in_evidence', 'number': '42', 'claim_id': c['claim_id']} in c['issues']
+                   for c in found['claims'])
+    assert [e['number'] for e in client.get(route + '/contribution-editions').json()['editions']] == [1]
+    with sqlite3.connect(next(tmp_path.rglob(review_history.NAME))) as db:
+        body = stored(db, 1)['body']
+    assert b'number_not_in_evidence' not in (body if isinstance(body, bytes) else body.encode())
