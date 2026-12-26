@@ -765,6 +765,14 @@ assert.match(two,/<dt>Value<\/dt><dd><span class="muted">The statement does not 
 assert.match(gone,/none sent<\/span><\/summary><p>The claim was withdrawn by a value correction\.<\/p>/);
 assert.match(envelopesHtml(),/2 of 3 claims · 4 of 6 values tied to the claim’s words · 1 with issues · from contribution edition 2 <code>abababababab<\/code>/);
 assert.equal(claimEnvelopeHtml('C9'),'');
+assert.doesNotMatch(envelopesHtml(),/read now by the current code/);
+S.envelopes.k.served_issues={kinds:['number_not_in_evidence'],listed:2,with_issues:3,note:'x'};
+Object.assign(S.envelopes.k.built,{builder_sha256:'cd'.repeat(32),current_builder_sha256:'cd'.repeat(32),set_builder_sha256:'ef'.repeat(32)});
+const panel=envelopesHtml();
+assert.match(panel,/3 with issues · from contribution edition 2/);
+assert.match(panel,/2 numbers not in the cited evidence are read now by the current code <code>cdcdcdcdcdcd<\/code>, not by the code that built this set; they are not part of the stored set\./);
+assert.match(panel,/The stored issues, anchors and passages shown are as the code that built this set found them <code>efefefefefef<\/code>/);
+delete S.envelopes.k.served_issues;
 S.envelopes.k.claims[0].envelope.design={state:'unknown'};
 S.envelopes.k.built.export.claims.C1.worth.studies=[];
 assert.match(claimEnvelopeHtml('C1'),/Low uncertainty requires known studies/);
