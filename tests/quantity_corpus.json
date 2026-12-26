@@ -1,0 +1,153 @@
+{
+ "readers": "68d6a522d8a621b072c0cec74ae05bc8fa41a36cd5b7afdc5288eaf9f24bbf75",
+ "runs": {
+  "0555dfa69522": [],
+  "121c89d7e415": [],
+  "16b246fdf198": [],
+  "2126335b1231": [
+   [
+    "C09",
+    "quantity_not_in_source",
+    "dose",
+    "2",
+    "doses"
+   ]
+  ],
+  "4a05d869683a": [],
+  "6fe4619d2cf2": [],
+  "719e3ad54e18": [
+   [
+    "c04",
+    "quantity_not_in_source",
+    "sample_size",
+    "82",
+    "participants"
+   ],
+   [
+    "c04",
+    "quantity_not_in_source",
+    "sample_size",
+    "83",
+    "participants"
+   ],
+   [
+    "c14",
+    "quantity_not_in_source",
+    "dose",
+    "1",
+    "dose"
+   ]
+  ],
+  "73844cdcc0f6": [
+   [
+    "C10",
+    "quantity_not_in_source",
+    "duration",
+    "122.4",
+    "hours"
+   ],
+   [
+    "C10",
+    "quantity_not_in_source",
+    "duration",
+    "136.1",
+    "hours"
+   ],
+   [
+    "C11",
+    "quantity_not_in_source",
+    "duration",
+    "29.38",
+    "hours"
+   ],
+   [
+    "C11",
+    "quantity_not_in_source",
+    "duration",
+    "8.64",
+    "hours"
+   ],
+   [
+    "C12",
+    "quantity_not_in_source",
+    "duration",
+    "15.7",
+    "hours"
+   ],
+   [
+    "C12",
+    "quantity_not_in_source",
+    "duration",
+    "26.9",
+    "hours"
+   ],
+   [
+    "C13",
+    "quantity_not_in_source",
+    "duration",
+    "1.03",
+    "hours"
+   ],
+   [
+    "C13",
+    "quantity_not_in_source",
+    "duration",
+    "13.36",
+    "hours"
+   ],
+   [
+    "C13",
+    "quantity_not_in_source",
+    "duration",
+    "7.20",
+    "hours"
+   ],
+   [
+    "C14",
+    "quantity_not_in_source",
+    "duration",
+    "0.27",
+    "days"
+   ],
+   [
+    "C14",
+    "quantity_not_in_source",
+    "duration",
+    "1.09",
+    "days"
+   ]
+  ],
+  "76e2ddb7366d": [],
+  "77bf442d8362": [
+   [
+    "c16",
+    "quantity_not_in_source",
+    "duration",
+    "10",
+    "weeks"
+   ],
+   [
+    "c16",
+    "quantity_not_in_source",
+    "duration",
+    "2",
+    "weeks"
+   ]
+  ],
+  "84e7111850f0": [],
+  "8df7c6114148": [],
+  "991dea365dde": [
+   [
+    "C1",
+    "quantity_not_in_source",
+    "dose",
+    "0.9",
+    "%"
+   ]
+  ],
+  "aaee0f0eae90": [],
+  "beb9a26c5390": [],
+  "c8133833facb": [],
+  "e85416a4420d": []
+ }
+}

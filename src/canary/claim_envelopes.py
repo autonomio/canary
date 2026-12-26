@@ -1155,7 +1155,8 @@ FREQUENCY = re.compile(r'(?:\s+(?!(?:and|or|then|to|followed|plus|versus|vs)\b)[
                        r'|(?P<abbr>q\.?d|o\.?d|b\.?i\.?d|t\.?i\.?d|q\.?i\.?d)\b\.?)',
                        re.IGNORECASE)
 ABBREVIATED = {'qd': 1, 'od': 1, 'bid': 2, 'tid': 3, 'qid': 4}
-SPREAD = re.compile(r'\s*(?:\u00b1|\+/-|\+-)\s*[0-9][0-9.,]*')
+SPREAD = re.compile(r'\s*(?:\u00b1|\+/-|\+-)\s*[0-9][0-9.,]*'
+                    r'|\s*\(\s*[0-9][0-9.,]*(?:\s*(?:[-\u2013\u2014]|to)\s*[0-9][0-9.,]*)?\s*\)')
 NUMBER_WORDS = {'one': 1, 'single': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8,
                 'nine': 9, 'ten': 10, 'eleven': 11, 'twelve': 12}
 PER_DOSE = ('dose',)
@@ -1213,6 +1214,7 @@ def unit_named(text: str, end: int, unit: Any) -> bool:
 
 
 QUANTITY_NOT_IN_SOURCE = 'No passage the claim cites states this number with its unit.'
+QUANTITY_SOURCES_UNREADABLE = 'No passage the claim cites has readable text, so this number was not checked.'
 COMBINED_REST = re.compile(r'(?:\s*/\s*[0-9][0-9.,]*)*')
 OTHER_COUNTS = ('trial', 'study', 'studies', 'publication', 'paper', 'report', 'record', 'article', 'site', 'centre',
                 'center', 'hospital', 'country', 'countries', 'cohort', 'arm', 'group', 'review', 'database', 'item', 'event')
@@ -1381,9 +1383,12 @@ def stated_in_sources(quantities: list[Record], sources: list[str], issues: list
     """The quantities the claim states, each number kept only where a passage the claim's study results, or their
     studies' population, setting and groups, cite writes it, as `_part_in_text` reads it: in the quantity's unit or one
     it converts to, a sample size as a count of people. Any other is sent as `unreported` and listed as
-    `quantity_not_in_source`, like any number no source gives. The first `recorded` quantities, those a person recorded,
+    `quantity_not_in_source`, like any number no source gives; when no cited passage has text, it is sent as
+    `unreported` and listed as `quantity_sources_unreadable`. The first `recorded` quantities, those a person recorded,
     are sent as recorded and still listed, with `sent` as `as_recorded`. A number the claim writes is held to the rate
     the claim writes after it when its unit gives none."""
+    readable = any(isinstance(text, str) and text.strip() for text in sources)
+    note = QUANTITY_NOT_IN_SOURCE if readable else QUANTITY_SOURCES_UNREADABLE
     found = []
     for index, quantity in enumerate(quantities):
         row = dict(quantity)
@@ -1399,8 +1404,9 @@ def stated_in_sources(quantities: list[Record], sources: list[str], issues: list
                        for text in sources):
                 kept = index < recorded
                 if not kept:
-                    row[part] = unstated('unreported', QUANTITY_NOT_IN_SOURCE)
-                issues.append({'kind': 'quantity_not_in_source', 'quantity': index + 1, 'quantity_kind': row['kind'],
+                    row[part] = unstated('unreported', note)
+                issues.append({'kind': 'quantity_not_in_source' if readable else 'quantity_sources_unreadable',
+                               'quantity': index + 1, 'quantity_kind': row['kind'],
                                **({'subject': row['subject']} if row.get('subject') else {}),
                                'decimal': held['decimal'], 'unit': row.get('unit'),
                                **({'sent': 'as_recorded'} if kept else {})})

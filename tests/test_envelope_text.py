@@ -1825,6 +1825,9 @@ def test_a_quantity_is_stated_in_the_notations_passages_use():
             ('dose', '5', 'mg', 'He took 5 mg. Kg were lost.', ['kg'], False),
             ('duration', '121.4', 'hour', 'The total duration (121.4 \u00b1 13.7 h) was shorter.', None, True),
             ('duration', '10', 'week', 'Pain at week 10 fell.', None, True),
+            ('duration', '216', 'days', 'A median follow up of 216 (105\u2013434) days.', None, True),
+            ('duration', '216', 'days', 'A median follow up of 216 (105\u2013434) weeks.', None, False),
+            ('duration', '33', 'days', 'Cases were 33 (82.5) days apart.', None, True),
             ('duration', '10', 'weeks', 'Assessed at 10 days.', None, False),
             ('duration', '1', 'month', 'After one month of treatment.', None, True),
             ('dose', '2', 'doses', 'Patients received two doses of tranexamic acid.', None, True),
@@ -1835,6 +1838,22 @@ def test_a_quantity_is_stated_in_the_notations_passages_use():
             ('dose', '2', 'tablets per day', 'Patients took 2 tablets per week.', None, False),
             ('dose', '2', 'tablets per day', 'Patients took 2 tablets/mL.', None, False)):
         assert envelopes._part_in_text(kind, number, unit, text, None, rate) is found, (number, unit, text)
+
+
+def test_a_quantity_whose_cited_passages_have_no_text_is_listed_as_unchecked():
+    quantity = {'kind': 'dose', 'value': {'decimal': '6', 'span': {'start': 6, 'end': 7, 'text': '6'}}, 'unit': 'mg'}
+    for sources in ([], ['', '  ']):
+        issues = []
+        sent = envelopes.stated_in_sources([quantity], sources, issues, 0, 'Acute 6 mg caffeine.')
+        assert sent[0]['value'] == {'state': 'unreported', 'note': envelopes.QUANTITY_SOURCES_UNREADABLE}
+        assert issues == [{'kind': 'quantity_sources_unreadable', 'quantity': 1, 'quantity_kind': 'dose',
+                           'decimal': '6', 'unit': 'mg'}]
+    issues = []
+    kept = envelopes.stated_in_sources([quantity], [], issues, 1, 'Acute 6 mg caffeine.')
+    assert kept[0]['value']['decimal'] == '6' and issues[0]['sent'] == 'as_recorded'
+    issues = []
+    envelopes.stated_in_sources([quantity], ['', 'Subjects took 7 mg.'], issues, 0, 'Acute 6 mg caffeine.')
+    assert issues[0]['kind'] == 'quantity_not_in_source'
 
 
 def test_a_claimed_dose_is_held_to_the_rate_the_claim_writes_after_it():
