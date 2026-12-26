@@ -393,48 +393,50 @@ their studies' population, setting or groups, writes it in the quantity's unit o
 5 mg/kg/day is written by 5 mg/kg daily, once daily, once a day or per day, never by twice daily; a quantity that gives
 no period, as 5 mg/kg or 900 mg, is written with any; a rate may be written as /kg, per kg, CAF/kg or kg⁻¹ (·kg−1,
 .kg–1), a frequency after route words such as orally, or as qd, bid, tid, qid or every 12 hours, per dose restates the
-dose, a word naming no unit ends the rate, as in 2 weeks per protocol, and a claim that writes 6 mg/kg holds a quantity
-read as 6 mg to that rate; a number counts after ± its spread or a bracketed one, as in 216 (105–434) days, after its
-unit, as in week 10, and in words, as in one month or two doses; a sample size counts wherever the whole number is
-written without a unit or a count of something other than people in the words joined to it, as in n = 279, 27/35, 185 of
-the 385 infants or 52 trial participants, never in 52 full publications or for the 8 in "8 trials, 1760 infants"; one
-counted in trials counts only where the passage writes that many trials. Otherwise it is sent as `unreported` and listed
-as `quantity_not_in_source` with the quantity's kind, subject, number and unit, so it anchors nothing, or as
-`quantity_sources_unreadable` with the same fields when no passage the claim cites has text; a passage only another
-claim cites never counts, nor does a result's text field. A quantity every standing decision on the claim records alike
-is sent as recorded, even where the decisions differ on another field, and still listed, with `sent` as `as_recorded`;
-one a decision leaves out stays the research model's. A quantity matches one observed by kind, unit and value; how its
-subject is worded does not decide. A sample size the statement writes as a
-group's total in
-the group comparison matches only that group's recorded total, by role, or the results' whole total, so it cannot
-pass on the other arm's; a group that records no role takes the one its description gives, as in the group comparison.
-A time point no linked result records as its typed time point is listed as `time_point_not_in_result`; a start named
-as another, such as discharge, matches a result counted from a start of the same name, ignoring case, or from one
-whose name ends with it as whole words, as emergency-department discharge, the rule of Resolvent's worth;
-"hospital discharge" does not match "emergency-department discharge". Otherwise the claim's recorded time point is the
-outcome's `time_point`, with origin `claim_field` and its value's span in the statement, in place of one taken from
-the results, which can differ across the studies of a synthesis; the scope's `time` stays the claim's words. A duration
-the statement writes that a linked result records as its time point, as "during the first 4 hours" for a result timed
-"First 4 hours from initiation of oral rehydration", is also an asserted duration with its span and origin `text_checked`,
-unless an asserted quantity or the outcome's typed time point already holds its words; durations may be written in
-hours, and a window may put its unit first, as in "postoperative days 0–2". A malformed quantity or time point, or one whose words the statement does not
-write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. Each number an envelope sends is exact decimal text: a value read from a source keeps the text it was recorded with, a
-calculated value drops trailing zeros its arithmetic left, as in 3 for 3.0000000000, and a value recorded as a JSON
-number is the shortest decimal that reads back as it, with no exponent. A person's
-`envelope:CLAIM` decision may leave the quantities and time point out, and the model's stand. A person records or corrects them with a review decision whose subject ID is
+dose, a word naming no unit ends the rate, as in 2 weeks per protocol, except straight after a slash, as in mg/vial, and
+litres and m2 are read, as in mg/L and mg/m2; a period may be written after the unit, in brackets or before the number
+in its clause, as in a daily dose of 5 mg, and a passage that writes none does not count against one; and a claim that
+writes 6 mg/kg holds a quantity read as 6 mg to that rate; a number counts after ± its spread or a bracketed one, as in
+216 (105–434) days, after its unit, as in week 10, and in words, as in one month or two doses; a sample size counts
+wherever the whole number is written without a unit or a count of something other than people in the words joined to it,
+as in n = 279, 27/35, 185 of the 385 infants or 52 trial participants, never in 52 full publications or for the 8 in
+"8 trials, 1760 infants"; one counted in trials counts only where the passage writes that many trials. Otherwise it is
+sent as `unreported` and listed as `quantity_not_in_source` with the quantity's kind, subject, number and unit, so it
+anchors nothing, or as `quantity_sources_unreadable` with the same fields when no passage the claim cites has text; a
+passage only another claim cites never counts, nor does a result's text field. A quantity every standing decision on the
+claim records alike is sent as recorded, even where the decisions differ on another field, and still listed, with `sent`
+as `as_recorded`; one a decision leaves out stays the research model's. A quantity matches one observed by kind, unit
+and value; how its subject is worded does not decide. A sample size the statement writes as a group's total in the group
+comparison matches only that group's recorded total, by role, or the results' whole total, so it cannot pass on the
+other arm's; a group that records no role takes the one its description gives, as in the group comparison. A time point
+no linked result records as its typed time point is listed as `time_point_not_in_result`; a start named as another, such
+as discharge, matches a result counted from a start of the same name, ignoring case, or from one whose name ends with it
+as whole words, as emergency-department discharge, the rule of Resolvent's worth; "hospital discharge" does not match
+"emergency-department discharge". Otherwise the claim's recorded time point is the outcome's `time_point`, with origin
+`claim_field` and its value's span in the statement, in place of one taken from the results, which can differ across the
+studies of a synthesis; the scope's `time` stays the claim's words. A duration the statement writes that a linked result
+records as its time point, as "during the first 4 hours" for a result timed "First 4 hours from initiation of oral
+rehydration", is also an asserted duration with its span and origin `text_checked`, unless an asserted quantity or the
+outcome's typed time point already holds its words; durations may be written in hours, and a window may put its unit
+first, as in "postoperative days 0–2". A malformed quantity or time point, or one whose words the statement does not
+write, is listed as `asserted_quantity_malformed` or `asserted_time_point_malformed` and left out. Each number an
+envelope sends is exact decimal text: a value read from a source keeps the text it was recorded with, a calculated value
+drops trailing zeros its arithmetic left, as in 3 for 3.0000000000, and a value recorded as a JSON number is the
+shortest decimal that reads back as it, with no exponent. A person's `envelope:CLAIM` decision may leave the quantities
+and time point out, and the model's stand. A person records or corrects them with a review decision whose subject ID is
 `envelope:CLAIM` and which carries an `envelope` object holding `asserted_scope`, `assertion` or both. A decision stands
 until an accepted or modified entry replaces it, directly or through proposals to replace it, or a rejection replaces it
 directly; rejecting a proposal leaves the decision it would have replaced standing. Each standing decision replaces the
 part it records, and `recorded_by` says which each came from. Standing decisions that record different values for one
-part are listed as `envelope_decisions_disagree`: the asserted scope's differing fields are sent as `unknown` naming each
-entry's value, and so are the assertion's: the fields people agree on are kept, and a differing relation, value
+part are listed as `envelope_decisions_disagree`: the asserted scope's differing fields are sent as `unknown` naming
+each entry's value, and so are the assertion's: the fields people agree on are kept, and a differing relation, value
 type, direction or presence is sent as `unknown` naming each entry's value. A differing value type sends the value as
 `unknown`, never one inferred from a study result. The issue's `fields` names every differing field with that note,
 including a direction or presence the value has no place for, as a quantitative value does not. `recorded_by` says
 `people disagree`. Claims that share one ID carry `claim_occurrence`; a decision on that ID cannot say which it means,
-so it is not applied and each such claim lists `claim_id_ambiguous`. A study result or study ID recorded more than once names
-no one record, so it is never resolved to one: the claim lists `ambiguous_study_result` or `ambiguous_study`, a shared
-study's population is unknown, and the study is not named.
+so it is not applied and each such claim lists `claim_id_ambiguous`. A study result or study ID recorded more than once
+names no one record, so it is never resolved to one: the claim lists `ambiguous_study_result` or `ambiguous_study`, a
+shared study's population is unknown, and the study is not named.
 
 The relation and value type come from that record. A causal relation the model recorded for a comparison, a
 group-comparison value or a scope naming a comparator, is sent only when the comparison is randomised, whatever its
