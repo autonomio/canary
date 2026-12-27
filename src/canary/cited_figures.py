@@ -7,9 +7,9 @@ reproduced in a statistical synthesis listing the claim.
 
 Numbers are read as the measurement reads them: a sign, a leading point, leading or trailing zeros, thousands
 separators, a power of ten and a number written as a word give the same value. A citation marker, a number
-`measurement.name_number` says names something, a year within 1 of the year of a reference the claim cites, the
-confidence level of an interval, as in 95% CI, the zero a scale starts from, as in 0–100 mm, and a count of the
-publications the run inspected are not figures of the claim.
+`measurement.name_number` says names something, a year within 1 of the year of a reference the claim cites written as a
+citation, the confidence level of an interval, as in 95% CI, the zero a scale starts from, as in 0–100 mm, and a count
+of the publications the run inspected are not figures of the claim.
 
 Text extracted from a PDF can join a number to the sign or spread beside it, as in 40.2361.98 for 40.23 ± 1.98, so a
 figure with a decimal point and three or more digits also counts as stated when a cited passage writes its digits at the
@@ -40,6 +40,9 @@ REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
 OTHER_DECIMAL = re.compile(r'(?<![0-9.,/\u00b7-])([0-9]+)[\u00b7/\u2010-]([0-9]+)(?![0-9])')
 SCALE_FLOOR = re.compile(r'\s*(?:[-\u2013\u2014]|to)\s*[0-9]')
 WORDS = re.compile(r'\b(' + '|'.join(NUMBER_WORDS) + r')\b', re.IGNORECASE)
+CITATION = re.compile(r"(?:\bet al\.?|\bcolleagues|[\u2019']s|\b[A-Z][\w\u2019'-]*)\s*\([^()]*$"
+                      r"|(?:\bet al\.?|[\u2019']s)\s+$")
+CITATION_SPAN = 80
 
 
 def _rows(value: Any) -> list[Record]:
@@ -163,11 +166,12 @@ def _cited_years(payload: Record, claim: Record, evidence: dict[str, Record], re
 
 
 def _names(statement: str, start: int, end: int, years: set[int]) -> bool:
-    """Whether a number names something rather than stating a figure: a year within 1 of a cited reference's year, the
-    confidence level of an interval, the zero a scale starts from, as in 0–100 mm, or a count of the publications the
-    run inspected."""
+    """Whether a number names something rather than stating a figure: a year within 1 of a cited reference's year
+    written as a citation, after et al., a possessive or inside the bracket an author's name opens, the confidence level
+    of an interval, the zero a scale starts from, as in 0–100 mm, or a count of the publications the run inspected."""
     written, after = statement[start:end], statement[end:]
-    if re.fullmatch(r'(19|20)[0-9]{2}', written) and any(abs(int(written) - year) <= 1 for year in years):
+    if (re.fullmatch(r'(19|20)[0-9]{2}', written) and any(abs(int(written) - year) <= 1 for year in years)
+            and CITATION.search(statement[max(0, start - CITATION_SPAN):start])):
         return True
     if CONFIDENCE_LEVEL.match(after) or (written == '0' and SCALE_FLOOR.match(after)):
         return True

@@ -21,7 +21,7 @@ def payload_for(statement, passage, **extra):
     claim = {'id': 'C1', 'text': statement, 'evidence_ids': ['E1'], 'study_result_ids': extra.pop('results', [])}
     payload = {'claims': [claim],
                'evidence': [{'id': 'E1', 'passage_ids': ['P1'], 'reference_ids': ['W1']}],
-               'references': [{'id': 'W1', 'year': 2013, 'authors': ['Linjie Zhang']}],
+               'references': [{'id': 'W1', 'year': 2013, 'authors': ['Ada Synthwell']}],
                'study_results': [], 'syntheses': []}
     payload.update(extra)
     return payload, passages
@@ -53,7 +53,9 @@ def test_a_figure_only_an_uncited_passage_states_is_named():
     ('The test gave F = 24.19 with p = 0.001.', 'F 24/19 significance 0/001'),
     ('Rate ratio 0.64 (95% CI 0.51–0.80).', 'rate ratio 0.64, CI 0.51 to 0.80'),
     ('Pain improved on a 0–100 mm visual analogue scale.', 'Pain on a 100 mm VAS improved.'),
-    ('Zhang et al.’s 2014 Cochrane review found a lower risk.', 'The review found a lower risk.'),
+    ('Synthwell et al.’s 2014 review found a lower rate.', 'The review found a lower rate.'),
+    ('Synthwell et al. (2012 online; 2013 issue) found a lower rate.', 'The review found a lower rate.'),
+    ('Synthwell (2013: 40 units) found a lower rate.', 'The review found a lower rate across 40 units.'),
     ('Across the inspection of 52 relevant full publications, effects varied.', 'Effects varied.'),
     ('In the 52-publication inspection, effects varied.', 'Effects varied.'),
     ('Event rate fell [3].', 'Event rate fell.'),
@@ -64,6 +66,8 @@ def test_the_measurement_readings_count_a_figure_as_stated(statement, passage):
 
 @pytest.mark.parametrize('statement, passage, named', [
     ('Enrolment ran 2008–2019.', 'Enrolment ran across a decade.', ['2008', '2019']),
+    ('Assessment ran in June 2013.', 'Assessment ran in June.', ['2013']),
+    ('Assessment ran from March 2012 to June 2014.', 'Assessment ran from March to June.', ['2012', '2014']),
     ('A threshold of 0.2 defined frailty.', 'The index ranges from 0 to 1.', ['0.2']),
     ('Doses of 0.7% and 3% were compared.', 'Doses of 3% and 0.77% were compared.', ['0.7%']),
     ('Inspection of 52 runs found 12 effects.', 'Twelve effects were found.', ['52']),
