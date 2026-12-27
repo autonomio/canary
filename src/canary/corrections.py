@@ -1,6 +1,7 @@
 """Consumer-neutral correction state and supported-only final claim projection."""
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from copy import deepcopy
 
@@ -795,10 +796,11 @@ def premise_reason(check):
             + '. ' + check['reason'])
 
 
-def carry_checkpoint_summary(proposed, history, audit_round, *, premise_audits=(), carried=()):
+def carry_checkpoint_summary(proposed, history, audit_round, *, premise_audits=(), served=None):
     """Return omitted checkpoint prose to the new audit if its cited claims have not changed.
 
-    Claims in carried were served at the checkpoint with an open final-round finding, so their prose was served too.
+    served is the claims the checkpoint's answer served, as recorded; prose citing only those was served with them.
+    Without it, as for a pause saved before it was kept, the checkpoint's projection is replayed.
     """
     checkpoint = next((r['payload'] for r in reversed(history) if r['round'] == audit_round
                        and r['kind'] in ('research', 'correction') and isinstance(r.get('payload'), dict)), None)
@@ -809,8 +811,8 @@ def carry_checkpoint_summary(proposed, history, audit_round, *, premise_audits=(
     original_claims = {c['id']: c for c in checkpoint['claims']}
     current_claims = {c['id']: c for c in proposed['claims']}
     checks = {c['claim_id']: c for c in audit['claim_checks']}
-    prior_support, _, _, _ = claim_projection(checkpoint, checks, set(targets(checkpoint, audit)), audit=audit,
-                                               premise_audits=premise_audits, carried=set(carried))
+    prior_support = set(served) if served is not None else claim_projection(
+        checkpoint, checks, set(targets(checkpoint, audit)), audit=audit, premise_audits=premise_audits)[0]
     valid, _ = supported_summary(checkpoint, original_claims, audit_round)
     summary = list(proposed['executive_summary'])
     seen = {(row['text'], frozenset(row['claim_ids'])) for row in summary}
@@ -1111,16 +1113,22 @@ def final_round_carried(payload, basis, audit):
     return {r['claim_id'] for r in final_round_findings(basis, audit, history, set(targets(basis, audit)))}
 
 
+def same_record(recorded, expected):
+    """The two records are equal as JSON, so true or 1.0 never stands for the whole number 1."""
+    return json.dumps(recorded, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
 def pending_matches(pending, payload, audit, history, first_round=0):
-    """The pending correction names the final audit's round, the round limit that reached it from the first round
-    and exactly the claims it flags; a round or limit that is not a whole number matches nothing."""
+    """The pending correction is exactly the one the writer records: the final audit's round, the round limit that
+    reached it from the first round and the claims it flags. A first round that is not a whole number matches
+    nothing."""
     rounds = list(audited_rounds(history))
-    limit = pending.get('round_limit') if isinstance(pending, dict) else None
-    whole = all(isinstance(n, int) and not isinstance(n, bool) for n in (limit, first_round))
-    return (isinstance(pending, dict) and bool(rounds) and pending.get('audit_round') == rounds[-1][0]
-            and whole and limit == rounds[-1][0] - first_round
-            and pending.get('claim_ids') in [list(dict.fromkeys(targets(payload, audit, every_synthesis=rule)))
-                                             for rule in (False, True)])
+    if not rounds or not isinstance(first_round, int) or isinstance(first_round, bool):
+        return False
+    last = rounds[-1][0]
+    return any(same_record(pending, {'round_limit': last - first_round, 'audit_round': last,
+                                     'claim_ids': list(dict.fromkeys(targets(payload, audit, every_synthesis=rule)))})
+               for rule in (False, True))
 
 
 def verify_final(payload):
@@ -1167,9 +1175,9 @@ def verify_final(payload):
     if rule_name not in (None, FINAL_ROUND_RULE) or (rule_name is None and 'final_round_findings' in verification):
         raise ValueError('The recorded final-round rule is unknown or incomplete')
     if rule_name and (not verification.get('pending_correction') or verification.get('failure')
-                      or verification.get('final_round_findings') != [
+                      or not same_record(verification.get('final_round_findings'), [
                           r for r in final_round_findings(basis, audit, payload.get('claim_revisions', []), flagged)
-                          if r['claim_id'] in active]):
+                          if r['claim_id'] in active])):
         raise ValueError('Claims served with a final-round finding differ from the recorded audits')
     first_round = (verification.get('continued_from') or {}).get('audit_round', 0)
     if rule_name and not pending_matches(verification['pending_correction'], basis, audit,

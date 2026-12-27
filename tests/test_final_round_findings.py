@@ -436,7 +436,7 @@ def test_a_continuation_keeps_the_summary_the_researcher_wrote_for_a_claim_serve
     assert 'summary_carryover' not in correction
     history, checkpoint = final['claim_revisions'], engine.read(path/'rounds'/'001'/'subject.json')
     proposed = dict(checkpoint, executive_summary=replaced)
-    kept, _ = corrections.carry_checkpoint_summary(proposed, history, 1, carried=['C1'])
+    kept, _ = corrections.carry_checkpoint_summary(proposed, history, 1, served=[c['id'] for c in final['claims']])
     restored, carryover = corrections.carry_checkpoint_summary(proposed, history, 1)
     assert kept['executive_summary'] == replaced
     assert restored['executive_summary'] == [*replaced, *final['executive_summary']] and carryover['added']
@@ -480,3 +480,26 @@ def test_each_audit_s_independence_requirement_is_judged_on_its_own(verified, su
     audit['evidence_checks'] = [dict(base, evidence_id=i, assessment='independent', study_family_ids=[family])
                                 for i, family in (('E1', 'A'), ('E2', 'B'), ('E3', 'A'))]
     assert served(basis, audit, history) == expected
+
+
+@pytest.mark.parametrize('field, value', [('audit_round', True), ('audit_round', 1.0), ('round_limit', True),
+                                          ('supported_audit_round', 0.0), ('final_audit_round', True)])
+def test_a_recorded_round_of_another_json_type_fails_verification(verified, field, value):
+    _, _, final, _ = verified
+    changed = deepcopy(final)
+    verification = changed['verification']
+    (verification['pending_correction'] if field in ('audit_round', 'round_limit')
+     else verification['final_round_findings'][0])[field] = value
+    with pytest.raises(ValueError, match='differ'):
+        corrections.verify_final(changed)
+
+
+def test_the_summary_carry_reads_the_claims_the_checkpoint_served_as_recorded(verified):
+    _, _, final, _ = verified
+    history, checkpoint = final['claim_revisions'], final['claim_revisions'][2]['payload']
+    replaced = [{'text': 'Replaced synthetic summary of D.', 'claim_ids': ['D']}]
+    proposed = dict(checkpoint, executive_summary=replaced)
+    kept, carryover = corrections.carry_checkpoint_summary(proposed, history, 1, served=['C1', 'D'])
+    assert kept['executive_summary'] == replaced and not carryover
+    restored, _ = corrections.carry_checkpoint_summary(proposed, history, 1, served=['D'])
+    assert restored['executive_summary'] == [*replaced, *final['executive_summary']]

@@ -322,7 +322,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
         audited_withdrawals = saved_capacity['audited_withdrawals']
         premise_audits = saved_capacity.get('premise_audits', [])
         reviewing_premises = saved_capacity.get('reviewing_premises', False)
-        checkpoint_carried = saved_capacity.get('checkpoint_carried', [])
+        checkpoint_served = saved_capacity.get('checkpoint_served')
         if reviewing_premises:
             pending = saved_capacity['pending_correction']
     elif checkpoint is not None:
@@ -333,14 +333,13 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
         audited_withdrawals = len(withdrawn)
         audit = checkpoint['independent_audit']
         premise_audits = checkpoint['verification'].get('premise_audits', [])
-        checkpoint_carried = sorted({r['claim_id'] for r in
-                                     corrections.recorded_final_round_findings(checkpoint['verification'])})
+        checkpoint_served = sorted(c['id'] for c in checkpoint['claims'])
         finalization.commit_audit(first_round, payload, audit, history, withdrawn, manifest, premise_audits=premise_audits)
     else:
         phase, saved_inputs, restored_records = ('audit', 0), None, []
         history, withdrawn = [], []
         audited_withdrawals = 0
-        checkpoint_carried = []
+        checkpoint_served = None
         audit = {'claim_checks': [], 'findings': [], 'audit_complete': False}
         original = (workspace / 'investigation.json').read_bytes()
         directory = workspace / 'rounds' / '000'
@@ -408,7 +407,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
         state = {'phase': phase, 'payload': payload, 'audit': audit, 'history': history, 'withdrawn': withdrawn,
                  'restored_inputs': restored_records, 'audited_withdrawals': audited_withdrawals,
                  'premise_audits': premise_audits, 'continued_from': continuation,
-                 **({'checkpoint_carried': checkpoint_carried} if checkpoint_carried else {})}
+                 **({'checkpoint_served': checkpoint_served} if checkpoint_served is not None else {})}
         if reviewing_premises:
             state.update(reviewing_premises=True, pending_correction=pending, failure=failure, stopped=stopped,
                          restart_premise_audit=restart)
@@ -523,7 +522,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
             # Preserve the submitted response and give the first continuation audit the omitted checkpoint prose.
             subject, carryover = (corrections.carry_checkpoint_summary(proposed, history, first_round,
                                                                       premise_audits=premise_audits,
-                                                                      carried=checkpoint_carried)
+                                                                      served=checkpoint_served)
                                   if from_checkpoint else (proposed, {}))
             corrected = engine.bind_payload(workspace, investigation=subject, record_edition=True)
             history.append({'round': next_round, 'kind': 'correction', 'responses': response['responses'],
