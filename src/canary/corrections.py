@@ -411,6 +411,7 @@ def bound_records(payload):
 
 
 def claim_records(payload, claim, pooled, dependencies):
+    """One claim's bound records, given pooled_results with every_synthesis and claim_dependencies of the payload."""
     identifier = claim.get('id')
     links = [link for link in payload.get('claim_links') or []
              if identifier in (link.get('from_claim_id'), link.get('to_claim_id'))]
@@ -580,6 +581,7 @@ def listed(paths, shown=5):
 
 
 def pending_correction_text(pending, served=()):
+    """The round-limit note naming the pending claims, which of them stay withheld and which are served."""
     carried = list(dict.fromkeys(r.get('claim_id') for r in served))
     withheld = [i for i in pending['claim_ids'] if i not in carried]
     text = (f"Correction round limit reached ({pending['round_limit']}). "
@@ -595,6 +597,7 @@ def pending_correction_text(pending, served=()):
 
 
 def final_round_finding_text(row):
+    """The answer and export line for a claim served with the final audit's open objection."""
     supported, final = row.get('supported_audit_round'), row.get('final_audit_round')
     return (f"Served with an open final-round audit finding: {row.get('claim_id')} (supported in "
             f"{'an earlier audit round' if supported is None else f'audit round {supported}'}, unchanged since; "
@@ -1085,6 +1088,7 @@ def recorded_premise_projection(payload, basis):
 
 
 def recorded_final_round_findings(verification):
+    """The recorded final-round rows with a claim ID, passing over malformed rows; none without the rule."""
     rows = verification.get('final_round_findings')
     return [r for r in rows if isinstance(r, dict) and isinstance(r.get('claim_id'), str)] \
         if verification.get('final_round_rule') == FINAL_ROUND_RULE and isinstance(rows, list) else []
