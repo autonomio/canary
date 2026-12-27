@@ -231,6 +231,8 @@ const served=graph.claims.find(c=>c.id==='C1'), derived=graph.claims.find(c=>c.i
 assert.match(findingHtml(graph,served),/Open final-round audit finding · served at the round limit\. Audit round 0 supported this claim and it is unchanged since; audit round 1 faulted only its links to other claims: Synthetic objection/);
 assert.match(claimRecordHtml(graph,served,''),/data-qa="final-round-finding"/);
 assert.doesNotMatch(findingHtml(graph,derived),/final-round/);
+graph.verification.final_round_findings.unshift({reason:'No claim ID.'},'C2');
+assert.match(verificationHtml(graph),/\. C1 is served with the final audit's open finding/);
 graph.verification.final_round_rule=undefined;
 assert.doesNotMatch(findingHtml(graph,served),/final-round/);
 """)

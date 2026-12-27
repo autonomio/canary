@@ -6467,7 +6467,7 @@ ${measureSetupHtml(m)}</details>`;
   }
   function finalRoundFindings(g) {
     const v=g?.verification;
-    return v?.final_round_rule==='claim_relationship_only' && Array.isArray(v.final_round_findings) ? v.final_round_findings.filter(r=>r && typeof r==='object') : [];
+    return v?.final_round_rule==='claim_relationship_only' && Array.isArray(v.final_round_findings) ? v.final_round_findings.filter(r=>r && typeof r==='object' && typeof r.claim_id==='string') : [];
   }
   function finalRoundFindingHtml(g,c) {
     const row=finalRoundFindings(g).find(r=>r.claim_id===c.id);
