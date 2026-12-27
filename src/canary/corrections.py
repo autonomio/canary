@@ -401,10 +401,11 @@ def relationship_omissions(payload, proposed, responses, audit):
 
 
 def bound_records(payload):
-    """Each claim with every record it relies on, by the binding changed_records uses, keyed by claim ID.
+    """Each claim with every record it relies on, keyed by claim ID.
 
-    Its claim links and their evidence, its evidence, its study results and those pooled to it through any synthesis
-    listing it, those syntheses, the studies of those results, the references these cite and its premise claims.
+    Its claim links and their evidence, its evidence, its study results, the syntheses that list it and the results
+    they pool, the studies of those results and syntheses, the references these cite and its premise claims. A
+    synthesis that does not list the claim is not among them, as for changed_records.
     """
     pooled, dependencies = pooled_results(payload, every_synthesis=True), claim_dependencies(payload)
     return {c.get('id'): claim_records(payload, c, pooled, dependencies) for c in payload.get('claims') or []}
@@ -418,8 +419,7 @@ def claim_records(payload, claim, pooled, dependencies):
     evidence_ids = {*(claim.get('evidence_ids') or []), *(i for link in links for i in link.get('evidence_ids') or [])}
     evidence = [e for e in payload.get('evidence') or [] if e.get('id') in evidence_ids]
     result_ids = {*(claim.get('study_result_ids') or []), *pooled.get(identifier, set())}
-    syntheses = [s for s in payload.get('syntheses') or [] if identifier in (s.get('claim_ids') or [])
-                 or result_ids & set(s.get('study_result_ids') or [])]
+    syntheses = [s for s in payload.get('syntheses') or [] if identifier in (s.get('claim_ids') or [])]
     result_ids.update(i for s in syntheses for i in s.get('study_result_ids') or [])
     results = [r for r in payload.get('study_results') or [] if r.get('id') in result_ids]
     study_ids = {r.get('study_id') for r in results} | {i for s in syntheses for i in s.get('study_ids') or []}
@@ -457,8 +457,9 @@ def final_round_findings(payload, audit, history, flagged):
 
     A claim qualifies when the final audit faults only its links to other claims, raises no material finding,
     record check, structural block or failed independence requirement against it, and an earlier audit judged it
-    supported with the claim and every record it relies on (see bound_records) unchanged since. The premise
-    projection still decides whether it is served.
+    supported with the claim and every record it relies on (see bound_records) unchanged since. Each audit's
+    independence requirement is judged on its own, by the final audit's evidence checks. The premise projection still
+    decides whether it is served.
     """
     rounds = list(audited_rounds(history))
     if not rounds or rounds[-1][2] != audit or blocking_issues(payload):
@@ -476,13 +477,14 @@ def final_round_findings(payload, audit, history, flagged):
         for number, checked, _ in rounds[:-1]:
             if number not in earlier_bound:
                 earlier_bound[number] = bound_records(checked)
+        def holds(required, claim=claim):
+            return not (required and audit_validation.independence_issues(payload, claim, audit, required))
         rows = [(number, row) for number, checked, earlier in rounds[:-1]
                 for row in earlier.get('claim_checks', []) if row.get('claim_id') == identifier
                 and row.get('assessment') == 'supported' and earlier_bound[number].get(identifier) == bound[identifier]
-                and audit_validation.current(checked, claim, row, audit=earlier)]
-        required = list(dict.fromkeys([*(check.get('independence_evidence_ids') or []),
-                                       *(i for _, row in rows for i in row.get('independence_evidence_ids') or [])]))
-        if rows and not (required and audit_validation.independence_issues(payload, claim, audit, required)):
+                and audit_validation.current(checked, claim, row, audit=earlier)
+                and holds(row.get('independence_evidence_ids'))]
+        if rows and holds(check.get('independence_evidence_ids')):
             found.append({'claim_id': identifier, 'supported_audit_round': rows[-1][0],
                           'final_audit_round': rounds[-1][0], 'issue_types': list(check.get('issue_types', [])),
                           'reason': check.get('reason', '')})
@@ -793,8 +795,11 @@ def premise_reason(check):
             + '. ' + check['reason'])
 
 
-def carry_checkpoint_summary(proposed, history, audit_round, *, premise_audits=()):
-    """Return omitted checkpoint prose to the new audit if its cited claims have not changed."""
+def carry_checkpoint_summary(proposed, history, audit_round, *, premise_audits=(), carried=()):
+    """Return omitted checkpoint prose to the new audit if its cited claims have not changed.
+
+    Claims in carried were served at the checkpoint with an open final-round finding, so their prose was served too.
+    """
     checkpoint = next((r['payload'] for r in reversed(history) if r['round'] == audit_round
                        and r['kind'] in ('research', 'correction') and isinstance(r.get('payload'), dict)), None)
     audit = next((r['audit'] for r in reversed(history) if r['round'] == audit_round
@@ -805,7 +810,7 @@ def carry_checkpoint_summary(proposed, history, audit_round, *, premise_audits=(
     current_claims = {c['id']: c for c in proposed['claims']}
     checks = {c['claim_id']: c for c in audit['claim_checks']}
     prior_support, _, _, _ = claim_projection(checkpoint, checks, set(targets(checkpoint, audit)), audit=audit,
-                                               premise_audits=premise_audits)
+                                               premise_audits=premise_audits, carried=set(carried))
     valid, _ = supported_summary(checkpoint, original_claims, audit_round)
     summary = list(proposed['executive_summary'])
     seen = {(row['text'], frozenset(row['claim_ids'])) for row in summary}
@@ -886,14 +891,15 @@ def project_summary(payload, audit, history, active):
 
 
 def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=None, premise_audits=(), pending=None,
-             final_round_rule=FINAL_ROUND_RULE):
+             final_round_rule=FINAL_ROUND_RULE, continued_from=None):
     """Keep failed claims visible, while closing the active graph over supported claims.
 
     A stopped verification (failure, and where it stopped) keeps the claims the last completed audit passed,
     unchanged since; nothing from the stopped session is accepted. Changed protected inputs block the
     projection unless the worker restored the audited inputs. When the round limit leaves claims pending, the
     final-round rule serves those the final audit faults only for their links to other claims, with the
-    objection recorded; a replay passes the rule its run was finalized with, or None.
+    objection recorded; a replay passes the rule its run was finalized with, or None. A continued run passes the
+    round it continued from, which is recorded before the result is verified.
     """
     original = deepcopy(payload)
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
@@ -965,6 +971,7 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
             **({'stopped': deepcopy(stopped)} if failure and stopped else {}),
             **({'changed_inputs_rule': CHANGED_INPUTS_RULE, 'changed_inputs_traced': touched is not None} if changed else {}),
             **({'pending_correction': deepcopy(pending)} if pending else {}),
+            **({'continued_from': deepcopy(continued_from)} if continued_from else {}),
             **({'final_round_rule': FINAL_ROUND_RULE, 'final_round_findings': open_findings} if rule_applies else {}),
             'run_issues': [issue for issue in (payload.get('mechanical_audit') or {}).get('issues', [])
                            if issue not in mechanical_issues and issue not in scoped],

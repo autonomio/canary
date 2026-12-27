@@ -374,3 +374,109 @@ def test_a_continued_round_that_is_not_a_whole_number_fails_verification(verifie
     changed['verification']['continued_from'] = {'key': 'K', 'audit_round': first}
     with pytest.raises(ValueError, match='pending correction differs'):
         corrections.verify_final(changed)
+
+
+def continue_from(path, monkeypatch, summary=None):
+    """A session answering every claim a continuation flags: C4 revised, the others disputed."""
+    roles = []
+
+    def scientific(workspace, role, model, effort, prompt, shape, **kwargs):
+        index = kwargs['round_index']
+        roles.append((role, index))
+        directory = workspace/'rounds'/f'{index:03d}'
+        if role == 'audit':
+            data = audit(engine.read(workspace/'audit-input.json'), final=False)
+        else:
+            request = engine.read(directory/'correction-input.json')
+            data = revision(request['payload'])
+            data['responses'] += [{'claim_id': i, 'action': 'dispute', 'reason': 'Synthetic source-based dispute.',
+                                   'passage_ids': ['W1-p0001'], 'replacement_claim_ids': []}
+                                  for i in request['claim_ids'] if i != 'C4']
+            if summary:
+                data['investigation']['executive_summary'] = summary
+        receipt = {'thread_id': f'{role}-{index}', 'model': model, 'reasoning_effort': effort, 'exit_code': 0,
+                   'seconds': 1, 'usage': {'available': False}}
+        engine.write(directory/(role + '.json'), data)
+        engine.write(directory/(role + '-receipt.json'), receipt)
+        return data, receipt
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    return roles
+
+
+def test_a_continued_run_that_reaches_its_round_limit_records_where_it_continued_from_and_verifies(
+        verified, monkeypatch):
+    path, manifest, final, _ = verified
+    roles = continue_from(path, monkeypatch)
+    subject = engine.read(path/'rounds'/'001'/'subject.json')
+    continued = dict(manifest, continued_from={'key': 'K', 'audit_round': 1}, max_correction_rounds=1)
+    result = correction_runtime.verify(path, subject, continued, 'canary tools', 'synthetic-codex', checkpoint=final)
+    assert roles == [('correction', 2), ('audit', 2)]
+    verification = result['verification']
+    assert verification['continued_from'] == {'key': 'K', 'audit_round': 1}
+    assert verification['pending_correction'] == {'round_limit': 1, 'audit_round': 2, 'claim_ids': ['C4']}
+    corrections.verify_final(result)
+    unrecorded = deepcopy(result)
+    del unrecorded['verification']['continued_from']
+    with pytest.raises(ValueError, match='pending correction differs'):
+        corrections.verify_final(unrecorded)
+
+
+def test_a_continuation_keeps_the_summary_the_researcher_wrote_for_a_claim_served_at_the_checkpoint(
+        verified, monkeypatch):
+    path, manifest, final, _ = verified
+    assert final['executive_summary'] == [{'text': 'Synthetic summary of C1 and D.', 'claim_ids': ['C1', 'D']}]
+    replaced = [{'text': 'Replaced synthetic summary of C1 and D.', 'claim_ids': ['C1', 'D']}]
+    continue_from(path, monkeypatch, summary=replaced)
+    subject = engine.read(path/'rounds'/'001'/'subject.json')
+    continued = dict(manifest, continued_from={'key': 'K', 'audit_round': 1}, max_correction_rounds=1)
+    result = correction_runtime.verify(path, subject, continued, 'canary tools', 'synthetic-codex', checkpoint=final)
+    assert result['executive_summary'] == replaced
+    correction = next(r for r in result['claim_revisions'] if r['round'] == 2)
+    assert 'summary_carryover' not in correction
+    history, checkpoint = final['claim_revisions'], engine.read(path/'rounds'/'001'/'subject.json')
+    proposed = dict(checkpoint, executive_summary=replaced)
+    kept, _ = corrections.carry_checkpoint_summary(proposed, history, 1, carried=['C1'])
+    restored, carryover = corrections.carry_checkpoint_summary(proposed, history, 1)
+    assert kept['executive_summary'] == replaced
+    assert restored['executive_summary'] == [*replaced, *final['executive_summary']] and carryover['added']
+
+
+def unrelated(payload):
+    study = payload['studies'][0]['id']
+    payload['study_results'] = [{'id': i, 'study_id': study, 'reference_ids': ['W1'], 'estimate': 0.5}
+                                for i in ('R1', 'R2')]
+    next(c for c in payload['claims'] if c['id'] == 'C1')['study_result_ids'] = ['R1']
+    payload['syntheses'] = [{'id': 'Y2', 'claim_ids': ['C4'], 'study_result_ids': ['R1', 'R2'],
+                             'grouping': {'decision': 'combined'}}]
+
+
+@pytest.mark.parametrize('result, expected', [('R2', ['C1']), ('R1', [])], ids=['other_result', 'own_result'])
+def test_a_synthesis_that_does_not_list_the_claim_is_not_a_record_it_relies_on(verified, result, expected):
+    _, _, final, _ = verified
+
+    def earlier(payload):
+        next(r for r in payload['study_results'] if r['id'] == result).update(estimate=0.7)
+    assert served(*rebound(final, every=unrelated)) == ['C1']
+    assert served(*rebound(final, every=unrelated, earlier=earlier)) == expected
+
+
+def families(payload):
+    payload['evidence'] += [dict(deepcopy(payload['evidence'][0]), id=i) for i in ('E2', 'E3')]
+    for row in payload['evidence']:
+        row.update(relation='supports', premise_claim_ids=[])
+    next(c for c in payload['claims'] if c['id'] == 'C1')['evidence_ids'] = ['E1', 'E2', 'E3']
+
+
+@pytest.mark.parametrize('supported, expected', [(['E1', 'E2'], ['C1']), (['E1', 'E3'], [])],
+                         ids=['two_families_each', 'one_family_earlier'])
+def test_each_audit_s_independence_requirement_is_judged_on_its_own(verified, supported, expected):
+    _, _, final, _ = verified
+    basis, audit, history = rebound(final, every=families,
+                                    final_check=lambda c: c.update(independence_evidence_ids=['E3', 'E2']))
+    earlier = next(a for _, _, a in corrections.audited_rounds(history) if a is not audit)
+    next(c for c in earlier['claim_checks'] if c['claim_id'] == 'C1')['independence_evidence_ids'] = supported
+    base = audit['evidence_checks'][0]
+    audit['evidence_checks'] = [dict(base, evidence_id=i, assessment='independent', study_family_ids=[family])
+                                for i, family in (('E1', 'A'), ('E2', 'B'), ('E3', 'A'))]
+    assert served(basis, audit, history) == expected

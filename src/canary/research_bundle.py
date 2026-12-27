@@ -599,9 +599,7 @@ def resume_finalization(staged, workspace):
             manifest, progress['audit_round'], corrections.targets(saved['payload'], saved['audit']))
         payload = corrections.finalize(saved['payload'], saved['audit'], saved['history'], saved['withdrawn'],
                                        failure=failure, stopped=stopped, premise_audits=saved.get('premise_audits', []),
-                                       pending=pending)
-        if manifest.get('continued_from'):
-            payload['verification']['continued_from'] = manifest['continued_from']
+                                       pending=pending, continued_from=manifest.get('continued_from'))
         engine.write(workspace/'audit.json', saved['audit'])
         engine.write(workspace/'audit-receipt.json', saved['history'][-1]['receipt'])
         engine.write(workspace/'claim-revisions.json', saved['history'])
