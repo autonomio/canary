@@ -279,3 +279,13 @@ def test_binding_records_the_passages_that_left_a_claims_figures_unchecked(tmp_p
     run_dashboard(tmp_path, graph, """
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/Figures not checked: no text at hand for cited passages W1-p0009/);
 """)
+
+
+@pytest.mark.parametrize('first, named', [('21.3 min', []), ('21.3 (SD 33.0) min', ['24.3']),
+                                          ('about twenty', ['24.3'])])
+def test_an_input_written_with_its_unit_is_read_by_every_number_it_writes(first, named):
+    stated = 'Changes were −21.3 and +3.0 minutes.'
+    result = calculated([{'name': 'a', 'value': first, 'unit': 'min', 'passage_ids': ['P1']},
+                         {'name': 'b', 'value': 3.0, 'unit': 'min', 'passage_ids': ['P1']}])
+    assert missing('The calculated difference was −24.3 minutes.', stated,
+                   results=['S1'], study_results=[result]) == named

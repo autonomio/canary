@@ -30,7 +30,7 @@ Record = dict[str, Any]
 SIGNS = '+-\u2212\u2013\u2010'
 CONFIDENCE_LEVEL = re.compile(r'\s*%\s*(?:CI|CrI|PI|UI|confidence|credible|prediction|uncertainty|interval)\b',
                               re.IGNORECASE)
-RUN_COUNT = re.compile(r"-publication\b|(?:\s+[\w-]+){0,3}\s+publications\b")
+RUN_COUNT = re.compile(r'-publication\b|(?:\s+[\w-]+){0,3}\s+publications\b')
 INSPECTION = re.compile(r'\binspect(?:ion|ed)\b', re.IGNORECASE)
 GARBLE_DIGITS = 3
 REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
@@ -99,17 +99,23 @@ def _number(value: Any) -> Fraction | None:
 
 
 def _stated(value: Any, passage_ids: Any, texts: dict[str, Record]) -> bool:
-    """Whether one of the passages states the value, read as `values` reads them."""
-    number = value if isinstance(value, Fraction) else _number(value)
-    return number is not None and any(number in values(texts.get(p, {}).get('text')) for p in _strings(passage_ids))
+    """Whether one of the passages states the value, read as `values` reads them: a recorded value written with text
+    beside its number, as in 21.3 min, needs every number it writes stated by that passage."""
+    if isinstance(value, Fraction):
+        wanted = {value}
+    elif (number := _number(value)) is not None:
+        wanted = {number}
+    else:
+        wanted = values(value)
+    return bool(wanted) and any(wanted <= values(texts.get(p, {}).get('text')) for p in _strings(passage_ids))
 
 
-def _result_values(value: Any, cited: set[str], texts: dict[str, Record], found: set[Fraction]) -> None:
+def _result_values(value: Any, texts: dict[str, Record], found: set[Fraction]) -> None:
     """The values a study result records with support: a reported value one of its own passages states, and a
     calculated value each of whose inputs one of its own passages states. Text around them vouches for nothing."""
     if isinstance(value, list):
         for item in value:
-            _result_values(item, cited, texts, found)
+            _result_values(item, texts, found)
         return
     if not isinstance(value, dict):
         return
@@ -124,7 +130,7 @@ def _result_values(value: Any, cited: set[str], texts: dict[str, Record], found:
             found.add(number)
     for key, item in value.items():
         if key != 'verbatims':
-            _result_values(item, cited, texts, found)
+            _result_values(item, texts, found)
 
 
 def _reproduced_values(synthesis: Record, results: list[Record], found: set[Fraction]) -> None:
@@ -216,7 +222,7 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
         return None
     stated = {v for p in cited for v in values(texts[p]['text'])}
     for row in results:
-        _result_values(row, cited, texts, stated)
+        _result_values(row, texts, stated)
     for row in syntheses:
         _reproduced_values(row, all_results, stated)
     statement = claim.get('text') if isinstance(claim.get('text'), str) else ''
