@@ -202,7 +202,7 @@ def bind(payload, raw, *, passages=()):
     known = set(claim_counts)
     errors = ['Audit check uses unknown claim ID: ' + str(c.get('claim_id')) for c in checks if c.get('claim_id') not in known]
     reviewed = set(r for r in rows(audit.get('source_reviewed_ids')) if isinstance(r, str)) & references.keys()
-    bound, seen = [], set()
+    bound, seen, judged = [], set(), set()
     for claim in claims:
         identifier = claim['id']
         if identifier in seen:
@@ -263,10 +263,12 @@ def bind(payload, raw, *, passages=()):
                          reason=stated if check['assessment'] == 'supported' else check['reason'] + ' ' + stated)
         blockers = [r['message'] for r in payload.get('claim_review_checks', [])
                     if r.get('blocking') and identifier in r.get('claim_ids', [])]
-        if blockers and check.get('assessment') == 'supported':
+        if blockers and judged_supported:
             check['assessment'] = 'correction_needed'
             check['issue_types'] = list(dict.fromkeys([*check['issue_types'], 'other']))
             check['reason'] += ' Structural check: ' + '; '.join(blockers)
+        if judged_supported and not problems:
+            judged.add(identifier)
         if problems:
             check['assessment'] = 'not_checked'
             check['reviewer_reason'] = check.get('reason')
@@ -307,11 +309,14 @@ def bind(payload, raw, *, passages=()):
     linked_evidence = {c['id']: set(c.get('evidence_ids', [])) for c in claims}
     for check in bound:
         required = check.get('independence_evidence_ids')
-        if check['assessment'] == 'supported' and required:
+        if check['claim_id'] in judged and required:
             issues = _independence_issues(required, linked_evidence[check['claim_id']], evidence_by_id, family_checks)
             if issues:
-                check.update(assessment='correction_needed', issue_types=[*check['issue_types'], 'unsupported_independence'],
-                             reviewer_reason=check['reason'], reason='Independent study support is required. ' + ' '.join(issues))
+                stated = 'Independent study support is required. ' + ' '.join(issues)
+                check.update(assessment='correction_needed',
+                             issue_types=list(dict.fromkeys([*check['issue_types'], 'unsupported_independence'])),
+                             reviewer_reason=check.get('reviewer_reason', check['reason']),
+                             reason=stated if check['assessment'] == 'supported' else check['reason'] + ' ' + stated)
     findings, study_accounting_findings = [], []
     for index, finding in enumerate(rows(audit.get('findings')), 1):
         if not isinstance(finding, dict):

@@ -59,6 +59,14 @@ def test_a_figure_only_an_uncited_passage_states_is_named():
     ('Across the inspection of 52 relevant full publications, effects varied.', 'Effects varied.'),
     ('In the 52-publication inspection, effects varied.', 'Effects varied.'),
     ('Event rate fell [3].', 'Event rate fell.'),
+    ('The count reached 1.23 × 10^3.', 'The count reached 1230.'),
+    ('The count reached 1230.', 'The count reached 1.23 × 10^3.'),
+    ('The 95% CIs were 1.2 to 1.5.', 'CI 1.2 to 1.5.'),
+    ('A 95%-CI of 1.2 to 1.5.', 'CI 1.2 to 1.5.'),
+    ('The CI (95%) was 1.2 to 1.5.', 'CI 1.2 to 1.5.'),
+    ('Confidence intervals (95%) were 1.2 to 1.5.', 'CI 1.2 to 1.5.'),
+    ('A credible interval of 95% ran 1.2 to 1.5.', 'CrI 1.2 to 1.5.'),
+    ('With p = 0.05.', 'P<0/05 and 0/83.'),
 ])
 def test_the_measurement_readings_count_a_figure_as_stated(statement, passage):
     assert missing(statement, passage) == []
@@ -73,6 +81,16 @@ def test_the_measurement_readings_count_a_figure_as_stated(statement, passage):
     ('A threshold of 0.2 defined frailty.', 'The index ranges from 0 to 1.', ['0.2']),
     ('Doses of 0.7% and 3% were compared.', 'Doses of 3% and 0.77% were compared.', ['0.7%']),
     ('Inspection of 52 runs found 12 effects.', 'Twelve effects were found.', ['52']),
+    ('Children received 0.9% saline.', 'Children aged 0-9 years received normal saline.', ['0.9%']),
+    ('The dose was 1.5 mg.', 'In 1/5 participants the dose was given.', ['1.5']),
+    ('A value of 19.05 was recorded.', 'Visits on 2019-05-12 and 2-1 were recorded.', ['19.05']),
+    ('The study enrolled 27 participants.', 'Participants were recruited as previously described [27].', ['27']),
+    ('Five trials found 4 effects.', 'Trials found effects [3–5].', ['4']),
+    ('Three groups were compared.', 'Counts reached 1.23 × 10^3.', []),
+    ('Mean count 1.23 g.', 'Counts reached 1.23 × 10^3.', ['1.23']),
+    ('In 3 groups counts reached 10 units.', 'Counts reached 1.23 × 10^3.', ['3', '10']),
+    ('The count reached 1.23 × 10^6.', 'The count reached 1.23 × 10^3.', ['1.23']),
+    ('In 95% of units the ratio was 1.2.', 'The ratio was 1.2.', ['95%']),
 ])
 def test_a_figure_stated_nowhere_cited_stays_named(statement, passage, named):
     assert missing(statement, passage) == named
@@ -166,8 +184,26 @@ def test_binding_faults_a_supported_claim_and_names_the_figure_and_the_claim(tmp
 
 
 def test_binding_keeps_a_supported_claim_whose_figures_its_passages_state(tmp_path):
-    _, check = bound(tmp_path, 'Agent A versus standard buffer B lowered event rates in eight runs.')
+    _, check = bound(tmp_path, 'Agent A versus standard buffer B lowered event rates in 8 runs.')
     assert check['assessment'] == 'supported' and 'uncited_figures' not in check
+    _, check = bound(tmp_path, 'Agent A versus standard buffer B lowered event rates in 7 runs.')
+    assert check['assessment'] == 'correction_needed' and check['uncited_figures'] == ['7']
+
+
+def test_binding_keeps_the_structural_and_independence_objections_beside_the_figure(tmp_path):
+    payload = seed(tmp_path, text='Agent A versus standard buffer B lowered event rates in 8 runs.')
+    payload['claims'][0]['text'] = 'Agent A versus 0.7% buffer B lowered event rates in 8 runs.'
+    payload['claim_review_checks'] = [{'blocking': True, 'claim_ids': ['C1'], 'message': 'Synthetic structural block.'}]
+    raw = review()
+    raw['claim_checks'][0]['independence_evidence_ids'] = ['E1', 'E9']
+    check = audit.bind(payload, raw)['claim_checks'][0]
+    assert check['assessment'] == 'correction_needed'
+    assert check['issue_types'] == ['figure_not_in_cited_passage', 'other', 'unsupported_independence']
+    assert check['uncited_figures'] == ['0.7%'] and check['reviewer_reason'] == 'Synthetic inspected scope.'
+    assert all(text in check['reason'] for text in ('0.7%', 'Synthetic structural block.',
+                                                    'Independent study support is required.'))
+    jsonschema.validate(check, {'$ref': '#/components/schemas/RecordedClaimCheck',
+                                'components': {'schemas': api_contract.schemas()}})
 
 
 @pytest.mark.parametrize('assessment', ['correction_needed', 'unresolved'])
@@ -195,6 +231,24 @@ def test_the_dashboard_shows_the_figures_and_the_original_rationale(tmp_path):
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/figure not in cited passage/);
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/Figures no cited passage states: 12/);
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/Original auditor rationale/);
+""")
+
+
+def test_the_dashboard_renders_a_source_check_whose_lists_are_malformed(tmp_path):
+    _, payload = completed(tmp_path)
+    payload['claims'][0]['text'] = 'A synthetic attributed finding in 12 runs.'
+    (tmp_path/'payload.json').write_text(json.dumps(payload))
+    (tmp_path/'audit.json').write_text(json.dumps(audit.bind(payload, review())))
+    coverage_export.export_bundle(tmp_path)
+    graph = json.loads((tmp_path/'answer.json').read_text())
+    graph['source_checks'][0].update(uncited_figures='0.9%', figures_not_checked_passage_ids='P1', issue_types='other',
+                                     validation_issues='broken')
+    run_dashboard(tmp_path, graph, """
+const html=sourceCheckHtml(graph,graph.claims[0]);
+assert.match(html,/Why this assessment/);
+assert.doesNotMatch(html,/Figures no cited passage states|Figures not checked|Audit output validation/);
+graph.source_checks[0].uncited_figures=['12', 7, null];
+assert.match(sourceCheckHtml(graph,graph.claims[0]),/Figures no cited passage states: 12</);
 """)
 
 

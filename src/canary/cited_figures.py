@@ -5,17 +5,20 @@ cite, in the values its study results record with a passage of their own that st
 each of whose recorded inputs one of that input's own passages states, and in the figures of each analysis Canary
 reproduced in a statistical synthesis listing the claim.
 
-Numbers are read as the measurement reads them: a sign, a leading point, leading or trailing zeros, thousands
-separators, a power of ten and a number written as a word give the same value. A citation marker, a number
-`measurement.name_number` says names something, a year within 1 of the year of a reference the claim cites written as a
-citation, the confidence level of an interval, as in 95% CI, the zero a scale starts from, as in 0–100 mm, and a count
-of the publications the run inspected are not figures of the claim.
+Numbers are read as the measurement reads them, in passages as in the statement: a sign, a leading point, leading or
+trailing zeros, thousands separators, a power of ten and a number written as a word give the same value, and a passage's
+citation markers and the parts of a number written with a power of ten state nothing. A middle dot is a decimal point,
+and so is a slash or a hyphen in a passage that writes one where no range, fraction or date can. A citation marker, a
+number `measurement.name_number` says names something, a year within 1 of the year of a reference the claim cites
+written as a citation, the confidence level of an interval, as in 95% CI or CI (95%), the zero a scale starts from, as
+in 0–100 mm, and a count of the publications the run inspected are not figures of the claim.
 
 Text extracted from a PDF can join a number to the sign or spread beside it, as in 40.2361.98 for 40.23 ± 1.98, so a
 figure with a decimal point and three or more digits also counts as stated when a cited passage writes its digits at the
 start of a number, or, for a figure written after a minus sign, after the 2 some PDF fonts write for one; a dash
 straight after a digit marks a range, not a sign. A figure written straight after a statistic's bracket, whose comma
-may instead part two numbers, as in F(1,370), counts as stated when each part is.
+may instead part two numbers, as in F(1,370), counts as stated when each part is. These readings apply only to a figure
+written without a power of ten.
 Numbers in words are read in passages only; a figure the statement writes in words is not checked."""
 from __future__ import annotations
 
@@ -25,19 +28,21 @@ from typing import Any
 
 from .claim_envelopes import NUMBER_WORDS
 from .envelope_text import POWER, decimal, float_text, power_value
-from .measurement import NUMBER, cited_works, name_number, numbers, surnames
+from .measurement import cited_works, name_number, numbers, surnames
 from .synthesis import reproduce
 
 Record = dict[str, Any]
 SIGNS = '+-\u2212\u2013\u2010'
 MINUS = ('-', '\u2212', '\u2013', '\u2010')
-CONFIDENCE_LEVEL = re.compile(r'\s*%\s*(?:CI|CrI|PI|UI|confidence|credible|prediction|uncertainty|interval)\b',
-                              re.IGNORECASE)
+INTERVAL = r'(?:CI|CrI|PI|UI|confidence|credible|prediction|uncertainty|interval)s?\b'
+CONFIDENCE_LEVEL = re.compile(r'\s*%\s*-?\s*' + INTERVAL, re.IGNORECASE)
+LEVEL_AFTER = re.compile(r'\b' + INTERVAL + r'(?:\s+intervals?\b)?\s*[(\[:,]?\s*(?:of\s+)?$', re.IGNORECASE)
 RUN_COUNT = re.compile(r'-publication\b|(?:\s+[\w-]+){0,3}\s+publications\b')
 INSPECTION = re.compile(r'\binspect(?:ion|ed)\b', re.IGNORECASE)
 GARBLE_DIGITS = 3
 REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
-OTHER_DECIMAL = re.compile(r'(?<![0-9.,/\u00b7-])([0-9]+)[\u00b7/\u2010-]([0-9]+)(?![0-9])')
+MARKS = '\u00b7/\u2010-'
+OTHER_DECIMAL = re.compile(rf'(?<![0-9.,{MARKS}])([0-9]+)([{MARKS}])([0-9]+)(?![0-9]|[{MARKS}][0-9])')
 SCALE_FLOOR = re.compile(r'\s*(?:[-\u2013\u2014]|to)\s*[0-9]')
 WORDS = re.compile(r'\b(' + '|'.join(NUMBER_WORDS) + r')\b', re.IGNORECASE)
 CITATION = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s)\s*\([^()]*$|(?:\bet al\.?|[\u2019\x27]s)\s+$')
@@ -62,16 +67,33 @@ def _value(written: str) -> Fraction | None:
     return Fraction(found) if found is not None else None
 
 
+def _decimal_marks(text: str) -> set[str]:
+    """The marks a text writes as a decimal point between two runs of digits: a middle dot always, and a slash or a
+    hyphen when the text joins two runs with it as no range, fraction or date does, the second with a leading zero, as
+    in 0/001, or as long as the first and smaller, as in 2-1, as Persian text and older journals write a decimal
+    point."""
+    marks = {'\u00b7'}
+    for match in OTHER_DECIMAL.finditer(text):
+        first, mark, second = match.groups()
+        if (len(second) > 1 and second[0] == '0') or (len(second) == len(first) and int(second) < int(first)):
+            marks.add(mark)
+    return marks
+
+
 def values(text: Any) -> set[Fraction]:
-    """Every number a text writes, by value and without sign: digits, powers of ten and the words one to twelve, and
-    two runs of digits joined by a middle dot, a slash or a hyphen also read as one decimal, as older journals and
-    Persian text write a decimal point and as PDF extraction renders a middle dot."""
+    """Every number a text writes, by value and without sign, read as `measurement.numbers` reads a statement: digits,
+    a number written with a power of ten once, by its value, and the words one to twelve; citation markers are not
+    numbers. Two runs of digits joined by a mark the text writes as a decimal point (see `_decimal_marks`) are also
+    read as one decimal."""
     if not isinstance(text, str):
         return set()
-    found = {abs(v) for match in POWER.finditer(text) if (v := power_value(match.group())) is not None}
-    found.update(v for match in NUMBER.finditer(text) if (v := _value(match.group())) is not None)
+    powers = [(m.start(), m.end(), power_value(m.group())) for m in POWER.finditer(text)]
+    found = {abs(v) for _, _, v in powers if v is not None}
+    found.update(v for n in numbers(text) if not any(a <= n['start'] < b for a, b, _ in powers)
+                 and (v := _value(n['text'])) is not None)
     found.update(Fraction(NUMBER_WORDS[match.group().lower()]) for match in WORDS.finditer(text))
-    found.update(Fraction(f'{match.group(1)}.{match.group(2)}') for match in OTHER_DECIMAL.finditer(text))
+    marks = _decimal_marks(text)
+    found.update(Fraction(f'{m.group(1)}.{m.group(3)}') for m in OTHER_DECIMAL.finditer(text) if m.group(2) in marks)
     return found
 
 
@@ -183,7 +205,8 @@ def _names(statement: str, start: int, end: int, years: set[int], authors: set[s
     if (re.fullmatch(r'(19|20)[0-9]{2}', written) and any(abs(int(written) - year) <= 1 for year in years)
             and _citation(statement[max(0, start - CITATION_SPAN):start], authors)):
         return True
-    if CONFIDENCE_LEVEL.match(after) or (written == '0' and SCALE_FLOOR.match(after)):
+    level = CONFIDENCE_LEVEL.match(after) or (after.lstrip().startswith('%') and LEVEL_AFTER.search(statement[:start]))
+    if level or (written == '0' and SCALE_FLOOR.match(after)):
         return True
     clause = statement[max(0, start - 60):end + 60]
     return bool(RUN_COUNT.match(after)) and bool(INSPECTION.search(clause))
@@ -192,7 +215,7 @@ def _names(statement: str, start: int, end: int, years: set[int], authors: set[s
 def _garbled(written: str, text: str, *, negative: bool) -> bool:
     """Whether a figure with a decimal point and three or more digits starts a number the text writes, digit for digit,
     as PDF text writes 40.2361.98 for 40.23 ± 1.98; a negative figure may follow the 2 some PDF fonts write for a minus
-    sign, as in 20.75 for −0.75."""
+    sign, as in 20.75 for −0.75. The caller passes the text without its numbers written with a power of ten."""
     digits = written.replace(',', '')
     minus = '2?' if negative else ''
     return ('.' in digits and sum(c.isdigit() for c in digits) >= GARBLE_DIGITS
@@ -252,7 +275,7 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
     works = cited_works({'answer': {'references': [{'paper': paper} for paper in papers]}})
     years = _cited_years(payload, claim, evidence, results)
     authors = {name for name, _ in works}
-    joined = ' '.join(texts[p]['text'] for p in cited)
+    joined = POWER.sub(' ', ' '.join(texts[p]['text'] for p in cited))
     powers = [(m.start(), m.end(), power_value(m.group())) for m in POWER.finditer(statement)]
     missing: list[str] = []
     for number in numbers(statement):
@@ -264,8 +287,9 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
         before = statement[max(0, start - 2):start]
         bracketed = len(before) == 2 and before[1] in '([' and before[0].isalnum()
         negative = bool(before) and before[-1] in MINUS and not (len(before) == 2 and before[0].isdigit())
-        if value is None or value in stated or _garbled(text, joined, negative=negative) \
-                or (bracketed and ',' in text and all(_value(part) in stated for part in text.split(','))):
+        plain = powered is None
+        if value is None or value in stated or (plain and _garbled(text, joined, negative=negative)) \
+                or (plain and bracketed and ',' in text and all(_value(part) in stated for part in text.split(','))):
             continue
         written = statement[start:end] + ('%' if statement[end:end + 1] == '%' else '')
         if written not in missing:
