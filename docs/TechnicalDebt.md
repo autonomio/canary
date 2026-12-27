@@ -50,3 +50,10 @@ Origin: Greybeard pre-PR review of #497. A claim's own time point, sent at `/out
 `claim_field`, is kept when a linked study result records the same typed time point, and never checked against the
 passages the claim cites. The quantity rule of #497 covers doses, durations, ages and sample sizes in the asserted scope
 only. This was so on main before #497.
+
+## TD-006: a recorded claim check accepts any issue type string
+
+Origin: pr-prep integrity review of #498. `RecordedClaimCheck` and `RecordedSourceCheck` type `issue_types` as an array
+of strings, so a recorded check naming an issue type `AUDIT_ISSUE_TYPES` does not list passes the API contract. Binding
+an audit already turns an unknown type into a validation failure; the contract does not pin it. This was so on main
+before #498.
