@@ -669,8 +669,6 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
         finalization.cursor('claim_projection', phase[1])
     final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped,
                                  premise_audits=premise_audits, pending=pending)
-    if pending is not None:
-        final['verification']['pending_correction'] = pending
     if continuation:
         final['verification']['continued_from'] = continuation
     engine.write(workspace/'payload.json', final)

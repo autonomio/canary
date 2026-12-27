@@ -17,7 +17,8 @@ from canary import (
 )
 from canary import coverage_runtime as engine
 
-FINAL = {'C1': ['claim_relationship', 'presentation_terminology'], 'C2': ['missing_scope'], 'C3': ['wrong_endpoint', 'claim_relationship'],
+FINAL = {'C1': ['claim_relationship', 'presentation_terminology'], 'C2': ['missing_scope'],
+         'C3': ['wrong_endpoint', 'claim_relationship'],
          'C4': ['claim_relationship'], 'C5': ['claim_relationship']}
 LINKS = 'Synthetic objection: the graph omits a data-reuse coupling between paired analysis subsets.'
 
@@ -138,7 +139,8 @@ def test_a_run_finalized_under_the_earlier_rule_replays_with_every_pending_claim
 
 
 @pytest.mark.parametrize('alteration', ['drop_rule', 'unknown_rule', 'add_withheld', 'change_round', 'drop_pending',
-                                        'drop_findings', 'record_failure', 'edit_reason'])
+                                        'drop_findings', 'record_failure', 'edit_reason', 'pending_ids',
+                                        'pending_round', 'pending_shape'])
 def test_the_verifier_rejects_every_altered_final_round_record(verified, alteration):
     _, _, final, _ = verified
     final = deepcopy(final)
@@ -158,6 +160,12 @@ def test_the_verifier_rejects_every_altered_final_round_record(verified, alterat
         verification['final_round_findings'] = []
     elif alteration == 'record_failure':
         verification['failure'] = 'Synthetic failure'
+    elif alteration == 'pending_ids':
+        verification['pending_correction']['claim_ids'] = ['C1']
+    elif alteration == 'pending_round':
+        verification['pending_correction']['audit_round'] = 0
+    elif alteration == 'pending_shape':
+        verification['pending_correction'] = ['C1']
     else:
         rows[0]['reason'] = 'A different objection.'
     with pytest.raises(ValueError):
@@ -169,7 +177,8 @@ def test_an_earlier_supported_claim_whose_bound_records_changed_is_withheld(veri
     basis = corrections.audit_basis(final)
     audit = final['independent_audit']
     flagged = set(corrections.targets(basis, audit))
-    assert [r['claim_id'] for r in corrections.final_round_findings(basis, audit, final['claim_revisions'], flagged)] == ['C1']
+    served = corrections.final_round_findings(basis, audit, final['claim_revisions'], flagged)
+    assert [r['claim_id'] for r in served] == ['C1']
     history = deepcopy(final['claim_revisions'])
     first, earlier = history[0]['payload'], history[1]['audit']
     first['claim_links'][0]['reason'] = 'An earlier reason for the premise.'
@@ -186,7 +195,8 @@ def test_a_claim_record_check_against_the_claim_keeps_it_withheld(verified, monk
     basis = corrections.audit_basis(final)
     audit = final['independent_audit']
     flagged = set(corrections.targets(basis, audit))
-    monkeypatch.setattr(corrections, 'claim_issues', lambda payload, audit, **kwargs: {'C1': ['Synthetic record check']})
+    monkeypatch.setattr(corrections, 'claim_issues',
+                        lambda payload, audit, **kwargs: {'C1': ['Synthetic record check']})
     assert corrections.final_round_findings(basis, audit, final['claim_revisions'], flagged) == []
 
 
@@ -224,3 +234,25 @@ assert.doesNotMatch(findingHtml(graph,derived),/final-round/);
 graph.verification.final_round_rule=undefined;
 assert.doesNotMatch(findingHtml(graph,served),/final-round/);
 """)
+
+
+def test_a_malformed_recorded_row_is_passed_over_and_a_partial_row_still_renders(verified):
+    _, _, final, _ = verified
+    verification = deepcopy(final['verification'])
+    row = verification['final_round_findings'][0]
+    verification['final_round_findings'] = ['C2', {'reason': 'No claim ID.'}, {'claim_id': 'C1'}, row]
+    served = corrections.recorded_final_round_findings(verification)
+    assert served == [{'claim_id': 'C1'}, row]
+    text = corrections.pending_correction_text(verification['pending_correction'], served)
+    assert 'C2, C3, C4, C5 remain withheld' in text and 'C1 is served' in text
+    assert corrections.final_round_finding_text({'claim_id': 'C1'}).startswith(
+        'Served with an open final-round audit finding: C1 (supported in audit round None')
+
+
+def test_bound_records_read_a_null_reference_list_as_empty(verified):
+    _, _, final, _ = verified
+    basis = deepcopy(corrections.audit_basis(final))
+    for row in basis['evidence']:
+        row['reference_ids'] = None
+    records = corrections.bound_records(basis, 'C1')
+    assert records['references'] == [] and records['evidence']

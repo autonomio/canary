@@ -405,9 +405,9 @@ def bound_records(payload, identifier):
     claim = next((c for c in payload.get('claims', []) if c.get('id') == identifier), None)
     if claim is None:
         return None
-    evidence = [e for e in payload.get('evidence', []) if e.get('id') in claim.get('evidence_ids', [])]
-    results = [r for r in payload.get('study_results', []) if r.get('id') in claim.get('study_result_ids', [])]
-    cited = {i for row in (*evidence, *results) for i in row.get('reference_ids', [])}
+    evidence = [e for e in payload.get('evidence', []) if e.get('id') in (claim.get('evidence_ids') or [])]
+    results = [r for r in payload.get('study_results', []) if r.get('id') in (claim.get('study_result_ids') or [])]
+    cited = {i for row in (*evidence, *results) for i in row.get('reference_ids') or []}
     return {'claim': claim, 'evidence': evidence, 'study_results': results,
             'references': [r for r in payload.get('references', []) if r.get('id') in cited],
             'claim_links': [link for link in payload.get('claim_links') or []
@@ -554,7 +554,7 @@ def listed(paths, shown=5):
 
 
 def pending_correction_text(pending, served=()):
-    carried = [r['claim_id'] for r in served]
+    carried = list(dict.fromkeys(r.get('claim_id') for r in served))
     withheld = [i for i in pending['claim_ids'] if i not in carried]
     text = (f"Correction round limit reached ({pending['round_limit']}). "
             f"Pending claim IDs from audit round {pending['audit_round']}: {', '.join(pending['claim_ids'])}.")
@@ -569,9 +569,9 @@ def pending_correction_text(pending, served=()):
 
 
 def final_round_finding_text(row):
-    return (f"Served with an open final-round audit finding: {row['claim_id']} (supported in audit round"
-            f" {row['supported_audit_round']}, unchanged since; audit round {row['final_audit_round']} faulted only"
-            f" its links to other claims): {row['reason']}")
+    return (f"Served with an open final-round audit finding: {row.get('claim_id')} (supported in audit round"
+            f" {row.get('supported_audit_round')}, unchanged since; audit round {row.get('final_audit_round')} faulted"
+            f" only its links to other claims): {row.get('reason', '')}")
 
 
 def changed_sources(payload, changed):
@@ -1057,8 +1057,16 @@ def recorded_premise_projection(payload, basis):
 
 def recorded_final_round_findings(verification):
     rows = verification.get('final_round_findings')
-    return [r for r in rows if isinstance(r, dict)] if verification.get('final_round_rule') == FINAL_ROUND_RULE \
-        and isinstance(rows, list) else []
+    return [r for r in rows if isinstance(r, dict) and isinstance(r.get('claim_id'), str)] \
+        if verification.get('final_round_rule') == FINAL_ROUND_RULE and isinstance(rows, list) else []
+
+
+def pending_matches(pending, payload, audit, history):
+    """The pending correction names the final audit's round and exactly the claims it flags."""
+    rounds = list(audited_rounds(history))
+    return (isinstance(pending, dict) and bool(rounds) and pending.get('audit_round') == rounds[-1][0]
+            and pending.get('claim_ids') in [list(dict.fromkeys(targets(payload, audit, every_synthesis=rule)))
+                                             for rule in (False, True)])
 
 
 def verify_final(payload):
@@ -1108,6 +1116,9 @@ def verify_final(payload):
                       or verification.get('final_round_findings') != final_round_findings(
                           basis, audit, payload.get('claim_revisions', []), flagged)):
         raise ValueError('Claims served with a final-round finding differ from the recorded audits')
+    if rule_name and not pending_matches(verification['pending_correction'], basis, audit,
+                                         payload.get('claim_revisions', [])):
+        raise ValueError('The recorded pending correction differs from the final audit')
     carried = {r['claim_id'] for r in recorded_final_round_findings(verification)}
     originals = {c['id']: c for c in basis.get('claims', [])}
     if len(active) != len(claims) or len(evidence) != len(payload.get('evidence', [])):

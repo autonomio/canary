@@ -50,8 +50,6 @@ def replay_study_accounting(original_bytes):
         failure=verification.get('failure'), stopped=verification.get('stopped'),
         premise_audits=verification.get('premise_audits', []), pending=verification.get('pending_correction'),
         final_round_rule=verification.get('final_round_rule'))
-    if 'pending_correction' in verification:
-        final['verification']['pending_correction'] = verification['pending_correction']
     prior_claims = {row['id']: row for row in payload['claims']}
     prior_evidence = {row['id']: row for row in payload['evidence']}
     if (any(prior_claims.get(row['id']) != row or row['id'] in withheld for row in final['claims'])
