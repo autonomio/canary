@@ -279,9 +279,8 @@ def pending_correction_at_limit(manifest, audit_round, claim_ids):
 
 def save_verification_pause(workspace, path, state, subject, audit, withdrawn, before):
     from . import coverage_runtime as engine
-    final = corrections.finalize(subject, audit, state['history'], withdrawn, premise_audits=state['premise_audits'])
-    if continuation := state.get('continued_from'):
-        final['verification']['continued_from'] = continuation
+    final = corrections.finalize(subject, audit, state['history'], withdrawn, premise_audits=state['premise_audits'],
+                                 pending=state.get('pending_correction'), continued_from=state.get('continued_from'))
     final['verification_progress'] = dict(zip(('phase', 'round'), state['phase'], strict=True))
     payload_path = workspace/'payload.json'
     engine.write(payload_path, final)
@@ -323,6 +322,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
         audited_withdrawals = saved_capacity['audited_withdrawals']
         premise_audits = saved_capacity.get('premise_audits', [])
         reviewing_premises = saved_capacity.get('reviewing_premises', False)
+        checkpoint_served = saved_capacity.get('checkpoint_served')
         if reviewing_premises:
             pending = saved_capacity['pending_correction']
     elif checkpoint is not None:
@@ -333,11 +333,13 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
         audited_withdrawals = len(withdrawn)
         audit = checkpoint['independent_audit']
         premise_audits = checkpoint['verification'].get('premise_audits', [])
+        checkpoint_served = sorted(c['id'] for c in checkpoint['claims'])
         finalization.commit_audit(first_round, payload, audit, history, withdrawn, manifest, premise_audits=premise_audits)
     else:
         phase, saved_inputs, restored_records = ('audit', 0), None, []
         history, withdrawn = [], []
         audited_withdrawals = 0
+        checkpoint_served = None
         audit = {'claim_checks': [], 'findings': [], 'audit_complete': False}
         original = (workspace / 'investigation.json').read_bytes()
         directory = workspace / 'rounds' / '000'
@@ -404,7 +406,8 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
     def pause(phase, *, restart=False):
         state = {'phase': phase, 'payload': payload, 'audit': audit, 'history': history, 'withdrawn': withdrawn,
                  'restored_inputs': restored_records, 'audited_withdrawals': audited_withdrawals,
-                 'premise_audits': premise_audits, 'continued_from': continuation}
+                 'premise_audits': premise_audits, 'continued_from': continuation,
+                 **({'checkpoint_served': checkpoint_served} if checkpoint_served is not None else {})}
         if reviewing_premises:
             state.update(reviewing_premises=True, pending_correction=pending, failure=failure, stopped=stopped,
                          restart_premise_audit=restart)
@@ -518,7 +521,8 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
                                                   investigation=investigation_shape)
             # Preserve the submitted response and give the first continuation audit the omitted checkpoint prose.
             subject, carryover = (corrections.carry_checkpoint_summary(proposed, history, first_round,
-                                                                      premise_audits=premise_audits)
+                                                                      premise_audits=premise_audits,
+                                                                      served=checkpoint_served)
                                   if from_checkpoint else (proposed, {}))
             corrected = engine.bind_payload(workspace, investigation=subject, record_edition=True)
             history.append({'round': next_round, 'kind': 'correction', 'responses': response['responses'],
@@ -582,9 +586,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
         if isinstance(error, engine.RunCancelled) or engine.cancellation_requested():
             with shielded():
                 final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped,
-                                             premise_audits=premise_audits)
-                if continuation:
-                    final['verification']['continued_from'] = continuation
+                                             premise_audits=premise_audits, continued_from=continuation)
                 engine.write(workspace/'payload.json', final)
             raise
     # Review only claims that would otherwise be excluded solely because a premise is unavailable.
@@ -602,9 +604,12 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
     reviewing_premises = True
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
     blocked = failure and stopped and stopped['changed_inputs'] and not stopped.get('inputs_restored')
+    flagged = set(corrections.targets(payload, audit))
+    carried = {r['claim_id'] for r in corrections.final_round_findings(payload, audit, history, flagged)} \
+        if pending and not failure else set()
     while not blocked:
-        available, _, _, questions = corrections.claim_projection(payload, checks, set(corrections.targets(payload, audit)),
-            audit=audit, premise_audits=premise_audits, close=False)
+        available, _, _, questions = corrections.claim_projection(payload, checks, flagged,
+            audit=audit, premise_audits=premise_audits, close=False, carried=carried)
         if not questions:
             break
         directory = workspace/'rounds'/f'{number:03d}'
@@ -640,9 +645,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
                 break
             with shielded():
                 final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped,
-                                             premise_audits=premise_audits)
-                if continuation:
-                    final['verification']['continued_from'] = continuation
+                                             premise_audits=premise_audits, continued_from=continuation)
                 engine.write(workspace/'payload.json', final)
             raise engine.RunCancelled(failure) from error
         if error or not isinstance(raw, dict):
@@ -664,11 +667,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
     if not failure:
         finalization.cursor('claim_projection', phase[1])
     final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped,
-                                 premise_audits=premise_audits)
-    if pending is not None:
-        final['verification']['pending_correction'] = pending
-    if continuation:
-        final['verification']['continued_from'] = continuation
+                                 premise_audits=premise_audits, pending=pending, continued_from=continuation)
     engine.write(workspace/'payload.json', final)
     engine.write(workspace/'claim-revisions.json', history)
     manifest['verification'] = {k: v for k, v in final['verification'].items() if k != 'audit_basis'}

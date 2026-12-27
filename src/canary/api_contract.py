@@ -337,6 +337,19 @@ def schemas():
                 ['round_limit','audit_round','claim_ids']),
                 description='Correction targets still outstanding when this pass used its saved round allowance. '
                     'These IDs describe pending work. The indicated audit and withheld claims retain their individual findings.'),
+            'final_round_rule':dict(protocol.enum('claim_relationship_only'),
+                description='claim_relationship_only: when the round limit leaves claims pending, a claim the '
+                    'final audit faults only with issue type claim_relationship (wording and split cues aside), '
+                    'with no material finding, record check or failed independence requirement against it, is '
+                    'served with that open finding if an earlier audit supported it, it and every record it relies on '
+                    'are unchanged since, and the premise projection keeps it. Absent on runs finalized before this '
+                    'rule, which '
+                    'withheld every pending claim.'),
+            'final_round_findings':dict(arr(obj({'claim_id':S,'supported_audit_round':I,'final_audit_round':I,
+                'issue_types':arr(S),'reason':S},
+                ['claim_id','supported_audit_round','final_audit_round','issue_types','reason'])),
+                description='The claims served under final_round_rule, with the audit round that supported each and '
+                    'the final audit\'s open objection.'),
             'continued_from':obj({'key':S,'audit_round':I},['key','audit_round']),
             'stopped':dict(obj({'kind':{'enum':['audit','correction']},'round':I,'status':{'enum':['failed','cancelled']},
                 'audit_round':nullable(I),'changed_inputs':arr(S),'inputs_restored':B},

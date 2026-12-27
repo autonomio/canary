@@ -243,8 +243,11 @@ def render_markdown(graph: dict):
             from .corrections import stopped_text
             lines.extend([stopped_text(verification), ""])
         if pending := verification.get("pending_correction"):
-            from .corrections import pending_correction_text
-            lines.extend([pending_correction_text(pending), ""])
+            from . import corrections
+            served = corrections.recorded_final_round_findings(verification)
+            lines.extend([corrections.pending_correction_text(pending, served), ""])
+            for row in served:
+                lines.extend([corrections.final_round_finding_text(row), ""])
         claim_graph = verification.get("claim_graph", {})
         if claim_graph.get("empty_reason"):
             lines.extend([claim_graph["empty_reason"], ""])

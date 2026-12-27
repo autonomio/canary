@@ -595,15 +595,11 @@ def resume_finalization(staged, workspace):
             stopped = {'kind': kind, 'round': progress['round'], 'status': 'failed',
                        'audit_round': progress['audit_round'], 'changed_inputs': []}
             manifest['verification_failure'] = failure
+        pending = None if failure else correction_runtime.pending_correction_at_limit(
+            manifest, progress['audit_round'], corrections.targets(saved['payload'], saved['audit']))
         payload = corrections.finalize(saved['payload'], saved['audit'], saved['history'], saved['withdrawn'],
-                                       failure=failure, stopped=stopped, premise_audits=saved.get('premise_audits', []))
-        if not failure:
-            pending = correction_runtime.pending_correction_at_limit(
-                manifest, progress['audit_round'], corrections.targets(saved['payload'], saved['audit']))
-            if pending:
-                payload['verification']['pending_correction'] = pending
-        if manifest.get('continued_from'):
-            payload['verification']['continued_from'] = manifest['continued_from']
+                                       failure=failure, stopped=stopped, premise_audits=saved.get('premise_audits', []),
+                                       pending=pending, continued_from=manifest.get('continued_from'))
         engine.write(workspace/'audit.json', saved['audit'])
         engine.write(workspace/'audit-receipt.json', saved['history'][-1]['receipt'])
         engine.write(workspace/'claim-revisions.json', saved['history'])
