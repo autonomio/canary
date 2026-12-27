@@ -279,7 +279,8 @@ def pending_correction_at_limit(manifest, audit_round, claim_ids):
 
 def save_verification_pause(workspace, path, state, subject, audit, withdrawn, before):
     from . import coverage_runtime as engine
-    final = corrections.finalize(subject, audit, state['history'], withdrawn, premise_audits=state['premise_audits'])
+    final = corrections.finalize(subject, audit, state['history'], withdrawn, premise_audits=state['premise_audits'],
+                                 pending=state.get('pending_correction'))
     if continuation := state.get('continued_from'):
         final['verification']['continued_from'] = continuation
     final['verification_progress'] = dict(zip(('phase', 'round'), state['phase'], strict=True))
@@ -603,8 +604,11 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
     blocked = failure and stopped and stopped['changed_inputs'] and not stopped.get('inputs_restored')
     while not blocked:
-        available, _, _, questions = corrections.claim_projection(payload, checks, set(corrections.targets(payload, audit)),
-            audit=audit, premise_audits=premise_audits, close=False)
+        flagged = set(corrections.targets(payload, audit))
+        carried = {r['claim_id'] for r in corrections.final_round_findings(payload, audit, history, flagged)} \
+            if pending and not failure else set()
+        available, _, _, questions = corrections.claim_projection(payload, checks, flagged,
+            audit=audit, premise_audits=premise_audits, close=False, carried=carried)
         if not questions:
             break
         directory = workspace/'rounds'/f'{number:03d}'
@@ -664,7 +668,7 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
     if not failure:
         finalization.cursor('claim_projection', phase[1])
     final = corrections.finalize(payload, audit, history, withdrawn, failure=failure, stopped=stopped,
-                                 premise_audits=premise_audits)
+                                 premise_audits=premise_audits, pending=pending)
     if pending is not None:
         final['verification']['pending_correction'] = pending
     if continuation:

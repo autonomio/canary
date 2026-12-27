@@ -16,6 +16,7 @@ PREMISE_PROJECTION = 6
 SYNTHESIS_PROJECTION = 7
 NAMED_CLAIMS = audit_validation.STUDY_ACCOUNTING_RULE
 CHANGED_INPUTS_RULE = 'dependent_claims'
+FINAL_ROUND_RULE = 'claim_relationship_only'
 SOURCE_TREES = ('papers', 'texts', 'passages', 'download-receipts')
 
 
@@ -399,6 +400,68 @@ def relationship_omissions(payload, proposed, responses, audit):
                 yield f'premise {source} → {target} from evidence {", ".join(missing)}'
 
 
+def bound_records(payload, identifier):
+    """The claim and every record it binds: its evidence, study results, their references and its claim links."""
+    claim = next((c for c in payload.get('claims', []) if c.get('id') == identifier), None)
+    if claim is None:
+        return None
+    evidence = [e for e in payload.get('evidence', []) if e.get('id') in claim.get('evidence_ids', [])]
+    results = [r for r in payload.get('study_results', []) if r.get('id') in claim.get('study_result_ids', [])]
+    cited = {i for row in (*evidence, *results) for i in row.get('reference_ids', [])}
+    return {'claim': claim, 'evidence': evidence, 'study_results': results,
+            'references': [r for r in payload.get('references', []) if r.get('id') in cited],
+            'claim_links': [link for link in payload.get('claim_links') or []
+                            if identifier in (link.get('from_claim_id'), link.get('to_claim_id'))]}
+
+
+def audited_rounds(history):
+    """Each recorded audit round with the payload it checked."""
+    checked = None
+    for entry in history:
+        if entry.get('kind') in ('research', 'correction') and isinstance(entry.get('payload'), dict):
+            checked = entry['payload']
+        elif entry.get('kind') == 'audit' and isinstance(entry.get('audit'), dict) and checked is not None:
+            yield entry['round'], checked, entry['audit']
+
+
+def links_only(check):
+    """The audit faults only the records between claims: claim_relationship is its one substantive issue type."""
+    kinds = set(check.get('issue_types') or []) - set(protocol.PRESENTATION_ISSUE_TYPES)
+    return check.get('assessment') == 'correction_needed' and kinds == {'claim_relationship'}
+
+
+def final_round_findings(payload, audit, history, flagged):
+    """Claims served with the final audit's open objection when the round limit leaves no correction round.
+
+    A claim qualifies when the final audit faults only its links to other claims, raises no material finding,
+    record check or structural block against it, and an earlier audit judged it supported with the claim and
+    every record it binds unchanged since.
+    """
+    rounds = list(audited_rounds(history))
+    if not rounds or rounds[-1][2] != audit or blocking_issues(payload):
+        return []
+    checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
+    scoped = claim_issues(payload, audit)
+    named = {i for f in audit.get('findings', []) if f.get('severity') == 'material' for i in f.get('claim_ids') or []}
+    named.update(i for r in payload.get('claim_review_checks') or [] if r.get('blocking') for i in r['claim_ids'])
+    found = []
+    for claim in payload.get('claims', []):
+        identifier, check = claim['id'], checks.get(claim['id'], {})
+        if (identifier not in flagged or identifier in named or scoped.get(identifier) or not links_only(check)
+                or not audit_validation.current(payload, claim, check, audit=audit)):
+            continue
+        records = bound_records(payload, identifier)
+        supported = [number for number, checked, earlier in rounds[:-1]
+                     for row in earlier.get('claim_checks', []) if row.get('claim_id') == identifier
+                     and row.get('assessment') == 'supported' and bound_records(checked, identifier) == records
+                     and audit_validation.current(checked, claim, row, audit=earlier)]
+        if supported:
+            found.append({'claim_id': identifier, 'supported_audit_round': supported[-1],
+                          'final_audit_round': rounds[-1][0], 'issue_types': list(check.get('issue_types', [])),
+                          'reason': check.get('reason', '')})
+    return found
+
+
 def targets(payload, audit, *, every_synthesis=False, named=None):
     known = {c['id'] for c in payload.get('claims', [])}
     selected = {c['claim_id'] for c in audit.get('claim_checks', []) if c.get('assessment') != 'supported'}
@@ -490,11 +553,25 @@ def listed(paths, shown=5):
     return ', '.join(paths[:shown]) + (f' and {len(paths) - shown} more' if len(paths) > shown else '')
 
 
-def pending_correction_text(pending):
-    ids = ', '.join(pending['claim_ids'])
-    return (f"Correction round limit reached ({pending['round_limit']}). "
-            f"Pending claim IDs from audit round {pending['audit_round']}: {ids}. "
-            "They remain withheld with their last findings until cleared by an independent audit.")
+def pending_correction_text(pending, served=()):
+    carried = [r['claim_id'] for r in served]
+    withheld = [i for i in pending['claim_ids'] if i not in carried]
+    text = (f"Correction round limit reached ({pending['round_limit']}). "
+            f"Pending claim IDs from audit round {pending['audit_round']}: {', '.join(pending['claim_ids'])}.")
+    if withheld:
+        text += (f" {', '.join(withheld) if carried else 'They'} remain withheld with their last findings until cleared"
+                 " by an independent audit.")
+    if carried:
+        text += (f" {', '.join(carried)} {'is' if len(carried) == 1 else 'are'} served with the final audit's open"
+                 " finding: an earlier audit supported each, it is unchanged since, and the final audit faulted only"
+                 " its links to other claims.")
+    return text
+
+
+def final_round_finding_text(row):
+    return (f"Served with an open final-round audit finding: {row['claim_id']} (supported in audit round"
+            f" {row['supported_audit_round']}, unchanged since; audit round {row['final_audit_round']} faulted only"
+            f" its links to other claims): {row['reason']}")
 
 
 def changed_sources(payload, changed):
@@ -637,11 +714,14 @@ def claim_dependencies(payload):
     return dependencies
 
 
-def claim_projection(payload, checks, flagged, *, audit, blocked=False, premise_audits=(), close=True):
-    """Replay the independent premise checks in dependency order."""
-    eligible_ids = {c['id'] for c in payload.get('claims', []) if not blocked
-        and c['id'] not in flagged and checks.get(c['id'], {}).get('assessment') == 'supported'
-        and audit_validation.current(payload, c, checks[c['id']], audit=audit)}
+def claim_projection(payload, checks, flagged, *, audit, blocked=False, premise_audits=(), close=True, carried=()):
+    """Replay the independent premise checks in dependency order.
+
+    Claims in carried are served with the final audit's open objection; they count as available premises.
+    """
+    eligible_ids = {c['id'] for c in payload.get('claims', []) if not blocked and (c['id'] in carried
+        or c['id'] not in flagged and checks.get(c['id'], {}).get('assessment') == 'supported'
+        and audit_validation.current(payload, c, checks[c['id']], audit=audit))}
     dependencies = claim_dependencies(payload)
     decisions = {}
     batches = iter(premise_audits)
@@ -774,12 +854,15 @@ def project_summary(payload, audit, history, active):
     return [], notes
 
 
-def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=None, premise_audits=()):
+def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=None, premise_audits=(), pending=None,
+             final_round_rule=FINAL_ROUND_RULE):
     """Keep failed claims visible, while closing the active graph over supported claims.
 
     A stopped verification (failure, and where it stopped) keeps the claims the last completed audit passed,
     unchanged since; nothing from the stopped session is accepted. Changed protected inputs block the
-    projection unless the worker restored the audited inputs.
+    projection unless the worker restored the audited inputs. When the round limit leaves claims pending, the
+    final-round rule serves those the final audit faults only for their links to other claims, with the
+    objection recorded; a replay passes the rule its run was finalized with, or None.
     """
     original = deepcopy(payload)
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
@@ -790,9 +873,11 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
     changed = stopped.get('changed_inputs') if failure and stopped and not stopped.get('inputs_restored') else None
     records = changed_records(payload, changed, audit, premise_audits) if changed else None
     touched = (None if records is None else records['claims']) if changed else set()
+    rule_applies = bool(pending) and not failure and final_round_rule == FINAL_ROUND_RULE
+    open_findings = final_round_findings(payload, audit, history, flagged) if rule_applies else []
     eligible_ids, dependencies, premise_checks, _ = claim_projection(
         payload, checks, flagged | (touched or set()), audit=audit, blocked=bool(mechanical_issues) or touched is None,
-        premise_audits=premise_audits)
+        premise_audits=premise_audits, carried={r['claim_id'] for r in open_findings})
     rule = SYNTHESIS_PROJECTION if premise_audits else PROJECTION
     pending_premises = {check['claim_id']: check['reason']
                         for check in (premise_audits[-1].get('pending_checks', []) if premise_audits else [])}
@@ -847,6 +932,8 @@ def finalize(payload, audit, history, withdrawn=(), *, failure=None, stopped=Non
             'audit_complete': audit.get('audit_complete', False), 'failure': failure,
             **({'stopped': deepcopy(stopped)} if failure and stopped else {}),
             **({'changed_inputs_rule': CHANGED_INPUTS_RULE, 'changed_inputs_traced': touched is not None} if changed else {}),
+            **({'pending_correction': deepcopy(pending)} if pending else {}),
+            **({'final_round_rule': FINAL_ROUND_RULE, 'final_round_findings': open_findings} if rule_applies else {}),
             'run_issues': [issue for issue in (payload.get('mechanical_audit') or {}).get('issues', [])
                            if issue not in mechanical_issues and issue not in scoped],
             'run_findings': run_findings(payload, audit),
@@ -957,13 +1044,21 @@ def recorded_premise_projection(payload, basis):
     blocked = touched is None
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
     served = {c['id'] for c in payload.get('claims', [])}
+    carried = {r.get('claim_id') for r in recorded_final_round_findings(verification)}
     found = []
     for every_synthesis in (False, True)[:2 if projection(payload) == PREMISE_PROJECTION else 1]:
         found.append(claim_projection(basis, checks, set(targets(basis, audit, every_synthesis=every_synthesis)) | (touched or set()), audit=audit,
-                                      blocked=blocked, premise_audits=verification.get('premise_audits', [])))
+                                      blocked=blocked, premise_audits=verification.get('premise_audits', []),
+                                      carried=carried))
         if found[-1][0] == served:
             return found[-1]
     return found[0]
+
+
+def recorded_final_round_findings(verification):
+    rows = verification.get('final_round_findings')
+    return [r for r in rows if isinstance(r, dict)] if verification.get('final_round_rule') == FINAL_ROUND_RULE \
+        and isinstance(rows, list) else []
 
 
 def verify_final(payload):
@@ -1006,12 +1101,20 @@ def verify_final(payload):
                 or verification.get('study_accounting_issues') != [message for message, _ in accounting]):
             raise ValueError('Study accounting findings differ from their recorded scope')
     flagged = set(targets(basis, audit))
+    rule_name = verification.get('final_round_rule')
+    if rule_name not in (None, FINAL_ROUND_RULE) or (rule_name is None and 'final_round_findings' in verification):
+        raise ValueError('The recorded final-round rule is unknown or incomplete')
+    if rule_name and (not verification.get('pending_correction') or verification.get('failure')
+                      or verification.get('final_round_findings') != final_round_findings(
+                          basis, audit, payload.get('claim_revisions', []), flagged)):
+        raise ValueError('Claims served with a final-round finding differ from the recorded audits')
+    carried = {r['claim_id'] for r in recorded_final_round_findings(verification)}
     originals = {c['id']: c for c in basis.get('claims', [])}
     if len(active) != len(claims) or len(evidence) != len(payload.get('evidence', [])):
         raise ValueError('Final claims and evidence require unique IDs')
     for claim in claims:
         check = checks.get(claim['id'], {})
-        if (claim['id'] in flagged or check.get('assessment') != 'supported' or
+        if ((claim['id'] not in carried and (claim['id'] in flagged or check.get('assessment') != 'supported')) or
                 not audit_validation.current(basis, claim, check, original=originals.get(claim['id']), audit=audit)):
             raise ValueError('Active claim lacks a current supported audit: ' + claim['id'])
         if not claim.get('evidence_ids') or not set(claim['evidence_ids']) <= evidence.keys():

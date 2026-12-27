@@ -48,7 +48,8 @@ def replay_study_accounting(original_bytes):
         subject, audit, history,
         withdrawn=[row for row in withheld.values() if row['status'] == 'withdrawn'],
         failure=verification.get('failure'), stopped=verification.get('stopped'),
-        premise_audits=verification.get('premise_audits', []))
+        premise_audits=verification.get('premise_audits', []), pending=verification.get('pending_correction'),
+        final_round_rule=verification.get('final_round_rule'))
     if 'pending_correction' in verification:
         final['verification']['pending_correction'] = verification['pending_correction']
     prior_claims = {row['id']: row for row in payload['claims']}

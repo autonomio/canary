@@ -1,0 +1,184 @@
+from copy import deepcopy
+
+import pytest
+from test_corrections import audit_for, prepared
+
+from canary import (
+    audit_validation,
+    correction_runtime,
+    corrections,
+)
+from canary import coverage_runtime as engine
+
+FINAL = {'C1': ['claim_relationship', 'presentation_terminology'], 'C2': ['missing_scope'], 'C3': ['wrong_endpoint', 'claim_relationship'],
+         'C4': ['claim_relationship'], 'C5': ['claim_relationship']}
+LINKS = 'Synthetic objection: the graph omits a data-reuse coupling between paired analysis subsets.'
+
+
+def research(path):
+    """C1 to C5 and D, which records C1 as its premise, on the fixture's one source."""
+    _, manifest = prepared(path, rounds=1)
+    raw = engine.read(path/'investigation.json')
+    base = raw['claims'][0]
+    raw['claims'] = [dict(deepcopy(base), id=identifier, text=f'Synthetic attributed source record {identifier}.')
+                     for identifier in ('C1', 'C2', 'C3', 'C4', 'C5', 'D')]
+    raw['claim_links'] = [{'id': 'L1', 'from_claim_id': 'C1', 'to_claim_id': 'D', 'kind': 'dependency',
+        'spec': 'structural:moderate:outward', 'reason': 'D records C1 as a premise.',
+        'uncertainty': base['uncertainty'], 'evidence_ids': ['E1']}]
+    for kind in ('gaps', 'residue', 'contradictions'):
+        for row in raw.get(kind, []):
+            row['claim_ids'] = ['C1']
+    raw['executive_summary'] = [{'text': 'Synthetic summary of C1 and D.', 'claim_ids': ['C1', 'D']}]
+    engine.write(path/'investigation.json', raw)
+    payload = engine.bind_payload(path)
+    assert payload['mechanical_audit']['pass']
+    return payload, manifest
+
+
+def audit(subject, final):
+    """Audit 0 flags only C4; the final audit faults C1 to C5 with the issue types in FINAL."""
+    raw = audit_for(subject)
+    for check in raw['claim_checks']:
+        if final and check['claim_id'] in FINAL:
+            check.update(assessment='correction_needed', issue_types=FINAL[check['claim_id']], reason=LINKS)
+        elif not final and check['claim_id'] == 'C4':
+            check.update(assessment='correction_needed', issue_types=['missing_scope'])
+    if final:
+        raw['findings'] = [{'id': 'F1', 'severity': 'material', 'description': 'Synthetic material finding on C5.',
+                            'claim_ids': ['C5'], 'reference_ids': ['W1'], 'passage_ids': ['W1-p0001']}]
+    return raw
+
+
+def revision(payload):
+    raw = {k: deepcopy(payload.get(k, [])) for k in engine.protocol.investigation_schema()['required']}
+    for result in raw['study_results']:
+        for key in ('study_id', 'compares_randomised_arms', 'outcome', 'outcome_result'):
+            result.setdefault(key, None)
+        for field in result.get('fields', {}).values():
+            if isinstance(field, dict):
+                field.pop('verbatims', None)
+    raw['evidence'] = [{k: e[k] for k in ('id', 'passage_ids', 'interpretation', 'relation', 'premise_claim_ids')}
+                       for e in raw['evidence']]
+    next(c for c in raw['claims'] if c['id'] == 'C4')['text'] = 'Revised synthetic attributed source record C4.'
+    return {'responses': [{'claim_id': 'C4', 'action': 'revise', 'reason': 'Synthetic source-based response.',
+                           'passage_ids': ['W1-p0001'], 'replacement_claim_ids': ['C4']}], 'investigation': raw}
+
+
+@pytest.fixture
+def verified(tmp_path, monkeypatch):
+    payload, manifest = research(tmp_path)
+    roles = []
+
+    def scientific(workspace, role, model, effort, prompt, shape, **kwargs):
+        index = kwargs['round_index']
+        roles.append((role, index))
+        directory = workspace/'rounds'/f'{index:03d}'
+        if role == 'audit':
+            data = audit(engine.read(workspace/'audit-input.json'), final=index == 1)
+        else:
+            data = revision(engine.read(directory/'correction-input.json')['payload'])
+        receipt = {'thread_id': f'{role}-{index}', 'model': model, 'reasoning_effort': effort, 'exit_code': 0,
+                   'seconds': 1, 'usage': {'available': False}}
+        engine.write(directory/(role + '.json'), data)
+        engine.write(directory/(role + '-receipt.json'), receipt)
+        return data, receipt
+
+    monkeypatch.setattr(engine, 'scientific_session', scientific)
+    final = correction_runtime.verify(tmp_path, payload, manifest, 'canary tools', 'synthetic-codex')
+    return tmp_path, manifest, final, roles
+
+
+def test_a_claim_faulted_only_for_its_links_at_the_round_limit_is_served_with_the_finding(verified):
+    _, _, final, roles = verified
+    assert roles == [('audit', 0), ('correction', 1), ('audit', 1)]
+    verification = final['verification']
+    assert verification['pending_correction'] == {'round_limit': 1, 'audit_round': 1,
+                                                  'claim_ids': ['C1', 'C2', 'C3', 'C4', 'C5']}
+    assert [c['id'] for c in final['claims']] == ['C1', 'D']
+    assert verification['final_round_rule'] == corrections.FINAL_ROUND_RULE
+    assert verification['final_round_findings'] == [{'claim_id': 'C1', 'supported_audit_round': 0,
+        'final_audit_round': 1, 'issue_types': FINAL['C1'], 'reason': LINKS}]
+    reasons = {r['claim']['id']: r['reason'] for r in final['withheld_claims']}
+    assert set(reasons) == {'C2', 'C3', 'C4', 'C5'}
+    assert reasons['C5'] == 'Material finding remains: Synthetic material finding on C5.'
+    assert reasons['C2'] == reasons['C3'] == reasons['C4'] == LINKS
+    assert final['claim_links'] == [link for link in final['verification']['audit_basis']['claim_links']]
+    assert final['executive_summary'] == [{'text': 'Synthetic summary of C1 and D.', 'claim_ids': ['C1', 'D']}]
+    corrections.verify_final(final)
+
+
+def test_a_wording_or_number_fault_and_a_claim_changed_in_the_last_round_stay_withheld(verified):
+    _, _, final, _ = verified
+    withheld = {r['claim']['id']: r for r in final['withheld_claims']}
+    assert withheld['C2']['final_check']['issue_types'] == ['missing_scope']
+    assert withheld['C3']['final_check']['issue_types'] == ['wrong_endpoint', 'claim_relationship']
+    assert withheld['C4']['claim']['text'] == 'Revised synthetic attributed source record C4.'
+    assert withheld['C4']['final_check']['issue_types'] == ['claim_relationship']
+
+
+def test_a_run_finalized_under_the_earlier_rule_replays_with_every_pending_claim_withheld(verified):
+    _, _, final, _ = verified
+    basis = corrections.audit_basis(final)
+    pending = final['verification']['pending_correction']
+    earlier = corrections.finalize(basis, final['independent_audit'], final['claim_revisions'], pending=pending,
+                                   final_round_rule=None)
+    assert [c['id'] for c in earlier['claims']] == []
+    assert 'final_round_rule' not in earlier['verification']
+    assert {r['claim']['id'] for r in earlier['withheld_claims']} == {'C1', 'C2', 'C3', 'C4', 'C5', 'D'}
+    again = corrections.finalize(basis, final['independent_audit'], final['claim_revisions'], pending=pending)
+    assert again['claims'] == final['claims'] and again['verification'] == final['verification']
+    assert not corrections.finalize(basis, final['independent_audit'], final['claim_revisions'])['claims']
+
+
+@pytest.mark.parametrize('alteration', ['drop_rule', 'unknown_rule', 'add_withheld', 'change_round', 'drop_pending',
+                                        'drop_findings', 'record_failure', 'edit_reason'])
+def test_the_verifier_rejects_every_altered_final_round_record(verified, alteration):
+    _, _, final, _ = verified
+    final = deepcopy(final)
+    verification = final['verification']
+    rows = verification['final_round_findings']
+    if alteration == 'drop_rule':
+        verification.pop('final_round_rule')
+    elif alteration == 'unknown_rule':
+        verification['final_round_rule'] = 'every_claim'
+    elif alteration == 'add_withheld':
+        rows.append(dict(rows[0], claim_id='C2'))
+    elif alteration == 'change_round':
+        rows[0]['supported_audit_round'] = 1
+    elif alteration == 'drop_pending':
+        verification.pop('pending_correction')
+    elif alteration == 'drop_findings':
+        verification['final_round_findings'] = []
+    elif alteration == 'record_failure':
+        verification['failure'] = 'Synthetic failure'
+    else:
+        rows[0]['reason'] = 'A different objection.'
+    with pytest.raises(ValueError):
+        corrections.verify_final(final)
+
+
+def test_an_earlier_supported_claim_whose_bound_records_changed_is_withheld(verified):
+    _, _, final, _ = verified
+    basis = corrections.audit_basis(final)
+    audit = final['independent_audit']
+    flagged = set(corrections.targets(basis, audit))
+    assert [r['claim_id'] for r in corrections.final_round_findings(basis, audit, final['claim_revisions'], flagged)] == ['C1']
+    history = deepcopy(final['claim_revisions'])
+    first, earlier = history[0]['payload'], history[1]['audit']
+    first['claim_links'][0]['reason'] = 'An earlier reason for the premise.'
+    earlier['snapshot_sha256'] = audit_validation.snapshot(first, audit=earlier)
+    for check in earlier['claim_checks']:
+        claim = next(c for c in first['claims'] if c['id'] == check['claim_id'])
+        check['claim_snapshot_sha256'] = audit_validation.claim_hash(first, claim, audit=earlier)
+    assert audit_validation.current(first, first['claims'][0], earlier['claim_checks'][0], audit=earlier)
+    assert corrections.final_round_findings(basis, audit, history, flagged) == []
+
+
+def test_a_claim_record_check_against_the_claim_keeps_it_withheld(verified, monkeypatch):
+    _, _, final, _ = verified
+    basis = corrections.audit_basis(final)
+    audit = final['independent_audit']
+    flagged = set(corrections.targets(basis, audit))
+    monkeypatch.setattr(corrections, 'claim_issues', lambda payload, audit, **kwargs: {'C1': ['Synthetic record check']})
+    assert corrections.final_round_findings(basis, audit, final['claim_revisions'], flagged) == []
+
