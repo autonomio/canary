@@ -265,7 +265,7 @@ def test_bound_records_read_a_null_reference_list_as_empty(verified):
     basis = deepcopy(corrections.audit_basis(final))
     for row in basis['evidence']:
         row['reference_ids'] = None
-    records = corrections.bound_records(basis, 'C1')
+    records = corrections.bound_records(basis)['C1']
     assert records['references'] == [] and records['evidence']
 
 
@@ -346,3 +346,31 @@ def test_a_claim_the_premise_projection_withholds_is_not_recorded_as_served(veri
     assert 'is served' not in corrections.pending_correction_text(
         projected['verification']['pending_correction'],
         corrections.recorded_final_round_findings(projected['verification']))
+
+
+@pytest.mark.parametrize('first, limit', [(0, 1), (1, 0)], ids=['fresh_run', 'continued_run'])
+def test_the_verifier_reads_the_pending_correction_from_the_round_its_run_continued_from(verified, first, limit):
+    _, _, final, _ = verified
+    basis, audit = corrections.audit_basis(final), final['independent_audit']
+    flagged = list(corrections.targets(basis, audit))
+    continued = {'continued_from': {'key': 'K', 'audit_round': first}} if first else {}
+    manifest = {'max_correction_rounds': limit, **continued}
+    pending = correction_runtime.pending_correction_at_limit(manifest, 1, flagged)
+    assert pending == {'round_limit': limit, 'audit_round': 1, 'claim_ids': flagged}
+    history = final['claim_revisions']
+    assert corrections.pending_matches(pending, basis, audit, history, first)
+    assert not corrections.pending_matches(pending, basis, audit, history, 1 - first)
+    changed = deepcopy(final)
+    changed['verification']['pending_correction'] = pending
+    if first:
+        changed['verification']['continued_from'] = {'key': 'K', 'audit_round': first}
+    corrections.verify_final(changed)
+
+
+@pytest.mark.parametrize('first', [None, '0', True, 0.0])
+def test_a_continued_round_that_is_not_a_whole_number_fails_verification(verified, first):
+    _, _, final, _ = verified
+    changed = deepcopy(final)
+    changed['verification']['continued_from'] = {'key': 'K', 'audit_round': first}
+    with pytest.raises(ValueError, match='pending correction differs'):
+        corrections.verify_final(changed)

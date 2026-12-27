@@ -400,21 +400,23 @@ def relationship_omissions(payload, proposed, responses, audit):
                 yield f'premise {source} → {target} from evidence {", ".join(missing)}'
 
 
-def bound_records(payload, identifier):
-    """The claim and every record it relies on, by the binding changed_records uses.
+def bound_records(payload):
+    """Each claim with every record it relies on, by the binding changed_records uses, keyed by claim ID.
 
     Its claim links and their evidence, its evidence, its study results and those pooled to it through any synthesis
     listing it, those syntheses, the studies of those results, the references these cite and its premise claims.
     """
-    claim = next((c for c in payload.get('claims', []) if c.get('id') == identifier), None)
-    if claim is None:
-        return None
+    pooled, dependencies = pooled_results(payload, every_synthesis=True), claim_dependencies(payload)
+    return {c.get('id'): claim_records(payload, c, pooled, dependencies) for c in payload.get('claims') or []}
+
+
+def claim_records(payload, claim, pooled, dependencies):
+    identifier = claim.get('id')
     links = [link for link in payload.get('claim_links') or []
              if identifier in (link.get('from_claim_id'), link.get('to_claim_id'))]
     evidence_ids = {*(claim.get('evidence_ids') or []), *(i for link in links for i in link.get('evidence_ids') or [])}
     evidence = [e for e in payload.get('evidence') or [] if e.get('id') in evidence_ids]
-    result_ids = {*(claim.get('study_result_ids') or []),
-                  *pooled_results(payload, every_synthesis=True).get(identifier, set())}
+    result_ids = {*(claim.get('study_result_ids') or []), *pooled.get(identifier, set())}
     syntheses = [s for s in payload.get('syntheses') or [] if identifier in (s.get('claim_ids') or [])
                  or result_ids & set(s.get('study_result_ids') or [])]
     result_ids.update(i for s in syntheses for i in s.get('study_result_ids') or [])
@@ -422,7 +424,7 @@ def bound_records(payload, identifier):
     study_ids = {r.get('study_id') for r in results} | {i for s in syntheses for i in s.get('study_ids') or []}
     studies = [s for s in payload.get('studies') or [] if s.get('id') in study_ids]
     cited = {i for row in (*evidence, *results, *studies, *syntheses) for i in row.get('reference_ids') or []}
-    premises = claim_dependencies(payload).get(identifier, set())
+    premises = dependencies.get(identifier, set())
     return {'claim': claim, 'evidence': evidence, 'study_results': results, 'syntheses': syntheses, 'studies': studies,
             'references': [r for r in payload.get('references') or [] if r.get('id') in cited], 'claim_links': links,
             'premises': [c for c in payload.get('claims') or [] if c.get('id') in premises]}
@@ -464,16 +466,18 @@ def final_round_findings(payload, audit, history, flagged):
     scoped = claim_issues(payload, audit)
     named = {i for f in audit.get('findings', []) if f.get('severity') == 'material' for i in f.get('claim_ids') or []}
     named.update(i for r in payload.get('claim_review_checks') or [] if r.get('blocking') for i in r['claim_ids'])
-    found = []
+    found, bound, earlier_bound = [], bound_records(payload), {}
     for claim in payload.get('claims', []):
         identifier, check = claim['id'], checks.get(claim['id'], {})
         if (identifier not in flagged or identifier in named or scoped.get(identifier) or not links_only(check)
                 or not audit_validation.current(payload, claim, check, audit=audit)):
             continue
-        records = bound_records(payload, identifier)
+        for number, checked, _ in rounds[:-1]:
+            if number not in earlier_bound:
+                earlier_bound[number] = bound_records(checked)
         rows = [(number, row) for number, checked, earlier in rounds[:-1]
                 for row in earlier.get('claim_checks', []) if row.get('claim_id') == identifier
-                and row.get('assessment') == 'supported' and bound_records(checked, identifier) == records
+                and row.get('assessment') == 'supported' and earlier_bound[number].get(identifier) == bound[identifier]
                 and audit_validation.current(checked, claim, row, audit=earlier)]
         required = list(dict.fromkeys([*(check.get('independence_evidence_ids') or []),
                                        *(i for _, row in rows for i in row.get('independence_evidence_ids') or [])]))
@@ -1097,12 +1101,13 @@ def final_round_carried(payload, basis, audit):
 
 
 def pending_matches(pending, payload, audit, history, first_round=0):
-    """The pending correction names the final audit's round, the round limit that reached it and exactly the claims
-    it flags."""
+    """The pending correction names the final audit's round, the round limit that reached it from the first round
+    and exactly the claims it flags; a round or limit that is not a whole number matches nothing."""
     rounds = list(audited_rounds(history))
     limit = pending.get('round_limit') if isinstance(pending, dict) else None
+    whole = all(isinstance(n, int) and not isinstance(n, bool) for n in (limit, first_round))
     return (isinstance(pending, dict) and bool(rounds) and pending.get('audit_round') == rounds[-1][0]
-            and isinstance(limit, int) and not isinstance(limit, bool) and limit == rounds[-1][0] - first_round
+            and whole and limit == rounds[-1][0] - first_round
             and pending.get('claim_ids') in [list(dict.fromkeys(targets(payload, audit, every_synthesis=rule)))
                                              for rule in (False, True)])
 
