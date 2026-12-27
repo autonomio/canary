@@ -68,6 +68,8 @@ def test_the_measurement_readings_count_a_figure_as_stated(statement, passage):
     ('Enrolment ran 2008–2019.', 'Enrolment ran across a decade.', ['2008', '2019']),
     ('Assessment ran in June 2013.', 'Assessment ran in June.', ['2013']),
     ('Assessment ran from March 2012 to June 2014.', 'Assessment ran from March to June.', ['2012', '2014']),
+    ('Recruitment (March 2013 to June 2014, 40 units) was complete.', 'Recruitment of 40 units was complete.',
+     ['2013', '2014']),
     ('A threshold of 0.2 defined frailty.', 'The index ranges from 0 to 1.', ['0.2']),
     ('Doses of 0.7% and 3% were compared.', 'Doses of 3% and 0.77% were compared.', ['0.7%']),
     ('Inspection of 52 runs found 12 effects.', 'Twelve effects were found.', ['52']),

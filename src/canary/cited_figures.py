@@ -25,7 +25,7 @@ from typing import Any
 
 from .claim_envelopes import NUMBER_WORDS
 from .envelope_text import POWER, decimal, float_text, power_value
-from .measurement import NUMBER, cited_works, name_number, numbers
+from .measurement import NUMBER, cited_works, name_number, numbers, surnames
 from .synthesis import reproduce
 
 Record = dict[str, Any]
@@ -40,8 +40,8 @@ REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
 OTHER_DECIMAL = re.compile(r'(?<![0-9.,/\u00b7-])([0-9]+)[\u00b7/\u2010-]([0-9]+)(?![0-9])')
 SCALE_FLOOR = re.compile(r'\s*(?:[-\u2013\u2014]|to)\s*[0-9]')
 WORDS = re.compile(r'\b(' + '|'.join(NUMBER_WORDS) + r')\b', re.IGNORECASE)
-CITATION = re.compile(r"(?:\bet al\.?|\bcolleagues|[\u2019']s|\b[A-Z][\w\u2019'-]*)\s*\([^()]*$"
-                      r"|(?:\bet al\.?|[\u2019']s)\s+$")
+CITATION = re.compile(r"(?:\bet al\.?|\bcolleagues|[\u2019']s)\s*\([^()]*$|(?:\bet al\.?|[\u2019']s)\s+$")
+AUTHOR_BRACKET = re.compile(r"\b([A-Z][\w\u2019'-]*)\s*\([^()]*$")
 CITATION_SPAN = 80
 
 
@@ -165,13 +165,23 @@ def _cited_years(payload: Record, claim: Record, evidence: dict[str, Record], re
     return years
 
 
-def _names(statement: str, start: int, end: int, years: set[int]) -> bool:
+def _citation(before: str, authors: set[str]) -> bool:
+    """Whether text ending just before a year cites it: after et al., a possessive, or inside a bracket that et al., a
+    possessive or the surname of a first author of one of the run's references opens, as in Hanlon (2022: 899 adults)
+    or (2018; online 2017)."""
+    if CITATION.search(before):
+        return True
+    opened = AUTHOR_BRACKET.search(before)
+    return opened is not None and bool(surnames(opened.group(1)) & authors)
+
+
+def _names(statement: str, start: int, end: int, years: set[int], authors: set[str]) -> bool:
     """Whether a number names something rather than stating a figure: a year within 1 of a cited reference's year
-    written as a citation, after et al., a possessive or inside the bracket an author's name opens, the confidence level
-    of an interval, the zero a scale starts from, as in 0–100 mm, or a count of the publications the run inspected."""
+    written as a citation (see `_citation`), the confidence level of an interval, the zero a scale starts from, as in
+    0–100 mm, or a count of the publications the run inspected."""
     written, after = statement[start:end], statement[end:]
     if (re.fullmatch(r'(19|20)[0-9]{2}', written) and any(abs(int(written) - year) <= 1 for year in years)
-            and CITATION.search(statement[max(0, start - CITATION_SPAN):start])):
+            and _citation(statement[max(0, start - CITATION_SPAN):start], authors)):
         return True
     if CONFIDENCE_LEVEL.match(after) or (written == '0' and SCALE_FLOOR.match(after)):
         return True
@@ -241,12 +251,13 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
               for r in _rows(payload.get('references'))]
     works = cited_works({'answer': {'references': [{'paper': paper} for paper in papers]}})
     years = _cited_years(payload, claim, evidence, results)
+    authors = {name for name, _ in works}
     joined = ' '.join(texts[p]['text'] for p in cited)
     powers = [(m.start(), m.end(), power_value(m.group())) for m in POWER.finditer(statement)]
     missing: list[str] = []
     for number in numbers(statement):
         start, end, text = number['start'], number['end'], number['text']
-        if name_number(statement, start, end, works) is not None or _names(statement, start, end, years):
+        if name_number(statement, start, end, works) is not None or _names(statement, start, end, years, authors):
             continue
         powered = next((v for a, b, v in powers if a <= start < b), None)
         value = abs(powered) if powered is not None else _value(text)
