@@ -12,9 +12,10 @@ confidence level of an interval, as in 95% CI, the zero a scale starts from, as 
 publications the run inspected are not figures of the claim.
 
 Text extracted from a PDF can join a number to the sign or spread beside it, as in 40.2361.98 for 40.23 ± 1.98, so a
-figure with a decimal point and three or more digits also counts as stated when its digits appear anywhere in a cited
-passage. A figure whose thousands separator may instead part two numbers, as in F(1,370), counts as stated when each
-part is. Numbers in words are read in passages only; a figure the statement writes in words is not checked."""
+figure with a decimal point and three or more digits also counts as stated when a cited passage writes its digits at the
+start of a number, or, for a negative figure, after the 2 some PDF fonts write for a minus sign. A figure written
+straight after a bracket whose comma may instead part two numbers, as in F(1,370), counts as stated when each part is.
+Numbers in words are read in passages only; a figure the statement writes in words is not checked."""
 from __future__ import annotations
 
 import re
@@ -28,6 +29,7 @@ from .synthesis import reproduce
 
 Record = dict[str, Any]
 SIGNS = '+-\u2212\u2013\u2010'
+MINUS = ('-', '\u2212', '\u2013', '\u2010')
 CONFIDENCE_LEVEL = re.compile(r'\s*%\s*(?:CI|CrI|PI|UI|confidence|credible|prediction|uncertainty|interval)\b',
                               re.IGNORECASE)
 RUN_COUNT = re.compile(r'-publication\b|(?:\s+[\w-]+){0,3}\s+publications\b')
@@ -172,10 +174,14 @@ def _names(statement: str, start: int, end: int, years: set[int]) -> bool:
     return bool(RUN_COUNT.match(after)) and bool(INSPECTION.search(clause))
 
 
-def _garbled(written: str, text: str) -> bool:
-    """Whether a figure with a decimal point and three or more digits appears, digit for digit, in the text."""
+def _garbled(written: str, text: str, *, negative: bool) -> bool:
+    """Whether a figure with a decimal point and three or more digits starts a number the text writes, digit for digit,
+    as PDF text writes 40.2361.98 for 40.23 ± 1.98; a negative figure may follow the 2 some PDF fonts write for a minus
+    sign, as in 20.75 for −0.75."""
     digits = written.replace(',', '')
-    return '.' in digits and sum(c.isdigit() for c in digits) >= GARBLE_DIGITS and digits in text
+    minus = '2?' if negative else ''
+    return ('.' in digits and sum(c.isdigit() for c in digits) >= GARBLE_DIGITS
+            and re.search(r'(?<![0-9.,])' + minus + re.escape(digits), text) is not None)
 
 
 def unreadable_passages(payload: Record, claim: Record, passages: dict[str, Record]) -> list[str]:
@@ -239,8 +245,10 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
             continue
         powered = next((v for a, b, v in powers if a <= start < b), None)
         value = abs(powered) if powered is not None else _value(text)
-        if value is None or value in stated or _garbled(text, joined) \
-                or (',' in text and all(_value(part) in stated for part in text.split(','))):
+        bracketed = statement[start - 1:start] in ('(', '[') if start else False
+        negative = statement[start - 1:start] in MINUS if start else False
+        if value is None or value in stated or _garbled(text, joined, negative=negative) \
+                or (bracketed and ',' in text and all(_value(part) in stated for part in text.split(','))):
             continue
         written = statement[start:end] + ('%' if statement[end:end + 1] == '%' else '')
         if written not in missing:

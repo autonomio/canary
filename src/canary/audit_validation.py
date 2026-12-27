@@ -253,10 +253,10 @@ def bind(payload, raw, *, passages=()):
         if figures is None and not problems and judged_supported:
             check['figures_not_checked_passage_ids'] = unreadable_passages(payload, claim, passages)
         if figures:
-            stated = (f'Claim {identifier} states {", ".join(figures)}, which no passage it cites states and no '
-                      'value its study results record with a stating passage, or calculate from stated inputs, or '
-                      'that Canary reproduced in a synthesis listing it, gives. Cite the passage that states each '
-                      'figure, or drop the figure from the claim.')
+            stated = (f'Claim {identifier} states {", ".join(figures)}, and nothing it cites gives that figure: no '
+                      'cited passage, no study-result value its own passage states, no value calculated from such '
+                      'values and no synthesis analysis Canary reproduced. Cite the passage that states each figure, '
+                      'or drop the figure from the claim.')
             check.update(assessment='correction_needed',
                          issue_types=list(dict.fromkeys([*check['issue_types'], 'figure_not_in_cited_passage'])),
                          reviewer_reason=check.get('reviewer_reason', check['reason']), uncited_figures=figures,
