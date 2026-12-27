@@ -285,7 +285,7 @@ def round_record(record):
 
 def verified_export(result, payload):
     """Mechanical v5 mapping of the producer's already verified, closed graph."""
-    from . import audit_validation
+    from . import audit_validation, corrections
     from .corrections import audit_basis, pending_correction_text, stopped_text
     metadata = result['method_metadata']
     mapping = metadata['id_map']
@@ -349,6 +349,7 @@ def verified_export(result, payload):
             claim_ids=[mapping['claims'][i] for i in record.get('claim_ids', [])],
             evidence_ids=[mapping['evidence'][i] for i in record.get('evidence_ids', [])])
     verification = payload['verification']
+    served = corrections.recorded_final_round_findings(verification)
     receipt = {k: v for k, v in verification.items() if k != 'audit_basis'}
     if receipt.get('study_accounting_issues') and (not receipt.get('study_accounting_scoped') or not result['claims']):
         # Older receipts did not record claim scope. A scoped hold cannot admit an empty result.
@@ -376,7 +377,9 @@ def verified_export(result, payload):
         ['Run-level audit finding (material; names no current claim, so no claim was withheld for it): ' + str(f.get('description', ''))
          for f in verification.get('run_findings', [])]
         + ([stopped_text(verification)] if verification.get('failure') else [])
-        + ([pending_correction_text(verification['pending_correction'])] if verification.get('pending_correction') else [])
+        + ([pending_correction_text(verification['pending_correction'], served)]
+           if verification.get('pending_correction') else [])
+        + [corrections.final_round_finding_text(row) for row in served]
         + ([] if verification.get('audit_complete') else
            ['The final independent audit did not cover its full declared scope; see method_metadata.independent_audit.']))
     result['result']['limitations'] = list(dict.fromkeys(result['result']['limitations']))

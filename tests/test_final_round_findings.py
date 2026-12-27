@@ -1,12 +1,19 @@
+import json
 from copy import deepcopy
+from pathlib import Path
 
+import jsonschema
 import pytest
 from test_corrections import audit_for, prepared
+from test_coverage_evidence_ui import run_dashboard
 
 from canary import (
     audit_validation,
+    bundle_connectors,
     correction_runtime,
     corrections,
+    coverage_export,
+    research_bundle,
 )
 from canary import coverage_runtime as engine
 
@@ -182,3 +189,38 @@ def test_a_claim_record_check_against_the_claim_keeps_it_withheld(verified, monk
     monkeypatch.setattr(corrections, 'claim_issues', lambda payload, audit, **kwargs: {'C1': ['Synthetic record check']})
     assert corrections.final_round_findings(basis, audit, final['claim_revisions'], flagged) == []
 
+
+def test_the_open_finding_reaches_the_answer_the_resolvent_export_and_the_dashboard(verified):
+    workspace, manifest, final, _ = verified
+    engine.record_verified_result(workspace, final, manifest)
+    manifest.update(status='partial', answered=True)
+    engine.write(workspace/'run.json', manifest)
+    coverage_export.export_bundle(workspace)
+    answer = (workspace/'answer.md').read_text()
+    assert 'C2, C3, C4, C5 remain withheld with their last findings' in answer
+    assert 'C1 is served with the final audit\'s open finding' in answer
+    assert ('Served with an open final-round audit finding: C1 (supported in audit round 0, unchanged since; '
+            'audit round 1 faulted only its links to other claims): ' + LINKS) in answer
+    research_bundle.seal(workspace)
+    exported = bundle_connectors.resolvent(workspace)
+    schema = json.loads((Path(__file__).parent/'fixtures/resolvent-submission.schema.json').read_text())
+    jsonschema.validate(exported, schema, format_checker=jsonschema.FormatChecker())
+    assert [c['statement'] for c in exported['claims']] == [c['text'] for c in final['claims']]
+    limitations = exported['result']['limitations']
+    assert any(line.startswith('Served with an open final-round audit finding: C1') and LINKS in line
+               for line in limitations)
+    assert any('C1 is served with the final audit\'s open finding' in line for line in limitations)
+    graph = engine.read(workspace/'answer.json')
+    assert graph['verification']['final_round_findings'] == final['verification']['final_round_findings']
+    run_dashboard(workspace, graph, r"""
+const panel=verificationHtml(graph);
+assert.match(panel,/C2, C3, C4, C5 remain withheld with their last findings\./);
+assert.match(panel,/C1 is served with the final audit's open finding/);
+assert.match(panel,/with the claims served with an open final-round finding/);
+const served=graph.claims.find(c=>c.id==='C1'), derived=graph.claims.find(c=>c.id==='D');
+assert.match(findingHtml(graph,served),/Open final-round audit finding · served at the round limit\. Audit round 0 supported this claim and it is unchanged since; audit round 1 faulted only its links to other claims: Synthetic objection/);
+assert.match(claimRecordHtml(graph,served,''),/data-qa="final-round-finding"/);
+assert.doesNotMatch(findingHtml(graph,derived),/final-round/);
+graph.verification.final_round_rule=undefined;
+assert.doesNotMatch(findingHtml(graph,served),/final-round/);
+""")
