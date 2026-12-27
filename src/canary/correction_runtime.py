@@ -603,10 +603,10 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
     reviewing_premises = True
     checks = {c['claim_id']: c for c in audit.get('claim_checks', [])}
     blocked = failure and stopped and stopped['changed_inputs'] and not stopped.get('inputs_restored')
+    flagged = set(corrections.targets(payload, audit))
+    carried = {r['claim_id'] for r in corrections.final_round_findings(payload, audit, history, flagged)} \
+        if pending and not failure else set()
     while not blocked:
-        flagged = set(corrections.targets(payload, audit))
-        carried = {r['claim_id'] for r in corrections.final_round_findings(payload, audit, history, flagged)} \
-            if pending and not failure else set()
         available, _, _, questions = corrections.claim_projection(payload, checks, flagged,
             audit=audit, premise_audits=premise_audits, close=False, carried=carried)
         if not questions:

@@ -6471,7 +6471,7 @@ ${measureSetupHtml(m)}</details>`;
   }
   function finalRoundFindingHtml(g,c) {
     const row=finalRoundFindings(g).find(r=>r.claim_id===c.id);
-    return row ? `<p role="alert" data-qa="final-round-finding">Open final-round audit finding · served at the round limit. Audit round ${esc(row.supported_audit_round)} supported this claim and it is unchanged since; audit round ${esc(row.final_audit_round)} faulted only its links to other claims: ${esc(row.reason)}</p>` : '';
+    return row ? `<p role="alert" data-qa="final-round-finding">Open final-round audit finding · served at the round limit. ${row.supported_audit_round==null ? 'An earlier audit round' : `Audit round ${esc(row.supported_audit_round)}`} supported this claim and it is unchanged since; ${row.final_audit_round==null ? 'the final audit' : `audit round ${esc(row.final_audit_round)}`} faulted only its links to other claims: ${esc(row.reason || 'no reason recorded')}</p>` : '';
   }
   function findingHtml(g,c) {
     const refs = new Set((c.evidence_ids || []).map(id=>qaLinks(g,id).reference?.id).filter(Boolean));

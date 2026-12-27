@@ -569,9 +569,11 @@ def pending_correction_text(pending, served=()):
 
 
 def final_round_finding_text(row):
-    return (f"Served with an open final-round audit finding: {row.get('claim_id')} (supported in audit round"
-            f" {row.get('supported_audit_round')}, unchanged since; audit round {row.get('final_audit_round')} faulted"
-            f" only its links to other claims): {row.get('reason', '')}")
+    supported, final = row.get('supported_audit_round'), row.get('final_audit_round')
+    return (f"Served with an open final-round audit finding: {row.get('claim_id')} (supported in "
+            f"{'an earlier audit round' if supported is None else f'audit round {supported}'}, unchanged since; "
+            f"{'the final audit' if final is None else f'audit round {final}'} faulted only its links to other claims)"
+            f": {row.get('reason') or 'no reason recorded'}")
 
 
 def changed_sources(payload, changed):

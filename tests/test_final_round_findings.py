@@ -232,6 +232,9 @@ assert.match(findingHtml(graph,served),/Open final-round audit finding · served
 assert.match(claimRecordHtml(graph,served,''),/data-qa="final-round-finding"/);
 assert.doesNotMatch(findingHtml(graph,derived),/final-round/);
 graph.verification.final_round_findings.unshift({reason:'No claim ID.'},'C2');
+const partial=structuredClone(graph);
+partial.verification.final_round_findings=[{claim_id:'C1'}];
+assert.match(findingHtml(partial,served),/An earlier audit round supported this claim and it is unchanged since; the final audit faulted only its links to other claims: no reason recorded/);
 assert.match(verificationHtml(graph),/\. C1 is served with the final audit's open finding/);
 graph.verification.final_round_rule=undefined;
 assert.doesNotMatch(findingHtml(graph,served),/final-round/);
@@ -247,8 +250,9 @@ def test_a_malformed_recorded_row_is_passed_over_and_a_partial_row_still_renders
     assert served == [{'claim_id': 'C1'}, row]
     text = corrections.pending_correction_text(verification['pending_correction'], served)
     assert 'C2, C3, C4, C5 remain withheld' in text and 'C1 is served' in text
-    assert corrections.final_round_finding_text({'claim_id': 'C1'}).startswith(
-        'Served with an open final-round audit finding: C1 (supported in audit round None')
+    assert corrections.final_round_finding_text({'claim_id': 'C1'}) == (
+        'Served with an open final-round audit finding: C1 (supported in an earlier audit round, unchanged since; '
+        'the final audit faulted only its links to other claims): no reason recorded')
 
 
 def test_bound_records_read_a_null_reference_list_as_empty(verified):
