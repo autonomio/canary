@@ -1,17 +1,19 @@
 """The figures a claim states that nothing it cites states: the audit's check of a supported claim's numbers (#498).
 
 Each number the claim's statement writes is looked for, by value, in the passages its evidence and study results
-cite, in the values its study results record with a passage of their own that states them, in the calculated values
-each of whose recorded inputs one of that input's own passages states, and in the figures of each analysis Canary
-reproduced in a statistical synthesis listing the claim.
+cite, in the values its study results record with a passage of their own that states them, and in the calculated values
+each of whose recorded inputs one of that input's own passages states. A derived comparison also draws on the study
+results of each synthesis listing it and the figures of each analysis Canary reproduced there; another claim draws only
+on the study results it links.
 
 Numbers are read as the measurement reads them, in passages as in the statement: a sign, a leading point, leading or
-trailing zeros, thousands separators, a power of ten and a number written as a word give the same value, and a passage's
-citation markers and the parts of a number written with a power of ten state nothing. A middle dot is a decimal point,
-and so is a slash or a hyphen in a passage that writes one where no range, fraction or date can. A citation marker, a
-number `measurement.name_number` says names something, a year within 1 of the year of a reference the claim cites
-written as a citation, the confidence level of an interval, as in 95% CI or CI (95%), though not a bound after its name, the zero a scale starts from, as
-in 0–100 mm, and a count of the publications the run inspected are not figures of the claim.
+trailing zeros, thousands separators, a power of ten and a number written as a word give the same value. A citation
+marker, the parts of a number written with a power of ten and the parts of a decimal state nothing, though a square
+bracket after the name of an interval or range holds its bounds. A middle dot is a decimal point, and so is a slash or a
+hyphen in a passage that writes one where no range, fraction or date can. A number `measurement.name_number` says names
+something, a year within 1 of the year of a reference the claim cites written as a citation, the confidence level of an
+interval, as in 95% CI or CI (95%), though not a bound after its name, the zero a scale starts from, as in 0–100 mm,
+and a count of the publications the run inspected are not figures of the claim.
 
 Text extracted from a PDF can join a number to the sign or spread beside it, as in 40.2361.98 for 40.23 ± 1.98, so a
 figure with a decimal point and three or more digits also counts as stated when a cited passage writes its digits at the
@@ -19,7 +21,8 @@ start of a number, or, for a figure written after a minus sign, after the 2 some
 straight after a digit marks a range, not a sign. A figure written straight after a statistic's bracket, whose comma
 may instead part two numbers, as in F(1,370), counts as stated when each part is. These readings apply only to a figure
 written without a power of ten.
-Numbers in words are read in passages only; a figure the statement writes in words is not checked."""
+Numbers in words, one to ninety-nine, are read in passages only; a figure the statement writes in words is not
+checked."""
 from __future__ import annotations
 
 import re
@@ -28,7 +31,7 @@ from typing import Any
 
 from .claim_envelopes import NUMBER_WORDS
 from .envelope_text import POWER, decimal, float_text, power_value
-from .measurement import cited_works, name_number, numbers, surnames
+from .measurement import NUMBER, cited_works, name_number, numbers, surnames
 from .synthesis import reproduce
 
 Record = dict[str, Any]
@@ -39,7 +42,7 @@ CONFIDENCE_LEVEL = re.compile(r'\s*%\s*-?\s*' + INTERVAL, re.IGNORECASE)
 LEVEL_AFTER = re.compile(r'(?<!%)(?<!%\s)\b' + INTERVAL + r'(?:\s+intervals?\b)?\s*[(\[:,]?\s*(?:of\s+)?$',
                          re.IGNORECASE)
 LEVEL_END = re.compile(r'\s*%(?!\s*(?:to\b|and\b|[-\u2010-\u2014,;]))', re.IGNORECASE)
-RUN_COUNT = re.compile(r'-publication\b|(?:\s+[\w-]+){0,3}\s+publications\b')
+RUN_COUNT = re.compile(r'-publication\b|(?:\s+[\w-]+){0,3}\s+(?:publications|reports|articles|papers|records)\b')
 INSPECTION = re.compile(r'\binspect(?:ion|ed)\b', re.IGNORECASE)
 GARBLE_DIGITS = 3
 REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
@@ -47,9 +50,18 @@ MARKS = '\u00b7/\u2010-'
 OTHER_DECIMAL = re.compile(rf'(?<![0-9.,{MARKS}])([0-9]+)([{MARKS}])([0-9]+)(?![0-9]|[{MARKS}][0-9])')
 SCALE_FLOOR = re.compile(r'\s*(?:[-\u2013\u2014]|to)\s*[0-9]')
 WORDS = re.compile(r'\b(' + '|'.join(NUMBER_WORDS) + r')\b', re.IGNORECASE)
-CITATION = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s)\s*\([^()]*$|(?:\bet al\.?|[\u2019\x27]s)\s+$')
+TEENS = {'thirteen': 13, 'fourteen': 14, 'fifteen': 15, 'sixteen': 16, 'seventeen': 17, 'eighteen': 18, 'nineteen': 19}
+TENS = {'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90}
+UNITS = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9}
+LARGER_WORDS = re.compile(r'\b(?:(' + '|'.join(TEENS) + r')|(' + '|'.join(TENS) + r')(?:[\s\u2010-](' + '|'.join(UNITS)
+                          + r'))?)\b', re.IGNORECASE)
+CITATION = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s|s[\u2019\x27])\s*\([^()]*$'
+                      r'|(?:\bet al\.?|[\u2019\x27]s|s[\u2019\x27])\s+$')
 AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
 CITATION_SPAN = 80
+INTERVAL_BRACKET = re.compile(r'\b(?:CI|CrI|PI|UI|IQR|interval|range|ranged|ranging)s?\b'
+                              r'[^\[\]().;]{0,20}(\[[^\[\]]*\])',
+                              re.IGNORECASE)
 
 
 def _rows(value: Any) -> list[Record]:
@@ -102,20 +114,38 @@ def _date(first: str, second: str) -> bool:
 
 
 def values(text: Any) -> set[Fraction]:
-    """Every number a text writes, by value and without sign, read as `measurement.numbers` reads a statement: digits,
-    a number written with a power of ten once, by its value, and the words one to twelve; citation markers are not
-    numbers. Two runs of digits joined by a mark the text writes as a decimal point (see `_decimal_marks`) are also
-    read as one decimal."""
+    """Every number a text writes, by value and without sign, read as a statement is read (see `_figures`): digits, a
+    number written with a power of ten once, by its value, and the words one to ninety-nine; citation markers are not
+    numbers. Two runs of digits joined by a mark the text writes as a decimal point (see `_decimal_marks`) are read
+    as one decimal only, never as two numbers."""
     if not isinstance(text, str):
         return set()
     powers = [(m.start(), m.end(), power_value(m.group())) for m in POWER.finditer(text)]
+    marks = _decimal_marks(text)
+    marked = [m for m in OTHER_DECIMAL.finditer(text) if m.group(2) in marks]
+    spans = [(a, b) for a, b, _ in powers] + [m.span() for m in marked]
     found = {abs(v) for _, _, v in powers if v is not None}
-    found.update(v for n in numbers(text) if not any(a <= n['start'] < b for a, b, _ in powers)
+    found.update(v for n in _figures(text) if not any(a <= n['start'] < b for a, b in spans)
                  and (v := _value(n['text'])) is not None)
     found.update(Fraction(NUMBER_WORDS[match.group().lower()]) for match in WORDS.finditer(text))
-    marks = _decimal_marks(text)
-    found.update(Fraction(f'{m.group(1)}.{m.group(3)}') for m in OTHER_DECIMAL.finditer(text) if m.group(2) in marks)
+    for match in LARGER_WORDS.finditer(text):
+        teen, tens, unit = (g.lower() if g else None for g in match.groups())
+        found.add(Fraction(TEENS[teen]) if teen else Fraction(TENS[tens] + (UNITS[unit] if unit else 0)))
+    found.update(Fraction(f'{m.group(1)}.{m.group(3)}') for m in marked)
     return found
+
+
+def _figures(text: str) -> list[Record]:
+    """The numbers `measurement.numbers` reads in a text, and the bounds in a square bracket shortly after the name of
+    an interval or range, as in 95% CI [10, 20], which it would read as a citation marker; each with its text and
+    where it is, in order."""
+    found = {n['start']: n for n in numbers(text)}
+    for match in INTERVAL_BRACKET.finditer(text):
+        offset = match.start(1)
+        for n in NUMBER.finditer(match.group(1)):
+            found.setdefault(offset + n.start(), {'text': n.group(), 'start': offset + n.start(),
+                                                  'end': offset + n.end()})
+    return [found[start] for start in sorted(found)]
 
 
 def _cited_passage_ids(claim: Record, evidence: dict[str, Record], results: list[Record]) -> set[str]:
@@ -250,14 +280,23 @@ def unreadable_passages(payload: Record, claim: Record, passages: dict[str, Reco
     return sorted(p for p in cited if not isinstance(texts.get(p, {}).get('text'), str))
 
 
+def _pooling(payload: Record, claim: Record) -> list[Record]:
+    """The syntheses whose study results the claim draws on: each synthesis listing it, when it is a derived
+    comparison, which compares or pools those results whether the synthesis combined them or kept them separate. A
+    claim of another kind draws only on the study results it links; another study's result in a synthesis that lists
+    it lends it nothing."""
+    if claim.get('kind') != 'derived_comparison':
+        return []
+    return [s for s in _rows(payload.get('syntheses')) if claim.get('id') in _strings(s.get('claim_ids'))]
+
+
 def _sources(payload: Record, claim: Record, evidence: dict[str, Record],
              passages: dict[str, Record]) -> tuple[list[Record], set[str], dict[str, Record]]:
-    """The claim's study results, those pooled by a synthesis listing it included, the passages they and its evidence
-    cite, and every passage text at hand: the passages given and the verbatims recorded with the records."""
+    """The claim's study results, those a synthesis pools for it included (see `_pooling`), the passages they and its
+    evidence cite, and every passage text at hand: the passages given and the verbatims recorded with the records."""
     result_ids = set(_strings(claim.get('study_result_ids')))
-    for synthesis in _rows(payload.get('syntheses')):
-        if claim.get('id') in _strings(synthesis.get('claim_ids')):
-            result_ids.update(_strings(synthesis.get('study_result_ids')))
+    for synthesis in _pooling(payload, claim):
+        result_ids.update(_strings(synthesis.get('study_result_ids')))
     results = [r for r in _rows(payload.get('study_results')) if r.get('id') in result_ids]
     texts = dict(passages)
     for row in [*evidence.values(), *results]:
@@ -281,7 +320,7 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
     judged."""
     evidence = {e.get('id'): e for e in _rows(payload.get('evidence'))}
     results, cited, texts = _sources(payload, claim, evidence, passages)
-    syntheses = [s for s in _rows(payload.get('syntheses')) if claim.get('id') in _strings(s.get('claim_ids'))]
+    syntheses = _pooling(payload, claim)
     all_results = _rows(payload.get('study_results'))
     if any(not isinstance(texts.get(p, {}).get('text'), str) for p in cited):
         return None
@@ -299,11 +338,12 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
     joined = POWER.sub(' ', ' '.join(texts[p]['text'] for p in cited))
     powers = [(m.start(), m.end(), power_value(m.group())) for m in POWER.finditer(statement)]
     missing: list[str] = []
-    for number in numbers(statement):
+    for number in _figures(statement):
         start, end, text = number['start'], number['end'], number['text']
         if name_number(statement, start, end, works) is not None or _names(statement, start, end, years, authors):
             continue
-        powered = next((v for a, b, v in powers if a <= start < b), None)
+        power = next(((a, b, v) for a, b, v in powers if a <= start < b), None)
+        powered = power[2] if power is not None else None
         value = abs(powered) if powered is not None else _value(text)
         before = statement[max(0, start - 2):start]
         bracketed = len(before) == 2 and before[1] in '([' and before[0].isalnum()
@@ -312,7 +352,8 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
         if value is None or value in stated or (plain and _garbled(text, joined, negative=negative)) \
                 or (plain and bracketed and ',' in text and all(_value(part) in stated for part in text.split(','))):
             continue
-        written = statement[start:end] + ('%' if statement[end:end + 1] == '%' else '')
+        stop = power[1] if power is not None else end
+        written = statement[start:stop] + ('%' if statement[stop:stop + 1] == '%' else '')
         if written not in missing:
             missing.append(written)
     return missing

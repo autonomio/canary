@@ -68,6 +68,12 @@ def test_a_figure_only_an_uncited_passage_states_is_named():
     ('A credible interval of 95% ran 1.2 to 1.5.', 'CrI 1.2 to 1.5.'),
     ('With p = 0.05.', 'P<0/05 and 0/83.'),
     ('CI 95%: 1.2 to 1.5.', 'CI 1.2 to 1.5.'),
+    ('The 95% CI was 10 to 20.', 'The 95% CI [10, 20] held.'),
+    ('The range was 3 to 9.', 'Values ranged [3–9].'),
+    ('72 units and 70 students.', 'Seventy-two units and seventy students.'),
+    ('Thirteen of 19 runs.', 'thirteen of nineteen runs.'),
+    ('Synthwell and colleagues\u2019 (2013) review found a lower rate.', 'The review found a lower rate.'),
+    ('The inspection of 52 publications found 31 supporting reports.', 'Reports were found.'),
     ('A 95% CI of 1.2 to 1.5 was given.', 'CI 1.2 to 1.5.'),
 ])
 def test_the_measurement_readings_count_a_figure_as_stated(statement, passage):
@@ -91,7 +97,7 @@ def test_the_measurement_readings_count_a_figure_as_stated(statement, passage):
     ('Three groups were compared.', 'Counts reached 1.23 × 10^3.', []),
     ('Mean count 1.23 g.', 'Counts reached 1.23 × 10^3.', ['1.23']),
     ('In 3 groups counts reached 10 units.', 'Counts reached 1.23 × 10^3.', ['3', '10']),
-    ('The count reached 1.23 × 10^6.', 'The count reached 1.23 × 10^3.', ['1.23']),
+    ('The count reached 1.23 × 10^6.', 'The count reached 1.23 × 10^3.', ['1.23 × 10^6']),
     ('In 95% of units the ratio was 1.2.', 'The ratio was 1.2.', ['95%']),
     ('Children received 0.9% saline.', 'Children aged 0-9 years received saline. Recruitment began 2020-01.',
      ['0.9%']),
@@ -100,6 +106,13 @@ def test_the_measurement_readings_count_a_figure_as_stated(statement, passage):
     ('The CI 10%–20% held.', 'The upper bound was 20%.', ['10%']),
     ('The CI 10%, 20% held.', 'The upper bound was 20%.', ['10%']),
     ('A 95% CI (10% to 20%) held.', 'The upper bound was 20%.', ['10%']),
+    ('The dose was 9 mg.', 'The dose was 0\u00b79 mg.', ['9']),
+    ('Group sizes were 24 and 19.', 'F 24/19 significance 0/001', ['24', '19']),
+    ('The 95% CI was [10, 20].', 'The 95% CI was 10 to 30.', ['20']),
+    ('Counts ranged from 1.23 \u00d7 10\u00b3 to 1.23 \u00d7 10\u2076.', 'Counts varied.',
+     ['1.23 \u00d7 10\u00b3', '1.23 \u00d7 10\u2076']),
+    ('Seventy-three units.', 'Seventy-two units.', []),
+    ('73 units.', 'Seventy-two units.', ['73']),
 ])
 def test_a_figure_stated_nowhere_cited_stays_named(statement, passage, named):
     assert missing(statement, passage) == named
@@ -141,9 +154,10 @@ def test_a_recorded_value_counts_only_when_a_passage_it_cites_states_it():
     assert missing('Versus 0.7% buffer B.', 'Versus 0.7% buffer B.', results=['S1'], study_results=[result]) == []
 
 
-def pooled(statement, synthesis):
+def pooled(statement, synthesis, kind='derived_comparison'):
     payload, passages = payload_for(statement, 'Runs reported breaking force.', study_results=RESULTS,
                                     syntheses=[synthesis])
+    payload['claims'][0]['kind'] = kind
     passages['R1-p1'] = {'id': 'R1-p1', 'reference_id': 'R1', 'text': 'Breaking force was recorded.'}
     return uncited_figures(payload, payload['claims'][0], passages)
 
@@ -163,8 +177,27 @@ def test_an_estimate_a_synthesis_imports_from_a_review_counts_only_when_a_cited_
     assert pooled('The review estimate was 0.81.', imported) == ['0.81']
     payload, passages = payload_for('The review estimate was 0.81.', 'The review reported RR 0.81.',
                                     study_results=RESULTS, syntheses=[imported])
+    payload['claims'][0]['kind'] = 'derived_comparison'
     passages['R1-p1'] = {'id': 'R1-p1', 'reference_id': 'R1', 'text': 'Breaking force was recorded.'}
     assert uncited_figures(payload, payload['claims'][0], passages) == []
+
+
+@pytest.mark.parametrize('decision', ['combined', 'kept_separate'])
+def test_another_studys_result_in_a_synthesis_lends_only_a_derived_comparison_its_figures(decision):
+    other = {'id': 'R2', 'reference_ids': ['W2'], 'passage_ids': ['P2']}
+    synthesis = {'id': 'SY1', 'claim_ids': ['C1'], 'study_result_ids': ['R2'], 'grouping': {'decision': decision}}
+    for kind, named in (('reported_finding', ['0.9%']), ('source_record', ['0.9%']), (None, ['0.9%']),
+                        ('derived_comparison', [])):
+        payload, passages = payload_for('Children received 0.9% saline.', 'Children received normal saline.',
+                                        study_results=[other], syntheses=[synthesis])
+        payload['claims'][0]['kind'] = kind
+        passages['P2'] = {'id': 'P2', 'reference_id': 'W2', 'text': 'Children received 0.9% saline.'}
+        assert uncited_figures(payload, payload['claims'][0], passages) == named
+
+
+def test_a_synthesis_lends_its_reproduced_analyses_only_to_a_derived_comparison():
+    assert pooled('Pooled mean difference 3.0 (1.61 to 4.39).', statistical(), kind='reported_finding') == [
+        '3.0', '1.61', '4.39']
 
 
 def test_a_cited_passage_without_text_leaves_the_claim_unjudged():
@@ -228,7 +261,8 @@ def test_the_audit_protocol_names_the_issue_type():
     prompt = protocol.audit_prompt('Question?', 'canary')
     assert 'issue type figure_not_in_cited_passage, naming the figure' in prompt
     assert 'calculates it from inputs their own passages state' in prompt
-    assert 'when a statistical synthesis listing the claim pools it from its study results' in prompt
+    assert 'for a derived comparison, when a study result of a synthesis listing it records it' in prompt
+    assert 'does not support a claim of another kind' in prompt
     assert 'an estimate a synthesis imports from a review needs a cited passage' in prompt
 
 
