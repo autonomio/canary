@@ -40,8 +40,8 @@ REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
 OTHER_DECIMAL = re.compile(r'(?<![0-9.,/\u00b7-])([0-9]+)[\u00b7/\u2010-]([0-9]+)(?![0-9])')
 SCALE_FLOOR = re.compile(r'\s*(?:[-\u2013\u2014]|to)\s*[0-9]')
 WORDS = re.compile(r'\b(' + '|'.join(NUMBER_WORDS) + r')\b', re.IGNORECASE)
-CITATION = re.compile(r"(?:\bet al\.?|\bcolleagues|[\u2019']s)\s*\([^()]*$|(?:\bet al\.?|[\u2019']s)\s+$")
-AUTHOR_BRACKET = re.compile(r"\b([A-Z][\w\u2019'-]*)\s*\([^()]*$")
+CITATION = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s)\s*\([^()]*$|(?:\bet al\.?|[\u2019\x27]s)\s+$')
+AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
 CITATION_SPAN = 80
 
 
