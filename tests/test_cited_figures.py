@@ -328,7 +328,10 @@ def test_an_input_written_with_its_unit_is_read_by_every_number_it_writes(first,
     ('The mean was 1.37 units.', 'Means were 0.1.37 and 2.', ['1.37']),
     ('The change was −0.75 units.', 'The change was 20.75 (20.91, 20.59) units.', []),
     ('The change was 0.75 units.', 'The change was 20.75 (20.91, 20.59) units.', ['0.75']),
-    ('The change was −0.75 units.', 'The change was 220.75 units.', ['0.75'])])
+    ('The change was −0.75 units.', 'The change was 220.75 units.', ['0.75']),
+    ('The change was (−0.75 units).', 'The change was 20.75 units.', []),
+    ('The interval was 0.44–0.75 units.', 'The interval was 0.44 to 20.75 units.', ['0.75']),
+    ('The interval was 0.44-0.75 units.', 'The interval was 0.44 to 20.75 units.', ['0.75'])])
 def test_a_joined_spread_counts_only_from_the_start_of_a_number(statement, passage, named):
     assert missing(statement, passage) == named
 
@@ -336,6 +339,8 @@ def test_a_joined_spread_counts_only_from_the_start_of_a_number(statement, passa
 @pytest.mark.parametrize('statement, passage, named', [
     ('The test gave F(1,370) = 4.2.', 'Across 370 runs and 1 factor the test gave 4.2.', []),
     ('The sample held 2,500 units.', 'In 2 groups of 500 units.', ['2,500']),
-    ('The sample held 2,500 units.', 'The sample held 2500 units.', [])])
+    ('The sample held 2,500 units.', 'The sample held 2500 units.', []),
+    ('The test gave χ2(2,370) = 4.2.', 'With 2 degrees of freedom across 370 runs the test gave 4.2.', []),
+    ('Eight runs (1,760 units) were pooled.', 'Eight runs of 1 kind and 760 units were pooled.', ['1,760'])])
 def test_a_comma_parts_two_stated_numbers_only_straight_after_a_bracket(statement, passage, named):
     assert missing(statement, passage) == named

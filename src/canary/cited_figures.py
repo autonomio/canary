@@ -13,8 +13,9 @@ publications the run inspected are not figures of the claim.
 
 Text extracted from a PDF can join a number to the sign or spread beside it, as in 40.2361.98 for 40.23 ± 1.98, so a
 figure with a decimal point and three or more digits also counts as stated when a cited passage writes its digits at the
-start of a number, or, for a negative figure, after the 2 some PDF fonts write for a minus sign. A figure written
-straight after a bracket whose comma may instead part two numbers, as in F(1,370), counts as stated when each part is.
+start of a number, or, for a figure written after a minus sign, after the 2 some PDF fonts write for one; a dash
+straight after a digit marks a range, not a sign. A figure written straight after a statistic's bracket, whose comma
+may instead part two numbers, as in F(1,370), counts as stated when each part is.
 Numbers in words are read in passages only; a figure the statement writes in words is not checked."""
 from __future__ import annotations
 
@@ -245,8 +246,9 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
             continue
         powered = next((v for a, b, v in powers if a <= start < b), None)
         value = abs(powered) if powered is not None else _value(text)
-        bracketed = statement[start - 1:start] in ('(', '[') if start else False
-        negative = statement[start - 1:start] in MINUS if start else False
+        before = statement[max(0, start - 2):start]
+        bracketed = len(before) == 2 and before[1] in '([' and before[0].isalnum()
+        negative = bool(before) and before[-1] in MINUS and not (len(before) == 2 and before[0].isdigit())
         if value is None or value in stated or _garbled(text, joined, negative=negative) \
                 or (bracketed and ',' in text and all(_value(part) in stated for part in text.split(','))):
             continue
