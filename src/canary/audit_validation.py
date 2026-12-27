@@ -171,6 +171,7 @@ def _independence_issues(required, linked, evidence, checks):
 
 def bind(payload, raw, *, passages=()):
     """No fabricated checks; missing, ambiguous or invalid judgments stay explicit."""
+    from .cited_figures import uncited_figures
     from .claim_uncertainty import unassessed
     from .coverage_protocol import (AUDIT_ISSUE_TYPES, CITATION_PRESENTATION_ISSUE_TYPES,
                                     PRESENTATION_ISSUE_TYPES, audit_schema)
@@ -247,6 +248,15 @@ def bind(payload, raw, *, passages=()):
                                  reviewer_reason=check['reason'],
                                  reason='Citation audit requires an inspected passage from a linked source edition. '
                                         f'Linked source IDs: {linked}. Inspected passage source IDs: {inspected}.')
+        if not problems and check['assessment'] == 'supported':
+            figures = uncited_figures(payload, claim, passages)
+            if figures:
+                check.update(assessment='correction_needed',
+                             issue_types=[*check['issue_types'], 'figure_not_in_cited_passage'],
+                             reviewer_reason=check['reason'], uncited_figures=figures,
+                             reason=f'Claim {identifier} states {", ".join(figures)}, which no passage it cites '
+                                    'states and no study result or synthesis it uses records. Cite the passage that '
+                                    'states each figure, or drop the figure from the claim.')
         blockers = [r['message'] for r in payload.get('claim_review_checks', [])
                     if r.get('blocking') and identifier in r.get('claim_ids', [])]
         if blockers and check.get('assessment') == 'supported':

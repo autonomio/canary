@@ -1,0 +1,190 @@
+"""Frozen synthetic fixtures for the audit's check of the figures a supported claim states; no model call."""
+import json
+
+import jsonschema
+import pytest
+from test_audit_validation import review
+from test_coverage_evidence_ui import run_dashboard
+from test_research_bundle import completed, seed
+from test_synthesis import RESULTS, statistical
+
+from canary import api_contract, coverage_export
+from canary import audit_validation as audit
+from canary import coverage_protocol as protocol
+from canary.cited_figures import uncited_figures
+
+
+def payload_for(statement, passage, **extra):
+    passages = {'P1': {'id': 'P1', 'reference_id': 'W1', 'text': passage}}
+    claim = {'id': 'C1', 'text': statement, 'evidence_ids': ['E1'], 'study_result_ids': extra.pop('results', [])}
+    payload = {'claims': [claim],
+               'evidence': [{'id': 'E1', 'passage_ids': ['P1'], 'reference_ids': ['W1']}],
+               'references': [{'id': 'W1', 'year': 2013, 'authors': ['Linjie Zhang']}],
+               'study_results': [], 'syntheses': []}
+    payload.update(extra)
+    return payload, passages
+
+
+def missing(statement, passage, **extra):
+    payload, passages = payload_for(statement, passage, **extra)
+    return uncited_figures(payload, payload['claims'][0], passages)
+
+
+def test_a_figure_only_an_uncited_passage_states_is_named():
+    assert missing('Hypertonic saline versus nebulised 0.9% saline lowered admission (RR 0.87).',
+                   'Hypertonic saline versus nebulised normal saline (RR 0.87).') == ['0.9%']
+
+
+@pytest.mark.parametrize('statement, passage', [
+    ('Saline at 0.9% was the comparator.', 'Saline at .9% was the comparator.'),
+    ('Saline at 0.90% was the comparator.', 'Saline at 0.9% was the comparator.'),
+    ('Nine trials were pooled.', 'Nine trials were pooled.'),
+    ('9 trials were pooled.', 'nine trials were pooled.'),
+    ('Counts reached 1200 colonies.', 'Counts reached 1.2 × 10^3 colonies.'),
+    ('Counts reached 1.2 × 10^3 colonies.', 'Counts reached 1,200 colonies.'),
+    ('In 1760 infants.', 'In 1,760 infants.'),
+    ('The difference was -0.76 points.', 'The difference was −0.76 points.'),
+    ('The difference was −0.60 points (95% CI −0.76 to −0.44).', '20.60 (20.76, 20.44)'),
+    ('The interaction was F(1,370) = 12.64.', 'condition 1 370 012.64 .000'),
+    ('Times were 40.23 and 40.31 min.', 'placebo and decaf (40.2361.98, 40.3161.22 min respectively)'),
+    ('Scores were 4.5 versus 4.2.', 'THA 4-5 (2.3) placebo 4·2 (2-0)'),
+    ('The test gave F = 24.19 with p = 0.001.', 'F 24/19 significance 0/001'),
+    ('Risk ratio 0.87 (95% CI 0.78–0.97).', 'risk ratio 0.87, CI 0.78 to 0.97'),
+    ('Pain improved on a 0–100 mm visual analogue scale.', 'Pain on a 100 mm VAS improved.'),
+    ('Zhang et al.’s 2014 Cochrane review found a lower risk.', 'The review found a lower risk.'),
+    ('Across the inspection of 52 relevant full publications, effects varied.', 'Effects varied.'),
+    ('In the 52-publication inspection, effects varied.', 'Effects varied.'),
+    ('Admission risk fell [3].', 'Admission risk fell.'),
+])
+def test_the_measurement_readings_count_a_figure_as_stated(statement, passage):
+    assert missing(statement, passage) == []
+
+
+@pytest.mark.parametrize('statement, passage, named', [
+    ('Enrolment ran 2008–2019.', 'Enrolment ran across a decade.', ['2008', '2019']),
+    ('A threshold of 0.2 defined frailty.', 'The index ranges from 0 to 1.', ['0.2']),
+    ('Doses of 0.9% and 3% were compared.', 'Doses of 3% and 0.97% were compared.', ['0.9%']),
+    ('Inspection of 52 trials found 12 effects.', 'Twelve effects were found.', ['52']),
+])
+def test_a_figure_stated_nowhere_cited_stays_named(statement, passage, named):
+    assert missing(statement, passage) == named
+
+
+def calculated(inputs):
+    return {'id': 'S1', 'reference_ids': ['W1'], 'outcome_result': {'estimate': {
+        'text': '-24.3', 'passage_ids': ['P1'], 'origin': 'calculated',
+        'calculation': {'inputs': inputs, 'formula': 'a - b', 'assumptions': []}}}}
+
+
+def test_a_calculated_value_whose_inputs_come_from_cited_passages_counts_as_stated():
+    result = calculated([{'name': 'a', 'value': '-21.3', 'unit': 'min', 'passage_ids': ['P1']},
+                         {'name': 'b', 'value': '3.0', 'unit': 'min', 'passage_ids': ['P1']}])
+    assert missing('The calculated difference was −24.3 minutes.', 'Changes were −21.3 and +3.0 minutes.',
+                   results=['S1'], study_results=[result]) == []
+
+
+@pytest.mark.parametrize('inputs', [[], [{'name': 'a', 'value': '-21.3', 'unit': 'min', 'passage_ids': []}]])
+def test_a_calculated_value_without_a_sourced_input_counts_as_unstated(inputs):
+    assert missing('The calculated difference was −24.3 minutes.', 'Changes were −21.3.',
+                   results=['S1'], study_results=[calculated(inputs)]) == ['24.3']
+
+
+def test_an_input_passage_is_cited_through_the_study_result_and_must_be_readable():
+    result = calculated([{'name': 'a', 'value': '-21.3', 'unit': 'min', 'passage_ids': ['P9']}])
+    payload, passages = payload_for('The calculated difference was −24.3 minutes.', 'Changes were −21.3.',
+                                    results=['S1'], study_results=[result])
+    assert uncited_figures(payload, payload['claims'][0], passages) is None
+    passages['P9'] = {'id': 'P9', 'reference_id': 'W1', 'text': 'Change was −21.3.'}
+    assert uncited_figures(payload, payload['claims'][0], passages) == []
+
+
+def test_a_recorded_value_counts_only_when_a_passage_it_cites_states_it():
+    result = {'id': 'S1', 'reference_ids': ['W1'], 'outcome_result': {'quantities': [{'kind': 'dose', 'value': {
+        'text': '0.9', 'passage_ids': ['P1'], 'origin': 'reported', 'calculation': None}, 'unit': '%'}]}}
+    assert missing('Versus nebulised 0.9% saline.', 'Versus normal saline.',
+                   results=['S1'], study_results=[result]) == ['0.9%']
+    assert missing('Versus nebulised 0.9% saline.', 'Versus 0.9% saline.', results=['S1'], study_results=[result]) == []
+
+
+def pooled(statement, synthesis):
+    payload, passages = payload_for(statement, 'Trials reported breaking force.', study_results=RESULTS,
+                                    syntheses=[synthesis])
+    passages['R1-p1'] = {'id': 'R1-p1', 'reference_id': 'R1', 'text': 'Breaking force was recorded.'}
+    return uncited_figures(payload, payload['claims'][0], passages)
+
+
+def test_a_synthesis_vouches_only_for_the_analyses_canary_reproduced():
+    statement = 'Pooled mean difference 3.0 (1.61 to 4.39; I\u00b2 50%).'
+    assert pooled(statement, statistical()) == []
+    assert pooled('Pooled mean difference 3.0 (1.04 to 4.96).', statistical()) == []
+    off = statistical(analyses=[dict(statistical()['statistics']['analyses'][0], estimate=3.4, lower=1.9, upper=4.8)])
+    assert pooled('Pooled mean difference 3.4 (1.9 to 4.8).', off) == ['3.4', '1.9', '4.8']
+    assert pooled(statement, dict(statistical(), claim_ids=['C2'])) == ['3.0', '1.61', '4.39', '50%']
+
+
+def test_an_estimate_a_synthesis_imports_from_a_review_counts_only_when_a_cited_passage_states_it():
+    imported = dict(statistical(), explanation={'direction': 'Lower.', 'size': 'Imported review estimate 0.81.',
+                                                'differences': '', 'design_and_bias': ''}, statistics=None)
+    assert pooled('The review estimate was 0.81.', imported) == ['0.81']
+    payload, passages = payload_for('The review estimate was 0.81.', 'The review reported RR 0.81.',
+                                    study_results=RESULTS, syntheses=[imported])
+    passages['R1-p1'] = {'id': 'R1-p1', 'reference_id': 'R1', 'text': 'Breaking force was recorded.'}
+    assert uncited_figures(payload, payload['claims'][0], passages) == []
+
+
+def test_a_cited_passage_without_text_leaves_the_claim_unjudged():
+    payload, _ = payload_for('Versus nebulised 0.9% saline.', 'Versus normal saline.')
+    assert uncited_figures(payload, payload['claims'][0], {}) is None
+
+
+def bound(tmp_path, statement, assessment='supported'):
+    payload = seed(tmp_path, text='Hypertonic saline versus nebulised normal saline lowered admissions in 8 trials.')
+    payload['claims'][0]['text'] = statement
+    raw = review()
+    raw['claim_checks'][0]['assessment'] = assessment
+    return payload, audit.bind(payload, raw)['claim_checks'][0]
+
+
+def test_binding_faults_a_supported_claim_and_names_the_figure_and_the_claim(tmp_path):
+    payload, check = bound(tmp_path, 'Hypertonic versus nebulised 0.9% saline lowered admissions in 8 trials.')
+    assert check['assessment'] == 'correction_needed'
+    assert check['issue_types'] == ['figure_not_in_cited_passage']
+    assert check['uncited_figures'] == ['0.9%']
+    assert check['reviewer_reason'] == 'Synthetic inspected scope.'
+    assert 'C1' in check['reason'] and '0.9%' in check['reason'] and 'drop the figure' in check['reason']
+    assert audit.current(payload, payload['claims'][0], check)
+    jsonschema.validate(check, {'$ref': '#/components/schemas/RecordedClaimCheck',
+                                'components': {'schemas': api_contract.schemas()}})
+
+
+def test_binding_keeps_a_supported_claim_whose_figures_its_passages_state(tmp_path):
+    _, check = bound(tmp_path, 'Hypertonic versus normal saline lowered admissions in eight trials.')
+    assert check['assessment'] == 'supported' and 'uncited_figures' not in check
+
+
+@pytest.mark.parametrize('assessment', ['correction_needed', 'unresolved'])
+def test_binding_leaves_other_verdicts_as_the_auditor_recorded_them(tmp_path, assessment):
+    _, check = bound(tmp_path, 'Hypertonic versus nebulised 0.9% saline lowered admissions.', assessment)
+    assert check['assessment'] == assessment and 'uncited_figures' not in check
+
+
+def test_the_audit_protocol_names_the_issue_type():
+    assert 'figure_not_in_cited_passage' in protocol.AUDIT_ISSUE_TYPES
+    assert 'figure_not_in_cited_passage' in protocol.audit_schema()['properties']['claim_checks']['items'][
+        'properties']['issue_types']['items']['enum']
+    assert 'issue type figure_not_in_cited_passage, naming the figure' in protocol.audit_prompt('Question?', 'canary')
+
+
+def test_the_dashboard_shows_the_figures_and_the_original_rationale(tmp_path):
+    _, payload = completed(tmp_path)
+    payload['claims'][0]['text'] = 'A synthetic attributed finding in 12 trials.'
+    (tmp_path/'payload.json').write_text(json.dumps(payload))
+    (tmp_path/'audit.json').write_text(json.dumps(audit.bind(payload, review())))
+    coverage_export.export_bundle(tmp_path)
+    graph = json.loads((tmp_path/'answer.json').read_text())
+    assert graph['source_checks'][0]['uncited_figures'] == ['12']
+    run_dashboard(tmp_path, graph, """
+assert.match(sourceCheckHtml(graph,graph.claims[0]),/figure not in cited passage/);
+assert.match(sourceCheckHtml(graph,graph.claims[0]),/Figures no cited passage states: 12/);
+assert.match(sourceCheckHtml(graph,graph.claims[0]),/Original auditor rationale/);
+""")

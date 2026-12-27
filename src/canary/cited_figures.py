@@ -1,0 +1,216 @@
+"""The figures a claim states that nothing it cites states: the audit's check of a supported claim's numbers (#498).
+
+Each number the claim's statement writes is looked for, by value, in the passages its evidence and study results
+cite, in the values its study results record with a passage of their own that states them, in the calculated values
+whose recorded calculation takes every input from a cited passage, and in the figures of each analysis Canary
+reproduced in a statistical synthesis listing the claim.
+
+Numbers are read as the measurement reads them: a sign, a leading point, leading or trailing zeros, thousands
+separators, a power of ten and a number written as a word give the same value. A citation marker, a number
+`measurement.name_number` says names something, a year within 1 of the year of a reference the claim cites, the
+confidence level of an interval, as in 95% CI, the zero a scale starts from, as in 0–100 mm, and a count of the
+publications the run inspected are not figures of the claim.
+
+Text extracted from a PDF can join a number to the sign or spread beside it, as in 40.2361.98 for 40.23 ± 1.98, so a
+figure with a decimal point and three or more digits also counts as stated when its digits appear anywhere in a cited
+passage. A figure whose thousands separator may instead part two numbers, as in F(1,370), counts as stated when each
+part is. Numbers in words are read in passages only; a figure the statement writes in words is not checked."""
+from __future__ import annotations
+
+import re
+from fractions import Fraction
+from typing import Any
+
+from .claim_envelopes import NUMBER_WORDS
+from .envelope_text import POWER, decimal, float_text, power_value
+from .measurement import NUMBER, cited_works, name_number, numbers
+from .synthesis import reproduce
+
+Record = dict[str, Any]
+SIGNS = '+-\u2212\u2013\u2010'
+CONFIDENCE_LEVEL = re.compile(r'\s*%\s*(?:CI|CrI|PI|UI|confidence|credible|prediction|uncertainty|interval)\b',
+                              re.IGNORECASE)
+RUN_COUNT = re.compile(r"-publication\b|(?:\s+[\w-]+){0,3}\s+publications\b")
+INSPECTION = re.compile(r'\binspect(?:ion|ed)\b', re.IGNORECASE)
+GARBLE_DIGITS = 3
+REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
+OTHER_DECIMAL = re.compile(r'(?<![0-9.,/\u00b7-])([0-9]+)[\u00b7/\u2010-]([0-9]+)(?![0-9])')
+SCALE_FLOOR = re.compile(r'\s*(?:[-\u2013\u2014]|to)\s*[0-9]')
+WORDS = re.compile(r'\b(' + '|'.join(NUMBER_WORDS) + r')\b', re.IGNORECASE)
+
+
+def _rows(value: Any) -> list[Record]:
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def _strings(value: Any) -> list[str]:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _value(written: str) -> Fraction | None:
+    unsigned = written.lstrip(SIGNS)
+    found = decimal(unsigned.lstrip('0') if re.match(r'0[0-9]', unsigned) else unsigned)
+    return Fraction(found) if found is not None else None
+
+
+def values(text: Any) -> set[Fraction]:
+    """Every number a text writes, by value and without sign: digits, powers of ten and the words one to twelve, and
+    two runs of digits joined by a middle dot, a slash or a hyphen also read as one decimal, as older journals and
+    Persian text write a decimal point and as PDF extraction renders a middle dot."""
+    if not isinstance(text, str):
+        return set()
+    found = {abs(v) for match in POWER.finditer(text) if (v := power_value(match.group())) is not None}
+    found.update(v for match in NUMBER.finditer(text) if (v := _value(match.group())) is not None)
+    found.update(Fraction(NUMBER_WORDS[match.group().lower()]) for match in WORDS.finditer(text))
+    found.update(Fraction(f'{match.group(1)}.{match.group(2)}') for match in OTHER_DECIMAL.finditer(text))
+    return found
+
+
+def _cited_passage_ids(claim: Record, evidence: dict[str, Record], results: list[Record]) -> set[str]:
+    cited = {p for i in _strings(claim.get('evidence_ids')) for p in _strings(evidence.get(i, {}).get('passage_ids'))}
+    for result in results:
+        stack: list[Any] = [result]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, dict):
+                cited.update(_strings(item.get('passage_ids')))
+                stack.extend(value for key, value in item.items() if key != 'verbatims')
+            elif isinstance(item, list):
+                stack.extend(item)
+    return cited
+
+
+def _number(value: Any) -> Fraction | None:
+    """A value that is wholly one number, as a JSON number or as text, or None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        text = str(value) if isinstance(value, int) else float_text(value)
+        return _value(text) if text is not None else None
+    if not isinstance(value, str):
+        return None
+    written = value.strip()
+    powered = power_value(written)
+    return abs(powered) if powered is not None else _value(written)
+
+
+def _result_values(value: Any, cited: set[str], texts: dict[str, Record], found: set[Fraction]) -> None:
+    """The values a study result records with support: a reported value one of its own passages states, and a
+    calculated value whose calculation takes every input from a cited passage. Text around them vouches for nothing."""
+    if isinstance(value, list):
+        for item in value:
+            _result_values(item, cited, texts, found)
+        return
+    if not isinstance(value, dict):
+        return
+    number = _number(value.get('text'))
+    if value.get('origin') == 'reported' and number is not None:
+        if any(number in values(texts.get(p, {}).get('text')) for p in _strings(value.get('passage_ids'))):
+            found.add(number)
+    elif value.get('origin') == 'calculated' and number is not None:
+        calculation = value.get('calculation') if isinstance(value.get('calculation'), dict) else {}
+        inputs = _rows(calculation.get('inputs'))
+        if inputs and all(_strings(i.get('passage_ids')) and set(_strings(i.get('passage_ids'))) <= cited
+                          for i in inputs):
+            found.add(number)
+    for key, item in value.items():
+        if key != 'verbatims':
+            _result_values(item, cited, texts, found)
+
+
+def _reproduced_values(synthesis: Record, results: list[Record], found: set[Fraction]) -> None:
+    """The figures of each analysis of a statistical synthesis that Canary reproduced by pooling its inputs again: its
+    estimate, interval bounds and heterogeneity statistics. An analysis Canary did not reproduce, and an estimate a
+    synthesis imports from a review, vouch for nothing; a cited passage has to state those."""
+    statistics = synthesis.get('statistics')
+    if not isinstance(statistics, dict):
+        return
+    analyses = _rows(statistics.get('analyses'))
+    for analysis, check in zip(analyses, reproduce(synthesis, results)):
+        if check.get('status') == 'reproduced':
+            found.update(n for name in REPRODUCED if (n := _number(analysis.get(name))) is not None)
+
+
+def _cited_years(payload: Record, claim: Record, evidence: dict[str, Record], results: list[Record]) -> set[int]:
+    """The publication years of the references the claim's evidence and study results cite."""
+    ids = {r for i in _strings(claim.get('evidence_ids')) for r in _strings(evidence.get(i, {}).get('reference_ids'))}
+    ids.update(r for row in results for r in _strings(row.get('reference_ids')))
+    years: set[int] = set()
+    for reference in _rows(payload.get('references')):
+        if reference.get('id') in ids:
+            paper = reference.get('paper') if isinstance(reference.get('paper'), dict) else reference
+            if isinstance(paper.get('year'), int) and not isinstance(paper.get('year'), bool):
+                years.add(paper['year'])
+    return years
+
+
+def _names(statement: str, start: int, end: int, years: set[int]) -> bool:
+    """Whether a number names something rather than stating a figure: a year within 1 of a cited reference's year, the
+    confidence level of an interval, the zero a scale starts from, as in 0–100 mm, or a count of the publications the
+    run inspected."""
+    written, after = statement[start:end], statement[end:]
+    if re.fullmatch(r'(19|20)[0-9]{2}', written) and any(abs(int(written) - year) <= 1 for year in years):
+        return True
+    if CONFIDENCE_LEVEL.match(after) or (written == '0' and SCALE_FLOOR.match(after)):
+        return True
+    clause = statement[max(0, start - 60):end + 60]
+    return bool(RUN_COUNT.match(after)) and bool(INSPECTION.search(clause))
+
+
+def _garbled(written: str, text: str) -> bool:
+    """Whether a figure with a decimal point and three or more digits appears, digit for digit, in the text."""
+    digits = written.replace(',', '')
+    return '.' in digits and sum(c.isdigit() for c in digits) >= GARBLE_DIGITS and digits in text
+
+
+def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record]) -> list[str] | None:
+    """The numbers the claim's statement writes, as written and once each, that no passage the claim cites states, no
+    value its study results record with support gives and no analysis Canary reproduced in a synthesis listing the
+    claim gives; None when a cited passage's text is not at hand, so the claim cannot be judged."""
+    evidence = {e.get('id'): e for e in _rows(payload.get('evidence'))}
+    result_ids = set(_strings(claim.get('study_result_ids')))
+    syntheses = [s for s in _rows(payload.get('syntheses')) if claim.get('id') in _strings(s.get('claim_ids'))]
+    result_ids.update(i for s in syntheses for i in _strings(s.get('study_result_ids')))
+    all_results = _rows(payload.get('study_results'))
+    results = [r for r in all_results if r.get('id') in result_ids]
+    cited = _cited_passage_ids(claim, evidence, results)
+    texts = dict(passages)
+    for row in [*evidence.values(), *results]:
+        stack: list[Any] = [row]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, dict):
+                for verbatim in _rows(item.get('verbatims')):
+                    if isinstance(verbatim.get('id'), str) and isinstance(verbatim.get('text'), str):
+                        texts.setdefault(verbatim['id'], verbatim)
+                stack.extend(item.values())
+            elif isinstance(item, list):
+                stack.extend(item)
+    if any(not isinstance(texts.get(p, {}).get('text'), str) for p in cited):
+        return None
+    stated = {v for p in cited for v in values(texts[p]['text'])}
+    for row in results:
+        _result_values(row, cited, texts, stated)
+    for row in syntheses:
+        _reproduced_values(row, all_results, stated)
+    statement = claim.get('text') if isinstance(claim.get('text'), str) else ''
+    papers = [r['paper'] if isinstance(r.get('paper'), dict) else {'authors': r.get('authors'), 'year': r.get('year')}
+              for r in _rows(payload.get('references'))]
+    works = cited_works({'answer': {'references': [{'paper': paper} for paper in papers]}})
+    years = _cited_years(payload, claim, evidence, results)
+    joined = ' '.join(texts[p]['text'] for p in cited)
+    powers = [(m.start(), m.end(), power_value(m.group())) for m in POWER.finditer(statement)]
+    missing: list[str] = []
+    for number in numbers(statement):
+        start, end, text = number['start'], number['end'], number['text']
+        if name_number(statement, start, end, works) is not None or _names(statement, start, end, years):
+            continue
+        powered = next((v for a, b, v in powers if a <= start < b), None)
+        value = abs(powered) if powered is not None else _value(text)
+        if value is None or value in stated or _garbled(text, joined) \
+                or (',' in text and all(_value(part) in stated for part in text.split(','))):
+            continue
+        written = statement[start:end] + ('%' if statement[end:end + 1] == '%' else '')
+        if written not in missing:
+            missing.append(written)
+    return missing

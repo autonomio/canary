@@ -120,7 +120,7 @@ def test_presentation_tag_does_not_override_verdict_or_source_validation(tmp_pat
 @pytest.mark.parametrize('issue', ['presentation_citation_metadata', 'presentation_citation_label'])
 @pytest.mark.parametrize('edition_match', ['different', 'evidence', 'study_result'])
 def test_citation_presentation_requires_a_passage_from_a_linked_edition(tmp_path, issue, edition_match):
-    payload, raw = seed(tmp_path), review()
+    payload, raw = seed(tmp_path, 'The first edition reports 2 units. The second edition reports 4 units.'), review()
     payload['mechanical_audit'] = {'pass': True}
     claim = payload['claims'][0]
     claim.update(kind='source_record', text='The second edition reports 4 units.')
