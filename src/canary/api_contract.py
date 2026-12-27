@@ -207,8 +207,9 @@ def schemas():
         'presentation issues: ' + ', '.join(protocol.PRESENTATION_ISSUE_TYPES) + '.')
     figure_fields = {
         'uncited_figures':dict(arr(dict(S, pattern='[0-9]')), minItems=1, description='figure_not_in_cited_passage '
-                               'only: the figures, as the statement writes them, that no passage the claim cites '
-                               'states.'),
+                               'only: the figures, as the statement writes them, that nothing the claim cites gives: no '
+                               'cited passage, no value its study results record with support and no synthesis '
+                               'analysis Canary reproduced.'),
         'figures_not_checked_passage_ids':dict(arr(dict(S, minLength=1)), minItems=1, description='The cited '
             'passages whose text was not at hand when the audit was bound, so the claim\'s figures were not checked.')}
     figure_rules = [{'if':{'required':['uncited_figures']},

@@ -10,7 +10,7 @@ trailing zeros, thousands separators, a power of ten and a number written as a w
 citation markers and the parts of a number written with a power of ten state nothing. A middle dot is a decimal point,
 and so is a slash or a hyphen in a passage that writes one where no range, fraction or date can. A citation marker, a
 number `measurement.name_number` says names something, a year within 1 of the year of a reference the claim cites
-written as a citation, the confidence level of an interval, as in 95% CI or CI (95%), the zero a scale starts from, as
+written as a citation, the confidence level of an interval, as in 95% CI or CI (95%), though not a bound after its name, the zero a scale starts from, as
 in 0–100 mm, and a count of the publications the run inspected are not figures of the claim.
 
 Text extracted from a PDF can join a number to the sign or spread beside it, as in 40.2361.98 for 40.23 ± 1.98, so a
@@ -36,7 +36,9 @@ SIGNS = '+-\u2212\u2013\u2010'
 MINUS = ('-', '\u2212', '\u2013', '\u2010')
 INTERVAL = r'(?:CI|CrI|PI|UI|confidence|credible|prediction|uncertainty|interval)s?\b'
 CONFIDENCE_LEVEL = re.compile(r'\s*%\s*-?\s*' + INTERVAL, re.IGNORECASE)
-LEVEL_AFTER = re.compile(r'\b' + INTERVAL + r'(?:\s+intervals?\b)?\s*[(\[:,]?\s*(?:of\s+)?$', re.IGNORECASE)
+LEVEL_AFTER = re.compile(r'(?<!%)(?<!%\s)\b' + INTERVAL + r'(?:\s+intervals?\b)?\s*[(\[:,]?\s*(?:of\s+)?$',
+                         re.IGNORECASE)
+LEVEL_END = re.compile(r'\s*%(?!\s*(?:to\b|and\b|[-\u2010-\u2014,;]))', re.IGNORECASE)
 RUN_COUNT = re.compile(r'-publication\b|(?:\s+[\w-]+){0,3}\s+publications\b')
 INSPECTION = re.compile(r'\binspect(?:ion|ed)\b', re.IGNORECASE)
 GARBLE_DIGITS = 3
@@ -71,13 +73,32 @@ def _decimal_marks(text: str) -> set[str]:
     """The marks a text writes as a decimal point between two runs of digits: a middle dot always, and a slash or a
     hyphen when the text joins two runs with it as no range, fraction or date does, the second with a leading zero, as
     in 0/001, or as long as the first and smaller, as in 2-1, as Persian text and older journals write a decimal
-    point."""
+    point. A pair a date could write, a year beside a month as in 2020-01, or a day beside a month as in 31-12, is no
+    evidence."""
     marks = {'\u00b7'}
     for match in OTHER_DECIMAL.finditer(text):
         first, mark, second = match.groups()
+        if _date(first, second):
+            continue
         if (len(second) > 1 and second[0] == '0') or (len(second) == len(first) and int(second) < int(first)):
             marks.add(mark)
     return marks
+
+
+def _date(first: str, second: str) -> bool:
+    """Whether two runs of digits could be parts of a date: a year from 1900 to 2099 beside a month, or two runs of two
+    digits that are a day and a month in either order."""
+    def month(part: str) -> bool:
+        return len(part) == 2 and 1 <= int(part) <= 12
+
+    def day(part: str) -> bool:
+        return len(part) == 2 and 1 <= int(part) <= 31
+
+    def year(part: str) -> bool:
+        return len(part) == 4 and part[:2] in ('19', '20')
+
+    return ((year(first) and month(second)) or (month(first) and year(second))
+            or (day(first) and month(second)) or (month(first) and day(second)))
 
 
 def values(text: Any) -> set[Fraction]:
@@ -205,7 +226,7 @@ def _names(statement: str, start: int, end: int, years: set[int], authors: set[s
     if (re.fullmatch(r'(19|20)[0-9]{2}', written) and any(abs(int(written) - year) <= 1 for year in years)
             and _citation(statement[max(0, start - CITATION_SPAN):start], authors)):
         return True
-    level = CONFIDENCE_LEVEL.match(after) or (after.lstrip().startswith('%') and LEVEL_AFTER.search(statement[:start]))
+    level = CONFIDENCE_LEVEL.match(after) or (LEVEL_END.match(after) and LEVEL_AFTER.search(statement[:start]))
     if level or (written == '0' and SCALE_FLOOR.match(after)):
         return True
     clause = statement[max(0, start - 60):end + 60]

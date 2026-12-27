@@ -67,6 +67,8 @@ def test_a_figure_only_an_uncited_passage_states_is_named():
     ('Confidence intervals (95%) were 1.2 to 1.5.', 'CI 1.2 to 1.5.'),
     ('A credible interval of 95% ran 1.2 to 1.5.', 'CrI 1.2 to 1.5.'),
     ('With p = 0.05.', 'P<0/05 and 0/83.'),
+    ('CI 95%: 1.2 to 1.5.', 'CI 1.2 to 1.5.'),
+    ('A 95% CI of 1.2 to 1.5 was given.', 'CI 1.2 to 1.5.'),
 ])
 def test_the_measurement_readings_count_a_figure_as_stated(statement, passage):
     assert missing(statement, passage) == []
@@ -91,6 +93,13 @@ def test_the_measurement_readings_count_a_figure_as_stated(statement, passage):
     ('In 3 groups counts reached 10 units.', 'Counts reached 1.23 × 10^3.', ['3', '10']),
     ('The count reached 1.23 × 10^6.', 'The count reached 1.23 × 10^3.', ['1.23']),
     ('In 95% of units the ratio was 1.2.', 'The ratio was 1.2.', ['95%']),
+    ('Children received 0.9% saline.', 'Children aged 0-9 years received saline. Recruitment began 2020-01.',
+     ['0.9%']),
+    ('Children received 0.9% saline.', 'Aged 0-9 years, seen 12/05, 05/2019 and 31-12.', ['0.9%']),
+    ('The 95% CI was reported as 95% CI 10% to 20%.', 'The upper bound was 20%.', ['10%']),
+    ('The CI 10%–20% held.', 'The upper bound was 20%.', ['10%']),
+    ('The CI 10%, 20% held.', 'The upper bound was 20%.', ['10%']),
+    ('A 95% CI (10% to 20%) held.', 'The upper bound was 20%.', ['10%']),
 ])
 def test_a_figure_stated_nowhere_cited_stays_named(statement, passage, named):
     assert missing(statement, passage) == named
@@ -216,7 +225,11 @@ def test_the_audit_protocol_names_the_issue_type():
     assert 'figure_not_in_cited_passage' in protocol.AUDIT_ISSUE_TYPES
     assert 'figure_not_in_cited_passage' in protocol.audit_schema()['properties']['claim_checks']['items'][
         'properties']['issue_types']['items']['enum']
-    assert 'issue type figure_not_in_cited_passage, naming the figure' in protocol.audit_prompt('Question?', 'canary')
+    prompt = protocol.audit_prompt('Question?', 'canary')
+    assert 'issue type figure_not_in_cited_passage, naming the figure' in prompt
+    assert 'calculates it from inputs their own passages state' in prompt
+    assert 'when a statistical synthesis listing the claim pools it from its study results' in prompt
+    assert 'an estimate a synthesis imports from a review needs a cited passage' in prompt
 
 
 def test_the_dashboard_shows_the_figures_and_the_original_rationale(tmp_path):
