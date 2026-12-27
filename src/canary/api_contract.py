@@ -419,6 +419,8 @@ def schemas():
         'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'reviewer_reason':S,
             'uncited_figures':dict(arr(S),description='figure_not_in_cited_passage only: the figures, as the '
                                    'statement writes them, that no passage the claim cites states.'),
+            'figures_not_checked_passage_ids':dict(arr(S),description='The cited passages whose text was not at hand '
+                                                   'when the audit was bound, so the claim\'s figures were not checked.'),
             'issue_types':audit_issue_types,
             'statement_sha256':S,'claim_snapshot_sha256':S,'validation_issues':arr(S),
             'independence_evidence_ids':arr(S), 'relationship_repairs':protocol.relationship_repairs_schema(),

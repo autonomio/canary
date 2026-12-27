@@ -171,7 +171,7 @@ def _independence_issues(required, linked, evidence, checks):
 
 def bind(payload, raw, *, passages=()):
     """No fabricated checks; missing, ambiguous or invalid judgments stay explicit."""
-    from .cited_figures import uncited_figures
+    from .cited_figures import uncited_figures, unreadable_passages
     from .claim_uncertainty import unassessed
     from .coverage_protocol import (AUDIT_ISSUE_TYPES, CITATION_PRESENTATION_ISSUE_TYPES,
                                     PRESENTATION_ISSUE_TYPES, audit_schema)
@@ -223,7 +223,8 @@ def bind(payload, raw, *, passages=()):
         ids, refs = check.get('passage_ids', []), check.get('reference_ids', [])
         if any(p not in passages for p in ids) or any(r not in references for r in refs):
             problems.append('Audit cites an unknown passage or reference')
-        if check.get('assessment') == 'supported':
+        judged_supported = check.get('assessment') == 'supported'
+        if judged_supported:
             issue_types = set(check['issue_types'])
             if issue_types.difference(PRESENTATION_ISSUE_TYPES):
                 check['assessment'] = 'correction_needed'
@@ -248,15 +249,18 @@ def bind(payload, raw, *, passages=()):
                                  reviewer_reason=check['reason'],
                                  reason='Citation audit requires an inspected passage from a linked source edition. '
                                         f'Linked source IDs: {linked}. Inspected passage source IDs: {inspected}.')
-        if not problems and check['assessment'] == 'supported':
-            figures = uncited_figures(payload, claim, passages)
-            if figures:
-                check.update(assessment='correction_needed',
-                             issue_types=[*check['issue_types'], 'figure_not_in_cited_passage'],
-                             reviewer_reason=check['reason'], uncited_figures=figures,
-                             reason=f'Claim {identifier} states {", ".join(figures)}, which no passage it cites '
-                                    'states and no study result or synthesis it uses records. Cite the passage that '
-                                    'states each figure, or drop the figure from the claim.')
+        figures = uncited_figures(payload, claim, passages) if not problems and judged_supported else None
+        if figures is None and not problems and judged_supported:
+            check['figures_not_checked_passage_ids'] = unreadable_passages(payload, claim, passages)
+        if figures:
+            stated = (f'Claim {identifier} states {", ".join(figures)}, which no passage it cites states and no '
+                      'value its study results record with a stating passage, or calculate from stated inputs, or '
+                      'that Canary reproduced in a synthesis listing it, gives. Cite the passage that states each '
+                      'figure, or drop the figure from the claim.')
+            check.update(assessment='correction_needed',
+                         issue_types=list(dict.fromkeys([*check['issue_types'], 'figure_not_in_cited_passage'])),
+                         reviewer_reason=check.get('reviewer_reason', check['reason']), uncited_figures=figures,
+                         reason=stated if check['assessment'] == 'supported' else check['reason'] + ' ' + stated)
         blockers = [r['message'] for r in payload.get('claim_review_checks', [])
                     if r.get('blocking') and identifier in r.get('claim_ids', [])]
         if blockers and check.get('assessment') == 'supported':

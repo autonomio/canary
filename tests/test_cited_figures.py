@@ -4,13 +4,15 @@ import json
 import jsonschema
 import pytest
 from test_audit_validation import review
+from test_corrections import audit_for, prepared, response
 from test_coverage_evidence_ui import run_dashboard
 from test_research_bundle import completed, seed
 from test_synthesis import RESULTS, statistical
 
-from canary import api_contract, coverage_export
+from canary import api_contract, corrections, coverage_export
 from canary import audit_validation as audit
 from canary import coverage_protocol as protocol
+from canary import coverage_runtime as engine
 from canary.cited_figures import uncited_figures
 
 
@@ -187,4 +189,93 @@ def test_the_dashboard_shows_the_figures_and_the_original_rationale(tmp_path):
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/figure not in cited passage/);
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/Figures no cited passage states: 12/);
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/Original auditor rationale/);
+""")
+
+
+def test_the_fault_lasts_until_a_correction_drops_the_figure_and_withholds_the_claim_at_the_limit(tmp_path):
+    prepared(tmp_path, rounds=3, text='Hypertonic saline was compared with normal saline in 8 trials.')
+    raw = engine.read(tmp_path/'investigation.json')
+    raw['claims'][0]['text'] = 'Hypertonic saline was compared with nebulised 0.9% saline in 8 trials.'
+    engine.write(tmp_path/'investigation.json', raw)
+    payload = engine.bind_payload(tmp_path)
+    verdicts = []
+    for text in ('Hypertonic saline was compared with 0.9% saline in 8 trials.',
+                 'Hypertonic saline was compared with normal saline in 8 trials.',
+                 'Hypertonic saline was compared with 0.9% saline in eight trials.'):
+        bound = audit.bind(payload, audit_for(payload))
+        check = bound['claim_checks'][0]
+        verdicts.append((check['assessment'], check.get('uncited_figures')))
+        if check['assessment'] == 'correction_needed':
+            assert corrections.targets(payload, bound) == ['C1']
+        revision = response(payload)
+        revision['investigation']['claims'][0]['text'] = text
+        proposed, _ = corrections.apply(payload, bound, revision)
+        payload = engine.bind_payload(tmp_path, investigation=proposed)
+    final_bound = audit.bind(payload, audit_for(payload))
+    assert verdicts == [('correction_needed', ['0.9%']), ('correction_needed', ['0.9%']), ('supported', None)]
+    assert final_bound['claim_checks'][0]['uncited_figures'] == ['0.9%']
+    withheld, = corrections.finalize(payload, final_bound, [])['withheld_claims']
+    assert withheld['final_check']['issue_types'] == ['figure_not_in_cited_passage']
+    assert '0.9%' in withheld['reason'] and not corrections.links_only(withheld['final_check'])
+
+
+@pytest.mark.parametrize('field, value', [('uncited_figures', '0.9%'), ('uncited_figures', [0.9]),
+                                          ('uncited_figures', None), ('issue_types', 'figure_not_in_cited_passage')])
+def test_the_recorded_check_contract_refuses_an_altered_figure_list(tmp_path, field, value):
+    _, check = bound(tmp_path, 'Hypertonic versus nebulised 0.9% saline lowered admissions in 8 trials.')
+    shape = {'$ref': '#/components/schemas/RecordedClaimCheck', 'components': {'schemas': api_contract.schemas()}}
+    jsonschema.validate(check, shape)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(dict(check, **{field: value}), shape)
+
+
+def test_an_unknown_issue_type_from_the_auditor_stays_a_validation_failure(tmp_path):
+    payload = seed(tmp_path)
+    raw = review()
+    raw['claim_checks'][0]['issue_types'] = ['figure_not_in_cited_passages']
+    check = audit.bind(payload, raw)['claim_checks'][0]
+    assert (check['assessment'], check['issue_types']) == ('not_checked', [])
+    raw['claim_checks'][0].update(issue_types=['figure_not_in_cited_passage'])
+    assert audit.bind(payload, raw)['claim_checks'][0]['assessment'] == 'correction_needed'
+
+
+@pytest.mark.parametrize('issue', ['presentation_citation_metadata', 'missing_scope'])
+def test_a_supported_verdict_another_rule_faults_still_names_its_figures(tmp_path, issue):
+    payload = seed(tmp_path, 'Hypertonic saline versus normal saline lowered admissions in 8 trials.')
+    payload['claims'][0]['text'] = 'Hypertonic versus nebulised 0.9% saline lowered admissions in 8 trials.'
+    payload['claims'][0]['evidence_ids'] = []
+    raw = review()
+    raw['claim_checks'][0]['issue_types'] = [issue]
+    if issue == 'missing_scope':
+        payload['claims'][0]['evidence_ids'] = ['E1']
+    check = audit.bind(payload, raw, passages=payload['evidence'][0]['verbatims'])['claim_checks'][0]
+    assert check['assessment'] == 'correction_needed'
+    assert check['issue_types'][0] == issue and check['issue_types'][-1] == 'figure_not_in_cited_passage'
+    assert check['reviewer_reason'] == 'Synthetic inspected scope.'
+    assert check['reason'].endswith('drop the figure from the claim.') and '0.9%' in check['reason']
+    if issue == 'presentation_citation_metadata':
+        assert 'source_version_mismatch' in check['issue_types'] and 'Linked source IDs' in check['reason']
+
+
+def test_a_calculated_value_counts_only_when_each_input_is_stated_by_its_own_passage():
+    result = calculated([{'name': 'a', 'value': '-21.3', 'unit': 'min', 'passage_ids': ['P1']},
+                         {'name': 'b', 'value': '3.0', 'unit': 'min', 'passage_ids': ['P1']}])
+    assert missing('The calculated difference was −24.3 minutes.', 'Changes were −21.3 minutes.',
+                   results=['S1'], study_results=[result]) == ['24.3']
+
+
+def test_binding_records_the_passages_that_left_a_claims_figures_unchecked(tmp_path):
+    payload = seed(tmp_path, 'Hypertonic saline versus normal saline lowered admissions in 8 trials.')
+    payload['claims'][0]['text'] = 'Hypertonic versus nebulised 0.9% saline lowered admissions in 8 trials.'
+    payload['evidence'][0]['passage_ids'].append('W1-p0009')
+    raw = review()
+    check = audit.bind(payload, raw)['claim_checks'][0]
+    assert check['assessment'] == 'supported' and check['figures_not_checked_passage_ids'] == ['W1-p0009']
+    jsonschema.validate(check, {'$ref': '#/components/schemas/RecordedClaimCheck',
+                                'components': {'schemas': api_contract.schemas()}})
+    (tmp_path / 'other').mkdir()
+    assert 'figures_not_checked_passage_ids' not in bound(tmp_path / 'other', 'Normal saline in 8 trials.')[1]
+    graph = {'claims': [payload['claims'][0]], 'source_checks': [dict(check, paragraph_ids=[])], 'passages': []}
+    run_dashboard(tmp_path, graph, """
+assert.match(sourceCheckHtml(graph,graph.claims[0]),/Figures not checked: no text at hand for cited passages W1-p0009/);
 """)

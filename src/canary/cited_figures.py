@@ -2,7 +2,7 @@
 
 Each number the claim's statement writes is looked for, by value, in the passages its evidence and study results
 cite, in the values its study results record with a passage of their own that states them, in the calculated values
-whose recorded calculation takes every input from a cited passage, and in the figures of each analysis Canary
+each of whose recorded inputs one of that input's own passages states, and in the figures of each analysis Canary
 reproduced in a statistical synthesis listing the claim.
 
 Numbers are read as the measurement reads them: a sign, a leading point, leading or trailing zeros, thousands
@@ -40,14 +40,17 @@ WORDS = re.compile(r'\b(' + '|'.join(NUMBER_WORDS) + r')\b', re.IGNORECASE)
 
 
 def _rows(value: Any) -> list[Record]:
+    """The dictionaries of a list, or none when the value is not a list."""
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
 
 
 def _strings(value: Any) -> list[str]:
+    """The strings of a list, or none when the value is not a list."""
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
 
 def _value(written: str) -> Fraction | None:
+    """A number as written, without its sign or leading zeros, by value; None when it is not a plain decimal."""
     unsigned = written.lstrip(SIGNS)
     found = decimal(unsigned.lstrip('0') if re.match(r'0[0-9]', unsigned) else unsigned)
     return Fraction(found) if found is not None else None
@@ -67,6 +70,7 @@ def values(text: Any) -> set[Fraction]:
 
 
 def _cited_passage_ids(claim: Record, evidence: dict[str, Record], results: list[Record]) -> set[str]:
+    """The passages the claim's evidence cites and every passage its study results cite, calculation inputs included."""
     cited = {p for i in _strings(claim.get('evidence_ids')) for p in _strings(evidence.get(i, {}).get('passage_ids'))}
     for result in results:
         stack: list[Any] = [result]
@@ -94,9 +98,15 @@ def _number(value: Any) -> Fraction | None:
     return abs(powered) if powered is not None else _value(written)
 
 
+def _stated(value: Any, passage_ids: Any, texts: dict[str, Record]) -> bool:
+    """Whether one of the passages states the value, read as `values` reads them."""
+    number = value if isinstance(value, Fraction) else _number(value)
+    return number is not None and any(number in values(texts.get(p, {}).get('text')) for p in _strings(passage_ids))
+
+
 def _result_values(value: Any, cited: set[str], texts: dict[str, Record], found: set[Fraction]) -> None:
     """The values a study result records with support: a reported value one of its own passages states, and a
-    calculated value whose calculation takes every input from a cited passage. Text around them vouches for nothing."""
+    calculated value each of whose inputs one of its own passages states. Text around them vouches for nothing."""
     if isinstance(value, list):
         for item in value:
             _result_values(item, cited, texts, found)
@@ -105,13 +115,12 @@ def _result_values(value: Any, cited: set[str], texts: dict[str, Record], found:
         return
     number = _number(value.get('text'))
     if value.get('origin') == 'reported' and number is not None:
-        if any(number in values(texts.get(p, {}).get('text')) for p in _strings(value.get('passage_ids'))):
+        if _stated(number, value.get('passage_ids'), texts):
             found.add(number)
     elif value.get('origin') == 'calculated' and number is not None:
         calculation = value.get('calculation') if isinstance(value.get('calculation'), dict) else {}
         inputs = _rows(calculation.get('inputs'))
-        if inputs and all(_strings(i.get('passage_ids')) and set(_strings(i.get('passage_ids'))) <= cited
-                          for i in inputs):
+        if inputs and all(_stated(i.get('value'), i.get('passage_ids'), texts) for i in inputs):
             found.add(number)
     for key, item in value.items():
         if key != 'verbatims':
@@ -163,17 +172,22 @@ def _garbled(written: str, text: str) -> bool:
     return '.' in digits and sum(c.isdigit() for c in digits) >= GARBLE_DIGITS and digits in text
 
 
-def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record]) -> list[str] | None:
-    """The numbers the claim's statement writes, as written and once each, that no passage the claim cites states, no
-    value its study results record with support gives and no analysis Canary reproduced in a synthesis listing the
-    claim gives; None when a cited passage's text is not at hand, so the claim cannot be judged."""
+def unreadable_passages(payload: Record, claim: Record, passages: dict[str, Record]) -> list[str]:
+    """The passages the claim cites whose text is not at hand, so its figures cannot be judged."""
     evidence = {e.get('id'): e for e in _rows(payload.get('evidence'))}
+    _, cited, texts = _sources(payload, claim, evidence, passages)
+    return sorted(p for p in cited if not isinstance(texts.get(p, {}).get('text'), str))
+
+
+def _sources(payload: Record, claim: Record, evidence: dict[str, Record],
+             passages: dict[str, Record]) -> tuple[list[Record], set[str], dict[str, Record]]:
+    """The claim's study results, those pooled by a synthesis listing it included, the passages they and its evidence
+    cite, and every passage text at hand: the passages given and the verbatims recorded with the records."""
     result_ids = set(_strings(claim.get('study_result_ids')))
-    syntheses = [s for s in _rows(payload.get('syntheses')) if claim.get('id') in _strings(s.get('claim_ids'))]
-    result_ids.update(i for s in syntheses for i in _strings(s.get('study_result_ids')))
-    all_results = _rows(payload.get('study_results'))
-    results = [r for r in all_results if r.get('id') in result_ids]
-    cited = _cited_passage_ids(claim, evidence, results)
+    for synthesis in _rows(payload.get('syntheses')):
+        if claim.get('id') in _strings(synthesis.get('claim_ids')):
+            result_ids.update(_strings(synthesis.get('study_result_ids')))
+    results = [r for r in _rows(payload.get('study_results')) if r.get('id') in result_ids]
     texts = dict(passages)
     for row in [*evidence.values(), *results]:
         stack: list[Any] = [row]
@@ -186,6 +200,18 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
                 stack.extend(item.values())
             elif isinstance(item, list):
                 stack.extend(item)
+    return results, _cited_passage_ids(claim, evidence, results), texts
+
+
+def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record]) -> list[str] | None:
+    """The numbers the claim's statement writes, as written and once each, that no passage the claim cites states, no
+    value its study results record with support gives and no analysis Canary reproduced in a synthesis listing the
+    claim gives; None when a cited passage's text is not at hand (see `unreadable_passages`), so the claim cannot be
+    judged."""
+    evidence = {e.get('id'): e for e in _rows(payload.get('evidence'))}
+    results, cited, texts = _sources(payload, claim, evidence, passages)
+    syntheses = [s for s in _rows(payload.get('syntheses')) if claim.get('id') in _strings(s.get('claim_ids'))]
+    all_results = _rows(payload.get('study_results'))
     if any(not isinstance(texts.get(p, {}).get('text'), str) for p in cited):
         return None
     stated = {v for p in cited for v in values(texts[p]['text'])}
