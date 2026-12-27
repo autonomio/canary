@@ -1,5 +1,6 @@
 """Frozen synthetic fixtures for the audit's check of the figures a supported claim states; no model call."""
 import json
+from fractions import Fraction
 
 import jsonschema
 import pytest
@@ -13,7 +14,7 @@ from canary import api_contract, corrections, coverage_export
 from canary import audit_validation as audit
 from canary import coverage_protocol as protocol
 from canary import coverage_runtime as engine
-from canary.cited_figures import uncited_figures
+from canary.cited_figures import uncited_figures, values
 
 
 def payload_for(statement, passage, **extra):
@@ -451,3 +452,70 @@ def test_a_joined_spread_counts_only_from_the_start_of_a_number(statement, passa
     ('Eight runs (1,760 units) were pooled.', 'Eight runs of 1 kind and 760 units were pooled.', ['1,760'])])
 def test_a_comma_parts_two_stated_numbers_only_straight_after_a_bracket(statement, passage, named):
     assert missing(statement, passage) == named
+
+
+@pytest.mark.parametrize('passage, expected', [
+    ('Blood pressure was 90/60 mmHg.', {90, 60}),
+    ('BP 140/100, pulse 72.', {140, 100, 72}),
+    ('P<0/05 and 0/83.', {'0.05', '0.83'}),
+    ('A dose of 5·10⁹ units.', {5000000000}),
+    ('Recruitment 2020-01-12.', {2020, 1, 12}),
+    ('Blood pressure 90/60 mmHg, p < 0/001.', {90, 60, '0.001'}),
+    ('Of 1/5 participants, BP was 90/60.', {1, 5, 90, 60}),
+    ('The dose was 0·9 mg.', {'0.9'}),
+    ('Seventy-two participants.', {72}),
+    ('Twenty three and twenty-four.', {23, 24}),
+    ('The 95% CI was 10 to 20 [27].', {95, 10, 20}),
+    ('The range [27] was reported earlier.', set()),
+    ('The range was 10 to 20 [27, 28].', {10, 20}),
+    ('95% CI [10,20] [27].', {95, 10, 20}),
+    ('IQR [10,200].', {10, 200}),
+    ('95% CI [1.2,1.5].', {95, '1.2', '1.5'}),
+    ('95% CI [1,000, 2,000].', {95, 1000, 2000}),
+    ('Reported [10,20] and [5-7].', set()),
+])
+def test_each_passage_number_contributes_only_its_whole_value(passage, expected):
+    assert values(passage) == {Fraction(value) for value in expected}
+
+
+@pytest.mark.parametrize('statement, passage, expected', [
+    ('Systolic pressure was 90 mmHg.', 'Blood pressure was 90/60 mmHg.', []),
+    ('The 95% CI was 10 to 20 [27].', 'The interval was 10 to 20.', []),
+    ('There were 27 patients.', 'The 95% CI was 10 to 20 [27].', ['27']),
+    ('2 participants withdrew.', 'Seventy-two participants withdrew.', ['2']),
+    ('The 95% CI was 10 to 20.', '95% CI [10,20].', []),
+    ('The 95% CI was [10,20].', '95% CI [10,30].', ['20']),
+    ('The dose was 0·9 mg.', 'The dose was 0.9 mg.', []),
+    ('The dose was 0·9 mg.', 'The dose was 9 mg.', ['0·9']),
+])
+def test_the_same_number_reading_applies_on_both_sides(statement, passage, expected):
+    assert missing(statement, passage) == expected
+
+
+def test_compound_words_supply_only_the_complete_number_across_all_tens():
+    for tens, word in enumerate('twenty thirty forty fifty sixty seventy eighty ninety'.split(), 2):
+        for unit, suffix in enumerate('one two three four five six seven eight nine'.split(), 1):
+            for separator in (' ', '-', '‐'):
+                assert values(word + separator + suffix) == {10 * tens + unit}
+
+
+@pytest.mark.parametrize('label', ['CI', '95% CI', 'confidence interval', 'CI (95%)', 'IQR', 'range'])
+@pytest.mark.parametrize('separator', [',', ', ', '–', '-'])
+def test_a_bound_pair_and_a_following_reference_have_distinct_roles(label, separator):
+    phrase = f'{label} [10{separator}20] [27]'
+    assert missing(phrase, 'Bounds 10 and 20.') == []
+    assert missing('Measured 10, 20 and 27.', phrase) == ['27']
+
+
+def test_calculations_require_whole_inputs_not_parts_of_number_words():
+    result = calculated([{'name': 'a', 'value': '2', 'passage_ids': ['P1']},
+                         {'name': 'b', 'value': '26.3', 'passage_ids': ['P1']}])
+    for count, expected in [('Seventy-two', ['24.3']), ('Two', [])]:
+        assert missing('Difference −24.3.', f'{count} and 26.3.', results=['S1'], study_results=[result]) == expected
+
+
+@pytest.mark.parametrize('sign', ['', '+', '-', '−', '–'])
+def test_a_sign_does_not_split_a_decimal_or_a_power(sign):
+    assert values(f'Change {sign}0·9 mg.') == {Fraction('0.9')}
+    assert values(f'Change {sign}5·10^3 units.') == {5000}
+    assert missing('Change 9 mg.', f'Change {sign}0·9 mg.') == ['9']

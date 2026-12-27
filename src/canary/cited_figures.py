@@ -6,14 +6,13 @@ each of whose recorded inputs one of that input's own passages states. A derived
 results of each synthesis listing it and the figures of each analysis Canary reproduced there; another claim draws only
 on the study results it links.
 
-Numbers are read as the measurement reads them, in passages as in the statement: a sign, a leading point, leading or
-trailing zeros, thousands separators, a power of ten and a number written as a word give the same value. A citation
-marker, the parts of a number written with a power of ten and the parts of a decimal state nothing, though a square
-bracket after the name of an interval or range holds its bounds. A middle dot is a decimal point, and so is a slash or a
-hyphen in a passage that writes one where no range, fraction or date can. A number `measurement.name_number` says names
-something, a year within 1 of the year of a reference the claim cites written as a citation, the confidence level of an
-interval, as in 95% CI or CI (95%), though not a bound after its name, the zero a scale starts from, as in 0–100 mm,
-and a count of the publications the run inspected are not figures of the claim.
+The statement and its passages use the same numeric spans. The check compares magnitudes and keeps the
+original wording for corrections. A decimal or power of ten contributes one value. A bracket immediately
+after an interval or range label can hold two bounds. Citation markers are ignored. Decimal marks are
+interpreted locally so a statistic cannot change how another measurement is read.
+
+The check skips names recognised by measurement.name_number, citation years within one year of a cited
+reference, confidence levels, scale minima of zero and counts of the run's inspected publications or reports.
 
 Text extracted from a PDF can join a number to the sign or spread beside it, as in 40.2361.98 for 40.23 ± 1.98, so a
 figure with a decimal point and three or more digits also counts as stated when a cited passage writes its digits at the
@@ -26,12 +25,13 @@ checked."""
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from fractions import Fraction
 from typing import Any
 
 from .claim_envelopes import NUMBER_WORDS
 from .envelope_text import POWER, decimal, float_text, power_value
-from .measurement import NUMBER, cited_works, name_number, numbers, surnames
+from .measurement import CITATION, cited_works, name_number, numbers, surnames
 from .synthesis import reproduce
 
 Record = dict[str, Any]
@@ -47,21 +47,25 @@ INSPECTION = re.compile(r'\binspect(?:ion|ed)\b', re.IGNORECASE)
 GARBLE_DIGITS = 3
 REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
 MARKS = '\u00b7/\u2010-'
-OTHER_DECIMAL = re.compile(rf'(?<![0-9.,{MARKS}])([0-9]+)([{MARKS}])([0-9]+)(?![0-9]|[{MARKS}][0-9])')
+OTHER_DECIMAL = re.compile(rf'(?<![0-9.,])(?<![0-9][{MARKS}])([0-9]+)([{MARKS}])([0-9]+)(?![0-9]|[{MARKS}][0-9])')
 SCALE_FLOOR = re.compile(r'\s*(?:[-\u2013\u2014]|to)\s*[0-9]')
-WORDS = re.compile(r'\b(' + '|'.join(NUMBER_WORDS) + r')\b', re.IGNORECASE)
 TEENS = {'thirteen': 13, 'fourteen': 14, 'fifteen': 15, 'sixteen': 16, 'seventeen': 17, 'eighteen': 18, 'nineteen': 19}
 TENS = {'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90}
-UNITS = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9}
-LARGER_WORDS = re.compile(r'\b(?:(' + '|'.join(TEENS) + r')|(' + '|'.join(TENS) + r')(?:[\s\u2010-](' + '|'.join(UNITS)
-                          + r'))?)\b', re.IGNORECASE)
-CITATION = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s|s[\u2019\x27])\s*\([^()]*$'
+UNITS = {word: n for word, n in NUMBER_WORDS.items() if n < 10 and word != 'single'}
+SMALL = {**NUMBER_WORDS, **TEENS}
+WORDS = re.compile(r'\b(?:(' + '|'.join(SMALL) + r')|(' + '|'.join(TENS) + r')(?:[\s\u2010-]+(' + '|'.join(UNITS)
+                   + r'))?)\b')
+CITATION_YEAR = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s|s[\u2019\x27])\s*\([^()]*$'
                       r'|(?:\bet al\.?|[\u2019\x27]s|s[\u2019\x27])\s+$')
 AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
 CITATION_SPAN = 80
-INTERVAL_BRACKET = re.compile(r'\b(?:CI|CrI|PI|UI|IQR|interval|range|ranged|ranging)s?\b'
-                              r'[^\[\]().;]{0,20}(\[[^\[\]]*\])',
-                              re.IGNORECASE)
+BOUND = r'[+−-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:[.·]\d+)?|[.·]\d+)\s*%?'
+INTERVAL_BRACKET = re.compile(
+    r'\b(?:CI|CrI|PI|UI|IQR|interval|range|ranged|ranging)s?\b\s*(?:\(\d+\s*%\)\s*)?'
+    r'(?:(?:was|were|of|is|from)\s+)?[:=]?\s*'
+    rf'\[\s*{BOUND}\s*([,–−-])\s*{BOUND}\s*\]', re.IGNORECASE)
+STATISTIC = re.compile(r'\b(?:F|t|z|p|r|significance)\s*[=<>≤≥]?\s*(?:0/\d+\s+and\s+)?$', re.IGNORECASE)
+SPREAD = re.compile(r'\s*\(\d+[.·]\d+\)')
 
 
 def _rows(value: Any) -> list[Record]:
@@ -81,71 +85,58 @@ def _value(written: str) -> Fraction | None:
     return Fraction(found) if found is not None else None
 
 
-def _decimal_marks(text: str) -> set[str]:
-    """The marks a text writes as a decimal point between two runs of digits: a middle dot always, and a slash or a
-    hyphen when the text joins two runs with it as no range, fraction or date does, the second with a leading zero, as
-    in 0/001, or as long as the first and smaller, as in 2-1, as Persian text and older journals write a decimal
-    point. A pair a date could write, a year beside a month as in 2020-01, or a day beside a month as in 31-12, is no
-    evidence."""
-    marks = {'\u00b7'}
-    for match in OTHER_DECIMAL.finditer(text):
-        first, mark, second = match.groups()
-        if _date(first, second):
-            continue
-        if (len(second) > 1 and second[0] == '0') or (len(second) == len(first) and int(second) < int(first)):
-            marks.add(mark)
-    return marks
+def _decimal_mark(match: re.Match[str]) -> bool:
+    """A middle dot can also multiply a power of ten. Slashes and hyphens need local evidence of PDF notation."""
+    first, mark, second = match.groups()
+    if mark == '·':
+        return not POWER.match(match.string, match.start())
+    if mark == '/':
+        return (first == '0' and second.startswith('0') and len(second) > 1
+                or STATISTIC.search(match.string, 0, match.start()) is not None)
+    return (len(first) == len(second) == 1
+            and (second < first or SPREAD.match(match.string, match.end()) is not None))
 
 
-def _date(first: str, second: str) -> bool:
-    """Whether two runs of digits could be parts of a date: a year from 1900 to 2099 beside a month, or two runs of two
-    digits that are a day and a month in either order."""
-    def month(part: str) -> bool:
-        return len(part) == 2 and 1 <= int(part) <= 12
+def _numeric_text(text: str) -> str:
+    """Resolve notation before tokenising. Each substitution keeps the original statement offsets."""
+    chars = list(text)
+    for match in INTERVAL_BRACKET.finditer(text):
+        chars[match.start(1)] = ' '
+    for match in CITATION.finditer(''.join(chars)):
+        chars[match.start():match.end()] = ' ' * len(match.group())
+    for match in OTHER_DECIMAL.finditer(''.join(chars)):
+        if _decimal_mark(match):
+            chars[match.start(2)] = '.'
+    return ''.join(chars)
 
-    def day(part: str) -> bool:
-        return len(part) == 2 and 1 <= int(part) <= 31
 
-    def year(part: str) -> bool:
-        return len(part) == 4 and part[:2] in ('19', '20')
-
-    return ((year(first) and month(second)) or (month(first) and year(second))
-            or (day(first) and month(second)) or (month(first) and day(second)))
+def _figures(normalized: str) -> Iterator[tuple[int, int, Fraction, bool]]:
+    """Read each numeric span once. A power owns its mantissa and exponent."""
+    powers = {m.start(2): m for m in POWER.finditer(normalized)}
+    for item in numbers(normalized):
+        start, end = item['start'], item['end']
+        power = powers.get(start)
+        if power:
+            value = power_value(power.group())
+            if value is not None:
+                yield start, power.end(), abs(value), False
+        elif (value := _value(item['text'])) is not None:
+            yield start, end, value, True
 
 
 def values(text: Any) -> set[Fraction]:
-    """Every number a text writes, by value and without sign, read as a statement is read (see `_figures`): digits, a
-    number written with a power of ten once, by its value, and the words one to ninety-nine; citation markers are not
-    numbers. Two runs of digits joined by a mark the text writes as a decimal point (see `_decimal_marks`) are read
-    as one decimal only, never as two numbers."""
+    """Each numeric or spelled-out figure in a passage contributes its whole value only."""
     if not isinstance(text, str):
         return set()
-    powers = [(m.start(), m.end(), power_value(m.group())) for m in POWER.finditer(text)]
-    marks = _decimal_marks(text)
-    marked = [m for m in OTHER_DECIMAL.finditer(text) if m.group(2) in marks]
-    spans = [(a, b) for a, b, _ in powers] + [m.span() for m in marked]
-    found = {abs(v) for _, _, v in powers if v is not None}
-    found.update(v for n in _figures(text) if not any(a <= n['start'] < b for a, b in spans)
-                 and (v := _value(n['text'])) is not None)
-    found.update(Fraction(NUMBER_WORDS[match.group().lower()]) for match in WORDS.finditer(text))
-    for match in LARGER_WORDS.finditer(text):
-        teen, tens, unit = (g.lower() if g else None for g in match.groups())
-        found.add(Fraction(TEENS[teen]) if teen else Fraction(TENS[tens] + (UNITS[unit] if unit else 0)))
-    found.update(Fraction(f'{m.group(1)}.{m.group(3)}') for m in marked)
+    return _values(_numeric_text(text))
+
+
+def _values(normalized: str) -> set[Fraction]:
+    found = {value for _, _, value, _ in _figures(normalized)}
+    for match in WORDS.finditer(normalized.lower()):
+        small, tens, unit = match.groups()
+        found.add(Fraction(SMALL[small] if small else TENS[tens] + UNITS.get(unit, 0)))
     return found
-
-
-def _figures(text: str) -> list[Record]:
-    """The numbers `measurement.numbers` reads in a text, and the bounds in a square bracket shortly after the name of
-    an interval or range, as in 95% CI [10, 20], which it would read as a citation marker; each with its text and
-    where it is, in order."""
-    found = {n['start']: n for n in numbers(text)}
-    for match in INTERVAL_BRACKET.finditer(text):
-        offset = match.start(1)
-        for n in NUMBER.finditer(match.group(1)):
-            found.setdefault(offset + n.start(), {'text': n.group(), 'start': offset + n.start(),
-                                                  'end': offset + n.end()})
-    return [found[start] for start in sorted(found)]
 
 
 def _cited_passage_ids(claim: Record, evidence: dict[str, Record], results: list[Record]) -> set[str]:
@@ -242,7 +233,7 @@ def _citation(before: str, authors: set[str]) -> bool:
     """Whether text ending just before a year cites it: after et al., a possessive, or inside a bracket that et al., a
     possessive or the surname of a first author of one of the run's references opens, as in Hanlon (2022: 899 adults)
     or (2018; online 2017)."""
-    if CITATION.search(before):
+    if CITATION_YEAR.search(before):
         return True
     opened = AUTHOR_BRACKET.search(before)
     return opened is not None and bool(surnames(opened.group(1)) & authors)
@@ -324,7 +315,8 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
     all_results = _rows(payload.get('study_results'))
     if any(not isinstance(texts.get(p, {}).get('text'), str) for p in cited):
         return None
-    stated = {v for p in cited for v in values(texts[p]['text'])}
+    passages_read = [_numeric_text(texts[p]['text']) for p in cited]
+    stated = {v for passage in passages_read for v in _values(passage)}
     for row in results:
         _result_values(row, texts, stated)
     for row in syntheses:
@@ -335,25 +327,19 @@ def uncited_figures(payload: Record, claim: Record, passages: dict[str, Record])
     works = cited_works({'answer': {'references': [{'paper': paper} for paper in papers]}})
     years = _cited_years(payload, claim, evidence, results)
     authors = {name for name, _ in works}
-    joined = POWER.sub(' ', ' '.join(texts[p]['text'] for p in cited))
-    powers = [(m.start(), m.end(), power_value(m.group())) for m in POWER.finditer(statement)]
+    joined = ' '.join(POWER.sub(' ', passage) for passage in passages_read)
     missing: list[str] = []
-    for number in _figures(statement):
-        start, end, text = number['start'], number['end'], number['text']
+    for start, end, value, plain in _figures(_numeric_text(statement)):
+        text = statement[start:end]
         if name_number(statement, start, end, works) is not None or _names(statement, start, end, years, authors):
             continue
-        power = next(((a, b, v) for a, b, v in powers if a <= start < b), None)
-        powered = power[2] if power is not None else None
-        value = abs(powered) if powered is not None else _value(text)
         before = statement[max(0, start - 2):start]
         bracketed = len(before) == 2 and before[1] in '([' and before[0].isalnum()
         negative = bool(before) and before[-1] in MINUS and not (len(before) == 2 and before[0].isdigit())
-        plain = powered is None
-        if value is None or value in stated or (plain and _garbled(text, joined, negative=negative)) \
+        if value in stated or (plain and _garbled(text, joined, negative=negative)) \
                 or (plain and bracketed and ',' in text and all(_value(part) in stated for part in text.split(','))):
             continue
-        stop = power[1] if power is not None else end
-        written = statement[start:stop] + ('%' if statement[stop:stop + 1] == '%' else '')
+        written = text + ('%' if statement[end:end + 1] == '%' else '')
         if written not in missing:
             missing.append(written)
     return missing
