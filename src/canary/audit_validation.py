@@ -134,6 +134,13 @@ def matches_investigation(payload, investigation):
     return True
 
 
+def independence_issues(payload, claim, audit, required):
+    """The bound audit's independence requirement for a claim, judged by its evidence family checks."""
+    evidence = {e['id']: e for e in payload.get('evidence') or []}
+    checks = {c['evidence_id']: c for c in audit.get('evidence_checks') or [] if isinstance(c, dict)}
+    return _independence_issues(required, set(claim.get('evidence_ids') or []), evidence, checks)
+
+
 def _independence_issues(required, linked, evidence, checks):
     issues, families = [], {}
     for identifier in required:

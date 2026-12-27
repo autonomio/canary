@@ -140,7 +140,8 @@ def test_a_run_finalized_under_the_earlier_rule_replays_with_every_pending_claim
 
 @pytest.mark.parametrize('alteration', ['drop_rule', 'unknown_rule', 'add_withheld', 'change_round', 'drop_pending',
                                         'drop_findings', 'record_failure', 'edit_reason', 'pending_ids',
-                                        'pending_round', 'pending_shape'])
+                                        'pending_round', 'pending_shape', 'pending_limit',
+                                        'pending_no_limit'])
 def test_the_verifier_rejects_every_altered_final_round_record(verified, alteration):
     _, _, final, _ = verified
     final = deepcopy(final)
@@ -166,6 +167,10 @@ def test_the_verifier_rejects_every_altered_final_round_record(verified, alterat
         verification['pending_correction']['audit_round'] = 0
     elif alteration == 'pending_shape':
         verification['pending_correction'] = ['C1']
+    elif alteration == 'pending_limit':
+        verification['pending_correction']['round_limit'] = 99
+    elif alteration == 'pending_no_limit':
+        verification['pending_correction'].pop('round_limit')
     else:
         rows[0]['reason'] = 'A different objection.'
     with pytest.raises(ValueError):
@@ -262,3 +267,82 @@ def test_bound_records_read_a_null_reference_list_as_empty(verified):
         row['reference_ids'] = None
     records = corrections.bound_records(basis, 'C1')
     assert records['references'] == [] and records['evidence']
+
+
+def rebound(final, every=None, earlier=None, final_check=None):
+    """The final audit basis and claim revisions after an edit, each audit's hashes bound to its edited payload."""
+    basis, history = deepcopy(corrections.audit_basis(final)), deepcopy(final['claim_revisions'])
+    payloads = [entry['payload'] for entry in history if entry.get('kind') in ('research', 'correction')]
+    for payload in (basis, *payloads) if every else ():
+        every(payload)
+    if earlier:
+        earlier(payloads[0])
+    rounds = list(corrections.audited_rounds(history))
+    for index, (_, checked, audited) in enumerate(rounds):
+        subject = basis if index == len(rounds) - 1 else checked
+        audited['snapshot_sha256'] = audit_validation.snapshot(subject, audit=audited)
+        for check in audited['claim_checks']:
+            claim = next(c for c in subject['claims'] if c['id'] == check['claim_id'])
+            check['claim_snapshot_sha256'] = audit_validation.claim_hash(subject, claim, audit=audited)
+    audit = rounds[-1][2]
+    if final_check:
+        final_check(next(c for c in audit['claim_checks'] if c['claim_id'] == 'C1'))
+    return basis, audit, history
+
+
+def served(basis, audit, history):
+    rows = corrections.final_round_findings(basis, audit, history, set(corrections.targets(basis, audit)))
+    return [r['claim_id'] for r in rows]
+
+
+def pooled(payload):
+    payload['study_results'] = [{'id': 'R1', 'study_id': payload['studies'][0]['id'], 'reference_ids': ['W1'],
+                                 'estimate': 0.5}]
+    payload['syntheses'] = [{'id': 'Y1', 'claim_ids': ['C1'], 'study_result_ids': ['R1'],
+                             'grouping': {'decision': 'combined'}}]
+
+
+def linked(payload):
+    payload['evidence'].append(dict(deepcopy(payload['evidence'][0]), id='E9'))
+    payload['claim_links'][0]['evidence_ids'] = ['E9']
+
+
+def premise(payload):
+    payload['claim_links'].append(dict(payload['claim_links'][0], id='L2', from_claim_id='C2', to_claim_id='C1',
+                                       reason='C1 records C2 as a premise.'))
+
+
+@pytest.mark.parametrize('every, earlier', [
+    (pooled, lambda p: p['study_results'][0].update(estimate=0.7)),
+    (pooled, lambda p: p['syntheses'][0].update(grouping={'decision': 'separate'})),
+    (pooled, lambda p: p['studies'][0].update(id_note='An earlier study record.')),
+    (linked, lambda p: p['evidence'][-1].update(interpretation='An earlier reading of the dependency evidence.')),
+    (premise, lambda p: next(c for c in p['claims'] if c['id'] == 'C2').update(text='An earlier premise C2.'))],
+    ids=['pooled_result', 'synthesis', 'study', 'link_evidence', 'premise_claim'])
+def test_a_change_to_any_record_the_claim_relies_on_since_its_support_withholds_it(verified, every, earlier):
+    _, _, final, _ = verified
+    assert served(*rebound(final, every=every)) == ['C1']
+    assert served(*rebound(final, every=every, earlier=earlier)) == []
+
+
+@pytest.mark.parametrize('final_check', [
+    lambda c: c.update(independence_evidence_ids=['E1']),
+    lambda c: c.update(issue_types=['claim_relationship', 'presentation_citation_metadata']),
+    lambda c: c.update(issue_types=['claim_relationship', 'presentation_citation_label'])],
+    ids=['independence', 'citation_metadata', 'citation_label'])
+def test_a_check_a_supported_claim_would_still_have_to_pass_keeps_it_withheld(verified, final_check):
+    _, _, final, _ = verified
+    assert served(*rebound(final, final_check=final_check)) == []
+
+
+def test_a_claim_the_premise_projection_withholds_is_not_recorded_as_served(verified):
+    _, _, final, _ = verified
+    basis, audit, history = rebound(final, every=premise)
+    assert served(basis, audit, history) == ['C1']
+    projected = corrections.finalize(basis, audit, history, pending=final['verification']['pending_correction'])
+    assert 'C1' not in {c['id'] for c in projected['claims']}
+    assert projected['verification']['final_round_findings'] == []
+    corrections.verify_final(dict(projected, claim_revisions=history))
+    assert 'is served' not in corrections.pending_correction_text(
+        projected['verification']['pending_correction'],
+        corrections.recorded_final_round_findings(projected['verification']))
