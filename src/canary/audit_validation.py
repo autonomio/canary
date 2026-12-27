@@ -169,8 +169,21 @@ def _independence_issues(required, linked, evidence, checks):
     return issues
 
 
+def _objection(check, issue, reason):
+    """Keep the auditor's explanation once and accumulate independent reasons for correction."""
+    check.setdefault('reviewer_reason', check['reason'])
+    if issue not in check['issue_types']:
+        check['issue_types'].append(issue)
+    if check['assessment'] == 'supported':
+        check['reason'] = reason
+    else:
+        check['reason'] += ' ' + reason
+    check['assessment'] = 'correction_needed'
+
+
 def bind(payload, raw, *, passages=()):
     """No fabricated checks; missing, ambiguous or invalid judgments stay explicit."""
+    from .cited_figures import FigureAudit
     from .claim_uncertainty import unassessed
     from .coverage_protocol import (AUDIT_ISSUE_TYPES, CITATION_PRESENTATION_ISSUE_TYPES,
                                     PRESENTATION_ISSUE_TYPES, audit_schema)
@@ -201,7 +214,8 @@ def bind(payload, raw, *, passages=()):
     known = set(claim_counts)
     errors = ['Audit check uses unknown claim ID: ' + str(c.get('claim_id')) for c in checks if c.get('claim_id') not in known]
     reviewed = set(r for r in rows(audit.get('source_reviewed_ids')) if isinstance(r, str)) & references.keys()
-    bound, seen = [], set()
+    figure_audit = FigureAudit(payload, passages)
+    bound, seen, judged = [], set(), set()
     for claim in claims:
         identifier = claim['id']
         if identifier in seen:
@@ -222,7 +236,8 @@ def bind(payload, raw, *, passages=()):
         ids, refs = check.get('passage_ids', []), check.get('reference_ids', [])
         if any(p not in passages for p in ids) or any(r not in references for r in refs):
             problems.append('Audit cites an unknown passage or reference')
-        if check.get('assessment') == 'supported':
+        judged_supported = check.get('assessment') == 'supported'
+        if judged_supported:
             issue_types = set(check['issue_types'])
             if issue_types.difference(PRESENTATION_ISSUE_TYPES):
                 check['assessment'] = 'correction_needed'
@@ -242,17 +257,24 @@ def bind(payload, raw, *, passages=()):
                 if linked_sources.isdisjoint(inspected_sources):
                     linked = ', '.join(sorted(linked_sources)) or 'none'
                     inspected = ', '.join(sorted(inspected_sources))
-                    check.update(assessment='correction_needed',
-                                 issue_types=[*check['issue_types'], 'source_version_mismatch'],
-                                 reviewer_reason=check['reason'],
-                                 reason='Citation audit requires an inspected passage from a linked source edition. '
-                                        f'Linked source IDs: {linked}. Inspected passage source IDs: {inspected}.')
-        blockers = [r['message'] for r in payload.get('claim_review_checks', [])
-                    if r.get('blocking') and identifier in r.get('claim_ids', [])]
-        if blockers and check.get('assessment') == 'supported':
-            check['assessment'] = 'correction_needed'
-            check['issue_types'] = list(dict.fromkeys([*check['issue_types'], 'other']))
-            check['reason'] += ' Structural check: ' + '; '.join(blockers)
+                    _objection(check, 'source_version_mismatch',
+                               'Citation audit requires an inspected passage from a linked source edition. '
+                               f'Linked source IDs: {linked}. Inspected passage source IDs: {inspected}.')
+        if judged_supported and not problems:
+            judged.add(identifier)
+            finding = figure_audit.check(claim)
+            if finding.unreadable:
+                check['figures_not_checked_passage_ids'] = finding.unreadable
+            if finding.missing:
+                check['uncited_figures'] = finding.missing
+                _objection(check, 'figure_not_in_cited_passage',
+                           f'Claim {identifier} states {", ".join(finding.missing)} without support from its cited '
+                           'passages, sourced calculations or reproduced analyses. Cite the passage that states '
+                           'each figure or drop the figure from the claim.')
+            blockers = [r['message'] for r in payload.get('claim_review_checks', [])
+                        if r.get('blocking') and identifier in r.get('claim_ids', [])]
+            if blockers:
+                _objection(check, 'other', 'Structural check: ' + '; '.join(blockers))
         if problems:
             check['assessment'] = 'not_checked'
             check['reviewer_reason'] = check.get('reason')
@@ -293,11 +315,11 @@ def bind(payload, raw, *, passages=()):
     linked_evidence = {c['id']: set(c.get('evidence_ids', [])) for c in claims}
     for check in bound:
         required = check.get('independence_evidence_ids')
-        if check['assessment'] == 'supported' and required:
+        if check['claim_id'] in judged and required:
             issues = _independence_issues(required, linked_evidence[check['claim_id']], evidence_by_id, family_checks)
             if issues:
-                check.update(assessment='correction_needed', issue_types=[*check['issue_types'], 'unsupported_independence'],
-                             reviewer_reason=check['reason'], reason='Independent study support is required. ' + ' '.join(issues))
+                _objection(check, 'unsupported_independence',
+                           'Independent study support is required. ' + ' '.join(issues))
     findings, study_accounting_findings = [], []
     for index, finding in enumerate(rows(audit.get('findings')), 1):
         if not isinstance(finding, dict):

@@ -22,8 +22,9 @@ MULTIPLY = re.compile(r'(?<=[0-9])·(?=\s*10\s*[\^⁺⁻⁰¹²³⁴⁵⁶⁷⁸
 NUMBER = re.compile(rf'(?<![0-9.·])(?P<base>{DECIMAL})(?P<scale>{POWER_OF_TEN})?')
 SEPARATORS = str.maketrans('·', '.', ', \u00a0\u2009\u202f')
 JOINED = re.compile(r'(?<![\d.])(\d+\.\d{2})6(\d+\.\d{2})(?!\d)')
+TABLE_COLUMN = re.compile(r'(?<=\d) (?=0\d{2}\.\d+\s+\.\d+)')
 STATISTIC = re.compile(r'\b(?:F|t|z|p|r|significance)\s*[=<>≤≥]?\s*(?:0/\d+\s+and\s+)?$', re.IGNORECASE)
-PDF_PAIR = re.compile(r'(?<![0-9.,/‐-])([0-9]+)([/‐-])([0-9]+)(?![0-9.·]|[/‐-][0-9])')
+PDF_PAIR = re.compile(r'(?<![0-9.,/‐-])([0-9]+)([/‐-])([0-9]+)(?![0-9]|[.·/‐-][0-9])')
 SPREAD = re.compile(r'\s*\(\d+[.·]\d+\)')
 
 SMALL = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split()
@@ -45,8 +46,10 @@ class Figure(NamedTuple):
 def _notation(text: str) -> str:
     """Resolve brackets and damaged PDF separators without moving subsequent characters."""
     chars = list(MULTIPLY.sub('×', text))
+    for column in TABLE_COLUMN.finditer(text):
+        chars[column.start()] = ';'
     for pair in BOUNDS.finditer(text):
-        chars[pair.start(1)] = ' '
+        chars[pair.start(1)] = ';'
     for citation in CITATION.finditer(''.join(chars)):
         chars[citation.start():citation.end()] = ' ' * len(citation.group())
     for joined in JOINED.finditer(text):

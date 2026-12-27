@@ -27,7 +27,7 @@ def stated_run(workspace, monkeypatch, statement, value):
         return write(path, raw)
     monkeypatch.setattr(coverage_runtime, 'write', recorded)
     workspace.mkdir()
-    finish(workspace)
+    finish(workspace, text=f'Synthetic fixture observation. {statement} This is not research evidence.')
     sealed_envelopes.attach(workspace)
     return bundle_connectors.resolvent(workspace)
 

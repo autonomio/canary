@@ -15,9 +15,9 @@ from test_audit_validation import review
 from test_coverage_evidence_ui import run_dashboard
 
 
-def researched(path, *, study_ledger=False):
+def researched(path, *, study_ledger=False, text=None):
     """The committed outputs of a synthetic research session on saved fixture bytes."""
-    payload = seed(path)
+    payload = seed(path) if text is None else seed(path, text)
     raw = json.loads((path/'investigation.json').read_text())
     raw['claims'][0]['kind'] = 'source_record'
     raw.update(claim_links=[], studies=[], syntheses=[])
@@ -35,10 +35,10 @@ def researched(path, *, study_ledger=False):
         'substantive_review_note': 'Synthetic fixture only.', **({'related_study_ids': ['S1']} if study_ledger else {})}])
 
 
-def prepared(path, rounds=3):
+def prepared(path, rounds=3, *, text=None):
     research_bundle.initialize(path, research_spec.compile_mapping({'question': 'Synthetic fixture question?',
         'retrieval': {'target_papers': 1}, 'audit': {'max_correction_rounds': rounds}}))
-    researched(path, study_ledger=True)
+    researched(path, study_ledger=True, text=text)
     run = engine.read(path/'run.json');run.update(minimum_papers=1,max_correction_rounds=rounds,verification_version=1)
     engine.write(path/'run.json', run)
     payload = engine.bind_payload(path)
