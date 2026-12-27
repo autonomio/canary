@@ -57,3 +57,10 @@ Origin: pr-prep integrity review of #498. `RecordedClaimCheck` and `RecordedSour
 of strings, so a recorded check naming an issue type `AUDIT_ISSUE_TYPES` does not list passes the API contract. Binding
 an audit already turns an unknown type into a validation failure; the contract does not pin it. This was so on main
 before #498.
+
+## TD-007: a year inside a bracket that closes after it is read as a citation
+
+Origin: pr-prep review of #498. `measurement.name_number` names a year directly followed by a closing bracket as a
+publication year, so the end date of a bracketed study period, as in (March 2013–June 2014), is checked neither by the
+measurement nor by the cited-figure check, which passes over every number `name_number` names. This was so on main
+before #498.
