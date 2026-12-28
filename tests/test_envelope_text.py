@@ -1134,17 +1134,20 @@ def test_an_asserted_quantity_matches_by_value_not_wording_and_a_group_size_only
                 quantity('sample_size', '119', 'participants', '20/119', 'ondansetron group'),
                 quantity('sample_size', '118', 'participants', '49/118', 'placebo group')]
     issues = []
-    found = envelope_text.claimed_quantities(statement, recorded, observed, issues, [], groups, roles)
+    rows, effects = envelope_text.quantity_rows(statement, recorded, [], issues)
+    assert not effects
+    found = envelope_text.claimed_quantities(rows, observed, issues, [], groups, roles)
     assert len(found) == 4 and issues == []
     swapped = [dict(g, value={'decimal': {'119': '118', '118': '119'}[g['value']['decimal']]}) for g in groups]
     issues = []
-    envelope_text.claimed_quantities(statement, recorded[2:], [], issues, [], swapped, roles)
+    envelope_text.claimed_quantities(rows[2:], [], issues, [], swapped, roles)
     assert [(i['kind'], i['asserted']) for i in issues] == [('asserted_quantity_not_observed', ['119']),
                                                            ('asserted_quantity_not_observed', ['118'])]
     issues = []
     total = [{'kind': 'sample_size', 'value': {'decimal': '237'}, 'unit': 'participants'}]
-    envelope_text.claimed_quantities(statement, [quantity('sample_size', '237', 'participants', 'children', 'all')],
-                                     [], issues, total, swapped, roles)
+    count = quantity('sample_size', '237', 'participants', 'children', 'all')
+    rows, _ = envelope_text.quantity_rows(statement, [count], [], issues)
+    envelope_text.claimed_quantities(rows, [], issues, total, swapped, roles)
     assert issues == []
 
 
@@ -2001,3 +2004,70 @@ def test_a_quantity_is_stated_by_a_passage_in_its_unit_or_one_it_converts_to():
         assert envelopes._part_in_text('dose', '5', unit, text) is found, (unit, text)
     for unit in (None, {'state': 'unknown', 'note': 'x'}, ' '):
         assert not envelopes._part_in_text('dose', '0.9', unit, 'Normal (0.9%) saline.')
+
+
+@pytest.mark.parametrize(('statistic', 'parts'), [
+    ('mean difference', {'value': '4'}),
+    ('95% confidence interval', {'low': '3', 'high': '5'}),
+    ('upper confidence limit', {'value': '5'}),
+    ('95% CI', {'low': '3', 'high': '5'}),
+])
+def test_outcome_statistics_take_their_values_from_the_assertion_only(statistic, parts):
+    statement = 'Mean difference 4 hours (95% CI 3 to 5 hours).'
+    recorded = asked('duration', statement, 'hours', statistic=statistic, **parts)
+    source = quantity('duration', 'hours', statistic=statistic, **parts)
+    found = result(estimate=bound('4'), effect_measure=bound('Mean difference'), quantities=[source],
+                   precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('3'), 'high': bound('5')})
+    item = claim(text=statement, asserted_scope=dict(SCOPE, quantities=[recorded]), assertion=ASSERTION)
+    row = built({'claims': [item], 'study_results': [found]})[0][0]
+    assertion = row['envelope']['assertion']
+    assert assertion['value']['number']['span']['text'] == '4'
+    assert [assertion['uncertainty'][k]['span']['text'] for k in ('low', 'high')] == ['3', '5']
+    assert all('quantities' not in scope for scope in row['envelope']['scope'].values())
+    assert [i['numbers'] for i in row['issues'] if i['kind'] == 'effect_in_scope'] == [list(parts.values())] * 2
+    assert all('quantities' not in path for path in row['origins'])
+
+
+@pytest.mark.parametrize('misplaced', [True, False])
+def test_group_means_in_both_scopes_are_checked_as_a_continuous_comparison(misplaced):
+    statement = 'Recovery took 11 versus 14 hours.'
+    means = recorded_groups(('G1', 'intervention', '11', None, '32'), ('G2', 'comparator', '14', None, '31'))
+    rows = [('group mean', '11'), ('mean', '14')] if misplaced else []
+    observed = [quantity('duration', 'hours', value, statistic=name) for name, value in rows]
+    asserted = [asked('duration', statement, 'hours', value, statistic=name) for name, value in rows]
+    found = result(groups=means, outcome_kind='continuous', quantities=observed)
+    found['fields']['units'] = bound('hours')
+    item = claim(text=statement, asserted_scope=dict(SCOPE, quantities=asserted), assertion=ASSERTION)
+    row = built({'claims': [item], 'study_results': [found]})[0][0]
+    assert all('quantities' not in scope for scope in row['envelope']['scope'].values())
+    assert [g['mean']['decimal'] for g in row['envelope']['assertion']['value']['groups']] == ['11', '14']
+    assert len([i for i in row['issues'] if i['kind'] == 'effect_in_scope']) == (4 if misplaced else 0)
+    assert not any(i.get('where') == 'asserted_quantities' for i in row['issues'])
+
+
+def test_misplaced_effects_never_supply_an_estimate_or_hide_a_real_scope_quantity():
+    statement = 'Mean age 24 years. Mean difference 3 hours.'
+    age = asked('age', '24 years', 'years', '24', statistic='mean')
+    effect = asked('duration', '3 hours', 'hours', '3', statistic='mean difference')
+    row = claimed(statement, [None, effect, age], quantities_observed=[quantity('age', 'years', '24')])
+    assert row['envelope']['assertion']['value']['state'] == 'unreported'
+    assert [q['kind'] for q in row['envelope']['scope']['asserted']['quantities']] == ['age']
+    assert {'asserted_quantity_malformed', 'effect_in_scope'} <= {i['kind'] for i in row['issues']}
+
+
+def test_a_duration_estimate_beside_the_means_uses_the_checked_result():
+    statement = 'Recovery took 14 versus 11 hours, mean difference 3 hours (95% CI 2 to 4 hours).'
+    means = recorded_groups(('G1', 'intervention', '14', None, '32'), ('G2', 'comparator', '11', None, '31'))
+    found = result(groups=means, outcome_kind='continuous', estimate=bound('3'), effect_measure=bound('Mean difference'),
+                   precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('2'), 'high': bound('4')})
+    found['fields']['units'] = bound('hour')
+    item = claim(text=statement, assertion=ASSERTION, asserted_scope=dict(SCOPE, quantities=[
+        asked('duration', '3 hours', 'hour', '3', statistic='MD'),
+        asked('duration', '2 to 4 hours', 'hour', low='2', high='4', statistic='confidence interval')]))
+    row = built({'claims': [item], 'study_results': [found]})[0][0]
+    value = row['envelope']['assertion']['value']
+    assert value['type'] == 'group_comparison'
+    assert value['estimate']['value']['span']['text'] == '3'
+    assert [value['estimate']['interval'][k]['span']['text'] for k in ('low', 'high')] == ['2', '4']
+    assert not any(i.get('where') == 'asserted_quantities' for i in row['issues'])
+    assert 'quantities' not in row['envelope']['scope']['asserted']

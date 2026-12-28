@@ -376,6 +376,12 @@ change an envelope are those recording an envelope part, a risk-of-bias, missing
 value correction. A proposed assessment changes the envelope's note on it, so it counts; an envelope or correction
 proposal, and the rejection of one, change none.
 
+Mean differences, confidence intervals and limits, and group means belong in the assertion. A quantity labelled
+with one of those statistics in either scope is listed as `effect_in_scope` with its statistic, numbers and unit.
+A plain mean counts as a group mean when it matches a continuous group's value and the units agree where recorded.
+The assertion still comes from the result's estimate, precision and groups under the usual checks. A number in a
+scope field alone cannot supply a missing estimate or resolve conflicting results.
+
 The research model records each claim's asserted scope and assertion with the claim, from protocol 0.25.0 on; runs
 before that send them as unknown. From 0.30.0 the asserted scope also records each dose, duration, age and sample size
 the statement writes, as a value or range with its unit and its words in the statement, and the outcome time point it
