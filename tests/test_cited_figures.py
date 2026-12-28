@@ -280,13 +280,36 @@ def test_the_audit_protocol_names_the_issue_type() -> None:
     assert 'an estimate a synthesis imports from a review needs a cited passage' in prompt
 
 
-def test_the_dashboard_shows_the_figures_and_the_original_rationale(tmp_path: Path) -> None:
+def export_finding(tmp_path: Path) -> None:
+    """Publish a current finding on the same statement in both research records."""
     _, payload = completed(tmp_path)
     payload['claims'][0]['text'] = 'A synthetic attributed finding in 12 runs.'
     (tmp_path/'payload.json').write_text(json.dumps(payload))
+    investigation = tmp_path/'investigation.json'
+    investigation.write_text(json.dumps(dict(json.loads(investigation.read_text()), claims=payload['claims'])))
     (tmp_path/'audit.json').write_text(json.dumps(audit.bind(payload, review())))
     coverage_export.export_bundle(tmp_path)
+
+
+def test_a_changed_statement_cannot_inherit_the_old_statements_missing_figures(tmp_path: Path) -> None:
+    export_finding(tmp_path)
+    path = tmp_path/'investigation.json'
+    investigation = json.loads(path.read_text())
+    investigation['claims'][0]['text'] = 'An updated finding.'
+    path.write_text(json.dumps(investigation))
+    coverage_export.export_bundle(tmp_path)
+    check = json.loads((tmp_path/'answer.json').read_text())['source_checks'][0]
+    assert check['assessment'] == 'not_checked'
+    assert 'uncited_figures' not in check
+    assert 'figure_not_in_cited_passage' not in check['issue_types']
+    assert 'reviewer_reason' not in check
+    assert 'uncited_figures' in json.loads((tmp_path/'audit.json').read_text())['claim_checks'][0]
+
+
+def test_the_dashboard_shows_the_figures_and_the_original_rationale(tmp_path: Path) -> None:
+    export_finding(tmp_path)
     graph = json.loads((tmp_path/'answer.json').read_text())
+    assert graph['source_checks'][0]['assessment'] == 'correction_needed'
     assert graph['source_checks'][0]['uncited_figures'] == ['12']
     run_dashboard(tmp_path, graph, """
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/figure not in cited passage/);
@@ -296,11 +319,7 @@ assert.match(sourceCheckHtml(graph,graph.claims[0]),/Original auditor rationale/
 
 
 def test_the_dashboard_renders_a_source_check_whose_lists_are_malformed(tmp_path: Path) -> None:
-    _, payload = completed(tmp_path)
-    payload['claims'][0]['text'] = 'A synthetic attributed finding in 12 runs.'
-    (tmp_path/'payload.json').write_text(json.dumps(payload))
-    (tmp_path/'audit.json').write_text(json.dumps(audit.bind(payload, review())))
-    coverage_export.export_bundle(tmp_path)
+    export_finding(tmp_path)
     graph = json.loads((tmp_path/'answer.json').read_text())
     graph['source_checks'][0].update(uncited_figures='0.9%', figures_not_checked_passage_ids='P1', issue_types='other',
                                      validation_issues='broken')
@@ -371,11 +390,7 @@ def test_the_recorded_check_contract_refuses_an_altered_unchecked_passage_list(t
 
 @pytest.mark.parametrize('field, value', ALTERED)
 def test_the_exported_source_check_contract_refuses_an_altered_figure_list(tmp_path: Path, field: str, value: object) -> None:
-    _, payload = completed(tmp_path)
-    payload['claims'][0]['text'] = 'A synthetic attributed finding in 12 runs.'
-    (tmp_path/'payload.json').write_text(json.dumps(payload))
-    (tmp_path/'audit.json').write_text(json.dumps(audit.bind(payload, review())))
-    coverage_export.export_bundle(tmp_path)
+    export_finding(tmp_path)
     check = json.loads((tmp_path/'answer.json').read_text())['source_checks'][0]
     jsonschema.validate(check, shape_of('RecordedSourceCheck'))
     with pytest.raises(jsonschema.ValidationError):
