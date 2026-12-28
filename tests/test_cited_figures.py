@@ -610,3 +610,20 @@ def test_only_a_reproduced_calculation_can_supply_a_missing_figure(formula: str,
     statement = f'The calculated difference was {text} minutes.'
     assert missing(statement, 'Changes were −21.3 and +3.0 minutes.', results=['S1'], study_results=[result]) == expected
     assert missing(statement, 'Changes were −21.3 minutes.', results=['S1'], study_results=[result]) == [text[1:]]
+
+
+@pytest.mark.parametrize('statement, passage, expected', [
+    ('The trial was registered in 2011.', 'Registered June 27 2011.', []),
+    ('Registered June 27 2011.', 'Registration on 27 June 2011.', []),
+    ('Placebo included 120 participants.', 'Placebo 45 120', []),
+    ('The interaction was F(1, 370) = 12.64.', 'F(1,370) = 12.64.', []),
+    ('370 participants.', 'F(1,370) = 12.64.', []),
+    ('1370 participants.', 'F(1,370) = 12.64.', ['1370']),
+    ('The test gave F(1,370).', 'There were 1370 participants.', ['1', '370']),
+    ('Children were aged 5 to 9 years (mean 7.2).', 'Children aged 5-9 (7.2) years.', []),
+    ('The mean was 5.9.', 'Children aged 5-9 (7.2) years.', ['5.9']),
+    ('The change was −0.6 (95% CI −0.8 to −0.4).', '20.6 (20.8, 20.4)', []),
+    ('The range was 0.4–0.6.', '0.4 to 20.6', ['0.6']),
+])
+def test_context_preserves_whole_figures_on_both_sides(statement: str, passage: str, expected: list[str]) -> None:
+    assert missing(statement, passage) == expected

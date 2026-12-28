@@ -66,18 +66,15 @@ def _scalar(value: object) -> Fraction | None:
 
 
 def _matches(statement: str, figure: Figure, available: set[Fraction]) -> bool:
-    """Match a whole figure, allowing a damaged minus sign or two statistic arguments."""
+    """A PDF can render a leading minus sign as the digit 2."""
     start, end, value = figure
     if value in available:
         return True
     written = statement[start:end]
     before = statement[max(0, start - 2):start]
-    if (len(written) >= 4 and re.fullmatch(r'[0-9]+\.[0-9]+', written)
-            and before.endswith(('-', '−', '–', '‐')) and not before[:-1].isdigit()
-            and Fraction('2' + written) in available):
-        return True
-    return (bool(re.search(r'\w[\[(]$', before)) and bool(re.fullmatch(r'\d+,\d{3}', written))
-            and all(Fraction(part) in available for part in written.split(',')))
+    return (before.endswith(('-', '−', '–', '‐')) and not before[:-1].isdigit()
+            and re.fullmatch(r'[0-9]+\.[0-9]+', written) is not None
+            and Fraction('2' + written) in available)
 
 
 class Finding(NamedTuple):

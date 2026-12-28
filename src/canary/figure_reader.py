@@ -11,7 +11,7 @@ from .envelope_text import DECIMAL_LENGTH, POWER_OF_TEN, power_value
 from .measurement import CITATION
 
 GROUP = r'(?:,|[ \u00a0\u2009\u202f])'
-INTEGER = rf'(?:[0-9]{{1,3}}(?:{GROUP}[0-9]{{3}})+|[0-9]+)'
+INTEGER = rf'(?:[0-9]{{1,3}}(?:{GROUP}[0-9]{{3}}(?![0-9]))+|[0-9]+)'
 DECIMAL = rf'(?:{INTEGER}(?:[.·][0-9]+)?|[.·][0-9]+)'
 BOUND = rf'[+−-]?{DECIMAL}\s*%?'
 BOUNDS = re.compile(
@@ -23,11 +23,18 @@ NUMBER = re.compile(rf'(?<![0-9.·])(?P<base>{DECIMAL})(?P<scale>{POWER_OF_TEN})
 SEPARATORS = str.maketrans('·', '.', ', \u00a0\u2009\u202f')
 JOINED = re.compile(r'(?<![\d.])(\d+\.\d{2})6(\d+\.\d{2})(?!\d)')
 TABLE_COLUMN = re.compile(r'(?<=\d) (?=0\d{2}\.\d+\s+\.\d+|\d{3}/\d)')
+COLUMN_ROW = re.compile(
+    r'^[ \t]*(?:placebo|control|intervention|treatment|condition|group|arm)\b[ \t:]+'
+    r'(\d+(?:[ \t]+(?:\d+|\d*\.\d+))+)[ \t]*$', re.IGNORECASE | re.MULTILINE)
+ARGUMENTS = re.compile(r'\b(?:F|χ[²2]?|chi[²2]?)\s*[(\[]\s*\d+\s*(,)\s*\d+\s*[)\]]', re.IGNORECASE)
+DF_COLUMN = re.compile(r'(?<!\S)\d+(,)\d{3}(?=[ \t]{2,}\d+\.\d+[ \t]{2,}0?\.\d+)')
 STATISTIC = re.compile(r'\b(?:F|t|z|p|r|significance)\s*[=<>≤≥]?\s*(?:0/\d+\s+and\s+)?$', re.IGNORECASE)
 PDF_PAIR = re.compile(r'(?<![0-9.,/‐-])([0-9]+)([/‐-])([0-9]+)(?![0-9]|[.·/‐-][0-9])')
-MEAN_SPREAD = re.compile(r'(?<![\d./-])\d+([.·‐-])\d[ \t]*\(\d+([.· ‐-])\d\)')
+MEAN_SPREAD = re.compile(r'(?<![\d./-])(\d+)([.·‐-])(\d)[ \t]*\(\d+([.· ‐-])\d\)')
+CELL_GAP = re.compile(r'[*†]*[ \t]+(?:[A-Za-z]+[ \t]+)?')
 SLASH_ROW = re.compile(r'(?<![\d/])0/\d{2,3}[ \t]+0/0\d{1,2}(?:[ \t]+\d+/\d{2,3}(?![\d/]))+')
-DIRECTION_MARKS = str.maketrans({chr(code): ' ' for code in range(0x202a, 0x202f)})
+DIRECTION_MARKS = str.maketrans({mark: ' ' for mark in '\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e'
+                                                    '\u2066\u2067\u2068\u2069'})
 
 SMALL = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
          'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
@@ -50,10 +57,15 @@ class Figure(NamedTuple):
 
 def _table_decimals(text: str, chars: list[str]) -> None:
     """Repair paired means and spreads, and rows of slash decimals containing a zero-padded fraction."""
-    for pair in MEAN_SPREAD.finditer(text):
-        if pair.group().startswith(('0-', '0‐')):
-            continue
-        chars[pair.start(1)] = chars[pair.start(2)] = '.'
+    pairs = list(MEAN_SPREAD.finditer(text))
+    for i, pair in enumerate(pairs):
+        left, separator, right, _ = pair.groups()
+        if separator in '-‐' and len(left) == 1 and left <= right:
+            previous = i > 0 and CELL_GAP.fullmatch(text, pairs[i - 1].end(), pair.start())
+            following = i + 1 < len(pairs) and CELL_GAP.fullmatch(text, pair.end(), pairs[i + 1].start())
+            if not (previous or following):
+                continue
+        chars[pair.start(2)] = chars[pair.start(4)] = '.'
     for row in SLASH_ROW.finditer(text.translate(DIRECTION_MARKS)):
         for cell in PDF_PAIR.finditer(row.group()):
             chars[row.start() + cell.start(2)] = '.'
@@ -64,8 +76,11 @@ def _notation(text: str) -> str:
     chars = list(MULTIPLY.sub('×', text))
     for column in TABLE_COLUMN.finditer(text):
         chars[column.start()] = ';'
-    for pair in BOUNDS.finditer(text):
-        chars[pair.start(1)] = ';'
+    for row in COLUMN_ROW.finditer(text):
+        chars[row.start(1):row.end(1)] = row[1].replace(' ', ';')
+    for boundary in (BOUNDS, ARGUMENTS, DF_COLUMN):
+        for pair in boundary.finditer(text):
+            chars[pair.start(1)] = ';'
     for citation in CITATION.finditer(''.join(chars)):
         chars[citation.start():citation.end()] = ' ' * len(citation.group())
     for joined in JOINED.finditer(text):

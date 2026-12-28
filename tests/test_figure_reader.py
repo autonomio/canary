@@ -66,3 +66,38 @@ def test_direction_marks_in_a_statistical_row_preserve_offsets_and_neighboring_c
     text = f'1/5 patients\n{row}\nBP 90/60'
     assert values(text) == {1, 5, Fraction('0.83'), Fraction('0.001'), Fraction('24.19'), Fraction('824.35'), 90, 60}
     assert [text[n.start:n.end] for n in figures(text) if n.value == Fraction('24.19')] == ['24/19']
+
+
+@pytest.mark.parametrize('mark', ['\u200e', '\u200f', '\u2066', '\u2067', '\u2068', '\u2069'])
+def test_direction_marks_between_table_cells(mark: str) -> None:
+    row = (mark + ' ').join(['0/83', '0/001', '24/19', '824/35'])
+    assert values(row) == {Fraction(n) for n in ('0.83', '0.001', '24.19', '824.35')}
+
+
+@pytest.mark.parametrize('row, expected', [
+    ('Cohort 3 2015', [3, 2015]),
+    ('27 2011', [27, 2011]),
+    ('27,2011', [27, 2011]),
+    ('3 123 4567', [3123, 4567]),
+    ('Placebo 45 120', [45, 120]),
+    ('Control 45 120 187', [45, 120, 187]),
+    ('Control 1 760 patients', [1760]),
+    ('A total of 45 120 patients', [45120]),
+    ('F[1,370]', [1, 370]),
+    ('F(1,370)', [1, 370]),
+    ('F(1, 370)', [1, 370]),
+])
+def test_whole_tokens_survive_column_and_argument_boundaries(row: str, expected: list[int]) -> None:
+    assert [f.value for f in figures(row)] == expected
+
+
+def test_df_column_precedes_the_test_statistic_and_probability() -> None:
+    assert values('Organised  3.59     1,134   6.60   .011*   .05') == {
+        Fraction('3.59'), 1, 134, Fraction('6.60'), Fraction('.011'), Fraction('.05')}
+    assert values('A total of 1,134 participants') == {1134}
+
+
+def test_a_final_mean_can_use_the_preceding_cell_but_not_a_different_row() -> None:
+    cells = 'THA         4-7 (2-1)       4-2 (2-1)*        4-5 (2.3)*'
+    assert values(cells) == {Fraction(v) for v in ('4.7', '2.1', '4.2', '4.5', '2.3')}
+    assert values(cells + '\nChildren aged 5-9 (7.2) years') - values(cells) == {5, 9, Fraction('7.2')}
