@@ -15,8 +15,10 @@ from test_research_bundle import api, wait_bundle
 from test_coverage_evidence_ui import run_dashboard
 
 
-def finish(workspace, *, independent=True, low=True, uncertainty_review=None, evidence_check=None):
-    payload,_ = prepared(workspace)
+def finish(workspace: Path, *, independent: bool = True, low: bool = True, uncertainty_review: dict | None = None,
+           evidence_check: dict | None = None, text: str | None = None) -> tuple[dict, str]:
+    """Seal a synthetic review and return its final payload and original investigation text."""
+    payload,_ = prepared(workspace, text=text)
     raw=engine.read(workspace/'investigation.json')
     raw['claims'][0].update(kind='reported_finding',study_result_ids=['S1'])
     if low: raw['claims'][0]['uncertainty']={'class':'low','score':1,'rationale':'Synthetic scoped judgment.'}
@@ -1194,7 +1196,9 @@ def test_open_presentation_findings_survive_final_export(api, tmp_path, monkeypa
     server, client, _ = api
     workspace = tmp_path / 'presentation'
     workspace.mkdir()
-    _, manifest = prepared(workspace, rounds=0)
+    stated = 'The synthetic manual reports 4 units under condition A and 6 units under condition B for XR-2. ' \
+             'Its first edition appeared in 2010.'
+    _, manifest = prepared(workspace, rounds=0, text=stated)
     raw = engine.read(workspace/'investigation.json')
     claim = raw['claims'][0]
     claim['text'] = statement

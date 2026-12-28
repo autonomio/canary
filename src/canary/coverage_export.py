@@ -817,6 +817,13 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
                     checked_payload, claim, check, original=originals.get(claim["id"]), audit=audit_case):
                 check = dict(check, assessment="not_checked",
                     reason="Scientific inputs changed since this verdict; a fresh audit is required.")
+                check.pop('figures_not_checked_passage_ids', None)
+                if 'uncited_figures' in check:
+                    check.pop('uncited_figures')
+                    check.pop('reviewer_reason', None)
+                    issues = check.get('issue_types')
+                    check['issue_types'] = [i for i in _unique(issues if isinstance(issues, list) else [])
+                                            if i != 'figure_not_in_cited_passage']
                 stale = True
             verified_checks.append(check)
         audit_case = dict(audit_case, claim_checks=verified_checks,

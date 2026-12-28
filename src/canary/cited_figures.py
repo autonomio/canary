@@ -1,0 +1,202 @@
+"""Check a supported claim against its cited passages, calculations and reproduced analyses."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from fractions import Fraction
+from typing import Any, NamedTuple
+
+from .envelope_text import float_text
+from .figure_reader import Figure, calculation_number, figures, grouped_counts, negative_values, values
+from .measurement import cited_works, name_number, surnames
+from .study_table import calculation_check
+from .synthesis import reproduce
+
+Record = dict[str, Any]
+REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
+INTERVAL = r'(?:CI|CrI|PI|UI|confidence|credible|prediction|uncertainty|interval)s?\b'
+CONFIDENCE_LEVEL = re.compile(r'\s*%\s*-?\s*' + INTERVAL, re.IGNORECASE)
+LEVEL_AFTER = re.compile(r'(?<!%)(?<!%\s)\b' + INTERVAL + r'(?:\s+intervals?\b)?\s*[(\[:,]?\s*(?:of\s+)?$',
+                         re.IGNORECASE)
+LEVEL_END = re.compile(r'\s*%(?!\s*(?:to\b|and\b|[-\u2010-\u2014,;]))', re.IGNORECASE)
+RUN_COUNT = re.compile(r'-publication\b|(?:\s+[\w-]+){0,3}\s+(?:publications|reports|articles|papers|records)\b')
+INSPECTION = re.compile(r'\binspect(?:ion|ed)\b', re.IGNORECASE)
+SCALE_FLOOR = re.compile(r'\s*(?:[-\u2013\u2014]|to)\s*[0-9]')
+CITATION_YEAR = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s|s[\u2019\x27])\s*\([^()]*$'
+                      r'|(?:\bet al\.?|[\u2019\x27]s|s[\u2019\x27])\s+$')
+AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
+CITATION_SPAN = 80
+
+
+def _rows(items: object) -> list[Record]:
+    """Keep only records in a list."""
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def _ids(items: object) -> set[str]:
+    """Collect string identifiers from a link list."""
+    return {item for item in items if isinstance(item, str)} if isinstance(items, list) else set()
+
+
+def _fields(item: object) -> Iterator[Record]:
+    """Visit nested fields without treating saved verbatims as new citations."""
+    if isinstance(item, dict):
+        yield item
+        for key, value in item.items():
+            if key != 'verbatims':
+                yield from _fields(value)
+    elif isinstance(item, list):
+        for value in item:
+            yield from _fields(value)
+
+
+def _scalar(value: object) -> Fraction | None:
+    """Return a magnitude only if the entire field is a single number."""
+    if isinstance(value, float):
+        value = float_text(value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return abs(Fraction(value))
+    if isinstance(value, str):
+        text = value.strip().lstrip('+-−–')
+        for number in figures(text):
+            if number.start == 0 and number.end == len(text):
+                return number.value
+    return None
+
+
+def _matches(statement: str, figure: Figure, available: set[Fraction]) -> bool:
+    """Only a negative statement can use a repaired negative interval."""
+    start, end, value = figure
+    if value in available:
+        return True
+    written = statement[start:end]
+    before = statement[max(0, start - 2):start]
+    return (before.endswith(('-', '−', '–', '‐')) and not before[:-1].isdigit()
+            and re.fullmatch(r'[0-9]+\.[0-9]+', written) is not None
+            and -value in available)
+
+
+class Finding(NamedTuple):
+    """Uncited figures or the unavailable passages that prevented checking them."""
+
+    missing: list[str]
+    unreadable: list[str]
+
+
+class FigureAudit:
+    """Index a single audit snapshot. Cache readings by passage, never by claim or across rounds."""
+
+    def __init__(self, payload: Record, passages: dict[str, Record]) -> None:
+        """Index source text and reference metadata for this snapshot."""
+        self.evidence = {r['id']: r for r in _rows(payload.get('evidence')) if isinstance(r.get('id'), str)}
+        self.results = {r['id']: r for r in _rows(payload.get('study_results')) if isinstance(r.get('id'), str)}
+        self.syntheses = _rows(payload.get('syntheses'))
+        papers = {r['id']: r['paper'] if isinstance(r.get('paper'), dict) else r
+                  for r in _rows(payload.get('references')) if isinstance(r.get('id'), str)}
+        self.years = {i: p['year'] for i, p in papers.items() if type(p.get('year')) is int}
+        self.works = cited_works({'answer': {'references': [{'paper': p} for p in papers.values()]}})
+        self.authors = {name for name, _ in self.works}
+        self.texts = {i: p['text'] for i, p in passages.items() if isinstance(p, dict)
+                      and isinstance(p.get('text'), str) and p['text'].strip()}
+        for field in _fields([*self.evidence.values(), *self.results.values()]):
+            for row in _rows(field.get('verbatims')):
+                if isinstance(row.get('id'), str) and isinstance(row.get('text'), str) and row['text'].strip():
+                    self.texts.setdefault(row['id'], row['text'])
+        self.readings: dict[str, set[Fraction]] = {}
+        self.possible_counts: dict[str, set[Fraction]] = {}
+
+    def _read(self, identifier: str) -> set[Fraction]:
+        """Read a cited passage once for this audit."""
+        if identifier not in self.readings:
+            text = self.texts[identifier]
+            self.readings[identifier] = values(text) | negative_values(text)
+            self.possible_counts[identifier] = grouped_counts(text)
+        return self.readings[identifier]
+
+    def _calculated(self, field: Record) -> Fraction | None:
+        """Reproduce on a normalised copy, keeping each input tied to its own citations."""
+        calculation = field.get('calculation')
+        if not isinstance(calculation, dict):
+            return None
+        inputs = calculation.get('inputs')
+        if not isinstance(inputs, list) or not inputs:
+            return None
+        checked = []
+        for item in inputs:
+            if not isinstance(item, dict) or not isinstance(item.get('name'), str):
+                return None
+            number = calculation_number(item.get('value'))
+            value = _scalar(number)
+            if value is None or not any(value in self._read(i) for i in _ids(item.get('passage_ids'))):
+                return None
+            checked.append(dict(item, value=number))
+        text = calculation_number(field.get('text'))
+        result = _scalar(text)
+        formula = calculation.get('formula')
+        if result is None or not isinstance(formula, str):
+            return None
+        formula = formula.replace('×', '*').replace('÷', '/').replace('−', '-')
+        normal = dict(calculation, inputs=checked, formula=formula)
+        try:
+            check = calculation_check(dict(field, text=text, calculation=normal))
+        except OverflowError:
+            return None
+        return result if check['status'] == 'reproduced' else None
+
+    def _derived(self, fields: list[Record], syntheses: list[Record]) -> Iterator[Fraction | None]:
+        """Yield only reproduced calculations with sourced inputs and reproduced analyses."""
+        for field in fields:
+            if field.get('origin') == 'calculated':
+                yield self._calculated(field)
+        for synthesis in syntheses:
+            stats = synthesis.get('statistics')
+            if isinstance(stats, dict):
+                for row, check in zip(_rows(stats.get('analyses')), reproduce(synthesis, self.results)):
+                    if check.get('status') == 'reproduced':
+                        yield from (_scalar(row.get(key)) for key in REPRODUCED)
+
+    def _named(self, statement: str, figure: Figure, years: set[int]) -> bool:
+        """Identify labels and descriptive counts exempt from the figure check."""
+        start, end, _ = figure
+        if name_number(statement, start, end, self.works) is not None:
+            return True
+        written, after = statement[start:end], statement[end:]
+        before = statement[max(0, start - CITATION_SPAN):start]
+        if re.fullmatch(r'(19|20)[0-9]{2}', written) and any(abs(int(written) - y) <= 1 for y in years):
+            author = AUTHOR_BRACKET.search(before)
+            if CITATION_YEAR.search(before) or (author and surnames(author[1]) & self.authors):
+                return True
+        if CONFIDENCE_LEVEL.match(after) or (LEVEL_END.match(after) and LEVEL_AFTER.search(before)):
+            return True
+        if written == '0' and SCALE_FLOOR.match(after):
+            return True
+        return bool(RUN_COUNT.match(after) and INSPECTION.search(statement[max(0, start - 60):end + 60]))
+
+    def check(self, claim: Record) -> Finding:
+        """Check only evidence, results and analyses eligible for this claim."""
+        syntheses = [s for s in self.syntheses if claim.get('kind') == 'derived_comparison'
+                     and claim.get('id') in _ids(s.get('claim_ids'))]
+        ids = _ids(claim.get('study_result_ids'))
+        for synthesis in syntheses:
+            ids.update(_ids(synthesis.get('study_result_ids')))
+        results = [self.results[i] for i in ids if i in self.results]
+        evidence = [self.evidence[i] for i in _ids(claim.get('evidence_ids')) if i in self.evidence]
+        fields = list(_fields(results))
+        cited = {i for field in [*evidence, *fields] for i in _ids(field.get('passage_ids'))}
+        if unavailable := cited - self.texts.keys():
+            return Finding([], sorted(unavailable))
+
+        years = {self.years[i] for r in [*evidence, *results] for i in _ids(r.get('reference_ids')) if i in self.years}
+        available = {n for i in cited for n in self._read(i)}
+        available.update(n for i in cited for n in self.possible_counts[i])
+        available.update(n for n in self._derived(fields, syntheses) if n is not None)
+        text = claim.get('text')
+        if not isinstance(text, str):
+            text = ''
+        missing = []
+        for figure in figures(text):
+            if not self._named(text, figure, years) and not _matches(text, figure, available):
+                end = figure.end + int(text.startswith('%', figure.end))
+                missing.append(text[figure.start:end])
+        return Finding(list(dict.fromkeys(missing)), [])

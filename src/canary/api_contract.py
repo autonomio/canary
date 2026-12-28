@@ -205,6 +205,18 @@ def schemas():
     sha256 = dict(S, pattern='^[a-f0-9]{64}$')
     audit_issue_types = dict(arr(S), description='Typed audit issue codes. A supported verdict can carry open '
         'presentation issues: ' + ', '.join(protocol.PRESENTATION_ISSUE_TYPES) + '.')
+    figure_fields = {
+        'uncited_figures':dict(arr(dict(S, pattern='[0-9]')), minItems=1, uniqueItems=True, description='figure_not_in_cited_passage '
+                               'only: the figures, as the statement writes them, that nothing the claim cites gives: no '
+                               'cited passage, no value its study results record with support and no synthesis '
+                               'analysis Canary reproduced.'),
+        'figures_not_checked_passage_ids':dict(arr(dict(S, minLength=1)), minItems=1, uniqueItems=True, description='The cited '
+            'passages whose text was not at hand when the audit was bound, so the claim\'s figures were not checked.')}
+    figure_rules = [{'if':{'required':['uncited_figures']},
+                     'then':{'required':['assessment','issue_types','reviewer_reason','reason'],
+                             'not':{'required':['figures_not_checked_passage_ids']},
+                             'properties':{'assessment':{'const':'correction_needed'},'reviewer_reason':S,
+                                           'issue_types':{'contains':{'const':'figure_not_in_cited_passage'}}}}}]
     named_findings = {name:generated['properties'][field]['items'] for name,field in (
         ('GeneratedClaim','claims'),('GeneratedEvidence','evidence'),('Gap','gaps'),('Residue','residue'),
         ('Study','studies'),('StudyResult','study_results'),('Synthesis','syntheses'),('Contradiction','contradictions'),('NextQuestion','next_questions'))}
@@ -416,18 +428,18 @@ def schemas():
                                    'statement writes without linking it.'),
             'numbers':dict(arr(S),description='unlinked_result_numbers only: those numbers as the result records them.')},
             ['kind','claim_ids','blocking','message']),
-        'RecordedClaimCheck':obj({'claim_id':S,'assessment':S,'reason':S,'reviewer_reason':S,
-            'issue_types':audit_issue_types,
+        'RecordedClaimCheck':dict(obj({'claim_id':S,'assessment':S,'reason':S,'reviewer_reason':S,
+            **figure_fields,'issue_types':audit_issue_types,
             'statement_sha256':S,'claim_snapshot_sha256':S,'validation_issues':arr(S),
             'independence_evidence_ids':arr(S), 'relationship_repairs':protocol.relationship_repairs_schema(),
-            'uncertainty_review':ref('RecordedUncertaintyReview')}, ['claim_id'], closed=False),
+            'uncertainty_review':ref('RecordedUncertaintyReview')}, ['claim_id'], closed=False), allOf=figure_rules),
         'EvidenceIndependence':dict(evidence_check, additionalProperties=True,
             properties={**evidence_check['properties'], 'validation_issue':S}),
         'UncertaintyReview':protocol.uncertainty_review_schema(),
-        'RecordedSourceCheck':obj({'claim_id':S,'assessment':S,'reason':S,'paragraph_ids':arr(S),
-            'issue_types':audit_issue_types,'independence_evidence_ids':arr(S),
+        'RecordedSourceCheck':dict(obj({'claim_id':S,'assessment':S,'reason':S,'paragraph_ids':arr(S),
+            **figure_fields,'issue_types':audit_issue_types,'independence_evidence_ids':arr(S),
             'relationship_repairs':protocol.relationship_repairs_schema(),
-            'uncertainty_review':ref('RecordedUncertaintyReview')},['claim_id'],closed=False),
+            'uncertainty_review':ref('RecordedUncertaintyReview')},['claim_id'],closed=False), allOf=figure_rules),
         'RecordedUncertaintyReview':obj({**protocol.uncertainty_review_schema()['properties'],
             'status':{'type':'string','enum':['assessed','not_assessed']},
             'change':{'type':'string','enum':['increased','decreased','unchanged','not_comparable']},

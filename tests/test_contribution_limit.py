@@ -61,7 +61,7 @@ def provider_record(rng, identifier):
 
 def corrected_run(workspace, *, retrieved=4, assessed=24, rounds=3):
     """A verified run whose three correction rounds each bound the whole research graph, assessed candidates included."""
-    prepared(workspace, rounds)
+    prepared(workspace, rounds, text=f'Synthetic fixture observation, revised in round {rounds}.')
     rng = random.Random(185)
     engine.write(workspace / 'selection.json', {'selected_for_review_ids': ['W1'], 'decisions': [
         {'work_id': f'W{5000 + n}', 'decision': 'exclude', 'evidence_role': 'unknown', 'priority_rank': n + 1,
