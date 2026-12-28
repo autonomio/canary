@@ -468,6 +468,10 @@ def test_non_numeric_inputs_leave_the_calculation_pending(first: str, named: lis
     ('The change was 0.75 units.', 'The change was 20.75 (20.91, 20.59) units.', ['0.75']),
     ('The change was −0.75 units.', 'The change was 220.75 units.', ['0.75']),
     ('The change was (−0.75 units).', 'The change was 20.75 units.', ['0.75']),
+    ('−0.60 (95% CI −0.76 to −0.44)', 'difference 20.60 (95% CI 20.76 to 20.44)', []),
+    ('−0.60 (95% CI −0.76 to −0.44)', 'difference 20.60 (20.76 to 20.44)', []),
+    ('The change was −0.6.', '20.60 (95% CI 20.44 to 20.76)', ['0.6']),
+    ('The change was −0.6.', '20.60 (95% CI 20.76 to 0.44)', ['0.6']),
     ('The change was −0.6.', 'Mean BMI 20.6 (20.4, 20.8).', ['0.6']),
     ('The change was −0.6.', 'Mean BMI 20.6 (20.9, 20.7).', ['0.6']),
     ('The change was −0.6.', '220.6 (20.8, 20.4).', ['0.6']),
@@ -639,6 +643,11 @@ def test_a_baseline_is_not_a_negative_change(change: str, baseline: str) -> None
 
 
 @pytest.mark.parametrize('text, a, b, formula, passage, expected', [
+    ('18', '30%', '12%', 'a - b', '30% and 12%', []),
+    ('18%', '30 %', '12 %', 'a - b', '30% and 12%', []),
+    ('19', '30%', '12%', 'a - b', '30% and 12%', ['19']),
+    ('18', '30%', '12%', 'a - b', '30% only', ['18']),
+    ('18', '30%%', '12%', 'a - b', '30% and 12%', ['18']),
     ('30%', '12', '40', 'a / b * 100', '12 of 40 cases', []),
     ('30 %', '12', '40', 'a / b × 100', '12 of 40 cases', []),
     ('31%', '12', '40', 'a / b * 100', '12 of 40 cases', ['31%']),

@@ -129,7 +129,7 @@ class FigureAudit:
             if value is None or not any(value in self._read(i) for i in _ids(item.get('passage_ids'))):
                 return None
             checked.append(dict(item, value=number))
-        text = calculation_number(field.get('text'), result=True)
+        text = calculation_number(field.get('text'))
         result = _scalar(text)
         formula = calculation.get('formula')
         if result is None or not isinstance(formula, str):

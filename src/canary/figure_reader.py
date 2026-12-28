@@ -25,7 +25,9 @@ SEPARATORS = str.maketrans('·', '.', ', \u00a0\u2009\u202f')
 JOINED = re.compile(r'(?<![\d.])(\d+\.\d{2})6(\d+\.\d{2})(?!\d)')
 DAMAGED_NEGATIVE = r'2([0-9]+\.[0-9]+)'
 REVERSED_INTERVAL = re.compile(
-    rf'(?<![\d.,]){DAMAGED_NEGATIVE}\s*\(\s*{DAMAGED_NEGATIVE}\s*,\s*{DAMAGED_NEGATIVE}\s*\)')
+    rf'(?<![\d.,]){DAMAGED_NEGATIVE}\s*\(\s*'
+    r'(?:(?:\d+(?:\.\d+)?\s*%\s*)?(?:CI|confidence interval)\s*:?\s*)?'
+    rf'{DAMAGED_NEGATIVE}(?:\s*,\s*|\s+to\s+){DAMAGED_NEGATIVE}\s*\)', re.IGNORECASE)
 TABLE_COLUMN = re.compile(r'(?<=\d) (?=0\d{2}\.\d+\s+\.\d+|\d{3}/\d)')
 ARM_LABEL = r'(?:placebo|control|intervention|treatment|condition|group|arm)\b(?:[ \t]+[A-Za-z]\b)?'
 COLUMN_ROW = re.compile(
@@ -151,13 +153,11 @@ def negative_values(text: str) -> set[Fraction]:
     return found
 
 
-def calculation_number(value: object, *, result: bool = False) -> str | None:
-    """Preserve sign and decimal places. A percent result must reproduce in percentage points."""
+def calculation_number(value: object) -> str | None:
+    """Preserve sign and decimal places. Read percent inputs and results in percentage points."""
     if not isinstance(value, (str, int, float)) or isinstance(value, bool):
         return None
-    text = str(value).strip()
-    if result:
-        text = text.removesuffix('%').rstrip()
+    text = str(value).strip().removesuffix('%').rstrip()
     if SIGNED_NUMBER.fullmatch(text):
         return text.translate(SEPARATORS).replace('−', '-')
     return None
