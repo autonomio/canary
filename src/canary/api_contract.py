@@ -206,15 +206,16 @@ def schemas():
     audit_issue_types = dict(arr(S), description='Typed audit issue codes. A supported verdict can carry open '
         'presentation issues: ' + ', '.join(protocol.PRESENTATION_ISSUE_TYPES) + '.')
     figure_fields = {
-        'uncited_figures':dict(arr(dict(S, pattern='[0-9]')), minItems=1, description='figure_not_in_cited_passage '
+        'uncited_figures':dict(arr(dict(S, pattern='[0-9]')), minItems=1, uniqueItems=True, description='figure_not_in_cited_passage '
                                'only: the figures, as the statement writes them, that nothing the claim cites gives: no '
                                'cited passage, no value its study results record with support and no synthesis '
                                'analysis Canary reproduced.'),
-        'figures_not_checked_passage_ids':dict(arr(dict(S, minLength=1)), minItems=1, description='The cited '
+        'figures_not_checked_passage_ids':dict(arr(dict(S, minLength=1)), minItems=1, uniqueItems=True, description='The cited '
             'passages whose text was not at hand when the audit was bound, so the claim\'s figures were not checked.')}
     figure_rules = [{'if':{'required':['uncited_figures']},
-                     'then':{'required':['issue_types'], 'not':{'required':['figures_not_checked_passage_ids']},
-                             'properties':{'assessment':{'not':{'const':'supported'}},
+                     'then':{'required':['assessment','issue_types','reviewer_reason','reason'],
+                             'not':{'required':['figures_not_checked_passage_ids']},
+                             'properties':{'assessment':{'const':'correction_needed'},'reviewer_reason':S,
                                            'issue_types':{'contains':{'const':'figure_not_in_cited_passage'}}}}}]
     named_findings = {name:generated['properties'][field]['items'] for name,field in (
         ('GeneratedClaim','claims'),('GeneratedEvidence','evidence'),('Gap','gaps'),('Residue','residue'),

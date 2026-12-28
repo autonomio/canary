@@ -341,8 +341,8 @@ def test_the_fault_lasts_until_a_correction_drops_the_figure_and_withholds_the_c
 
 
 ALTERED = [('uncited_figures', '0.7%'), ('uncited_figures', [0.7]), ('uncited_figures', None),
-           ('uncited_figures', []), ('uncited_figures', ['']), ('uncited_figures', ['n/a']),
-           ('issue_types', 'figure_not_in_cited_passage'), ('issue_types', ['other']), ('assessment', 'supported'),
+           ('uncited_figures', ['0.7%', '0.7%']), ('uncited_figures', []), ('uncited_figures', ['']), ('uncited_figures', ['n/a']),
+           ('issue_types', 'figure_not_in_cited_passage'), ('issue_types', ['other']), ('assessment', 'supported'), ('assessment', 'unresolved'),
            ('figures_not_checked_passage_ids', ['W1-p0009']), ('reviewer_reason', None)]
 
 
@@ -359,7 +359,7 @@ def test_the_recorded_check_contract_refuses_an_altered_figure_list(tmp_path: Pa
         jsonschema.validate(dict(check, **{field: value}), shape_of('RecordedClaimCheck'))
 
 
-@pytest.mark.parametrize('value', [[], [''], 'W1-p0009', [9], None])
+@pytest.mark.parametrize('value', [[], [''], ['P1', 'P1'], 'W1-p0009', [9], None])
 def test_the_recorded_check_contract_refuses_an_altered_unchecked_passage_list(tmp_path: Path, value: object) -> None:
     payload = seed(tmp_path, 'Agent A versus standard buffer B lowered event rates in 8 runs.')
     payload['evidence'][0]['passage_ids'].append('W1-p0009')
@@ -369,7 +369,7 @@ def test_the_recorded_check_contract_refuses_an_altered_unchecked_passage_list(t
         jsonschema.validate(dict(check, figures_not_checked_passage_ids=value), shape_of('RecordedClaimCheck'))
 
 
-@pytest.mark.parametrize('field, value', [f for f in ALTERED if f[0] != 'reviewer_reason'])
+@pytest.mark.parametrize('field, value', ALTERED)
 def test_the_exported_source_check_contract_refuses_an_altered_figure_list(tmp_path: Path, field: str, value: object) -> None:
     _, payload = completed(tmp_path)
     payload['claims'][0]['text'] = 'A synthetic attributed finding in 12 runs.'
