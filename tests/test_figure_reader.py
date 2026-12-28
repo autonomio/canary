@@ -101,3 +101,17 @@ def test_a_final_mean_can_use_the_preceding_cell_but_not_a_different_row() -> No
     cells = 'THA         4-7 (2-1)       4-2 (2-1)*        4-5 (2.3)*'
     assert values(cells) == {Fraction(v) for v in ('4.7', '2.1', '4.2', '4.5', '2.3')}
     assert values(cells + '\nChildren aged 5-9 (7.2) years') - values(cells) == {5, 9, Fraction('7.2')}
+
+
+@pytest.mark.parametrize('row, expected', [
+    ('Group A 23 145 (48%)', {23, 145, 48}),
+    ('Placebo 45 120 0.32 (n)', {45, 120, Fraction('0.32')}),
+    ('Table 2 150 patients', {2, 150}),
+    ('In Table 2 150 patients', {2, 150}),
+    ('Table 2 1 760 patients', {2, 1760}),
+    ('Control 1 760 patients', {1760}),
+    ('aged 5-9 (7.2) and 6-8 (7.1) years', {5, 9, 6, 8, Fraction('7.2'), Fraction('7.1')}),
+    ('ages 5-9 (7.2) versus 6-8 (7.1)', {5, 9, 6, 8, Fraction('7.2'), Fraction('7.1')}),
+])
+def test_columns_and_prose_keep_their_numeric_boundaries(row: str, expected: set) -> None:
+    assert values(row) == expected

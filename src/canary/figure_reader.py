@@ -27,15 +27,16 @@ DAMAGED_NEGATIVE = r'2([0-9]+\.[0-9]+)'
 REVERSED_INTERVAL = re.compile(
     rf'(?<![\d.,]){DAMAGED_NEGATIVE}\s*\(\s*{DAMAGED_NEGATIVE}\s*,\s*{DAMAGED_NEGATIVE}\s*\)')
 TABLE_COLUMN = re.compile(r'(?<=\d) (?=0\d{2}\.\d+\s+\.\d+|\d{3}/\d)')
+ARM_LABEL = r'(?:placebo|control|intervention|treatment|condition|group|arm)\b(?:[ \t]+[A-Za-z]\b)?'
 COLUMN_ROW = re.compile(
-    r'^[ \t]*(?:placebo|control|intervention|treatment|condition|group|arm)\b[ \t:]+'
-    r'(\d+(?:[ \t]+(?:\d+|\d*\.\d+))+)[ \t]*$', re.IGNORECASE | re.MULTILINE)
+    rf'^[ \t]*{ARM_LABEL}[ \t:]+(\d+(?:[ \t]+(?:\d+|\d*\.\d+))+)[ \t]*(?=\(|$)', re.IGNORECASE | re.MULTILINE)
+TABLE_LABEL = re.compile(r'\b(?:table|figure|fig\.?)\s+\d+([ \t])(?=\d)', re.IGNORECASE)
 ARGUMENTS = re.compile(r'\b(?:F|χ[²2]?|chi[²2]?)\s*[(\[]\s*\d+\s*(,)\s*\d+\s*[)\]]', re.IGNORECASE)
 DF_COLUMN = re.compile(r'(?<!\S)\d+(,)\d{3}(?=[ \t]{2,}\d+\.\d+[ \t]{2,}0?\.\d+)')
 STATISTIC = re.compile(r'\b(?:F|t|z|p|r|significance)\s*[=<>≤≥]?\s*(?:0/\d+\s+and\s+)?$', re.IGNORECASE)
 PDF_PAIR = re.compile(r'(?<![0-9.,/‐-])([0-9]+)([/‐-])([0-9]+)(?![0-9]|[.·/‐-][0-9])')
 MEAN_SPREAD = re.compile(r'(?<![\d./-])(\d+)([.·‐-])(\d)[ \t]*\(\d+([.· ‐-])\d\)')
-CELL_GAP = re.compile(r'[*†]*[ \t]+(?:[A-Za-z]+[ \t]+)?')
+CELL_GAP = re.compile(rf'[*†]*[ \t]+(?:{ARM_LABEL}[ \t]+)?', re.IGNORECASE)
 SLASH_ROW = re.compile(r'(?<![\d/])0/\d{2,3}[ \t]+0/0\d{1,2}(?:[ \t]+\d+/\d{2,3}(?![\d/]))+')
 DIRECTION_MARKS = str.maketrans({mark: ' ' for mark in '\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e'
                                                     '\u2066\u2067\u2068\u2069'})
@@ -82,7 +83,7 @@ def _notation(text: str) -> str:
         chars[column.start()] = ';'
     for row in COLUMN_ROW.finditer(text):
         chars[row.start(1):row.end(1)] = row[1].replace(' ', ';')
-    for boundary in (BOUNDS, ARGUMENTS, DF_COLUMN):
+    for boundary in (BOUNDS, ARGUMENTS, DF_COLUMN, TABLE_LABEL):
         for pair in boundary.finditer(text):
             chars[pair.start(1)] = ';'
     for citation in CITATION.finditer(''.join(chars)):
