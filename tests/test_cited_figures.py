@@ -467,7 +467,11 @@ def test_non_numeric_inputs_leave_the_calculation_pending(first: str, named: lis
     ('The change was −0.75 units.', 'The change was 20.75 (20.91, 20.59) units.', []),
     ('The change was 0.75 units.', 'The change was 20.75 (20.91, 20.59) units.', ['0.75']),
     ('The change was −0.75 units.', 'The change was 220.75 units.', ['0.75']),
-    ('The change was (−0.75 units).', 'The change was 20.75 units.', []),
+    ('The change was (−0.75 units).', 'The change was 20.75 units.', ['0.75']),
+    ('The change was −0.6.', 'Mean BMI 20.6 (20.4, 20.8).', ['0.6']),
+    ('The change was −0.6.', 'Mean BMI 20.6 (20.9, 20.7).', ['0.6']),
+    ('The change was −0.6.', '220.6 (20.8, 20.4).', ['0.6']),
+    ('The change was 0.6.', '20.6 (20.8, 20.4).', ['0.6']),
     ('The interval was 0.44–0.75 units.', 'The interval was 0.44 to 20.75 units.', ['0.75']),
     ('The interval was 0.44-0.75 units.', 'The interval was 0.44 to 20.75 units.', ['0.75'])])
 def test_a_joined_spread_counts_only_from_the_start_of_a_number(statement: str, passage: str, named: list[str]) -> None:
@@ -627,3 +631,8 @@ def test_only_a_reproduced_calculation_can_supply_a_missing_figure(formula: str,
 ])
 def test_context_preserves_whole_figures_on_both_sides(statement: str, passage: str, expected: list[str]) -> None:
     assert missing(statement, passage) == expected
+
+
+@pytest.mark.parametrize('change, baseline', [('1.5', '21.5'), ('2.5', '22.5'), ('0.6', '20.6'), ('1.5', '21.50')])
+def test_a_baseline_is_not_a_negative_change(change: str, baseline: str) -> None:
+    assert missing(f'Weight changed by −{change} kg.', f'Mean BMI was {baseline} at baseline.') == [change]

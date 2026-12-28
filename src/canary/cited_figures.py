@@ -8,7 +8,7 @@ from fractions import Fraction
 from typing import Any, NamedTuple
 
 from .envelope_text import float_text
-from .figure_reader import Figure, figures, values
+from .figure_reader import Figure, figures, negative_values, values
 from .measurement import cited_works, name_number, surnames
 from .study_table import calculation_check
 from .synthesis import reproduce
@@ -66,7 +66,7 @@ def _scalar(value: object) -> Fraction | None:
 
 
 def _matches(statement: str, figure: Figure, available: set[Fraction]) -> bool:
-    """A PDF can render a leading minus sign as the digit 2."""
+    """Only a negative statement can use a repaired negative interval."""
     start, end, value = figure
     if value in available:
         return True
@@ -74,7 +74,7 @@ def _matches(statement: str, figure: Figure, available: set[Fraction]) -> bool:
     before = statement[max(0, start - 2):start]
     return (before.endswith(('-', '−', '–', '‐')) and not before[:-1].isdigit()
             and re.fullmatch(r'[0-9]+\.[0-9]+', written) is not None
-            and Fraction('2' + written) in available)
+            and -value in available)
 
 
 class Finding(NamedTuple):
@@ -108,7 +108,8 @@ class FigureAudit:
     def _read(self, identifier: str) -> set[Fraction]:
         """Read a cited passage once for this audit."""
         if identifier not in self.readings:
-            self.readings[identifier] = values(self.texts[identifier])
+            text = self.texts[identifier]
+            self.readings[identifier] = values(text) | negative_values(text)
         return self.readings[identifier]
 
     def _sourced(self, item: object) -> bool:

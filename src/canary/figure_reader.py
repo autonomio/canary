@@ -22,6 +22,9 @@ MULTIPLY = re.compile(r'(?<=[0-9])·(?=\s*10\s*[\^⁺⁻⁰¹²³⁴⁵⁶⁷⁸
 NUMBER = re.compile(rf'(?<![0-9.·])(?P<base>{DECIMAL})(?P<scale>{POWER_OF_TEN})?')
 SEPARATORS = str.maketrans('·', '.', ', \u00a0\u2009\u202f')
 JOINED = re.compile(r'(?<![\d.])(\d+\.\d{2})6(\d+\.\d{2})(?!\d)')
+DAMAGED_NEGATIVE = r'2([0-9]+\.[0-9]+)'
+REVERSED_INTERVAL = re.compile(
+    rf'(?<![\d.,]){DAMAGED_NEGATIVE}\s*\(\s*{DAMAGED_NEGATIVE}\s*,\s*{DAMAGED_NEGATIVE}\s*\)')
 TABLE_COLUMN = re.compile(r'(?<=\d) (?=0\d{2}\.\d+\s+\.\d+|\d{3}/\d)')
 COLUMN_ROW = re.compile(
     r'^[ \t]*(?:placebo|control|intervention|treatment|condition|group|arm)\b[ \t:]+'
@@ -132,4 +135,15 @@ def values(text: object) -> set[Fraction]:
         return set()
     found = {figure.value for figure in figures(text)}
     found.update(Fraction(_cardinal(m.group())) for m in WORDS.finditer(text.lower()))
+    return found
+
+
+def negative_values(text: str) -> set[Fraction]:
+    """Recover PDF minus signs only when all three repairs put an estimate inside its interval."""
+    found = set()
+    for match in REVERSED_INTERVAL.finditer(text):
+        if all(len(part) <= DECIMAL_LENGTH for part in match.groups()):
+            estimate, low, high = (-Fraction(part) for part in match.groups())
+            if low < high and low <= estimate <= high:
+                found.update((estimate, low, high))
     return found
