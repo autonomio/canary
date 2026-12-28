@@ -1816,11 +1816,18 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         if single is not None:
             if isinstance(recorded_quantities, list):
                 effects.extend(envelope_text.outcome_words(text, single, scope_rows))
-            outcome_starts = frozenset(n['span']['start'] for _, n in _numbers(effects) if 'span' in n)
+            means, estimates = set(), set()
+            for effect in effects:
+                statistic = effect['statistic'].casefold()
+                if 'median' in statistic or statistic == 'shorter by':
+                    continue
+                starts = means if statistic.endswith(('mean', 'means')) and 'difference' not in statistic else estimates
+                starts.update(n['span']['start'] for _, n in _numbers(effect) if 'span' in n)
             numbered = _states_a_number(assertion.get('value'))
             found_issues: list[Record] = []
             compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')),
-                                                                 found_issues, passage_text, outcome_starts)
+                                                                 found_issues, passage_text, frozenset(means),
+                                                                 frozenset(estimates))
             estimated = compared is not None and from_single and ('estimate' in compared or any(
                 i['kind'] in envelope_text.ESTIMATE_LEFT_OUT for i in found_issues))
             if compared is not None and (not numbered or estimated):

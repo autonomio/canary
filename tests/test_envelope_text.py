@@ -2071,3 +2071,85 @@ def test_a_duration_estimate_beside_the_means_uses_the_checked_result():
     assert [value['estimate']['interval'][k]['span']['text'] for k in ('low', 'high')] == ['2', '4']
     assert not any(i.get('where') == 'asserted_quantities' for i in row['issues'])
     assert 'quantities' not in row['envelope']['scope']['asserted']
+
+
+@pytest.mark.parametrize(('kind', 'words', 'unit', 'subject', 'result_unit'), [
+    ('age', 'mean age 7 years', 'years', 'children', None),
+    ('duration', 'mean treatment duration 7 days', 'days', 'treatment', 'days'),
+    ('dose', 'mean dose 7 mg', 'mg', 'treatment', 'mg'),
+])
+def test_a_group_value_equal_to_a_scope_mean_cannot_take_its_words(kind, words, unit, subject, result_unit):
+    statement = f'In children ({words}), the intervention score was 5.'
+    means = recorded_groups(('G1', 'intervention', '5', None, '32'), ('G2', 'comparator', '7', None, '31'))
+    observed = quantity(kind, unit, '7', statistic='mean', subject=subject)
+    asserted = asked(kind, words, unit, '7', statistic='mean', subject=subject)
+    found = result(groups=means, outcome_kind='continuous', quantities=[observed])
+    if result_unit:
+        found['fields']['units'] = bound(result_unit)
+    item = claim(text=statement, asserted_scope=dict(SCOPE, quantities=[asserted]), assertion=ASSERTION)
+    row = built({'claims': [item], 'study_results': [found]}, passage_text={'W1-p1': statement})[0][0]
+    scope = row['envelope']['scope']
+    for side in ('asserted', 'observed'):
+        assert scope[side]['quantities'][0]['value']['decimal'] == '7'
+    groups = row['envelope']['assertion']['value']['groups']
+    assert groups[0]['mean']['span']['text'] == '5'
+    assert 'mean' not in groups[1]
+    assert not any(i['kind'] == 'effect_in_scope' for i in row['issues'])
+
+
+def test_a_confidence_interval_for_age_describes_the_population():
+    words = 'mean age 45 years, 95% CI 43 to 47 years'
+    age = asked('age', words, 'years', low='43', high='47', statistic='95% CI')
+    row = claimed(words, [age], quantities_observed=[quantity('age', 'years', low='43', high='47', statistic='95% CI')])
+    for side in ('asserted', 'observed'):
+        assert row['envelope']['scope'][side]['quantities'][0]['statistic'] == '95% CI'
+
+
+@pytest.mark.parametrize('label', ['difference', 'difference in means', 'between-group difference', 'lower limit',
+                                   'upper limit', '95% C.I.', 'mean change', 'group median'])
+def test_effect_labels_in_either_scope_are_listed(label):
+    recorded = asked('duration', '3 hours', 'hours', value='3', statistic=label)
+    row = claimed('Recovery difference 3 hours.', [recorded],
+                  quantities_observed=[quantity('duration', 'hours', '3', statistic=label)])
+    assert [i['statistic'] for i in row['issues'] if i['kind'] == 'effect_in_scope'] == [label, label]
+
+
+@pytest.mark.parametrize('words', ['difference 3 hours', '95% CI, 2 to 4 hours', 'shorter by 3 hours'])
+def test_an_outcome_duration_in_the_statement_is_not_a_missing_scope_field(words):
+    found = result(estimate=bound('-3' if 'shorter' in words else '3'), effect_measure=bound('Mean difference'),
+                   precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('2'), 'high': bound('4')})
+    found['fields']['units'] = bound('hour')
+    item = claim(text=f'Recovery ({words}).', asserted_scope=SCOPE, assertion=ASSERTION)
+    row = built({'claims': [item], 'study_results': [found]})[0][0]
+    assert not any(i.get('where') == 'asserted_quantities' for i in row['issues'])
+    if 'shorter' in words:
+        assert row['envelope']['assertion']['value']['state'] == 'unreported'
+
+
+def test_group_medians_leave_scope_without_becoming_means():
+    statement = 'Median recovery fell from 6 to 4 days during a 10-day course.'
+    found = result(outcome_kind='continuous', effect_measure=bound('Median recovery time'),
+                   quantities=[quantity('duration', 'days', v, statistic='median') for v in ('6', '4')])
+    found['fields']['units'] = bound('day')
+    medians = [asked('duration', '6 to 4 days', 'days', v, statistic='median') for v in ('6', '4')]
+    course = asked('duration', '10-day course', 'days', '10', statistic='median', subject='treatment course')
+    item = claim(text=statement, asserted_scope=dict(SCOPE, quantities=[*medians, course]), assertion=ASSERTION)
+    row = built({'claims': [item], 'study_results': [found]}, passage_text={'W1-p1': statement})[0][0]
+    assert [i['numbers'] for i in row['issues'] if i['kind'] == 'effect_in_scope'] == [['6'], ['4']] * 2
+    scope = row['envelope']['scope']
+    assert [q['subject'] for q in scope['asserted']['quantities']] == ['treatment course']
+    assert 'quantities' not in scope['observed']
+    assert 'groups' not in row['envelope']['assertion']['value']
+
+
+def test_an_estimate_cannot_supply_a_group_mean_at_the_same_position():
+    means = recorded_groups(('G1', 'intervention', '8', None, '32'), ('G2', 'comparator', '4', None, '31'))
+    found = result(groups=means, outcome_kind='continuous', estimate=bound('4'), effect_measure=bound('Mean difference'))
+    found['fields']['units'] = bound('days')
+    difference = asked('duration', '4 days', 'days', '4', statistic='difference in means')
+    item = claim(text='Intervention mean 8 (difference 4 days).', assertion=ASSERTION,
+                 asserted_scope=dict(SCOPE, quantities=[difference]))
+    row = built({'claims': [item], 'study_results': [found]})[0][0]
+    value = row['envelope']['assertion']['value']
+    assert value['estimate']['value']['span']['text'] == '4'
+    assert 'mean' not in value['groups'][1]
