@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from fractions import Fraction
 from typing import Any, NamedTuple
 
@@ -27,15 +28,18 @@ AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
 CITATION_SPAN = 80
 
 
-def _rows(items):
+def _rows(items: object) -> list[Record]:
+    """Keep only records in a list."""
     return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
 
-def _ids(items):
+def _ids(items: object) -> set[str]:
+    """Collect string identifiers from a link list."""
     return {item for item in items if isinstance(item, str)} if isinstance(items, list) else set()
 
 
-def _fields(item):
+def _fields(item: object) -> Iterator[Record]:
+    """Visit nested fields without treating saved verbatims as new citations."""
     if isinstance(item, dict):
         yield item
         for key, value in item.items():
@@ -46,7 +50,8 @@ def _fields(item):
             yield from _fields(value)
 
 
-def _scalar(value):
+def _scalar(value: object) -> Fraction | None:
+    """Return a magnitude only if the entire field is a single number."""
     if isinstance(value, float):
         value = float_text(value)
     if isinstance(value, int) and not isinstance(value, bool):
@@ -60,19 +65,23 @@ def _scalar(value):
 
 
 def _matches(statement: str, figure: Figure, available: set[Fraction]) -> bool:
+    """Match a whole figure, allowing a damaged minus sign or two statistic arguments."""
     start, end, value = figure
     if value in available:
         return True
     written = statement[start:end]
     before = statement[max(0, start - 2):start]
-    if re.fullmatch(r'[0-9]+\.[0-9]+', written) and len(written) >= 4 and before.endswith(('-', '−', '–', '‐')):
-        if not before[:-1].isdigit() and Fraction('2' + written) in available:
-            return True
+    if (len(written) >= 4 and re.fullmatch(r'[0-9]+\.[0-9]+', written)
+            and before.endswith(('-', '−', '–', '‐')) and not before[:-1].isdigit()
+            and Fraction('2' + written) in available):
+        return True
     return (bool(re.search(r'\w[\[(]$', before)) and bool(re.fullmatch(r'\d+,\d{3}', written))
             and all(Fraction(part) in available for part in written.split(',')))
 
 
 class Finding(NamedTuple):
+    """Uncited figures or the unavailable passages that prevented checking them."""
+
     missing: list[str]
     unreadable: list[str]
 
@@ -80,7 +89,8 @@ class Finding(NamedTuple):
 class FigureAudit:
     """Index a single audit snapshot. Cache readings by passage, never by claim or across rounds."""
 
-    def __init__(self, payload: Record, passages: dict[str, Record]):
+    def __init__(self, payload: Record, passages: dict[str, Record]) -> None:
+        """Index source text and reference metadata for this snapshot."""
         self.evidence = {r['id']: r for r in _rows(payload.get('evidence')) if isinstance(r.get('id'), str)}
         self.results = {r['id']: r for r in _rows(payload.get('study_results')) if isinstance(r.get('id'), str)}
         self.syntheses = _rows(payload.get('syntheses'))
@@ -97,18 +107,21 @@ class FigureAudit:
                     self.texts.setdefault(row['id'], row['text'])
         self.readings: dict[str, set[Fraction]] = {}
 
-    def _read(self, identifier):
+    def _read(self, identifier: str) -> set[Fraction]:
+        """Read a cited passage once for this audit."""
         if identifier not in self.readings:
             self.readings[identifier] = values(self.texts[identifier])
         return self.readings[identifier]
 
-    def _sourced(self, item):
+    def _sourced(self, item: Record) -> bool:
+        """Require one of this input’s own passages to state all its numbers."""
         value = item.get('value')
         scalar = _scalar(value)
         wanted = {scalar} if scalar is not None else values(value)
         return bool(wanted) and any(wanted <= self._read(i) for i in _ids(item.get('passage_ids')))
 
-    def _derived(self, fields, syntheses):
+    def _derived(self, fields: list[Record], syntheses: list[Record]) -> Iterator[Fraction | None]:
+        """Yield results of sourced calculations and independently reproduced analyses."""
         for field in fields:
             calculation = field.get('calculation')
             if field.get('origin') != 'calculated' or not isinstance(calculation, dict):
@@ -123,7 +136,8 @@ class FigureAudit:
                     if check.get('status') == 'reproduced':
                         yield from (_scalar(row.get(key)) for key in REPRODUCED)
 
-    def _named(self, statement, figure, years):
+    def _named(self, statement: str, figure: Figure, years: set[int]) -> bool:
+        """Identify labels and descriptive counts exempt from the figure check."""
         start, end, _ = figure
         if name_number(statement, start, end, self.works) is not None:
             return True
@@ -140,6 +154,7 @@ class FigureAudit:
         return bool(RUN_COUNT.match(after) and INSPECTION.search(statement[max(0, start - 60):end + 60]))
 
     def check(self, claim: Record) -> Finding:
+        """Check only evidence, results and analyses eligible for this claim."""
         syntheses = [s for s in self.syntheses if claim.get('kind') == 'derived_comparison'
                      and claim.get('id') in _ids(s.get('claim_ids'))]
         ids = _ids(claim.get('study_result_ids'))
@@ -155,7 +170,9 @@ class FigureAudit:
         years = {self.years[i] for r in [*evidence, *results] for i in _ids(r.get('reference_ids')) if i in self.years}
         available = {n for i in cited for n in self._read(i)}
         available.update(n for n in self._derived(fields, syntheses) if n is not None)
-        text = claim.get('text') if isinstance(claim.get('text'), str) else ''
+        text = claim.get('text')
+        if not isinstance(text, str):
+            text = ''
         missing = []
         for figure in figures(text):
             if not self._named(text, figure, years) and not _matches(text, figure, available):

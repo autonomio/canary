@@ -169,7 +169,7 @@ def _independence_issues(required, linked, evidence, checks):
     return issues
 
 
-def _objection(check, issue, reason):
+def _objection(check: dict, issue: str, reason: str) -> None:
     """Keep the auditor's explanation once and accumulate independent reasons for correction."""
     check.setdefault('reviewer_reason', check['reason'])
     if issue not in check['issue_types']:

@@ -22,13 +22,16 @@ MULTIPLY = re.compile(r'(?<=[0-9])·(?=\s*10\s*[\^⁺⁻⁰¹²³⁴⁵⁶⁷⁸
 NUMBER = re.compile(rf'(?<![0-9.·])(?P<base>{DECIMAL})(?P<scale>{POWER_OF_TEN})?')
 SEPARATORS = str.maketrans('·', '.', ', \u00a0\u2009\u202f')
 JOINED = re.compile(r'(?<![\d.])(\d+\.\d{2})6(\d+\.\d{2})(?!\d)')
-TABLE_COLUMN = re.compile(r'(?<=\d) (?=0\d{2}\.\d+\s+\.\d+)')
+TABLE_COLUMN = re.compile(r'(?<=\d) (?=0\d{2}\.\d+\s+\.\d+|\d{3}/\d)')
 STATISTIC = re.compile(r'\b(?:F|t|z|p|r|significance)\s*[=<>≤≥]?\s*(?:0/\d+\s+and\s+)?$', re.IGNORECASE)
 PDF_PAIR = re.compile(r'(?<![0-9.,/‐-])([0-9]+)([/‐-])([0-9]+)(?![0-9]|[.·/‐-][0-9])')
-SPREAD = re.compile(r'\s*\(\d+[.·]\d+\)')
+MEAN_SPREAD = re.compile(r'(?<![\d./-])\d+([.·‐-])\d[ \t]*\(\d+([.· ‐-])\d\)')
+SLASH_ROW = re.compile(r'(?<![\d/])0/\d{2,3}[ \t]+0/0\d{1,2}(?:[ \t]+\d+/\d{2,3}(?![\d/]))+')
+DIRECTION_MARKS = str.maketrans({chr(code): ' ' for code in range(0x202a, 0x202f)})
 
-SMALL = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split()
-TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split()
+SMALL = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+         'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
+TENS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
 CARDINALS = {**dict(zip(SMALL, range(20))), **dict(zip(TENS, range(20, 100, 10))), 'single': 1}
 SCALES = {'hundred': 100, 'thousand': 1000, 'million': 1000000}
 UNIT = '|'.join(SMALL[1:10])
@@ -38,9 +41,22 @@ WORDS = re.compile(rf'\b(?:single|{PART}(?:\s+(?:thousand|million)(?:\s+(?:and\s
 
 
 class Figure(NamedTuple):
+    """An exact magnitude and its half-open span in the original text."""
+
     start: int
     end: int
     value: Fraction
+
+
+def _table_decimals(text: str, chars: list[str]) -> None:
+    """Repair paired means and spreads, and rows of slash decimals containing a zero-padded fraction."""
+    for pair in MEAN_SPREAD.finditer(text):
+        if pair.group().startswith(('0-', '0‐')):
+            continue
+        chars[pair.start(1)] = chars[pair.start(2)] = '.'
+    for row in SLASH_ROW.finditer(text.translate(DIRECTION_MARKS)):
+        for cell in PDF_PAIR.finditer(row.group()):
+            chars[row.start() + cell.start(2)] = '.'
 
 
 def _notation(text: str) -> str:
@@ -54,13 +70,14 @@ def _notation(text: str) -> str:
         chars[citation.start():citation.end()] = ' ' * len(citation.group())
     for joined in JOINED.finditer(text):
         chars[joined.end(1)] = ' '
+    _table_decimals(''.join(chars), chars)
     for pair in PDF_PAIR.finditer(''.join(chars)):
         left, mark, right = pair.groups()
         if mark == '/':
             decimal = (left == '0' and right.startswith('0') and len(right) > 1
-                       or STATISTIC.search(text, 0, pair.start()))
+                       or STATISTIC.search(text, 0, pair.start()) is not None)
         else:
-            decimal = len(left) == len(right) == 1 and (right < left or SPREAD.match(text, pair.end()))
+            decimal = len(left) == len(right) == 1 and right < left
         if decimal:
             chars[pair.start(2)] = '.'
     return ''.join(chars)
@@ -81,6 +98,7 @@ def figures(text: str) -> Iterator[Figure]:
 
 
 def _cardinal(phrase: str) -> int:
+    """Compute the magnitude of a matched cardinal phrase."""
     subtotal = total = 0
     for word in re.findall('[a-z]+', phrase):
         if word == 'hundred':
@@ -93,7 +111,7 @@ def _cardinal(phrase: str) -> int:
     return total + subtotal
 
 
-def values(text: str) -> set[Fraction]:
+def values(text: object) -> set[Fraction]:
     """Only passages and calculation inputs may supply a number written in words."""
     if not isinstance(text, str):
         return set()
