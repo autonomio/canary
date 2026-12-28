@@ -150,8 +150,9 @@ def test_a_calculated_value_without_a_sourced_input_counts_as_unstated(inputs: l
 
 
 def test_an_input_passage_is_cited_through_the_study_result_and_must_be_readable() -> None:
-    result = calculated([{'name': 'a', 'value': '-21.3', 'unit': 'min', 'passage_ids': ['P9']}])
-    payload, passages = payload_for('The calculated difference was −24.3 minutes.', 'Changes were −21.3.',
+    result = calculated([{'name': 'a', 'value': '-21.3', 'unit': 'min', 'passage_ids': ['P9']},
+                         {'name': 'b', 'value': '3.0', 'unit': 'min', 'passage_ids': ['P1']}])
+    payload, passages = payload_for('The calculated difference was −24.3 minutes.', 'Change was +3.0.',
                                     results=['S1'], study_results=[result])
     assert uncited_figures(payload, payload['claims'][0], passages) is None
     passages['P9'] = {'id': 'P9', 'reference_id': 'W1', 'text': 'Change was −21.3.'}
@@ -449,9 +450,9 @@ assert.match(sourceCheckHtml(graph,graph.claims[0]),/Figures not checked: no tex
 """)
 
 
-@pytest.mark.parametrize('first, named', [('21.3 min', []), ('21.3 (SD 33.0) min', ['24.3']),
+@pytest.mark.parametrize('first, named', [('-21.3', []), ('-21.3 min', ['24.3']), ('21.3 (SD 33.0) min', ['24.3']),
                                           ('about twenty', ['24.3'])])
-def test_an_input_written_with_its_unit_is_read_by_every_number_it_writes(first: str, named: list[str]) -> None:
+def test_non_numeric_inputs_leave_the_calculation_pending(first: str, named: list[str]) -> None:
     stated = 'Changes were −21.3 and +3.0 minutes.'
     result = calculated([{'name': 'a', 'value': first, 'unit': 'min', 'passage_ids': ['P1']},
                          {'name': 'b', 'value': 3.0, 'unit': 'min', 'passage_ids': ['P1']}])
@@ -592,3 +593,20 @@ def test_the_audit_targets_only_unsupported_readings(tmp_path: Path, source: str
     assert check.get('uncited_figures', []) == missing_numbers
     assert corrections.targets(payload, bound) == (['C1'] if missing_numbers else [])
     assert bool(corrections.finalize(payload, bound, [])['withheld_claims']) == bool(missing_numbers)
+
+
+@pytest.mark.parametrize('formula, text, expected', [
+    ('a - b', '-99.9', ['99.9']),
+    ('a - b', '-1e999', ['1e999']),
+    ('unknown(a, b)', '-24.3', ['24.3']),
+    ('a - b', '-24.3', []),
+])
+def test_only_a_reproduced_calculation_can_supply_a_missing_figure(formula: str, text: str, expected: list[str]) -> None:
+    result = calculated([{'name': 'a', 'value': '-21.3', 'passage_ids': ['P1']},
+                         {'name': 'b', 'value': '3.0', 'passage_ids': ['P1']}])
+    estimate = result['outcome_result']['estimate']
+    estimate.update(text=text, passage_ids=[], calculation_check={'status': 'reproduced'})
+    estimate['calculation']['formula'] = formula
+    statement = f'The calculated difference was {text} minutes.'
+    assert missing(statement, 'Changes were −21.3 and +3.0 minutes.', results=['S1'], study_results=[result]) == expected
+    assert missing(statement, 'Changes were −21.3 minutes.', results=['S1'], study_results=[result]) == [text[1:]]

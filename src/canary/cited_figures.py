@@ -10,6 +10,7 @@ from typing import Any, NamedTuple
 from .envelope_text import float_text
 from .figure_reader import Figure, figures, values
 from .measurement import cited_works, name_number, surnames
+from .study_table import calculation_check
 from .synthesis import reproduce
 
 Record = dict[str, Any]
@@ -113,22 +114,31 @@ class FigureAudit:
             self.readings[identifier] = values(self.texts[identifier])
         return self.readings[identifier]
 
-    def _sourced(self, item: Record) -> bool:
-        """Require one of this input’s own passages to state all its numbers."""
-        value = item.get('value')
-        scalar = _scalar(value)
-        wanted = {scalar} if scalar is not None else values(value)
-        return bool(wanted) and any(wanted <= self._read(i) for i in _ids(item.get('passage_ids')))
+    def _sourced(self, item: object) -> bool:
+        """Require a named numeric input stated in one of its own passages."""
+        if not isinstance(item, dict) or not isinstance(item.get('name'), str):
+            return False
+        value = _scalar(item.get('value'))
+        return value is not None and any(value in self._read(i) for i in _ids(item.get('passage_ids')))
 
     def _derived(self, fields: list[Record], syntheses: list[Record]) -> Iterator[Fraction | None]:
-        """Yield results of sourced calculations and independently reproduced analyses."""
+        """Yield only reproduced calculations with sourced inputs and reproduced analyses."""
         for field in fields:
             calculation = field.get('calculation')
             if field.get('origin') != 'calculated' or not isinstance(calculation, dict):
                 continue
             inputs = calculation.get('inputs')
-            if isinstance(inputs, list) and inputs and all(isinstance(i, dict) and self._sourced(i) for i in inputs):
-                yield _scalar(field.get('text'))
+            if not isinstance(inputs, list) or not inputs or not all(map(self._sourced, inputs)):
+                continue
+            result = _scalar(field.get('text'))
+            if result is None:
+                continue
+            try:
+                check = calculation_check(field)
+            except OverflowError:
+                continue
+            if check['status'] == 'reproduced':
+                yield result
         for synthesis in syntheses:
             stats = synthesis.get('statistics')
             if isinstance(stats, dict):
