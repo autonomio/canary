@@ -8,7 +8,7 @@ from fractions import Fraction
 from typing import Any, NamedTuple
 
 from .envelope_text import float_text
-from .figure_reader import Figure, figures, negative_values, values
+from .figure_reader import Figure, calculation_number, figures, negative_values, values
 from .measurement import cited_works, name_number, surnames
 from .study_table import calculation_check
 from .synthesis import reproduce
@@ -112,31 +112,41 @@ class FigureAudit:
             self.readings[identifier] = values(text) | negative_values(text)
         return self.readings[identifier]
 
-    def _sourced(self, item: object) -> bool:
-        """Require a named numeric input stated in one of its own passages."""
-        if not isinstance(item, dict) or not isinstance(item.get('name'), str):
-            return False
-        value = _scalar(item.get('value'))
-        return value is not None and any(value in self._read(i) for i in _ids(item.get('passage_ids')))
+    def _calculated(self, field: Record) -> Fraction | None:
+        """Reproduce on a normalised copy, keeping each input tied to its own citations."""
+        calculation = field.get('calculation')
+        if not isinstance(calculation, dict):
+            return None
+        inputs = calculation.get('inputs')
+        if not isinstance(inputs, list) or not inputs:
+            return None
+        checked = []
+        for item in inputs:
+            if not isinstance(item, dict) or not isinstance(item.get('name'), str):
+                return None
+            number = calculation_number(item.get('value'))
+            value = _scalar(number)
+            if value is None or not any(value in self._read(i) for i in _ids(item.get('passage_ids'))):
+                return None
+            checked.append(dict(item, value=number))
+        text = calculation_number(field.get('text'), result=True)
+        result = _scalar(text)
+        formula = calculation.get('formula')
+        if result is None or not isinstance(formula, str):
+            return None
+        formula = formula.replace('×', '*').replace('÷', '/').replace('−', '-')
+        normal = dict(calculation, inputs=checked, formula=formula)
+        try:
+            check = calculation_check(dict(field, text=text, calculation=normal))
+        except OverflowError:
+            return None
+        return result if check['status'] == 'reproduced' else None
 
     def _derived(self, fields: list[Record], syntheses: list[Record]) -> Iterator[Fraction | None]:
         """Yield only reproduced calculations with sourced inputs and reproduced analyses."""
         for field in fields:
-            calculation = field.get('calculation')
-            if field.get('origin') != 'calculated' or not isinstance(calculation, dict):
-                continue
-            inputs = calculation.get('inputs')
-            if not isinstance(inputs, list) or not inputs or not all(map(self._sourced, inputs)):
-                continue
-            result = _scalar(field.get('text'))
-            if result is None:
-                continue
-            try:
-                check = calculation_check(field)
-            except OverflowError:
-                continue
-            if check['status'] == 'reproduced':
-                yield result
+            if field.get('origin') == 'calculated':
+                yield self._calculated(field)
         for synthesis in syntheses:
             stats = synthesis.get('statistics')
             if isinstance(stats, dict):

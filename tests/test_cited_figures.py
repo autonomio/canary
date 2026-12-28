@@ -636,3 +636,27 @@ def test_context_preserves_whole_figures_on_both_sides(statement: str, passage: 
 @pytest.mark.parametrize('change, baseline', [('1.5', '21.5'), ('2.5', '22.5'), ('0.6', '20.6'), ('1.5', '21.50')])
 def test_a_baseline_is_not_a_negative_change(change: str, baseline: str) -> None:
     assert missing(f'Weight changed by −{change} kg.', f'Mean BMI was {baseline} at baseline.') == [change]
+
+
+@pytest.mark.parametrize('text, a, b, formula, passage, expected', [
+    ('30%', '12', '40', 'a / b * 100', '12 of 40 cases', []),
+    ('30 %', '12', '40', 'a / b × 100', '12 of 40 cases', []),
+    ('31%', '12', '40', 'a / b * 100', '12 of 40 cases', ['31%']),
+    ('30%', '12', '40', 'a / b', '12 of 40 cases', ['30%']),
+    ('−24.3', '−21.3', '3.0', 'a - b', 'Changes −21.3 and 3.0', []),
+    ('−24.3', '21.3', '3.0', 'a - b', 'Changes 21.3 and 3.0', ['24.3']),
+    ('0.5', '880', '1,760', 'a / b', '880 of 1760 patients', []),
+    ('0.5', '880', '1 760', 'a / b', '880 of 1,760 patients', []),
+    ('0.5', '880', '17,60', 'a / b', '880 of 1760 patients', ['0.5']),
+    ('0.5', '880', '1,760', 'a / b', '880 of 760 patients', ['0.5']),
+])
+def test_audit_calculations_preserve_sign_and_stated_precision(
+        text: str, a: str, b: str, formula: str, passage: str, expected: list[str]) -> None:
+    result = calculated([{'name': 'a', 'value': a, 'passage_ids': ['P1']},
+                         {'name': 'b', 'value': b, 'passage_ids': ['P1']}])
+    estimate = result['outcome_result']['estimate']
+    estimate.update(text=text, passage_ids=[])
+    estimate['calculation']['formula'] = formula
+    original = json.dumps(result)
+    assert missing(f'The result was {text}.', passage, results=['S1'], study_results=[result]) == expected
+    assert json.dumps(result) == original

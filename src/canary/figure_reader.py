@@ -13,6 +13,7 @@ from .measurement import CITATION
 GROUP = r'(?:,|[ \u00a0\u2009\u202f])'
 INTEGER = rf'(?:[0-9]{{1,3}}(?:{GROUP}[0-9]{{3}}(?![0-9]))+|[0-9]+)'
 DECIMAL = rf'(?:{INTEGER}(?:[.·][0-9]+)?|[.·][0-9]+)'
+SIGNED_NUMBER = re.compile(rf'[+−-]?{DECIMAL}(?:[eE][+−-]?[0-9]+)?')
 BOUND = rf'[+−-]?{DECIMAL}\s*%?'
 BOUNDS = re.compile(
     r'\b(?:CI|CrI|PI|UI|IQR|interval|range|ranged|ranging)s?\b\s*(?:\(\d+\s*%\)\s*)?'
@@ -140,10 +141,22 @@ def values(text: object) -> set[Fraction]:
 
 def negative_values(text: str) -> set[Fraction]:
     """Recover PDF minus signs only when all three repairs put an estimate inside its interval."""
-    found = set()
+    found: set[Fraction] = set()
     for match in REVERSED_INTERVAL.finditer(text):
         if all(len(part) <= DECIMAL_LENGTH for part in match.groups()):
             estimate, low, high = (-Fraction(part) for part in match.groups())
             if low < high and low <= estimate <= high:
                 found.update((estimate, low, high))
     return found
+
+
+def calculation_number(value: object, *, result: bool = False) -> str | None:
+    """Preserve sign and decimal places. A percent result must reproduce in percentage points."""
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if result:
+        text = text.removesuffix('%').rstrip()
+    if SIGNED_NUMBER.fullmatch(text):
+        return text.translate(SEPARATORS).replace('−', '-')
+    return None
