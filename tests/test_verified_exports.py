@@ -15,7 +15,9 @@ from test_research_bundle import api, wait_bundle
 from test_coverage_evidence_ui import run_dashboard
 
 
-def finish(workspace, *, independent=True, low=True, uncertainty_review=None, evidence_check=None, text=None):
+def finish(workspace: Path, *, independent: bool = True, low: bool = True, uncertainty_review: dict | None = None,
+           evidence_check: dict | None = None, text: str | None = None) -> tuple[dict, str]:
+    """Seal a synthetic review and return its final payload and original investigation text."""
     payload,_ = prepared(workspace, text=text)
     raw=engine.read(workspace/'investigation.json')
     raw['claims'][0].update(kind='reported_finding',study_result_ids=['S1'])

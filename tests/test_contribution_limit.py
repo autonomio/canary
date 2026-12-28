@@ -61,7 +61,7 @@ def provider_record(rng, identifier):
 
 def corrected_run(workspace, *, retrieved=4, assessed=24, rounds=3):
     """A verified run whose three correction rounds each bound the whole research graph, assessed candidates included."""
-    prepared(workspace, rounds)
+    prepared(workspace, rounds, text=f'Synthetic fixture observation, revised in round {rounds}.')
     rng = random.Random(185)
     engine.write(workspace / 'selection.json', {'selected_for_review_ids': ['W1'], 'decisions': [
         {'work_id': f'W{5000 + n}', 'decision': 'exclude', 'evidence_role': 'unknown', 'priority_rank': n + 1,
@@ -94,7 +94,7 @@ def corrected_run(workspace, *, retrieved=4, assessed=24, rounds=3):
         flagged = audit_validation.bind(payload, review)
         history.append({'round': number, 'kind': 'audit', 'raw_audit': review, 'audit': flagged})
         revision = response(payload)
-        revision['investigation']['claims'][0]['text'] = f'Synthetic attributed finding, revision {"ABCDEFGH"[number]}.'
+        revision['investigation']['claims'][0]['text'] = f'Synthetic attributed finding, revised in round {number + 1}.'
         proposed, _ = corrections.apply(payload, flagged, revision)
         payload = engine.bind_payload(workspace, investigation=proposed)
         history.append({'round': number + 1, 'kind': 'correction', 'responses': revision['responses'],
@@ -151,7 +151,7 @@ def test_verified_run_that_exceeded_the_limit_now_fits_with_record_audit_and_cla
     assert metadata['verification'] == {k: v for k, v in final['verification'].items() if k != 'audit_basis'}
     assert metadata['independent_audit'] == final['independent_audit']
     assert [c['statement'] for c in compact['claims']] == [c['text'] for c in final['claims']]
-    assert compact['claims'][0]['statement'] == 'Synthetic attributed finding, revision C.'
+    assert compact['claims'][0]['statement'] == 'Synthetic attributed finding, revised in round 3.'
     assert [r.get('payload_sha256') is not None for r in metadata['claim_revisions']] == [
         'payload' in r for r in final['claim_revisions']]
     assert compact_bundle.payload(expanded) == final  # The research artifact keeps every complete round record.
