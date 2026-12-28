@@ -31,7 +31,9 @@ REVERSED_INTERVAL = re.compile(
 TABLE_COLUMN = re.compile(r'(?<=\d) (?=0\d{2}\.\d+\s+\.\d+|\d{3}/\d)')
 ARM_LABEL = r'(?:placebo|control|intervention|treatment|condition|group|arm)\b(?:[ \t]+[A-Za-z]\b)?'
 COLUMN_ROW = re.compile(
-    rf'^[ \t]*{ARM_LABEL}[ \t:]+(\d+(?:[ \t]+(?:\d+|\d*\.\d+))+)[ \t]*(?=\(|$)', re.IGNORECASE | re.MULTILINE)
+    rf'^[ \t]*(?:(?P<arm>{ARM_LABEL})|[^\W\d_][\w-]*)[ \t:]+'
+    r'(?P<cells>\d+(?:[ \t]+(?:\d+|\d*\.\d+))+)[ \t]*'
+    r'(?:(?P<percent>\([ \t]*\d+(?:\.\d+)?[ \t]*%[ \t]*\))|(?=\(|$))', re.IGNORECASE | re.MULTILINE)
 TABLE_LABEL = re.compile(r'\b(?:table|figure|fig\.?)\s+\d+([ \t])(?=\d)', re.IGNORECASE)
 ARGUMENTS = re.compile(r'\b(?:F|χ[²2]?|chi[²2]?)\s*[(\[]\s*\d+\s*(,)\s*\d+\s*[)\]]', re.IGNORECASE)
 DF_COLUMN = re.compile(r'(?<!\S)\d+(,)\d{3}(?=[ \t]{2,}\d+\.\d+[ \t]{2,}0?\.\d+)')
@@ -84,7 +86,8 @@ def _notation(text: str) -> str:
     for column in TABLE_COLUMN.finditer(text):
         chars[column.start()] = ';'
     for row in COLUMN_ROW.finditer(text):
-        chars[row.start(1):row.end(1)] = row[1].replace(' ', ';')
+        if row['arm'] or row['percent'] or len(row['cells'].split()) > 2:
+            chars[row.start('cells'):row.end('cells')] = row['cells'].replace(' ', ';')
     for boundary in (BOUNDS, ARGUMENTS, DF_COLUMN, TABLE_LABEL):
         for pair in boundary.finditer(text):
             chars[pair.start(1)] = ';'
@@ -161,3 +164,9 @@ def calculation_number(value: object) -> str | None:
     if SIGNED_NUMBER.fullmatch(text):
         return text.translate(SEPARATORS).replace('−', '-')
     return None
+
+
+def grouped_counts(text: str) -> set[Fraction]:
+    """A single space before three digits in a count followed by a percentage can be a thousands separator."""
+    return {Fraction(row['cells'].replace(' ', '')) for row in COLUMN_ROW.finditer(text)
+            if row['percent'] and re.fullmatch(r'[1-9][0-9]{0,2} [0-9]{3}', row['cells'])}

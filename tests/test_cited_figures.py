@@ -669,3 +669,29 @@ def test_audit_calculations_preserve_sign_and_stated_precision(
     original = json.dumps(result)
     assert missing(f'The result was {text}.', passage, results=['S1'], study_results=[result]) == expected
     assert json.dumps(result) == original
+
+
+@pytest.mark.parametrize('statement, passage, expected', [
+    ('There were 1760 participants.', 'N 1 760', []),
+    ('There were 1760 participants.', 'Placebo 1 760 (48%)*', []),
+    ('The placebo arm enrolled 1760 participants.', 'Placebo 1 760 (48%)', []),
+    ('The control arm enrolled 12345 participants.', 'Control 12 345 (51%)', []),
+    ('There were 23 and 145 participants.', 'Male 23 145 (48%)', []),
+    ('There were 45 and 120 participants.', 'Total 45 120 0.32', []),
+    ('There were 45120 participants.', 'Total 45 120 0.32', ['45120']),
+    ('There were 45120 participants.', 'Placebo 45 120 0.32 (n)', ['45120']),
+    ('There were 12345 participants.', 'Control 12  345 (51%)', ['12345']),
+    ('There were 12345 participants.', 'Control 12 345 (51)', ['12345']),
+    ('There were 760 participants.', 'There were 1 760 participants (48%).', ['760']),
+    ('There were 760 participants.', 'Placebo 1,760 (48%)', ['760']),
+])
+def test_table_counts_distinguish_spacing_from_known_column_boundaries(
+        statement: str, passage: str, expected: list[str]) -> None:
+    assert missing(statement, passage) == expected
+
+
+def test_an_ambiguous_grouped_count_cannot_supply_a_calculation_input() -> None:
+    result = calculated([{'name': 'a', 'value': '1760', 'passage_ids': ['P1']},
+                         {'name': 'b', 'value': '40', 'passage_ids': ['P1']}])
+    result['outcome_result']['estimate']['text'] = '1720'
+    assert missing('Difference 1720.', 'Placebo 1 760 (48%)\n40', results=['S1'], study_results=[result]) == ['1720']

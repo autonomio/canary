@@ -8,7 +8,7 @@ from fractions import Fraction
 from typing import Any, NamedTuple
 
 from .envelope_text import float_text
-from .figure_reader import Figure, calculation_number, figures, negative_values, values
+from .figure_reader import Figure, calculation_number, figures, grouped_counts, negative_values, values
 from .measurement import cited_works, name_number, surnames
 from .study_table import calculation_check
 from .synthesis import reproduce
@@ -104,12 +104,14 @@ class FigureAudit:
                 if isinstance(row.get('id'), str) and isinstance(row.get('text'), str) and row['text'].strip():
                     self.texts.setdefault(row['id'], row['text'])
         self.readings: dict[str, set[Fraction]] = {}
+        self.possible_counts: dict[str, set[Fraction]] = {}
 
     def _read(self, identifier: str) -> set[Fraction]:
         """Read a cited passage once for this audit."""
         if identifier not in self.readings:
             text = self.texts[identifier]
             self.readings[identifier] = values(text) | negative_values(text)
+            self.possible_counts[identifier] = grouped_counts(text)
         return self.readings[identifier]
 
     def _calculated(self, field: Record) -> Fraction | None:
@@ -187,6 +189,7 @@ class FigureAudit:
 
         years = {self.years[i] for r in [*evidence, *results] for i in _ids(r.get('reference_ids')) if i in self.years}
         available = {n for i in cited for n in self._read(i)}
+        available.update(n for i in cited for n in self.possible_counts[i])
         available.update(n for n in self._derived(fields, syntheses) if n is not None)
         text = claim.get('text')
         if not isinstance(text, str):
