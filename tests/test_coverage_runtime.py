@@ -1279,3 +1279,14 @@ def test_production_research_refuses_a_finite_audit_limit(tmp_path):
     import pytest
     with pytest.raises(ValueError,match='Audits have no time limit'):
         runtime.run('Q?',tmp_path,audit_seconds=600)
+
+
+
+def test_research_and_correction_put_effects_in_the_result():
+    for prompt in (protocol.research_prompt("Question?", "canary"),
+                   protocol.correction_prompt("Question?", "canary", 1),
+                   protocol.correction_prompt("Question?", "canary", 1, from_checkpoint=True)):
+        assert "mean difference) in estimate" in prompt
+        assert "confidence interval and confidence limits in precision" in prompt
+        assert "each group mean in groups[].value" in prompt
+        assert "Never put these in outcome_result.quantities or asserted_scope.quantities" in prompt
