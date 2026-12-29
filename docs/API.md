@@ -378,8 +378,9 @@ proposal, and the rejection of one, change none.
 
 For durations, the builder separates outcome differences, changes, confidence intervals and limits, and group
 means or medians from treatment and follow-up periods. Age, dose and sample-size statistics stay in scope.
-A bare mean needs a second duration in the same unit and matching values in the result's groups. Paired medians
-can also match a result that names a median measure in the same unit. A displaced statistic is listed as
+A bare mean or median needs a pair of durations matching the result's group values and unit. If group values
+are absent for a median measure, both numbers must appear in a comparison row or a labelled median column. Treatment and baseline
+durations keep their own positions even when the outcome repeats the numbers. A displaced statistic is listed as
 `effect_in_scope` with its numbers and unit. The assertion still uses the result's checked estimate, precision
 and groups. A scope number cannot supply a missing estimate, turn a median into a mean or resolve conflicting results.
 

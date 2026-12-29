@@ -2106,7 +2106,7 @@ def test_a_confidence_interval_for_age_describes_the_population():
 
 
 @pytest.mark.parametrize('label', ['difference', 'difference in means', 'between-group difference', 'lower limit',
-                                   'upper limit', '95% C.I.', 'mean change', 'group median'])
+                                   'upper limit', '95% C.I.', 'mean change', 'group median', 'treatment effect'])
 def test_effect_labels_in_either_scope_are_listed(label):
     recorded = asked('duration', '3 hours', 'hours', value='3', statistic=label)
     row = claimed('Recovery difference 3 hours.', [recorded],
@@ -2114,7 +2114,7 @@ def test_effect_labels_in_either_scope_are_listed(label):
     assert [i['statistic'] for i in row['issues'] if i['kind'] == 'effect_in_scope'] == [label, label]
 
 
-@pytest.mark.parametrize('words', ['difference 3 hours', '95% CI, 2 to 4 hours', 'shorter by 3 hours'])
+@pytest.mark.parametrize('words', ['difference 3 hours', 'treatment effect 3 hours', '95% CI, 2 to 4 hours', 'shorter by 3 hours'])
 def test_an_outcome_duration_in_the_statement_is_not_a_missing_scope_field(words):
     found = result(estimate=bound('-3' if 'shorter' in words else '3'), effect_measure=bound('Mean difference'),
                    precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('2'), 'high': bound('4')})
@@ -2129,6 +2129,7 @@ def test_an_outcome_duration_in_the_statement_is_not_a_missing_scope_field(words
 def test_group_medians_leave_scope_without_becoming_means():
     statement = 'Median recovery fell from 6 to 4 days during a 10-day course.'
     found = result(outcome_kind='continuous', effect_measure=bound('Median recovery time'),
+                   qualitative=bound('Median recovery 6 versus 4 days.'),
                    quantities=[quantity('duration', 'days', v, statistic='median') for v in ('6', '4')])
     found['fields']['units'] = bound('day')
     medians = [asked('duration', '6 to 4 days', 'days', v, statistic='median') for v in ('6', '4')]
@@ -2153,3 +2154,65 @@ def test_an_estimate_cannot_supply_a_group_mean_at_the_same_position():
     value = row['envelope']['assertion']['value']
     assert value['estimate']['value']['span']['text'] == '4'
     assert 'mean' not in value['groups'][1]
+
+
+@pytest.mark.parametrize('structured', [True, False])
+def test_baseline_medians_are_not_outcomes_of_a_median_comparison(structured):
+    statement = ('Symptoms had lasted a median of 2 versus 3 days before randomisation. '
+                 'Recovery took a median of 4 versus 6 days.')
+    groups = recorded_groups(('G1', 'intervention', '4', None, '20'), ('G2', 'comparator', '6', None, '20'))
+    pairs = [('2 versus 3 days', 'symptoms', '23'), ('4 versus 6 days', 'recovery', '46')]
+    observed = [quantity('duration', 'days', v, statistic='median', subject=s) for _, s, pair in pairs for v in pair]
+    asserted = [asked('duration', w, 'days', v, statistic='median', subject=s) for w, s, pair in pairs for v in pair]
+    found = result(outcome_kind='continuous', effect_measure=bound('Median difference'), quantities=observed,
+                   groups=groups if structured else [], qualitative=bound('Median recovery 4 versus 6 days.'))
+    found['fields']['units'] = bound('days')
+    item = claim(text=statement, asserted_scope=dict(SCOPE, quantities=asserted), assertion=ASSERTION)
+    row = built({'claims': [item], 'study_results': [found]}, passage_text={'W1-p1': 'Before randomisation 2 days and 3 days.'})[0][0]
+    assert all('mean' not in group for group in row['envelope']['assertion']['value'].get('groups', []))
+    for side in ('observed', 'asserted'):
+        assert [q['value']['decimal'] for q in row['envelope']['scope'][side]['quantities']] == ['2', '3']
+    assert [i['numbers'] for i in row['issues'] if i['kind'] == 'effect_in_scope'] == [['4'], ['6']] * 2
+
+
+def test_equal_treatment_and_outcome_means_keep_their_own_words():
+    statement = 'Antibiotics were given for a mean of 5 versus 7 days, and fever lasted 5 versus 7 days.'
+    groups = recorded_groups(('G1', 'intervention', '5', None, '20'), ('G2', 'comparator', '7', None, '20'))
+    observed = [quantity('duration', 'days', v, statistic='mean', subject='antibiotics') for v in '57']
+    asserted = [asked('duration', '5 versus 7 days', 'days', v, statistic='mean', subject='antibiotics') for v in '57']
+    found = result(outcome_kind='continuous', effect_measure=bound('Mean difference'), quantities=observed, groups=groups)
+    found['fields']['units'] = bound('days')
+    item = claim(text=statement, asserted_scope=dict(SCOPE, quantities=asserted), assertion=ASSERTION)
+    row = built({'claims': [item], 'study_results': [found]}, passage_text={'W1-p1': 'Antibiotic duration 5 days and 7 days.'})[0][0]
+    scope = row['envelope']['scope']
+    for side in ('observed', 'asserted'):
+        assert [q['value']['decimal'] for q in scope[side]['quantities']] == ['5', '7']
+    assert [q['value']['span']['start'] for q in scope['asserted']['quantities']] == [statement.index(v) for v in '57']
+    assert [g['mean']['span']['start'] for g in row['envelope']['assertion']['value']['groups']] == [
+        statement.rindex(v) for v in '57']
+
+
+@pytest.mark.parametrize('structured', [True, False])
+def test_a_median_label_does_not_override_missing_or_different_group_values(structured):
+    groups = recorded_groups(('G1', 'intervention', '4', None, '20'), ('G2', 'comparator', '6', None, '20'))
+    observed = [quantity('duration', 'days', v, statistic='median') for v in '23']
+    found = result(outcome_kind='continuous', effect_measure=bound('Median difference'), quantities=observed,
+                   groups=groups if structured else [], qualitative=bound('2 versus 3 days' if structured else '2 days (IQR 1 to 3)'))
+    found['fields']['units'] = bound('days')
+    issues = []
+    kept = envelope_text.recorded_quantities([found], issues)
+    assert [q['value']['decimal'] for q in kept] == ['2', '3']
+    assert not issues
+
+
+@pytest.mark.parametrize(('pair', 'removed'), [('46', True), ('23', False), ('24', False)])
+def test_medians_can_share_a_table_column_but_not_borrow_from_neighbors(pair, removed):
+    table = 'Arm | Baseline | Median duration\nA | 2 | 4 (3)\nB | 3 | 6 (2)'
+    observed = [quantity('duration', 'days', v, statistic='median') for v in pair]
+    found = result(outcome_kind='continuous', effect_measure=bound('Median time'), quantities=observed,
+                   groups=[], qualitative=bound(table))
+    found['fields']['units'] = bound('days')
+    issues = []
+    kept = envelope_text.recorded_quantities([found], issues)
+    assert [q['value']['decimal'] for q in kept] == ([] if removed else list(pair))
+    assert [i['kind'] for i in issues] == (['effect_in_scope'] * 2 if removed else [])

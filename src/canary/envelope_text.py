@@ -147,7 +147,8 @@ def places(statement: str, value: str, after: str = '') -> list[re.Match]:
     return list(re.finditer(rf'(?<![0-9.,{DASH}^])({"|".join(forms)}){after}(?![0-9]|[.,][0-9])', statement))
 
 
-def _stated(statement: str, value: str | None, after: str = '', outcomes: frozenset[int] = frozenset()) -> Record | None:
+def _stated(statement: str, value: str | None, after: str = '', outcomes: frozenset[int] = frozenset(),
+            reserved: frozenset[int] = frozenset()) -> Record | None:
     """The number `value` where the statement writes it, outside scope quantities (except positions in outcomes), p-values
     and, unless `after` asks for one, its confidence levels, a negative one with its minus sign: with its span when
     written once, without when written more than once, or None when not written."""
@@ -166,7 +167,7 @@ def _stated(statement: str, value: str | None, after: str = '', outcomes: frozen
              for n in (row.get('value'), row.get('low'), row.get('high')) if isinstance(n, dict) and 'span' in n
              and n['span']['start'] not in outcomes] + held
     found = [m for m in places(statement, value, after)
-             if not any(start <= m.start(1) and m.end(1) <= end for start, end in taken)]
+             if m.start(1) not in reserved and not any(start <= m.start(1) and m.end(1) <= end for start, end in taken)]
     if not found:
         return None
     if len(found) == 1:
@@ -427,7 +428,8 @@ def _unreadable(result: Record, row: Record, read: dict[str, str | None], issues
 def group_comparison(statement: str, result: Record, study: Record | None,
                      issues: list[Record], passage_text: dict[str, str] | None = None,
                      means: frozenset[int] = frozenset(),
-                     estimates: frozenset[int] = frozenset()) -> tuple[Record | None, list[str]]:
+                     estimates: frozenset[int] = frozenset(),
+                     reserved: frozenset[int] = frozenset()) -> tuple[Record | None, list[str]]:
     """The groups' results the statement states, each number taken from the study result's recorded group and kept
     where the statement writes it, and the paths of the numbers the text reader supplied because the result does not
     record them. A binary group's events come from the reader only when the result records none: the count the
@@ -461,7 +463,8 @@ def group_comparison(statement: str, result: Record, study: Record | None,
             _disagreements(statement, result, row, {'mean': value, 'sd': sd, 'size': size}, issues,
                            [{'mean': _recorded(s.get('value')), 'sd': _recorded(s.get('standard_deviation')),
                              'size': _recorded(s.get('denominator'))} for s in rows if s is not row])
-            for name, found in (('mean', _stated(statement, value, outcomes=means)), ('sd', _stated(statement, sd)),
+            for name, found in (('mean', _stated(statement, value, outcomes=means, reserved=reserved)),
+                                ('sd', _stated(statement, sd)),
                                 ('size', _stated(statement, size))):
                 if found is not None:
                     group[name] = found
@@ -1278,10 +1281,24 @@ def _recorded_amount(field: Any) -> str | None:
 
 
 EFFECT_STATISTIC = re.compile(
-    r'\b(?:differences?|mean changes?|[sw]?md|confidence (?:intervals?|limits?|bounds?)|cis?|'
+    r'\b(?:differences?|treatment effects?|mean changes?|[sw]?md|confidence (?:intervals?|limits?|bounds?)|cis?|'
     r'(?:upper|lower) (?:limits?|bounds?)|(?:group|arm) (?:means?|medians?))\b')
 SCOPE_SUBJECT = re.compile(r'^(?:treatment|therapy)$|\b(?:(?:treatment|therapy|intervention) duration|duration of (?:treatment|therapy)|'
                            r'follow[ -]?up|course|exposure|baseline|run[ -]?in|washout|enrolment|enrollment|dosing)\b', re.IGNORECASE)
+
+
+BEFORE_DURATION = re.compile(
+    r'\b(?:given|administered|treated|prescribed|received|taken)\b[^,;.]*\bfor\s+(?:a\s+)?(?:(?:mean|median)\s+of\s+)?'
+    r'(?:[0-9.]+\s+(?:versus|vs\.?)\s+)?$',
+    re.IGNORECASE)
+AFTER_DURATION = re.compile(r'\b(?:before|prior to) (?:randomi[sz]ation|enrolment|enrollment|treatment)\b', re.IGNORECASE)
+
+
+def _scope_duration(statement: str, start: int, end: int) -> bool:
+    """Read treatment and baseline cues in the clause containing this occurrence of the duration."""
+    before = statement[:start]
+    after = re.split(r'[,;.!?]', statement[end:], maxsplit=1)[0]
+    return bool(BEFORE_DURATION.search(before) or AFTER_DURATION.search(after))
 
 
 def outcome_words(statement: str, result: Record, scope: list[tuple[Record, Record]]) -> list[Record]:
@@ -1303,10 +1320,12 @@ def outcome_words(statement: str, result: Record, scope: list[tuple[Record, Reco
         if isinstance(precision, dict) and precision.get('kind') == 'confidence_interval' else []
     found = []
     for row in quantities(statement, spans=True):
-        if row['kind'] != 'duration' or _unit_key(row.get('unit')) != unit or any(_alike(row, held) for _, held in scope):
+        if row['kind'] != 'duration' or _unit_key(row.get('unit')) != unit:
             continue
         part = row.get('value') or row.get('low')
         if not isinstance(part, dict) or 'span' not in part:
+            continue
+        if any(part['span'] == (held.get(key) or {}).get('span') for _, held in scope for key in ('value', 'low', 'high')):
             continue
         before = statement[:part['span']['start']]
         value = _fraction(part.get('decimal'))
@@ -1314,7 +1333,7 @@ def outcome_words(statement: str, result: Record, scope: list[tuple[Record, Reco
             continue
         if value in means and re.search(r'\b(?:vs\.?|versus)\s*$', before, re.IGNORECASE):
             found.append(dict(row, statistic='group mean'))
-        elif value == effect and re.search(r'\b(?:difference|md|longer by)\s*(?:of|=|:)?\s*$', before, re.IGNORECASE):
+        elif value == effect and re.search(r'\b(?:difference|md|treatment effect|longer by)\s*(?:of|=|:)?\s*$', before, re.IGNORECASE):
             found.append(dict(row, statistic='difference'))
         elif -value == effect and re.search(r'\bshorter by\s*$', before, re.IGNORECASE):
             found.append(dict(row, statistic='shorter by'))
@@ -1326,6 +1345,32 @@ def outcome_words(statement: str, result: Record, scope: list[tuple[Record, Reco
     return found
 
 
+def _median_pair(text: str, value: Fraction, peers: set[Fraction]) -> bool:
+    """Look for both medians in a comparison row or down a labelled median column, excluding spreads."""
+    column = None
+    medians = set()
+    for line in text.splitlines():
+        cells = re.sub(r'\([^()]*\)|\[[^\]]*\]', ' ', line).split('|')
+        if len(cells) == 1:
+            column = None
+        else:
+            header = [i for i, cell in enumerate(cells) if re.match(r'\s*median\b', cell, re.IGNORECASE)]
+            if len(header) == 1 and not re.search(r'\d', line):
+                column = header[0]
+                medians.clear()
+                continue
+        if column is not None:
+            match = re.match(r'\s*(\d+(?:\.\d+)?)\b', cells[column]) if column < len(cells) else None
+            if match:
+                medians.add(_fraction(match[1]))
+            written = medians
+        else:
+            written = {_fraction(n) for n in re.findall(r'(?<![\d.])\d+(?:\.\d+)?(?!\d|\.\d)', ' '.join(cells))}
+        if value in written and written & peers:
+            return True
+    return False
+
+
 def _group_statistic(row: Record, name: str, results: list[Record], peers: list[Record]) -> bool:
     """A bare mean or median needs evidence of a group comparison in the same unit. A matching
     number by itself is insufficient, even for an outcome also measured in days."""
@@ -1333,7 +1378,7 @@ def _group_statistic(row: Record, name: str, results: list[Record], peers: list[
     value = _fraction(row['value'].get('decimal'))
     if not unit or value is None:
         return False
-    paired = {_fraction(_text(peer.get('value'))) for peer in peers
+    paired = {_fraction(_recorded(peer.get('value'))) for peer in peers
               if isinstance(peer, dict) and peer.get('kind') == 'duration' and _unit_key(peer.get('unit')) == unit
               and _unit_word(peer.get('statistic')) in (name, 'group ' + name, 'arm ' + name)} - {value, None}
     if not paired:
@@ -1344,12 +1389,16 @@ def _group_statistic(row: Record, name: str, results: list[Record], peers: list[
             continue
         if _unit_key(_text(fields.get('units'))) != unit:
             continue
-        measure_name = (_text(outcome.get('effect_measure')) or '').casefold()
-        if name == 'median' and 'median' in measure_name:
-            return True
         groups = {_fraction(_recorded(g.get('value'), signed=True)) for g in _list(outcome.get('groups'))
-                  if isinstance(g, dict)}
-        if value in groups and groups & paired:
+                  if isinstance(g, dict)} - {None}
+        if groups:
+            if value in groups and groups & paired:
+                return True
+            continue
+        if name != 'median' or 'median' not in _unit_word(_text(outcome.get('effect_measure'))):
+            continue
+        if any(_median_pair(_text(field) or '', value, paired)
+               for field in (outcome.get('qualitative'), fields.get('value'))):
             return True
     return False
 
@@ -1369,7 +1418,8 @@ def _outcome_statistic(row: Record, results: list[Record], issues: list[Record],
     return True
 
 
-def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Record]:
+def recorded_quantities(results: list[Record], issues: list[Record],
+                        scope: tuple[Record, ...] = ()) -> list[Record]:
     """The doses, durations, ages and sample sizes the study results record, as 1.6 quantities, each once. A row whose
     numbers are not plain decimals, whose sample size is not a whole number, or that is no quantity row the protocol
     records, is listed and left out."""
@@ -1419,7 +1469,9 @@ def recorded_quantities(results: list[Record], issues: list[Record]) -> list[Rec
                     row['analysis_population'] = _unstated('unreported', 'The study does not name the analysis population.')
                 elif population == 'not_applicable':
                     row['analysis_population'] = _unstated('not_applicable', 'The subjects are not trial participants.')
-            if _outcome_statistic(row, [result], issues, place, recorded['quantities']):
+            held = any(other.get('subject') == row.get('subject') and other.get('statistic') == row.get('statistic')
+                       and _alike(row, other) for other in scope)
+            if not held and _outcome_statistic(row, [result], issues, place, recorded['quantities']):
                 continue
             key = (_signature(row), row.get('subject'), row.get('statistic'), json.dumps(row.get('analysis_population')))
             if key not in seen:
@@ -1454,13 +1506,13 @@ def observed_scope_quantities(rows: list[Record], issues: list[Record]) -> dict[
 
 
 def observed_quantities(results: list[Record], studies: dict[str, Record],
-                        issues: list[Record] | None = None) -> tuple[list[Record], list[int]]:
+                        issues: list[Record] | None = None, scope: tuple[Record, ...] = ()) -> tuple[list[Record], list[int]]:
     """The doses, durations, ages and sample sizes of the claim's study results, each once, and the positions of those
     the text reader supplied. Recorded quantities come first. The reader adds, from each result's text, a kind that
     result records none of; a quantity of a kind the result records that no recorded row holds is listed, never
     added."""
     issues = [] if issues is None else issues
-    found = recorded_quantities(results, issues)
+    found = recorded_quantities(results, issues, scope)
     kinds: dict[Any, set] = {}
     comparable: dict[Any, list[Record]] = {}
     for result in results:
@@ -1468,7 +1520,7 @@ def observed_quantities(results: list[Record], studies: dict[str, Record],
         rows = recorded.get('quantities') if isinstance(recorded.get('quantities'), list) else []
         key = result.get('id') if isinstance(result.get('id'), str) else None
         kinds.setdefault(key, set()).update(q['kind'] for q in rows if isinstance(q, dict) and isinstance(q.get('kind'), str))
-        comparable.setdefault(key, []).extend(recorded_quantities([result], []))
+        comparable.setdefault(key, []).extend(recorded_quantities([result], [], scope))
     held = {_signature(row) for row in found}
     read = []
     for result_id, text in result_texts(results, studies):
@@ -1676,11 +1728,12 @@ def quantity_rows(statement: str, recorded: list[Any], results: list[Record],
                                                              'not_applicable')):
             bad.append('analysis_population')
         words = quantity.get('words')
-        at = _words(statement, words, seen.get(words, 0) if isinstance(words, str) else 0)
+        occurrence = (words, tuple(numbers.items())) if isinstance(words, str) else None
+        at = _words(statement, words, seen.get(occurrence, 0))
         if at is None:
             bad.append('words')
         else:
-            seen[words] = seen.get(words, 0) + 1
+            seen[occurrence] = seen.get(occurrence, 0) + 1
         if bad:
             issues.append({'kind': 'asserted_quantity_malformed', **place, 'fields': list(dict.fromkeys(bad))})
             continue
@@ -1702,7 +1755,9 @@ def quantity_rows(statement: str, recorded: list[Any], results: list[Record],
                 _unstated('unreported', 'The claim does not name the analysis population.') if population == 'not_reported'
                 else _unstated('not_applicable', 'The subjects are not trial participants.') if population == 'not_applicable'
                 else _unstated('unknown', 'Another population; the claim does not give its name.'))
-        if _outcome_statistic(row, results, issues, place, recorded):
+        start = (row.get('value') or row.get('low') or {}).get('span', {}).get('start', at)
+        context = kind == 'duration' and _scope_duration(statement, start, end)
+        if not context and _outcome_statistic(row, results, issues, place, recorded):
             effects.append(row)
         else:
             found.append((place, row))

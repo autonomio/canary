@@ -1811,6 +1811,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         quantity_issues: list[Record] = []
         scope_rows, effects = envelope_text.quantity_rows(
             text, recorded_quantities if isinstance(recorded_quantities, list) else [], own, quantity_issues)
+        durations = tuple(row for _, row in scope_rows if row['kind'] == 'duration')
         single = mine[0] if len(mine) == 1 else None if pooled_by else basis
         read = []
         if single is not None:
@@ -1823,11 +1824,13 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                     continue
                 starts = means if statistic.endswith(('mean', 'means')) and 'difference' not in statistic else estimates
                 starts.update(n['span']['start'] for _, n in _numbers(effect) if 'span' in n)
+            non_means = [*durations, *(row for row in effects if 'median' in row['statistic'].casefold())]
+            reserved = frozenset(n['span']['start'] for _, n in _numbers(non_means) if 'span' in n)
             numbered = _states_a_number(assertion.get('value'))
             found_issues: list[Record] = []
             compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')),
                                                                  found_issues, passage_text, frozenset(means),
-                                                                 frozenset(estimates))
+                                                                 frozenset(estimates), reserved)
             estimated = compared is not None and from_single and ('estimate' in compared or any(
                 i['kind'] in envelope_text.ESTIMATE_LEFT_OUT for i in found_issues))
             if compared is not None and (not numbered or estimated):
@@ -1857,7 +1860,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             row['design'] = design
         randomised_relation(assertion, envelope.get('scope'), row['recorded_by']['assertion'], design, issues)
         envelope['assertion'] = assertion
-        observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues)
+        observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues, durations)
         if observed_quantities and 'observed' in envelope.get('scope', {}):
             scope_quantities = envelope_text.observed_scope_quantities(observed_quantities, issues)
             envelope['scope']['observed']['quantities'] = list(scope_quantities.values())
