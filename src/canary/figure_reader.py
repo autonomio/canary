@@ -53,7 +53,7 @@ SCALES = {'hundred': 100, 'thousand': 1000, 'million': 1000000}
 UNIT = '|'.join(SMALL[1:10])
 PAIR = rf"(?:(?:{'|'.join(TENS)})(?:[\s‐‑–-]+(?:{UNIT}))?|{'|'.join(SMALL)})"
 PART = rf'(?:(?:{UNIT})\s+hundred(?:\s+(?:and\s+)?{PAIR})?|{PAIR})'
-WORDS = re.compile(rf'\b(?:single|{PART}(?:\s+(?:thousand|million)(?:\s+(?:and\s+)?{PART})?)?)\b')
+WORDS = re.compile(rf'\b(?:single|{PART}(?:\s+(?:thousand|million)(?:\s+(?:and\s+)?{PART})?)?)\b', re.IGNORECASE)
 
 
 class Figure(NamedTuple):
@@ -136,12 +136,18 @@ def _cardinal(phrase: str) -> int:
     return total + subtotal
 
 
+def word_figures(text: str) -> Iterator[Figure]:
+    """Keep whole cardinal phrases and their positions for unit conversions."""
+    for match in WORDS.finditer(text):
+        yield Figure(match.start(), match.end(), Fraction(_cardinal(match.group().lower())))
+
+
 def values(text: object) -> set[Fraction]:
     """Only passages and calculation inputs may supply a number written in words."""
     if not isinstance(text, str):
         return set()
     found = {figure.value for figure in figures(text)}
-    found.update(Fraction(_cardinal(m.group())) for m in WORDS.finditer(text.lower()))
+    found.update(f.value for f in word_figures(text))
     return found
 
 

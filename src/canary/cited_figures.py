@@ -8,7 +8,7 @@ from fractions import Fraction
 from typing import Any, NamedTuple
 
 from .envelope_text import float_text
-from .figure_equivalence import equivalent
+from .figure_equivalence import Timings, equivalent
 from .figure_reader import Figure, calculation_number, figures, grouped_counts, negative_values, values
 from .measurement import cited_works, name_number, surnames
 from .study_table import calculation_check
@@ -105,6 +105,7 @@ class FigureAudit:
             for row in _rows(field.get('verbatims')):
                 if isinstance(row.get('id'), str) and isinstance(row.get('text'), str) and row['text'].strip():
                     self.texts.setdefault(row['id'], row['text'])
+        self.timings: dict[str, Timings] = {}
         self.readings: dict[str, set[Fraction]] = {}
         self.possible_counts: dict[str, set[Fraction]] = {}
 
@@ -203,7 +204,7 @@ class FigureAudit:
             if not self._named(text, figure, years) and not _matches(text, figure, available):
                 end = figure.end + int(text.startswith('%', figure.end))
                 written = text[figure.start:end]
-                if proof := equivalent(text, figure, sources, results):
+                if proof := equivalent(text, figure, sources, results, self.timings):
                     proofs.append(dict(figure=written, start=figure.start, **proof))
                 else:
                     missing.append(written)

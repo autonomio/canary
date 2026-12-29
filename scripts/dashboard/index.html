@@ -6375,7 +6375,7 @@ ${measureSetupHtml(m)}</details>`;
     const issueTypes=texts(check.issue_types), unchecked=texts(check.figures_not_checked_passage_ids), figures=texts(check.uncited_figures);
     const proofs=(Array.isArray(check.figure_equivalences) ? check.figure_equivalences : []).map(row=>{
       if(typeof row?.figure!=='string' || typeof row.calculation!=='string' || !texts(row.passage_ids).length) return '<p>Figure calculation unavailable.</p>';
-      return `<p>Verified ${esc(row.figure)} by calculation · ${esc(row.calculation)} · ${texts(row.passage_ids).map(id=>esc(id)).join(", ")}</p>`;
+      return `<p>Arithmetic only for ${esc(row.figure)} · ${esc(row.calculation)} · ${texts(row.passage_ids).map(id=>esc(id)).join(", ")}</p>`;
     }).join("");
     const ids=[...new Set(Array.isArray(check.paragraph_ids) ? check.paragraph_ids : [])];
     const sources=ids.map((id,i)=>{

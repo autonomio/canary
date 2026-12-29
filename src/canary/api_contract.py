@@ -209,7 +209,7 @@ def schemas():
                       'passage_ids':dict(arr(dict(S,minLength=1)),minItems=1,uniqueItems=True)},
                      ['figure','start','calculation','passage_ids'])
     figure_fields = {
-        'figure_equivalences':dict(arr(equivalent),minItems=1,description='Figures verified by calculation from cited passages. start is the code point offset in the claim.'),
+        'figure_equivalences':dict(arr(equivalent),minItems=1,description='Arithmetic from cited passages. The auditor judges whether the comparison applies. start is the code point offset in the claim.'),
         'uncited_figures':dict(arr(dict(S, pattern='[0-9]')), minItems=1, uniqueItems=True, description='figure_not_in_cited_passage '
                                'only: the figures, as the statement writes them, that nothing the claim cites gives: no '
                                'cited passage, no value its study results record with support and no synthesis '

@@ -1208,6 +1208,7 @@ software stays named as the proposer.
 ## Findings and exact source reconstruction
 
 A recorded claim check or exported source check can include `figure_equivalences`.
+These calculations check arithmetic only. The auditor judges the meaning.
 Each entry gives the written `figure`, its zero-based `start` in Unicode code
 points in the audited claim, the `calculation` and the cited `passage_ids`.
 Two occurrences of the same figure can have different calculations. A check

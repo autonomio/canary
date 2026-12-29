@@ -726,14 +726,26 @@ def test_whole_year_upper_bound_requires_the_eligibility_limit_and_paired_strata
     assert restatement(text, rows, []).equivalences[0]['passage_ids'] == ['W1-p0001', 'W1-p0002']
     assert restatement(text, rows, [], reference='W2').missing == ['49']
     assert restatement(text, [rows[0], '≤50 years old | >50 years old'], []).missing == ['49']
-    assert restatement(text.replace('49', '49 months'), rows, []).missing == ['49']
+    for unit in [' months', '-month-old', ' mo', ' weeks', '–day-old']:
+        assert restatement(text.replace('49', '49' + unit), rows, []).missing == ['49']
 
 
 def test_two_arm_total_requires_a_cited_pair_and_distinct_groups() -> None:
     """Keep repeated outcomes separate from a crossover or overlapping samples."""
     text = 'A comparison of 42 matched students.'
     groups = [{'group_id': i, 'denominator': {'text': n}} for i, n in [('A', '22'), ('B', '20')]]
-    pair = 'Test group (n = 22) and a control group (n = 20).'
+    counts = 'Test group (n = 22) and a control group (n = 20).'
+    division = 'Participants were divided into two groups.'
+    pair = division + ' ' + counts
+    assert restatement(text, [counts], groups).missing == ['42']
+    proof = restatement(text, [division, counts], groups).equivalences[0]
+    assert proof['passage_ids'] == ['W1-p0001', 'W1-p0002']
+    for conflict in ['The same patients served in both conditions.', 'Patients crossed over.',
+                     'Participants served as their own controls.', 'Patients overlapped between groups.']:
+        assert restatement(text, [pair, conflict], groups).missing == ['42']
+    three = 'An exercise group (n = 20), a diet group (n = 22) and a control group (n = 20).'
+    assert restatement(text, [three], groups).missing == ['42']
+    assert restatement(text, [division, three], groups).missing == ['42']
     assert restatement(text, [pair, 'Repeated measures analysis.'], groups).equivalences[0]['calculation'] == '22 + 20 = 42'
     assert restatement(text, [pair], groups, reference='W2').missing == ['42']
     for rows in [[pair, 'Overlapping groups'], ['Crossover. ' + pair], ['22 samples and 20 tests']]:
@@ -791,7 +803,7 @@ def test_calculation_is_visible_on_current_checks_only(tmp_path: Path) -> None:
     source['figure_equivalences'].extend([None, {'figure': '1', 'calculation': '<bad>', 'passage_ids': ['P']}])
     run_dashboard(tmp_path, graph, """
 const html=sourceCheckHtml(graph,graph.claims[0]);
-assert.match(html,/one hour = 60 min before/);
+assert.match(html,/Arithmetic only for 60 · one hour = 60 min before/);
 assert.match(html,/&lt;bad&gt;/);
 assert.match(html,/Figure calculation unavailable/);
 """)
@@ -799,3 +811,22 @@ assert.match(html,/Figure calculation unavailable/);
     coverage_export.export_bundle(tmp_path)
     assert 'figure_equivalences' not in json.loads((tmp_path/'answer.json').read_text())['source_checks'][0]
     assert json.loads((tmp_path/'audit.json').read_text()) == recorded
+
+
+@pytest.mark.parametrize(('source', 'right', 'wrong'), [
+    ('1·5 hours', '90 minutes', '300 minutes'),
+    ('twenty one hours', '1260 minutes', '60 minutes'),
+    ('twenty-one hours', '1260 minutes', '60 minutes'),
+    ('1,200 minutes', '20 hours', '200 hours'),
+    ('90 minutes', '1.5 hours', '15 hours'),
+])
+def test_time_conversion_uses_whole_figures_and_preserves_claim_notation(source: str, right: str, wrong: str) -> None:
+    """Check multiple requests against the same passage and isolate the next audit."""
+    payload, passages = payload_for(f'Sampled {wrong} after dosing.', f'Sampled {source} after dosing.')
+    reader = FigureAudit(payload, passages)
+    claim = payload['claims'][0]
+    assert reader.check(claim).missing == [wrong.split()[0]]
+    claim['text'] = f'Sampled {right} after dosing.'
+    assert reader.check(claim).equivalences[0]['calculation'] == f'{source} = {right} after'
+    passages['P1']['text'] = 'No time recorded.'
+    assert FigureAudit(payload, passages).check(claim).missing == [right.split()[0]]

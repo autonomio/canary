@@ -4,22 +4,30 @@ from __future__ import annotations
 
 import re
 from fractions import Fraction
+from itertools import chain
 from typing import Any
 
 from .envelope_text import DECIMAL_LENGTH
-from .figure_reader import Figure
+from .figure_reader import Figure, figures, word_figures
 
 Record = dict[str, Any]
 Sources = dict[str, str]
+Timings = dict[tuple[Fraction, str], str]
 SECONDS = {'second': 1, 'sec': 1, 'minute': 60, 'min': 60, 'hour': 3600, 'hr': 3600,
            'day': 86400, 'week': 604800}
 TIME = re.compile(r'\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)\s+(before|after)\b', re.IGNORECASE | re.ASCII)
-TIMING = re.compile(r'(?<![\w.−/-])(?<![0-9],)(one|[0-9]+(?:\.[0-9]+)?)' + TIME.pattern, re.IGNORECASE | re.ASCII)
+YEAR_END = re.compile(r'(?:$|[.,;:)]|\s+(?:years?|yrs?|y|with|in|at|who|and|were|had|participated)\b|[-– ]year-old\b)', re.IGNORECASE)
 AGE = re.compile(r'\baged?\s+([0-9]+)\s*[-–]\s*$', re.IGNORECASE)
 PEOPLE = re.compile(r'(?=\s+(?:matched|learners|students|participants|patients|subjects)\b)'
                     r'(?:\s+[a-z-]+){0,5}\s+(?:learners|students|participants|patients|subjects)\b', re.IGNORECASE)
 PAIR = re.compile(r'\bgroup\s*\(n\s*=\s*([0-9]+)\)\s+and\s+(?:a |the )?control group\s*\(n\s*=\s*([0-9]+)\)', re.IGNORECASE)
-OVERLAP = re.compile(r'\b(?:overlapping|cross[ -]?over|same participants|shared participants|participants in both groups)\b', re.IGNORECASE)
+DIVISION = re.compile(r'\b(?:divid(?:e|ed)|split|assign(?:ed)?|randomi[sz](?:e|ed)|allocat(?:e|ed))'
+                      r'(?:\s+\w+){0,5}\s+(?:into|to)\s+(?:two|2)\s+(?:groups|arms)\b'
+                      r'|\b(?:two|2)[ -](?:independent|parallel|disjoint) (?:arms|groups)\b', re.IGNORECASE)
+CONFLICT = re.compile(r'\b(?:overlap\w*|cross(?:ed)?[ -]?over|same (?:participants|subjects|patients|people)|'
+                      r'shared participants|in both (?:groups|arms|conditions)|own controls?|within[ -]subjects?|'
+                      r'(?:three|four|five|[3-9])[ -](?:arms?|groups?))\b', re.IGNORECASE)
+ARM_COUNT = re.compile(r'\b(?:group|arm)\s*\(n\s*=', re.IGNORECASE)
 RATIO = re.compile(r'(?<![\d./])([0-9]+)\s*/\s*([0-9]+)(?![\d/]|\.\d)\s*(?:count,?\s*)?(?:which\s+)?'
                    r'(?:rounds? to|=|is|or)\s*$', re.IGNORECASE)
 DENOMINATOR = re.compile(r'(?<![\d.])([0-9]+)\s+of\s+$', re.IGNORECASE)
@@ -44,16 +52,33 @@ def _count(group: Record, name: str) -> int | None:
     return None
 
 
-def _timing(value: Fraction, timing: re.Match[str], sources: Sources) -> Record | None:
-    """Convert fixed units only for the same temporal direction."""
-    unit, direction = timing.group(1).lower(), timing.group(2).lower()
-    for pid, passage in sources.items():
-        for amount, other, side in TIMING.findall(passage.lower()):
-            if side != direction or len(amount) > DECIMAL_LENGTH:
+def _seconds(value: Fraction, unit: str) -> Fraction:
+    """Convert a complete time quantity to an exact common scale."""
+    return value * SECONDS[unit.lower().rstrip('s')]
+
+
+def _timings(text: str) -> Timings:
+    """Index full numeric and verbal spans, never a suffix of a larger number."""
+    readings: Timings = {}
+    if re.search(r'\b(?:before|after)\b', text, re.IGNORECASE):
+        for start, end, value in chain(figures(text), word_figures(text)):
+            timing = TIME.match(text, end)
+            if not timing or (start and (text[start - 1].isalnum() or text[start - 1] in '−-/.,·')):
                 continue
-            n = Fraction(1 if amount == 'one' else amount)
-            if n * SECONDS[other.rstrip('s')] == value * SECONDS[unit.rstrip('s')]:
-                return _proof(f'{amount} {other} = {value} {unit} {direction}', pid)
+            key = _seconds(value, timing[1]), timing[2].lower()
+            readings.setdefault(key, text[start:timing.end(1)])
+    return readings
+
+
+def _timing(text: str, figure: Figure, timing: re.Match[str], sources: Sources,
+            cache: dict[str, Timings]) -> Record | None:
+    """Convert fixed units only for the same temporal direction."""
+    key = _seconds(figure.value, timing[1]), timing[2].lower()
+    for pid, passage in sources.items():
+        if pid not in cache:
+            cache[pid] = _timings(passage)
+        if original := cache[pid].get(key):
+            return _proof(f'{original} = {text[figure.start:figure.end + timing.end()]}', pid)
     return None
 
 
@@ -78,14 +103,26 @@ def _total(total: int, groups: list[Record], sources: Sources) -> Record | None:
     """Sum distinct arms only with paired counts and a matching two-group result."""
     if len(groups) != 2 or not all(isinstance(g.get('group_id'), str) and g['group_id'] for g in groups):
         return None
-    if groups[0]['group_id'] == groups[1]['group_id'] or any(OVERLAP.search(t) for t in sources.values()):
+    if groups[0]['group_id'] == groups[1]['group_id'] or any(CONFLICT.search(t) for t in sources.values()):
         return None
     a, b = (_count(g, 'denominator') for g in groups)
     if a and b and a + b == total:
         for pid, passage in sources.items():
-            for left, right in PAIR.findall(passage):
+            pairs = PAIR.findall(passage)
+            if not pairs:
+                continue
+            prefix, _, number = pid.rpartition('-p')
+            context = [pid]
+            if number.isdecimal() and len(number) <= DECIMAL_LENGTH:
+                previous = f'{prefix}-p{int(number) - 1:0{len(number)}d}'
+                if previous in sources and not DIVISION.search(passage):
+                    context.insert(0, previous)
+            evidence = ' '.join(sources[i] for i in context)
+            if not DIVISION.search(evidence) or len(ARM_COUNT.findall(evidence)) != 2:
+                continue
+            for left, right in pairs:
                 if sorted([left, right]) == sorted([str(a), str(b)]):
-                    return _proof(f'{left} + {right} = {total}', pid)
+                    return _proof(f'{left} + {right} = {total}', *context)
     return None
 
 
@@ -129,7 +166,8 @@ def _arm(events: str, total: int, after: str, group: Record, sources: Sources) -
     return None
 
 
-def equivalent(text: str, figure: Figure, sources: Sources, results: list[Record]) -> Record | None:
+def equivalent(text: str, figure: Figure, sources: Sources, results: list[Record],
+               cache: dict[str, Timings]) -> Record | None:
     """Find a cited calculation for one otherwise missing figure without expanding the literal value set."""
     start, end, value = figure
     before, after = text[:start], text[end:]
@@ -137,7 +175,7 @@ def equivalent(text: str, figure: Figure, sources: Sources, results: list[Record
     if before.endswith(('−', '-', '–')) and not age:
         return None
     if timing := TIME.match(after):
-        return _timing(value, timing, sources)
+        return _timing(text, figure, timing, sources, cache)
     ratio = RATIO.search(before) if after.startswith('%') else None
     arm = DENOMINATOR.search(before)
     people = PEOPLE.match(after) if not arm else None
@@ -148,7 +186,7 @@ def equivalent(text: str, figure: Figure, sources: Sources, results: list[Record
         if not isinstance(refs, list):
             continue
         linked = {pid: t for pid, t in sources.items() if '-p' in pid and pid.rpartition('-p')[0] in refs}
-        if age and value.denominator == 1 and not re.match(r'\s*(?:months?|weeks?|days?|hours?)\b', after, re.IGNORECASE):
+        if age and value.denominator == 1 and YEAR_END.match(after):
             system = _field(_field(result, 'fields'), 'system')
             if proof := _age(age[1], int(value), system, linked):
                 return proof
