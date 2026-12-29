@@ -376,6 +376,19 @@ change an envelope are those recording an envelope part, a risk-of-bias, missing
 value correction. A proposed assessment changes the envelope's note on it, so it counts; an envelope or correction
 proposal, and the rejection of one, change none.
 
+For durations, the builder separates outcome differences, changes, confidence intervals and limits, and group
+means or medians from treatment and follow-up periods. Age, dose and sample-size statistics stay in scope.
+A bare mean needs a matching pair of group values. When the result omits its unit, an explicit comparison
+such as “a mean of 14 versus 11 hours” can still identify the pair. Equal means require two matching groups.
+Treatment and baseline durations keep their own positions even when the outcome repeats the numbers.
+The builder checks a bare median against both group values and the unit. If group values are absent for
+a median measure, both numbers must appear in a comparison row or a labelled median column.
+
+Each displaced statistic is listed as `effect_in_scope` with its numbers and unit. The assertion uses the
+result's checked estimate, precision and groups. The continuous group field `mean` cannot represent a median.
+When only the group medians are stated and the difference is absent, the estimate stays unreported.
+A scope number cannot supply a missing estimate or resolve conflicting results.
+
 The research model records each claim's asserted scope and assertion with the claim, from protocol 0.25.0 on; runs
 before that send them as unknown. From 0.30.0 the asserted scope also records each dose, duration, age and sample size
 the statement writes, as a value or range with its unit and its words in the statement, and the outcome time point it

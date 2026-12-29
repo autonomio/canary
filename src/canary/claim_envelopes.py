@@ -1766,7 +1766,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
         issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
         from_single = False
-        text = claim.get('text') if isinstance(claim.get('text'), str) else ''
+        text = claim['text'] if isinstance(claim.get('text'), str) else ''
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
         recorded_value = row['recorded_by']['assertion'] in ('person', 'people disagree')
@@ -1806,13 +1806,34 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 unstated('not_applicable', 'The claim rests on no study result.')
         stated_only(text, assertion, issues)
         envelope_text.stated_level(text, assertion, issues, envelope_text.level_sources(basis, passage_text))
+        numbers = asserted_numbers(claim, person, disputed)
+        recorded_quantities = numbers.get('quantities')
         single = mine[0] if len(mine) == 1 else None if pooled_by else basis
+        pairs, protected = envelope_text.duration_pairs(text, single) if single is not None else ([], set())
+        quantity_issues: list[Record] = []
+        scope_rows, effects = envelope_text.quantity_rows(
+            text, recorded_quantities if isinstance(recorded_quantities, list) else [], own, quantity_issues, tuple(pairs))
+        durations = tuple(row for _, row in scope_rows if envelope_text.scope_duration(text, row, own))
         read = []
         if single is not None:
+            effects.extend(pairs)
+            if isinstance(recorded_quantities, list):
+                effects.extend(envelope_text.outcome_words(text, single, scope_rows))
+            means: set[int] = set()
+            estimates: set[int] = set()
+            for effect in effects:
+                statistic = effect['statistic'].casefold()
+                if 'median' in statistic or statistic == 'shorter by':
+                    continue
+                starts = means if statistic.endswith(('mean', 'means')) and 'difference' not in statistic else estimates
+                starts.update(n['span']['start'] for _, n in _numbers(effect) if 'span' in n)
+            non_means = [*durations, *(row for row in effects if 'median' in row['statistic'].casefold())]
+            reserved = frozenset(n['span']['start'] for _, n in _numbers(non_means) if 'span' in n) | protected
             numbered = _states_a_number(assertion.get('value'))
             found_issues: list[Record] = []
             compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')),
-                                                                 found_issues, passage_text)
+                                                                 found_issues, passage_text, frozenset(means),
+                                                                 frozenset(estimates), reserved)
             estimated = compared is not None and from_single and ('estimate' in compared or any(
                 i['kind'] in envelope_text.ESTIMATE_LEFT_OUT for i in found_issues))
             if compared is not None and (not numbered or estimated):
@@ -1842,28 +1863,28 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             row['design'] = design
         randomised_relation(assertion, envelope.get('scope'), row['recorded_by']['assertion'], design, issues)
         envelope['assertion'] = assertion
-        observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues)
+        observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues, durations, text)
         if observed_quantities and 'observed' in envelope.get('scope', {}):
             scope_quantities = envelope_text.observed_scope_quantities(observed_quantities, issues)
             envelope['scope']['observed']['quantities'] = list(scope_quantities.values())
             read.extend(f'/scope/observed/quantities/{i}' for i, original in enumerate(scope_quantities)
                         if original in observed_read)
-        numbers = asserted_numbers(claim, person, disputed)
         listed = len(issues)
         times = envelope_text.time_points(own) | envelope_text.claimed_time_point(text, numbers.get('time_point'), own, issues)
         claimed = []
         by_person = 0
         stated_time = None if any(i['kind'] in ('asserted_time_point_malformed', 'time_point_not_in_result')
                                   for i in issues[listed:]) else envelope_text.asserted_time_point(text, numbers.get('time_point'))
-        if isinstance(numbers.get('quantities'), list):
+        if isinstance(recorded_quantities, list):
+            issues.extend(quantity_issues)
             stated_quantities = envelope_text.claimed_quantities(
-                text, numbers['quantities'], observed_quantities, issues, envelope_text.sample_totals(own),
+                scope_rows, observed_quantities, issues, envelope_text.sample_totals(own),
                 envelope_text.group_totals(own, studies), envelope_text.stated_roles(assertion.get('value')))
-            envelope_text.unrecorded_quantities(text, stated_quantities, times, issues)
+            envelope_text.unrecorded_quantities(text, stated_quantities, times, issues, effects)
             claimed = [f'/scope/asserted/quantities/{i}' for i in range(len(stated_quantities))]
             by_person = len(stated_quantities) if 'quantities' in person_numbers(person, disputed) else 0
         else:
-            if numbers.get('quantities') is not None:
+            if recorded_quantities is not None:
                 issues.append({'kind': 'asserted_quantity_malformed', 'quantity': None, 'fields': ['quantities']})
             stated_quantities, stated_read = envelope_text.asserted_quantities(text, observed_quantities, issues,
                                                                                observed_read, times)
@@ -1879,7 +1900,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             if 'state' not in reported:
                 read.append('/assertion/value')
         time_quantities = envelope_text.stated_time_quantities(
-            text, stated_quantities, times, [stated_time] if stated_time is not None and isinstance(envelope.get('outcome'), dict) else [])
+            text, [*stated_quantities, *effects], times, [stated_time] if stated_time is not None and isinstance(envelope.get('outcome'), dict) else [])
         read.extend(f'/scope/asserted/quantities/{len(stated_quantities) + i}' for i in range(len(time_quantities)))
         cited_passages = [s for r in own for s in (*envelope_text.cited_texts(r, passage_text or {}),
                                                    *envelope_text.scope_cited_texts(studies.get(r.get('study_id')),

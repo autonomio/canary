@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.39.2 on 29th of December, 2026
+
+- Keep outcome estimates, confidence intervals and group statistics out of claim scope (#500). Check them against the study result and list misplaced quantities as `effect_in_scope` in the API and dashboard. Preserve treatment and baseline durations when the outcome repeats the same numbers.
+
 ## v0.39.1 on 28th of December, 2026
 
 - Check the figures in supported claims against their own cited passages, sourced calculations and reproduced analyses (#498). The audit names unsupported figures for correction and keeps the original rationale. The dashboard and API also identify passages whose text was unavailable. Existing recorded audits stay unchanged.
