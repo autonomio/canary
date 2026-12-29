@@ -1766,7 +1766,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         assertion: Record = {'relation': claimed.get('relation') or unstated('unknown', 'No relation was recorded for this claim.')}
         issues.extend({'kind': name + '_not_recorded'} for name in ('relation', 'value_type') if not claimed.get(name))
         from_single = False
-        text = claim.get('text') if isinstance(claim.get('text'), str) else ''
+        text = claim['text'] if isinstance(claim.get('text'), str) else ''
         mine = [results[i] for i in claim.get('study_result_ids') or [] if i in results]
         pooled_by = synthesis is not None and isinstance(synthesis.get('statistics'), dict)
         recorded_value = row['recorded_by']['assertion'] in ('person', 'people disagree')
@@ -1819,7 +1819,8 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             effects.extend(pairs)
             if isinstance(recorded_quantities, list):
                 effects.extend(envelope_text.outcome_words(text, single, scope_rows))
-            means, estimates = set(), set()
+            means: set[int] = set()
+            estimates: set[int] = set()
             for effect in effects:
                 statistic = effect['statistic'].casefold()
                 if 'median' in statistic or statistic == 'shorter by':

@@ -50,3 +50,13 @@ Origin: Greybeard pre-PR review of #497. A claim's own time point, sent at `/out
 `claim_field`, is kept when a linked study result records the same typed time point, and never checked against the
 passages the claim cites. The quantity rule of #497 covers doses, durations, ages and sample sizes in the asserted scope
 only. This was so on main before #497.
+
+## TD-006: importing an envelope set checks its digest without reconstructing scope
+
+Origin: pre-PR integrity review of #500.
+
+On main at `f713a77`, changing a stored scope or issue breaks the check against the recorded digest. Replacing
+both the body and its digest passes `contribution_editions.check_sets` when the edition and relations still
+match. The check cannot independently establish that the recorded scope or issues came from the original
+study results. As with TD-004, an independent replay would need each edition’s original inputs, decisions
+and builder. Applying the current builder to older editions would change what those editions meant.

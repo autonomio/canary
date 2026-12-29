@@ -2012,7 +2012,7 @@ def test_a_quantity_is_stated_by_a_passage_in_its_unit_or_one_it_converts_to():
     ('upper confidence limit', {'value': '5'}),
     ('95% CI', {'low': '3', 'high': '5'}),
 ])
-def test_outcome_statistics_take_their_values_from_the_assertion_only(statistic, parts):
+def test_outcome_statistics_take_their_values_from_the_assertion_only(statistic: str, parts: dict[str, str]) -> None:
     statement = 'Mean difference 4 hours (95% CI 3 to 5 hours).'
     recorded = asked('duration', statement, 'hours', statistic=statistic, **parts)
     source = quantity('duration', 'hours', statistic=statistic, **parts)
@@ -2029,7 +2029,7 @@ def test_outcome_statistics_take_their_values_from_the_assertion_only(statistic,
 
 
 @pytest.mark.parametrize('misplaced', [True, False])
-def test_group_means_in_both_scopes_are_checked_as_a_continuous_comparison(misplaced):
+def test_group_means_in_both_scopes_are_checked_as_a_continuous_comparison(misplaced: bool) -> None:
     statement = 'Recovery took 11 versus 14 hours.'
     means = recorded_groups(('G1', 'intervention', '11', None, '32'), ('G2', 'comparator', '14', None, '31'))
     rows = [('group mean', '11'), ('mean', '14')] if misplaced else []
@@ -2045,7 +2045,7 @@ def test_group_means_in_both_scopes_are_checked_as_a_continuous_comparison(mispl
     assert not any(i.get('where') == 'asserted_quantities' for i in row['issues'])
 
 
-def test_misplaced_effects_never_supply_an_estimate_or_hide_a_real_scope_quantity():
+def test_misplaced_effects_never_supply_an_estimate_or_hide_a_real_scope_quantity() -> None:
     statement = 'Mean age 24 years. Mean difference 3 hours.'
     age = asked('age', '24 years', 'years', '24', statistic='mean')
     effect = asked('duration', '3 hours', 'hours', '3', statistic='mean difference')
@@ -2055,7 +2055,7 @@ def test_misplaced_effects_never_supply_an_estimate_or_hide_a_real_scope_quantit
     assert {'asserted_quantity_malformed', 'effect_in_scope'} <= {i['kind'] for i in row['issues']}
 
 
-def test_a_duration_estimate_beside_the_means_uses_the_checked_result():
+def test_a_duration_estimate_beside_the_means_uses_the_checked_result() -> None:
     statement = 'Recovery took 14 versus 11 hours, mean difference 3 hours (95% CI 2 to 4 hours).'
     means = recorded_groups(('G1', 'intervention', '14', None, '32'), ('G2', 'comparator', '11', None, '31'))
     found = result(groups=means, outcome_kind='continuous', estimate=bound('3'), effect_measure=bound('Mean difference'),
@@ -2078,7 +2078,8 @@ def test_a_duration_estimate_beside_the_means_uses_the_checked_result():
     ('duration', 'mean treatment duration 7 days', 'days', 'treatment', 'days'),
     ('dose', 'mean dose 7 mg', 'mg', 'treatment', 'mg'),
 ])
-def test_a_group_value_equal_to_a_scope_mean_cannot_take_its_words(kind, words, unit, subject, result_unit):
+def test_a_group_value_equal_to_a_scope_mean_cannot_take_its_words(
+        kind: str, words: str, unit: str, subject: str, result_unit: str | None) -> None:
     statement = f'In children ({words}), the intervention score was 5.'
     means = recorded_groups(('G1', 'intervention', '5', None, '32'), ('G2', 'comparator', '7', None, '31'))
     observed = quantity(kind, unit, '7', statistic='mean', subject=subject)
@@ -2097,7 +2098,7 @@ def test_a_group_value_equal_to_a_scope_mean_cannot_take_its_words(kind, words, 
     assert not any(i['kind'] == 'effect_in_scope' for i in row['issues'])
 
 
-def test_a_confidence_interval_for_age_describes_the_population():
+def test_a_confidence_interval_for_age_describes_the_population() -> None:
     words = 'mean age 45 years, 95% CI 43 to 47 years'
     age = asked('age', words, 'years', low='43', high='47', statistic='95% CI')
     row = claimed(words, [age], quantities_observed=[quantity('age', 'years', low='43', high='47', statistic='95% CI')])
@@ -2107,7 +2108,7 @@ def test_a_confidence_interval_for_age_describes_the_population():
 
 @pytest.mark.parametrize('label', ['difference', 'difference in means', 'between-group difference', 'lower limit',
                                    'upper limit', '95% C.I.', 'mean change', 'group median', 'treatment effect'])
-def test_effect_labels_in_either_scope_are_listed(label):
+def test_effect_labels_in_either_scope_are_listed(label: str) -> None:
     recorded = asked('duration', '3 hours', 'hours', value='3', statistic=label)
     row = claimed('Recovery difference 3 hours.', [recorded],
                   quantities_observed=[quantity('duration', 'hours', '3', statistic=label)])
@@ -2115,7 +2116,7 @@ def test_effect_labels_in_either_scope_are_listed(label):
 
 
 @pytest.mark.parametrize('words', ['difference 3 hours', 'treatment effect 3 hours', '95% CI, 2 to 4 hours', 'shorter by 3 hours'])
-def test_an_outcome_duration_in_the_statement_is_not_a_missing_scope_field(words):
+def test_an_outcome_duration_in_the_statement_is_not_a_missing_scope_field(words: str) -> None:
     found = result(estimate=bound('-3' if 'shorter' in words else '3'), effect_measure=bound('Mean difference'),
                    precision={'kind': 'confidence_interval', 'level': bound('95'), 'low': bound('2'), 'high': bound('4')})
     found['fields']['units'] = bound('hour')
@@ -2126,7 +2127,7 @@ def test_an_outcome_duration_in_the_statement_is_not_a_missing_scope_field(words
         assert row['envelope']['assertion']['value']['state'] == 'unreported'
 
 
-def test_group_medians_leave_scope_without_becoming_means():
+def test_group_medians_leave_scope_without_becoming_means() -> None:
     statement = 'Median recovery fell from 6 to 4 days during a 10-day course.'
     found = result(outcome_kind='continuous', effect_measure=bound('Median recovery time'),
                    qualitative=bound('Median recovery 6 versus 4 days.'),
@@ -2143,7 +2144,7 @@ def test_group_medians_leave_scope_without_becoming_means():
     assert 'groups' not in row['envelope']['assertion']['value']
 
 
-def test_an_estimate_cannot_supply_a_group_mean_at_the_same_position():
+def test_an_estimate_cannot_supply_a_group_mean_at_the_same_position() -> None:
     means = recorded_groups(('G1', 'intervention', '8', None, '32'), ('G2', 'comparator', '4', None, '31'))
     found = result(groups=means, outcome_kind='continuous', estimate=bound('4'), effect_measure=bound('Mean difference'))
     found['fields']['units'] = bound('days')
@@ -2157,7 +2158,7 @@ def test_an_estimate_cannot_supply_a_group_mean_at_the_same_position():
 
 
 @pytest.mark.parametrize('structured', [True, False])
-def test_baseline_medians_are_not_outcomes_of_a_median_comparison(structured):
+def test_baseline_medians_are_not_outcomes_of_a_median_comparison(structured: bool) -> None:
     statement = ('Symptoms had lasted a median of 2 versus 3 days before randomisation. '
                  'Recovery took a median of 4 versus 6 days.')
     groups = recorded_groups(('G1', 'intervention', '4', None, '20'), ('G2', 'comparator', '6', None, '20'))
@@ -2175,8 +2176,10 @@ def test_baseline_medians_are_not_outcomes_of_a_median_comparison(structured):
     assert [i['numbers'] for i in row['issues'] if i['kind'] == 'effect_in_scope'] == [['4'], ['6']] * 2
 
 
-def test_equal_treatment_and_outcome_means_keep_their_own_words():
-    statement = 'Antibiotics were given for a mean of 5 versus 7 days, and fever lasted 5 versus 7 days.'
+@pytest.mark.parametrize('treatment', ['Antibiotics were given', 'Children received oral zinc',
+                                       'Children were treated with oral antibiotics'])
+def test_equal_treatment_and_outcome_means_keep_their_own_words(treatment: str) -> None:
+    statement = f'{treatment} for a mean of 5 versus 7 days, and fever lasted 5 versus 7 days.'
     groups = recorded_groups(('G1', 'intervention', '5', None, '20'), ('G2', 'comparator', '7', None, '20'))
     observed = [quantity('duration', 'days', v, statistic='mean', subject='antibiotics') for v in '57']
     asserted = [asked('duration', '5 versus 7 days', 'days', v, statistic='mean', subject='antibiotics') for v in '57']
@@ -2193,7 +2196,7 @@ def test_equal_treatment_and_outcome_means_keep_their_own_words():
 
 
 @pytest.mark.parametrize('structured', [True, False])
-def test_a_median_label_does_not_override_missing_or_different_group_values(structured):
+def test_a_median_label_does_not_override_missing_or_different_group_values(structured: bool) -> None:
     groups = recorded_groups(('G1', 'intervention', '4', None, '20'), ('G2', 'comparator', '6', None, '20'))
     observed = [quantity('duration', 'days', v, statistic='median') for v in '23']
     found = result(outcome_kind='continuous', effect_measure=bound('Median difference'), quantities=observed,
@@ -2206,7 +2209,7 @@ def test_a_median_label_does_not_override_missing_or_different_group_values(stru
 
 
 @pytest.mark.parametrize(('pair', 'removed'), [('46', True), ('23', False), ('24', False)])
-def test_medians_can_share_a_table_column_but_not_borrow_from_neighbors(pair, removed):
+def test_medians_can_share_a_table_column_but_not_borrow_from_neighbors(pair: str, removed: bool) -> None:
     table = 'Arm | Baseline | Median duration\nA | 2 | 4 (3)\nB | 3 | 6 (2)'
     observed = [quantity('duration', 'days', v, statistic='median') for v in pair]
     found = result(outcome_kind='continuous', effect_measure=bound('Median time'), quantities=observed,
@@ -2220,11 +2223,13 @@ def test_medians_can_share_a_table_column_but_not_borrow_from_neighbors(pair, re
 
 @pytest.mark.parametrize(('intro', 'values', 'unit'), [
     ('Children who received probiotics had diarrhoea for', ('3.1', '4.1'), 'days'),
+    ('Children given oral zinc experienced symptoms for', ('3.1', '4.1'), 'days'),
     ('Children given zinc for diarrhoea had loose stools for', ('3.1', '4.1'), 'days'),
     ('Recovery took', ('14', '14'), 'hours'),
     ('Recovery took', ('14', '11'), None),
 ])
-def test_scope_rows_cannot_hide_a_written_pair_of_arm_means(intro, values, unit):
+def test_scope_rows_cannot_hide_a_written_pair_of_arm_means(
+        intro: str, values: tuple[str, str], unit: str | None) -> None:
     word = unit or 'hours'
     first, second = values
     statement = f'{intro} a mean of {first} versus {second} {word}.'
@@ -2246,7 +2251,7 @@ def test_scope_rows_cannot_hide_a_written_pair_of_arm_means(intro, values, unit)
 
 
 @pytest.mark.parametrize('recorded', [True, False])
-def test_median_positions_never_supply_group_means(recorded):
+def test_median_positions_never_supply_group_means(recorded: bool) -> None:
     statement = 'Recovery took a median of 4 versus 6 days.'
     groups = recorded_groups(('G1', 'intervention', '4', None, '30'), ('G2', 'comparator', '6', None, '30'))
     found = result(outcome_kind='continuous', groups=groups, effect_measure=bound('Median difference'), estimate=bound('-2'))
