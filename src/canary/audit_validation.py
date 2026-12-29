@@ -265,6 +265,8 @@ def bind(payload, raw, *, passages=()):
             finding = figure_audit.check(claim)
             if finding.unreadable:
                 check['figures_not_checked_passage_ids'] = finding.unreadable
+            if finding.equivalences:
+                check['figure_equivalences'] = finding.equivalences
             if finding.missing:
                 check['uncited_figures'] = finding.missing
                 _objection(check, 'figure_not_in_cited_passage',

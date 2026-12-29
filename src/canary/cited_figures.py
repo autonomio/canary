@@ -8,6 +8,7 @@ from fractions import Fraction
 from typing import Any, NamedTuple
 
 from .envelope_text import float_text
+from .figure_equivalence import equivalent
 from .figure_reader import Figure, calculation_number, figures, grouped_counts, negative_values, values
 from .measurement import cited_works, name_number, surnames
 from .study_table import calculation_check
@@ -82,6 +83,7 @@ class Finding(NamedTuple):
 
     missing: list[str]
     unreadable: list[str]
+    equivalences: list[Record]
 
 
 class FigureAudit:
@@ -185,7 +187,7 @@ class FigureAudit:
         fields = list(_fields(results))
         cited = {i for field in [*evidence, *fields] for i in _ids(field.get('passage_ids'))}
         if unavailable := cited - self.texts.keys():
-            return Finding([], sorted(unavailable))
+            return Finding([], sorted(unavailable), [])
 
         years = {self.years[i] for r in [*evidence, *results] for i in _ids(r.get('reference_ids')) if i in self.years}
         available = {n for i in cited for n in self._read(i)}
@@ -195,8 +197,14 @@ class FigureAudit:
         if not isinstance(text, str):
             text = ''
         missing = []
+        proofs = []
+        sources = {i: self.texts[i] for i in sorted(cited) if i}
         for figure in figures(text):
             if not self._named(text, figure, years) and not _matches(text, figure, available):
                 end = figure.end + int(text.startswith('%', figure.end))
-                missing.append(text[figure.start:end])
-        return Finding(list(dict.fromkeys(missing)), [])
+                written = text[figure.start:end]
+                if proof := equivalent(text, figure, sources, results):
+                    proofs.append(dict(figure=written, start=figure.start, **proof))
+                else:
+                    missing.append(written)
+        return Finding(list(dict.fromkeys(missing)), [], proofs)

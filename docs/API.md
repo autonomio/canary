@@ -1207,6 +1207,15 @@ software stays named as the proposer.
 
 ## Findings and exact source reconstruction
 
+A recorded claim check or exported source check can include `figure_equivalences`.
+Each entry gives the written `figure`, its zero-based `start` in Unicode code
+points in the audited claim, the `calculation` and the cited `passage_ids`.
+Two occurrences of the same figure can have different calculations. A check
+can also list `uncited_figures` for unsupported occurrences. If any cited text
+is unavailable, `figures_not_checked_passage_ids` lists the gaps and the
+check reports no calculations. A stale source check omits the calculations.
+
+
 `research.answer` is the researcher-facing graph. Follow these IDs:
 
 ```text
