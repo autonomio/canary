@@ -1808,13 +1808,15 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         envelope_text.stated_level(text, assertion, issues, envelope_text.level_sources(basis, passage_text))
         numbers = asserted_numbers(claim, person, disputed)
         recorded_quantities = numbers.get('quantities')
+        single = mine[0] if len(mine) == 1 else None if pooled_by else basis
+        pairs, protected = envelope_text.duration_pairs(text, single) if single is not None else ([], set())
         quantity_issues: list[Record] = []
         scope_rows, effects = envelope_text.quantity_rows(
-            text, recorded_quantities if isinstance(recorded_quantities, list) else [], own, quantity_issues)
-        durations = tuple(row for _, row in scope_rows if row['kind'] == 'duration')
-        single = mine[0] if len(mine) == 1 else None if pooled_by else basis
+            text, recorded_quantities if isinstance(recorded_quantities, list) else [], own, quantity_issues, tuple(pairs))
+        durations = tuple(row for _, row in scope_rows if envelope_text.scope_duration(text, row))
         read = []
         if single is not None:
+            effects.extend(pairs)
             if isinstance(recorded_quantities, list):
                 effects.extend(envelope_text.outcome_words(text, single, scope_rows))
             means, estimates = set(), set()
@@ -1825,7 +1827,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
                 starts = means if statistic.endswith(('mean', 'means')) and 'difference' not in statistic else estimates
                 starts.update(n['span']['start'] for _, n in _numbers(effect) if 'span' in n)
             non_means = [*durations, *(row for row in effects if 'median' in row['statistic'].casefold())]
-            reserved = frozenset(n['span']['start'] for _, n in _numbers(non_means) if 'span' in n)
+            reserved = frozenset(n['span']['start'] for _, n in _numbers(non_means) if 'span' in n) | protected
             numbered = _states_a_number(assertion.get('value'))
             found_issues: list[Record] = []
             compared, from_text = envelope_text.group_comparison(text, single, studies.get(single.get('study_id')),
@@ -1860,7 +1862,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
             row['design'] = design
         randomised_relation(assertion, envelope.get('scope'), row['recorded_by']['assertion'], design, issues)
         envelope['assertion'] = assertion
-        observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues, durations)
+        observed_quantities, observed_read = envelope_text.observed_quantities(own, studies, issues, durations, text)
         if observed_quantities and 'observed' in envelope.get('scope', {}):
             scope_quantities = envelope_text.observed_scope_quantities(observed_quantities, issues)
             envelope['scope']['observed']['quantities'] = list(scope_quantities.values())

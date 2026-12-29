@@ -2216,3 +2216,43 @@ def test_medians_can_share_a_table_column_but_not_borrow_from_neighbors(pair, re
     kept = envelope_text.recorded_quantities([found], issues)
     assert [q['value']['decimal'] for q in kept] == ([] if removed else list(pair))
     assert [i['kind'] for i in issues] == (['effect_in_scope'] * 2 if removed else [])
+
+
+@pytest.mark.parametrize(('intro', 'values', 'unit'), [
+    ('Children who received probiotics had diarrhoea for', ('3.1', '4.1'), 'days'),
+    ('Children given zinc for diarrhoea had loose stools for', ('3.1', '4.1'), 'days'),
+    ('Recovery took', ('14', '14'), 'hours'),
+    ('Recovery took', ('14', '11'), None),
+])
+def test_scope_rows_cannot_hide_a_written_pair_of_arm_means(intro, values, unit):
+    word = unit or 'hours'
+    first, second = values
+    statement = f'{intro} a mean of {first} versus {second} {word}.'
+    groups = recorded_groups(('G1', 'intervention', first, None, '30'), ('G2', 'comparator', second, None, '30'))
+    scopes = [asked('duration', words, word, n, statistic='mean') for words, n in
+              [(f'a mean of {first}', first), (f'{second} {word}', second)]]
+    for asserted in ([], scopes):
+        observed = [quantity('duration', word, n, statistic='mean') for n in values] if asserted else []
+        found = result(outcome_kind='continuous', groups=groups, estimate=None, effect_measure=None, quantities=observed)
+        found['fields']['units'] = bound(unit) if unit else None
+        item = claim(text=statement, asserted_scope=dict(SCOPE, quantities=asserted), assertion=ASSERTION)
+        row = built({'claims': [item], 'study_results': [found]})[0][0]
+        value = row['envelope']['assertion']['value']
+        assert value['type'] == 'group_comparison'
+        assert [g['mean']['decimal'] for g in value['groups']] == list(values)
+        assert [g['mean']['span']['start'] for g in value['groups']] == [statement.index(first), statement.rindex(second)]
+        assert 'quantities' not in row['envelope']['scope']['asserted']
+        assert 'quantities' not in row['envelope']['scope']['observed']
+
+
+@pytest.mark.parametrize('recorded', [True, False])
+def test_median_positions_never_supply_group_means(recorded):
+    statement = 'Recovery took a median of 4 versus 6 days.'
+    groups = recorded_groups(('G1', 'intervention', '4', None, '30'), ('G2', 'comparator', '6', None, '30'))
+    found = result(outcome_kind='continuous', groups=groups, effect_measure=bound('Median difference'), estimate=bound('-2'))
+    found['fields']['units'] = bound('days')
+    rows = [asked('duration', statement, 'days', v, statistic='median') for v in '46'] if recorded else []
+    item = claim(text=statement, asserted_scope=dict(SCOPE, quantities=rows), assertion=ASSERTION)
+    row = built({'claims': [item], 'study_results': [found]})[0][0]
+    assert row['envelope']['assertion']['value']['state'] == 'unreported'
+    assert any(i['kind'] == 'value_not_stated' for i in row['issues'])

@@ -1073,6 +1073,8 @@ def test_a_value_takes_no_span_inside_scientific_notation():
 def test_the_dashboard_names_disagreeing_decisions_and_a_unit_difference(tmp_path):
     from test_coverage_evidence_ui import run_dashboard
     run_dashboard(tmp_path, {}, r'''
+assert.match(envelopeIssue({kind:'effect_in_scope',statistic:'median',numbers:['4'],unit:'days'}),
+  /Group medians cannot be sent as means.*Asserted · median · 4 · days/);
 assert.match(envelopeIssue({kind:'effect_in_scope',quantity:2,statistic:'<mean>',numbers:['3','5'],unit:'hours',study_result_id:'R1'}),
   /Outcome statistic recorded in scope.*Observed #2 · &lt;mean&gt; · 3 to 5 · hours · R1/);
 assert.equal(envelopeIssue({kind:'envelope_decisions_disagree',part:'asserted_scope',entry_ids:['e1','e5']}),
