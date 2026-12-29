@@ -2177,13 +2177,15 @@ def test_baseline_medians_are_not_outcomes_of_a_median_comparison(structured: bo
 
 
 @pytest.mark.parametrize('treatment', ['Antibiotics were given', 'Children received oral zinc',
-                                       'Children were treated with oral antibiotics'])
+                                       'Children were treated with oral antibiotics',
+                                       'Children received vitamin D supplements'])
 def test_equal_treatment_and_outcome_means_keep_their_own_words(treatment: str) -> None:
     statement = f'{treatment} for a mean of 5 versus 7 days, and fever lasted 5 versus 7 days.'
     groups = recorded_groups(('G1', 'intervention', '5', None, '20'), ('G2', 'comparator', '7', None, '20'))
     observed = [quantity('duration', 'days', v, statistic='mean', subject='antibiotics') for v in '57']
     asserted = [asked('duration', '5 versus 7 days', 'days', v, statistic='mean', subject='antibiotics') for v in '57']
     found = result(outcome_kind='continuous', effect_measure=bound('Mean difference'), quantities=observed, groups=groups)
+    found['fields']['intervention'] = bound('Vitamin D supplements')
     found['fields']['units'] = bound('days')
     item = claim(text=statement, asserted_scope=dict(SCOPE, quantities=asserted), assertion=ASSERTION)
     row = built({'claims': [item], 'study_results': [found]}, passage_text={'W1-p1': 'Antibiotic duration 5 days and 7 days.'})[0][0]
@@ -2223,6 +2225,7 @@ def test_medians_can_share_a_table_column_but_not_borrow_from_neighbors(pair: st
 
 @pytest.mark.parametrize(('intro', 'values', 'unit'), [
     ('Children who received probiotics had diarrhoea for', ('3.1', '4.1'), 'days'),
+    ('Children given zinc remained symptomatic for', ('3.1', '4.1'), 'days'),
     ('Children given oral zinc experienced symptoms for', ('3.1', '4.1'), 'days'),
     ('Children given zinc for diarrhoea had loose stools for', ('3.1', '4.1'), 'days'),
     ('Recovery took', ('14', '14'), 'hours'),

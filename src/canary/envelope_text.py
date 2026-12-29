@@ -1294,10 +1294,11 @@ SCOPE_SUBJECT = re.compile(r'^(?:treatment|therapy)$|\b(?:(?:treatment|therapy|i
 
 
 BEFORE_DURATION = re.compile(
-    r'\b(?:given|administered|treated|prescribed|received|taken)\b'
-    r'(?:\s+(?!(?:for|and|but|who|then|had|has|have|was|were|experienced|reported|developed|lasted|took|needed)\b)[\w-]+)*'
-    r'\s+for\s+'
-    r'(?:a\s+)?(?:(?:mean|median)\s+of\s+)?(?:[0-9.]+\s+(?:versus|vs\.?)\s+)?$', re.IGNORECASE)
+    r'\b(?:given|administered|treated|prescribed|received|taken)\s+(?:with\s+)?'
+    r'(?:(?P<treatment>[\w-]+(?:\s+[\w-]+)*)\s+)?for\s+(?:a\s+)?(?:(?:mean|median)\s+of\s+)?'
+    r'(?:[0-9.]+\s+(?:versus|vs\.?)\s+)?$', re.IGNORECASE)
+SHORT_TREATMENT = re.compile(
+    r'(?:(?:oral|intravenous|topical|inhaled|nebulised|nebulized|intramuscular|subcutaneous)\s+)?[\w-]+', re.IGNORECASE)
 AFTER_DURATION = re.compile(
     rf'^(?:\s+(?:versus|vs\.?)\s+{NUMBER})?(?:\s+(?:hours?|days?|weeks?|months?|years?))?'
     r'\s+(?:before|prior to) (?:randomi[sz]ation|enrolment|enrollment|treatment)\b', re.IGNORECASE)
@@ -1306,15 +1307,26 @@ DURATION_PAIR = re.compile(
     r'(?P<unit>hours?|days?|weeks?|months?|years?)\b', re.IGNORECASE)
 
 
-def scope_duration(statement: str, row: Record) -> bool:
+def scope_duration(statement: str, row: Record, results: list[Record]) -> bool:
     """Protect only a duration identified as treatment or baseline at this occurrence."""
     if row.get('kind') != 'duration':
         return False
     if SCOPE_SUBJECT.search(row.get('subject', '')):
         return True
     span = (row.get('value') or row.get('low') or {}).get('span')
-    return bool(span and (BEFORE_DURATION.search(statement[:span['start']]) or
-                          AFTER_DURATION.match(statement[span['end']:])))
+    if not span:
+        return False
+    if AFTER_DURATION.match(statement[span['end']:]):
+        return True
+    match = BEFORE_DURATION.search(statement[:span['start']])
+    if not match:
+        return False
+    treatment = match['treatment']
+    if not treatment or SHORT_TREATMENT.fullmatch(treatment):
+        return True
+    names = [_text(fields.get(key)) for result in results if isinstance(fields := result.get('fields'), dict)
+             for key in ('intervention', 'comparator')]
+    return _unit_word(treatment) in {_unit_word(name) for name in [row.get('subject'), *names]}
 
 
 def duration_pairs(statement: str, result: Record) -> tuple[list[Record], set[int]]:
@@ -1335,7 +1347,7 @@ def duration_pairs(statement: str, result: Record) -> tuple[list[Record], set[in
             continue
         word = _unit_key(match['unit'])
         rows = [{'kind': 'duration', 'statistic': match['stat'].lower(), 'unit': word, 'value': n} for n in parts]
-        if rows[0]['statistic'] == 'median' or scope_duration(statement, rows[0]):
+        if rows[0]['statistic'] == 'median' or scope_duration(statement, rows[0], [result]):
             protected.update(n['span']['start'] for n in parts)
             continue
         pair = [_fraction(n['decimal']) for n in parts]
@@ -1804,7 +1816,7 @@ def quantity_rows(statement: str, recorded: list[Any], results: list[Record],
                 _unstated('unreported', 'The claim does not name the analysis population.') if population == 'not_reported'
                 else _unstated('not_applicable', 'The subjects are not trial participants.') if population == 'not_applicable'
                 else _unstated('unknown', 'Another population; the claim does not give its name.'))
-        if not scope_duration(statement, row) and _outcome_statistic(row, results, issues, place, recorded, pairs):
+        if not scope_duration(statement, row, results) and _outcome_statistic(row, results, issues, place, recorded, pairs):
             effects.append(row)
         else:
             found.append((place, row))

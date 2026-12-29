@@ -1813,7 +1813,7 @@ def build(graph: Record, *, null_applies: bool, bias: Record, missing: Record, c
         quantity_issues: list[Record] = []
         scope_rows, effects = envelope_text.quantity_rows(
             text, recorded_quantities if isinstance(recorded_quantities, list) else [], own, quantity_issues, tuple(pairs))
-        durations = tuple(row for _, row in scope_rows if envelope_text.scope_duration(text, row))
+        durations = tuple(row for _, row in scope_rows if envelope_text.scope_duration(text, row, own))
         read = []
         if single is not None:
             effects.extend(pairs)
