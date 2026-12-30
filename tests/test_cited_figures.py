@@ -984,3 +984,29 @@ def test_percentage_scale_at_binding(tmp_path: Path, recorded: str, formula: str
     assert check.get('uncited_figures', []) == expected
     assert check['assessment'] == ('correction_needed' if expected else 'supported')
     assert corrections.targets(payload, bound_audit) == (['C1'] if expected else [])
+
+
+@pytest.mark.parametrize(('row', 'expected'), [
+    ('Women 1 760 2 134 3 894', []),
+    ('Women 3 894 1 760 2 134', []),
+    ('Women 1 760 2 134 3 894 (48%)', []),
+    ('Women 1 760 2 134 3 895', ['1760', '2134', '3894']),
+    ('Women 1 760 2 134', ['1760', '2134', '3894']),
+    ('Women 1  760 2 134 3 894', ['1760', '2134', '3894']),
+    ('Women 1\t760 2 134 3 894', ['1760', '2134', '3894']),
+    ('Women 1 760 2 134 3 894 0.2', ['1760', '2134', '3894']),
+])
+def test_grouped_columns_need_a_matching_total(row: str, expected: list[str]) -> None:
+    """Only a complete partition with an outer total warrants a second reading."""
+    assert missing('The arms enrolled 1760 and 2134 women, 3894 in total.', row) == expected
+
+
+def test_grouped_columns_do_not_supply_calculation_inputs() -> None:
+    """Preserve column readings while excluding ambiguous alternatives from calculations."""
+    row = 'Women 1 760 2 134 3 894'
+    assert missing('Counts were 760 and 134.', row) == []
+    assert missing('The total was 7602.', row) == ['7602']
+    result = calculated([{'name': 'a', 'value': '2134', 'passage_ids': ['P1']},
+                         {'name': 'b', 'value': '1760', 'passage_ids': ['P1']}])
+    result['outcome_result']['estimate']['text'] = '374'
+    assert missing('Difference 374.', row, results=['S1'], study_results=[result]) == ['374']

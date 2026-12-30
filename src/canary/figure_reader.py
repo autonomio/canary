@@ -30,6 +30,7 @@ REVERSED_INTERVAL = re.compile(
     rf'{DAMAGED_NEGATIVE}(?:\s*,\s*|\s+to\s+){DAMAGED_NEGATIVE}\s*\)', re.IGNORECASE)
 TABLE_COLUMN = re.compile(r'(?<=\d) (?=0\d{2}\.\d+\s+\.\d+|\d{3}/\d)')
 ARM_LABEL = r'(?:placebo|control|intervention|treatment|condition|group|arm)\b(?:[ \t]+[A-Za-z]\b)?'
+GROUPED_COUNT = re.compile(r'[1-9][0-9]{0,2} [0-9]{3}')
 COLUMN_ROW = re.compile(
     rf'^[ \t]*(?:(?P<arm>{ARM_LABEL})|[^\W\d_][\w-]*)[ \t:]+'
     r'(?P<cells>\d+(?:[ \t]+(?:\d+|\d*\.\d+))+)[ \t]*'
@@ -176,6 +177,20 @@ def calculation_number(value: object) -> str | None:
 
 
 def grouped_counts(text: str) -> set[Fraction]:
-    """A single space before three digits in a count followed by a percentage can be a thousands separator."""
-    return {Fraction(row['cells'].replace(' ', '')) for row in COLUMN_ROW.finditer(text)
-            if row['percent'] and re.fullmatch(r'[1-9][0-9]{0,2} [0-9]{3}', row['cells'])}
+    """Allow ambiguous counts only beside a percentage or in a row with a matching total."""
+    possible = set()
+    for row in COLUMN_ROW.finditer(text):
+        cells = row['cells']
+        if row['percent'] and GROUPED_COUNT.fullmatch(cells):
+            possible.add(Fraction(cells.replace(' ', '')))
+            continue
+        parts = cells.split()
+        if len(parts) < 6 or len(parts) % 2 or ' '.join(parts) != cells:
+            continue
+        pairs = [f'{a} {b}' for a, b in zip(parts[::2], parts[1::2])]
+        if not all(GROUPED_COUNT.fullmatch(pair) for pair in pairs):
+            continue
+        counts = [Fraction(pair.replace(' ', '')) for pair in pairs]
+        if counts[0] == sum(counts[1:]) or counts[-1] == sum(counts[:-1]):
+            possible.update(counts)
+    return possible
