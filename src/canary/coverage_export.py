@@ -818,6 +818,7 @@ def export_bundle(bundle: str | Path, *, source_dir: str | Path | None = None,
                 check = dict(check, assessment="not_checked",
                     reason="Scientific inputs changed since this verdict; a fresh audit is required.")
                 check.pop('figures_not_checked_passage_ids', None)
+                check.pop('figure_equivalences', None)
                 if 'uncited_figures' in check:
                     check.pop('uncited_figures')
                     check.pop('reviewer_reason', None)

@@ -136,12 +136,21 @@ def _cardinal(phrase: str) -> int:
     return total + subtotal
 
 
+def word_figures(text: str) -> Iterator[Figure]:
+    """Keep whole cardinal phrases and their positions for unit conversions."""
+    lowered = text.lower()
+    if len(lowered) != len(text):
+        lowered = ''.join(c.lower() if c.isascii() else c for c in text)
+    for match in WORDS.finditer(lowered):
+        yield Figure(match.start(), match.end(), Fraction(_cardinal(match.group())))
+
+
 def values(text: object) -> set[Fraction]:
     """Only passages and calculation inputs may supply a number written in words."""
     if not isinstance(text, str):
         return set()
     found = {figure.value for figure in figures(text)}
-    found.update(Fraction(_cardinal(m.group())) for m in WORDS.finditer(text.lower()))
+    found.update(f.value for f in word_figures(text))
     return found
 
 

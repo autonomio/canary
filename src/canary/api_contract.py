@@ -205,14 +205,19 @@ def schemas():
     sha256 = dict(S, pattern='^[a-f0-9]{64}$')
     audit_issue_types = dict(arr(S), description='Typed audit issue codes. A supported verdict can carry open '
         'presentation issues: ' + ', '.join(protocol.PRESENTATION_ISSUE_TYPES) + '.')
+    equivalent = obj({'figure':dict(S,minLength=1),'start':dict(I,minimum=0),'calculation':dict(S,minLength=1),
+                      'passage_ids':dict(arr(dict(S,minLength=1)),minItems=1,uniqueItems=True)},
+                     ['figure','start','calculation','passage_ids'])
     figure_fields = {
+        'figure_equivalences':dict(arr(equivalent),minItems=1,description='Arithmetic from cited passages. The auditor judges whether the comparison applies. start is the code point offset in the claim.'),
         'uncited_figures':dict(arr(dict(S, pattern='[0-9]')), minItems=1, uniqueItems=True, description='figure_not_in_cited_passage '
                                'only: the figures, as the statement writes them, that nothing the claim cites gives: no '
                                'cited passage, no value its study results record with support and no synthesis '
                                'analysis Canary reproduced.'),
         'figures_not_checked_passage_ids':dict(arr(dict(S, minLength=1)), minItems=1, uniqueItems=True, description='The cited '
             'passages whose text was not at hand when the audit was bound, so the claim\'s figures were not checked.')}
-    figure_rules = [{'if':{'required':['uncited_figures']},
+    figure_rules = [{'not':{'required':['figure_equivalences','figures_not_checked_passage_ids']}},
+                    {'if':{'required':['uncited_figures']},
                      'then':{'required':['assessment','issue_types','reviewer_reason','reason'],
                              'not':{'required':['figures_not_checked_passage_ids']},
                              'properties':{'assessment':{'const':'correction_needed'},'reviewer_reason':S,

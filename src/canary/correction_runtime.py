@@ -482,6 +482,8 @@ def verify(workspace, payload, manifest, command, executable, *, checkpoint=None
                 engine.write(workspace/'audit.json', bound)
                 engine.write(workspace/'audit-receipt.json', receipt)  # Current projection; immutable original lives in its round.
                 used = {p for c in bound.get('claim_checks', []) for p in c.get('passage_ids', [])}
+                used.update(p for c in bound.get('claim_checks', []) for proof in c.get('figure_equivalences', [])
+                            for p in proof['passage_ids'])
                 used.update(p for e in bound.get('evidence_checks', []) for p in e.get('passage_ids', []))
                 used.update(p for f in bound.get('findings', []) for p in f.get('passage_ids', []))
                 used.update(p for r in payload.get('study_results', []) for f in r.get('fields', {}).values() if f for p in f.get('passage_ids', []))

@@ -1207,6 +1207,19 @@ software stays named as the proposer.
 
 ## Findings and exact source reconstruction
 
+A recorded claim check or exported source check can include `figure_equivalences`.
+These calculations check arithmetic only. The auditor judges the meaning.
+A timing must stand alone or be a distinct observation in a same-unit list.
+An extra arm or overlapping membership in the cited paper prevents a two-arm sum.
+Each entry gives the written `figure`, its zero-based `start` in Unicode code
+points in the audited claim, the `calculation` and the cited `passage_ids`.
+Two occurrences of the same figure can have different calculations. A check
+can also list `uncited_figures` for unsupported occurrences. If any cited text
+is unavailable, `figures_not_checked_passage_ids` lists the gaps and the
+check reports no calculations. The claim snapshot hash covers the recorded
+calculations when present. A stale source check omits them. After a contribution
+correction the source check still describes the original audited claim.
+
 `research.answer` is the researcher-facing graph. Follow these IDs:
 
 ```text

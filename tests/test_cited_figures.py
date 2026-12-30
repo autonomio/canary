@@ -15,7 +15,7 @@ from canary import api_contract, corrections, coverage_export
 from canary import audit_validation as audit
 from canary import coverage_protocol as protocol
 from canary import coverage_runtime as engine
-from canary.cited_figures import FigureAudit
+from canary.cited_figures import FigureAudit, Finding
 from canary.figure_reader import values
 
 
@@ -695,3 +695,258 @@ def test_an_ambiguous_grouped_count_cannot_supply_a_calculation_input() -> None:
                          {'name': 'b', 'value': '40', 'passage_ids': ['P1']}])
     result['outcome_result']['estimate']['text'] = '1720'
     assert missing('Difference 1720.', 'Placebo 1 760 (48%)\n40', results=['S1'], study_results=[result]) == ['1720']
+
+
+def restatement(statement: str, texts: list[str], groups: list, *, reference: str = 'W1') -> Finding:
+    """Bind a single result to numbered synthetic passages in one paper."""
+    passages = {f'W1-p{i:04}': {'text': t} for i, t in enumerate(texts, 1)}
+    system = {'passage_ids': list(passages)}
+    result = {'id': 'R', 'reference_ids': [reference], 'fields': {'system': system},
+              'outcome_result': {'groups': groups}}
+    claim = {'text': statement, 'id': 'C', 'study_result_ids': ['R']}
+    return FigureAudit({'study_results': [result]}, passages).check(claim)
+
+
+def test_timing_preserves_direction_and_does_not_lend_the_number_to_other_occurrences() -> None:
+    """A supported time and an unsupported size can have the same digits."""
+    text = 'In 120 subjects, sampling began 120 minutes after dosing.'
+    payload, passages = payload_for(text, 'Samples were drawn two hours later (2 hours after dosing).')
+    finding = FigureAudit(payload, passages).check(payload['claims'][0])
+    assert finding.missing == ['120']
+    assert finding.equivalences == [{'figure': '120', 'start': text.rindex('120'),
+                                    'calculation': '2 hours = 120 minutes after', 'passage_ids': ['P1']}]
+    assert missing('Sampling began 120 minutes before dosing.', '2 hours after dosing.') == ['120']
+    assert missing('Sampling began 120 minutes after dosing.', '12 hours after dosing.') == ['120']
+
+
+def test_whole_year_upper_bound_requires_the_eligibility_limit_and_paired_strata() -> None:
+    """An exclusive cutoff on its own does not establish the quoted age band."""
+    rows = ['Included volunteers 21 years of age or older.', '<50 years old | ≥50 years old']
+    text = 'Patients aged 21–49 participated.'
+    assert restatement(text, rows, []).equivalences[0]['passage_ids'] == ['W1-p0001', 'W1-p0002']
+    assert restatement(text, rows, [], reference='W2').missing == ['49']
+    assert restatement(text, [rows[0], '≤50 years old | >50 years old'], []).missing == ['49']
+    for unit in [' months', '-month-old', ' mo', ' weeks', '–day-old']:
+        assert restatement(text.replace('49', '49' + unit), rows, []).missing == ['49']
+
+
+def test_two_arm_total_requires_a_cited_pair_and_distinct_groups() -> None:
+    """Keep repeated outcomes separate from a crossover or overlapping samples."""
+    text = 'A comparison of 42 matched students.'
+    groups = [{'group_id': i, 'denominator': {'text': n}} for i, n in [('A', '22'), ('B', '20')]]
+    counts = 'Test group (n = 22) and a control group (n = 20).'
+    division = 'Participants were divided into two groups.'
+    pair = division + ' ' + counts
+    assert restatement(text, [counts], groups).missing == ['42']
+    proof = restatement(text, [division, counts], groups).equivalences[0]
+    assert proof['passage_ids'] == ['W1-p0001', 'W1-p0002']
+    for conflict in ['The same patients served in both conditions.', 'Patients crossed over.',
+                     'Participants served as their own controls.', 'Patients overlapped between groups.']:
+        assert restatement(text, [pair, conflict], groups).missing == ['42']
+    for extra in ['A waitlist (n = 25).', 'Three study arms.', 'Patients completed both conditions.',
+                  'Diet group (n = 22).', 'Test group (n = 24).']:
+        assert restatement(text, [pair, extra], groups).missing == ['42']
+    for repeated in ['The test group (n=22) responded.', 'Control group (n = 20).']:
+        assert restatement(text, [pair, repeated], groups).equivalences == [proof | {'passage_ids': ['W1-p0001']}]
+    three = 'An exercise group (n = 20), a diet group (n = 22) and a control group (n = 20).'
+    assert restatement(text, [three], groups).missing == ['42']
+    assert restatement(text, [division, three], groups).missing == ['42']
+    assert restatement(text, [pair, 'Repeated measures analysis.'], groups).equivalences[0]['calculation'] == '22 + 20 = 42'
+    assert restatement(text, [pair], groups, reference='W2').missing == ['42']
+    for rows in [[pair, 'Overlapping groups'], ['Crossover. ' + pair], ['22 samples and 20 tests']]:
+        assert restatement(text, rows, groups).missing == ['42']
+    for bad in [[None], groups[:1], [groups[0], dict(groups[1], group_id='A')], [groups[0], {}]]:
+        assert restatement(text, [pair], bad).missing == ['42']
+    assert restatement('A total of 42 mg in students.', [pair], groups).missing == ['42']
+
+
+def test_a_fraction_is_rounded_at_the_claimed_percentage_precision() -> None:
+    """A denominator, an unrelated ratio or an unscaled fraction cannot supply the percent."""
+    group = {'events': {'text': '3'}, 'denominator': {'text': '16'}}
+    rows = ['Affected participants (3/16).']
+    assert restatement('3/16 rounds to 18.8%.', rows, [group]).equivalences[0]['figure'] == '18.8%'
+    for number in ['18.7%', '0.1875%', '18.80%']:
+        assert restatement(f'3/16 rounds to {number}.', rows, [group]).missing == [number]
+    assert restatement('3/16 rounds to 18.8%.', ['3 events. 16 visits.'], [group]).missing == ['18.8%']
+    assert restatement('3/16 rounds to 18.8%.', rows, [{}]).missing == ['18.8%']
+
+
+def test_denominators_require_complementary_rows_and_the_same_named_column() -> None:
+    """The second arm cannot borrow the first arm's denominator."""
+    rows = ['Outcome | A | B', 'Persistent pain | 3 | 5', 'Pain cessation | 8 | 6']
+    groups = [{'events': {'text': n, 'passage_ids': ['W1-p0001', 'W1-p0002', 'W1-p0003']},
+               'denominator': {'text': '11'}} for n in ['3', '5']]
+    text = 'Pain persisted in 3 of 11 A participants and 5 of 11 B participants.'
+    result = restatement(text, rows, groups)
+    assert not result.missing
+    assert [r['calculation'] for r in result.equivalences] == ['a · 3 + 8 = 11', 'b · 5 + 6 = 11']
+    for last in ['Pain cessation | 6 | 8', 'Fever cessation | 8 | 6', 'Pain cessation | 8 | 7']:
+        assert restatement(text, [*rows[:2], last], groups).missing == ['11']
+    assert restatement(text, ['Outcome | B | A', *rows[1:]], groups).missing == ['11']
+
+
+def test_calculation_is_visible_on_current_checks_only(tmp_path: Path) -> None:
+    """Export, render and then invalidate a supported calculation without changing its audit."""
+    completed(tmp_path)
+    payload = seed(tmp_path, 'Sampling began one hour before dosing.')
+    payload['claims'][0]['text'] = 'Sampling began 60 min before dosing.'
+    investigation = tmp_path/'investigation.json'
+    investigation.write_text(json.dumps(dict(json.loads(investigation.read_text()), claims=payload['claims'])))
+    (tmp_path/'payload.json').write_text(json.dumps(payload))
+    recorded = audit.bind(payload, review())
+    check = recorded['claim_checks'][0]
+    assert check['assessment'] == 'supported' and check['figure_equivalences'][0]['figure'] == '60'
+    assert audit.current(payload, payload['claims'][0], check, audit=recorded)
+    proof = check['figure_equivalences'][0]
+    for field, value in [('figure', '90'), ('start', 0), ('calculation', '1 hour = 90 min'), ('passage_ids', ['P'])]:
+        altered = dict(check, figure_equivalences=[dict(proof, **{field: value})])
+        assert not audit.current(payload, payload['claims'][0], altered, audit=recorded)
+    removed = dict(check)
+    removed.pop('figure_equivalences')
+    assert not audit.current(payload, payload['claims'][0], removed, audit=recorded)
+    jsonschema.validate(check, shape_of('RecordedClaimCheck'))
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(dict(check, figures_not_checked_passage_ids=['P']), shape_of('RecordedClaimCheck'))
+    (tmp_path/'audit.json').write_text(json.dumps(recorded))
+    coverage_export.export_bundle(tmp_path)
+    graph = json.loads((tmp_path/'answer.json').read_text())
+    source = graph['source_checks'][0]
+    assert source['figure_equivalences'] == check['figure_equivalences']
+    jsonschema.validate(source, shape_of('RecordedSourceCheck'))
+    source['figure_equivalences'].extend([None, {'figure': '1', 'calculation': '<bad>', 'passage_ids': ['P']}])
+    run_dashboard(tmp_path, graph, """
+const html=sourceCheckHtml(graph,graph.claims[0]);
+assert.match(html,/Arithmetic only for 60 · one hour = 60 min before · Cited passages W1-p0001/);
+assert.match(html,/&lt;bad&gt;/);
+assert.match(html,/Figure calculation unavailable/);
+graph.claims[0].corrected={outcome:"revised",old_text:graph.claims[0].text};
+graph.claims[0].text="Updated timing.";
+assert.match(sourceCheckHtml(graph,graph.claims[0]),/60 in the original audited claim/);
+""")
+    investigation.write_text(investigation.read_text().replace('60 min', '90 min'))
+    coverage_export.export_bundle(tmp_path)
+    assert 'figure_equivalences' not in json.loads((tmp_path/'answer.json').read_text())['source_checks'][0]
+    assert json.loads((tmp_path/'audit.json').read_text()) == recorded
+
+
+@pytest.mark.parametrize(('source', 'right', 'wrong'), [
+    ('1·5 hours', '90 minutes', '300 minutes'),
+    ('twenty one hours', '1260 minutes', '60 minutes'),
+    ('twenty-one hours', '1260 minutes', '60 minutes'),
+    ('twenty\u00a0one hours', '1260 minutes', '60 minutes'),
+    ('1,200 minutes', '20 hours', '200 hours'),
+    ('90 minutes', '1.5 hours', '15 hours'),
+])
+def test_time_conversion_uses_whole_figures_and_preserves_claim_notation(source: str, right: str, wrong: str) -> None:
+    """Check multiple requests against the same passage and isolate the next audit."""
+    payload, passages = payload_for(f'Sampled {wrong} after dosing.', f'Sampled {source} after dosing.')
+    reader = FigureAudit(payload, passages)
+    claim = payload['claims'][0]
+    assert reader.check(claim).missing == [wrong.split()[0]]
+    claim['text'] = f'Sampled {right} after dosing.'
+    assert reader.check(claim).equivalences[0]['calculation'] == f'{source} = {right} after'
+    passages['P1']['text'] = 'No time recorded.'
+    assert FigureAudit(payload, passages).check(claim).missing == [right.split()[0]]
+
+
+@pytest.mark.parametrize('expression', ['1 / 2', '1⁄2', '1–2', '1 – 2', '1 to 2', 'between 1 and 2', '1 ± 2'])
+def test_part_of_a_duration_is_not_a_standalone_conversion(expression: str) -> None:
+    """Neither direction of conversion can isolate the last operand."""
+    compound = f'Sampled {expression} hours after dosing.'
+    simple = 'Sampled 120 minutes after dosing.'
+    assert missing(simple, compound) == ['120']
+    assert '2' in missing(compound, simple)
+
+
+@pytest.mark.parametrize('word', ['SİX', 'ſix'])
+def test_an_unrecognised_cardinal_never_becomes_zero(word: str) -> None:
+    """Unsupported spellings must not add numeric support for zero."""
+    assert missing('0 patients.', f'{word} patients.') == ['0']
+    assert missing('6 patients.', 'SIX patients.') == []
+    assert missing('60 minutes after.', f'{word} groups. ONE hour after.') == []
+
+
+@pytest.mark.parametrize('time', ['1 hour 30 minutes', 'one hour and thirty minutes', '1 hour, 30 minutes'])
+def test_an_isolated_component_cannot_support_a_duration(time: str) -> None:
+    """Do not convert a compound duration by discarding its first component."""
+    assert missing('Tested 0.5 hours before dosing.', f'Tested {time} before dosing.') == ['0.5']
+    assert '30' in missing('Tested 1 hour and 30 minutes after dosing.', 'Tested 0.5 hours after dosing.')
+
+
+def test_binding_rejects_a_fraction_of_a_compound_duration(tmp_path: Path) -> None:
+    """An abbreviated first unit still belongs to the duration."""
+    payload = seed(tmp_path, 'Agent A was sampled 1 h 30 min after dosing.')
+    payload['claims'][0]['text'] = 'Agent A was sampled 0.5 hours after dosing.'
+    bound_audit = audit.bind(payload, review())
+    check = bound_audit['claim_checks'][0]
+    assert check['assessment'] == 'correction_needed'
+    assert check['uncited_figures'] == ['0.5']
+    assert 'figure_equivalences' not in check
+    assert corrections.targets(payload, bound_audit) == ['C1']
+
+
+@pytest.mark.parametrize(('time', 'partial', 'tail'), [
+    ('between about 1 hour and 2 hours', '120 minutes', '2'),
+    ('1 hour and a further 30 minutes', '0.5 hours', '30'),
+    ('1 hour and a further 2 hours', '120 minutes', '2'),
+    ('1 hour then 30 minutes', '0.5 hours', '30'),
+    ('1 h 30 min', '0.5 hours', '30'),
+    ('1 hr. & 30 min', '0.5 hours', '30'),
+    ('2 months and 3 days', '72 hours', '3'),
+    ('1 yr plus 2 weeks', '14 days', '2'),
+    ('1 or 2 hours', '120 minutes', '2'),
+    ('1 through 2 hours', '120 minutes', '2'),
+    ('between 1 hour and 2 hours', '120 minutes', '2'),
+    ('1 ~ 2 hours', '120 minutes', '2'),
+])
+def test_neither_side_can_convert_a_duration_fragment(time: str, partial: str, tail: str) -> None:
+    """Apply the same boundary check to the statement and source."""
+    statement = f'Sampled {partial} after dosing.'
+    passage = f'Sampled {time} after dosing.'
+    assert missing(statement, passage) == [partial.split()[0]]
+    assert tail in missing(passage, statement)
+
+
+def test_cardinal_suffixes_and_distinct_observation_times() -> None:
+    """A coordinated list of observations can support its last complete time."""
+    assert missing('Tested 24 hours after dosing.', 'Tested a hundred and one days after dosing.') == ['24']
+    assert missing('Tested 120 minutes after dosing.', 'Tested at 1 hour and 2 hours after dosing.') == []
+    assert missing('Tested at 1 hr. and 2 h after dosing.', 'Tested at 120 minutes after dosing.') == ['1']
+
+
+@pytest.mark.parametrize('division', ['Assigned to one of two groups.', 'Divided into two equal groups.'])
+def test_group_total_checks_other_cited_passages_of_the_paper(division: str) -> None:
+    """Additional arms and shared patients contradict an otherwise supported sum."""
+    groups = [{'group_id': g, 'denominator': {'text': '21'}} for g in ('A', 'B')]
+    pair = 'Test group (n = 21) and a control group (n = 21).'
+    claim = 'A total of 42 participants.'
+    result = restatement(claim, [division, pair], groups)
+    assert not result.missing
+    assert result.equivalences[0]['passage_ids'] == ['W1-p0001', 'W1-p0002']
+    assert not restatement(claim, [division, pair, pair], groups).missing
+    for extra in ['A waitlist group (n = 25).', 'A third arm (n = 21).', 'Twelve patients belonged to both groups.']:
+        assert restatement(claim, [division, pair, extra], groups).missing == ['42']
+        assert restatement(claim, [extra, division, pair], groups).missing == ['42']
+
+
+@pytest.mark.parametrize('unit', ['hours', 'hr'])
+@pytest.mark.parametrize('direction', ['After', 'Before'])
+def test_timing_stops_at_sentence_boundary(tmp_path: Path, unit: str, direction: str) -> None:
+    """A duration cannot acquire a direction from the next sentence."""
+    passage = f'The infusion lasted 2 {unit}. {direction} dosing, patients rested.'
+    claim = f'Agent A was sampled 120 minutes {direction.lower()} dosing.'
+    payload = seed(tmp_path, passage)
+    payload['claims'][0]['text'] = claim
+    check = audit.bind(payload, review())['claim_checks'][0]
+    assert check['assessment'] == 'correction_needed'
+    assert check['uncited_figures'] == ['120']
+    assert missing(passage, claim) == ['2']
+    assert not missing(claim, f'Sampled 2 hr. {direction.lower()} dosing.')
+    assert missing(claim, f'Sampled 2 hours. {direction.lower()} dosing.') == ['120']
+
+
+def test_space_padded_units_preserve_the_complete_timing() -> None:
+    """PDF whitespace cannot turn a duration into a separate observation."""
+    gap = ' ' * 1500
+    assert missing('Tested 120 minutes after dosing.', f'1 hour{gap}and 2 hours after dosing.') == []
+    assert missing('Tested 120 minutes after dosing.', f'1 day{gap}2 hours after dosing.') == ['120']
