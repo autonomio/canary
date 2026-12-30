@@ -13,22 +13,32 @@ from .figure_reader import Figure, figures, word_figures
 Record = dict[str, Any]
 Sources = dict[str, str]
 Timings = dict[tuple[Fraction, str], str]
-SECONDS = {'second': 1, 'sec': 1, 'minute': 60, 'min': 60, 'hour': 3600, 'hr': 3600,
-           'day': 86400, 'week': 604800}
-TIME_UNIT = r'(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)'
-TIME = re.compile(rf'\s*({TIME_UNIT})\s+(before|after)\b', re.IGNORECASE | re.ASCII)
-PARTIAL_TIME = re.compile(r'(?:[/⁄÷−–—±-]|\bto|\bpoint|\bbetween\s+\w+\s+and|'
-                          rf'\b{TIME_UNIT}(?:\s*,?\s*(?:and|plus))?[,]?)\s*$', re.IGNORECASE)
+FIXED_UNITS = {
+    1: ('second', 'seconds', 'sec', 'secs', 's'),
+    60: ('minute', 'minutes', 'min', 'mins'),
+    3600: ('hour', 'hours', 'hr', 'hrs', 'h'),
+    86400: ('day', 'days', 'd'),
+    604800: ('week', 'weeks', 'wk', 'wks'),
+}
+SECONDS = {unit: seconds for seconds, units in FIXED_UNITS.items() for unit in units}
+TIME_UNIT = '|'.join(SECONDS)
+TIME = re.compile(rf'\s*({TIME_UNIT})\.?\s+(before|after)\b', re.IGNORECASE | re.ASCII)
+PREVIOUS_UNIT = re.compile(rf'(?<![a-z])({TIME_UNIT}|months?|mos?|years?|yrs?|y|w|m)\.?'
+                           r'\s*,?\s*(and|plus|&)?\s*$', re.IGNORECASE | re.ASCII)
+PARTIAL_TIME = re.compile(r'(?:[/⁄÷−–—±~∼-]|\b(?:to|through|or|point)|\bbetween\s+[\w.·]+(?:\s+\w+\.?)?\s+and|'
+                          r'\b(?:hundred|thousand|million)(?:\s+and)?)\s*$', re.IGNORECASE)
 YEAR_END = re.compile(r'(?:$|[.,;:)]|\s+(?:years?|yrs?|y|with|in|at|who|and|were|had|participated)\b|[-– ]year-old\b)', re.IGNORECASE)
 AGE = re.compile(r'\baged?\s+([0-9]+)\s*[-–]\s*$', re.IGNORECASE)
 PEOPLE = re.compile(r'(?=\s+(?:matched|learners|students|participants|patients|subjects)\b)'
                     r'(?:\s+[a-z-]+){0,5}\s+(?:learners|students|participants|patients|subjects)\b', re.IGNORECASE)
 PAIR = re.compile(r'\bgroup\s*\(n\s*=\s*([0-9]+)\)\s+and\s+(?:a |the )?control group\s*\(n\s*=\s*([0-9]+)\)', re.IGNORECASE)
 DIVISION = re.compile(r'\b(?:divid(?:e|ed)|split|assign(?:ed)?|randomi[sz](?:e|ed)|allocat(?:e|ed))'
-                      r'(?:\s+\w+){0,5}\s+(?:into|to)\s+(?:two|2)\s+(?:groups|arms)\b'
-                      r'|\b(?:two|2)[ -](?:independent|parallel|disjoint) (?:arms|groups)\b', re.IGNORECASE)
+                      r'(?:\s+\w+){0,5}\s+(?:into|to)\s+(?:two|2)\s+(?:equal\s+)?(?:groups|arms)\b'
+                      r'|\bone of (?:two|2) (?:groups|arms)\b'
+                      r'|\b(?:two|2)[ -](?:independent|parallel|disjoint|equal) (?:arms|groups)\b', re.IGNORECASE)
 CONFLICT = re.compile(r'\b(?:overlap\w*|cross(?:ed)?[ -]?over|same (?:participants|subjects|patients|people)|'
-                      r'shared participants|in both (?:groups|arms|conditions)|own controls?|within[ -]subjects?|'
+                      r'shared participants|(?:in|belong(?:ed|s)? to|assigned to|allocated to) both (?:groups|arms|conditions)|'
+                      r'own controls?|within[ -]subjects?|'
                       r'(?:three|four|five|[3-9])[ -](?:arms?|groups?))\b', re.IGNORECASE)
 ARM_COUNT = re.compile(r'\b(?:group|arm)\s*\(n\s*=', re.IGNORECASE)
 RATIO = re.compile(r'(?<![\d./])([0-9]+)\s*/\s*([0-9]+)(?![\d/]|\.\d)\s*(?:count,?\s*)?(?:which\s+)?'
@@ -57,20 +67,32 @@ def _count(group: Record, name: str) -> int | None:
 
 def _seconds(value: Fraction, unit: str) -> Fraction:
     """Convert a complete time quantity to an exact common scale."""
-    return value * SECONDS[unit.lower().rstrip('s')]
+    return value * SECONDS[unit.lower()]
+
+
+def _time_at(text: str, figure: Figure) -> re.Match[str] | None:
+    """Allow a complete timing or a list of same-unit observations on either side of the check."""
+    start, end, _ = figure
+    timing = TIME.match(text, end)
+    if not timing or (start and (text[start - 1].isalnum() or text[start - 1] in '.,·')):
+        return None
+    if PARTIAL_TIME.search(text, 0, start):
+        return None
+    previous = PREVIOUS_UNIT.search(text, 0, start)
+    if previous and ((previous[2] or '').lower() not in ('and', '&')
+                     or SECONDS.get(previous[1].lower()) != SECONDS[timing[1].lower()]):
+        return None
+    return timing
 
 
 def _timings(text: str) -> Timings:
     """Index full numeric and verbal spans, never a suffix of a larger number."""
     readings: Timings = {}
     if re.search(r'\b(?:before|after)\b', text, re.IGNORECASE):
-        for start, end, value in chain(figures(text), word_figures(text)):
-            timing = TIME.match(text, end)
-            if (not timing or (start and (text[start - 1].isalnum() or text[start - 1] in '.,·'))
-                    or PARTIAL_TIME.search(text, 0, start)):
-                continue
-            key = _seconds(value, timing[1]), timing[2].lower()
-            readings.setdefault(key, text[start:timing.end(1)])
+        for figure in chain(figures(text), word_figures(text)):
+            if timing := _time_at(text, figure):
+                key = _seconds(figure.value, timing[1]), timing[2].lower()
+                readings.setdefault(key, text[figure.start:timing.end(1)])
     return readings
 
 
@@ -82,7 +104,7 @@ def _timing(text: str, figure: Figure, timing: re.Match[str], sources: Sources,
         if pid not in cache:
             cache[pid] = _timings(passage)
         if original := cache[pid].get(key):
-            return _proof(f'{original} = {text[figure.start:figure.end + timing.end()]}', pid)
+            return _proof(f'{original} = {text[figure.start:timing.end()]}', pid)
     return None
 
 
@@ -107,13 +129,17 @@ def _total(total: int, groups: list[Record], sources: Sources) -> Record | None:
     """Sum distinct arms only with paired counts and a matching two-group result."""
     if len(groups) != 2 or not all(isinstance(g.get('group_id'), str) and g['group_id'] for g in groups):
         return None
-    if groups[0]['group_id'] == groups[1]['group_id'] or any(CONFLICT.search(t) for t in sources.values()):
-        return None
     a, b = (_count(g, 'denominator') for g in groups)
-    if a and b and a + b == total:
-        for pid, passage in sources.items():
-            pairs = PAIR.findall(passage)
-            if not pairs:
+    if groups[0]['group_id'] == groups[1]['group_id'] or not a or not b or a + b != total:
+        return None
+    if any(CONFLICT.search(t) for t in sources.values()):
+        return None
+    counted = {' '.join(t.lower().split()) for t in sources.values() if ARM_COUNT.search(t)}
+    if sum(len(ARM_COUNT.findall(t)) for t in counted) != 2:
+        return None
+    for pid, passage in sources.items():
+        for left, right in PAIR.findall(passage):
+            if sorted([left, right]) != sorted([str(a), str(b)]):
                 continue
             prefix, _, number = pid.rpartition('-p')
             context = [pid]
@@ -122,11 +148,8 @@ def _total(total: int, groups: list[Record], sources: Sources) -> Record | None:
                 if previous in sources and not DIVISION.search(passage):
                     context.insert(0, previous)
             evidence = ' '.join(sources[i] for i in context)
-            if not DIVISION.search(evidence) or len(ARM_COUNT.findall(evidence)) != 2:
-                continue
-            for left, right in pairs:
-                if sorted([left, right]) == sorted([str(a), str(b)]):
-                    return _proof(f'{left} + {right} = {total}', *context)
+            if DIVISION.search(evidence):
+                return _proof(f'{left} + {right} = {total}', *context)
     return None
 
 
@@ -178,9 +201,7 @@ def equivalent(text: str, figure: Figure, sources: Sources, results: list[Record
     age = AGE.search(before)
     if before.endswith(('−', '-', '–')) and not age:
         return None
-    if timing := TIME.match(after):
-        if PARTIAL_TIME.search(before):
-            return None
+    if timing := _time_at(text, figure):
         return _timing(text, figure, timing, sources, cache)
     ratio = RATIO.search(before) if after.startswith('%') else None
     arm = DENOMINATOR.search(before)

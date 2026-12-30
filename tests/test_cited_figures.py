@@ -811,7 +811,7 @@ def test_calculation_is_visible_on_current_checks_only(tmp_path: Path) -> None:
     source['figure_equivalences'].extend([None, {'figure': '1', 'calculation': '<bad>', 'passage_ids': ['P']}])
     run_dashboard(tmp_path, graph, """
 const html=sourceCheckHtml(graph,graph.claims[0]);
-assert.match(html,/Arithmetic only for 60 · one hour = 60 min before/);
+assert.match(html,/Arithmetic only for 60 · one hour = 60 min before · Cited passages W1-p0001/);
 assert.match(html,/&lt;bad&gt;/);
 assert.match(html,/Figure calculation unavailable/);
 graph.claims[0].corrected={outcome:"revised",old_text:graph.claims[0].text};
@@ -866,3 +866,55 @@ def test_an_isolated_component_cannot_support_a_duration(time: str) -> None:
     """Do not convert a compound duration by discarding its first component."""
     assert missing('Tested 0.5 hours before dosing.', f'Tested {time} before dosing.') == ['0.5']
     assert '30' in missing('Tested 1 hour and 30 minutes after dosing.', 'Tested 0.5 hours after dosing.')
+
+
+def test_binding_rejects_a_fraction_of_a_compound_duration(tmp_path: Path) -> None:
+    """An abbreviated first unit still belongs to the duration."""
+    payload = seed(tmp_path, 'Agent A was sampled 1 h 30 min after dosing.')
+    payload['claims'][0]['text'] = 'Agent A was sampled 0.5 hours after dosing.'
+    bound_audit = audit.bind(payload, review())
+    check = bound_audit['claim_checks'][0]
+    assert check['assessment'] == 'correction_needed'
+    assert check['uncited_figures'] == ['0.5']
+    assert 'figure_equivalences' not in check
+    assert corrections.targets(payload, bound_audit) == ['C1']
+
+
+@pytest.mark.parametrize(('time', 'partial', 'tail'), [
+    ('1 h 30 min', '0.5 hours', '30'),
+    ('1 hr. & 30 min', '0.5 hours', '30'),
+    ('2 months and 3 days', '72 hours', '3'),
+    ('1 yr plus 2 weeks', '14 days', '2'),
+    ('1 or 2 hours', '120 minutes', '2'),
+    ('1 through 2 hours', '120 minutes', '2'),
+    ('between 1 hour and 2 hours', '120 minutes', '2'),
+    ('1 ~ 2 hours', '120 minutes', '2'),
+])
+def test_neither_side_can_convert_a_duration_fragment(time: str, partial: str, tail: str) -> None:
+    """Apply the same boundary check to the statement and source."""
+    statement = f'Sampled {partial} after dosing.'
+    passage = f'Sampled {time} after dosing.'
+    assert missing(statement, passage) == [partial.split()[0]]
+    assert tail in missing(passage, statement)
+
+
+def test_cardinal_suffixes_and_distinct_observation_times() -> None:
+    """A coordinated list of observations can support its last complete time."""
+    assert missing('Tested 24 hours after dosing.', 'Tested a hundred and one days after dosing.') == ['24']
+    assert missing('Tested 120 minutes after dosing.', 'Tested at 1 hour and 2 hours after dosing.') == []
+    assert missing('Tested at 1 hr. and 2 h after dosing.', 'Tested at 120 minutes after dosing.') == ['1']
+
+
+@pytest.mark.parametrize('division', ['Assigned to one of two groups.', 'Divided into two equal groups.'])
+def test_group_total_checks_other_cited_passages_of_the_paper(division: str) -> None:
+    """Additional arms and shared patients contradict an otherwise supported sum."""
+    groups = [{'group_id': g, 'denominator': {'text': '21'}} for g in ('A', 'B')]
+    pair = 'Test group (n = 21) and a control group (n = 21).'
+    claim = 'A total of 42 participants.'
+    result = restatement(claim, [division, pair], groups)
+    assert not result.missing
+    assert result.equivalences[0]['passage_ids'] == ['W1-p0001', 'W1-p0002']
+    assert not restatement(claim, [division, pair, pair], groups).missing
+    for extra in ['A waitlist group (n = 25).', 'A third arm (n = 21).', 'Twelve patients belonged to both groups.']:
+        assert restatement(claim, [division, pair, extra], groups).missing == ['42']
+        assert restatement(claim, [extra, division, pair], groups).missing == ['42']

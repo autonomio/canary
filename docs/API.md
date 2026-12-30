@@ -1209,6 +1209,8 @@ software stays named as the proposer.
 
 A recorded claim check or exported source check can include `figure_equivalences`.
 These calculations check arithmetic only. The auditor judges the meaning.
+A timing must stand alone or be a distinct observation in a same-unit list.
+An extra arm or overlapping membership in the cited paper prevents a two-arm sum.
 Each entry gives the written `figure`, its zero-based `start` in Unicode code
 points in the audited claim, the `calculation` and the cited `passage_ids`.
 Two occurrences of the same figure can have different calculations. A check
