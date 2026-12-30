@@ -217,7 +217,7 @@ def prepare(archive, counts, inventory, payload, claim_ids, workspace, root):
                         for premise in check['excluded_premise_ids'])
         original = {'claim': claim, 'withheld_reason': row['reason'], 'last_check': row.get('final_check'),
                     'statement_sha256': audit_validation.statement_hash(claim),
-                    'claim_snapshot_sha256': audit_validation.claim_hash(basis, claim, audit=audit),
+                    'claim_snapshot_sha256': audit_validation.claim_hash(basis, claim, audit=audit, check=row.get('final_check')),
                     'excluded_premise_ids': sorted(excluded)}
         locators = {}
         evidence = row.get('evidence', [])

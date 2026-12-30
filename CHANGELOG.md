@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.39.3 on 30th of December, 2026
+
+- Fix false figure objections when cited timings, age bands, participant counts or event fractions establish the number by arithmetic. Record each calculation and its passages in `figure_equivalences` on the claim check. Show the arithmetic in the dashboard and identify calculations from the original audit after a correction. Keep saved audits unchanged.
+
 ## v0.39.2 on 29th of December, 2026
 
 - Keep outcome estimates, confidence intervals and group statistics out of claim scope (#500). Check them against the study result and list misplaced quantities as `effect_in_scope` in the API and dashboard. Preserve treatment and baseline durations when the outcome repeats the same numbers.

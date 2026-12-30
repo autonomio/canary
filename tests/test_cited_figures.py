@@ -791,6 +791,14 @@ def test_calculation_is_visible_on_current_checks_only(tmp_path: Path) -> None:
     recorded = audit.bind(payload, review())
     check = recorded['claim_checks'][0]
     assert check['assessment'] == 'supported' and check['figure_equivalences'][0]['figure'] == '60'
+    assert audit.current(payload, payload['claims'][0], check, audit=recorded)
+    proof = check['figure_equivalences'][0]
+    for field, value in [('figure', '90'), ('start', 0), ('calculation', '1 hour = 90 min'), ('passage_ids', ['P'])]:
+        altered = dict(check, figure_equivalences=[dict(proof, **{field: value})])
+        assert not audit.current(payload, payload['claims'][0], altered, audit=recorded)
+    removed = dict(check)
+    removed.pop('figure_equivalences')
+    assert not audit.current(payload, payload['claims'][0], removed, audit=recorded)
     jsonschema.validate(check, shape_of('RecordedClaimCheck'))
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(dict(check, figures_not_checked_passage_ids=['P']), shape_of('RecordedClaimCheck'))
@@ -806,6 +814,9 @@ const html=sourceCheckHtml(graph,graph.claims[0]);
 assert.match(html,/Arithmetic only for 60 · one hour = 60 min before/);
 assert.match(html,/&lt;bad&gt;/);
 assert.match(html,/Figure calculation unavailable/);
+graph.claims[0].corrected={outcome:"revised",old_text:graph.claims[0].text};
+graph.claims[0].text="Updated timing.";
+assert.match(sourceCheckHtml(graph,graph.claims[0]),/60 in the original audited claim/);
 """)
     investigation.write_text(investigation.read_text().replace('60 min', '90 min'))
     coverage_export.export_bundle(tmp_path)
@@ -830,3 +841,12 @@ def test_time_conversion_uses_whole_figures_and_preserves_claim_notation(source:
     assert reader.check(claim).equivalences[0]['calculation'] == f'{source} = {right} after'
     passages['P1']['text'] = 'No time recorded.'
     assert FigureAudit(payload, passages).check(claim).missing == [right.split()[0]]
+
+
+@pytest.mark.parametrize('expression', ['1 / 2', '1⁄2', '1–2', '1 – 2', '1 to 2', 'between 1 and 2', '1 ± 2'])
+def test_part_of_a_duration_is_not_a_standalone_conversion(expression: str) -> None:
+    """Neither direction of conversion can isolate the last operand."""
+    compound = f'Sampled {expression} hours after dosing.'
+    simple = 'Sampled 120 minutes after dosing.'
+    assert missing(simple, compound) == ['120']
+    assert '2' in missing(compound, simple)

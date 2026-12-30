@@ -1214,8 +1214,9 @@ points in the audited claim, the `calculation` and the cited `passage_ids`.
 Two occurrences of the same figure can have different calculations. A check
 can also list `uncited_figures` for unsupported occurrences. If any cited text
 is unavailable, `figures_not_checked_passage_ids` lists the gaps and the
-check reports no calculations. A stale source check omits the calculations.
-
+check reports no calculations. The claim snapshot hash covers the recorded
+calculations when present. A stale source check omits them. After a contribution
+correction the source check still describes the original audited claim.
 
 `research.answer` is the researcher-facing graph. Follow these IDs:
 

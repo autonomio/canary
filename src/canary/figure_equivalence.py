@@ -16,6 +16,7 @@ Timings = dict[tuple[Fraction, str], str]
 SECONDS = {'second': 1, 'sec': 1, 'minute': 60, 'min': 60, 'hour': 3600, 'hr': 3600,
            'day': 86400, 'week': 604800}
 TIME = re.compile(r'\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)\s+(before|after)\b', re.IGNORECASE | re.ASCII)
+PARTIAL_TIME = re.compile(r'(?:[/⁄÷−–—±-]|\bto|\bbetween\s+\d+\s+and)\s*$', re.IGNORECASE)
 YEAR_END = re.compile(r'(?:$|[.,;:)]|\s+(?:years?|yrs?|y|with|in|at|who|and|were|had|participated)\b|[-– ]year-old\b)', re.IGNORECASE)
 AGE = re.compile(r'\baged?\s+([0-9]+)\s*[-–]\s*$', re.IGNORECASE)
 PEOPLE = re.compile(r'(?=\s+(?:matched|learners|students|participants|patients|subjects)\b)'
@@ -63,7 +64,8 @@ def _timings(text: str) -> Timings:
     if re.search(r'\b(?:before|after)\b', text, re.IGNORECASE):
         for start, end, value in chain(figures(text), word_figures(text)):
             timing = TIME.match(text, end)
-            if not timing or (start and (text[start - 1].isalnum() or text[start - 1] in '−-/.,·')):
+            if (not timing or (start and (text[start - 1].isalnum() or text[start - 1] in '.,·'))
+                    or PARTIAL_TIME.search(text, 0, start)):
                 continue
             key = _seconds(value, timing[1]), timing[2].lower()
             readings.setdefault(key, text[start:timing.end(1)])
@@ -175,6 +177,8 @@ def equivalent(text: str, figure: Figure, sources: Sources, results: list[Record
     if before.endswith(('−', '-', '–')) and not age:
         return None
     if timing := TIME.match(after):
+        if PARTIAL_TIME.search(before):
+            return None
         return _timing(text, figure, timing, sources, cache)
     ratio = RATIO.search(before) if after.startswith('%') else None
     arm = DENOMINATOR.search(before)

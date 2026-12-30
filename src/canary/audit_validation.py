@@ -34,8 +34,12 @@ def statement_hash(claim):
     return hashlib.sha256(claim['text'].encode('utf-8')).hexdigest()
 
 
-def claim_hash(payload, claim, *, audit=None):
-    return digest({'snapshot_sha256': snapshot(payload, audit=audit), 'claim': claim})
+def claim_hash(payload: dict, claim: dict, *, audit: dict | None = None, check: dict | None = None) -> str:
+    """Bind recorded arithmetic to the audited claim while preserving hashes of checks without calculations."""
+    record = {'snapshot_sha256': snapshot(payload, audit=audit), 'claim': claim}
+    if check and 'figure_equivalences' in check:
+        record['figure_equivalences'] = check['figure_equivalences']
+    return digest(record)
 
 
 def projected_claim(claim, check):
@@ -55,7 +59,7 @@ def current(payload, claim, check, *, original=None, audit=None):
             return False
         claim = original
     return (check.get('statement_sha256') == statement_hash(claim) and
-            check.get('claim_snapshot_sha256') == claim_hash(payload, claim, audit=audit))
+            check.get('claim_snapshot_sha256') == claim_hash(payload, claim, audit=audit, check=check))
 
 
 def passage_issues(payload):
@@ -283,7 +287,7 @@ def bind(payload, raw, *, passages=()):
             check['reason'] = 'Audit output failed validation: ' + '; '.join(problems)
             check['validation_issues'] = problems
             errors.extend(identifier + ': ' + p for p in problems)
-        check.update(statement_sha256=statement_hash(claim), claim_snapshot_sha256=claim_hash(payload, claim))
+        check.update(statement_sha256=statement_hash(claim), claim_snapshot_sha256=claim_hash(payload, claim, check=check))
         bound.append(check)
     independence, missing_independence = [], False
     evidence_checks = [c for c in rows(audit.get('evidence_checks')) if isinstance(c, dict)]
