@@ -60,3 +60,15 @@ both the body and its digest passes `contribution_editions.check_sets` when the 
 match. The check cannot independently establish that the recorded scope or issues came from the original
 study results. As with TD-004, an independent replay would need each edition’s original inputs, decisions
 and builder. Applying the current builder to older editions would change what those editions meant.
+
+## TD-007: the claim snapshot does not bind the audit verdict or figure objections
+
+Origin: integrity review of #507, reproduced on main at `88ef162`.
+
+`audit_validation.current` checks the claim, its inputs and `figure_equivalences`. Changing
+`assessment`, `issue_types`, `reason`, `reviewer_reason`, `uncited_figures` or
+`figures_not_checked_passage_ids` alone can leave that check current. Removing a recorded list
+also passes. The API constrains shapes and combinations, but cannot verify the original values.
+A future check should bind new verdicts after all audit objections are applied and preserve the
+original verification rule for stored audits. Reapplying a newer reader to old inputs can
+produce a different verdict.

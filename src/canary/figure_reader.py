@@ -31,6 +31,7 @@ REVERSED_INTERVAL = re.compile(
 TABLE_COLUMN = re.compile(r'(?<=\d) (?=0\d{2}\.\d+\s+\.\d+|\d{3}/\d)')
 ARM_LABEL = r'(?:placebo|control|intervention|treatment|condition|group|arm)\b(?:[ \t]+[A-Za-z]\b)?'
 GROUPED_COUNT = re.compile(r'[1-9][0-9]{0,2} [0-9]{3}')
+COUNT_ROW = re.compile(rf'{GROUPED_COUNT.pattern}(?:[ \t]+{GROUPED_COUNT.pattern}){{2,}}')
 COLUMN_ROW = re.compile(
     rf'^[ \t]*(?:(?P<arm>{ARM_LABEL})|[^\W\d_][\w-]*)[ \t:]+'
     r'(?P<cells>\d+(?:[ \t]+(?:\d+|\d*\.\d+))+)[ \t]*'
@@ -184,13 +185,9 @@ def grouped_counts(text: str) -> set[Fraction]:
         if row['percent'] and GROUPED_COUNT.fullmatch(cells):
             possible.add(Fraction(cells.replace(' ', '')))
             continue
-        parts = cells.split()
-        if len(parts) < 6 or len(parts) % 2 or ' '.join(parts) != cells:
+        if not COUNT_ROW.fullmatch(cells):
             continue
-        pairs = [f'{a} {b}' for a, b in zip(parts[::2], parts[1::2])]
-        if not all(GROUPED_COUNT.fullmatch(pair) for pair in pairs):
-            continue
-        counts = [Fraction(pair.replace(' ', '')) for pair in pairs]
+        counts = [Fraction(pair.replace(' ', '')) for pair in GROUPED_COUNT.findall(cells)]
         if counts[0] == sum(counts[1:]) or counts[-1] == sum(counts[:-1]):
             possible.update(counts)
     return possible

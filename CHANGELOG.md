@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.39.4 on 30th of December, 2026
+
+- Fix the cited-figure audit so a calculated ratio cannot support the same digits as a percentage (#507).
+- Fix missed space-grouped counts when a table row includes a matching total. Keep the alternative reading out of calculation inputs.
+
 ## v0.39.3 on 30th of December, 2026
 
 - Fix false figure objections when cited timings, age bands, participant counts or event fractions establish the number by arithmetic. Record each calculation and its passages in `figure_equivalences` on the claim check. Show the arithmetic in the dashboard and identify calculations from the original audit after a correction. Keep saved audits unchanged.

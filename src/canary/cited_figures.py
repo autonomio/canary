@@ -8,9 +8,10 @@ from collections.abc import Iterator
 from fractions import Fraction
 from typing import Any, NamedTuple
 
+from .conversions import Unsupported, evaluate
 from .envelope_text import float_text
 from .figure_equivalence import Timings, equivalent
-from .figure_reader import Figure, calculation_number, figures, grouped_counts, negative_values, values
+from .figure_reader import SIGNED_NUMBER, Figure, calculation_number, figures, grouped_counts, negative_values, values
 from .measurement import cited_works, name_number, surnames
 from .study_table import calculation_check
 from .synthesis import reproduce
@@ -29,7 +30,18 @@ CITATION_YEAR = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s|s[\u2019\x
                       r'|(?:\bet al\.?|[\u2019\x27]s|s[\u2019\x27])\s+$')
 AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
 CITATION_SPAN = 80
-PERCENT = re.compile(r'\s*(?:%|per\s*cent\b)', re.IGNORECASE)
+PERCENT = re.compile(r'\s*(?:[-‐‑–]\s*)?(?:%|per[ -]*cent\b)', re.IGNORECASE)
+RANGE_JOIN = re.compile(r'\s*(?:[-–—−]|to\b)\s*', re.IGNORECASE)
+PERCENT_SCALE = 100
+
+
+def _percentage_at(text: str, end: int) -> bool:
+    """Include a percentage unit shared by both ends of a range."""
+    if PERCENT.match(text, end):
+        return True
+    join = RANGE_JOIN.match(text, end)
+    upper = SIGNED_NUMBER.match(text, join.end()) if join else None
+    return bool(upper and PERCENT.match(text, upper.end()))
 
 
 def _rows(items: object) -> list[Record]:
@@ -87,29 +99,33 @@ def _percent(value: object) -> bool:
 
 def _percentage_formula(formula: str, percentages: set[str]) -> bool:
     """Trace percentage points through an already reproduced arithmetic expression."""
+    factors = {PERCENT_SCALE: 1, 1 / PERCENT_SCALE: -1}
+
     def scale(node: ast.expr) -> int | None:
-        """Count net factors of 100. Incompatible scales cannot establish a percentage."""
+        """Follow net conversion factors and require compatible terms in sums."""
         if isinstance(node, ast.Name):
             return int(node.id in percentages)
         if isinstance(node, ast.Constant):
-            return 0
+            return factors.get(node.value, 0) if isinstance(node.value, (int, float)) else None
         if isinstance(node, ast.UnaryOp):
             return scale(node.operand)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'abs':
             return scale(node.args[0])
         if not isinstance(node, ast.BinOp):
             return None
+        if not any(isinstance(n, ast.Name) for n in ast.walk(node)):
+            try:
+                return factors.get(evaluate(ast.unparse(node), {}), 0)
+            except Unsupported:
+                return None
         left, right = scale(node.left), scale(node.right)
         if left is None or right is None:
             return None
         if isinstance(node.op, (ast.Add, ast.Sub)):
             return left if left == right else None
         if isinstance(node.op, ast.Mult):
-            factors = sum(isinstance(n, ast.Constant) and n.value == 100 for n in (node.left, node.right))
-            return left + right + factors
+            return left + right
         if isinstance(node.op, ast.Div):
-            if isinstance(node.right, ast.Constant) and node.right.value == 100:
-                return left - 1
             return left - right
         return None
 
@@ -251,7 +267,7 @@ class FigureAudit:
         proofs = []
         sources = {i: self.texts[i] for i in sorted(cited) if i}
         for figure in figures(text):
-            candidates = percentages if PERCENT.match(text, figure.end) else available
+            candidates = percentages if _percentage_at(text, figure.end) else available
             if not self._named(text, figure, years) and not _matches(text, figure, candidates):
                 end = figure.end + int(text.startswith('%', figure.end))
                 written = text[figure.start:end]
