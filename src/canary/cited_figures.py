@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from collections.abc import Iterator
 from fractions import Fraction
@@ -28,6 +29,7 @@ CITATION_YEAR = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s|s[\u2019\x
                       r'|(?:\bet al\.?|[\u2019\x27]s|s[\u2019\x27])\s+$')
 AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
 CITATION_SPAN = 80
+PERCENT = re.compile(r'\s*(?:%|per\s*cent\b)', re.IGNORECASE)
 
 
 def _rows(items: object) -> list[Record]:
@@ -78,6 +80,42 @@ def _matches(statement: str, figure: Figure, available: set[Fraction]) -> bool:
             and -value in available)
 
 
+def _percent(value: object) -> bool:
+    """Identify a percentage annotation before normalising a calculation field."""
+    return isinstance(value, str) and value.rstrip().endswith('%')
+
+
+def _percentage_formula(formula: str, percentages: set[str]) -> bool:
+    """Trace percentage points through an already reproduced arithmetic expression."""
+    def scale(node: ast.expr) -> int | None:
+        """Count net factors of 100. Incompatible scales cannot establish a percentage."""
+        if isinstance(node, ast.Name):
+            return int(node.id in percentages)
+        if isinstance(node, ast.Constant):
+            return 0
+        if isinstance(node, ast.UnaryOp):
+            return scale(node.operand)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'abs':
+            return scale(node.args[0])
+        if not isinstance(node, ast.BinOp):
+            return None
+        left, right = scale(node.left), scale(node.right)
+        if left is None or right is None:
+            return None
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            return left if left == right else None
+        if isinstance(node.op, ast.Mult):
+            factors = sum(isinstance(n, ast.Constant) and n.value == 100 for n in (node.left, node.right))
+            return left + right + factors
+        if isinstance(node.op, ast.Div):
+            if isinstance(node.right, ast.Constant) and node.right.value == 100:
+                return left - 1
+            return left - right
+        return None
+
+    return scale(ast.parse(formula, mode='eval').body) == 1
+
+
 class Finding(NamedTuple):
     """Uncited figures or the unavailable passages that prevented checking them."""
 
@@ -117,7 +155,7 @@ class FigureAudit:
             self.possible_counts[identifier] = grouped_counts(text)
         return self.readings[identifier]
 
-    def _calculated(self, field: Record) -> Fraction | None:
+    def _calculated(self, field: Record) -> tuple[Fraction, bool] | None:
         """Reproduce on a normalised copy, keeping each input tied to its own citations."""
         calculation = field.get('calculation')
         if not isinstance(calculation, dict):
@@ -126,6 +164,7 @@ class FigureAudit:
         if not isinstance(inputs, list) or not inputs:
             return None
         checked = []
+        percentages = set()
         for item in inputs:
             if not isinstance(item, dict) or not isinstance(item.get('name'), str):
                 return None
@@ -133,6 +172,8 @@ class FigureAudit:
             value = _scalar(number)
             if value is None or not any(value in self._read(i) for i in _ids(item.get('passage_ids'))):
                 return None
+            if _percent(item.get('value')) or PERCENT.fullmatch(str(item.get('unit')).strip()):
+                percentages.add(item['name'])
             checked.append(dict(item, value=number))
         text = calculation_number(field.get('text'))
         result = _scalar(text)
@@ -145,13 +186,15 @@ class FigureAudit:
             check = calculation_check(dict(field, text=text, calculation=normal))
         except OverflowError:
             return None
-        return result if check['status'] == 'reproduced' else None
+        if check['status'] != 'reproduced':
+            return None
+        points = _percentage_formula(formula, percentages)
+        if _percent(field.get('text')) and not points:
+            return None
+        return result, points
 
-    def _derived(self, fields: list[Record], syntheses: list[Record]) -> Iterator[Fraction | None]:
-        """Yield only reproduced calculations with sourced inputs and reproduced analyses."""
-        for field in fields:
-            if field.get('origin') == 'calculated':
-                yield self._calculated(field)
+    def _pooled(self, syntheses: list[Record]) -> Iterator[Fraction | None]:
+        """Yield only reproduced analyses."""
         for synthesis in syntheses:
             stats = synthesis.get('statistics')
             if isinstance(stats, dict):
@@ -193,7 +236,14 @@ class FigureAudit:
         years = {self.years[i] for r in [*evidence, *results] for i in _ids(r.get('reference_ids')) if i in self.years}
         available = {n for i in cited for n in self._read(i)}
         available.update(n for i in cited for n in self.possible_counts[i])
-        available.update(n for n in self._derived(fields, syntheses) if n is not None)
+        available.update(n for n in self._pooled(syntheses) if n is not None)
+        percentages = available.copy()
+        for field in fields:
+            if field.get('origin') == 'calculated' and (calculated := self._calculated(field)):
+                number, points = calculated
+                available.add(number)
+                if points:
+                    percentages.add(number)
         text = claim.get('text')
         if not isinstance(text, str):
             text = ''
@@ -201,7 +251,8 @@ class FigureAudit:
         proofs = []
         sources = {i: self.texts[i] for i in sorted(cited) if i}
         for figure in figures(text):
-            if not self._named(text, figure, years) and not _matches(text, figure, available):
+            candidates = percentages if PERCENT.match(text, figure.end) else available
+            if not self._named(text, figure, years) and not _matches(text, figure, candidates):
                 end = figure.end + int(text.startswith('%', figure.end))
                 written = text[figure.start:end]
                 if proof := equivalent(text, figure, sources, results, self.timings):

@@ -316,6 +316,8 @@ def test_the_dashboard_shows_the_figures_and_the_original_rationale(tmp_path: Pa
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/figure not in cited passage/);
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/Figures no cited passage states: 12/);
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/Original auditor rationale/);
+graph.source_checks[0].uncited_figures=['0.3%'];
+assert.match(sourceCheckHtml(graph,graph.claims[0]),/0.3 equals 30%/);
 """)
 
 
@@ -644,6 +646,8 @@ def test_a_baseline_is_not_a_negative_change(change: str, baseline: str) -> None
 
 @pytest.mark.parametrize('text, a, b, formula, passage, expected', [
     ('18', '30%', '12%', 'a - b', '30% and 12%', []),
+    ('2.5%', '30%', '12%', 'a / b', '30% and 12%', ['2.5%']),
+    ('250%', '30%', '12%', '100 * a / b', '30% and 12%', []),
     ('18%', '30 %', '12 %', 'a - b', '30% and 12%', []),
     ('19', '30%', '12%', 'a - b', '30% and 12%', ['19']),
     ('18', '30%', '12%', 'a - b', '30% only', ['18']),
@@ -950,3 +954,33 @@ def test_space_padded_units_preserve_the_complete_timing() -> None:
     gap = ' ' * 1500
     assert missing('Tested 120 minutes after dosing.', f'1 hour{gap}and 2 hours after dosing.') == []
     assert missing('Tested 120 minutes after dosing.', f'1 day{gap}2 hours after dosing.') == ['120']
+
+
+@pytest.mark.parametrize(('recorded', 'formula', 'claim', 'expected'), [
+    ('0.3%', 'a / b', '0.3%', ['0.3%']),
+    ('0.3 %', 'a / b', '0.3', ['0.3']),
+    ('0.3', 'a / b', '0.3', []),
+    ('0.3', 'a / b', '0.3% and 0.3', ['0.3%']),
+    ('0.3', 'a / b', '0.3 percent', ['0.3']),
+    ('0.3%', 'a / b * 100 / 100', '0.3%', ['0.3%']),
+    ('0.3%', 'a / b + 100 - 100', '0.3%', ['0.3%']),
+    ('30', '100 * a / b', '30%', []),
+    ('30%', 'a / b * 100', '30%', []),
+    ('0.3%', 'a / b * 100', '0.3%', ['0.3%']),
+])
+def test_percentage_scale_at_binding(tmp_path: Path, recorded: str, formula: str, claim: str, expected: list[str]) -> None:
+    """Check both the recorded scale and the scale of each occurrence in the claim."""
+    payload = seed(tmp_path, 'Events occurred in 12 of 40 participants.')
+    payload['mechanical_audit'] = {'pass': True}
+    result = calculated([{'name': name, 'value': value, 'passage_ids': payload['evidence'][0]['passage_ids']}
+                         for name, value in [('a', '12'), ('b', '40')]])
+    estimate = result['outcome_result']['estimate']
+    estimate.update(text=recorded, passage_ids=[])
+    estimate['calculation']['formula'] = formula
+    payload['study_results'] = [result]
+    payload['claims'][0].update(text=f'Risk was {claim}.', study_result_ids=['S1'])
+    bound_audit = audit.bind(payload, review())
+    check = bound_audit['claim_checks'][0]
+    assert check.get('uncited_figures', []) == expected
+    assert check['assessment'] == ('correction_needed' if expected else 'supported')
+    assert corrections.targets(payload, bound_audit) == (['C1'] if expected else [])

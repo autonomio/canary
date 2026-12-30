@@ -1214,7 +1214,9 @@ An extra arm or overlapping membership in the cited paper prevents a two-arm sum
 Each entry gives the written `figure`, its zero-based `start` in Unicode code
 points in the audited claim, the `calculation` and the cited `passage_ids`.
 Two occurrences of the same figure can have different calculations. A check
-can also list `uncited_figures` for unsupported occurrences. If any cited text
+can also list `uncited_figures` for unsupported occurrences. A result calculated as a ratio cannot supply a
+percentage with the same digits. The calculation must produce percentage
+points, for example by multiplying the ratio by 100. If any cited text
 is unavailable, `figures_not_checked_passage_ids` lists the gaps and the
 check reports no calculations. The claim snapshot hash covers the recorded
 calculations when present. A stale source check omits them. After a contribution
