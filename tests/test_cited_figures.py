@@ -828,6 +828,7 @@ assert.match(sourceCheckHtml(graph,graph.claims[0]),/60 in the original audited 
     ('1·5 hours', '90 minutes', '300 minutes'),
     ('twenty one hours', '1260 minutes', '60 minutes'),
     ('twenty-one hours', '1260 minutes', '60 minutes'),
+    ('twenty\u00a0one hours', '1260 minutes', '60 minutes'),
     ('1,200 minutes', '20 hours', '200 hours'),
     ('90 minutes', '1.5 hours', '15 hours'),
 ])
@@ -850,3 +851,18 @@ def test_part_of_a_duration_is_not_a_standalone_conversion(expression: str) -> N
     simple = 'Sampled 120 minutes after dosing.'
     assert missing(simple, compound) == ['120']
     assert '2' in missing(compound, simple)
+
+
+@pytest.mark.parametrize('word', ['SİX', 'ſix'])
+def test_an_unrecognised_cardinal_never_becomes_zero(word: str) -> None:
+    """Unsupported spellings must not add numeric support for zero."""
+    assert missing('0 patients.', f'{word} patients.') == ['0']
+    assert missing('6 patients.', 'SIX patients.') == []
+    assert missing('60 minutes after.', f'{word} groups. ONE hour after.') == []
+
+
+@pytest.mark.parametrize('time', ['1 hour 30 minutes', 'one hour and thirty minutes', '1 hour, 30 minutes'])
+def test_an_isolated_component_cannot_support_a_duration(time: str) -> None:
+    """Do not convert a compound duration by discarding its first component."""
+    assert missing('Tested 0.5 hours before dosing.', f'Tested {time} before dosing.') == ['0.5']
+    assert '30' in missing('Tested 1 hour and 30 minutes after dosing.', 'Tested 0.5 hours after dosing.')

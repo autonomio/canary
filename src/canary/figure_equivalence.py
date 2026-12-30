@@ -15,8 +15,10 @@ Sources = dict[str, str]
 Timings = dict[tuple[Fraction, str], str]
 SECONDS = {'second': 1, 'sec': 1, 'minute': 60, 'min': 60, 'hour': 3600, 'hr': 3600,
            'day': 86400, 'week': 604800}
-TIME = re.compile(r'\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)\s+(before|after)\b', re.IGNORECASE | re.ASCII)
-PARTIAL_TIME = re.compile(r'(?:[/⁄÷−–—±-]|\bto|\bbetween\s+\d+\s+and)\s*$', re.IGNORECASE)
+TIME_UNIT = r'(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)'
+TIME = re.compile(rf'\s*({TIME_UNIT})\s+(before|after)\b', re.IGNORECASE | re.ASCII)
+PARTIAL_TIME = re.compile(r'(?:[/⁄÷−–—±-]|\bto|\bpoint|\bbetween\s+\w+\s+and|'
+                          rf'\b{TIME_UNIT}(?:\s*,?\s*(?:and|plus))?[,]?)\s*$', re.IGNORECASE)
 YEAR_END = re.compile(r'(?:$|[.,;:)]|\s+(?:years?|yrs?|y|with|in|at|who|and|were|had|participated)\b|[-– ]year-old\b)', re.IGNORECASE)
 AGE = re.compile(r'\baged?\s+([0-9]+)\s*[-–]\s*$', re.IGNORECASE)
 PEOPLE = re.compile(r'(?=\s+(?:matched|learners|students|participants|patients|subjects)\b)'

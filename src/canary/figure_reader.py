@@ -53,7 +53,7 @@ SCALES = {'hundred': 100, 'thousand': 1000, 'million': 1000000}
 UNIT = '|'.join(SMALL[1:10])
 PAIR = rf"(?:(?:{'|'.join(TENS)})(?:[\s‐‑–-]+(?:{UNIT}))?|{'|'.join(SMALL)})"
 PART = rf'(?:(?:{UNIT})\s+hundred(?:\s+(?:and\s+)?{PAIR})?|{PAIR})'
-WORDS = re.compile(rf'\b(?:single|{PART}(?:\s+(?:thousand|million)(?:\s+(?:and\s+)?{PART})?)?)\b', re.IGNORECASE)
+WORDS = re.compile(rf'\b(?:single|{PART}(?:\s+(?:thousand|million)(?:\s+(?:and\s+)?{PART})?)?)\b')
 
 
 class Figure(NamedTuple):
@@ -138,8 +138,11 @@ def _cardinal(phrase: str) -> int:
 
 def word_figures(text: str) -> Iterator[Figure]:
     """Keep whole cardinal phrases and their positions for unit conversions."""
-    for match in WORDS.finditer(text):
-        yield Figure(match.start(), match.end(), Fraction(_cardinal(match.group().lower())))
+    lowered = text.lower()
+    if len(lowered) != len(text):
+        lowered = ''.join(c.lower() if c.isascii() else c for c in text)
+    for match in WORDS.finditer(lowered):
+        yield Figure(match.start(), match.end(), Fraction(_cardinal(match.group())))
 
 
 def values(text: object) -> set[Fraction]:
