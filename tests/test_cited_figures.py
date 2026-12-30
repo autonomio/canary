@@ -743,6 +743,11 @@ def test_two_arm_total_requires_a_cited_pair_and_distinct_groups() -> None:
     for conflict in ['The same patients served in both conditions.', 'Patients crossed over.',
                      'Participants served as their own controls.', 'Patients overlapped between groups.']:
         assert restatement(text, [pair, conflict], groups).missing == ['42']
+    for extra in ['A waitlist (n = 25).', 'Three study arms.', 'Patients completed both conditions.',
+                  'Diet group (n = 22).', 'Test group (n = 24).']:
+        assert restatement(text, [pair, extra], groups).missing == ['42']
+    for repeated in ['The test group (n=22) responded.', 'Control group (n = 20).']:
+        assert restatement(text, [pair, repeated], groups).equivalences == [proof | {'passage_ids': ['W1-p0001']}]
     three = 'An exercise group (n = 20), a diet group (n = 22) and a control group (n = 20).'
     assert restatement(text, [three], groups).missing == ['42']
     assert restatement(text, [division, three], groups).missing == ['42']
@@ -881,6 +886,10 @@ def test_binding_rejects_a_fraction_of_a_compound_duration(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize(('time', 'partial', 'tail'), [
+    ('between about 1 hour and 2 hours', '120 minutes', '2'),
+    ('1 hour and a further 30 minutes', '0.5 hours', '30'),
+    ('1 hour and a further 2 hours', '120 minutes', '2'),
+    ('1 hour then 30 minutes', '0.5 hours', '30'),
     ('1 h 30 min', '0.5 hours', '30'),
     ('1 hr. & 30 min', '0.5 hours', '30'),
     ('2 months and 3 days', '72 hours', '3'),
@@ -918,3 +927,26 @@ def test_group_total_checks_other_cited_passages_of_the_paper(division: str) -> 
     for extra in ['A waitlist group (n = 25).', 'A third arm (n = 21).', 'Twelve patients belonged to both groups.']:
         assert restatement(claim, [division, pair, extra], groups).missing == ['42']
         assert restatement(claim, [extra, division, pair], groups).missing == ['42']
+
+
+@pytest.mark.parametrize('unit', ['hours', 'hr'])
+@pytest.mark.parametrize('direction', ['After', 'Before'])
+def test_timing_stops_at_sentence_boundary(tmp_path: Path, unit: str, direction: str) -> None:
+    """A duration cannot acquire a direction from the next sentence."""
+    passage = f'The infusion lasted 2 {unit}. {direction} dosing, patients rested.'
+    claim = f'Agent A was sampled 120 minutes {direction.lower()} dosing.'
+    payload = seed(tmp_path, passage)
+    payload['claims'][0]['text'] = claim
+    check = audit.bind(payload, review())['claim_checks'][0]
+    assert check['assessment'] == 'correction_needed'
+    assert check['uncited_figures'] == ['120']
+    assert missing(passage, claim) == ['2']
+    assert not missing(claim, f'Sampled 2 hr. {direction.lower()} dosing.')
+    assert missing(claim, f'Sampled 2 hours. {direction.lower()} dosing.') == ['120']
+
+
+def test_space_padded_units_preserve_the_complete_timing() -> None:
+    """PDF whitespace cannot turn a duration into a separate observation."""
+    gap = ' ' * 1500
+    assert missing('Tested 120 minutes after dosing.', f'1 hour{gap}and 2 hours after dosing.') == []
+    assert missing('Tested 120 minutes after dosing.', f'1 day{gap}2 hours after dosing.') == ['120']

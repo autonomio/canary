@@ -22,10 +22,11 @@ FIXED_UNITS = {
 }
 SECONDS = {unit: seconds for seconds, units in FIXED_UNITS.items() for unit in units}
 TIME_UNIT = '|'.join(SECONDS)
+ABBREVIATIONS = {'sec', 'secs', 's', 'min', 'mins', 'hr', 'hrs', 'h', 'd', 'wk', 'wks'}
 TIME = re.compile(rf'\s*({TIME_UNIT})\.?\s+(before|after)\b', re.IGNORECASE | re.ASCII)
 PREVIOUS_UNIT = re.compile(rf'(?<![a-z])({TIME_UNIT}|months?|mos?|years?|yrs?|y|w|m)\.?'
-                           r'\s*,?\s*(and|plus|&)?\s*$', re.IGNORECASE | re.ASCII)
-PARTIAL_TIME = re.compile(r'(?:[/⁄÷−–—±~∼-]|\b(?:to|through|or|point)|\bbetween\s+[\w.·]+(?:\s+\w+\.?)?\s+and|'
+                           r'(?:\s*,)?(?:\s*((?:and|plus|then|&)(?:\s+(?:a\s+)?(?:further|additional|another))?))?\s*$', re.IGNORECASE | re.ASCII)
+PARTIAL_TIME = re.compile(r'(?:[/⁄÷−–—±~∼-]|\b(?:to|through|or|point)|\bbetween\s+(?:(?:about|approximately|roughly)\s+)?[\w.·]+(?:\s+\w+\.?)?\s+and|'
                           r'\b(?:hundred|thousand|million)(?:\s+and)?)\s*$', re.IGNORECASE)
 YEAR_END = re.compile(r'(?:$|[.,;:)]|\s+(?:years?|yrs?|y|with|in|at|who|and|were|had|participated)\b|[-– ]year-old\b)', re.IGNORECASE)
 AGE = re.compile(r'\baged?\s+([0-9]+)\s*[-–]\s*$', re.IGNORECASE)
@@ -37,10 +38,10 @@ DIVISION = re.compile(r'\b(?:divid(?:e|ed)|split|assign(?:ed)?|randomi[sz](?:e|e
                       r'|\bone of (?:two|2) (?:groups|arms)\b'
                       r'|\b(?:two|2)[ -](?:independent|parallel|disjoint|equal) (?:arms|groups)\b', re.IGNORECASE)
 CONFLICT = re.compile(r'\b(?:overlap\w*|cross(?:ed)?[ -]?over|same (?:participants|subjects|patients|people)|'
-                      r'shared participants|(?:in|belong(?:ed|s)? to|assigned to|allocated to) both (?:groups|arms|conditions)|'
+                      r'shared participants|(?:in|belong(?:ed|s)? to|assigned to|allocated to|completed|underwent|received) both (?:groups|arms|conditions)|'
                       r'own controls?|within[ -]subjects?|'
-                      r'(?:three|four|five|[3-9])[ -](?:arms?|groups?))\b', re.IGNORECASE)
-ARM_COUNT = re.compile(r'\b(?:group|arm)\s*\(n\s*=', re.IGNORECASE)
+                      r'(?:three|four|five|[3-9])[ -](?:study |trial |treatment )?(?:arms?|groups?))\b', re.IGNORECASE)
+ARM_COUNT = re.compile(r'\b([\w-]+\s+(?:group|arm)|group|arm|wait[ -]?list|cohort)\s*\(n\s*=\s*([0-9]*)', re.IGNORECASE)
 RATIO = re.compile(r'(?<![\d./])([0-9]+)\s*/\s*([0-9]+)(?![\d/]|\.\d)\s*(?:count,?\s*)?(?:which\s+)?'
                    r'(?:rounds? to|=|is|or)\s*$', re.IGNORECASE)
 DENOMINATOR = re.compile(r'(?<![\d.])([0-9]+)\s+of\s+$', re.IGNORECASE)
@@ -75,6 +76,8 @@ def _time_at(text: str, figure: Figure) -> re.Match[str] | None:
     start, end, _ = figure
     timing = TIME.match(text, end)
     if not timing or (start and (text[start - 1].isalnum() or text[start - 1] in '.,·')):
+        return None
+    if text[timing.end(1)] == '.' and (timing[1].lower() not in ABBREVIATIONS or not timing[2].islower()):
         return None
     if PARTIAL_TIME.search(text, 0, start):
         return None
@@ -134,8 +137,8 @@ def _total(total: int, groups: list[Record], sources: Sources) -> Record | None:
         return None
     if any(CONFLICT.search(t) for t in sources.values()):
         return None
-    counted = {' '.join(t.lower().split()) for t in sources.values() if ARM_COUNT.search(t)}
-    if sum(len(ARM_COUNT.findall(t)) for t in counted) != 2:
+    counts = [ARM_COUNT.findall(' '.join(text.lower().split())) for text in sources.values()]
+    if any(len(rows) > 2 for rows in counts) or len(set(chain.from_iterable(counts))) != 2:
         return None
     for pid, passage in sources.items():
         for left, right in PAIR.findall(passage):
