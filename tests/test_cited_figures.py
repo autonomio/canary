@@ -317,7 +317,7 @@ assert.match(sourceCheckHtml(graph,graph.claims[0]),/figure not in cited passage
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/Figures no cited passage states: 12/);
 assert.match(sourceCheckHtml(graph,graph.claims[0]),/Original auditor rationale/);
 graph.source_checks[0].uncited_figures=['0.3%'];
-assert.match(sourceCheckHtml(graph,graph.claims[0]),/0.3 equals 30%/);
+assert.match(sourceCheckHtml(graph,graph.claims[0]),/0[.]3 equals 30%.*18 percentage points/);
 """)
 
 
@@ -969,6 +969,10 @@ def test_space_padded_units_preserve_the_complete_timing() -> None:
     ('0.3%', 'a / b * 100 * 10**-2', '0.3%', ['0.3%']),
     ('30%', 'a / b * 10**2', '30%', []),
     ('70%', '100 - 100 * a / b', '70%', []),
+    ('0.3', 'a / b', '0.3 percentage points', ['0.3']),
+    ('0.3', 'a / b', '0.3 pp', ['0.3']),
+    ('0.3', 'a / b', '0.3, 0.4 and 0.5%', ['0.3', '0.4', '0.5%']),
+    ('0.3', 'a / b', '0.3, 0.4, and 0.5 pp', ['0.3', '0.4', '0.5']),
     ('0.3', 'a / b', '0.3-percent', ['0.3']),
     ('0.3', 'a / b', '0.3–0.5%', ['0.3', '0.5%']),
     ('0.3', 'a / b', '0.3 to 0.5 per cent', ['0.3', '0.5']),
@@ -1021,3 +1025,56 @@ def test_grouped_columns_do_not_supply_calculation_inputs() -> None:
                          {'name': 'b', 'value': '1760', 'passage_ids': ['P1']}])
     result['outcome_result']['estimate']['text'] = '374'
     assert missing('Difference 374.', row, results=['S1'], study_results=[result]) == ['374']
+
+
+@pytest.mark.parametrize('unit', ['percentage point', 'percentage points', 'percentage-point', 'percentage_points', 'pct', 'pp', 'p.p.', '', None])
+def test_binding_preserves_a_reproduced_point_difference(tmp_path: Path, unit: str | None) -> None:
+    """A numeric input can carry its percent unit separately or leave it to the cited text."""
+    payload = seed(tmp_path, 'Pain persisted in 30% and 12%.')
+    payload['mechanical_audit'] = {'pass': True}
+    inputs = [{'name': name, 'value': value, 'passage_ids': payload['evidence'][0]['passage_ids']}
+              for name, value in [('a', '30'), ('b', '12')]]
+    if unit is not None:
+        for item in inputs:
+            item['unit'] = unit
+    result = calculated(inputs)
+    result['outcome_result']['estimate'].update(text='18', passage_ids=[])
+    payload['study_results'] = [result]
+    payload['claims'][0].update(text='Pain fell by 18%.', study_result_ids=['S1'])
+    bound_audit = audit.bind(payload, review())
+    assert bound_audit['claim_checks'][0]['assessment'] == 'supported'
+    assert not corrections.targets(payload, bound_audit)
+
+
+@pytest.mark.parametrize(('formula', 'value', 'expected'), [
+    ('100 * (1 - exp(-x))', '39%', []),
+    ('100 * log(x)', '-69%', []),
+    ('100 * log10(x)', '-30%', []),
+    ('100 * sqrt(x)', '71%', []),
+    ('100 * x**2', '25%', []),
+    ('100 * (1 - exp(-x))', '33%', ['33%']),
+    ('unknown(x)', '39%', ['39%']),
+])
+def test_scale_uncertainty_does_not_replace_reproduction(formula: str, value: str, expected: list[str]) -> None:
+    """Only a sourced, reproduced result can reach the scale check."""
+    result = calculated([{'name': 'x', 'value': '0.5', 'passage_ids': ['P1']}])
+    estimate = result['outcome_result']['estimate']
+    estimate.update(text=value, passage_ids=[])
+    estimate['calculation']['formula'] = formula
+    assert missing(f'Change {value}.', 'Input 0.5.', results=['S1'], study_results=[result]) == expected
+    if not expected:
+        assert missing(f'Change {value[:-1]}.', 'Input 0.5.', results=['S1'], study_results=[result]) == []
+        assert missing(f'Change {value}.', 'Input absent.', results=['S1'], study_results=[result])
+
+
+@pytest.mark.parametrize(('statement', 'expected'), [
+    ('The count rose by 28 to 30% of target.', []),
+    ('The count fell by 28 to 30% of target.', []),
+    ('The range was 28 to 30%.', ['28']),
+])
+def test_change_amount_and_percentage_endpoint(statement: str, expected: list[str]) -> None:
+    """The size of a change can have a different unit from its endpoint."""
+    result = calculated([{'name': name, 'value': value, 'unit': 'patients', 'passage_ids': ['P1']}
+                         for name, value in [('a', '40'), ('b', '12')]])
+    result['outcome_result']['estimate'].update(text='28', passage_ids=[])
+    assert missing(statement, '40 and 12 patients, 30% of target.', results=['S1'], study_results=[result]) == expected

@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 from .conversions import Unsupported, evaluate
 from .envelope_text import float_text
 from .figure_equivalence import Timings, equivalent
-from .figure_reader import SIGNED_NUMBER, Figure, calculation_number, figures, grouped_counts, negative_values, values
+from .figure_reader import Figure, calculation_number, figures, grouped_counts, negative_values, values
 from .measurement import cited_works, name_number, surnames
 from .study_table import calculation_check
 from .synthesis import reproduce
@@ -30,18 +30,26 @@ CITATION_YEAR = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s|s[\u2019\x
                       r'|(?:\bet al\.?|[\u2019\x27]s|s[\u2019\x27])\s+$')
 AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
 CITATION_SPAN = 80
-PERCENT = re.compile(r'\s*(?:[-‐‑–]\s*)?(?:%|per[ -]*cent\b)', re.IGNORECASE)
-RANGE_JOIN = re.compile(r'\s*(?:[-–—−]|to\b)\s*', re.IGNORECASE)
+PERCENT = re.compile(r'\s*(?:[-‐‑–]\s*)?(?:%|per[ -]*cent(?:age(?:[ _-]+points?)?)?\b|pct\b\.?|p\.?p\b\.?)', re.IGNORECASE)
+SHARED_UNIT = re.compile(r'\s*(?:[-–—−]|to|and|or|,(?:\s*(?:and|or))?)\s*', re.IGNORECASE)
+CHANGE_BY = re.compile(r'\b(?:rose|fell|grew|dropped|changed|increased|decreased|declined|reduced|improved)\s+by\s*$', re.IGNORECASE)
 PERCENT_SCALE = 100
 
 
-def _percentage_at(text: str, end: int) -> bool:
-    """Include a percentage unit shared by both ends of a range."""
-    if PERCENT.match(text, end):
-        return True
-    join = RANGE_JOIN.match(text, end)
-    upper = SIGNED_NUMBER.match(text, join.end()) if join else None
-    return bool(upper and PERCENT.match(text, upper.end()))
+def _percentage_starts(text: str, numbers: list[Figure]) -> set[int]:
+    """Carry a trailing unit back across the numbers of a range or list."""
+    starts = set()
+    following = None
+    for number in reversed(numbers):
+        if PERCENT.match(text, number.end):
+            starts.add(number.start)
+        elif following is not None and following.start in starts:
+            join = text[number.end:following.start]
+            change = join.strip().lower() == 'to' and CHANGE_BY.search(text, 0, number.start)
+            if not change and SHARED_UNIT.fullmatch(join):
+                starts.add(number.start)
+        following = number
+    return starts
 
 
 def _rows(items: object) -> list[Record]:
@@ -97,28 +105,25 @@ def _percent(value: object) -> bool:
     return isinstance(value, str) and value.rstrip().endswith('%')
 
 
-def _percentage_formula(formula: str, percentages: set[str]) -> bool:
-    """Trace percentage points through an already reproduced arithmetic expression."""
+def _percentage_formula(formula: str, percentages: set[str], unspecified: set[str]) -> bool | None:
+    """Return unknown when input units or a nonlinear operation leave the scale undecided."""
     factors = {PERCENT_SCALE: 1, 1 / PERCENT_SCALE: -1}
 
-    def scale(node: ast.expr) -> int | None:
+    def scale(node: ast.expr, point_inputs: set[str]) -> int | None:
         """Follow net conversion factors and require compatible terms in sums."""
         if isinstance(node, ast.Name):
-            return int(node.id in percentages)
+            return int(node.id in point_inputs)
         if isinstance(node, ast.Constant):
             return factors.get(node.value, 0) if isinstance(node.value, (int, float)) else None
         if isinstance(node, ast.UnaryOp):
-            return scale(node.operand)
+            return scale(node.operand, point_inputs)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'abs':
-            return scale(node.args[0])
+            return scale(node.args[0], point_inputs)
         if not isinstance(node, ast.BinOp):
-            return None
+            raise Unsupported('Unknown scale for a function of an input')
         if not any(isinstance(n, ast.Name) for n in ast.walk(node)):
-            try:
-                return factors.get(evaluate(ast.unparse(node), {}), 0)
-            except Unsupported:
-                return None
-        left, right = scale(node.left), scale(node.right)
+            return factors.get(evaluate(ast.unparse(node), {}), 0)
+        left, right = scale(node.left, point_inputs), scale(node.right, point_inputs)
         if left is None or right is None:
             return None
         if isinstance(node.op, (ast.Add, ast.Sub)):
@@ -127,9 +132,16 @@ def _percentage_formula(formula: str, percentages: set[str]) -> bool:
             return left + right
         if isinstance(node.op, ast.Div):
             return left - right
-        return None
+        raise Unsupported('Unknown scale for a power of an input')
 
-    return scale(ast.parse(formula, mode='eval').body) == 1
+    expression = ast.parse(formula, mode='eval').body
+    try:
+        plain = scale(expression, percentages) == 1
+        if unspecified and plain != (scale(expression, percentages | unspecified) == 1):
+            return None
+        return plain
+    except Unsupported:
+        return None
 
 
 class Finding(NamedTuple):
@@ -181,6 +193,7 @@ class FigureAudit:
             return None
         checked = []
         percentages = set()
+        unspecified = set()
         for item in inputs:
             if not isinstance(item, dict) or not isinstance(item.get('name'), str):
                 return None
@@ -188,8 +201,11 @@ class FigureAudit:
             value = _scalar(number)
             if value is None or not any(value in self._read(i) for i in _ids(item.get('passage_ids'))):
                 return None
-            if _percent(item.get('value')) or PERCENT.fullmatch(str(item.get('unit')).strip()):
+            unit = item.get('unit')
+            if _percent(item.get('value')) or (isinstance(unit, str) and PERCENT.fullmatch(unit.strip())):
                 percentages.add(item['name'])
+            elif not isinstance(unit, str) or unit.strip().lower() in ('', 'unknown', 'unclear', 'not_reported'):
+                unspecified.add(item['name'])
             checked.append(dict(item, value=number))
         text = calculation_number(field.get('text'))
         result = _scalar(text)
@@ -204,10 +220,10 @@ class FigureAudit:
             return None
         if check['status'] != 'reproduced':
             return None
-        points = _percentage_formula(formula, percentages)
-        if _percent(field.get('text')) and not points:
+        points = _percentage_formula(formula, percentages, unspecified)
+        if _percent(field.get('text')) and points is False:
             return None
-        return result, points
+        return result, points is not False
 
     def _pooled(self, syntheses: list[Record]) -> Iterator[Fraction | None]:
         """Yield only reproduced analyses."""
@@ -266,8 +282,10 @@ class FigureAudit:
         missing = []
         proofs = []
         sources = {i: self.texts[i] for i in sorted(cited) if i}
-        for figure in figures(text):
-            candidates = percentages if _percentage_at(text, figure.end) else available
+        numbers = list(figures(text))
+        percent_starts = _percentage_starts(text, numbers)
+        for figure in numbers:
+            candidates = percentages if figure.start in percent_starts else available
             if not self._named(text, figure, years) and not _matches(text, figure, candidates):
                 end = figure.end + int(text.startswith('%', figure.end))
                 written = text[figure.start:end]
