@@ -1215,7 +1215,9 @@ Each entry gives the written `figure`, its zero-based `start` in Unicode code
 points in the audited claim, the `calculation` and the cited `passage_ids`.
 Two occurrences of the same figure can have different calculations. A check
 can also list `uncited_figures` for unsupported occurrences. A result calculated as a ratio cannot supply a
-percentage with the same digits. The check recognises percentage points in input units, ranges and lists.
+percentage with the same digits. A trailing percentage unit applies to a range
+or a comma-separated list ending in “and” or “or”. A single comma or
+conjunction leaves the first number’s unit to the auditor.
 A confidence level such as `95% CI` supplies no unit to the preceding estimate.
 If missing units or a nonlinear formula leave the scale uncertain, the auditor
 judges the scale. The result must still reproduce from cited inputs. If any cited text

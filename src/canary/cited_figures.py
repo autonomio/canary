@@ -19,10 +19,12 @@ from .synthesis import reproduce
 Record = dict[str, Any]
 REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
 INTERVAL = r'(?:CI|CrI|PI|UI|confidence|credible|prediction|uncertainty|interval)s?\b'
-CONFIDENCE_LEVEL = re.compile(r'\s*%\s*-?\s*' + INTERVAL, re.IGNORECASE)
+LEVEL_UNIT = r'(?:%|per[ -]*cent\b)'
+CONFIDENCE_LEVEL = re.compile(
+    rf'\s*{LEVEL_UNIT}\s*[-–]?\s*(?:(?:one|two)[ -]sided\s+)?{INTERVAL}', re.IGNORECASE)
 LEVEL_AFTER = re.compile(r'(?<!%)(?<!%\s)\b' + INTERVAL + r'(?:\s+intervals?\b)?\s*[(\[:,]?\s*(?:of\s+)?$',
                          re.IGNORECASE)
-LEVEL_END = re.compile(r'\s*%(?!\s*(?:to\b|and\b|[-\u2010-\u2014,;]))', re.IGNORECASE)
+LEVEL_END = re.compile(rf'\s*{LEVEL_UNIT}(?!\s*(?:to\b|and\b|[-\u2010-\u2014,;]))', re.IGNORECASE)
 RUN_COUNT = re.compile(r'-publication\b|(?:\s+[\w-]+){0,3}\s+(?:publications|reports|articles|papers|records)\b')
 INSPECTION = re.compile(r'\binspect(?:ion|ed)\b', re.IGNORECASE)
 SCALE_FLOOR = re.compile(r'\s*(?:[-\u2013\u2014]|to)\s*[0-9]')
@@ -30,26 +32,36 @@ CITATION_YEAR = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s|s[\u2019\x
                       r'|(?:\bet al\.?|[\u2019\x27]s|s[\u2019\x27])\s+$')
 AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
 CITATION_SPAN = 80
-PERCENT = re.compile(r'\s*(?:[-‐‑–]\s*)?(?:%|per[ -]*cent(?:age(?:[ _-]+points?)?)?\b|pct\b\.?|p\.?p\b\.?)', re.IGNORECASE)
-PERCENT_UNIT = re.compile(rf'{PERCENT.pattern}(?:\s+of\s+.+)?', re.IGNORECASE)
-SHARED_UNIT = re.compile(r'\s*(?:[-–—−]|to|and|or|,(?:\s*(?:and|or))?)\s*', re.IGNORECASE)
+PERCENT = re.compile(r'\s*(?:[-‐‑–]\s*)?(?:%|per[ -]*cent(?:age(?:[ _-]+points?)?)?\b|pct\b\.?|'
+                     r'p\.?p\b\.?(?!\s+(?:participants?|patients?|subjects?|population|cohort|group|analysis)\b))', re.IGNORECASE)
+PERCENT_UNIT = re.compile(rf'(?:{PERCENT.pattern}(?:[ -]+(?:of\s+.+|per\s+.+|change|points?))?|'
+                          r'proportion\s*\(\s*%\s*\))', re.IGNORECASE)
+RANGE_JOIN = re.compile(r'[-–—−]|to', re.IGNORECASE)
+LIST_END = re.compile(r',?\s*(?:and|or)', re.IGNORECASE)
 CHANGE_BY = re.compile(r'\b(?:rose|fell|grew|dropped|changed|increased|decreased|declined|reduced|improved)\s+by\s*$', re.IGNORECASE)
 PERCENT_SCALE = 100
 
 
 def _percentage_starts(text: str, numbers: list[Figure]) -> set[int]:
-    """Carry a trailing unit back across the numbers of a range or list."""
+    """Share a trailing unit only across a range or a comma list with a final conjunction."""
     starts = set()
-    following = None
-    for number in reversed(numbers):
-        if PERCENT.match(text, number.end):
-            starts.add(number.start)
-        elif following is not None and following.start in starts:
-            join = text[number.end:following.start]
-            change = join.strip().lower() == 'to' and CHANGE_BY.search(text, 0, number.start)
-            if not change and SHARED_UNIT.fullmatch(join):
-                starts.add(number.start)
-        following = number
+    for index, number in enumerate(numbers):
+        if not PERCENT.match(text, number.end):
+            continue
+        starts.add(number.start)
+        if not index:
+            continue
+        previous = numbers[index - 1]
+        join = text[previous.end:number.start].strip()
+        if RANGE_JOIN.fullmatch(join):
+            if join.lower() != 'to' or not CHANGE_BY.search(text, 0, previous.start):
+                starts.add(previous.start)
+        elif LIST_END.fullmatch(join):
+            first = index - 1
+            while first and text[numbers[first - 1].end:numbers[first].start].strip() == ',':
+                first -= 1
+            if first < index - 1:
+                starts.update(item.start for item in numbers[first:index])
     return starts
 
 
@@ -138,8 +150,12 @@ def _percentage_formula(formula: str, percentages: set[str], unspecified: set[st
     expression = ast.parse(formula, mode='eval').body
     try:
         plain = scale(expression, percentages) == 1
-        if unspecified and plain != (scale(expression, percentages | unspecified) == 1):
-            return None
+        if unspecified:
+            possible = percentages | unspecified
+            functions = {node.func for node in ast.walk(expression) if isinstance(node, ast.Call)}
+            inputs = {node.id for node in ast.walk(expression) if isinstance(node, ast.Name) and node not in functions}
+            if inputs <= possible and plain != (scale(expression, possible) == 1):
+                return None
         return plain
     except Unsupported:
         return None

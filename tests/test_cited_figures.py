@@ -646,6 +646,7 @@ def test_a_baseline_is_not_a_negative_change(change: str, baseline: str) -> None
 
 @pytest.mark.parametrize('text, a, b, formula, passage, expected', [
     ('18', '30%', '12%', 'a - b', '30% and 12%', []),
+    ('18%', '30', '12', 'abs(b - a)', '30% and 12%', []),
     ('21%', '30%', '12%', '(a + b) / 2', '30% and 12%', []),
     ('2.5%', '30%', '12%', 'a / b', '30% and 12%', ['2.5%']),
     ('250%', '30%', '12%', '100 * a / b', '30% and 12%', []),
@@ -971,6 +972,7 @@ def test_space_padded_units_preserve_the_complete_timing() -> None:
     ('70%', '100 - 100 * a / b', '70%', []),
     ('0.3', 'a / b', '0.3 percentage points', ['0.3']),
     ('0.3', 'a / b', '0.3 pp', ['0.3']),
+    ('0.3', 'a / b', '0.3, 0.4 or 0.5%', ['0.3', '0.4', '0.5%']),
     ('0.3', 'a / b', '0.3, 0.4 and 0.5%', ['0.3', '0.4', '0.5%']),
     ('0.3', 'a / b', '0.3, 0.4, and 0.5 pp', ['0.3', '0.4', '0.5']),
     ('0.3', 'a / b', '0.3-percent', ['0.3']),
@@ -1029,6 +1031,7 @@ def test_grouped_columns_do_not_supply_calculation_inputs() -> None:
 
 @pytest.mark.parametrize('unit', [
     'percentage point', 'percentage points', 'percentage-point', 'percentage_points', 'pct', 'pp', 'p.p.', '', None,
+    'proportion (%)', '% change', '% per year', '%-points',
     '% of participants', 'percent of patients', 'percentage points of total', '% of the cohort',
 ])
 def test_binding_preserves_a_reproduced_point_difference(tmp_path: Path, unit: str | None) -> None:
@@ -1071,6 +1074,9 @@ def test_scale_uncertainty_does_not_replace_reproduction(formula: str, value: st
 
 
 @pytest.mark.parametrize(('statement', 'expected'), [
+    ('There were 28 and 30% responded.', []),
+    ('There were 28 PP participants.', []),
+    ('There were 28 PP patients.', []),
     ('The count rose by 28 to 30% of target.', []),
     ('The count fell by 28 to 30% of target.', []),
     ('The range was 28 to 30%.', ['28']),
@@ -1084,6 +1090,9 @@ def test_change_amount_and_percentage_endpoint(statement: str, expected: list[st
 
 
 @pytest.mark.parametrize(('statement', 'formula', 'value', 'bounds', 'expected'), [
+    ('The relative risk was 0.3, 70% lower.', 'a / b', '0.3', '70% lower', []),
+    ('The risk ratio was 0.3, 95 percent CI 0.1 to 0.8.', 'a / b', '0.3', '0.1 to 0.8', []),
+    ('The risk ratio was 0.3, 95% two-sided CI 0.1 to 0.8.', 'a / b', '0.3', '0.1 to 0.8', []),
     ('The risk ratio was 0.3, 95% CI 0.1 to 0.8.', 'a / b', '0.3', '0.1 to 0.8', []),
     ('The difference was 28, 95% CI 20 to 36.', 'b - a', '28', '20 to 36', []),
     ('The difference was 28, 90 % confidence interval 20 to 36.', 'b - a', '28', '20 to 36', []),
@@ -1109,3 +1118,23 @@ def test_confidence_level_does_not_lend_its_unit_to_the_estimate(
     assert check.get('uncited_figures', []) == expected
     assert check['assessment'] == ('correction_needed' if expected else 'supported')
     assert corrections.targets(payload, bound_audit) == (['C1'] if expected else [])
+
+
+@pytest.mark.parametrize('units', [(None, 'people'), ('events', None), ('events', 'people'), (None, None)])
+@pytest.mark.parametrize(('formula', 'value', 'expected'), [
+    ('a / b', '0.3%', ['0.3%']),
+    ('100 * a / b', '30%', []),
+])
+def test_partially_labelled_counts_still_produce_a_ratio(
+        units: tuple[str | None, str | None], formula: str, value: str, expected: list[str]) -> None:
+    """A missing count unit cannot supply a conversion to percentage points."""
+    inputs = [{'name': name, 'value': count, 'passage_ids': ['P1']}
+              for name, count in [('a', '12'), ('b', '40')]]
+    for item, unit in zip(inputs, units):
+        if unit:
+            item['unit'] = unit
+    result = calculated(inputs)
+    estimate = result['outcome_result']['estimate']
+    estimate.update(text=value, passage_ids=[])
+    estimate['calculation']['formula'] = formula
+    assert missing(f'Risk was {value}.', '12 of 40 people.', results=['S1'], study_results=[result]) == expected
