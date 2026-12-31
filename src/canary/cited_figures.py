@@ -31,6 +31,7 @@ CITATION_YEAR = re.compile(r'(?:\bet al\.?|\bcolleagues|[\u2019\x27]s|s[\u2019\x
 AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
 CITATION_SPAN = 80
 PERCENT = re.compile(r'\s*(?:[-‐‑–]\s*)?(?:%|per[ -]*cent(?:age(?:[ _-]+points?)?)?\b|pct\b\.?|p\.?p\b\.?)', re.IGNORECASE)
+PERCENT_UNIT = re.compile(rf'{PERCENT.pattern}(?:\s+of\s+.+)?', re.IGNORECASE)
 SHARED_UNIT = re.compile(r'\s*(?:[-–—−]|to|and|or|,(?:\s*(?:and|or))?)\s*', re.IGNORECASE)
 CHANGE_BY = re.compile(r'\b(?:rose|fell|grew|dropped|changed|increased|decreased|declined|reduced|improved)\s+by\s*$', re.IGNORECASE)
 PERCENT_SCALE = 100
@@ -202,7 +203,7 @@ class FigureAudit:
             if value is None or not any(value in self._read(i) for i in _ids(item.get('passage_ids'))):
                 return None
             unit = item.get('unit')
-            if _percent(item.get('value')) or (isinstance(unit, str) and PERCENT.fullmatch(unit.strip())):
+            if _percent(item.get('value')) or (isinstance(unit, str) and PERCENT_UNIT.fullmatch(unit.strip())):
                 percentages.add(item['name'])
             elif not isinstance(unit, str) or unit.strip().lower() in ('', 'unknown', 'unclear', 'not_reported'):
                 unspecified.add(item['name'])
@@ -282,11 +283,11 @@ class FigureAudit:
         missing = []
         proofs = []
         sources = {i: self.texts[i] for i in sorted(cited) if i}
-        numbers = list(figures(text))
+        numbers = [number for number in figures(text) if not self._named(text, number, years)]
         percent_starts = _percentage_starts(text, numbers)
         for figure in numbers:
             candidates = percentages if figure.start in percent_starts else available
-            if not self._named(text, figure, years) and not _matches(text, figure, candidates):
+            if not _matches(text, figure, candidates):
                 end = figure.end + int(text.startswith('%', figure.end))
                 written = text[figure.start:end]
                 if proof := equivalent(text, figure, sources, results, self.timings):

@@ -1027,7 +1027,10 @@ def test_grouped_columns_do_not_supply_calculation_inputs() -> None:
     assert missing('Difference 374.', row, results=['S1'], study_results=[result]) == ['374']
 
 
-@pytest.mark.parametrize('unit', ['percentage point', 'percentage points', 'percentage-point', 'percentage_points', 'pct', 'pp', 'p.p.', '', None])
+@pytest.mark.parametrize('unit', [
+    'percentage point', 'percentage points', 'percentage-point', 'percentage_points', 'pct', 'pp', 'p.p.', '', None,
+    '% of participants', 'percent of patients', 'percentage points of total', '% of the cohort',
+])
 def test_binding_preserves_a_reproduced_point_difference(tmp_path: Path, unit: str | None) -> None:
     """A numeric input can carry its percent unit separately or leave it to the cited text."""
     payload = seed(tmp_path, 'Pain persisted in 30% and 12%.')
@@ -1078,3 +1081,31 @@ def test_change_amount_and_percentage_endpoint(statement: str, expected: list[st
                          for name, value in [('a', '40'), ('b', '12')]])
     result['outcome_result']['estimate'].update(text='28', passage_ids=[])
     assert missing(statement, '40 and 12 patients, 30% of target.', results=['S1'], study_results=[result]) == expected
+
+
+@pytest.mark.parametrize(('statement', 'formula', 'value', 'bounds', 'expected'), [
+    ('The risk ratio was 0.3, 95% CI 0.1 to 0.8.', 'a / b', '0.3', '0.1 to 0.8', []),
+    ('The difference was 28, 95% CI 20 to 36.', 'b - a', '28', '20 to 36', []),
+    ('The difference was 28, 90 % confidence interval 20 to 36.', 'b - a', '28', '20 to 36', []),
+    ('The risk ratio was 0.3, 95% CrI 0.1 to 0.8.', 'a / b', '0.3', '0.1 to 0.8', []),
+    ('The risk was 0.3%, 95% CI 0.1 to 0.8.', 'a / b', '0.3', '0.1 to 0.8', ['0.3%']),
+    ('The risks were 0.3, 0.4 and 0.5%, 95% CI 0.1 to 0.8.', 'a / b', '0.3', '0.1 to 0.8', ['0.3', '0.4', '0.5%']),
+])
+def test_confidence_level_does_not_lend_its_unit_to_the_estimate(
+        tmp_path: Path, statement: str, formula: str, value: str, bounds: str, expected: list[str]) -> None:
+    """The cited bounds and calculated estimate still need independent support."""
+    payload = seed(tmp_path, f'Counts were 12 and 40. Bounds were {bounds}.')
+    payload['mechanical_audit'] = {'pass': True}
+    result = calculated([{'name': name, 'value': count, 'unit': 'people',
+                          'passage_ids': payload['evidence'][0]['passage_ids']}
+                         for name, count in [('a', '12'), ('b', '40')]])
+    estimate = result['outcome_result']['estimate']
+    estimate.update(text=value, passage_ids=[])
+    estimate['calculation']['formula'] = formula
+    payload['study_results'] = [result]
+    payload['claims'][0].update(text=statement, study_result_ids=['S1'])
+    bound_audit = audit.bind(payload, review())
+    check = bound_audit['claim_checks'][0]
+    assert check.get('uncited_figures', []) == expected
+    assert check['assessment'] == ('correction_needed' if expected else 'supported')
+    assert corrections.targets(payload, bound_audit) == (['C1'] if expected else [])
