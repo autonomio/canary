@@ -1121,13 +1121,15 @@ def test_confidence_level_does_not_lend_its_unit_to_the_estimate(
     assert corrections.targets(payload, bound_audit) == (['C1'] if expected else [])
 
 
+@pytest.mark.parametrize('source', ['12 of 40 people.', '12/40', 'Counts were 12 and 40.', '12 out of 40.',
+                                    'Counts were 12 and 40. Other outcome 70%, 95% CI.'])
 @pytest.mark.parametrize('units', [(None, 'people'), ('events', None), ('events', 'people'), (None, None)])
 @pytest.mark.parametrize(('formula', 'value', 'expected'), [
     ('a / b', '0.3%', ['0.3%']),
     ('100 * a / b', '30%', []),
 ])
 def test_partially_labelled_counts_still_produce_a_ratio(
-        units: tuple[str | None, str | None], formula: str, value: str, expected: list[str]) -> None:
+        source: str, units: tuple[str | None, str | None], formula: str, value: str, expected: list[str]) -> None:
     """A missing count unit cannot supply a conversion to percentage points."""
     inputs = [{'name': name, 'value': count, 'passage_ids': ['P1']}
               for name, count in [('a', '12'), ('b', '40')]]
@@ -1138,11 +1140,15 @@ def test_partially_labelled_counts_still_produce_a_ratio(
     estimate = result['outcome_result']['estimate']
     estimate.update(text=value, passage_ids=[])
     estimate['calculation']['formula'] = formula
-    assert missing(f'Risk was {value}.', '12 of 40 people.', results=['S1'], study_results=[result]) == expected
+    assert missing(f'Risk was {value}.', source, results=['S1'], study_results=[result]) == expected
 
 
 @pytest.mark.parametrize('ratio_unit', ['ratio', None])
-def test_input_percentage_comes_from_its_own_passage(ratio_unit: str | None) -> None:
+@pytest.mark.parametrize('source', [
+    'Control risk was 30%.', 'Event rate (%): control 30', '30% at 30 days', '30 and 40%',
+    'Control 30 at day 30. Risk was 30 percent.', 'Event rate (percent)\nControl 30',
+])
+def test_input_percentage_comes_from_its_own_passage(ratio_unit: str | None, source: str) -> None:
     """Changing the input citation alone changes which scale the calculation supports."""
     risk = {'name': 'a', 'value': '30', 'passage_ids': ['P1']}
     ratio = {'name': 'r', 'value': '0.5', 'unit': ratio_unit, 'passage_ids': ['P2']}
@@ -1150,7 +1156,7 @@ def test_input_percentage_comes_from_its_own_passage(ratio_unit: str | None) -> 
     estimate = result['outcome_result']['estimate']
     estimate.update(text='15', passage_ids=[])
     estimate['calculation']['formula'] = 'a * r'
-    payload, passages = payload_for('Treated risk was 15%.', 'Control risk was 30%.',
+    payload, passages = payload_for('Treated risk was 15%.', source,
                                     results=['S1'], study_results=[result])
     passages['P2'] = {'text': '30 patients. Risk ratio 0.5.'}
     claim = payload['claims'][0]
@@ -1161,14 +1167,19 @@ def test_input_percentage_comes_from_its_own_passage(ratio_unit: str | None) -> 
     assert uncited_figures(payload, claim, passages) == []
 
 
-def test_weighted_percentages_can_draw_units_from_their_passages() -> None:
+@pytest.mark.parametrize('source', [
+    '30% of 40 patients and 10% of 60 patients.',
+    'Event rates (%): 30 and 10. Counts: 40 and 60 patients.',
+    'At 30 days, 30% of 40 patients and 10% of 60 patients.',
+])
+def test_weighted_percentages_can_draw_units_from_their_passages(source: str) -> None:
     """Patient counts weight the risks without changing their scale."""
     result = calculated([{'name': k, 'value': v, 'unit': u, 'passage_ids': ['P1']} for k, v, u in [
         ('a', '30', None), ('b', '10', None), ('n', '40', 'patients'), ('m', '60', 'patients')]])
     estimate = result['outcome_result']['estimate']
     estimate.update(text='18%', passage_ids=[])
     estimate['calculation']['formula'] = '(a*n+b*m)/(n+m)'
-    assert missing('Risk was 18%.', '30% of 40 patients and 10% of 60 patients.',
+    assert missing('Risk was 18%.', source,
                    results=['S1'], study_results=[result]) == []
 
 

@@ -5,7 +5,9 @@ from __future__ import annotations
 import ast
 import re
 from collections.abc import Iterator
+from enum import Enum, auto
 from fractions import Fraction
+from itertools import pairwise
 from typing import Any, NamedTuple
 
 from .conversions import Unsupported, evaluate
@@ -40,6 +42,10 @@ BETWEEN = re.compile(r'\bbetween\s+$', re.IGNORECASE)
 RANGE_JOIN = re.compile(r'[-–—−]|to', re.IGNORECASE)
 LIST_END = re.compile(r',?\s*(?:and|or)', re.IGNORECASE)
 CHANGE_BY = re.compile(r'\b(?:rose|fell|grew|dropped|changed|increased|decreased|declined|reduced|improved)\s+by\s*$', re.IGNORECASE)
+PERCENT_HINT = re.compile(r'%|\b(?:per[ -]*cent(?:age)?|pct|pp)\b', re.IGNORECASE)
+COUNT_AFTER = re.compile(r'\s+(?:patients?|people|participants?|subjects?|events?|cases?)\b', re.IGNORECASE)
+COUNT_JOIN = re.compile(r'\s*(?:/|(?:out\s+)?of)\s*', re.IGNORECASE)
+RATIO_BEFORE = re.compile(r'\b(?:(?i:ratio)|RR|OR|HR)\s*(?:was|of|=|:)?\s*$')
 PERCENT_SCALE = 100
 
 
@@ -121,25 +127,41 @@ def _percent(value: object) -> bool:
     return isinstance(value, str) and value.rstrip().endswith('%')
 
 
-def _percentage_formula(formula: str, percentages: set[str], unspecified: set[str]) -> bool | None:
+class InputScale(Enum):
+    """Distinguish a bare number from a source that gives conflicting or indirect units."""
+
+    PLAIN = auto()
+    POINTS = auto()
+    BARE = auto()
+    AMBIGUOUS = auto()
+
+
+def _percentage_formula(formula: str, scales: dict[str, InputScale]) -> bool | None:
     """Return unknown when input units or a nonlinear operation leave the scale undecided."""
     factors = {PERCENT_SCALE: 1, 1 / PERCENT_SCALE: -1}
 
-    def scale(node: ast.expr, point_inputs: set[str]) -> int | None:
+    def scale(node: ast.expr) -> int | None:
         """Follow net conversion factors and require compatible terms in sums."""
         if isinstance(node, ast.Name):
-            return int(node.id in point_inputs)
+            unit = scales.get(node.id)
+            if unit in (InputScale.PLAIN, InputScale.POINTS):
+                return int(unit is InputScale.POINTS)
+            raise Unsupported('Unknown input scale')
         if isinstance(node, ast.Constant):
             return factors.get(node.value, 0) if isinstance(node.value, (int, float)) else None
         if isinstance(node, ast.UnaryOp):
-            return scale(node.operand, point_inputs)
+            return scale(node.operand)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'abs':
-            return scale(node.args[0], point_inputs)
+            return scale(node.args[0])
         if not isinstance(node, ast.BinOp):
             raise Unsupported('Unknown scale for a function of an input')
         if not any(isinstance(n, ast.Name) for n in ast.walk(node)):
             return factors.get(evaluate(ast.unparse(node), {}), 0)
-        left, right = scale(node.left, point_inputs), scale(node.right, point_inputs)
+        if isinstance(node.op, ast.Div) and isinstance(node.left, ast.Name) and isinstance(node.right, ast.Name):
+            unscaled = (InputScale.PLAIN, InputScale.BARE)
+            if scales.get(node.left.id) in unscaled and scales.get(node.right.id) in unscaled:
+                return 0
+        left, right = scale(node.left), scale(node.right)
         if left is None or right is None:
             return None
         if isinstance(node.op, (ast.Add, ast.Sub)):
@@ -152,14 +174,7 @@ def _percentage_formula(formula: str, percentages: set[str], unspecified: set[st
 
     expression = ast.parse(formula, mode='eval').body
     try:
-        plain = scale(expression, percentages) == 1
-        if unspecified:
-            possible = percentages | unspecified
-            functions = {node.func for node in ast.walk(expression) if isinstance(node, ast.Call)}
-            inputs = {node.id for node in ast.walk(expression) if isinstance(node, ast.Name) and node not in functions}
-            if inputs <= possible and plain != (scale(expression, possible) == 1):
-                return None
-        return plain
+        return scale(expression) == 1
     except Unsupported:
         return None
 
@@ -193,7 +208,7 @@ class FigureAudit:
                     self.texts.setdefault(row['id'], row['text'])
         self.timings: dict[str, Timings] = {}
         self.readings: dict[str, set[Fraction]] = {}
-        self.percentages: dict[str, set[Fraction]] = {}
+        self.input_scales: dict[str, dict[Fraction, InputScale]] = {}
         self.possible_counts: dict[str, set[Fraction]] = {}
 
     def _read(self, identifier: str) -> set[Fraction]:
@@ -204,20 +219,42 @@ class FigureAudit:
             self.possible_counts[identifier] = grouped_counts(text)
         return self.readings[identifier]
 
-    def _percentage_input(self, value: Fraction, citations: set[str]) -> bool:
-        """Infer a missing unit only when every cited occurrence agrees on percentage scale."""
-        for identifier in citations:
-            if value not in self._read(identifier):
-                continue
-            if identifier not in self.percentages:
-                text = self.texts[identifier]
-                numbers = [n for n in figures(text) if not self._named(text, n, set())]
-                starts = _percentage_starts(text, numbers)
-                points = {n.value for n in numbers if n.start in starts}
-                self.percentages[identifier] = points.difference(n.value for n in numbers if n.start not in starts)
-            if value not in self.percentages[identifier]:
-                return False
-        return True
+    def _passage_scales(self, identifier: str) -> dict[Fraction, InputScale]:
+        """Only positive evidence establishes a scale. Conflicting readings stay unknown."""
+        if identifier not in self.input_scales:
+            text = self.texts[identifier]
+            written = list(figures(text))
+            numbers = [n for n in written if not self._named(text, n, set())]
+            starts = _percentage_starts(text, numbers)
+            scales: dict[Fraction, InputScale] = {}
+            attached = {match.end() for n in written if (match := PERCENT.match(text, n.end))}
+            heading = any(m.end() not in attached for m in PERCENT_HINT.finditer(text))
+            default = InputScale.AMBIGUOUS if heading else InputScale.BARE
+            for start, end, value in numbers:
+                unit = default
+                if start in starts:
+                    unit = InputScale.POINTS
+                elif COUNT_AFTER.match(text, end) or RATIO_BEFORE.search(text, 0, start):
+                    unit = InputScale.PLAIN
+                scales[value] = unit if scales.get(value, unit) == unit else InputScale.AMBIGUOUS
+            for left, right in pairwise(numbers):
+                join = text[left.end:right.start].strip()
+                if right.start in starts and LIST_END.fullmatch(join) and scales[left.value] == InputScale.BARE:
+                    scales[left.value] = InputScale.AMBIGUOUS
+                if right.start not in starts and COUNT_JOIN.fullmatch(join):
+                    scales[left.value] = scales[right.value] = InputScale.PLAIN
+            self.input_scales[identifier] = scales
+        return self.input_scales[identifier]
+
+    def _input_scale(self, item: Record, value: Fraction, citations: set[str]) -> InputScale:
+        """Use recorded units first, then consistent readings from this input's citations."""
+        unit = item.get('unit')
+        if _percent(item.get('value')):
+            return InputScale.POINTS
+        if isinstance(unit, str) and unit.strip().lower() not in ('', 'unknown', 'unclear', 'not_reported'):
+            return InputScale.POINTS if PERCENT_UNIT.fullmatch(unit.strip()) else InputScale.PLAIN
+        readings = {self._passage_scales(i).get(value, InputScale.BARE) for i in citations if value in self._read(i)}
+        return readings.pop() if len(readings) == 1 else InputScale.AMBIGUOUS
 
     def _calculated(self, field: Record) -> tuple[Fraction, bool] | None:
         """Reproduce on a normalised copy, keeping each input tied to its own citations."""
@@ -228,8 +265,7 @@ class FigureAudit:
         if not isinstance(inputs, list) or not inputs:
             return None
         checked = []
-        percentages = set()
-        unspecified: set[str] = set()
+        scales = {}
         for item in inputs:
             if not isinstance(item, dict) or not isinstance(item.get('name'), str):
                 return None
@@ -238,12 +274,7 @@ class FigureAudit:
             citations = _ids(item.get('passage_ids'))
             if value is None or not any(value in self._read(i) for i in citations):
                 return None
-            unit = item.get('unit')
-            if _percent(item.get('value')) or (isinstance(unit, str) and PERCENT_UNIT.fullmatch(unit.strip())):
-                percentages.add(item['name'])
-            elif not isinstance(unit, str) or unit.strip().lower() in ('', 'unknown', 'unclear', 'not_reported'):
-                units = percentages if self._percentage_input(value, citations) else unspecified
-                units.add(item['name'])
+            scales[item['name']] = self._input_scale(item, value, citations)
             checked.append(dict(item, value=number))
         text = calculation_number(field.get('text'))
         result = _scalar(text)
@@ -258,7 +289,7 @@ class FigureAudit:
             return None
         if check['status'] != 'reproduced':
             return None
-        points = _percentage_formula(formula, percentages, unspecified)
+        points = _percentage_formula(formula, scales)
         if _percent(field.get('text')) and points is False:
             return None
         return result, points is not False
