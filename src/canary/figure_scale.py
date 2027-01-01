@@ -1,10 +1,10 @@
-"""Track count dimensions and powers of ten through reproduced arithmetic."""
+"""Track count dimensions and exact scale factors through reproduced arithmetic."""
 
 from __future__ import annotations
 
 import ast
 import re
-from decimal import Decimal
+from fractions import Fraction
 from typing import NamedTuple
 
 from .conversions import Unsupported, evaluate
@@ -15,20 +15,33 @@ class Scale(NamedTuple):
     """A quotient cancels like dimensions even when the counts have no unit label."""
 
     counts: int = 0
-    tens: int = 0
+    points: int = 0
     uncertain: bool = False
+    factor: Fraction = Fraction(1)
+    weight: Fraction = Fraction(1)
 
     def product(self, other: Scale, sign: int) -> Scale:
-        """Add exponents for multiplication and subtract them for division."""
+        """Combine dimensions and literal multipliers independently of grouping."""
         counts = self.counts + sign * other.counts
-        return Scale(counts, self.tens + sign * other.tens,
-                     counts != 0 and (self.uncertain or other.uncertain))
+        return Scale(counts, self.points + sign * other.points,
+                     counts != 0 and (self.uncertain or other.uncertain),
+                     self.factor * other.factor**sign, self.weight * other.weight**sign)
+
+    def combine(self, other: Scale) -> Scale:
+        """Retain a common scale and the total weight of a possible average."""
+        if self.counts != other.counts or self.points != other.points:
+            if self.uncertain or other.uncertain:
+                raise Unsupported('Uncertain units in a sum')
+            raise ValueError('Incompatible units in a sum')
+        factor = self.factor if self.factor == other.factor else Fraction(1)
+        return Scale(self.counts, self.points, self.uncertain or other.uncertain,
+                     factor, self.weight + other.weight)
 
 
 COUNT = Scale(counts=1)
 UNLABELLED = Scale(counts=1, uncertain=True)
 RATIO = Scale()
-PERCENTAGE = Scale(tens=2)
+PERCENTAGE = Scale(points=1)
 
 
 def _constant(term: ast.expr) -> bool:
@@ -45,8 +58,8 @@ def _dimension(term: ast.expr, inputs: dict[str, Scale]) -> Scale:
     if isinstance(term, ast.Call) and isinstance(term.func, ast.Name) and term.func.id == 'abs':
         return _dimension(term.args[0], inputs)
     if _constant(term):
-        factor = Decimal(str(abs(evaluate(ast.unparse(term), {})))).normalize()
-        return Scale(tens=factor.adjusted()) if factor.as_tuple().digits == (1,) else RATIO
+        factor = Fraction(str(abs(evaluate(ast.unparse(term), {}))))
+        return Scale(factor=factor, weight=factor)
     if not isinstance(term, ast.BinOp):
         raise Unsupported('Function has no known percentage scale')
     a = _dimension(term.left, inputs)
@@ -58,10 +71,7 @@ def _dimension(term: ast.expr, inputs: dict[str, Scale]) -> Scale:
             return b
         if _constant(term.right):
             return a
-        if a[:2] == b[:2]:
-            return Scale(a.counts, a.tens, a.uncertain or b.uncertain)
-        if not (a.uncertain or b.uncertain):
-            raise ValueError('Incompatible units in a sum')
+        return a.combine(b)
     raise Unsupported('The units do not establish a scale')
 
 
@@ -73,7 +83,14 @@ def percentage_scale(expression: str, inputs: dict[str, Scale]) -> bool | None:
         return None
     except ValueError:
         return False
-    return None if result.uncertain else result.tens == PERCENTAGE.tens
+    if result.uncertain:
+        return None
+    if result.points == 1:
+        if result.weight == 1 or result.factor == 1:
+            return True
+        if result.factor not in (100, Fraction(1, 100)):
+            return None
+    return result.factor == Fraction(100)**(1 - result.points)
 
 
 UNIT = re.compile(

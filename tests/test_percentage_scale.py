@@ -24,7 +24,8 @@ def test_equivalent_count_dimensions_cancel(formula: str, units: tuple) -> None:
     """Adding labels or computing an intermediate count cannot convert a ratio to a percentage."""
     inputs = dict(zip('abcd', units))
     assert percentage_scale(formula, inputs) is False
-    for conversion in ('100 * ({})', '({}) / 0.01', '({}) * 10**2', '10 * ({}) * 10', '({}) * 1000 / 10'):
+    for conversion in ('100 * ({})', '({}) / 0.01', '({}) * 10**2', '10 * ({}) * 10', '({}) * 1000 / 10',
+                       '50 * ({}) * 2', '({}) * (100 * 2) / 2', '(100 / 4) * ({}) * 4'):
         assert percentage_scale(conversion.format(formula), inputs) is True
 
 
@@ -34,6 +35,9 @@ def test_an_uncertain_scale_can_cancel_or_require_review() -> None:
     assert percentage_scale('x*r', inputs) is None
     assert percentage_scale('x/n', inputs) is False
     assert percentage_scale('p*r', inputs) is True
+    assert percentage_scale('p*0.5', inputs) is not False
+    assert percentage_scale('p/2', inputs) is not False
+    assert percentage_scale('p/100', inputs) is False
     assert percentage_scale('n*r', inputs) is False
     assert percentage_scale('p/p', inputs) is False
     assert percentage_scale('p*n/n', inputs) is True

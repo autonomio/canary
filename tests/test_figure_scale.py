@@ -152,3 +152,15 @@ assert.match(sourceCheckHtml(graph,claim), /0\.3 equals 30%/);
 graph.source_checks[0].uncited_figures = ['0.3'];
 assert.doesNotMatch(sourceCheckHtml(graph,claim), /0\.3 equals 30%/);
 """)
+
+
+@pytest.mark.parametrize(('expression', 'answer'), [
+    ('(p*40+q*60)/100', '18'), ('(p*4+q*6)/10', '18'), ('0.4*p+0.6*q', '18'),
+    ('(p+q)/2', '20'), ('(p*50+q*50)/100', '20'), ('p/2+q/2', '20'),
+])
+def test_normalised_weights_preserve_percentages(expression: str, answer: str) -> None:
+    """The choice of weight denominator must not rescale a weighted percentage."""
+    study = calculation(expression, {'p': (30, '%'), 'q': (10, '%')}, answer + '%')
+    payload, passages = payload_for('Rate ' + answer + '%.', 'Rates.', results=['S1'], study_results=[study])
+    passages.update(p={'text': '30%'}, q={'text': '10%'})
+    assert uncited_figures(payload, payload['claims'][0], passages) == []
