@@ -164,3 +164,18 @@ def test_normalised_weights_preserve_percentages(expression: str, answer: str) -
     payload, passages = payload_for('Rate ' + answer + '%.', 'Rates.', results=['S1'], study_results=[study])
     passages.update(p={'text': '30%'}, q={'text': '10%'})
     assert uncited_figures(payload, payload['claims'][0], passages) == []
+
+
+@pytest.mark.parametrize(('formula', 'recorded', 'expected'), [
+    ('a/(0*b+2)', '6', []), ('a/(2-0*b)', '6', []), ('a/(2+b*(3-3))', '6', []),
+    ('a/(0*b)', '6', ['6']), ('a/(2-2)', '6', ['6']),
+    ('(100*a+0*b)/b', '30%', []), ('(0*b+100*a)/b', '30%', []),
+    ('(100*a-0*b)/b', '30%', []), ('a/(0*b+b)', '0.3%', ['0.3%']),
+])
+def test_zero_terms_preserve_scale_only_after_numeric_reproduction(
+        formula: str, recorded: str, expected: list[str]) -> None:
+    """An inactive term cannot cancel the conversion or create a zero denominator."""
+    result = calculation(formula, {'a': (12, 'events'), 'b': (40, 'people')}, recorded)
+    payload, passages = payload_for('Value ' + recorded + '.', 'Counts.', results=['S1'], study_results=[result])
+    passages.update(a={'text': '12 events'}, b={'text': '40 people'})
+    assert uncited_figures(payload, payload['claims'][0], passages) == expected

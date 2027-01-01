@@ -22,6 +22,8 @@ class Scale(NamedTuple):
 
     def product(self, other: Scale, sign: int) -> Scale:
         """Combine dimensions and literal multipliers independently of grouping."""
+        if sign < 0 and not other.factor:
+            raise Unsupported('Cannot infer units from a zero divisor')
         counts = self.counts + sign * other.counts
         return Scale(counts, self.points + sign * other.points,
                      counts != 0 and (self.uncertain or other.uncertain),
@@ -67,6 +69,10 @@ def _dimension(term: ast.expr, inputs: dict[str, Scale]) -> Scale:
     if isinstance(term.op, (ast.Mult, ast.Div)):
         return a.product(b, 1 if isinstance(term.op, ast.Mult) else -1)
     if isinstance(term.op, (ast.Add, ast.Sub)):
+        if not a.factor:
+            return b
+        if not b.factor:
+            return a
         if _constant(term.left):
             return b
         if _constant(term.right):
