@@ -34,8 +34,9 @@ AUTHOR_BRACKET = re.compile(r'\b([A-Z][\w\u2019\x27-]*)\s*\([^()]*$')
 CITATION_SPAN = 80
 PERCENT = re.compile(r'\s*(?:[-‐‑–]\s*)?(?:%|per[ -]*cent(?:age(?:[ _-]+points?)?)?\b|pct\b\.?|'
                      r'p\.?p\b\.?(?!\s+(?:participants?|patients?|subjects?|population|cohort|group|analysis)\b))', re.IGNORECASE)
-PERCENT_UNIT = re.compile(rf'(?:{PERCENT.pattern}(?:[ -]+(?:of\s+.+|per\s+.+|change|points?))?|'
+PERCENT_UNIT = re.compile(rf'(?:{PERCENT.pattern}(?:[ -]+(?:of\s+.+|per\s+.+|change|reduction|points?|\(n\s*/\s*n\)))?|'
                           r'proportion\s*\(\s*%\s*\))', re.IGNORECASE)
+BETWEEN = re.compile(r'\bbetween\s+$', re.IGNORECASE)
 RANGE_JOIN = re.compile(r'[-–—−]|to', re.IGNORECASE)
 LIST_END = re.compile(r',?\s*(?:and|or)', re.IGNORECASE)
 CHANGE_BY = re.compile(r'\b(?:rose|fell|grew|dropped|changed|increased|decreased|declined|reduced|improved)\s+by\s*$', re.IGNORECASE)
@@ -56,6 +57,8 @@ def _percentage_starts(text: str, numbers: list[Figure]) -> set[int]:
         if RANGE_JOIN.fullmatch(join):
             if join.lower() != 'to' or not CHANGE_BY.search(text, 0, previous.start):
                 starts.add(previous.start)
+        elif join.lower() == 'and' and BETWEEN.search(text, 0, previous.start):
+            starts.add(previous.start)
         elif LIST_END.fullmatch(join):
             first = index - 1
             while first and text[numbers[first - 1].end:numbers[first].start].strip() == ',':
@@ -190,6 +193,7 @@ class FigureAudit:
                     self.texts.setdefault(row['id'], row['text'])
         self.timings: dict[str, Timings] = {}
         self.readings: dict[str, set[Fraction]] = {}
+        self.percentages: dict[str, set[Fraction]] = {}
         self.possible_counts: dict[str, set[Fraction]] = {}
 
     def _read(self, identifier: str) -> set[Fraction]:
@@ -199,6 +203,21 @@ class FigureAudit:
             self.readings[identifier] = values(text) | negative_values(text)
             self.possible_counts[identifier] = grouped_counts(text)
         return self.readings[identifier]
+
+    def _percentage_input(self, value: Fraction, citations: set[str]) -> bool:
+        """Infer a missing unit only when every cited occurrence agrees on percentage scale."""
+        for identifier in citations:
+            if value not in self._read(identifier):
+                continue
+            if identifier not in self.percentages:
+                text = self.texts[identifier]
+                numbers = [n for n in figures(text) if not self._named(text, n, set())]
+                starts = _percentage_starts(text, numbers)
+                points = {n.value for n in numbers if n.start in starts}
+                self.percentages[identifier] = points.difference(n.value for n in numbers if n.start not in starts)
+            if value not in self.percentages[identifier]:
+                return False
+        return True
 
     def _calculated(self, field: Record) -> tuple[Fraction, bool] | None:
         """Reproduce on a normalised copy, keeping each input tied to its own citations."""
@@ -210,19 +229,21 @@ class FigureAudit:
             return None
         checked = []
         percentages = set()
-        unspecified = set()
+        unspecified: set[str] = set()
         for item in inputs:
             if not isinstance(item, dict) or not isinstance(item.get('name'), str):
                 return None
             number = calculation_number(item.get('value'))
             value = _scalar(number)
-            if value is None or not any(value in self._read(i) for i in _ids(item.get('passage_ids'))):
+            citations = _ids(item.get('passage_ids'))
+            if value is None or not any(value in self._read(i) for i in citations):
                 return None
             unit = item.get('unit')
             if _percent(item.get('value')) or (isinstance(unit, str) and PERCENT_UNIT.fullmatch(unit.strip())):
                 percentages.add(item['name'])
             elif not isinstance(unit, str) or unit.strip().lower() in ('', 'unknown', 'unclear', 'not_reported'):
-                unspecified.add(item['name'])
+                units = percentages if self._percentage_input(value, citations) else unspecified
+                units.add(item['name'])
             checked.append(dict(item, value=number))
         text = calculation_number(field.get('text'))
         result = _scalar(text)

@@ -1031,12 +1031,12 @@ def test_grouped_columns_do_not_supply_calculation_inputs() -> None:
 
 @pytest.mark.parametrize('unit', [
     'percentage point', 'percentage points', 'percentage-point', 'percentage_points', 'pct', 'pp', 'p.p.', '', None,
-    'proportion (%)', '% change', '% per year', '%-points',
+    'proportion (%)', 'percent reduction', '% (n/N)', '% change', '% per year', '%-points',
     '% of participants', 'percent of patients', 'percentage points of total', '% of the cohort',
 ])
 def test_binding_preserves_a_reproduced_point_difference(tmp_path: Path, unit: str | None) -> None:
     """A numeric input can carry its percent unit separately or leave it to the cited text."""
-    payload = seed(tmp_path, 'Pain persisted in 30% and 12%.')
+    payload = seed(tmp_path, 'Pain persisted in 30 and 12.' if unit else 'Pain persisted in 30% and 12%.')
     payload['mechanical_audit'] = {'pass': True}
     inputs = [{'name': name, 'value': value, 'passage_ids': payload['evidence'][0]['passage_ids']}
               for name, value in [('a', '30'), ('b', '12')]]
@@ -1090,6 +1090,7 @@ def test_change_amount_and_percentage_endpoint(statement: str, expected: list[st
 
 
 @pytest.mark.parametrize(('statement', 'formula', 'value', 'bounds', 'expected'), [
+    ('Between 0.3 and 0.5% responded.', 'a / b', '0.3', '0.5%', ['0.3']),
     ('The relative risk was 0.3, 70% lower.', 'a / b', '0.3', '70% lower', []),
     ('The risk ratio was 0.3, 95 percent CI 0.1 to 0.8.', 'a / b', '0.3', '0.1 to 0.8', []),
     ('The risk ratio was 0.3, 95% two-sided CI 0.1 to 0.8.', 'a / b', '0.3', '0.1 to 0.8', []),
@@ -1138,3 +1139,45 @@ def test_partially_labelled_counts_still_produce_a_ratio(
     estimate.update(text=value, passage_ids=[])
     estimate['calculation']['formula'] = formula
     assert missing(f'Risk was {value}.', '12 of 40 people.', results=['S1'], study_results=[result]) == expected
+
+
+@pytest.mark.parametrize('ratio_unit', ['ratio', None])
+def test_input_percentage_comes_from_its_own_passage(ratio_unit: str | None) -> None:
+    """Changing the input citation alone changes which scale the calculation supports."""
+    risk = {'name': 'a', 'value': '30', 'passage_ids': ['P1']}
+    ratio = {'name': 'r', 'value': '0.5', 'unit': ratio_unit, 'passage_ids': ['P2']}
+    result = calculated([risk, ratio])
+    estimate = result['outcome_result']['estimate']
+    estimate.update(text='15', passage_ids=[])
+    estimate['calculation']['formula'] = 'a * r'
+    payload, passages = payload_for('Treated risk was 15%.', 'Control risk was 30%.',
+                                    results=['S1'], study_results=[result])
+    passages['P2'] = {'text': '30 patients. Risk ratio 0.5.'}
+    claim = payload['claims'][0]
+    assert uncited_figures(payload, claim, passages) == []
+    risk['passage_ids'] = ['P2']
+    assert uncited_figures(payload, claim, passages) == ['15%']
+    risk['passage_ids'] = ['P1']
+    assert uncited_figures(payload, claim, passages) == []
+
+
+def test_weighted_percentages_can_draw_units_from_their_passages() -> None:
+    """Patient counts weight the risks without changing their scale."""
+    result = calculated([{'name': k, 'value': v, 'unit': u, 'passage_ids': ['P1']} for k, v, u in [
+        ('a', '30', None), ('b', '10', None), ('n', '40', 'patients'), ('m', '60', 'patients')]])
+    estimate = result['outcome_result']['estimate']
+    estimate.update(text='18%', passage_ids=[])
+    estimate['calculation']['formula'] = '(a*n+b*m)/(n+m)'
+    assert missing('Risk was 18%.', '30% of 40 patients and 10% of 60 patients.',
+                   results=['S1'], study_results=[result]) == []
+
+
+@pytest.mark.parametrize('extra', ['12% withdrew.', '12% CI.', '112% change.'])
+def test_a_count_cannot_borrow_a_percentage(extra: str) -> None:
+    """A count remains a count even if the same digits occur elsewhere."""
+    result = calculated([{'name': 'a', 'value': '12', 'passage_ids': ['P1']},
+                         {'name': 'b', 'value': '40', 'unit': 'people', 'passage_ids': ['P1']}])
+    estimate = result['outcome_result']['estimate']
+    estimate.update(text='0.3', passage_ids=[])
+    estimate['calculation']['formula'] = 'a / b'
+    assert missing('Risk was 0.3%.', f'12 of 40 people. {extra}', results=['S1'], study_results=[result]) == ['0.3%']

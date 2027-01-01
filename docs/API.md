@@ -1215,7 +1215,9 @@ Each entry gives the written `figure`, its zero-based `start` in Unicode code
 points in the audited claim, the `calculation` and the cited `passage_ids`.
 Two occurrences of the same figure can have different calculations. A check
 can also list `uncited_figures` for unsupported occurrences. A result calculated as a ratio cannot supply a
-percentage with the same digits. A trailing percentage unit applies to a range
+percentage with the same digits. For an input without a unit, Canary infers
+a percentage only when its own cited passages consistently give that number
+as a percentage. A trailing percentage unit applies to a range such as “between 0.3 and 0.5%”
 or a comma-separated list ending in “and” or “or”. A single comma or
 conjunction leaves the first number’s unit to the auditor.
 A confidence level such as `95% CI` supplies no unit to the preceding estimate.
