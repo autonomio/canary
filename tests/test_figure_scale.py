@@ -1,8 +1,14 @@
 """Numeric evidence must survive changes in layout and equivalent arithmetic."""
 
-import pytest
-from test_cited_figures import calculated, missing
+from pathlib import Path
 
+import pytest
+from test_audit_validation import review
+from test_cited_figures import calculated, missing, payload_for, uncited_figures
+from test_coverage_evidence_ui import run_dashboard
+from test_research_bundle import seed
+
+from canary import audit_validation, corrections
 from canary.figure_reader import grouped_counts
 
 
@@ -29,3 +35,120 @@ def test_only_the_outer_total_can_confirm_an_alternative_reading() -> None:
                          for key, value in [('a', '2345'), ('b', '1234')]])
     result['outcome_result']['estimate'].update(text='1111', passage_ids=[])
     assert missing('Read 234, 345, 3579 and 1111.', row, results=['S1'], study_results=[result]) == ['1111']
+
+
+def calculation(formula: str, inputs: dict, written: str) -> dict:
+    """Use a separate passage for each input to detect accidental borrowing."""
+    study = calculated([{'name': key, 'value': str(number), 'unit': unit, 'passage_ids': [key]}
+                        for key, (number, unit) in inputs.items()])
+    field = study['outcome_result']['estimate']
+    field.update(passage_ids=[], text=written)
+    field['calculation']['formula'] = formula
+    return study
+
+
+@pytest.mark.parametrize('expression', ['a/(a+b)', 'abs(a)/(a+b)', '(a*2)/(2*b+2*a)', 'a/(b+a+0)'])
+@pytest.mark.parametrize('source', ['There were 12 with and 28 without.', 'n (%) 12 28', 'Counts: 12, 28.'])
+@pytest.mark.parametrize('unit', [None, 'participants'])
+def test_a_fraction_and_its_percentage_are_never_interchangeable(expression: str, source: str, unit: str | None) -> None:
+    """The binding decision must not depend on the expression used or the location of the unit."""
+    for formula, recorded, statement, expected in [
+        (expression, '0.3', 'Risk 0.3%, ratio 0.3.', ['0.3%']),
+        (expression, '0.3%', 'Risk 0.3%.', ['0.3%']),
+        (expression, '0.3%', 'Ratio 0.3.', ['0.3']),
+        (f'100*({expression})', '30%', 'Risk 30%.', []),
+        (f'({expression})/0.01', '30', 'Risk 30%.', []),
+        (f'100*({expression})', '31%', 'Risk 31%.', ['31%']),
+    ]:
+        study = calculation(formula, {'a': (12, unit), 'b': (28, None)}, recorded)
+        for item in study['outcome_result']['estimate']['calculation']['inputs']:
+            item['passage_ids'] = ['P1']
+        assert missing(statement, source, results=['S1'], study_results=[study]) == expected
+
+
+@pytest.mark.parametrize('text', [
+    '30/100 (30%)', '30% at 30 days', '30 and 40%', '30% (30 of 100)', 'Event rate (%): 30', '30 percent',
+])
+@pytest.mark.parametrize('multiplier', [None, 'ratio'])
+def test_multiple_roles_of_one_number(text: str, multiplier: str | None) -> None:
+    """Moving a citation changes the calculation. Restoring it restores the reading."""
+    study = calculation('control * rr', {'control': (30, None), 'rr': (0.5, multiplier)}, '15')
+    payload, passages = payload_for('Treated risk 15%.', '30 patients.', results=['S1'], study_results=[study])
+    passages.update(control={'text': text}, rr={'text': 'Risk ratio 0.5.'})
+    entry = study['outcome_result']['estimate']['calculation']['inputs'][0]
+    for key, wrong in [('control', []), ('P1', ['15%']), ('control', [])]:
+        entry['passage_ids'] = [key]
+        assert uncited_figures(payload, payload['claims'][0], passages) == wrong
+
+
+@pytest.mark.parametrize('annotation', [
+    '%', '% change', 'percentage point', 'percentage_points', '%-points', 'pp', 'p.p.', 'pct',
+    'percent reduction', 'proportion (%)', '% per year', '% of participants', '% (n/N)',
+])
+def test_separate_input_units(annotation: str) -> None:
+    """Usage in the formula depends on the input label even when the passage has no unit."""
+    study = calculation('x-y', {'x': (32, annotation), 'y': (9, annotation)}, '23')
+    payload, passages = payload_for('A change of 23%.', 'Event rates.', results=['S1'], study_results=[study])
+    passages.update(x={'text': '32'}, y={'text': '9'})
+    assert uncited_figures(payload, payload['claims'][0], passages) == []
+
+
+@pytest.mark.parametrize(('formula', 'number', 'expected'), [
+    ('100*(1-exp(-x))', '39%', []), ('100*sqrt(x)', '71%', []), ('log(x)*100', '-69%', []),
+    ('100*x**2', '25%', []), ('100*x**2', '26%', ['26%']), ('other(x)', '25%', ['25%']),
+])
+def test_only_reproduced_nonlinear_results_reach_the_auditor(formula: str, number: str, expected: list[str]) -> None:
+    """Uncertain units never excuse missing inputs or arithmetic errors."""
+    study = calculation(formula, {'x': (0.5, None)}, number)
+    payload, passages = payload_for('Change ' + number, 'Ratio.', results=['S1'], study_results=[study])
+    passages['x'] = {'text': 'Measured 0.5'}
+    assert uncited_figures(payload, payload['claims'][0], passages) == expected
+    passages['x'] = {'text': 'No measured value'}
+    assert uncited_figures(payload, payload['claims'][0], passages)
+
+
+@pytest.mark.parametrize('units', [None, 'patients'])
+def test_weighted_rate_is_invariant_to_input_order(units: str | None) -> None:
+    """Separate percentages and counts from the same table still give a weighted percentage."""
+    study = calculation('(p*m+q*n)/(m+n)', {'p': (35, None), 'm': (10, units), 'q': (15, None), 'n': (30, units)}, '20%')
+    field = study['outcome_result']['estimate']
+    for item in field['calculation']['inputs']:
+        item['passage_ids'] = ['P1']
+    for table in ['35% of 10 and 15% of 30', 'Rates (%): 35 and 15. Sizes 10 and 30.']:
+        field['calculation']['inputs'].reverse()
+        assert missing('Overall rate 20%.', table, results=['S1'], study_results=[study]) == []
+
+
+@pytest.mark.parametrize(('statement', 'objection'), [
+    ('The ratio was 0.3, 95 percent CI 0.1 to 0.8.', []),
+    ('The ratio was 0.3, 95% two-sided CI 0.1 to 0.8.', []),
+    ('The ratio was 0.3, 70% lower.', []),
+    ('Risk was 0.3%, ratio 0.3.', ['0.3%']),
+    ('Between 0.3 and 0.8% responded.', ['0.3']),
+    ('Rates were 0.3, 0.1 and 0.8%.', ['0.3']),
+])
+def test_audit_targets_only_mislabelled_occurrences(tmp_path: Path, statement: str, objection: list[str]) -> None:
+    """Check both the verdict and the repair queue at the binding boundary."""
+    payload = seed(tmp_path, 'Counts 12 and 28. Reduction 70% with bounds 0.1 and 0.8.')
+    payload['mechanical_audit'] = {'pass': True}
+    result = calculation('x/(x+y)', {'x': (12, None), 'y': (28, None)}, '0.3')
+    for item in result['outcome_result']['estimate']['calculation']['inputs']:
+        item['passage_ids'] = payload['evidence'][0]['passage_ids']
+    payload.update(study_results=[result])
+    payload['claims'][0].update(text=statement, study_result_ids=['S1'])
+    bound = audit_validation.bind(payload, review())
+    check = bound['claim_checks'][0]
+    assert check.get('uncited_figures', []) == objection
+    assert check['assessment'] == ('correction_needed' if objection else 'supported')
+    assert corrections.targets(payload, bound) == (['C1'] if objection else [])
+
+
+def test_scale_guidance_is_specific_to_percentage_objections(tmp_path: Path) -> None:
+    """Show the conversion only alongside a percentage objection."""
+    check = {'claim_id': 'C1', 'assessment': 'correction_needed', 'uncited_figures': ['0.3%']}
+    run_dashboard(tmp_path, {'claims': [{'id': 'C1'}], 'source_checks': [check]}, r"""
+const claim = {id: 'C1'};
+assert.match(sourceCheckHtml(graph,claim), /0\.3 equals 30%/);
+graph.source_checks[0].uncited_figures = ['0.3'];
+assert.doesNotMatch(sourceCheckHtml(graph,claim), /0\.3 equals 30%/);
+""")

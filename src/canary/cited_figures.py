@@ -10,6 +10,7 @@ from typing import Any, NamedTuple
 from .envelope_text import float_text
 from .figure_equivalence import Timings, equivalent
 from .figure_reader import Figure, calculation_number, figures, grouped_counts, negative_values, values
+from .figure_scale import PERCENTAGE, UNLABELLED, Scale, occurrences, percentage_scale, recorded_scale
 from .measurement import cited_works, name_number, surnames
 from .study_table import calculation_check
 from .synthesis import reproduce
@@ -17,10 +18,11 @@ from .synthesis import reproduce
 Record = dict[str, Any]
 REPRODUCED = ('estimate', 'lower', 'upper', 'q', 'i2', 'tau2')
 INTERVAL = r'(?:CI|CrI|PI|UI|confidence|credible|prediction|uncertainty|interval)s?\b'
-CONFIDENCE_LEVEL = re.compile(r'\s*%\s*-?\s*' + INTERVAL, re.IGNORECASE)
+LEVEL = r'\s*(?:%|per[ -]?cent\b)'
+CONFIDENCE_LEVEL = re.compile(LEVEL + r'\s*[-–]?\s*(?:(?:two|one)[ -]sided\s+)?' + INTERVAL, re.IGNORECASE)
 LEVEL_AFTER = re.compile(r'(?<!%)(?<!%\s)\b' + INTERVAL + r'(?:\s+intervals?\b)?\s*[(\[:,]?\s*(?:of\s+)?$',
                          re.IGNORECASE)
-LEVEL_END = re.compile(r'\s*%(?!\s*(?:to\b|and\b|[-\u2010-\u2014,;]))', re.IGNORECASE)
+LEVEL_END = re.compile(LEVEL + r'(?!\s*(?:to\b|and\b|[-\u2010-\u2014,;]))', re.IGNORECASE)
 RUN_COUNT = re.compile(r'-publication\b|(?:\s+[\w-]+){0,3}\s+(?:publications|reports|articles|papers|records)\b')
 INSPECTION = re.compile(r'\binspect(?:ion|ed)\b', re.IGNORECASE)
 SCALE_FLOOR = re.compile(r'\s*(?:[-\u2013\u2014]|to)\s*[0-9]')
@@ -105,6 +107,7 @@ class FigureAudit:
             for row in _rows(field.get('verbatims')):
                 if isinstance(row.get('id'), str) and isinstance(row.get('text'), str) and row['text'].strip():
                     self.texts.setdefault(row['id'], row['text'])
+        self.units: dict[str, list[tuple[Figure, Scale]]] = {}
         self.timings: dict[str, Timings] = {}
         self.readings: dict[str, set[Fraction]] = {}
         self.possible_counts: dict[str, set[Fraction]] = {}
@@ -117,7 +120,21 @@ class FigureAudit:
             self.possible_counts[identifier] = grouped_counts(text)
         return self.readings[identifier]
 
-    def _calculated(self, field: Record) -> Fraction | None:
+    def _input_unit(self, item: Record, value: Fraction, cited: set[str]) -> Scale:
+        """Use the recorded unit or unanimous evidence for this input across its own citations."""
+        label = recorded_scale(item.get('value'), item.get('unit'))
+        if label is not None:
+            return label
+        readings: set[Scale] = set()
+        for key in cited:
+            if key not in self.units:
+                passage = self.texts[key]
+                usable = [n for n in figures(passage) if not self._named(passage, n, set())]
+                self.units[key] = occurrences(passage, usable)
+            readings.update(unit for number, unit in self.units[key] if number.value == value)
+        return readings.pop() if len(readings) == 1 else UNLABELLED
+
+    def _calculated(self, field: Record) -> tuple[Fraction, bool] | None:
         """Reproduce on a normalised copy, keeping each input tied to its own citations."""
         calculation = field.get('calculation')
         if not isinstance(calculation, dict):
@@ -125,14 +142,17 @@ class FigureAudit:
         inputs = calculation.get('inputs')
         if not isinstance(inputs, list) or not inputs:
             return None
+        units = {}
         checked = []
         for item in inputs:
             if not isinstance(item, dict) or not isinstance(item.get('name'), str):
                 return None
             number = calculation_number(item.get('value'))
             value = _scalar(number)
-            if value is None or not any(value in self._read(i) for i in _ids(item.get('passage_ids'))):
+            cited = _ids(item.get('passage_ids'))
+            if value is None or not any(value in self._read(i) for i in cited):
                 return None
+            units[item['name']] = self._input_unit(item, value, cited)
             checked.append(dict(item, value=number))
         text = calculation_number(field.get('text'))
         result = _scalar(text)
@@ -145,13 +165,15 @@ class FigureAudit:
             check = calculation_check(dict(field, text=text, calculation=normal))
         except OverflowError:
             return None
-        return result if check['status'] == 'reproduced' else None
+        if check['status'] != 'reproduced':
+            return None
+        permits_percent = percentage_scale(formula, units) is not False
+        if not permits_percent and recorded_scale(field.get('text'), None) == PERCENTAGE:
+            return None
+        return result, permits_percent
 
-    def _derived(self, fields: list[Record], syntheses: list[Record]) -> Iterator[Fraction | None]:
-        """Yield only reproduced calculations with sourced inputs and reproduced analyses."""
-        for field in fields:
-            if field.get('origin') == 'calculated':
-                yield self._calculated(field)
+    def _analyses(self, syntheses: list[Record]) -> Iterator[Fraction | None]:
+        """Collect analysis values independently of calculated study results."""
         for synthesis in syntheses:
             stats = synthesis.get('statistics')
             if isinstance(stats, dict):
@@ -193,15 +215,27 @@ class FigureAudit:
         years = {self.years[i] for r in [*evidence, *results] for i in _ids(r.get('reference_ids')) if i in self.years}
         available = {n for i in cited for n in self._read(i)}
         available.update(n for i in cited for n in self.possible_counts[i])
-        available.update(n for n in self._derived(fields, syntheses) if n is not None)
+        available.update(n for n in self._analyses(syntheses) if n is not None)
+        plain_only: set[Fraction] = set()
+        for field in fields:
+            if field.get('origin') != 'calculated':
+                continue
+            reading = self._calculated(field)
+            if reading is not None:
+                magnitude, permits_percent = reading
+                target = available if permits_percent else plain_only
+                target.add(magnitude)
         text = claim.get('text')
         if not isinstance(text, str):
             text = ''
         missing = []
         proofs = []
         sources = {i: self.texts[i] for i in sorted(cited) if i}
-        for figure in figures(text):
-            if not self._named(text, figure, years) and not _matches(text, figure, available):
+        row = [f for f in figures(text) if not self._named(text, f, years)]
+        for figure, unit in occurrences(text, row):
+            if unit != PERCENTAGE and figure.value in plain_only:
+                continue
+            if not _matches(text, figure, available):
                 end = figure.end + int(text.startswith('%', figure.end))
                 written = text[figure.start:end]
                 if proof := equivalent(text, figure, sources, results, self.timings):

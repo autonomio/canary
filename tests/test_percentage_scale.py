@@ -4,7 +4,15 @@ from itertools import product
 
 import pytest
 
-from canary.figure_scale import COUNT, PERCENTAGE, RATIO, UNLABELLED, percentage_scale
+from canary.figure_reader import figures
+from canary.figure_scale import (
+    COUNT,
+    PERCENTAGE,
+    RATIO,
+    UNLABELLED,
+    occurrences,
+    percentage_scale,
+)
 
 
 @pytest.mark.parametrize('formula', [
@@ -30,3 +38,24 @@ def test_an_uncertain_scale_can_cancel_or_require_review() -> None:
     assert percentage_scale('p/p', inputs) is False
     assert percentage_scale('p*n/n', inputs) is True
     assert percentage_scale('exp(r)', inputs) is None
+
+
+@pytest.mark.parametrize('text', [
+    '30/100 (30%)', '30% (30 of 100)', '30 out of 100. The rate was 30%.',
+])
+def test_every_occurrence_survives_unit_assignment(text: str) -> None:
+    """A count and a percentage with identical digits remain distinct in either order."""
+    readings = occurrences(text, list(figures(text)))
+    assert {scale for f, scale in readings if f.value == 30} == {COUNT, PERCENTAGE}
+    assert [scale for f, scale in readings if f.value == 100] == [COUNT]
+
+
+@pytest.mark.parametrize(('words', 'percentages'), [
+    ('12, 18 and 35%', [12, 18, 35]), ('12, 18, or 35 percent', [12, 18, 35]),
+    ('12–35%', [12, 35]), ('Between 12 and 35%', [12, 35]), ('12 to 35%', [12, 35]),
+    ('fell by 12 to 35%', [35]), ('12, 35% lower', [35]), ('12 and 35% withdrew', [35]),
+    ('12 PP participants', []), ('12 p.p.', [12]), ('35% at 35 days', [35]),
+])
+def test_shared_units_have_local_boundaries(words: str, percentages: list[int]) -> None:
+    """Punctuation alone cannot transfer units."""
+    assert [f.value for f, unit in occurrences(words, list(figures(words))) if unit == PERCENTAGE] == percentages
