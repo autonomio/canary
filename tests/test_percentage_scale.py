@@ -58,7 +58,8 @@ def test_every_occurrence_survives_unit_assignment(text: str) -> None:
     ('12, 18 and 35%', [12, 18, 35]), ('12, 18, or 35 percent', [12, 18, 35]),
     ('12–35%', [12, 35]), ('Between 12 and 35%', [12, 35]), ('12 to 35%', [12, 35]),
     ('fell by 12 to 35%', [35]), ('12, 35% lower', [35]), ('12 and 35% withdrew', [35]),
-    ('12 PP participants', []), ('12 p.p.', [12]), ('35% at 35 days', [35]),
+    ('12–35% lower', [12, 35]), ('12 - 35% lower', [35]),
+    ('12 PP participants', []), ('12 PP lower', [12]), ('12 PP.', [12]), ('12 — 35%', [35]), ('12 p.p.', [12]), ('35% at 35 days', [35]),
 ])
 def test_shared_units_have_local_boundaries(words: str, percentages: list[int]) -> None:
     """Punctuation alone cannot transfer units."""

@@ -154,6 +154,7 @@ def test_scale_guidance_is_specific_to_percentage_objections(tmp_path: Path) -> 
     run_dashboard(tmp_path, {'claims': [{'id': 'C1'}], 'source_checks': [check]}, r"""
 const claim = {id: 'C1'};
 assert.match(sourceCheckHtml(graph,claim), /0\.3 equals 30%/);
+assert.match(sourceCheckHtml(graph,claim), /count or the percentage/);
 graph.source_checks[0].uncited_figures = ['0.3'];
 assert.doesNotMatch(sourceCheckHtml(graph,claim), /0\.3 equals 30%/);
 """)
@@ -210,3 +211,25 @@ def test_nested_literal_does_not_interrupt_binding(tmp_path: Path) -> None:
     """A supported numeric calculation survives a deeply nested constant."""
     result = calculation('a*(1+' + '-' * 330 + '2)', {'a': (4, 'people')}, '12')
     check_binding(tmp_path, 'Four people (4).', result, 'There were 12 people and 7 events.', ['7'])
+
+
+@pytest.mark.parametrize('unit', ['n (%)', 'N(%)', 'count (%)'])
+@pytest.mark.parametrize(('formula', 'written', 'expected'), [('100*a/b', '30%', []), ('a/b', '0.3%', ['0.3%'])])
+def test_count_and_percentage_column(tmp_path: Path, unit: str, formula: str, written: str, expected: list[str]) -> None:
+    """A mixed table heading cannot turn its count into percentage points."""
+    result = calculation(formula, {'a': (12, unit), 'b': (40, 'participants')}, written)
+    check_binding(tmp_path, '12 of 40 participants.', result, 'Risk was ' + written + '.', expected)
+
+
+@pytest.mark.parametrize('dash', [' — ', ' – ', ' - ', '—', '–', '-'])
+def test_dash_introducing_relative_change(tmp_path: Path, dash: str) -> None:
+    """A relative change following a ratio is a separate observation."""
+    result = calculation('a/b', {'a': (12, 'events'), 'b': (40, 'people')}, '0.3')
+    check_binding(tmp_path, '12 of 40. Reduction 70%.', result, f'The risk ratio was 0.3{dash}70% lower than control.', [])
+
+
+@pytest.mark.parametrize('cohort', ['PP completers', 'PP women', 'PP-set patients'])
+def test_per_protocol_count(tmp_path: Path, cohort: str) -> None:
+    """The cohort label modifies the participants, not the unit of the count."""
+    result = calculation('b-a', {'a': (12, 'people'), 'b': (40, 'people')}, '28')
+    check_binding(tmp_path, '12 of 40 withdrew.', result, f'There were 28 {cohort}.', [])

@@ -87,12 +87,15 @@ def percentage_scale(expression: str, inputs: dict[str, Scale]) -> bool | None:
 
 UNIT = re.compile(
     r'\s*[-‐‑–]?\s*(?:%|pct\b|per[ -]*cent(?:age)?(?![a-z])|'
+    r'(?!(?-i:PP)(?:[-‐‑]|\s+(?!(?:lower|higher|less|more|increase|decrease|change|difference)\b)[a-z]))'
     r'p\.?p\b\.?(?!\s+(?:analysis|cohort|group|participants?|patients?|population|subjects?)\b))', re.IGNORECASE)
 COUNT_NOUN = re.compile(r'\s+(?:participants?|patients?|people|subjects?|events?|cases?)\b', re.IGNORECASE)
 RATIO_LABEL = re.compile(r'\b(?:RR|HR|OR|(?i:ratio))\s*(?:=|:|of|was)?\s*$')
 CHANGE = re.compile(r'\b(?:rose|fell|grew|changed|dropped|declined|increased|reduced|decreased|improved)\s+by\s*$', re.IGNORECASE)
 BETWEEN = re.compile(r'\bbetween\s+$', re.IGNORECASE)
-RANGE = re.compile(r'[-−–—]|to', re.IGNORECASE)
+RANGE = re.compile(r'[-−–]|to', re.IGNORECASE)
+RELATIVE_CHANGE = re.compile(r'\s+(?:lower|higher|less|more|greater|smaller|larger|reduction|increase|decrease)\b', re.IGNORECASE)
+MIXED_HEADING = re.compile(r'(?:n|counts?|number)\s*\(\s*%\s*\)')
 FINAL_JOIN = re.compile(r',?\s*(and|or)', re.IGNORECASE)
 FRACTION = re.compile(r'/|(?:out\s+)?of', re.IGNORECASE)
 
@@ -102,7 +105,7 @@ def recorded_scale(value: object, unit: object) -> Scale | None:
     if isinstance(value, str) and value.strip().endswith('%'):
         return PERCENTAGE
     label = unit.strip().casefold() if isinstance(unit, str) else ''
-    if label in {'', 'unknown', 'unclear', 'not_reported'}:
+    if label in {'', 'unknown', 'unclear', 'not_reported'} or MIXED_HEADING.fullmatch(label):
         return None
     if UNIT.match(label) or re.search(r'\(\s*%\s*\)', label):
         return PERCENTAGE
@@ -111,14 +114,18 @@ def recorded_scale(value: object, unit: object) -> Scale | None:
     return COUNT
 
 
-def _shared_start(text: str, row: list[Figure], last: int) -> int:
+def _shared_start(text: str, row: list[Figure], last: int, unit_end: int) -> int:
     """Return the first member of a range or coordinated list with one trailing unit."""
     if last == 0:
         return last
     prior = row[last - 1]
-    separator = text[prior.end:row[last].start].strip().casefold()
+    gap = text[prior.end:row[last].start]
+    separator = gap.strip().casefold()
     if RANGE.fullmatch(separator):
-        return last if separator == 'to' and CHANGE.search(text, 0, prior.start) else last - 1
+        if separator == 'to':
+            return last if CHANGE.search(text, 0, prior.start) else last - 1
+        detached = gap != gap.strip() or RATIO_LABEL.search(text, 0, prior.start)
+        return last if detached and RELATIVE_CHANGE.match(text, unit_end) else last - 1
     if separator == 'and' and BETWEEN.search(text, 0, prior.start):
         return last - 1
     if FINAL_JOIN.fullmatch(separator):
@@ -134,8 +141,8 @@ def occurrences(text: str, row: list[Figure]) -> list[tuple[Figure, Scale]]:
     """Attach units to positions before considering any repeated magnitude."""
     units = [UNLABELLED] * len(row)
     for i, number in enumerate(row):
-        if UNIT.match(text, number.end):
-            first = _shared_start(text, row, i)
+        if unit := UNIT.match(text, number.end):
+            first = _shared_start(text, row, i, unit.end())
             units[first:i + 1] = [PERCENTAGE] * (i + 1 - first)
         elif i and FRACTION.fullmatch(text[row[i - 1].end:number.start].strip()):
             units[i - 1] = units[i] = COUNT
