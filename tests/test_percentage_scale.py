@@ -16,7 +16,7 @@ from canary.figure_scale import (
 
 
 @pytest.mark.parametrize('formula', [
-    'a/b', 'a/(b+0)', 'abs(-a)/b', 'a/(a+b)', 'a/(b+c)', '(a+b)/(c+d)', '(b-a)/b',
+    'a/b', 'a/(a+28)', 'a/(28+a)', 'a/(a+(20+8))', 'a/(b+0)', 'abs(-a)/b', 'a/(a+b)', 'a/(b+c)', '(a+b)/(c+d)', '(b-a)/b',
     '(a+b-b)/b', '(a*2)/(2*b)', '(a/b)*100/100', 'a/b * 100 * 10**-2',
 ])
 @pytest.mark.parametrize('units', list(product([COUNT, UNLABELLED], repeat=4)))
@@ -24,7 +24,7 @@ def test_equivalent_count_dimensions_cancel(formula: str, units: tuple) -> None:
     """Adding labels or computing an intermediate count cannot convert a ratio to a percentage."""
     inputs = dict(zip('abcd', units))
     assert percentage_scale(formula, inputs) is False
-    for conversion in ('100 * ({})', '({}) / 0.01', '({}) * 10**2'):
+    for conversion in ('100 * ({})', '({}) / 0.01', '({}) * 10**2', '10 * ({}) * 10', '({}) * 1000 / 10'):
         assert percentage_scale(conversion.format(formula), inputs) is True
 
 

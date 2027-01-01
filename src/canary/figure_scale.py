@@ -1,9 +1,10 @@
-"""Track count dimensions and factors of 100 through reproduced arithmetic."""
+"""Track count dimensions and powers of ten through reproduced arithmetic."""
 
 from __future__ import annotations
 
 import ast
 import re
+from decimal import Decimal
 from typing import NamedTuple
 
 from .conversions import Unsupported, evaluate
@@ -14,20 +15,25 @@ class Scale(NamedTuple):
     """A quotient cancels like dimensions even when the counts have no unit label."""
 
     counts: int = 0
-    hundreds: int = 0
+    tens: int = 0
     uncertain: bool = False
 
     def product(self, other: Scale, sign: int) -> Scale:
         """Add exponents for multiplication and subtract them for division."""
         counts = self.counts + sign * other.counts
-        return Scale(counts, self.hundreds + sign * other.hundreds,
+        return Scale(counts, self.tens + sign * other.tens,
                      counts != 0 and (self.uncertain or other.uncertain))
 
 
 COUNT = Scale(counts=1)
 UNLABELLED = Scale(counts=1, uncertain=True)
 RATIO = Scale()
-PERCENTAGE = Scale(hundreds=1)
+PERCENTAGE = Scale(tens=2)
+
+
+def _constant(term: ast.expr) -> bool:
+    """Literal arithmetic has no measured input."""
+    return not any(isinstance(part, ast.Name) for part in ast.walk(term))
 
 
 def _dimension(term: ast.expr, inputs: dict[str, Scale]) -> Scale:
@@ -38,9 +44,9 @@ def _dimension(term: ast.expr, inputs: dict[str, Scale]) -> Scale:
         return _dimension(term.operand, inputs)
     if isinstance(term, ast.Call) and isinstance(term.func, ast.Name) and term.func.id == 'abs':
         return _dimension(term.args[0], inputs)
-    if not any(isinstance(part, ast.Name) for part in ast.walk(term)):
-        factor = abs(evaluate(ast.unparse(term), {}))
-        return Scale(hundreds={100: 1, 0.01: -1}.get(factor, 0))
+    if _constant(term):
+        factor = Decimal(str(abs(evaluate(ast.unparse(term), {})))).normalize()
+        return Scale(tens=factor.adjusted()) if factor.as_tuple().digits == (1,) else RATIO
     if not isinstance(term, ast.BinOp):
         raise Unsupported('Function has no known percentage scale')
     a = _dimension(term.left, inputs)
@@ -48,12 +54,12 @@ def _dimension(term: ast.expr, inputs: dict[str, Scale]) -> Scale:
     if isinstance(term.op, (ast.Mult, ast.Div)):
         return a.product(b, 1 if isinstance(term.op, ast.Mult) else -1)
     if isinstance(term.op, (ast.Add, ast.Sub)):
-        if isinstance(term.left, ast.Constant) and term.left.value == 0:
+        if _constant(term.left):
             return b
-        if isinstance(term.right, ast.Constant) and term.right.value == 0:
+        if _constant(term.right):
             return a
         if a[:2] == b[:2]:
-            return Scale(a.counts, a.hundreds, a.uncertain or b.uncertain)
+            return Scale(a.counts, a.tens, a.uncertain or b.uncertain)
         if not (a.uncertain or b.uncertain):
             raise ValueError('Incompatible units in a sum')
     raise Unsupported('The units do not establish a scale')
@@ -67,7 +73,7 @@ def percentage_scale(expression: str, inputs: dict[str, Scale]) -> bool | None:
         return None
     except ValueError:
         return False
-    return None if result.uncertain else result.hundreds == 1
+    return None if result.uncertain else result.tens == PERCENTAGE.tens
 
 
 UNIT = re.compile(
