@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.39.4 on 1st of January, 2027
+
+- Check the percentage scale of calculated figures during the source audit. A ratio of 0.3 supports 30% after conversion (#507).
+- Recognise space-grouped counts when the first or last column equals the sum of the other columns. Only the original columns can supply calculation inputs.
+
 ## v0.39.3 on 30th of December, 2026
 
 - Fix false figure objections when cited timings, age bands, participant counts or event fractions establish the number by arithmetic. Record each calculation and its passages in `figure_equivalences` on the claim check. Show the arithmetic in the dashboard and identify calculations from the original audit after a correction. Keep saved audits unchanged.
