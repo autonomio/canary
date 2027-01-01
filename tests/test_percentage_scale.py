@@ -63,3 +63,13 @@ def test_every_occurrence_survives_unit_assignment(text: str) -> None:
 def test_shared_units_have_local_boundaries(words: str, percentages: list[int]) -> None:
     """Punctuation alone cannot transfer units."""
     assert [f.value for f, unit in occurrences(words, list(figures(words))) if unit == PERCENTAGE] == percentages
+
+
+@pytest.mark.parametrize('rate', ['p', '100*a/b', 'a/(b*0.01)', 'p*q/100'])
+def test_equivalent_rates_share_one_scale(rate: str) -> None:
+    """A converted rate can be combined with a recorded percentage in either order."""
+    units = {'p': PERCENTAGE, 'q': PERCENTAGE, 'a': COUNT, 'b': COUNT}
+    for expression in (f'q-({rate})', f'({rate})+q'):
+        assert percentage_scale(expression, units) is True
+        assert percentage_scale(f'({expression})/100', units) is False
+        assert percentage_scale(f'({expression})/2', units) is None

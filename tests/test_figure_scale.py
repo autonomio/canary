@@ -129,9 +129,14 @@ def test_weighted_rate_is_invariant_to_input_order(units: str | None) -> None:
 ])
 def test_audit_targets_only_mislabelled_occurrences(tmp_path: Path, statement: str, objection: list[str]) -> None:
     """Check both the verdict and the repair queue at the binding boundary."""
-    payload = seed(tmp_path, 'Counts 12 and 28. Reduction 70% with bounds 0.1 and 0.8.')
-    payload['mechanical_audit'] = {'pass': True}
     result = calculation('x/(x+y)', {'x': (12, None), 'y': (28, None)}, '0.3')
+    check_binding(tmp_path, 'Counts 12 and 28. Reduction 70% with bounds 0.1 and 0.8.', result, statement, objection)
+
+
+def check_binding(tmp_path: Path, passage: str, result: dict, statement: str, objection: list[str]) -> None:
+    """Bind against the cited text and check the verdict and the correction queue."""
+    payload = seed(tmp_path, passage)
+    payload['mechanical_audit'] = {'pass': True}
     for item in result['outcome_result']['estimate']['calculation']['inputs']:
         item['passage_ids'] = payload['evidence'][0]['passage_ids']
     payload.update(study_results=[result])
@@ -179,3 +184,29 @@ def test_zero_terms_preserve_scale_only_after_numeric_reproduction(
     payload, passages = payload_for('Value ' + recorded + '.', 'Counts.', results=['S1'], study_results=[result])
     passages.update(a={'text': '12 events'}, b={'text': '40 people'})
     assert uncited_figures(payload, payload['claims'][0], passages) == expected
+
+
+@pytest.mark.parametrize('labelled', [True, False])
+@pytest.mark.parametrize(('passage', 'formula', 'inputs', 'answer', 'claim'), [
+    ('45 of 150 controls and 12% of treated.', '100*a/b-p',
+     {'a': (45, 'events'), 'b': (150, 'people'), 'p': (12, '%')}, '18', 'Risk fell by 18 percentage points.'),
+    ('12 of 40 over 2 years.', '100*a/b/2', {'a': (12, 'events'), 'b': (40, 'people')}, '15%', 'Risk 15% per year.'),
+    ('12 of 40 and 8 of 40.', '100*(a/b+c/b)/2',
+     {'a': (12, 'events'), 'b': (40, 'people'), 'c': (8, 'events')}, '25%', 'Mean risk 25%.'),
+    ('12 events of 40.', '100*a/40', {'a': (12, 'events')}, '30%', 'Risk 30%.'),
+    ('Rates of 12% and 20%.', 'p+q-p*q/100', {'p': (12, '%'), 'q': (20, '%')}, '29.6%', 'Combined 29.6%.'),
+    ('12 of 40 and 8 of 40.', '0.5*100*a/b+0.5*100*c/b',
+     {'a': (12, 'events'), 'b': (40, 'people'), 'c': (8, 'events')}, '25%', 'Mean risk 25%.'),
+])
+def test_percentage_arithmetic_at_binding(
+        tmp_path: Path, labelled: bool, passage: str, formula: str, inputs: dict, answer: str, claim: str) -> None:
+    """Arithmetic weights and denominators can be literal or named."""
+    if not labelled:
+        inputs = {key: (value, None) for key, (value, _) in inputs.items()}
+    check_binding(tmp_path, passage, calculation(formula, inputs, answer), claim, [])
+
+
+def test_nested_literal_does_not_interrupt_binding(tmp_path: Path) -> None:
+    """A supported numeric calculation survives a deeply nested constant."""
+    result = calculation('a*(1+' + '-' * 330 + '2)', {'a': (4, 'people')}, '12')
+    check_binding(tmp_path, 'Four people (4).', result, 'There were 12 people and 7 events.', ['7'])
