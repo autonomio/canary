@@ -60,3 +60,15 @@ both the body and its digest passes `contribution_editions.check_sets` when the 
 match. The check cannot independently establish that the recorded scope or issues came from the original
 study results. As with TD-004, an independent replay would need each edition’s original inputs, decisions
 and builder. Applying the current builder to older editions would change what those editions meant.
+
+## TD-007: a current claim snapshot can carry an altered verdict
+
+The #507 review reproduced this on main at `88ef162`. The snapshot checked by
+`audit_validation.current` covers claim inputs and equivalence calculations.
+A change to the assessment, reasons, issue types, missing figures or unchecked
+passage IDs can pass that check. Deleting the figure lists can also pass.
+The response schema checks the shape of those fields but cannot authenticate them.
+
+Any future integrity check should record the final verdict after binding all
+objections and continue to verify earlier records under their original rules.
+Rechecking an old claim with today's reader can change the outcome.

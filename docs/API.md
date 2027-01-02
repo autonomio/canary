@@ -1214,7 +1214,17 @@ An extra arm or overlapping membership in the cited paper prevents a two-arm sum
 Each entry gives the written `figure`, its zero-based `start` in Unicode code
 points in the audited claim, the `calculation` and the cited `passage_ids`.
 Two occurrences of the same figure can have different calculations. A check
-can also list `uncited_figures` for unsupported occurrences. If any cited text
+can also list `uncited_figures` for unsupported occurrences. This includes
+a percentage whose digits come from a calculated ratio without conversion.
+For example, 12 events among 40 participants gives a ratio of 0.3. A claim
+of 0.3% would trigger an objection. The dashboard provides a reminder of
+the conversion beside objections ending in a percent sign.
+
+An input's recorded unit takes precedence. Otherwise the audit reads each
+occurrence in the passages cited for that input. A table heading alone or
+conflicting readings can leave the unit uncertain. The auditor judges a scale
+that the calculation cannot establish. The arithmetic still has to reproduce.
+If any cited text
 is unavailable, `figures_not_checked_passage_ids` lists the gaps and the
 check reports no calculations. The claim snapshot hash covers the recorded
 calculations when present. A stale source check omits them. After a contribution

@@ -176,6 +176,15 @@ def calculation_number(value: object) -> str | None:
 
 
 def grouped_counts(text: str) -> set[Fraction]:
-    """A single space before three digits in a count followed by a percentage can be a thousands separator."""
-    return {Fraction(row['cells'].replace(' ', '')) for row in COLUMN_ROW.finditer(text)
-            if row['percent'] and re.fullmatch(r'[1-9][0-9]{0,2} [0-9]{3}', row['cells'])}
+    """Offer grouped readings for complete rows corroborated by a percentage or outer total."""
+    alternatives: set[Fraction] = set()
+    for row in COLUMN_ROW.finditer(text):
+        cells = row['cells']
+        groups = re.findall(r'(?:^|[ \t]+)([1-9][0-9]{0,2}) ([0-9]{3})(?=[ \t]|$)', cells)
+        if not groups or len(cells.split()) != 2 * len(groups):
+            continue
+        counts = [int(high + low) for high, low in groups]
+        balanced = len(counts) >= 3 and sum(counts) == 2 * max(counts[0], counts[-1])
+        if balanced or (len(counts) == 1 and row['percent']):
+            alternatives.update(map(Fraction, counts))
+    return alternatives
