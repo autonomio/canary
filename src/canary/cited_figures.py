@@ -132,7 +132,10 @@ class FigureAudit:
                 usable = [n for n in figures(passage) if not self._named(passage, n, set())]
                 self.units[key] = occurrences(passage, usable)
             readings.update(unit for number, unit in self.units[key] if number.value == value)
-        return readings.pop() if len(readings) == 1 else UNLABELLED
+        scale = readings.pop() if len(readings) == 1 else UNLABELLED
+        if scale == UNLABELLED and value.denominator != 1:
+            return Scale(uncertain=True)
+        return scale
 
     def _calculated(self, field: Record) -> tuple[Fraction, bool] | None:
         """Reproduce on a normalised copy, keeping each input tied to its own citations."""

@@ -74,12 +74,37 @@ def _dimension(term: ast.expr, inputs: dict[str, Scale]) -> Scale:
     raise Unsupported('The units do not establish a scale')
 
 
+def _literal_total(term: ast.expr) -> int | None:
+    """Find a single whole divisor of the count, ignoring constants inside weights or sums."""
+    total = None
+    while isinstance(term, ast.BinOp):
+        if isinstance(term.op, ast.Mult):
+            if _constant(term.left):
+                term = term.right
+            elif _constant(term.right):
+                term = term.left
+            else:
+                return None
+        elif isinstance(term.op, ast.Div) and isinstance(term.right, ast.Constant) and total is None:
+            value = term.right.value
+            if not isinstance(value, (int, float)) or value <= 1 or value % 1:
+                return None
+            total = int(value)
+            term = term.left
+        else:
+            return None
+    return total if isinstance(term, ast.Name) else None
+
+
 def percentage_scale(expression: str, inputs: dict[str, Scale]) -> bool | None:
     """Return None for a reproduced result whose scale needs the auditor's judgment."""
     try:
-        result = _dimension(ast.parse(expression, mode='eval').body, inputs)
+        tree = ast.parse(expression, mode='eval').body
+        result = _dimension(tree, inputs)
     except (Unsupported, RecursionError):
         return None
+    if result.counts == 1 and (total := _literal_total(tree)):
+        result = Scale(factor=result.factor * total)
     if result.uncertain or result.factor not in (1, 100):
         return None
     return result.factor == 100
@@ -89,13 +114,16 @@ UNIT = re.compile(
     r'\s*[-‐‑–]?\s*(?:%|pct\b|per[ -]*cent(?:age)?(?![a-z])|'
     r'(?!(?-i:PP)(?:[-‐‑]|\s+(?!(?:lower|higher|less|more|increase|decrease|change|difference)\b)[a-z]))'
     r'p\.?p\b\.?(?!\s+(?:analysis|cohort|group|participants?|patients?|population|subjects?)\b))', re.IGNORECASE)
-COUNT_NOUN = re.compile(r'\s+(?:participants?|patients?|people|subjects?|events?|cases?)\b', re.IGNORECASE)
-RATIO_LABEL = re.compile(r'\b(?:RR|HR|OR|(?i:ratio))\s*(?:=|:|of|was)?\s*$')
+COUNT_WORD = r'(?:participants?|patients?|people|subjects?|events?|cases?)'
+COUNT_NOUN = re.compile(r'\s+' + COUNT_WORD + r'\b', re.IGNORECASE)
+COUNT_LABEL = re.compile(r'(?:n|no\.?|counts?|number|' + COUNT_WORD + r')')
+PER_HUNDRED = re.compile(r'per\s+(?:100|hundred)(?:\s|$)')
+PERCENT_LABEL = re.compile(r'\b(?:proportion|rate|risk|frequency|prevalence|incidence)\s*\(\s*%\s*\)$')
+RATIO_LABEL = re.compile(r'\b(?:RR|HR|OR|(?i:ratio|relative\s+risk))\s*(?:=|:|of|was)?\s*$')
 CHANGE = re.compile(r'\b(?:rose|fell|grew|changed|dropped|declined|increased|reduced|decreased|improved)\s+by\s*$', re.IGNORECASE)
 BETWEEN = re.compile(r'\bbetween\s+$', re.IGNORECASE)
 RANGE = re.compile(r'[-−–]|to', re.IGNORECASE)
-RELATIVE_CHANGE = re.compile(r'\s+(?:lower|higher|less|more|greater|smaller|larger|reduction|increase|decrease)\b', re.IGNORECASE)
-MIXED_HEADING = re.compile(r'(?:n|counts?|number)\s*\(\s*%\s*\)')
+RELATIVE_CHANGE = re.compile(r'\s+(?:lower|higher|less|more|fewer|greater|smaller|larger|reduction|increase|decrease)\b', re.IGNORECASE)
 FINAL_JOIN = re.compile(r',?\s*(and|or)', re.IGNORECASE)
 FRACTION = re.compile(r'/|(?:out\s+)?of', re.IGNORECASE)
 
@@ -105,13 +133,11 @@ def recorded_scale(value: object, unit: object) -> Scale | None:
     if isinstance(value, str) and value.strip().endswith('%'):
         return PERCENTAGE
     label = unit.strip().casefold() if isinstance(unit, str) else ''
-    if label in {'', 'unknown', 'unclear', 'not_reported'} or MIXED_HEADING.fullmatch(label):
-        return None
-    if UNIT.match(label) or re.search(r'\(\s*%\s*\)', label):
+    if UNIT.match(label) or PER_HUNDRED.match(label) or PERCENT_LABEL.search(label):
         return PERCENTAGE
-    if label in {'ratio', 'rr', 'hr', 'or', 'proportion', 'fraction', 'unitless'} or label.endswith(' ratio'):
+    if label in {'ratio', 'relative risk', 'rr', 'hr', 'or', 'proportion', 'fraction', 'unitless'} or label.endswith(' ratio'):
         return RATIO
-    return COUNT
+    return COUNT if COUNT_LABEL.fullmatch(label) else None
 
 
 def _shared_start(text: str, row: list[Figure], last: int, unit_end: int) -> int:
@@ -124,7 +150,9 @@ def _shared_start(text: str, row: list[Figure], last: int, unit_end: int) -> int
     if RANGE.fullmatch(separator):
         if separator == 'to':
             return last if CHANGE.search(text, 0, prior.start) else last - 1
-        detached = gap != gap.strip() or RATIO_LABEL.search(text, 0, prior.start)
+        if RATIO_LABEL.search(text, 0, prior.start):
+            return last
+        detached = gap != gap.strip()
         return last if detached and RELATIVE_CHANGE.match(text, unit_end) else last - 1
     if separator == 'and' and BETWEEN.search(text, 0, prior.start):
         return last - 1

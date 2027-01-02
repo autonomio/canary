@@ -12,6 +12,7 @@ from canary.figure_scale import (
     UNLABELLED,
     occurrences,
     percentage_scale,
+    recorded_scale,
 )
 
 
@@ -74,3 +75,24 @@ def test_equivalent_rates_share_one_scale(rate: str) -> None:
         assert percentage_scale(expression, units) is True
         assert percentage_scale(f'({expression})/100', units) is False
         assert percentage_scale(f'({expression})/2', units) is None
+
+
+def test_literal_counts_leave_other_weights_alone() -> None:
+    """Conversion and normalisation are independent of the numerical value of the total."""
+    for count in (COUNT, UNLABELLED):
+        inputs = {'a': count, 'b': count}
+        for total in (2, 40, 100, 200, 1000):
+            assert percentage_scale(f'a/{total}', inputs) is False
+            assert percentage_scale(f'100*a/{total}', inputs) is True
+            assert percentage_scale(f'a/{total}*100', inputs) is True
+        assert percentage_scale('(a+b)/2', inputs) is None
+        assert percentage_scale('a*(1/2)', inputs) is None
+
+
+def test_only_explicit_units_override_citations() -> None:
+    """Column headings can mix counts with rates, while per-hundred rates are percentages."""
+    for unit in ('No. (%)', 'events (%)', 'custom rate', 'per 100,000 people'):
+        assert recorded_scale('12', unit) is None
+        assert recorded_scale('12%', unit) == PERCENTAGE
+    assert recorded_scale('12', 'per 100 patients') == PERCENTAGE
+    assert recorded_scale('12', 'events') == COUNT

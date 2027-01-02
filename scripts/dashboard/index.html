@@ -6373,7 +6373,7 @@ ${measureSetupHtml(m)}</details>`;
     if(!check) return '<p class="hint">No source check recorded.</p>';
     const texts=v=>Array.isArray(v) ? v.filter(x=>typeof x==='string') : [];
     const issueTypes=texts(check.issue_types), unchecked=texts(check.figures_not_checked_passage_ids), figures=texts(check.uncited_figures);
-    const scaleHint=figures.some(value=>value.endsWith("%")) ? '<p class="hint">Check the units in the cited table and formula. For n (%), check whether the input is the count or the percentage. A ratio of 0.3 equals 30%. A fall from 30% to 12% amounts to 18 percentage points.</p>' : "";
+    const scaleHint=figures.some(value=>value.endsWith("%")) ? '<p class="hint">Check the units in the cited table and formula. For n (%) or events (%), check whether the input is the count or the percentage. A rate per 100 patients is a percentage. A ratio of 0.3 equals 30%. A fall from 30% to 12% amounts to 18 percentage points.</p>' : "";
     const proofs=(Array.isArray(check.figure_equivalences) ? check.figure_equivalences : []).map(row=>{
       if(typeof row?.figure!=='string' || typeof row.calculation!=='string' || !texts(row.passage_ids).length) return '<p>Figure calculation unavailable.</p>';
       return `<p>Arithmetic only for ${esc(row.figure)}${c.corrected ? " in the original audited claim" : ""} · ${esc(row.calculation)} · Cited passages ${texts(row.passage_ids).map(id=>esc(id)).join(", ")}</p>`;

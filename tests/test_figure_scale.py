@@ -154,7 +154,7 @@ def test_scale_guidance_is_specific_to_percentage_objections(tmp_path: Path) -> 
     run_dashboard(tmp_path, {'claims': [{'id': 'C1'}], 'source_checks': [check]}, r"""
 const claim = {id: 'C1'};
 assert.match(sourceCheckHtml(graph,claim), /0\.3 equals 30%/);
-assert.match(sourceCheckHtml(graph,claim), /count or the percentage/);
+assert.match(sourceCheckHtml(graph,claim), /count or the percentage.*per 100 patients/);
 graph.source_checks[0].uncited_figures = ['0.3'];
 assert.doesNotMatch(sourceCheckHtml(graph,claim), /0\.3 equals 30%/);
 """)
@@ -213,7 +213,7 @@ def test_nested_literal_does_not_interrupt_binding(tmp_path: Path) -> None:
     check_binding(tmp_path, 'Four people (4).', result, 'There were 12 people and 7 events.', ['7'])
 
 
-@pytest.mark.parametrize('unit', ['n (%)', 'N(%)', 'count (%)'])
+@pytest.mark.parametrize('unit', ['n (%)', 'N(%)', 'count (%)', 'No. (%)', 'events (%)', 'patients (%)'])
 @pytest.mark.parametrize(('formula', 'written', 'expected'), [('100*a/b', '30%', []), ('a/b', '0.3%', ['0.3%'])])
 def test_count_and_percentage_column(tmp_path: Path, unit: str, formula: str, written: str, expected: list[str]) -> None:
     """A mixed table heading cannot turn its count into percentage points."""
@@ -233,3 +233,35 @@ def test_per_protocol_count(tmp_path: Path, cohort: str) -> None:
     """The cohort label modifies the participants, not the unit of the count."""
     result = calculation('b-a', {'a': (12, 'people'), 'b': (40, 'people')}, '28')
     check_binding(tmp_path, '12 of 40 withdrew.', result, f'There were 28 {cohort}.', [])
+
+
+@pytest.mark.parametrize('unit', ['per 100 patients', 'per 100 participants', 'per hundred people', 'custom rate'])
+def test_rates_are_not_counts(tmp_path: Path, unit: str) -> None:
+    """An unfamiliar rate label cannot establish a wrong scale."""
+    result = calculation('a-b', {'a': (30, unit), 'b': (12, unit)}, '18')
+    check_binding(tmp_path, 'The rates were 30 and 12.', result, 'Risk fell by 18 percentage points.', [])
+
+
+@pytest.mark.parametrize('words', ['risk ratio was 0.3 – 70% fewer events', 'relative risk was 0.3-70% lower',
+                                   'RR 0.3–70% avoided', 'relative risk was 0.3 – 70% lower'])
+def test_ratio_is_independent_of_the_explanation(tmp_path: Path, words: str) -> None:
+    """The unit of a labelled ratio is independent of the adjective after the percentage."""
+    result = calculation('a/b', {'a': (12, 'events'), 'b': (40, 'patients')}, '0.3')
+    check_binding(tmp_path, '12 of 40. Reduction 70%.', result, f'The {words}.', [])
+
+
+@pytest.mark.parametrize('unit', ['events', None])
+@pytest.mark.parametrize(('formula', 'answer', 'missing'), [
+    ('a/40', '0.3%', ['0.3%']), ('a/40', '0.3', []), ('100*a/40', '30%', []), ('a/40*100', '30%', []),
+    ('100*a/200', '6%', []), ('a/200*100', '6%', []), ('a/200', '0.06%', ['0.06%']),
+])
+def test_literal_total_at_binding(tmp_path: Path, unit: str | None, formula: str, answer: str, missing: list[str]) -> None:
+    """Writing the denominator into the formula leaves the scale intact."""
+    result = calculation(formula, {'a': (12, unit)}, answer)
+    check_binding(tmp_path, 'There were 12 events.', result, f'Risk was {answer}.', missing)
+
+
+def test_unlabelled_fraction_is_not_a_count(tmp_path: Path) -> None:
+    """The denominator cannot cancel count units when it is not a whole number."""
+    result = calculation('a/r', {'a': (15, None), 'r': (0.5, None)}, '30%')
+    check_binding(tmp_path, 'Event rate (%): treated 15. Multiplier 0.5.', result, 'Control risk was 30%.', [])
